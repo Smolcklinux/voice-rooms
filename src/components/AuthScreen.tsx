@@ -90,7 +90,8 @@ export default function AuthScreen({
   const [interests, setInterests] = useState<string[]>([]);
   const [language, setLanguage] = useState<Language>('pt-BR');
   const [vibe, setVibe] = useState('Descontraída');
-  const [gender, setGender] = useState<Gender>('prefiro-nao-dizer');
+  // Sem escolha prévia: o gênero é obrigatório no cadastro e não pode ser alterado depois.
+  const [gender, setGender] = useState<Gender | ''>('');
   const [onboardingError, setOnboardingError] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -174,6 +175,10 @@ export default function AuthScreen({
       setOnboardingError('Escolha pelo menos um interesse.');
       return;
     }
+    if (!gender) {
+      setOnboardingError('Escolha seu gênero.');
+      return;
+    }
     if (!pending) {
       setOnboardingError('Sessão expirada. Volte e tente de novo.');
       return;
@@ -248,7 +253,8 @@ export default function AuthScreen({
         <div className="mx-auto max-w-md px-5 py-6">
           <h1 className="text-xl font-bold text-paper">Conte um pouco sobre você</h1>
           <p className="mt-1 text-sm text-faint/70">
-            Usamos esses dados para mostrar as salas certas para você. Você pode mudar depois no perfil.
+            Usamos esses dados para mostrar as salas certas para você. O nome e a cor do avatar podem mudar
+            depois no perfil; o gênero, escolhido aqui, não pode ser alterado.
           </p>
 
           <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
@@ -308,7 +314,7 @@ export default function AuthScreen({
           </div>
 
           <label className="mt-5 block text-xs font-bold text-faint/70">
-            Gênero <span className="font-normal">(opcional — usado só no filtro do Planeta)</span>
+            Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
           </label>
           <div className="mt-2 flex flex-wrap gap-2">
             {GENDER_OPTIONS.map((g) => (

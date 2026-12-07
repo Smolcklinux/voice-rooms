@@ -448,22 +448,13 @@ export default function EuTab({
               ))}
             </div>
             <label className="mt-4 block text-xs font-bold text-faint/70">
-              Gênero <span className="font-normal">(opcional — usado só no filtro do Planeta)</span>
+              Gênero <span className="font-normal">(escolhido no cadastro — não pode ser alterado)</span>
             </label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {GENDER_OPTIONS.map((g) => (
-                <button
-                  key={g.value}
-                  onClick={() => onProfileChange({ ...profile, gender: g.value })}
-                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-                    (profile.gender ?? 'prefiro-nao-dizer') === g.value
-                      ? 'bg-paper/15 text-paper ring-paper/40'
-                      : 'bg-panel text-mist ring-paper/10'
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
+            <div
+              data-testid="eu-gender-locked"
+              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
+            >
+              {GENDER_OPTIONS.find((g) => g.value === profile.gender)?.label ?? 'Não informado'}
             </div>
             <button
               onClick={() => {

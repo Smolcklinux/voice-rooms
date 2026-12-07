@@ -1,7 +1,7 @@
 export type AuthProvider = 'email' | 'google' | 'apple';
 export type Language = 'pt-BR' | 'en' | 'es';
 
-/** Gênero (opcional, escolhido no cadastro). Sem valor = aparece só no filtro "Todos". */
+/** Gênero (obrigatório no cadastro; não pode ser alterado depois). Sem valor = aparece só no filtro "Todos". */
 export type Gender = 'masculino' | 'feminino' | 'outro' | 'prefiro-nao-dizer';
 
 export const GENDER_OPTIONS: { value: Gender; label: string }[] = [
@@ -25,7 +25,7 @@ export interface Profile {
   interests?: string[];
   language?: Language;
   vibe?: string;
-  /** Gênero (opcional). Usado só pelo filtro do Planeta; sem ele, só aparece em "Todos". */
+  /** Gênero (escolhido no cadastro; não pode ser alterado). Usado só pelo filtro do Planeta; sem ele, só aparece em "Todos". */
   gender?: Gender;
   /** XP acumulado (nível/progresso, 100% local). */
   xp?: number;
