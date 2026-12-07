@@ -1,0 +1,88 @@
+import { KEYS, store } from './store';
+import { randomUid } from './types';
+import * as db from './db';
+
+/**
+ * Denúncias (item 6 — o fluxo de envio já nasce aqui, no menu do perfil).
+ *
+ * O envio guarda local na hora e espelha no Supabase (tabela `reports`)
+ * quando configurado (best-effort). Sem a migração, a denúncia fica só
+ * neste aparelho e a tela avisa que ainda não foi sincronizada.
+ * A análise das denúncias (Moderação) é só do administrador (Gabriel).
+ */
+
+export type ReportReason = 'spam' | 'assedio' | 'conteudo' | 'outro';
+
+export const REPORT_REASONS: { value: ReportReason; label: string; hint: string }[] = [
+  { value: 'spam', label: 'Spam', hint: 'Propaganda, links suspeitos ou flood' },
+  { value: 'assedio', label: 'Assédio', hint: 'Ofensas, ameaças ou perseguição' },
+  { value: 'conteudo', label: 'Conteúdo impróprio', hint: 'Fotos, vídeos ou falas impróprias' },
+  { value: 'outro', label: 'Outro', hint: 'Outro motivo — descreva abaixo' },
+];
+
+export type ReportStatus = 'pendente' | 'analisada' | 'dispensada';
+
+export interface Report {
+  id: string;
+  reporterUid: string;
+  targetUid: string;
+  targetType: 'user' | 'room';
+  targetName: string;
+  reason: ReportReason;
+  details: string;
+  status: ReportStatus;
+  at: number;
+  /** true quando a denúncia ainda não foi sincronizada com a nuvem. */
+  pendingSync?: boolean;
+}
+
+export function loadReportsLocal(): Report[] {
+  const list = store.getJson<Report[]>(KEYS.reports, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveReportsLocal(list: Report[]): void {
+  store.setJson(KEYS.reports, list);
+}
+
+/**
+ * Envia a denúncia. Devolve a denúncia salva e se ela chegou à nuvem
+ * (false = guardada só neste aparelho; a Moderação ainda não a vê).
+ */
+export async function submitReport(input: {
+  reporterUid: string;
+  targetUid: string;
+  targetType: 'user' | 'room';
+  targetName: string;
+  reason: ReportReason;
+  details: string;
+}): Promise<{ report: Report; synced: boolean }> {
+  const report: Report = {
+    id: `local-${randomUid()}`,
+    reporterUid: input.reporterUid,
+    targetUid: input.targetUid,
+    targetType: input.targetType,
+    targetName: input.targetName.trim().slice(0, 40) || input.targetUid,
+    reason: input.reason,
+    details: input.details.trim().slice(0, 200),
+    status: 'pendente',
+    at: Date.now(),
+    pendingSync: true,
+  };
+  const synced = await db.submitReportOnCloud(report);
+  if (synced && synced.id) report.id = synced.id;
+  report.pendingSync = !synced;
+  saveReportsLocal([report, ...loadReportsLocal()].slice(0, 100));
+  return { report, synced: !!synced };
+}
+
+/** Marca a denúncia como analisada/dispensada (só o admin usa). */
+export async function setReportStatus(id: string, status: ReportStatus): Promise<void> {
+  saveReportsLocal(loadReportsLocal().map((r) => (r.id === id ? { ...r, status } : r)));
+  await db.updateReportStatusOnCloud(id, status);
+}
+
+/** Denúncias da nuvem (para a Moderação do admin). Null = sem Supabase/falha. */
+export async function listReportsFromCloud(): Promise<Report[] | null> {
+  return db.listReportsOnCloud();
+}

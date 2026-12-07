@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
-  blockUser,
   followUser,
   getFollowCounts,
   isFollower,
@@ -14,6 +13,7 @@ import {
   unfollowUser,
   type FollowState,
 } from '../lib/social';
+import { getRemark } from '../lib/remarks';
 import { levelFromXp } from '../lib/level';
 import { AvatarBadge, Icon } from './icons';
 import UserProfile from './UserProfile';
@@ -45,7 +45,6 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
   const [results, setResults] = useState<Contact[] | null>(null);
   const [selected, setSelected] = useState<Contact | null>(null);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
-  const [confirmUid, setConfirmUid] = useState<string | null>(null);
   const queryRef = useRef('');
 
   useEffect(() => {
@@ -96,15 +95,6 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
     } else {
       await followUser(c, me.uid);
     }
-    setFollows(loadFollows());
-    void getFollowCounts(me.uid, me.uid).then((n) => {
-      if (n) setCounts(n);
-    });
-  };
-
-  const doBlock = async (c: Contact) => {
-    await blockUser(c, me.uid);
-    setConfirmUid(null);
     setFollows(loadFollows());
     void getFollowCounts(me.uid, me.uid).then((n) => {
       if (n) setCounts(n);
@@ -199,6 +189,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
           const following = isFollowing(c.uid);
           const follower = isFollower(c.uid);
           const level = levelFromXp(c.xp ?? 0);
+          const remark = getRemark(c.uid);
           return (
             <div
               key={c.uid}
@@ -211,62 +202,36 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
               >
                 <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
                 <span className="min-w-0">
-                  <span className="block truncate font-bold text-paper">{c.name}</span>
+                  <span className="block truncate font-bold text-paper">{remark ?? c.name}</span>
                   <span className="block text-xs text-faint/70">
-                    UID {c.uid} • Nível {level.level}
+                    {remark ? `${c.name} • ` : ''}UID {c.uid} • Nível {level.level}
                     {follower && following ? ' • Amigos' : follower ? ' • Segue você' : ''}
                   </span>
                 </span>
               </button>
-              {confirmUid === c.uid ? (
-                <span className="flex shrink-0 items-center gap-1.5">
+              <span className="flex shrink-0 items-center gap-1.5">
+                {tab === 'followers' && !following ? (
                   <button
-                    onClick={() => void doBlock(c)}
-                    data-testid={`block-confirm-${c.uid}`}
-                    className="rounded-full bg-red-500 px-3 py-2 text-xs font-bold text-paper active:scale-95"
+                    onClick={() => void toggleFollow(c)}
+                    data-testid={`follow-btn-${c.uid}`}
+                    className="rounded-full bg-brand px-3 py-2 text-xs font-bold text-paper active:scale-95"
                   >
-                    Bloquear
+                    Seguir de volta
                   </button>
+                ) : (
                   <button
-                    onClick={() => setConfirmUid(null)}
-                    className="rounded-full bg-paper/10 px-3 py-2 text-xs font-bold text-paper active:scale-95"
+                    onClick={() => void toggleFollow(c)}
+                    data-testid={`follow-btn-${c.uid}`}
+                    className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${
+                      following
+                        ? 'bg-paper/10 text-paper ring-paper/20'
+                        : 'bg-brand text-paper ring-transparent'
+                    }`}
                   >
-                    Voltar
+                    {following ? 'Deixar de seguir' : 'Seguir'}
                   </button>
-                </span>
-              ) : (
-                <span className="flex shrink-0 items-center gap-1.5">
-                  {tab === 'followers' && !following ? (
-                    <button
-                      onClick={() => void toggleFollow(c)}
-                      data-testid={`follow-btn-${c.uid}`}
-                      className="rounded-full bg-brand px-3 py-2 text-xs font-bold text-paper active:scale-95"
-                    >
-                      Seguir de volta
-                    </button>
-                  ) : (
-                    <button
-                      onClick={() => void toggleFollow(c)}
-                      data-testid={`follow-btn-${c.uid}`}
-                      className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${
-                        following
-                          ? 'bg-paper/10 text-paper ring-paper/20'
-                          : 'bg-brand text-paper ring-transparent'
-                      }`}
-                    >
-                      {following ? 'Deixar de seguir' : 'Seguir'}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => setConfirmUid(c.uid)}
-                    data-testid={`block-btn-${c.uid}`}
-                    className="rounded-full px-2 py-2 text-xs font-bold text-red-300/90 active:scale-95"
-                    aria-label={`Bloquear ${c.name}`}
-                  >
-                    Bloquear
-                  </button>
-                </span>
-              )}
+                )}
+              </span>
             </div>
           );
         })}

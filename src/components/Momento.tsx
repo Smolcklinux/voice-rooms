@@ -12,6 +12,7 @@ import {
   unfollowUser,
 } from '../lib/social';
 import { isCloudinaryConfigured, momentImageUrl, uploadImage } from '../lib/cloudinary';
+import { displayName, getRemark } from '../lib/remarks';
 import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
 import UserProfile from './UserProfile';
@@ -80,9 +81,11 @@ export function MomentCard({
             imageUrl={post.authorAvatarUrl}
           />
           <span className="min-w-0">
-            <span className="block truncate font-bold text-paper">{post.authorName}</span>
+            <span className="block truncate font-bold text-paper">
+              {displayName(post.uid, post.authorName)}
+            </span>
             <span className="block text-xs text-faint/60">
-              UID {post.uid} • {timeAgo(post.at)}
+              {getRemark(post.uid) ? `${post.authorName} • ` : ''}UID {post.uid} • {timeAgo(post.at)}
             </span>
           </span>
         </button>
@@ -126,7 +129,7 @@ export function MomentCard({
           )}
           {comments.map((c) => (
             <p key={c.id} className="mt-2 text-sm leading-relaxed text-mist">
-              <span className="font-bold text-paper">{c.name}</span> {c.text}
+              <span className="font-bold text-paper">{displayName(c.uid, c.name)}</span> {c.text}
             </p>
           ))}
           <div className="mt-3 flex items-center gap-2">

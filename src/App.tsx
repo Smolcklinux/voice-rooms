@@ -11,6 +11,7 @@ import {
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { isBlockedByCloud, syncCoinsXp } from './lib/db';
 import { isBlocked, markAppOpen, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
+import { refreshRemarksFromCloud } from './lib/remarks';
 import AuthScreen from './components/AuthScreen';
 import Festa from './components/Festa';
 import RoomView from './components/RoomView';
@@ -66,6 +67,7 @@ export default function App() {
     setTasksOwner(profile.uid);
     markAppOpen();
     void refreshBlockedFromCloud(profile.uid);
+    void refreshRemarksFromCloud(profile.uid);
     void syncSessionProfileToCloud(profile).then((next) => {
       if (next) setProfile(next);
     });

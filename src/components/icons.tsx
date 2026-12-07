@@ -49,7 +49,8 @@ export type IconName =
   | 'eye'
   | 'shield'
   | 'filter'
-  | 'pin';
+  | 'pin'
+  | 'flag';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -343,6 +344,12 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" />
       <circle cx="12" cy="10" r="3" />
+    </>
+  ),
+  flag: (
+    <>
+      <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
+      <line x1="4" y1="22" x2="4" y2="15" />
     </>
   ),
 };

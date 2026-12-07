@@ -6,6 +6,7 @@ import {
   unblockUser,
   type BlockedUser,
 } from '../lib/social';
+import { getRemark } from '../lib/remarks';
 import { AvatarBadge, Icon } from './icons';
 
 /**
@@ -57,8 +58,8 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           <div className="py-12 text-center">
             <p className="text-base font-bold text-paper">Ninguém bloqueado</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Para bloquear alguém, abra o perfil da pessoa ou toque em Bloquear na lista de
-              seguidores.
+              Para bloquear alguém, abra o perfil da pessoa e toque na engrenagem no canto
+              superior direito.
             </p>
           </div>
         )}
@@ -66,9 +67,11 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           <div key={b.uid} className="flex items-center gap-3 border-b border-paper/5 py-3">
             <AvatarBadge name={b.name} color={b.color} size={52} imageUrl={b.avatarUrl} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold text-paper">{b.name}</span>
+              <span className="block truncate font-bold text-paper">
+                {getRemark(b.uid) ?? b.name}
+              </span>
               <span className="block text-xs text-faint/70">
-                UID {b.uid}
+                {getRemark(b.uid) ? `${b.name} • ` : ''}UID {b.uid}
                 {b.at ? ` • desde ${new Date(b.at).toLocaleDateString('pt-BR')}` : ''}
               </span>
             </span>

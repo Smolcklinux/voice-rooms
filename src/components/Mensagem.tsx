@@ -14,6 +14,7 @@ import {
   setUnread,
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
+import { displayName, getRemark } from '../lib/remarks';
 import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 import UserProfile from './UserProfile';
@@ -217,9 +218,11 @@ export default function Mensagem({
                   >
                     <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
                     <span className="min-w-0">
-                      <span className="block truncate font-bold text-paper">{c.name}</span>
+                      <span className="block truncate font-bold text-paper">
+                        {displayName(c.uid, c.name)}
+                      </span>
                       <span className="block truncate text-xs text-faint/70">
-                        UID {c.uid}
+                        {getRemark(c.uid) ? `${c.name} • ` : ''}UID {c.uid}
                         {lastMsg ? ` • ${lastMsg.text}` : ' • Toque para conversar'}
                       </span>
                     </span>
@@ -258,7 +261,9 @@ export default function Mensagem({
               <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
-                  <span className="truncate font-bold text-paper">{t.title}</span>
+                  <span className="truncate font-bold text-paper">
+                    {t.kind === 'dm' && t.contact ? displayName(t.contact.uid, t.title) : t.title}
+                  </span>
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
                     <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-brand/40">
                       Família {family.name}
@@ -383,7 +388,11 @@ function ThreadView({
           >
             <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} />
             <span className="min-w-0">
-              <span className="block truncate font-bold text-paper">{thread.title}</span>
+              <span className="block truncate font-bold text-paper">
+                {thread.kind === 'dm' && thread.contact
+                  ? displayName(thread.contact.uid, thread.title)
+                  : thread.title}
+              </span>
               <span className="block text-xs text-faint/60">
                 {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
               </span>
@@ -415,7 +424,9 @@ function ThreadView({
                   }`}
                 >
                   {!mine && thread.kind !== 'official' && (
-                    <p className="mb-0.5 text-xs font-bold text-faint">{m.from}</p>
+                    <p className="mb-0.5 text-xs font-bold text-faint">
+                      {displayName(m.fromUid ?? '', m.from)}
+                    </p>
                   )}
                   {m.text}
                 </div>

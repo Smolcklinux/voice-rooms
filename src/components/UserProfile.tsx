@@ -4,7 +4,6 @@ import { fetchRooms } from '../lib/roomsApi';
 import { getMyRoom } from '../lib/db';
 import type { Contact, MomentPost } from '../lib/social';
 import {
-  blockUser,
   followUser,
   getFollowCounts,
   getUserProfile,
@@ -13,11 +12,12 @@ import {
   isFollowing,
   listMoments,
   toggleMomentLike,
-  unblockUser,
   unfollowUser,
 } from '../lib/social';
+import { getRemark } from '../lib/remarks';
 import { levelFromXp } from '../lib/level';
 import { AvatarBadge, Icon } from './icons';
+import ProfileMenu from './ProfileMenu';
 
 /**
  * Perfil de outro usuário (aberto da lista de seguidores, da busca ou do feed).
@@ -47,7 +47,8 @@ export default function UserProfile({
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
   const [follower] = useState(() => isFollower(contact.uid));
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
-  const [confirmBlock, setConfirmBlock] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [remarkTick, setRemarkTick] = useState(0);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [moments, setMoments] = useState<MomentPost[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -107,22 +108,6 @@ export default function UserProfile({
     onFollowChange();
   };
 
-  const doBlock = async () => {
-    await blockUser(person, me.uid);
-    setBlocked(true);
-    setFollowing(false);
-    setConfirmBlock(false);
-    onFollowChange();
-    onBlockChange?.(person.uid);
-    onBack();
-  };
-
-  const doUnblock = async () => {
-    await unblockUser(person.uid, me.uid);
-    setBlocked(false);
-    onBlockChange?.(person.uid);
-  };
-
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, me.uid);
     setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
@@ -141,13 +126,29 @@ export default function UserProfile({
             <Icon name="chevronLeft" size={20} />
           </button>
           <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">Perfil</h1>
+          {!isMe && (
+            <button
+              onClick={() => setShowMenu(true)}
+              data-testid="userprofile-menu-btn"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              aria-label="Opções do perfil"
+            >
+              <Icon name="settings" size={20} />
+            </button>
+          )}
         </div>
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-6">
         <div className="flex flex-col items-center text-center">
           <AvatarBadge name={person.name} color={person.color} size={96} fontSize={40} imageUrl={person.avatarUrl} />
-          <p className="mt-4 text-xl font-bold text-paper">{person.name}</p>
+          <p key={remarkTick} className="mt-4 text-xl font-bold text-paper">
+            {/* Apelido no lugar do nome (só eu vejo); original pequeno embaixo. */}
+            {getRemark(contact.uid) ?? person.name}
+          </p>
+          {getRemark(contact.uid) && (
+            <p className="mt-0.5 text-xs text-faint/60">Nome original: {person.name}</p>
+          )}
           <p className="mt-1 text-sm text-faint/70">
             UID: <span className="font-bold text-paper">{person.uid}</span>
           </p>
@@ -170,13 +171,10 @@ export default function UserProfile({
           {!isMe ? (
             <>
               {blocked ? (
-                <button
-                  onClick={() => void doUnblock()}
-                  data-testid="userprofile-unblock-btn"
-                  className="mt-5 w-full max-w-xs rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
-                >
-                  Desbloquear
-                </button>
+                <p className="mt-5 max-w-xs text-sm leading-relaxed text-faint/70">
+                  Você bloqueou esta pessoa. Para desbloquear, use o menu (engrenagem) no topo
+                  ou a lista “Usuários bloqueados” na aba Eu.
+                </p>
               ) : (
                 <button
                   onClick={() => void toggleFollow()}
@@ -187,39 +185,6 @@ export default function UserProfile({
                 >
                   {following ? 'Deixar de seguir' : 'Seguir'}
                 </button>
-              )}
-              {!blocked && !confirmBlock && (
-                <button
-                  onClick={() => setConfirmBlock(true)}
-                  data-testid="userprofile-block-btn"
-                  className="mt-3 w-full max-w-xs rounded-xl py-2.5 text-sm font-bold text-red-300/90 active:scale-95"
-                >
-                  Bloquear
-                </button>
-              )}
-              {!blocked && confirmBlock && (
-                <div className="mt-3 w-full max-w-xs rounded-2xl bg-panel p-4 text-left ring-1 ring-red-400/30">
-                  <p className="text-sm font-bold text-paper">Bloquear {person.name}?</p>
-                  <p className="mt-1 text-xs leading-relaxed text-faint/80">
-                    Você não verá mais os posts e mensagens dele, e ele não poderá entrar na sua
-                    sala.
-                  </p>
-                  <div className="mt-3 flex gap-2">
-                    <button
-                      onClick={() => setConfirmBlock(false)}
-                      className="flex-1 rounded-full bg-paper/10 py-2.5 text-sm font-bold text-paper active:scale-95"
-                    >
-                      Cancelar
-                    </button>
-                    <button
-                      onClick={() => void doBlock()}
-                      data-testid="userprofile-block-confirm"
-                      className="flex-1 rounded-full bg-red-500 py-2.5 text-sm font-bold text-paper active:scale-95"
-                    >
-                      Bloquear
-                    </button>
-                  </div>
-                </div>
               )}
             </>
           ) : (
@@ -308,6 +273,24 @@ export default function UserProfile({
           ))}
         </div>
       </main>
+
+      {/* Menu do perfil (engrenagem): apelido, bloquear, denunciar, compartilhar, copiar UID. */}
+      {showMenu && !isMe && (
+        <ProfileMenu
+          contact={person}
+          me={me}
+          onClose={() => setShowMenu(false)}
+          onBlockChange={(uid) => {
+            setBlocked(isBlocked(person.uid));
+            setFollowing(false);
+            onFollowChange();
+            onBlockChange?.(uid);
+            // Bloqueou: fecha o perfil como antes.
+            if (uid && isBlocked(uid)) onBack();
+          }}
+          onRemarkChange={() => setRemarkTick((t) => t + 1)}
+        />
+      )}
     </div>
   );
 }

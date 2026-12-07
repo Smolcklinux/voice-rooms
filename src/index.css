@@ -91,3 +91,27 @@ body {
 .tile-enter {
   animation: tile-enter 0.25s ease-out;
 }
+
+/* Pet da tela de login: flutuação suave (desligada com "reduzir movimento"). */
+@keyframes pet-float {
+  0%,
+  100% {
+    transform: translateY(0) scale(1);
+  }
+  50% {
+    transform: translateY(-8px) scale(1.02);
+  }
+}
+
+.pet-float {
+  animation: pet-float 4s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pet-float,
+  .gift-float,
+  .tile-enter,
+  .speaking {
+    animation: none;
+  }
+}

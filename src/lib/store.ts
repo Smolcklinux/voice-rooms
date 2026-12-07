@@ -58,6 +58,10 @@ export const KEYS = {
   follows: 'fallou.social.follows.v1',
   /** Usuários bloqueados por mim (lista de { uid, name, color, avatarUrl?, at }). */
   blocked: 'fallou.social.blocked.v1',
+  /** Apelidos que eu dei (uid -> { uid, remark, at }) — só visíveis para mim. */
+  remarks: 'fallou.social.remarks.v1',
+  /** Denúncias que eu enviei (lista de Report). */
+  reports: 'fallou.social.reports.v1',
   /** Posts de Momentos criados neste aparelho. */
   moments: 'fallou.social.moments.v1',
   /** Likes dados neste aparelho (postId -> true). */

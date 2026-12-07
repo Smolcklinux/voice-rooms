@@ -865,6 +865,169 @@ export async function isBlockedByCloud(
   }
 }
 
+/* ---------------- apelidos (Parte 5b) ---------------- */
+
+/** Salva o apelido que eu dei a alguém na nuvem (upsert por dono+alvo). */
+export async function setRemarkOnCloud(
+  ownerUid: string,
+  targetUid: string,
+  remark: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('user_remarks').upsert(
+      { owner_uid: Number(ownerUid), target_uid: Number(targetUid), remark },
+      { onConflict: 'owner_uid,target_uid' },
+    );
+  } catch {
+    // o apelido local já vale — a nuvem sincroniza na próxima vez
+  }
+}
+
+/** Remove o apelido na nuvem (best-effort). */
+export async function removeRemarkOnCloud(ownerUid: string, targetUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('user_remarks')
+      .delete()
+      .eq('owner_uid', Number(ownerUid))
+      .eq('target_uid', Number(targetUid));
+  } catch {
+    // ignora
+  }
+}
+
+/** Meus apelidos na nuvem. Null = sem Supabase/falha. */
+export async function listRemarksOnCloud(
+  ownerUid: string,
+): Promise<{ uid: string; remark: string }[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('user_remarks')
+      .select('target_uid,remark')
+      .eq('owner_uid', Number(ownerUid));
+    if (error || !data) return null;
+    return (data as { target_uid: number; remark: string }[]).map((r) => ({
+      uid: String(r.target_uid),
+      remark: r.remark,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- denúncias (item 6) ---------------- */
+
+export interface CloudReport {
+  id: string;
+  reporterUid: string;
+  targetUid: string;
+  targetType: 'user' | 'room';
+  targetName: string;
+  reason: string;
+  details: string;
+  status: string;
+  at: number;
+}
+
+/**
+ * Envia a denúncia para a nuvem. Devolve a linha salva (com id e data) ou
+ * null quando sem Supabase/falha (quem chama guarda só local).
+ */
+export async function submitReportOnCloud(report: {
+  reporterUid: string;
+  targetUid: string;
+  targetType: 'user' | 'room';
+  targetName: string;
+  reason: string;
+  details: string;
+}): Promise<{ id: string } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('reports')
+      .insert({
+        reporter_uid: Number(report.reporterUid),
+        target_uid: Number(report.targetUid),
+        target_type: report.targetType,
+        target_name: report.targetName,
+        reason: report.reason,
+        details: report.details,
+        status: 'pendente',
+      })
+      .select('id')
+      .single();
+    if (error || !data) return null;
+    return { id: (data as { id: string }).id };
+  } catch {
+    return null;
+  }
+}
+
+/** Todas as denúncias (para a Moderação do admin). Null = sem Supabase/falha. */
+export async function listReportsOnCloud(): Promise<
+  import('./reports').Report[] | null
+> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('reports')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error || !data) return null;
+    return (data as {
+      id: string;
+      reporter_uid: number;
+      target_uid: number;
+      target_type: string;
+      target_name: string;
+      reason: string;
+      details: string;
+      status: string;
+      created_at: string;
+    }[]).map((r) => ({
+      id: r.id,
+      reporterUid: String(r.reporter_uid),
+      targetUid: String(r.target_uid),
+      targetType: r.target_type === 'room' ? 'room' : 'user',
+      targetName: r.target_name,
+      reason: (r.reason === 'spam' || r.reason === 'assedio' || r.reason === 'conteudo'
+        ? r.reason
+        : 'outro') as import('./reports').ReportReason,
+      details: r.details ?? '',
+      status: (r.status === 'analisada' || r.status === 'dispensada'
+        ? r.status
+        : 'pendente') as import('./reports').ReportStatus,
+      at: Date.parse(r.created_at) || Date.now(),
+      pendingSync: false,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Atualiza o status de uma denúncia (só o admin usa). Best-effort. */
+export async function updateReportStatusOnCloud(
+  id: string,
+  status: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || id.startsWith('local-')) return;
+  try {
+    await sb.from('reports').update({ status }).eq('id', id);
+  } catch {
+    // ignora
+  }
+}
+
 /**
  * Busca usuários reais por nome (parcial) ou UID numérico exato.
  * Null = sem Supabase/falha (quem chama cai para os contatos locais).

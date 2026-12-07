@@ -20,6 +20,7 @@ import {
   type Contact,
 } from '../lib/social';
 import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
+import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
@@ -944,7 +945,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} />
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 truncate font-bold text-paper">
-                        {p.meta.name}
+                        {displayName(p.meta.uid, p.meta.name)}
                         {p.meta.isHost && (
                           <span className="flex items-center gap-1 text-xs font-bold text-mist">
                             <Icon name="crown" size={13} />
@@ -1091,7 +1092,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   ) : (
                     <p key={m.id} className="py-1 text-sm leading-snug">
                       <span style={{ color: m.color }} className="font-bold">
-                        {m.from}
+                        {displayName(m.uid ?? '', m.from)}
                         {m.level ? ` • Nv.${m.level}` : ''}:
                       </span>{' '}
                       <span className="text-paper">{m.text}</span>

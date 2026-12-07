@@ -4,6 +4,7 @@ import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
 import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, type Contact } from '../lib/social';
+import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Mascot from './Mascot';
 import RechargeModal from './RechargeModal';
@@ -479,7 +480,7 @@ export default function Planet({
                     imageUrl={u.avatarUrl}
                   />
                   <span className="max-w-[76px] truncate text-[11px] font-bold text-paper">
-                    {u.name}
+                    {displayName(u.uid, u.name)}
                   </span>
                   <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-paper">
                     {compat}%

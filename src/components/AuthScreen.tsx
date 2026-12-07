@@ -13,7 +13,7 @@ import {
   verifyPassword,
 } from '../lib/auth';
 import { isSupabaseConfigured } from '../lib/supabase';
-import Mascot from './Mascot';
+import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import { Icon } from './icons';
 
 type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'privacy' | 'terms';
@@ -436,8 +436,13 @@ export default function AuthScreen({
   return (
     <div className="min-h-full bg-ink">
       <div className="mx-auto flex min-h-full max-w-md flex-col">
-        <div className="flex h-[300px] shrink-0 items-center justify-center">
-          <Mascot size={150} />
+        <div className="relative h-[300px] shrink-0 overflow-hidden">
+          <img
+            src={PET_LOGIN_IMAGE}
+            alt="Pet do Fallou Chat Voice"
+            data-testid="login-pet"
+            className="pet-float h-full w-full object-cover"
+          />
         </div>
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
           <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>
