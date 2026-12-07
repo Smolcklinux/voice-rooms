@@ -1,0 +1,110 @@
+import { getSupabase } from '../supabase';
+import type { Profile } from '../types';
+
+/**
+ * Token do LiveKit — o app nunca gera token no navegador.
+ *
+ * POST /api/livekit-token (função serverless, Fase 0) valida a sessão e a
+ * sala e assina o JWT com o segredo que só existe no painel da Vercel.
+ * A resposta traz o token E a URL do servidor — o app não precisa da
+ * variável VITE_LIVEKIT_URL. Sem token válido, o SDK cai para o PeerJS.
+ */
+
+export interface LiveKitToken {
+  token: string;
+  url: string;
+  room: string;
+  expiresIn: number;
+}
+
+export type TokenFailureReason = 'not-configured' | 'invalid' | 'unauthorized' | 'blocked' | 'network' | 'error';
+
+export interface TokenResult {
+  ok: boolean;
+  token?: LiveKitToken;
+  reason?: TokenFailureReason;
+}
+
+interface TokenCacheEntry {
+  token: LiveKitToken;
+  fetchedAt: number;
+}
+
+const cache = new Map<string, TokenCacheEntry>();
+
+function endpoint(): string {
+  // Mesmo origem em produção; em dev, o Vite faz proxy de /api? Não —
+  // o endpoint só existe na Vercel. Em dev local sem Vercel, o fetch
+  // falha e o SDK cai para o PeerJS (comportamento esperado).
+  return '/api/livekit-token';
+}
+
+async function supabaseAccessToken(): Promise<string | undefined> {
+  try {
+    const sb = getSupabase();
+    if (!sb) return undefined;
+    const { data } = await sb.auth.getSession();
+    return data.session?.access_token ?? undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Busca um token (com cache: reutiliza enquanto faltar mais de 5 min
+ * para vencer). Devolve ok:false com o motivo quando não conseguiu —
+ * nunca lança exceção.
+ */
+export async function fetchLiveKitToken(roomCode: string, profile: Profile): Promise<TokenResult> {
+  const cached = cache.get(roomCode);
+  if (cached && Date.now() - cached.fetchedAt < (cached.token.expiresIn - 300) * 1000) {
+    return { ok: true, token: cached.token };
+  }
+  let res: Response;
+  try {
+    res = await fetch(endpoint(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomCode,
+        uid: profile.uid,
+        name: profile.name,
+        avatarUrl: profile.avatarUrl ?? undefined,
+        color: profile.color,
+        accessToken: await supabaseAccessToken(),
+      }),
+    });
+  } catch {
+    return { ok: false, reason: 'network' };
+  }
+  let data: unknown;
+  try {
+    data = await res.json();
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; reason?: string };
+  if (!d.ok || !d.token || !d.url) {
+    const reason = d.reason ?? 'error';
+    if (reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
+    if (reason === 'código da sala ou UID inválido') return { ok: false, reason: 'invalid' };
+    if (reason === 'sessão inválida' || reason === 'sessão não corresponde a este usuário') {
+      return { ok: false, reason: 'unauthorized' };
+    }
+    if (reason === 'usuário bloqueado nesta sala') return { ok: false, reason: 'blocked' };
+    return { ok: false, reason: 'error' };
+  }
+  const token: LiveKitToken = {
+    token: d.token,
+    url: d.url,
+    room: d.room ?? `fallou-${roomCode}`,
+    expiresIn: d.expiresIn ?? 3600,
+  };
+  cache.set(roomCode, { token, fetchedAt: Date.now() });
+  return { ok: true, token };
+}
+
+/** Esquece o token em cache (ao sair da sala). */
+export function clearLiveKitToken(roomCode: string): void {
+  cache.delete(roomCode);
+}

@@ -1,0 +1,647 @@
+import { ParticipantEvent, Room, RoomEvent, Track } from 'livekit-client';
+import type { LocalVideoTrack, Participant, RemoteParticipant } from 'livekit-client';
+import type { ChatMessage, GiftEvent, Profile, WireMessage } from '../types';
+import { avatarInitial, randomUid } from '../types';
+import { levelFromXp } from '../level';
+import { loadAccessories } from '../social';
+import type { LeaderboardEntry, PeerState } from '../voice';
+import { fetchLiveKitToken } from './tokens';
+import type { TokenFailureReason } from './tokens';
+import { closeAudioContext, playTestTone as playTone, unlockAudioContext } from './audio';
+import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
+
+/**
+ * Motor LiveKit (principal, SFU) — implementa a mesma interface do motor
+ * PeerJS. O app nunca importa `livekit-client` direto: só este arquivo
+ * conhece o LiveKit. Se o LiveKit falhar, o SDK troca para o PeerJS
+ * sem tocar na tela da sala.
+ *
+ * Como funciona:
+ * - Token JWT vem de /api/livekit-token (Fase 0) — o segredo nunca passa
+ *   por aqui. Identidade: `fallou-<uid>`; sala: `fallou-<código>`.
+ * - Entrada como ouvinte: nada publicado. Quem sobe no palco publica
+ *   microfone + câmera (o host tenta subir na hora, como no PeerJS).
+ * - Assento é regra de negócio do Fallou (SeatStore/Supabase) — aqui o
+ *   assento só viaja nos sinais do canal de dados e no mapa local
+ *   `seatByUid`, para salas sem Supabase.
+ * - Chat e presentes, em salas sem Supabase, trafegam pelo canal de
+ *   dados do LiveKit (tópico `fallou-wire`), com o mesmo formato do
+ *   PeerJS. Em salas com Supabase, o chat vai pelo banco (como hoje).
+ * - Quem fala vem de `isSpeaking` do LiveKit (sem AnalyserNode manual).
+ * - O vídeo remoto é mudo e o som vem do mesmo MediaStream combinado
+ *   (áudio + vídeo) que a sala já usa no VideoTile.
+ *
+ * Limites honestos desta implementação:
+ * - O efeito de entrada (item 9) de outros participantes não viaja no
+ *   LiveKit (no PeerJS ele ia no hello/roster); só o meu efeito aparece
+ *   quando eu subo. O resto dos efeitos da sala continua igual.
+ * - O token dura 1h; se a sala passar disso e a conexão cair, o SDK
+ *   pede um token novo só na próxima entrada (o LiveKit renova a
+ *   sessão sozinho enquanto estiver conectado).
+ */
+
+const WIRE_TOPIC = 'fallou-wire';
+
+interface LiveKitMeta {
+  uid?: string;
+  avatarUrl?: string | null;
+  color?: string | null;
+}
+
+export interface LiveKitEngineOptions {
+  /** UID do host da sala (para marcar o trono/coroa nos outros). Sem ele, ninguém aparece como host. */
+  hostUid?: string;
+}
+
+export class LiveKitEngine implements MediaEngine {
+  private roomCode: string;
+  private profile: Profile;
+  private isHost: boolean;
+  private cb: MediaEngineCallbacks;
+  private hostUid?: string;
+
+  private room: Room | null = null;
+  private selfIdentity = '';
+  private facingMode: 'user' | 'environment' = 'user';
+  private destroyed = false;
+
+  /** Motivo da última falha ao buscar o token (para o SDK decidir o aviso). */
+  lastTokenReason: TokenFailureReason | null = null;
+
+  private chat: ChatMessage[] = [];
+  private giftTotals = new Map<string, LeaderboardEntry>();
+  private giftFeed: GiftEvent[] = [];
+  private seatByUid = new Map<string, number>();
+  /** MediaStream combinado (áudio + vídeo) por participante — estável, só troca as trilhas. */
+  private streams = new Map<string, MediaStream>();
+  private speakingHandlers = new Map<string, () => void>();
+
+  constructor(
+    roomCode: string,
+    profile: Profile,
+    isHost: boolean,
+    cb: MediaEngineCallbacks,
+    opts?: LiveKitEngineOptions,
+  ) {
+    this.roomCode = roomCode;
+    this.profile = profile;
+    this.isHost = isHost;
+    this.cb = cb;
+    this.hostUid = opts?.hostUid;
+  }
+
+  get myPeerId(): string {
+    return this.selfIdentity;
+  }
+
+  get stream(): MediaStream | null {
+    return this.streams.get(this.selfIdentity) ?? null;
+  }
+
+  async start(): Promise<void> {
+    const res = await fetchLiveKitToken(this.roomCode, this.profile);
+    if (!res.ok || !res.token) {
+      this.lastTokenReason = res.reason ?? 'error';
+      throw new Error(`livekit-token:${this.lastTokenReason}`);
+    }
+    this.lastTokenReason = null;
+    const room = new Room({ adaptiveStream: true, dynacast: true });
+    this.room = room;
+    this.attachRoomEvents(room);
+    await room.connect(res.token.url, res.token.token);
+    this.selfIdentity = room.localParticipant.identity;
+    this.attachSpeaking(room.localParticipant);
+    this.pushSystem(`${this.profile.name} entrou na sala`);
+    // Host tenta subir no palco na hora (como no PeerJS); sem mídia,
+    // entra como ouvinte e sobe depois pelo botão.
+    if (this.isHost) {
+      await this.acquireStageMedia();
+    }
+    this.emit();
+  }
+
+  leave(): void {
+    this.destroyed = true;
+    const room = this.room;
+    this.room = null;
+    if (room) {
+      void room.disconnect(true).catch(() => undefined);
+    }
+    // Os listeners de fala morrem com a sala descartada; aqui só limpo o mapa.
+    this.speakingHandlers.clear();
+    this.streams.clear();
+    closeAudioContext();
+  }
+
+  // ---------- mídia local ----------
+
+  /**
+   * Publica microfone (obrigatório) e câmera (melhor esforço). false =
+   * sem microfone — o usuário fica na plateia.
+   */
+  private async acquireStageMedia(): Promise<boolean> {
+    const room = this.room;
+    if (!room) return false;
+    try {
+      const pub = await room.localParticipant.setMicrophoneEnabled(true, {
+        echoCancellation: true,
+        noiseSuppression: true,
+      });
+      if (!pub) return false;
+    } catch {
+      return false;
+    }
+    try {
+      await room.localParticipant.setTrackEnabled(Track.Source.Camera, true, {
+        facingMode: this.facingMode,
+      });
+    } catch {
+      // sem câmera: o palco continua só com voz
+    }
+    this.rebuildStream(room.localParticipant);
+    return true;
+  }
+
+  async goOnStage(): Promise<boolean> {
+    if (this.isOnStage()) return true;
+    const ok = await this.acquireStageMedia();
+    if (ok) this.emit();
+    return ok;
+  }
+
+  async enterStage(): Promise<boolean> {
+    return this.goOnStage();
+  }
+
+  leaveStage(): void {
+    const room = this.room;
+    if (!room) return;
+    const lp = room.localParticipant;
+    const mic = lp.getTrackPublication(Track.Source.Microphone);
+    const cam = lp.getTrackPublication(Track.Source.Camera);
+    const stops: Promise<unknown>[] = [];
+    if (mic?.track) stops.push(lp.unpublishTrack(mic.track, true).catch(() => undefined));
+    if (cam?.track) stops.push(lp.unpublishTrack(cam.track, true).catch(() => undefined));
+    void Promise.all(stops).then(() => {
+      if (!this.destroyed) {
+        this.rebuildStream(lp);
+        this.emit();
+      }
+    });
+    this.rebuildStream(lp);
+    this.emit();
+  }
+
+  private isOnStage(): boolean {
+    const room = this.room;
+    if (!room) return false;
+    return room.localParticipant.getTrackPublication(Track.Source.Microphone) !== undefined;
+  }
+
+  setMic(on: boolean): void {
+    const room = this.room;
+    if (!room) return;
+    void room.localParticipant
+      .setMicrophoneEnabled(on)
+      .then(() => {
+        if (!this.destroyed) this.emit();
+      })
+      .catch(() => undefined);
+  }
+
+  setCam(on: boolean): void {
+    const room = this.room;
+    if (!room) return;
+    void room.localParticipant
+      .setTrackEnabled(Track.Source.Camera, on, { facingMode: this.facingMode })
+      .then(() => {
+        if (!this.destroyed) {
+          this.rebuildStream(room.localParticipant);
+          this.emit();
+        }
+      })
+      .catch(() => undefined);
+  }
+
+  async switchCamera(): Promise<void> {
+    const room = this.room;
+    if (!room) return;
+    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+    const pub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const track = pub?.track as LocalVideoTrack | undefined;
+    if (!track) return;
+    try {
+      await track.restartTrack({ facingMode: this.facingMode });
+      this.rebuildStream(room.localParticipant);
+      this.emit();
+    } catch {
+      this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
+    }
+  }
+
+  // ---------- ações do host ----------
+
+  hostMute(peerId: string): void {
+    if (!this.isHost) return;
+    void this.publishWire({ type: 'mute', targetId: peerId }, [peerId]);
+  }
+
+  hostKick(peerId: string): void {
+    if (!this.isHost || peerId === this.selfIdentity) return;
+    void this.publishWire({ type: 'kick', targetId: peerId }, [peerId]);
+  }
+
+  removeFromStage(peerId: string): void {
+    if (!this.isHost || peerId === this.selfIdentity) return;
+    void this.publishWire({ type: 'stage-remove', peerId });
+  }
+
+  // ---------- chat / presentes ----------
+
+  sendChat(text: string): void {
+    const msg: ChatMessage = {
+      id: randomUid(),
+      from: this.profile.name,
+      avatar: this.profile.avatar,
+      color: this.profile.color,
+      text,
+      at: Date.now(),
+      uid: this.profile.uid,
+      level: levelFromXp(this.profile.xp ?? 0).level,
+    };
+    this.chat.push(msg);
+    if (this.chat.length > 200) this.chat = this.chat.slice(-200);
+    void this.publishWire({ type: 'chat', msg });
+    this.emit();
+  }
+
+  sendVoiceMessage(audioUrl: string, duration: number): void {
+    const msg: ChatMessage = {
+      id: randomUid(),
+      from: this.profile.name,
+      avatar: this.profile.avatar,
+      color: this.profile.color,
+      text: '',
+      audioUrl,
+      audioDuration: duration,
+      at: Date.now(),
+      uid: this.profile.uid,
+      level: levelFromXp(this.profile.xp ?? 0).level,
+    };
+    this.chat.push(msg);
+    if (this.chat.length > 200) this.chat = this.chat.slice(-200);
+    void this.publishWire({ type: 'chat', msg });
+    this.emit();
+  }
+
+  sendGift(event: GiftEvent): void {
+    this.applyGift(event);
+    void this.publishWire({ type: 'gift', event });
+    this.cb.onGift(event);
+  }
+
+  private applyGift(event: GiftEvent): void {
+    this.giftFeed.push(event);
+    if (this.giftFeed.length > 50) this.giftFeed = this.giftFeed.slice(-50);
+    const key = event.toPeerId;
+    const peer = this.findPeerMeta(key);
+    const cur = this.giftTotals.get(key) ?? {
+      name: event.toName,
+      avatar: event.toName.charAt(0).toUpperCase(),
+      avatarUrl: peer?.avatarUrl,
+      color: peer?.color ?? '#a855f7',
+      total: 0,
+      count: 0,
+    };
+    cur.total += event.price;
+    cur.count += 1;
+    this.giftTotals.set(key, cur);
+    this.emit();
+  }
+
+  // ---------- sinais de assento (canal de dados) ----------
+
+  sendSeatSignal(msg: SeatSignal): void {
+    if (msg.type === 'seat-request') {
+      void this.publishWire({ type: 'stage-request', peerId: this.selfIdentity });
+      return;
+    }
+    const peerId = this.identityForUid(msg.uid);
+    if (!peerId) return;
+    if (msg.type === 'seat-approved') {
+      void this.publishWire({ type: 'seat', peerId, seat: msg.seat });
+      return;
+    }
+    void this.publishWire({ type: 'seat', peerId, seat: -1 });
+  }
+
+  private identityForUid(uid: string): string | null {
+    const room = this.room;
+    if (!room) return null;
+    const target = `fallou-${uid}`;
+    if (room.localParticipant.identity === target) return target;
+    for (const p of room.remoteParticipants.values()) {
+      if (p.identity === target) return target;
+    }
+    return null;
+  }
+
+  private async publishWire(msg: WireMessage, destinationIdentities?: string[]): Promise<void> {
+    const room = this.room;
+    if (!room) return;
+    try {
+      await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(msg)), {
+        reliable: true,
+        topic: WIRE_TOPIC,
+        destinationIdentities,
+      });
+    } catch {
+      // sem conexão de dados — a mensagem local já foi aplicada
+    }
+  }
+
+  private handleData(payload: Uint8Array, sender: Participant | undefined, topic?: string): void {
+    if (this.destroyed || topic !== WIRE_TOPIC) return;
+    let msg: WireMessage;
+    try {
+      msg = JSON.parse(new TextDecoder().decode(payload)) as WireMessage;
+    } catch {
+      return;
+    }
+    switch (msg.type) {
+      case 'chat': {
+        this.chat.push(msg.msg);
+        if (this.chat.length > 200) this.chat = this.chat.slice(-200);
+        this.emit();
+        break;
+      }
+      case 'gift': {
+        this.applyGift(msg.event);
+        this.cb.onGift(msg.event);
+        break;
+      }
+      case 'mute': {
+        if (msg.targetId === this.selfIdentity) {
+          this.setMic(false);
+          this.pushSystem('O host te mutou');
+        }
+        break;
+      }
+      case 'kick': {
+        if (msg.targetId === this.selfIdentity) this.cb.onKicked();
+        break;
+      }
+      case 'stage-remove': {
+        if (msg.peerId === this.selfIdentity) {
+          this.leaveStage();
+          this.cb.onRemovedFromStage?.();
+        }
+        break;
+      }
+      case 'seat': {
+        if (msg.seat === -1) {
+          if (msg.peerId === this.selfIdentity) this.cb.onStageDenied();
+          break;
+        }
+        this.seatByUid.set(msg.peerId, msg.seat);
+        if (msg.peerId === this.selfIdentity) this.cb.onSeatGranted?.(msg.seat);
+        this.emit();
+        break;
+      }
+      case 'stage-request': {
+        if (!this.isHost || !sender) break;
+        const meta = this.metaFromParticipant(sender);
+        this.cb.onSeatSignal?.({
+          type: 'seat-request',
+          uid: meta.uid,
+          name: meta.name,
+          avatarUrl: meta.avatarUrl,
+          color: meta.color,
+        });
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  // ---------- participantes / snapshot ----------
+
+  private parseMeta(p: Participant): LiveKitMeta {
+    try {
+      return JSON.parse(p.metadata ?? '{}') as LiveKitMeta;
+    } catch {
+      return {};
+    }
+  }
+
+  private metaFromParticipant(p: Participant): {
+    peerId: string;
+    uid: string;
+    name: string;
+    avatar: string;
+    avatarUrl?: string;
+    color: string;
+    isHost: boolean;
+    seat: number;
+    onStage: boolean;
+    micOn: boolean;
+    camOn: boolean;
+    entryEffect?: string;
+  } {
+    const meta = this.parseMeta(p);
+    const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
+    const name = p.name || `UID ${uid}`;
+    const micPub = p.getTrackPublication(Track.Source.Microphone);
+    const camPub = p.getTrackPublication(Track.Source.Camera);
+    const onStage = micPub !== undefined;
+    const assigned = this.seatByUid.get(p.identity);
+    return {
+      peerId: p.identity,
+      uid,
+      name,
+      avatar: avatarInitial(name),
+      avatarUrl: meta.avatarUrl ?? undefined,
+      color: meta.color ?? '#a855f7',
+      isHost: this.hostUid !== undefined ? uid === this.hostUid : p.identity === this.selfIdentity && this.isHost,
+      seat: assigned ?? 8,
+      onStage,
+      micOn: micPub !== undefined && !micPub.isMuted,
+      camOn: camPub !== undefined && !camPub.isMuted,
+      entryEffect:
+        p.identity === this.selfIdentity ? loadAccessories().equipped['entry'] : undefined,
+    };
+  }
+
+  private findPeerMeta(peerId: string): { avatarUrl?: string; color: string } | null {
+    const room = this.room;
+    if (!room) return null;
+    const all: Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
+    const p = all.find((x) => x.identity === peerId);
+    if (!p) return null;
+    const meta = this.parseMeta(p);
+    return { avatarUrl: meta.avatarUrl ?? undefined, color: meta.color ?? '#a855f7' };
+  }
+
+  /** Reconstrói o MediaStream combinado do participante (áudio + vídeo). */
+  private rebuildStream(p: Participant): void {
+    let stream = this.streams.get(p.identity);
+    if (!stream) {
+      stream = new MediaStream();
+      this.streams.set(p.identity, stream);
+    }
+    const wanted = new Set<MediaStreamTrack>();
+    const audio = p.getTrackPublication(Track.Source.Microphone)?.track;
+    if (audio?.mediaStreamTrack) wanted.add(audio.mediaStreamTrack);
+    const video = p.getTrackPublication(Track.Source.Camera)?.track;
+    if (video?.mediaStreamTrack) wanted.add(video.mediaStreamTrack);
+    for (const t of stream.getTracks()) {
+      if (!wanted.has(t)) stream.removeTrack(t);
+    }
+    for (const t of wanted) {
+      if (!stream.getTracks().includes(t)) stream.addTrack(t);
+    }
+  }
+
+  private attachSpeaking(p: Participant): void {
+    if (this.speakingHandlers.has(p.identity)) return;
+    const handler = () => {
+      if (!this.destroyed) this.emit();
+    };
+    this.speakingHandlers.set(p.identity, handler);
+    p.on(ParticipantEvent.IsSpeakingChanged, handler);
+  }
+
+  private detachSpeaking(p: Participant): void {
+    const handler = this.speakingHandlers.get(p.identity);
+    if (handler) {
+      p.off(ParticipantEvent.IsSpeakingChanged, handler);
+      this.speakingHandlers.delete(p.identity);
+    }
+  }
+
+  private attachRoomEvents(room: Room): void {
+    room.on(RoomEvent.ParticipantConnected, (p: RemoteParticipant) => {
+      this.attachSpeaking(p);
+      this.rebuildStream(p);
+      this.pushSystem(`${p.name || 'Alguém'} entrou na sala`);
+      this.emit();
+    });
+    room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
+      this.detachSpeaking(p);
+      this.streams.delete(p.identity);
+      this.pushSystem(`${p.name || 'Alguém'} saiu da sala`);
+      this.emit();
+    });
+    room.on(RoomEvent.TrackSubscribed, (_track, _pub, p: Participant) => {
+      this.rebuildStream(p);
+      this.emit();
+    });
+    room.on(RoomEvent.TrackUnsubscribed, (_track, _pub, p: Participant) => {
+      this.rebuildStream(p);
+      this.emit();
+    });
+    room.on(RoomEvent.TrackMuted, (_pub, p: Participant) => {
+      this.rebuildStream(p);
+      this.emit();
+    });
+    room.on(RoomEvent.TrackUnmuted, (_pub, p: Participant) => {
+      this.rebuildStream(p);
+      this.emit();
+    });
+    room.on(RoomEvent.LocalTrackPublished, () => {
+      this.rebuildStream(room.localParticipant);
+      this.emit();
+    });
+    room.on(RoomEvent.LocalTrackUnpublished, () => {
+      this.rebuildStream(room.localParticipant);
+      this.emit();
+    });
+    room.on(RoomEvent.DataReceived, (payload, sender, _kind, topic) => {
+      this.handleData(payload, sender, topic);
+    });
+    room.on(RoomEvent.Reconnected, () => {
+      this.emit();
+    });
+    room.on(RoomEvent.Disconnected, () => {
+      if (!this.destroyed) this.cb.onDisconnected?.();
+    });
+  }
+
+  private pushSystem(text: string): void {
+    this.chat.push({
+      id: randomUid(),
+      from: 'Fallou',
+      avatar: '',
+      color: '#a855f7',
+      text,
+      at: Date.now(),
+      system: true,
+    });
+    if (this.chat.length > 200) this.chat = this.chat.slice(-200);
+    this.emit();
+  }
+
+  private emit(): void {
+    const room = this.room;
+    if (!room || this.destroyed) return;
+    const all: Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
+    const peers: PeerState[] = all.map((p) => {
+      this.rebuildStream(p);
+      return {
+        meta: this.metaFromParticipant(p),
+        stream: this.streams.get(p.identity) ?? null,
+        speaking: p.isSpeaking,
+      };
+    });
+    // Assentos de palco: quem tem assento atribuído usa ele; quem está no
+    // palco sem assento (só LiveKit, sem Supabase) ganha o primeiro livre
+    // para exibição. A plateia é renumerada 8+ por ordem.
+    const taken = new Set<number>();
+    for (const p of peers) {
+      if (p.meta.seat < 8) taken.add(p.meta.seat);
+    }
+    for (const p of peers) {
+      if (p.meta.onStage && p.meta.seat >= 8) {
+        let free: number | null = null;
+        for (let s = 0; s < 8; s++) {
+          if (!taken.has(s)) {
+            free = s;
+            break;
+          }
+        }
+        if (free !== null) {
+          p.meta.seat = free;
+          taken.add(free);
+        }
+      }
+    }
+    let audienceSeat = 8;
+    for (const p of peers) {
+      if (!p.meta.onStage) p.meta.seat = audienceSeat++;
+    }
+    peers.sort((a, b) => a.meta.seat - b.meta.seat);
+    const leaderboard = [...this.giftTotals.values()].sort((a, b) => b.total - a.total);
+    const self = peers.find((p) => p.meta.peerId === this.selfIdentity);
+    const hostIdentity = this.hostUid !== undefined ? `fallou-${this.hostUid}` : this.selfIdentity;
+    this.cb.onSnapshot({
+      selfId: this.selfIdentity,
+      hostId: hostIdentity,
+      onStage: self?.meta.onStage ?? false,
+      peers,
+      chat: [...this.chat],
+      gifts: [...this.giftFeed],
+      leaderboard,
+    });
+  }
+
+  // ---------- áudio de saída ----------
+
+  unlockAudio(): void {
+    unlockAudioContext();
+  }
+
+  playTestTone(): void {
+    playTone();
+  }
+}

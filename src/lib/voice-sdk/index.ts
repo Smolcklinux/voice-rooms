@@ -1,0 +1,379 @@
+import { loadLockedSeats, saveLockedSeats } from '../roomExtras';
+import type { GiftEvent } from '../types';
+import type { RoomSnapshot } from '../voice';
+import { LiveKitEngine } from './engine-livekit';
+import { PeerJSEngine } from './engine-peerjs';
+import { SeatStore } from './seats';
+import { markQuotaWarned, quotaExhausted, quotaShouldWarn, recordLiveKitMinutes } from './quota';
+import { clearLiveKitToken } from './tokens';
+import { playTestTone as playTone, unlockAudioContext } from './audio';
+import type {
+  EngineKind,
+  MediaEngine,
+  MediaEngineCallbacks,
+  SdkSnapshot,
+  SeatSignal,
+  VoiceSdk,
+  VoiceSdkOptions,
+} from './types';
+
+/**
+ * SDK de voz próprio do Fallou Chat Voice — composição.
+ *
+ * O app (RoomView) só fala com `createVoiceSdk()`. Por dentro, o SDK
+ * compõe um motor de mídia (LiveKit ou PeerJS) + o SeatStore (assentos
+ * estilo ZEGOCLOUD, no Supabase quando a sala está no banco).
+ *
+ * Ordem de entrada:
+ * 1. Tenta o LiveKit (token de /api/livekit-token). Se o token falhar
+ *    por falta de configuração, cai em silêncio para o PeerJS (é o
+ *    esperado em dev local). Se falhar por outro motivo, avisa com um
+ *    toast e usa o PeerJS. Se a cota gratuita acabou, nem tenta.
+ * 2. Se o LiveKit cair depois de conectado, o SDK mostra o erro (a
+ *    tela pede para entrar de novo; na próxima entrada, se o LiveKit
+ *    continuar fora, o fallback acontece sozinho).
+ * 3. O PeerJS nunca é removido — é o modo compatível e o motor de
+ *    emergência (Fase 3 do plano só o tira depois de 1 semana estável).
+ *
+ * Assentos: o SeatStore é a fonte de verdade quando sabe o assento do
+ * usuário (Supabase ou sinais locais). Quando não sabe, vale o assento
+ * do motor. No modo PeerJS, o motor é a fonte e o SeatStore espelha
+ * (para a nuvem); no modo LiveKit, o SeatStore manda.
+ *
+ * Preparado para celular: nada aqui importa API só de web na lógica de
+ * negócio — voz, assentos, token e cota passam por esta camada, que é
+ * a mesma que um app React Native usaria depois (só o motor por baixo
+ * muda de `livekit-client` web para o SDK do LiveKit para React Native).
+ */
+
+export function createVoiceSdk(opts: VoiceSdkOptions): VoiceSdk {
+  return new FallouVoiceSdk(opts);
+}
+
+class FallouVoiceSdk implements VoiceSdk {
+  engine: EngineKind = 'peerjs';
+
+  private opts: VoiceSdkOptions;
+  private media: MediaEngine | null = null;
+  private seats: SeatStore;
+  private locked = new Set<number>();
+  private lastEngineSnap: RoomSnapshot | null = null;
+  private lastMerged: SdkSnapshot | null = null;
+  private quotaTimer: number | null = null;
+  private destroyed = false;
+
+  constructor(opts: VoiceSdkOptions) {
+    this.opts = opts;
+    this.locked = new Set(loadLockedSeats(opts.roomCode));
+    this.seats = new SeatStore({
+      roomCode: opts.roomCode,
+      roomDbId: opts.roomDbId,
+      profile: opts.profile,
+      isHost: opts.isHost,
+      onChange: () => this.emit(),
+      onGranted: () => {
+        void this.enterStageAfterGrant();
+      },
+      onDenied: () => this.opts.cb.onStageDenied(),
+      sendSignal: (msg: SeatSignal) => {
+        this.media?.sendSeatSignal(msg);
+      },
+      occupiedSeats: () => this.stageSeats(),
+      lockedSeats: () => [...this.locked],
+    });
+  }
+
+  get myPeerId(): string {
+    return this.media?.myPeerId ?? '';
+  }
+
+  get stream(): MediaStream | null {
+    return this.media?.stream ?? null;
+  }
+
+  async start(): Promise<void> {
+    await this.seats.start();
+    // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
+    if (!quotaExhausted()) {
+      const lk = new LiveKitEngine(
+        this.opts.roomCode,
+        this.opts.profile,
+        this.opts.isHost,
+        this.mediaCallbacks(),
+        { hostUid: this.opts.hostUid },
+      );
+      try {
+        await lk.start();
+        this.media = lk;
+        this.engine = 'livekit';
+        this.startQuotaTimer();
+        this.emit();
+        return;
+      } catch {
+        // Sem token = sem configuração (dev local): cai em silêncio.
+        // Qualquer outro motivo: avisa e usa o modo compatível.
+        if (lk.lastTokenReason !== null && lk.lastTokenReason !== 'not-configured') {
+          this.opts.cb.onNotice?.(
+            'Não consegui ligar o modo de voz novo — usando o modo compatível.',
+          );
+        }
+      }
+    } else {
+      this.opts.cb.onNotice?.(
+        'Os minutos gratuitos de voz deste mês acabaram — usando o modo compatível.',
+      );
+    }
+    // 2) Fallback PeerJS (modo compatível).
+    const engine = new PeerJSEngine(
+      this.opts.roomCode,
+      this.opts.profile,
+      this.opts.isHost,
+      this.mediaCallbacks(),
+    );
+    await engine.start();
+    this.media = engine;
+    this.engine = 'peerjs';
+    this.emit();
+  }
+
+  leave(): void {
+    this.destroyed = true;
+    this.stopQuotaTimer();
+    try {
+      this.seats.stop();
+    } catch {
+      // ignora
+    }
+    try {
+      this.media?.leave();
+    } catch {
+      // ignora
+    }
+    this.media = null;
+    clearLiveKitToken(this.opts.roomCode);
+  }
+
+  // ---------- assentos ----------
+
+  requestSeat(): Promise<void> {
+    return this.seats.requestSeat();
+  }
+
+  approveSeat(uid: string): Promise<void> {
+    return this.seats.approve(uid);
+  }
+
+  rejectSeat(uid: string): Promise<void> {
+    return this.seats.reject(uid);
+  }
+
+  leaveSeat(): void {
+    void this.seats.leaveSeat();
+    this.media?.leaveStage();
+  }
+
+  lockSeat(seat: number, locked: boolean): void {
+    if (!this.opts.isHost) return;
+    if (locked) this.locked.add(seat);
+    else this.locked.delete(seat);
+    saveLockedSeats(this.opts.roomCode, [...this.locked]);
+    this.emit();
+  }
+
+  // ---------- mídia ----------
+
+  setMic(on: boolean): void {
+    this.media?.setMic(on);
+  }
+
+  setCam(on: boolean): void {
+    this.media?.setCam(on);
+  }
+
+  switchCamera(): Promise<void> {
+    return this.media?.switchCamera() ?? Promise.resolve();
+  }
+
+  hostMute(peerId: string): void {
+    if (!this.opts.isHost) return;
+    this.media?.hostMute(peerId);
+  }
+
+  hostKick(peerId: string): void {
+    if (!this.opts.isHost) return;
+    this.media?.hostKick(peerId);
+  }
+
+  sendChat(text: string): void {
+    this.media?.sendChat(text);
+  }
+
+  sendVoiceMessage(audioUrl: string, duration: number): void {
+    this.media?.sendVoiceMessage(audioUrl, duration);
+  }
+
+  sendGift(event: GiftEvent): void {
+    this.media?.sendGift(event);
+  }
+
+  unlockAudio(): void {
+    if (this.media) this.media.unlockAudio();
+    else unlockAudioContext();
+  }
+
+  playTestTone(): void {
+    if (this.media) this.media.playTestTone();
+    else playTone();
+  }
+
+  // ---------- internos ----------
+
+  private mediaCallbacks(): MediaEngineCallbacks {
+    return {
+      onSnapshot: (snap) => {
+        this.lastEngineSnap = snap;
+        this.syncSeatsFromEngine(snap);
+        this.emit();
+      },
+      onError: (msg) => this.opts.cb.onError(msg),
+      onKicked: () => this.opts.cb.onKicked(),
+      onGift: (event) => this.opts.cb.onGift(event),
+      onStageDenied: () => this.opts.cb.onStageDenied(),
+      onRemovedFromStage: () => {
+        void this.seats.setMySeat(null);
+      },
+      onStageRequest: (peerId) => {
+        const peer = this.lastEngineSnap?.peers.find((p) => p.meta.peerId === peerId);
+        if (!peer) return;
+        this.seats.handleSignal({
+          type: 'seat-request',
+          uid: peer.meta.uid,
+          name: peer.meta.name,
+          avatarUrl: peer.meta.avatarUrl,
+          color: peer.meta.color,
+        });
+      },
+      onSeatGranted: (seat) => {
+        void this.seats.setMySeat(seat);
+      },
+      onSeatSignal: (msg) => {
+        this.seats.handleSignal(msg);
+      },
+      onDisconnected: () => {
+        this.opts.cb.onError(
+          'A conexão de voz caiu. Entre na sala de novo — se o problema continuar, o app usa o modo compatível.',
+        );
+      },
+    };
+  }
+
+  /**
+   * Meu pedido foi aprovado: subo no palco (o motor pede microfone e
+   * câmera neste momento). Sem mídia, volto para a plateia.
+   */
+  private async enterStageAfterGrant(): Promise<void> {
+    if (!this.media) return;
+    const ok = await this.media.enterStage();
+    if (!ok) {
+      this.opts.cb.onNotice?.(
+        'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
+      );
+      void this.seats.leaveSeat();
+    }
+  }
+
+  /**
+   * No modo PeerJS, o motor é a fonte dos assentos: espelha no SeatStore
+   * (que persiste na nuvem). No modo LiveKit, o SeatStore manda — aqui
+   * não se faz nada.
+   */
+  private syncSeatsFromEngine(snap: RoomSnapshot): void {
+    if (this.engine !== 'peerjs') return;
+    const self = snap.peers.find((p) => p.meta.peerId === snap.selfId);
+    if (self) {
+      void this.seats.setMySeat(self.meta.onStage ? self.meta.seat : null);
+    }
+    for (const p of snap.peers) {
+      if (p.meta.peerId === snap.selfId) continue;
+      void this.seats.setSeatRemote(p.meta.uid, p.meta.onStage ? p.meta.seat : null);
+    }
+  }
+
+  private stageSeats(): number[] {
+    const snap = this.lastMerged ?? this.lastEngineSnap;
+    if (!snap) return [];
+    return snap.peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat);
+  }
+
+  private startQuotaTimer(): void {
+    this.stopQuotaTimer();
+    this.quotaTimer = window.setInterval(() => {
+      if (this.destroyed) return;
+      recordLiveKitMinutes(1);
+      if (quotaShouldWarn()) {
+        markQuotaWarned();
+        this.opts.cb.onNotice?.(
+          'Você já usou 80% dos minutos gratuitos de voz deste mês. Quando acabar, o app usa o modo compatível.',
+        );
+      }
+    }, 60_000);
+  }
+
+  private stopQuotaTimer(): void {
+    if (this.quotaTimer !== null) {
+      window.clearInterval(this.quotaTimer);
+      this.quotaTimer = null;
+    }
+  }
+
+  /**
+   * Monta o snapshot da tela: o snapshot do motor + assentos do
+   * SeatStore (quando ele sabe) + pedidos de palco + assentos trancados.
+   */
+  private emit(): void {
+    const base = this.lastEngineSnap;
+    if (!base || !this.media || this.destroyed) return;
+    // Assento ocupado destranca sozinho.
+    const occupied = new Set(base.peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat));
+    let lockedChanged = false;
+    for (const s of [...this.locked]) {
+      if (occupied.has(s)) {
+        this.locked.delete(s);
+        lockedChanged = true;
+      }
+    }
+    if (lockedChanged) saveLockedSeats(this.opts.roomCode, [...this.locked]);
+
+    const peers = base.peers.map((p) => {
+      const copy = { ...p, meta: { ...p.meta } };
+      if (!this.seats.hasSeatEntry(copy.meta.uid)) return copy;
+      const seat = this.seats.seatFor(copy.meta.uid);
+      if (seat === null) {
+        copy.meta.onStage = false;
+        copy.meta.seat = 8;
+      } else {
+        copy.meta.onStage = true;
+        copy.meta.seat = seat;
+      }
+      return copy;
+    });
+    // Renumera a plateia (8+) e ordena por assento.
+    let audienceSeat = 8;
+    for (const p of peers) {
+      if (!p.meta.onStage) p.meta.seat = audienceSeat++;
+    }
+    peers.sort((a, b) => a.meta.seat - b.meta.seat);
+    const self = peers.find((p) => p.meta.peerId === base.selfId);
+
+    this.lastMerged = {
+      ...base,
+      peers,
+      onStage: self?.meta.onStage ?? base.onStage,
+      engine: this.engine,
+      seatRequests: [...this.seats.requests],
+      seatPending: this.seats.myPending,
+      lockedSeats: [...this.locked],
+    };
+    this.opts.cb.onSnapshot(this.lastMerged);
+  }
+}

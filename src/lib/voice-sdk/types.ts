@@ -1,0 +1,160 @@
+import type { ChatMessage, GiftEvent, Profile } from '../types';
+import type { LeaderboardEntry, PeerState, RoomSnapshot } from '../voice';
+
+/**
+ * SDK de voz próprio do Fallou Chat Voice — tipos e contrato.
+ *
+ * O app (RoomView) só fala com esta interface. Por dentro, o SDK tem duas
+ * implementações do mesmo contrato: LiveKit (principal, SFU) e PeerJS
+ * (fallback, P2P). Trocar o motor não toca na tela da sala.
+ *
+ * Arquitetura preparada para celular: nada aqui importa API só de web na
+ * lógica de negócio — voz, assentos e token passam por esta camada, que é
+ * a mesma que um app React Native usaria depois (só o motor por baixo
+ * muda de `livekit-client` web para o SDK do LiveKit para React Native).
+ */
+
+export type EngineKind = 'livekit' | 'peerjs';
+
+/** Pedido de um ouvinte para subir no palco (lista do host). */
+export interface SeatRequest {
+  uid: string;
+  name: string;
+  avatarUrl?: string;
+  color: string;
+  /** Assento pedido (null = qualquer assento livre). */
+  seat: number | null;
+  at: number;
+}
+
+/**
+ * Snapshot da sala para a tela: o mesmo RoomSnapshot do motor PeerJS
+ * (peers com stream, chat, presentes, ranking) + o estado do SDK
+ * (motor ativo, pedidos de palco, pedido próprio pendente, assentos
+ * trancados pelo host).
+ */
+export interface SdkSnapshot extends RoomSnapshot {
+  engine: EngineKind;
+  seatRequests: SeatRequest[];
+  /** Meu pedido para subir está aguardando o host. */
+  seatPending: boolean;
+  lockedSeats: number[];
+}
+
+export interface SdkCallbacks {
+  onSnapshot: (snap: SdkSnapshot) => void;
+  onError: (msg: string) => void;
+  onKicked: () => void;
+  onGift: (event: GiftEvent) => void;
+  /** O host negou minha subida ao palco. */
+  onStageDenied: () => void;
+  /** Aviso leve (toast) — ex.: caiu para o modo compatível. */
+  onNotice?: (msg: string) => void;
+}
+
+export interface VoiceSdk {
+  readonly engine: EngineKind;
+  /** Identidade do usuário local na sala (peerId no PeerJS, fallou-<uid> no LiveKit). */
+  readonly myPeerId: string;
+  /** Stream local (microfone/câmera) — null quando ouvinte. */
+  readonly stream: MediaStream | null;
+
+  /** Entra na sala como ouvinte (sem microfone/câmera). */
+  start(): Promise<void>;
+  leave(): void;
+
+  /** Ouvinte pede para subir no palco (vai para a lista do host). */
+  requestSeat(): Promise<void>;
+  /** O host aprova o pedido (o assento é o primeiro livre). */
+  approveSeat(uid: string): Promise<void>;
+  /** O host recusa o pedido. */
+  rejectSeat(uid: string): Promise<void>;
+  /** Desce do palco para a plateia. */
+  leaveSeat(): void;
+
+  setMic(on: boolean): void;
+  setCam(on: boolean): void;
+  switchCamera(): Promise<void>;
+  /** O host muta alguém do palco. */
+  hostMute(peerId: string): void;
+  /** O host expulsa alguém da sala. */
+  hostKick(peerId: string): void;
+  /** O host tranca/destranca um assento numerado (0-7). */
+  lockSeat(seat: number, locked: boolean): void;
+
+  sendChat(text: string): void;
+  sendVoiceMessage(audioUrl: string, duration: number): void;
+  sendGift(event: GiftEvent): void;
+
+  /** Gesto do usuário: desbloqueia a saída de áudio do aparelho. */
+  unlockAudio(): void;
+  /** Tom curto de teste (880 Hz). */
+  playTestTone(): void;
+}
+
+export interface VoiceSdkOptions {
+  roomCode: string;
+  /** id (uuid) da sala no Supabase — sem ele, a sala é só local. */
+  roomDbId?: string;
+  /** UID do host da sala (para o motor LiveKit marcar o trono/coroa). */
+  hostUid?: string;
+  profile: Profile;
+  isHost: boolean;
+  cb: SdkCallbacks;
+}
+
+/** Sinais de assento pelo canal de dados do motor (salas só locais). */
+export type SeatSignal =
+  | { type: 'seat-request'; uid: string; name: string; avatarUrl?: string; color: string }
+  | { type: 'seat-approved'; uid: string; seat: number }
+  | { type: 'seat-denied'; uid: string };
+
+/** Callbacks que um motor de mídia entrega ao SDK. */
+export interface MediaEngineCallbacks {
+  onSnapshot: (snap: RoomSnapshot) => void;
+  onError: (msg: string) => void;
+  onKicked: () => void;
+  onGift: (event: GiftEvent) => void;
+  onStageDenied: () => void;
+  /** O host me tirou do palco (voltei para a plateia). */
+  onRemovedFromStage?: () => void;
+  /** A sala LiveKit caiu depois de conectada (o SDK mostra o erro). */
+  onDisconnected?: () => void;
+  /** (PeerJS) Um ouvinte pediu para subir — o host aprova/recusa. */
+  onStageRequest?: (peerId: string) => void;
+  /** (PeerJS) O host aprovou minha subida; o assento é o número dado. */
+  onSeatGranted?: (seat: number) => void;
+  /** Sinal de assento recebido pelo canal de dados do motor. */
+  onSeatSignal?: (msg: SeatSignal) => void;
+}
+
+/**
+ * Motor de mídia (voz/vídeo/chat/presentes dentro da sala). O SDK compõe
+ * um motor + o SeatStore; a tela nunca vê o motor direto.
+ */
+export interface MediaEngine {
+  readonly myPeerId: string;
+  readonly stream: MediaStream | null;
+  start(): Promise<void>;
+  leave(): void;
+  sendChat(text: string): void;
+  sendVoiceMessage(audioUrl: string, duration: number): void;
+  sendGift(event: GiftEvent): void;
+  /** Host: sobe no palco na hora. Ouvinte: comportamento do motor (o SDK usa requestSeat). */
+  goOnStage(): Promise<boolean>;
+  /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */
+  enterStage(): Promise<boolean>;
+  leaveStage(): void;
+  setMic(on: boolean): void;
+  setCam(on: boolean): void;
+  switchCamera(): Promise<void>;
+  hostMute(peerId: string): void;
+  hostKick(peerId: string): void;
+  removeFromStage(peerId: string): void;
+  unlockAudio(): void;
+  playTestTone(): void;
+  /** Envia um sinal de assento pelo transporte do motor (salas só locais). */
+  sendSeatSignal(msg: SeatSignal): void;
+}
+
+export type { ChatMessage, GiftEvent, LeaderboardEntry, PeerState, Profile, RoomSnapshot };
