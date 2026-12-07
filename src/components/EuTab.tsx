@@ -25,6 +25,8 @@ import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RoomEdit from './RoomEdit';
 import FollowList from './FollowList';
 import BlockedList from './BlockedList';
+import NotificationsPanel from './NotificationsPanel';
+import { loadNotifPrefs, pushStatus } from '../lib/push';
 import ModerationPanel from './ModerationPanel';
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
@@ -71,6 +73,7 @@ type Panel =
   | 'dynamics'
   | 'followers'
   | 'blocked'
+  | 'notifications'
   | 'moderation'
   | 'avatar';
 
@@ -491,6 +494,31 @@ export default function EuTab({
               <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
             </button>
 
+            <button
+              onClick={() => setPanel('notifications')}
+              data-testid="eu-notifications-card"
+              className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
+                <Icon name="bell" size={20} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold text-paper">Notificações</span>
+                <span className="block text-sm text-faint/70">
+                  {pushStatus() === 'on'
+                    ? 'Ativadas — seguidores, presentes, convites e mensagens'
+                    : pushStatus() === 'denied'
+                      ? 'Permissão negada no navegador'
+                      : pushStatus() === 'unsupported'
+                        ? 'Não suportado neste aparelho'
+                        : loadNotifPrefs().enabled
+                          ? 'Ativando — falta a chave do servidor'
+                          : 'Desativadas — seguir, presente, convite e mensagem'}
+                </span>
+              </span>
+              <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
+            </button>
+
             {profile.isAdmin && (
               <button
                 onClick={() => setPanel('moderation')}
@@ -542,6 +570,9 @@ export default function EuTab({
       )}
       {panel === 'blocked' && (
         <BlockedList me={profile} onClose={() => setPanel('none')} />
+      )}
+      {panel === 'notifications' && (
+        <NotificationsPanel me={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'moderation' && (
         <ModerationPanel me={profile} onClose={() => setPanel('none')} />

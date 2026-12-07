@@ -84,6 +84,10 @@ export const KEYS = {
   joinedRooms: 'fallou.social.joinedRooms.v1',
   /** Chaves de efeitos da sala (item 9): { entryEffect, giftSound }. */
   roomFx: 'fallou.room.fx.v1',
+  /** Preferências de notificações push (item 10): { enabled, follow, gift, invite, message }. */
+  notif: 'fallou.notif.prefs.v1',
+  /** Inscrição push deste aparelho (item 10, espelho local da tabela push_subscriptions). */
+  pushSub: 'fallou.notif.sub.v1',
   /** Visitantes do perfil: 0 até existir dado real (só cresce com dado real). */
   visitors: 'fallou.social.visitors.v1',
 } as const;

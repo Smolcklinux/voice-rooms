@@ -668,6 +668,74 @@ export async function syncRoomFx(
   }
 }
 
+/* ---------------- notificações push (item 10) ---------------- */
+
+export interface PushSubscriptionRow {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  types: Record<string, boolean>;
+}
+
+/** Guarda/atualiza a inscrição push do usuário (tabela push_subscriptions, migração 007). */
+export async function savePushSubscription(
+  uid: string,
+  sub: { endpoint: string; p256dh: string; auth: string },
+  types: Record<string, boolean>,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('push_subscriptions').upsert(
+      { uid: Number(uid), endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, types },
+      { onConflict: 'uid,endpoint' },
+    );
+  } catch {
+    // ignora — a inscrição local continua valendo
+  }
+}
+
+/** Apaga a inscrição push deste aparelho. */
+export async function deletePushSubscription(uid: string, endpoint: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('push_subscriptions').delete().eq('uid', Number(uid)).eq('endpoint', endpoint);
+  } catch {
+    // ignora
+  }
+}
+
+/** Lista as inscrições push de um usuário (quem dispara o evento lê daqui). */
+export async function listPushSubscriptions(uid: string): Promise<PushSubscriptionRow[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('push_subscriptions')
+      .select('endpoint, p256dh, auth, types')
+      .eq('uid', Number(uid));
+    if (error || !data) return null;
+    return (data as PushSubscriptionRow[]).filter((r) => r.endpoint && r.p256dh && r.auth);
+  } catch {
+    return null;
+  }
+}
+
+/** Espelha as preferências de notificação no perfil (coluna notif_prefs, migração 007). */
+export async function syncNotifPrefs(
+  uid: string,
+  prefs: { enabled: boolean; follow: boolean; gift: boolean; invite: boolean; message: boolean },
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('profiles').update({ notif_prefs: prefs }).eq('uid', Number(uid));
+  } catch {
+    // ignora — o valor local continua valendo
+  }
+}
+
 /* ---------------- social (Parte 3): follows, busca, momentos, tarefas ---------------- */
 
 /**

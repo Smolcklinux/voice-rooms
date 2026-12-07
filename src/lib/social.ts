@@ -1,6 +1,8 @@
 import { KEYS, store } from './store';
 import { randomUid, type Gender, type Language } from './types';
 import * as db from './db';
+import { loadSessionProfile } from './auth';
+import { notifyUser } from './push';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -113,6 +115,9 @@ export async function followUser(c: Contact, myUid: string): Promise<void> {
     saveFollows(s);
   }
   await db.followOnCloud(myUid, c.uid);
+  // Push (item 10): avisa quem foi seguido (best-effort, nunca trava o seguir).
+  const myName = loadSessionProfile()?.name ?? 'Alguém';
+  void notifyUser(c.uid, myUid, 'follow', 'Novo seguidor', `${myName} começou a seguir você.`, '/');
 }
 
 /** Deixa de seguir: atualiza local na hora e espelha no Supabase quando configurado. */
@@ -714,6 +719,9 @@ export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
+  // Push (item 10): avisa o destinatário (a DM em si continua local).
+  const myName = loadSessionProfile()?.name ?? 'Alguém';
+  void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, text.slice(0, 100), '/');
   return msg;
 }
 
@@ -730,6 +738,9 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
   };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
+  // Push (item 10): avisa o destinatário (a DM em si continua local).
+  const myName = loadSessionProfile()?.name ?? 'Alguém';
+  void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, 'Mensagem de voz', '/');
   return msg;
 }
 

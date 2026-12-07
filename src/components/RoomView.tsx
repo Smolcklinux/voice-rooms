@@ -23,6 +23,7 @@ import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } fr
 import { displayName } from '../lib/remarks';
 import { uploadAudio } from '../lib/cloudinary';
 import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
+import { notifyUser } from '../lib/push';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
 import { GiftAnimation } from './GiftAnimation';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
@@ -675,6 +676,15 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       at: Date.now(),
     };
     engine.sendGift(event);
+    // Push (item 10): avisa quem recebeu o presente (best-effort).
+    void notifyUser(
+      targetPeer.meta.uid,
+      profile.uid,
+      'gift',
+      'Presente recebido',
+      `${profile.name} te enviou ${gift.name} na sala ${roomState.name}.`,
+      '/',
+    );
     void reportGift({
       roomCode: room.code,
       giftId: gift.id,

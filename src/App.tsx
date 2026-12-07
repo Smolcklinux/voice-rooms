@@ -11,6 +11,7 @@ import {
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, syncCoinsXp } from './lib/db';
 import { isBlocked, markAppOpen, recordCallNote, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
+import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
   callPeerId,
   createCallPeer,
@@ -83,6 +84,8 @@ export default function App() {
     markAppOpen();
     void refreshBlockedFromCloud(profile.uid);
     void refreshRemarksFromCloud(profile.uid);
+    // Notificações push (item 10): revalida a inscrição na abertura do app.
+    void refreshPushSubscription(profile.uid);
     void syncSessionProfileToCloud(profile).then((next) => {
       if (next) setProfile(next);
     });
@@ -134,6 +137,18 @@ export default function App() {
         setJoinNotice('O dono desta sala bloqueou você.');
         window.setTimeout(() => setJoinNotice(''), 3000);
         return;
+      }
+      // Convite de sala (item 10): quem entra avisa o dono, que pode ter
+      // o tipo "convite" desligado — o envio em si é best-effort.
+      if (room.hostUid && room.hostUid !== profile?.uid) {
+        void notifyUser(
+          room.hostUid,
+          profile?.uid,
+          'invite',
+          'Alguém entrou na sua sala',
+          `${profile?.name ?? 'Um usuário'} entrou na sala ${room.name}.`,
+          '/',
+        );
       }
       setView({ kind: 'room', room, isHost });
     });

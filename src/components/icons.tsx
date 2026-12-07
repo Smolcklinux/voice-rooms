@@ -54,7 +54,8 @@ export type IconName =
   | 'pause'
   | 'trash'
   | 'phone'
-  | 'flag';
+  | 'flag'
+  | 'bell';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -354,6 +355,12 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z" />
       <line x1="4" y1="22" x2="4" y2="15" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+      <path d="M13.73 21a2 2 0 0 1-3.46 0" />
     </>
   ),
   play: (
