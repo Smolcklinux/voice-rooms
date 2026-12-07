@@ -11,7 +11,7 @@ import {
   toggleMomentLike,
   unfollowUser,
 } from '../lib/social';
-import { isCloudinaryConfigured, momentImageUrl, uploadImage } from '../lib/cloudinary';
+import { isCloudinaryConfigured, momentImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { displayName, getRemark } from '../lib/remarks';
 import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
@@ -251,9 +251,9 @@ export default function Momento({ profile }: { profile: Profile }) {
     setUploading(true);
     let imageUrl: string | undefined;
     if (photo) {
-      const uploaded = await uploadImage(photo);
-      if (uploaded) imageUrl = momentImageUrl(uploaded);
-      else showToast('Não consegui enviar a foto — post publicado só com texto.');
+      const result = await uploadImageDetailed(photo);
+      if (result.ok) imageUrl = momentImageUrl(result.url);
+      else showToast(`${uploadFailureMessage(result.reason)} — post publicado só com texto.`);
     }
     const post = await createMoment(
       { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },

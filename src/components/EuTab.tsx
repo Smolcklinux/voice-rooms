@@ -53,12 +53,6 @@ interface EuTabProps {
   onLogout: () => void;
 }
 
-const PROVIDER_LABEL: Record<string, string> = {
-  email: 'E-mail',
-  google: 'Google',
-  apple: 'Apple',
-};
-
 type Panel =
   | 'none'
   | 'tasks'
@@ -214,10 +208,6 @@ export default function EuTab({
                   Administrador
                 </span>
               )}
-            </p>
-            <p className="mt-0.5 text-sm text-faint/70">
-              Conta: {PROVIDER_LABEL[profile.provider] ?? profile.provider}
-              {profile.email ? ` • ${profile.email}` : ''}
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               <button

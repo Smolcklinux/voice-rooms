@@ -2,6 +2,13 @@ import { useState } from 'react';
 import type { Gender, Profile } from '../lib/types';
 import { GENDER_OPTIONS, avatarInitial } from '../lib/types';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
+import {
+  avatarImageUrl,
+  isCloudinaryConfigured,
+  uploadFailureMessage,
+  uploadImageDetailed,
+} from '../lib/cloudinary';
+import { AvatarBadge } from './icons';
 
 /**
  * Tela "Complete seu cadastro" — aparece logo após o primeiro login com
@@ -21,6 +28,28 @@ export default function CompleteProfile({
   const [age, setAge] = useState(profile.age != null ? String(profile.age) : '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Foto de perfil opcional, da galeria: vira o avatar do perfil. Se o
+  // upload falhar, mostra o erro e deixa continuar sem foto.
+  const [photoUrl, setPhotoUrl] = useState<string | undefined>(profile.avatarUrl);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const cloudConfigured = isCloudinaryConfigured();
+
+  const pickPhoto = async (f: File | null) => {
+    if (!f) return;
+    setPhotoError('');
+    setPhotoPreview(URL.createObjectURL(f));
+    setPhotoUploading(true);
+    const result = await uploadImageDetailed(f);
+    setPhotoUploading(false);
+    if (!result.ok) {
+      setPhotoError(uploadFailureMessage(result.reason));
+      setPhotoPreview('');
+      return;
+    }
+    setPhotoUrl(avatarImageUrl(result.url));
+  };
 
   const save = () => {
     const nm = name.trim();
@@ -43,7 +72,7 @@ export default function CompleteProfile({
       return;
     }
     setBusy(true);
-    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n });
+    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n, avatarUrl: photoUrl });
   };
 
   const chip = (selected: boolean) =>
@@ -74,6 +103,57 @@ export default function CompleteProfile({
           maxLength={20}
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
+
+        <label className="mt-5 block text-xs font-bold text-faint/70">
+          Foto de perfil <span className="font-normal">(opcional — da sua galeria)</span>
+        </label>
+        <div className="mt-2 flex items-center gap-3">
+          {photoPreview || photoUrl ? (
+            <img
+              src={photoPreview || photoUrl}
+              alt="Foto de perfil"
+              className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-paper/30"
+            />
+          ) : (
+            <AvatarBadge name={name || profile.name} color={profile.color} size={64} fontSize={26} />
+          )}
+          <div className="flex flex-1 flex-col gap-2">
+            <label
+              className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+                cloudConfigured ? 'bg-panel text-paper ring-paper/10' : 'bg-panel text-faint/50 ring-paper/10'
+              }`}
+            >
+              {photoUploading ? 'Enviando...' : 'Escolher foto da galeria'}
+              <input
+                type="file"
+                accept="image/*"
+                className="hidden"
+                disabled={!cloudConfigured || photoUploading}
+                onChange={(e) => void pickPhoto(e.target.files?.[0] ?? null)}
+              />
+            </label>
+            {photoUrl && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoUrl(undefined);
+                  setPhotoPreview('');
+                }}
+                className="rounded-xl bg-panel py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
+              >
+                Remover foto
+              </button>
+            )}
+          </div>
+        </div>
+        {photoError && (
+          <p data-testid="complete-photo-error" className="mt-2 text-xs leading-relaxed text-paper">
+            {photoError} Você pode continuar sem foto.
+          </p>
+        )}
+        {!cloudConfigured && (
+          <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
+        )}
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
           Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>

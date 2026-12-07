@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import { AVATAR_COLORS, avatarInitial } from '../lib/types';
-import { avatarImageUrl, isCloudinaryConfigured, uploadImage } from '../lib/cloudinary';
+import { avatarImageUrl, isCloudinaryConfigured, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { syncProfile } from '../lib/roomsApi';
 import { AvatarBadge, Icon } from './icons';
 
@@ -36,14 +36,14 @@ export default function AvatarPicker({
     if (!f) return;
     setPreview(URL.createObjectURL(f));
     setUploading(true);
-    const uploaded = await uploadImage(f);
+    const result = await uploadImageDetailed(f);
     setUploading(false);
-    if (!uploaded) {
-      showToast('Não consegui enviar a foto. Tente outra imagem.');
+    if (!result.ok) {
+      showToast(uploadFailureMessage(result.reason));
       setPreview('');
       return;
     }
-    setPhotoUrl(avatarImageUrl(uploaded));
+    setPhotoUrl(avatarImageUrl(result.url));
     showToast('Foto enviada');
   };
 

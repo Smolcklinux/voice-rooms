@@ -6,15 +6,19 @@ import {
   createSocialAccount,
   findAccountByEmail,
   findAccountByProvider,
-  getLastMethod,
-  setLastMethod,
   setSession,
   signInWithGoogle,
   verifyPassword,
 } from '../lib/auth';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
-import { Icon } from './icons';
+import {
+  avatarImageUrl,
+  isCloudinaryConfigured,
+  uploadFailureMessage,
+  uploadImageDetailed,
+} from '../lib/cloudinary';
+import { AvatarBadge, Icon } from './icons';
 
 type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'privacy' | 'terms';
 
@@ -43,14 +47,6 @@ function AppleMark() {
   );
 }
 
-function LastUsedBadge() {
-  return (
-    <span className="rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-paper/20">
-      Último usado
-    </span>
-  );
-}
-
 const PRIVACY_TEXT = `Privacidade — Fallou Chat Voice
 
 Sua conta (e-mail e senha com hash, nome, faixa etária, interesses, idioma e vibe) fica guardada neste aparelho, no armazenamento local do navegador. Quando o banco de dados (Supabase) está configurado, seu perfil (nome, e-mail, interesses, idioma, vibe, moedas e XP) também é salvo lá, para que as salas funcionem entre aparelhos — a senha nunca sai do aparelho.
@@ -76,7 +72,6 @@ export default function AuthScreen({
   onAuth: (profile: Profile) => void;
 }) {
   const [step, setStep] = useState<Step>('main');
-  const [lastMethod] = useState<AuthProvider | null>(() => getLastMethod());
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -93,13 +88,34 @@ export default function AuthScreen({
   // Sem escolha prévia: o gênero é obrigatório no cadastro e não pode ser alterado depois.
   const [gender, setGender] = useState<Gender | ''>('');
   const [onboardingError, setOnboardingError] = useState('');
+  // Foto de perfil opcional, da galeria: vira o avatar do perfil. Se o
+  // upload falhar, mostra o erro e deixa continuar sem foto.
+  const [photoUrl, setPhotoUrl] = useState<string | undefined>(undefined);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const cloudConfigured = isCloudinaryConfigured();
+
+  const pickPhoto = async (f: File | null) => {
+    if (!f) return;
+    setPhotoError('');
+    setPhotoPreview(URL.createObjectURL(f));
+    setPhotoUploading(true);
+    const result = await uploadImageDetailed(f);
+    setPhotoUploading(false);
+    if (!result.ok) {
+      setPhotoError(uploadFailureMessage(result.reason));
+      setPhotoPreview('');
+      return;
+    }
+    setPhotoUrl(avatarImageUrl(result.url));
+  };
 
   const [busy, setBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
 
   const loginExisting = (account: { uid: string; profile: Profile; provider: AuthProvider }) => {
     setSession(account.uid);
-    setLastMethod(account.provider);
     onAuth(account.profile);
   };
 
@@ -188,6 +204,7 @@ export default function AuthScreen({
     const base = {
       name: nm,
       avatar: avatarInitial(nm),
+      avatarUrl: photoUrl,
       color,
       ageRange,
       interests,
@@ -266,6 +283,57 @@ export default function AuthScreen({
             maxLength={20}
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
+
+          <label className="mt-5 block text-xs font-bold text-faint/70">
+            Foto de perfil <span className="font-normal">(opcional — da sua galeria)</span>
+          </label>
+          <div className="mt-2 flex items-center gap-3">
+            {photoPreview || photoUrl ? (
+              <img
+                src={photoPreview || photoUrl}
+                alt="Foto de perfil"
+                className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-paper/30"
+              />
+            ) : (
+              <AvatarBadge name={name || 'Você'} color={AVATAR_COLORS[0]} size={64} fontSize={26} />
+            )}
+            <div className="flex flex-1 flex-col gap-2">
+              <label
+                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+                  cloudConfigured ? 'bg-panel text-paper ring-paper/10' : 'bg-panel text-faint/50 ring-paper/10'
+                }`}
+              >
+                {photoUploading ? 'Enviando...' : 'Escolher foto da galeria'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  disabled={!cloudConfigured || photoUploading}
+                  onChange={(e) => void pickPhoto(e.target.files?.[0] ?? null)}
+                />
+              </label>
+              {photoUrl && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPhotoUrl(undefined);
+                    setPhotoPreview('');
+                  }}
+                  className="rounded-xl bg-panel py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
+                >
+                  Remover foto
+                </button>
+              )}
+            </div>
+          </div>
+          {photoError && (
+            <p className="mt-2 text-xs leading-relaxed text-paper">
+              {photoError} Você pode continuar sem foto.
+            </p>
+          )}
+          {!cloudConfigured && (
+            <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
+          )}
 
           <label className="mt-5 block text-xs font-bold text-faint/70">Faixa etária</label>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -463,7 +531,6 @@ export default function AuthScreen({
             >
               <GoogleMark />
               {busy ? 'Abrindo o Google...' : 'Continuar com Google'}
-              {lastMethod === 'google' && <LastUsedBadge />}
             </button>
             {googleError && <p className="text-sm text-paper">{googleError}</p>}
             <button
@@ -473,7 +540,6 @@ export default function AuthScreen({
             >
               <AppleMark />
               Continuar com Apple
-              {lastMethod === 'apple' && <LastUsedBadge />}
             </button>
             <p className="text-center text-xs leading-relaxed text-faint/50">
               O login com Apple é local por enquanto (exige conta paga de desenvolvedor). O login com Google é
@@ -487,11 +553,6 @@ export default function AuthScreen({
             className="mt-5 text-center text-sm font-bold text-faint/80 underline underline-offset-4 active:scale-95"
           >
             Continuar com e-mail
-            {lastMethod === 'email' && (
-              <span className="ml-2 no-underline">
-                <LastUsedBadge />
-              </span>
-            )}
           </button>
 
           <div className="mt-auto pt-8 text-center text-xs text-faint/50">

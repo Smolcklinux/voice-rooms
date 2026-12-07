@@ -22,12 +22,6 @@ interface FestaProps {
   initialTab?: 'popularidade' | 'jogos';
 }
 
-const PROVIDER_LABEL: Record<string, string> = {
-  email: 'E-mail',
-  google: 'Google',
-  apple: 'Apple',
-};
-
 export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout, initialTab }: FestaProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -538,10 +532,6 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
                       Administrador
                     </span>
                   )}
-                </p>
-                <p className="mt-1 text-sm text-faint/70">
-                  Conta: {PROVIDER_LABEL[profile.provider] ?? profile.provider}
-                  {profile.email ? ` • ${profile.email}` : ''}
                 </p>
               </div>
             </div>

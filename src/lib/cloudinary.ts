@@ -19,6 +19,8 @@
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const FOLDER = 'fallou';
+/** O envio não pode travar a tela: aborta depois deste tempo. */
+const UPLOAD_TIMEOUT_MS = 30000;
 
 export function getCloudinaryConfig(): { cloudName: string; uploadPreset: string } | null {
   const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME as string | undefined;
@@ -32,31 +34,111 @@ export function isCloudinaryConfigured(): boolean {
 }
 
 /**
+ * Motivo da falha do upload — devolvido para a tela mostrar um erro
+ * honesto em vez de falhar em silêncio.
+ * - 'not-configured': sem as variáveis do Cloudinary no build.
+ * - 'not-image' / 'not-audio': arquivo do tipo errado.
+ * - 'too-large': acima de 5 MB.
+ * - 'preset': o preset de upload não existe no Cloudinary (ou não é
+ *   unsigned) — o upload é recusado pelo servidor. É o que acontece
+ *   hoje com o preset "falou": a API devolve "Upload preset not found".
+ * - 'timeout': o envio demorou demais (rede lenta).
+ * - 'server': o Cloudinary recusou por outro motivo.
+ * - 'network': sem conexão / falha de rede.
+ */
+export type UploadFailureReason =
+  | 'not-configured'
+  | 'not-image'
+  | 'not-audio'
+  | 'too-large'
+  | 'preset'
+  | 'timeout'
+  | 'server'
+  | 'network';
+
+export type UploadResult = { ok: true; url: string } | { ok: false; reason: UploadFailureReason };
+
+/** Texto honesto para mostrar na tela quando o upload falha. */
+export function uploadFailureMessage(reason: UploadFailureReason): string {
+  switch (reason) {
+    case 'not-configured':
+      return 'O envio de fotos não está configurado no app.';
+    case 'not-image':
+      return 'Escolha um arquivo de imagem.';
+    case 'not-audio':
+      return 'Escolha um arquivo de áudio.';
+    case 'too-large':
+      return 'O arquivo é grande demais (máximo 5 MB).';
+    case 'preset':
+      return 'O envio de fotos está indisponível no momento (configuração do servidor de imagens). Tente de novo mais tarde.';
+    case 'timeout':
+      return 'O envio demorou demais. Verifique sua internet e tente de novo.';
+    case 'server':
+      return 'Não consegui enviar. Tente de novo.';
+    case 'network':
+      return 'Sem conexão com o servidor de imagens. Tente de novo.';
+  }
+}
+
+function presetError(body: unknown): boolean {
+  if (typeof body !== 'object' || body === null) return false;
+  const err = (body as { error?: { message?: string } }).error;
+  const msg = String(err?.message ?? '').toLowerCase();
+  return msg.includes('preset');
+}
+
+async function postUpload(url: string, form: FormData): Promise<UploadResult> {
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), UPLOAD_TIMEOUT_MS);
+  try {
+    const res = await fetch(url, { method: 'POST', body: form, signal: ctrl.signal });
+    if (!res.ok) {
+      let body: unknown = null;
+      try {
+        body = await res.json();
+      } catch {
+        body = null;
+      }
+      if (presetError(body)) return { ok: false, reason: 'preset' };
+      return { ok: false, reason: 'server' };
+    }
+    const data = (await res.json()) as { secure_url?: string };
+    if (!data.secure_url) return { ok: false, reason: 'server' };
+    return { ok: true, url: data.secure_url };
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') return { ok: false, reason: 'timeout' };
+    return { ok: false, reason: 'network' };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Envia uma imagem para o Cloudinary (upload unsigned) e devolve o
+ * resultado com o motivo da falha, para a tela mostrar um erro honesto.
+ */
+export async function uploadImageDetailed(file: File | Blob): Promise<UploadResult> {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) return { ok: false, reason: 'not-configured' };
+  if (!file.type.startsWith('image/')) return { ok: false, reason: 'not-image' };
+  if (file.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
+  const form = new FormData();
+  form.append('file', file);
+  form.append('upload_preset', cfg.uploadPreset);
+  form.append('folder', FOLDER);
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
+}
+
+/**
  * Envia uma imagem para o Cloudinary (upload unsigned).
  * Devolve a `secure_url` ou null quando o upload está desativado, o
  * arquivo não é uma imagem, é grande demais ou o envio falhou.
  * Nunca lança exceção — quem chama trata null como "sem foto".
+ * Para mostrar o motivo da falha na tela, use `uploadImageDetailed`.
  */
 export async function uploadImage(file: File | Blob): Promise<string | null> {
-  const cfg = getCloudinaryConfig();
-  if (!cfg) return null;
-  if (!file.type.startsWith('image/')) return null;
-  if (file.size > MAX_IMAGE_BYTES) return null;
-  try {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('upload_preset', cfg.uploadPreset);
-    form.append('folder', FOLDER);
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, {
-      method: 'POST',
-      body: form,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { secure_url?: string };
-    return data.secure_url ?? null;
-  } catch {
-    return null;
-  }
+  const r = await uploadImageDetailed(file);
+  return r.ok ? r.url : null;
 }
 
 /**
@@ -80,31 +162,32 @@ const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB (áudio de até 60 s cabe folga
 
 /**
  * Envia um áudio para o Cloudinary (upload unsigned, recurso de vídeo —
+ * é assim que o Cloudinary trata áudio) e devolve o resultado com o
+ * motivo da falha, para a tela mostrar um erro honesto.
+ */
+export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResult> {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) return { ok: false, reason: 'not-configured' };
+  if (!file.type.startsWith('audio/')) return { ok: false, reason: 'not-audio' };
+  if (file.size > MAX_AUDIO_BYTES) return { ok: false, reason: 'too-large' };
+  const form = new FormData();
+  form.append('file', file);
+  form.append('upload_preset', cfg.uploadPreset);
+  form.append('folder', FOLDER);
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
+}
+
+/**
+ * Envia um áudio para o Cloudinary (upload unsigned, recurso de vídeo —
  * é assim que o Cloudinary trata áudio). Devolve a `secure_url` ou null
  * quando o upload está desativado, o arquivo não é áudio, é grande demais
  * ou o envio falhou. Nunca lança exceção — quem chama trata null como
  * "não consegui enviar" e mostra o erro honestamente.
+ * Para mostrar o motivo da falha na tela, use `uploadAudioDetailed`.
  */
 export async function uploadAudio(file: File | Blob): Promise<string | null> {
-  const cfg = getCloudinaryConfig();
-  if (!cfg) return null;
-  if (!file.type.startsWith('audio/')) return null;
-  if (file.size > MAX_AUDIO_BYTES) return null;
-  try {
-    const form = new FormData();
-    form.append('file', file);
-    form.append('upload_preset', cfg.uploadPreset);
-    form.append('folder', FOLDER);
-    const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, {
-      method: 'POST',
-      body: form,
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { secure_url?: string };
-    return data.secure_url ?? null;
-  } catch {
-    return null;
-  }
+  const r = await uploadAudioDetailed(file);
+  return r.ok ? r.url : null;
 }
 
 /** Capa da sala: largura 800, recorte preenchido. */
