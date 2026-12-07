@@ -1,6 +1,5 @@
 import type { RoomInfo } from './types';
-
-const LOCAL_ROOMS_KEY = 'fallou.rooms.local.v1';
+import { KEYS, store } from './store';
 
 /** Salas antigas sem idioma/vibe ganham os valores padrão. */
 export function normalizeRoom(r: RoomInfo): RoomInfo {
@@ -12,15 +11,11 @@ export function normalizeRoom(r: RoomInfo): RoomInfo {
 }
 
 function localRooms(): RoomInfo[] {
-  try {
-    return (JSON.parse(localStorage.getItem(LOCAL_ROOMS_KEY) ?? '[]') as RoomInfo[]).map(normalizeRoom);
-  } catch {
-    return [];
-  }
+  return store.getJson<RoomInfo[]>(KEYS.localRooms, []).map(normalizeRoom);
 }
 
 function saveLocalRooms(rooms: RoomInfo[]): void {
-  localStorage.setItem(LOCAL_ROOMS_KEY, JSON.stringify(rooms));
+  store.setJson(KEYS.localRooms, rooms);
 }
 
 /** Remove a sala do registro local (usado ao excluir a própria sala). */

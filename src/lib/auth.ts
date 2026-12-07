@@ -1,5 +1,6 @@
 import type { AuthProvider, Profile } from './types';
 import { AVATAR_COLORS, avatarInitial } from './types';
+import { KEYS, store } from './store';
 
 /**
  * Autenticação LOCAL de demonstração — não há servidor de contas.
@@ -20,13 +21,6 @@ export interface LocalAccount {
   profile: Profile;
 }
 
-const ACCOUNTS_KEY = 'fallou.auth.accounts.v1';
-const SESSION_KEY = 'fallou.auth.session.v1';
-const LAST_METHOD_KEY = 'fallou.auth.lastMethod.v1';
-const NEXT_UID_KEY = 'fallou.auth.nextUid.v1';
-const USED_UIDS_KEY = 'fallou.auth.usedUids.v1';
-const LEGACY_PROFILE_KEY = 'fallou.profile.v1';
-
 const FIRST_USER_UID = 10000000;
 const ADMIN_UID_MIN = 1;
 const ADMIN_UID_MAX = 50;
@@ -34,41 +28,28 @@ const ADMIN_UID_MAX = 50;
 /** E-mail do Gabriel (primeiro administrador, UID 1). */
 export const ADMIN_EMAIL = 'gabrieln0661@gmail.com';
 
-function readJson<T>(key: string, fallback: T): T {
-  try {
-    const raw = localStorage.getItem(key);
-    return raw ? (JSON.parse(raw) as T) : fallback;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJson(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value));
-}
-
 /* ---------------- UID ---------------- */
 
 /** Aloca o próximo UID livre. IDs 1–50 são reservados p/ administradores. */
 export function allocateUid(isAdmin: boolean): string {
-  const used = new Set<string>(readJson<string[]>(USED_UIDS_KEY, []));
+  const used = new Set<string>(store.getJson<string[]>(KEYS.usedUids, []));
   let uid: string;
   if (isAdmin) {
     uid = String(ADMIN_UID_MIN);
     while (used.has(uid) && Number(uid) <= ADMIN_UID_MAX) uid = String(Number(uid) + 1);
     if (Number(uid) > ADMIN_UID_MAX) throw new Error('Sem UID de administrador livre (1–50).');
   } else {
-    let next = Number(localStorage.getItem(NEXT_UID_KEY) ?? FIRST_USER_UID);
+    let next = Number(store.getString(KEYS.nextUid) ?? FIRST_USER_UID);
     if (!Number.isFinite(next) || next < FIRST_USER_UID) next = FIRST_USER_UID;
     uid = String(next);
     while (used.has(uid)) {
       next += 1;
       uid = String(next);
     }
-    localStorage.setItem(NEXT_UID_KEY, String(next + 1));
+    store.setString(KEYS.nextUid, String(next + 1));
   }
   used.add(uid);
-  writeJson(USED_UIDS_KEY, [...used]);
+  store.setJson(KEYS.usedUids, [...used]);
   return uid;
 }
 
@@ -111,11 +92,11 @@ export function newSalt(): string {
 /* ---------------- contas ---------------- */
 
 export function listAccounts(): LocalAccount[] {
-  return readJson<LocalAccount[]>(ACCOUNTS_KEY, []);
+  return store.getJson<LocalAccount[]>(KEYS.accounts, []);
 }
 
 function saveAccounts(accounts: LocalAccount[]): void {
-  writeJson(ACCOUNTS_KEY, accounts);
+  store.setJson(KEYS.accounts, accounts);
 }
 
 export function findAccountByEmail(email: string): LocalAccount | undefined {
@@ -192,15 +173,15 @@ export function updateAccountProfile(uid: string, profile: Profile): void {
 /* ---------------- sessão ---------------- */
 
 export function getSessionUid(): string | null {
-  return localStorage.getItem(SESSION_KEY);
+  return store.getString(KEYS.session);
 }
 
 export function setSession(uid: string): void {
-  localStorage.setItem(SESSION_KEY, uid);
+  store.setString(KEYS.session, uid);
 }
 
 export function clearSession(): void {
-  localStorage.removeItem(SESSION_KEY);
+  store.remove(KEYS.session);
 }
 
 /** Perfil da sessão atual (null = ninguém logado). */
@@ -228,12 +209,12 @@ function normalizeStoredProfile(p: Profile): Profile {
 /* ---------------- último método usado ---------------- */
 
 export function getLastMethod(): AuthProvider | null {
-  const v = localStorage.getItem(LAST_METHOD_KEY);
+  const v = store.getString(KEYS.lastMethod);
   return v === 'google' || v === 'apple' || v === 'email' ? v : null;
 }
 
 export function setLastMethod(method: AuthProvider): void {
-  localStorage.setItem(LAST_METHOD_KEY, method);
+  store.setString(KEYS.lastMethod, method);
 }
 
 /* ---------------- migração do perfil antigo ---------------- */
@@ -244,14 +225,9 @@ export function setLastMethod(method: AuthProvider): void {
  * reais, então retornam null.
  */
 export function getLegacyGuestName(): string | null {
-  try {
-    const raw = localStorage.getItem(LEGACY_PROFILE_KEY);
-    if (!raw) return null;
-    const p = JSON.parse(raw) as { name?: string };
-    const name = (p.name ?? '').trim();
-    if (!name || name.startsWith('Convidado-')) return null;
-    return name.slice(0, 20);
-  } catch {
-    return null;
-  }
+  const p = store.getJson<{ name?: string } | null>(KEYS.legacyProfile, null);
+  if (!p) return null;
+  const name = (p.name ?? '').trim();
+  if (!name || name.startsWith('Convidado-')) return null;
+  return name.slice(0, 20);
 }

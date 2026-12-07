@@ -1,9 +1,7 @@
 import type { Profile } from './types';
 import { STARTING_COINS } from './gifts';
 import { updateAccountProfile } from './auth';
-
-const COINS_KEY = 'fallou.coins.v1';
-const MY_ROOM_KEY = 'fallou.myroom.v1';
+import { KEYS, store } from './store';
 
 /** Salva o perfil editado (nome/cor) na conta da sessão. */
 export function saveProfile(p: Profile): void {
@@ -11,9 +9,9 @@ export function saveProfile(p: Profile): void {
 }
 
 export function loadCoins(): number {
-  const raw = localStorage.getItem(COINS_KEY);
+  const raw = store.getString(KEYS.coins);
   if (raw === null) {
-    localStorage.setItem(COINS_KEY, String(STARTING_COINS));
+    store.setString(KEYS.coins, String(STARTING_COINS));
     return STARTING_COINS;
   }
   const n = Number(raw);
@@ -21,35 +19,30 @@ export function loadCoins(): number {
 }
 
 export function saveCoins(n: number): void {
-  localStorage.setItem(COINS_KEY, String(Math.max(0, Math.floor(n))));
+  store.setString(KEYS.coins, String(Math.max(0, Math.floor(n))));
 }
 
 /* ---------------- limite de 1 sala por usuário ---------------- */
 
 /** Código da única sala que este usuário pode ter (null = nenhuma). */
 export function loadMyRoom(): string | null {
-  return localStorage.getItem(MY_ROOM_KEY);
+  return store.getString(KEYS.myRoom);
 }
 
 export function saveMyRoom(code: string): void {
-  localStorage.setItem(MY_ROOM_KEY, code);
+  store.setString(KEYS.myRoom, code);
 }
 
 export function clearMyRoom(): void {
-  localStorage.removeItem(MY_ROOM_KEY);
+  store.remove(KEYS.myRoom);
 }
 
 /** Migração: o formato antigo guardava uma lista de salas. */
 export function migrateLegacyMyRooms(): void {
-  try {
-    const raw = localStorage.getItem('fallou.myrooms.v1');
-    if (!raw) return;
-    const list = JSON.parse(raw) as string[];
-    if (Array.isArray(list) && list.length > 0 && !loadMyRoom()) {
-      saveMyRoom(list[list.length - 1]);
-    }
-    localStorage.removeItem('fallou.myrooms.v1');
-  } catch {
-    // ignora
+  const list = store.getJson<string[] | null>(KEYS.legacyMyRooms, null);
+  if (!list) return;
+  if (Array.isArray(list) && list.length > 0 && !loadMyRoom()) {
+    saveMyRoom(list[list.length - 1]);
   }
+  store.remove(KEYS.legacyMyRooms);
 }

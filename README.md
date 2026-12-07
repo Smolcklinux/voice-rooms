@@ -63,6 +63,15 @@ Abra http://localhost:5173. Para testar uma sala com duas pessoas, abra o app em
 - **Estado autoritativo da sala** vive nos peers: roster, assentos, chat, presentes e ranking são sincronizados por mensagens de dados PeerJS.
 - **Backend Vercel:** as funções usam store em memória por instância (serverless não guarda estado entre invocações). Elas registram salas e presentes enquanto a instância está quente e sempre retornam JSON válido; se a API estiver fora, o app usa o fallback em `localStorage` e a sala continua funcionando.
 
+## Camada de dados (preparação para o Supabase)
+
+Todo acesso a dados passa por **uma camada só**, para a troca pelo Supabase depois não tocar na interface:
+
+- **`src/lib/store.ts` — único lugar que toca `localStorage`.** Expõe `store.getString/setString/remove/getJson/setJson` e o objeto `KEYS` com todas as chaves. Nenhum outro arquivo do app usa `localStorage` (verificado por busca: só comentários fora dele).
+- **Módulos de domínio** — `auth.ts` (contas/sessão/UID), `profile.ts` (moedas/sala própria) e `roomsApi.ts` (salas/presentes/ranking via `/api/*` + fallback local) — usam só o `store`. Os componentes importam só esses módulos; nenhum componente lê/escreve dados direto.
+- **Transporte em tempo real** — voz, vídeo, chat e presentes dentro da sala trafegam por WebRTC (PeerJS) em `voice.ts`; não são dados persistidos e não passam pelo `store`.
+- **Para migrar ao Supabase:** reimplementar `store.ts` com as mesmas assinaturas (lendo/escrevendo no Supabase em vez de `localStorage`) e apontar `roomsApi.ts` para o Supabase em vez de `/api/*`. Supabase **não** está instalado nem configurado nesta parte — a lógica de dados continua exatamente a mesma, só organizada.
+
 ## Autenticação (local, de demonstração)
 
 Não há servidor de contas. As contas ficam guardadas **neste aparelho** (localStorage):
@@ -118,9 +127,10 @@ voice-rooms/
 │   │   ├── auth.ts       # autenticação local: contas, hash, UID, sessão
 │   │   ├── gifts.ts      # catálogo de presentes
 │   │   ├── level.ts      # nível e XP (local, sem API)
-│   │   ├── profile.ts    # moedas e sala própria (localStorage)
-│   │   ├── roomsApi.ts   # cliente da API + fallback local
-│   │   └── voice.ts      # motor WebRTC/PeerJS (mesh, assentos, fala)
+│   │   ├── profile.ts    # moedas e sala própria (localStorage via store)
+│   │   ├── roomsApi.ts   # cliente da API + fallback local (via store)
+│   │   ├── store.ts      # CAMADA ÚNICA DE DADOS (só aqui há localStorage)
+│   │   ├── voice.ts      # motor WebRTC/PeerJS (mesh, assentos, fala)
 │   └── components/
 │       ├── icons.tsx     # ícones SVG, selo de avatar e desenhos dos presentes
 │       ├── Mascot.tsx    # mascote do Fallou (SVG, 3 cores)
