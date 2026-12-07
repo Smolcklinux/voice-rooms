@@ -1,5 +1,5 @@
 import { ParticipantEvent, Room, RoomEvent, Track } from 'livekit-client';
-import type { LocalVideoTrack, Participant, RemoteParticipant } from 'livekit-client';
+import type { Participant, RemoteParticipant } from 'livekit-client';
 import type { ChatMessage, GiftEvent, Profile, WireMessage } from '../types';
 import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
@@ -62,7 +62,6 @@ export class LiveKitEngine implements MediaEngine {
 
   private room: Room | null = null;
   private selfIdentity = '';
-  private facingMode: 'user' | 'environment' = 'user';
   private destroyed = false;
 
   /** Motivo da última falha ao buscar o token (para o SDK decidir o aviso). */
@@ -135,8 +134,8 @@ export class LiveKitEngine implements MediaEngine {
   // ---------- mídia local ----------
 
   /**
-   * Publica microfone (obrigatório) e câmera (melhor esforço). false =
-   * sem microfone — o usuário fica na plateia.
+   * Publica só o microfone (obrigatório). Sala só de voz: nunca pede
+   * nem publica câmera. false = sem microfone — o usuário fica na plateia.
    */
   private async acquireStageMedia(): Promise<boolean> {
     const room = this.room;
@@ -149,13 +148,6 @@ export class LiveKitEngine implements MediaEngine {
       if (!pub) return false;
     } catch {
       return false;
-    }
-    try {
-      await room.localParticipant.setTrackEnabled(Track.Source.Camera, true, {
-        facingMode: this.facingMode,
-      });
-    } catch {
-      // sem câmera: o palco continua só com voz
     }
     this.rebuildStream(room.localParticipant);
     return true;
@@ -208,34 +200,14 @@ export class LiveKitEngine implements MediaEngine {
       .catch(() => undefined);
   }
 
-  setCam(on: boolean): void {
-    const room = this.room;
-    if (!room) return;
-    void room.localParticipant
-      .setTrackEnabled(Track.Source.Camera, on, { facingMode: this.facingMode })
-      .then(() => {
-        if (!this.destroyed) {
-          this.rebuildStream(room.localParticipant);
-          this.emit();
-        }
-      })
-      .catch(() => undefined);
+  /** Sala só de voz: não há câmera — mantido só pela interface do motor. */
+  setCam(_on: boolean): void {
+    return;
   }
 
+  /** Sala só de voz: não há câmera para trocar. */
   async switchCamera(): Promise<void> {
-    const room = this.room;
-    if (!room) return;
-    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    const pub = room.localParticipant.getTrackPublication(Track.Source.Camera);
-    const track = pub?.track as LocalVideoTrack | undefined;
-    if (!track) return;
-    try {
-      await track.restartTrack({ facingMode: this.facingMode });
-      this.rebuildStream(room.localParticipant);
-      this.emit();
-    } catch {
-      this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    }
+    return;
   }
 
   // ---------- ações do host ----------

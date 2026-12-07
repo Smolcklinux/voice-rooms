@@ -81,6 +81,8 @@ export interface VoiceSdk {
   hostMute(peerId: string): void;
   /** O host expulsa alguém da sala. */
   hostKick(peerId: string): void;
+  /** O host desce alguém do palco (volta para a plateia). */
+  removeFromStage(peerId: string): void;
   /** O host tranca/destranca um assento numerado (0-7). */
   lockSeat(seat: number, locked: boolean): void;
 

@@ -290,6 +290,11 @@ class FallouVoiceSdk implements VoiceSdk {
     this.media?.hostKick(peerId);
   }
 
+  removeFromStage(peerId: string): void {
+    if (!this.opts.isHost) return;
+    this.media?.removeFromStage(peerId);
+  }
+
   sendChat(text: string): void {
     this.media?.sendChat(text);
   }

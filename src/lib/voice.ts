@@ -66,7 +66,6 @@ export class VoiceEngine {
   private localStream: MediaStream | null = null;
   private selfId = '';
   private hostId = '';
-  private facingMode: 'user' | 'environment' = 'user';
 
   private conns = new Map<string, DataConnection>();
   private calls = new Map<string, MediaConnection>();
@@ -179,7 +178,7 @@ export class VoiceEngine {
       seat,
       onStage,
       micOn: onStage,
-      camOn: onStage,
+      camOn: false, // sala só de voz: nunca há câmera
       // Efeito de entrada equipado (item 9) — viaja no hello/roster p/ todos.
       entryEffect: loadAccessories().equipped['entry'],
     };
@@ -542,7 +541,7 @@ export class VoiceEngine {
     if (!self || self.meta.onStage) return true;
     self.meta.onStage = true;
     self.meta.micOn = true;
-    self.meta.camOn = true;
+    self.meta.camOn = false;
     // Efeito de entrada pode ter sido equipado depois de entrar na sala.
     self.meta.entryEffect = loadAccessories().equipped['entry'];
     this.emit();
@@ -554,7 +553,7 @@ export class VoiceEngine {
       return false;
     }
     self.stream = this.localStream;
-    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: true, onStage: true });
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: false, onStage: true });
     if (this.isHost) {
       this.reseat();
       this.broadcastRoster();
@@ -584,40 +583,14 @@ export class VoiceEngine {
     }
   }
 
-  setCam(on: boolean): void {
-    const track = this.localStream?.getVideoTracks()[0];
-    if (track) track.enabled = on;
-    const self = this.peers.get(this.selfId);
-    if (self) {
-      self.meta.camOn = on;
-      this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: self.meta.micOn, camOn: on });
-      this.emit();
-    }
+  /** Sala só de voz: não há câmera — mantido só pela interface do motor. */
+  setCam(_on: boolean): void {
+    return;
   }
 
+  /** Sala só de voz: não há câmera para trocar. */
   async switchCamera(): Promise<void> {
-    if (!this.localStream) return;
-    this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    try {
-      const newStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: this.facingMode },
-      });
-      const newTrack = newStream.getVideoTracks()[0];
-      const oldTrack = this.localStream.getVideoTracks()[0];
-      if (oldTrack) {
-        this.localStream.removeTrack(oldTrack);
-        oldTrack.stop();
-      }
-      this.localStream.addTrack(newTrack);
-      for (const call of this.calls.values()) {
-        const pc = (call as unknown as { peerConnection?: RTCPeerConnection }).peerConnection;
-        const sender = pc?.getSenders().find((s) => s.track?.kind === 'video');
-        if (sender) await sender.replaceTrack(newTrack);
-      }
-      this.emit();
-    } catch {
-      this.facingMode = this.facingMode === 'user' ? 'environment' : 'user';
-    }
+    return;
   }
 
   hostMute(targetId: string): void {
@@ -668,15 +641,14 @@ export class VoiceEngine {
   }
 
   /**
-   * Pede microfone e câmera (só quando o usuário decide subir no palco).
-   * Não muda nada na tela — só adquire a mídia. false = permissão negada
-   * ou aparelho sem mídia.
+   * Pede só o microfone (só quando o usuário decide subir no palco).
+   * Sala só de voz: nunca pede câmera. false = permissão negada
+   * ou aparelho sem microfone.
    */
   async acquireStageMedia(): Promise<boolean> {
     try {
       this.localStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true },
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
       });
       return true;
     } catch {
@@ -694,11 +666,11 @@ export class VoiceEngine {
     if (!self || self.meta.onStage) return;
     self.meta.onStage = true;
     self.meta.micOn = true;
-    self.meta.camOn = true;
+    self.meta.camOn = false;
     self.meta.entryEffect = loadAccessories().equipped['entry'];
     self.stream = this.localStream;
     this.emit();
-    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: true, onStage: true });
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: false, onStage: true });
     // Reabre as chamadas de mídia com o stream: as antigas foram
     // respondidas sem mídia quando o usuário era só ouvinte.
     for (const call of this.calls.values()) call.close();

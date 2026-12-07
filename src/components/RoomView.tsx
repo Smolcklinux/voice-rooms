@@ -61,16 +61,10 @@ interface PeerAudioSetting {
 }
 
 /**
- * Correção de áudio (problema relatado no teste):
- * - O vídeo remoto é SEMPRE mudo (só imagem). O som vem exclusivamente do
- *   elemento <audio> dedicado de cada participante — antes o vídeo e o áudio
- *   tocavam a mesma trilha ao mesmo tempo.
- * - O código antigo dependia só do atributo autoPlay e nunca chamava play().
- *   No Chrome do Android, quando o participante entra minutos depois do
- *   último toque, o autoplay com som é bloqueado e o elemento fica pausado
- *   em silêncio para sempre. Agora o play() é chamado explicitamente, a
- *   falha é detectada e aparece o botão "Ativar som" (gesto do usuário),
- *   que retoma o AudioContext e dá play em todos os áudios.
+ * Cadeira do palco — sala só de voz: nunca há vídeo, só a foto (ou o
+ * selo com a inicial). O som vem exclusivamente do elemento <audio>
+ * dedicado de cada participante. Microfone cortado bem visível quando
+ * mutado; ondas sonoras animadas ao redor da foto de quem está falando.
  */
 function VideoTile({
   peer,
@@ -91,20 +85,8 @@ function VideoTile({
   onAudioEl: (peerId: string, el: HTMLAudioElement | null) => void;
   onAudioBlocked: (peerId: string) => void;
 }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
 
-  useEffect(() => {
-    const el = videoRef.current;
-    if (!el) return;
-    el.srcObject = peer.stream;
-    if (peer.stream) {
-      // vídeo sempre mudo: autoplay com som nunca é bloqueado para vídeo mudo
-      void el.play().catch(() => undefined);
-    }
-  }, [peer.stream]);
-
-  const hasVideo = peer.stream && peer.meta.camOn && peer.stream.getVideoTracks().some((t) => t.enabled);
   // Quantidade de trilhas de áudio: quando o microfone do outro lado chega
   // depois (ele subiu no palco depois de eu entrar), o play() precisa ser
   // tentado de novo — sem isso, o áudio ficava de um lado só.
@@ -122,44 +104,52 @@ function VideoTile({
   }, [peer.stream, audioTracks, peer.meta.peerId, isSelf, volume, muted, onAudioBlocked]);
 
   return (
-    <button
-      onClick={onSelect}
-      aria-label={peer.meta.name}
-      className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-all duration-300 ${
-        peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
-      } ${selected ? 'ring-brand' : ''}`}
-      style={{ background: peer.meta.color + '33' }}
-    >
-      {hasVideo ? (
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted
-          className="absolute inset-0 h-full w-full object-cover"
-        />
-      ) : (
+    <div className="relative w-full">
+      {peer.speaking && (
+        <>
+          <span className="speaking-wave pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist" />
+          <span
+            className="speaking-wave pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist"
+            style={{ animationDelay: '0.35s' }}
+          />
+        </>
+      )}
+      <button
+        onClick={onSelect}
+        aria-label={peer.meta.name}
+        className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-all duration-300 ${
+          peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
+        } ${selected ? 'ring-brand' : ''}`}
+        style={{ background: peer.meta.color + '33' }}
+      >
         <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={48} fontSize={20} imageUrl={peer.meta.avatarUrl} />
-      )}
-      {!isSelf && (
-        <audio
-          ref={(el) => {
-            audioRef.current = el;
-            onAudioEl(peer.meta.peerId, el);
-          }}
-          autoPlay
-          playsInline
-        />
-      )}
-      <span className="absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/80 text-paper ring-1 ring-paper/20">
-        <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={11} />
-      </span>
-      {peer.meta.isHost && (
-        <span className="absolute -top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full bg-goldmist text-inkdeep ring-1 ring-paper/30">
-          <Icon name="crown" size={11} />
+        {!isSelf && (
+          <audio
+            ref={(el) => {
+              audioRef.current = el;
+              onAudioEl(peer.meta.peerId, el);
+            }}
+            autoPlay
+            playsInline
+          />
+        )}
+        <span
+          className={`absolute right-0 top-0 flex items-center justify-center rounded-full ring-1 ring-paper/20 ${
+            peer.meta.micOn
+              ? 'h-5 w-5 bg-inkdeep/80 text-paper'
+              : 'h-6 w-6 bg-red-500 text-white'
+          }`}
+          aria-label={peer.meta.micOn ? 'Microfone ligado' : 'Microfone desligado'}
+        >
+          <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={peer.meta.micOn ? 11 : 13} />
         </span>
-      )}
-    </button>
+        {peer.meta.isHost && (
+          <span className="absolute -top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full bg-goldmist text-inkdeep ring-1 ring-paper/30">
+            <Icon name="crown" size={11} />
+          </span>
+        )}
+      </button>
+    </div>
   );
 }
 
@@ -176,10 +166,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [snap, setSnap] = useState<SdkSnapshot | null>(null);
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(true);
-  // Ouvinte entra sem microfone/câmera: mic e câmera começam desligados
-  // e só ligam quando o usuário sobe no palco.
+  // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
+  // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);
-  const [camOn, setCamOn] = useState(false);
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
@@ -490,14 +479,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const onStage = snap?.onStage ?? false;
   const selfMeta = peers.find((p) => p.meta.peerId === snap?.selfId)?.meta;
 
-  // Sincroniza os indicadores de mic/câmera com o estado real do engine:
-  // quem já entra no palco (host) começa com mic/câmera ligados, e um
-  // mute pelo host também precisa refletir nos botões.
+  // Sincroniza o indicador de mic com o estado real do engine: quem já
+  // entra no palco começa com o mic ligado, e um mute pelo host também
+  // precisa refletir no botão.
   useEffect(() => {
     if (!selfMeta) return;
     setMicOn(selfMeta.micOn);
-    setCamOn(selfMeta.camOn);
-  }, [selfMeta?.micOn, selfMeta?.camOn]);
+  }, [selfMeta?.micOn]);
 
   // Chat e presença no Supabase (quando a sala existe no banco): o chat passa
   // a ser compartilhado entre aparelhos, com Realtime e polling de fallback.
@@ -585,13 +573,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     engineRef.current?.setMic(next);
   };
 
-  const toggleCam = () => {
-    const next = !camOn;
-    setCamOn(next);
-    engineRef.current?.setCam(next);
-  };
-
-  /** Sobe no palco: o host sobe direto; a plateia pede e o host aprova. O microfone e a câmera só são pedidos neste momento. */
+  /** Sobe no palco: o host sobe direto; a plateia pede e o host aprova. O microfone só é pedido neste momento. */
   const goOnStage = async () => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -600,20 +582,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       return;
     }
     if (isHost) {
-      // otimista: mic/câmera aparecem ligados na hora
+      // otimista: o mic aparece ligado na hora
       setMicOn(true);
-      setCamOn(true);
       await engine.requestSeat();
       return;
     }
     await engine.requestSeat();
     showToast('Pedido enviado ao host — aguarde a aprovação.');
-  };
-
-  const testSound = () => {
-    engineRef.current?.unlockAudio();
-    engineRef.current?.playTestTone();
-    showToast('Tom de teste tocado — você ouviu o som?');
   };
 
   const sendChat = () => {
@@ -815,6 +790,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 </div>
                 <p className="mt-2 w-full truncate text-sm font-bold text-paper">{hostPeer.meta.name}</p>
                 <p className="text-[11px] font-bold text-mist">Host</p>
+                <p className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
+                  <Icon name="home" size={11} />
+                  Dono da sala
+                </p>
               </>
             ) : (
               <>
@@ -870,6 +849,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   <span className="mt-1.5 w-full truncate text-center text-xs font-bold text-paper">
                     {p.meta.name}
                   </span>
+                  {p.meta.isHost && (
+                    <span className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
+                      <Icon name="home" size={10} />
+                      Dono da sala
+                    </span>
+                  )}
                 </div>
               );
             }
@@ -1079,8 +1064,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                         {displayName(p.meta.uid, p.meta.name)}
                         {p.meta.isHost && (
                           <span className="flex items-center gap-1 text-xs font-bold text-mist">
-                            <Icon name="crown" size={13} />
-                            Host
+                            <Icon name="home" size={12} />
+                            Dono da sala
                           </span>
                         )}
                       </p>
@@ -1138,6 +1123,19 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                           <Icon name="micOff" size={15} />
                           Mutar
                         </button>
+                        {p.meta.seat < 8 && (
+                          <button
+                            onClick={() => {
+                              engineRef.current?.removeFromStage(p.meta.peerId);
+                              setSelectedPeer(null);
+                              showToast(`${p.meta.name} desceu do palco`);
+                            }}
+                            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                          >
+                            <Icon name="leave" size={15} />
+                            Descer do palco
+                          </button>
+                        )}
                         <button
                           onClick={() => {
                             engineRef.current?.hostKick(p.meta.peerId);
@@ -1431,37 +1429,19 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         </div>
       )}
 
-      {/* controles fixos: subir no microfone / mic+câmera, convidar, destrancar */}
+      {/* controles fixos: mic / subir no microfone, convidar, destrancar, presente, sair */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-1 pt-3">
           {onStage ? (
-            <>
-              <button
-                onClick={toggleMic}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-                  micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
-                }`}
-                aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
-              >
-                <Icon name={micOn ? 'mic' : 'micOff'} size={20} />
-              </button>
-              <button
-                onClick={toggleCam}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-                  camOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
-                }`}
-                aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
-              >
-                <Icon name={camOn ? 'video' : 'videoOff'} size={20} />
-              </button>
-              <button
-                onClick={() => void engineRef.current?.switchCamera()}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
-                aria-label="Trocar câmera"
-              >
-                <Icon name="switchCamera" size={20} />
-              </button>
-            </>
+            <button
+              onClick={toggleMic}
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+                micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
+              }`}
+              aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
+            >
+              <Icon name={micOn ? 'mic' : 'micOff'} size={20} />
+            </button>
           ) : seatPending ? (
             <button
               disabled
@@ -1498,59 +1478,33 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               Destrancar
             </button>
           )}
-        </div>
-        <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-2 pt-1">
-          <button
-            onClick={testSound}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
-            aria-label="Testar som"
-            title="Testar som"
-          >
-            <Icon name="soundTest" size={16} />
-          </button>
-          <button
-            onClick={() => {
-              const next = { ...roomFx, giftSound: !roomFx.giftSound };
-              setRoomFx(next);
-              saveRoomFx(next);
-              if (next.giftSound) playGiftSound('crown');
-              else showToast('Som dos presentes desligado');
-            }}
-            className={`flex h-9 w-9 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-              roomFx.giftSound ? 'bg-paper/10 ring-paper/20' : 'bg-paper/20 ring-paper/30'
-            }`}
-            aria-label={roomFx.giftSound ? 'Silenciar sons dos presentes' : 'Ativar sons dos presentes'}
-            title="Som dos presentes"
-          >
-            <Icon name={roomFx.giftSound ? 'volume' : 'volumeOff'} size={16} />
-          </button>
           <button
             onClick={() => setTab('gifts')}
-            className={`flex h-9 w-9 items-center justify-center rounded-full text-paper active:scale-90 ${
+            className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper active:scale-90 ${
               onStage ? 'bg-brand' : 'bg-paper/10 ring-1 ring-paper/20'
             }`}
             aria-label="Enviar presente"
           >
-            <Icon name="gift" size={16} />
+            <Icon name="gift" size={20} />
           </button>
           <button
             onClick={onLeave}
-            className="rounded-full bg-paper/15 px-4 py-2 text-xs font-bold text-paper active:scale-95"
+            className="h-11 shrink-0 rounded-full bg-paper/15 px-4 text-xs font-bold text-paper active:scale-95"
           >
             Sair
           </button>
+        </div>
+        <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-2 pt-0.5">
           <p className="flex items-center gap-1.5 text-[11px] text-faint/40">
             {onStage ? (
-              <>
-                {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
-              </>
+              <>{micOn ? 'Mic ligado' : 'Mic desligado'}</>
             ) : (
               'Você está na plateia — escuta e usa o chat'
             )}
             {isHost && (
               <span className="flex items-center gap-1 text-mist">
-                <Icon name="crown" size={11} />
-                Você é o host
+                <Icon name="home" size={11} />
+                Você é o dono da sala
               </span>
             )}
           </p>
