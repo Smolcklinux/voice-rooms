@@ -47,7 +47,9 @@ export type IconName =
   | 'sparkles'
   | 'image'
   | 'eye'
-  | 'shield';
+  | 'shield'
+  | 'filter'
+  | 'pin';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -325,6 +327,22 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
       <path d="M9 12l2 2 4-4" />
+    </>
+  ),
+  filter: (
+    <>
+      <line x1="4" y1="6" x2="20" y2="6" />
+      <circle cx="9" cy="6" r="2" />
+      <line x1="4" y1="12" x2="20" y2="12" />
+      <circle cx="15" cy="12" r="2" />
+      <line x1="4" y1="18" x2="20" y2="18" />
+      <circle cx="7" cy="18" r="2" />
+    </>
+  ),
+  pin: (
+    <>
+      <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0z" />
+      <circle cx="12" cy="10" r="3" />
     </>
   ),
 };

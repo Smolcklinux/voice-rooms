@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import type { AuthProvider, Language, Profile } from '../lib/types';
-import { AGE_RANGES, AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
+import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
+import { AGE_RANGES, AVATAR_COLORS, GENDER_OPTIONS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
   createEmailAccount,
   createSocialAccount,
@@ -90,6 +90,7 @@ export default function AuthScreen({
   const [interests, setInterests] = useState<string[]>([]);
   const [language, setLanguage] = useState<Language>('pt-BR');
   const [vibe, setVibe] = useState('Descontraída');
+  const [gender, setGender] = useState<Gender>('prefiro-nao-dizer');
   const [onboardingError, setOnboardingError] = useState('');
 
   const [busy, setBusy] = useState(false);
@@ -187,6 +188,7 @@ export default function AuthScreen({
       interests,
       language,
       vibe,
+      gender,
     };
     let account;
     if (pending.kind === 'email') {
@@ -301,6 +303,22 @@ export default function AuthScreen({
             {VIBES.map((v) => (
               <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
                 {v}
+              </button>
+            ))}
+          </div>
+
+          <label className="mt-5 block text-xs font-bold text-faint/70">
+            Gênero <span className="font-normal">(opcional — usado só no filtro do Planeta)</span>
+          </label>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {GENDER_OPTIONS.map((g) => (
+              <button
+                key={g.value}
+                data-testid={`gender-${g.value}`}
+                onClick={() => setGender(g.value)}
+                className={chip(gender === g.value)}
+              >
+                {g.label}
               </button>
             ))}
           </div>

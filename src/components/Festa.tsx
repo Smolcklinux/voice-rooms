@@ -17,6 +17,8 @@ interface FestaProps {
   onCoinsChange: (n: number) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
+  /** Aba inicial (o Planeta abre direto nos Jogos pelo cartão Games). */
+  initialTab?: 'popularidade' | 'jogos';
 }
 
 const PROVIDER_LABEL: Record<string, string> = {
@@ -25,13 +27,13 @@ const PROVIDER_LABEL: Record<string, string> = {
   apple: 'Apple',
 };
 
-export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout }: FestaProps) {
+export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout, initialTab }: FestaProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const [filterInterest, setFilterInterest] = useState('Todas');
   // Aba da Festa: salas por popularidade ou jogos.
-  const [partyTab, setPartyTab] = useState<'popularidade' | 'jogos'>('popularidade');
+  const [partyTab, setPartyTab] = useState<'popularidade' | 'jogos'>(initialTab ?? 'popularidade');
   // Ordenação das salas: riqueza (presentes recebidos), popular (ouvintes) ou novatos (mais recentes).
   const [sortFilter, setSortFilter] = useState<'riqueza' | 'popular' | 'novatos'>('popular');
   const [giftTotals, setGiftTotals] = useState<Map<string, { total: number; count: number }>>(new Map());

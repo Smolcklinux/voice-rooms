@@ -183,6 +183,7 @@ async function syncAccountToCloud(account: LocalAccount): Promise<LocalAccount> 
     interests: account.profile.interests,
     language: account.profile.language,
     vibe: account.profile.vibe,
+    gender: account.profile.gender,
     isAdmin: account.profile.isAdmin,
   });
   if (!ensured?.uidChanged) return account;

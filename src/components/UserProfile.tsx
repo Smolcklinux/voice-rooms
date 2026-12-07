@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import type { Profile } from '../lib/types';
+import type { Profile, RoomInfo } from '../lib/types';
+import { fetchRooms } from '../lib/roomsApi';
+import { getMyRoom } from '../lib/db';
 import type { Contact, MomentPost } from '../lib/social';
 import {
   followUser,
@@ -26,11 +28,14 @@ export default function UserProfile({
   me,
   onBack,
   onFollowChange,
+  onJoinRoom,
 }: {
   contact: Contact;
   me: Profile;
   onBack: () => void;
   onFollowChange: () => void;
+  /** Quando presente, mostra "Entrar na sala" se a pessoa tiver sala pública. */
+  onJoinRoom?: (room: RoomInfo) => void;
 }) {
   const [person, setPerson] = useState<Contact>(contact);
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
@@ -38,6 +43,7 @@ export default function UserProfile({
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [moments, setMoments] = useState<MomentPost[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [room, setRoom] = useState<RoomInfo | null>(null);
   const isMe = contact.uid === me.uid;
 
   useEffect(() => {
@@ -58,6 +64,27 @@ export default function UserProfile({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Sala pública da pessoa (para o botão "Entrar na sala" do globo).
+  useEffect(() => {
+    if (!onJoinRoom) return;
+    let alive = true;
+    void (async () => {
+      const cloud = await getMyRoom(contact.uid);
+      if (!alive) return;
+      if (cloud && !cloud.isPrivate) {
+        setRoom(cloud);
+        return;
+      }
+      const all = await fetchRooms();
+      if (!alive) return;
+      setRoom(all.find((r) => r.hostUid === contact.uid && !r.isPrivate) ?? null);
+    })();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [contact.uid]);
 
   const level = levelFromXp(person.xp ?? 0);
 
@@ -128,6 +155,16 @@ export default function UserProfile({
             </button>
           ) : (
             <p className="mt-5 text-sm text-faint/70">Este é o seu perfil.</p>
+          )}
+
+          {!isMe && onJoinRoom && room && (
+            <button
+              onClick={() => onJoinRoom(room)}
+              data-testid="userprofile-join-room-btn"
+              className="mt-3 w-full max-w-xs rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            >
+              Entrar na sala “{room.name}”
+            </button>
           )}
         </div>
 

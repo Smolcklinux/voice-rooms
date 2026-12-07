@@ -1,24 +1,43 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
+import { listOnlineUsers, listRecentProfiles } from '../lib/db';
+import { KEYS, store } from '../lib/store';
+import { listKnownContacts, recordContact, type Contact } from '../lib/social';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Mascot from './Mascot';
 import RechargeModal from './RechargeModal';
+import UserProfile from './UserProfile';
 
 /**
- * Tela Planeta (tela inicial). Estrutura inspirada no SoulChill — marca,
- * nome e textos são do Fallou Chat Voice.
+ * Tela Planeta — um globo girando com os usuários online.
+ * Estrutura inspirada no SoulChill (vídeo de referência do Gabriel) —
+ * marca, nome e textos são do Fallou Chat Voice.
+ *
+ * O globo: céu estrelado escuro, bolhas de usuários reais em órbitas
+ * circulares de raios e velocidades diferentes, girando sem parar
+ * (com flutuação suave). Tocar numa bolha abre o perfil da pessoa.
  *
  * HONESTIDADE DOS DADOS (regra do app):
- * - As bolhas são salas PÚBLICAS REAIS (do Supabase quando configurado,
- *   senão as salas locais deste aparelho). Nunca inventamos usuários:
- *   sem salas, a tela mostra o estado vazio, não bolhas falsas.
+ * - As bolhas são USUÁRIOS REAIS: quem está dentro de uma sala agora
+ *   (room_members) + donos de salas públicas (Supabase quando
+ *   configurado; sem ele, os donos das salas locais deste aparelho).
+ *   Nunca inventamos usuários: sem ninguém, o globo mostra o estado
+ *   vazio honesto ("planeta árido"), não bolhas falsas.
+ * - "Online agora" é a contagem real desses usuários. Sem ninguém, não
+ *   há número.
  * - A % de compatibilidade é uma SUGESTÃO CALCULADA NESTE APARELHO a
- *   partir de idioma, interesses, vibe e movimento da sala — não é um
- *   dado do outro usuário nem uma medida real de afinidade. A fórmula
- *   está em `compatFor` e é explicada na tela.
- * - "Online agora" soma os participantes conhecidos das salas listadas
- *   (contagem real do banco quando há Supabase). Sem salas, não há número.
+ *   partir de idioma, interesses e vibe — não é um dado do outro
+ *   usuário nem uma medida real de afinidade. A fórmula está em
+ *   `compatForUser` e é explicada na tela.
+ * - Aba Novatos: contas mais recentes (created_at real no Supabase;
+ *   sem ele, os contatos conhecidos deste aparelho).
+ * - "Ao redor" pede a localização do aparelho e guarda SÓ a região
+ *   aproximada (lat/lng arredondados, local). A localização dos outros
+ *   usuários não é coletada — por isso, enquanto ninguém compartilhar
+ *   a região, a busca por perto mostra o estado vazio honesto.
+ * - O filtro de gênero usa o campo `gender` do perfil (opcional, no
+ *   cadastro). Quem não informou aparece só em "Todos".
  */
 
 interface PlanetProps {
@@ -27,26 +46,69 @@ interface PlanetProps {
   onCoinsChange: (n: number) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
   onGoFesta: () => void;
+  onGoGames: () => void;
 }
 
-/** Posições fixas das bolhas (determinísticas, sem sorteio a cada render). */
-const BUBBLE_SPOTS = [
-  { left: '6%', top: '8%', size: 56 },
-  { left: '38%', top: '2%', size: 48 },
-  { left: '68%', top: '10%', size: 60 },
-  { left: '22%', top: '38%', size: 64 },
-  { left: '55%', top: '34%', size: 52 },
-  { left: '82%', top: '40%', size: 46 },
-  { left: '10%', top: '66%', size: 50 },
-  { left: '42%', top: '62%', size: 58 },
-  { left: '70%', top: '68%', size: 48 },
-  { left: '30%', top: '86%', size: 44 },
-  { left: '60%', top: '88%', size: 46 },
-  { left: '86%', top: '84%', size: 44 },
-];
+type PlanetTab = 'recommend' | 'newcomer';
+type FilterType = 'compat' | 'nearby';
+type GenderFilter = 'todos' | 'masculino' | 'feminino';
+
+interface FilterState {
+  type: FilterType;
+  gender: GenderFilter;
+}
+
+const DEFAULT_FILTER: FilterState = { type: 'compat', gender: 'todos' };
+
+type NearbyState = 'unknown' | 'granted' | 'denied' | 'unsupported';
+
+interface Orbit {
+  radius: number; // fração da metade da largura do globo (0,30–0,47)
+  speed: number; // radianos por segundo (lento: volta completa em 2–5 min)
+  phase: number; // ângulo inicial (radianos)
+  size: number; // px do avatar
+}
+
+/** Órbitas determinísticas por índice (sem sorteio a cada render). */
+function orbitFor(i: number): Orbit {
+  return {
+    radius: 0.3 + (i % 4) * 0.055,
+    speed: (0.02 + (i % 5) * 0.007) * (i % 2 === 0 ? 1 : -1),
+    phase: i * 2.399963, // ângulo dourado: espalha as bolhas pelo globo
+    size: 46 + (i % 3) * 6,
+  };
+}
+
+/** Estrelas do céu: posições determinísticas (semente fixa). */
+function starField(count: number): { left: string; top: string; size: number; opacity: number }[] {
+  let seed = 42;
+  const rnd = () => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  return Array.from({ length: count }, () => ({
+    left: `${(rnd() * 100).toFixed(1)}%`,
+    top: `${(rnd() * 100).toFixed(1)}%`,
+    size: rnd() < 0.85 ? 1 : 2,
+    opacity: 0.25 + rnd() * 0.55,
+  }));
+}
 
 /**
- * Compatibilidade local (80–93%): 4 fatores reais — mesmo idioma,
+ * Compatibilidade com outro usuário (80–90%): 3 fatores reais — mesmo
+ * idioma, interesse em comum e mesma vibe. Cada fator vale ~3 pontos;
+ * 0 fatores = 80%.
+ */
+export function compatForUser(u: Contact, me: Profile): number {
+  let matches = 0;
+  if ((u.language ?? 'pt-BR') === (me.language ?? 'pt-BR')) matches += 1;
+  if ((me.interests ?? []).some((i) => (u.interests ?? []).includes(i))) matches += 1;
+  if ((u.vibe ?? 'Descontraída') === (me.vibe ?? 'Descontraída')) matches += 1;
+  return 80 + Math.round((10 * matches) / 3);
+}
+
+/**
+ * Compatibilidade com uma sala (80–93%): 4 fatores reais — mesmo idioma,
  * interesse em comum (tema da sala), mesma vibe e sala com mais de
  * 1 participante. Cada fator vale 13/4 pontos; 0 fatores = 80%.
  */
@@ -59,23 +121,94 @@ export function compatFor(room: RoomInfo, profile: Profile): number {
   return 80 + Math.round((13 * matches) / 4);
 }
 
-export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFesta }: PlanetProps) {
+export default function Planet({
+  profile,
+  coins,
+  onCoinsChange,
+  onJoin,
+  onGoFesta,
+  onGoGames,
+}: PlanetProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
+  const [online, setOnline] = useState<Contact[]>([]);
+  const [recent, setRecent] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
+  const [tab, setTab] = useState<PlanetTab>('recommend');
+  const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
+  const [showFilter, setShowFilter] = useState(false);
+  const [draft, setDraft] = useState<FilterState>(DEFAULT_FILTER);
+  const [nearby, setNearby] = useState<NearbyState>(() =>
+    store.getJson<{ lat: number; lng: number } | null>(KEYS.myRegion, null) ? 'granted' : 'unknown',
+  );
+  const [selected, setSelected] = useState<Contact | null>(null);
   const [showRecharge, setShowRecharge] = useState(false);
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
 
+  const globeRef = useRef<HTMLDivElement>(null);
+  const bubbleRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
   useEffect(() => {
     let alive = true;
-    void fetchRooms().then((all) => {
+    void (async () => {
+      const allRooms = await fetchRooms();
       if (!alive) return;
-      setRooms(all);
+      setRooms(allRooms);
+
+      // Quem está online: nuvem quando configurada; sem ela, os donos das
+      // salas públicas locais deste aparelho (usuários reais, sem inventar).
+      const cloudOnline = await listOnlineUsers();
+      if (!alive) return;
+      if (cloudOnline) {
+        const mine = cloudOnline.filter((c) => c.uid !== profile.uid);
+        for (const c of mine) recordContact(c);
+        setOnline(mine);
+      } else {
+        // Sem nuvem: os donos das salas públicas locais, enriquecidos com
+        // o que este aparelho já sabe deles (contatos conhecidos: interesses,
+        // gênero, idioma e vibe reais — a sala sozinha só tem o tema).
+        const known = new Map(listKnownContacts().map((c) => [c.uid, c]));
+        const local = allRooms
+          .filter((r) => !r.isPrivate && r.hostUid && r.hostUid !== profile.uid)
+          .map((r) => {
+            const c = known.get(r.hostUid as string);
+            return {
+              uid: r.hostUid as string,
+              name: r.hostName,
+              color: c?.color ?? r.color,
+              avatarUrl: c?.avatarUrl,
+              xp: c?.xp,
+              gender: c?.gender,
+              language: c?.language ?? r.language,
+              interests: c?.interests ?? [r.topic],
+              vibe: c?.vibe ?? r.vibe,
+              createdAt: c?.createdAt ?? r.createdAt,
+              roomCode: r.code,
+              roomName: r.name,
+              roomTopic: r.topic,
+            };
+          });
+        setOnline(local);
+      }
+
+      // Novatos: contas mais recentes da nuvem; sem ela, os contatos
+      // conhecidos neste aparelho.
+      const cloudRecent = await listRecentProfiles();
+      if (!alive) return;
+      if (cloudRecent) {
+        const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
+        for (const c of mine) recordContact(c);
+        setRecent(mine);
+      } else {
+        setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));
+      }
       setLoading(false);
-    });
+    })();
     return () => {
       alive = false;
     };
+    // carrega uma vez por abertura da aba
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const showToast = (msg: string) => {
@@ -92,9 +225,7 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
   /** Salas públicas abertas (matchmaking nunca entra em sala privada). */
   const publicRooms = rooms.filter((r) => !r.isPrivate);
   const ranked = [...publicRooms].sort((a, b) => compatFor(b, profile) - compatFor(a, profile));
-
-  /** Total de participantes conhecidos nas salas listadas (dado real). */
-  const onlineCount = rooms.reduce((sum, r) => sum + (r.participants ?? 1), 0);
+  const compatRooms = ranked.filter((r) => compatFor(r, profile) >= 87).length;
 
   const joinRoom = (room: RoomInfo) => {
     onJoin(room, room.hostUid === profile.uid);
@@ -112,6 +243,112 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
     setNotice('');
     joinRoom(pick);
   };
+
+  /* ---------- filtros do globo ---------- */
+
+  /** Pede a localização do aparelho (só quando o usuário escolhe "Ao redor"). */
+  const requestLocation = () => {
+    if (!('geolocation' in navigator)) {
+      setNearby('unsupported');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        // Guarda SÓ a região aproximada (1 casa decimal ≈ 11 km), nunca o
+        // endereço exato; fica neste aparelho e pode ser apagada abaixo.
+        store.setJson(KEYS.myRegion, {
+          lat: Math.round(pos.coords.latitude * 10) / 10,
+          lng: Math.round(pos.coords.longitude * 10) / 10,
+        });
+        setNearby('granted');
+      },
+      () => setNearby('denied'),
+      { timeout: 10000, maximumAge: 600000 },
+    );
+  };
+
+  const clearRegion = () => {
+    store.remove(KEYS.myRegion);
+    setNearby('unknown');
+    showToast('Região aproximada apagada');
+  };
+
+  const openFilter = () => {
+    setDraft(filter);
+    setShowFilter(true);
+  };
+
+  const chooseFilterType = (type: FilterType) => {
+    setDraft((d) => ({ ...d, type }));
+    if (type === 'nearby' && nearby === 'unknown') requestLocation();
+  };
+
+  /** Bolhas visíveis: aba + gênero + tipo de filtro, ordenadas. */
+  const visible = useMemo(() => {
+    const base = tab === 'recommend' ? online : recent;
+    let list = base;
+    if (filter.gender !== 'todos') {
+      list = list.filter((u) => u.gender === filter.gender);
+    }
+    if (filter.type === 'nearby') {
+      // A localização dos outros usuários não é coletada: ninguém tem
+      // região registrada, então a busca por perto fica vazia por enquanto
+      // (estado "planeta árido" abaixo, com a explicação).
+      list = [];
+    }
+    const sorted = [...list];
+    if (tab === 'recommend') {
+      sorted.sort((a, b) => compatForUser(b, profile) - compatForUser(a, profile));
+    } else {
+      sorted.sort(
+        (a, b) => (b.createdAt ?? Number(b.uid)) - (a.createdAt ?? Number(a.uid)),
+      );
+    }
+    return sorted.slice(0, 14);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, online, recent, filter]);
+
+  const stars = useMemo(() => starField(70), []);
+  const orbits = useMemo(() => visible.map((_, i) => orbitFor(i)), [visible]);
+
+  /* ---------- rotação do globo (rAF, sem re-render a cada quadro) ---------- */
+  useEffect(() => {
+    const el = globeRef.current;
+    if (!el || visible.length === 0) return;
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const start = performance.now();
+    let raf = 0;
+    const frame = (now: number) => {
+      const t = (now - start) / 1000;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      const cx = w / 2;
+      const cy = h / 2;
+      for (let i = 0; i < visible.length; i++) {
+        const btn = bubbleRefs.current[i];
+        if (!btn) continue;
+        const o = orbits[i];
+        const angle = o.phase + t * o.speed;
+        const rx = o.radius * (w / 2);
+        const ry = rx * 0.55;
+        const x = cx + rx * Math.cos(angle);
+        const y = cy + ry * Math.sin(angle) + Math.sin(t * 0.8 + o.phase) * 3;
+        const depth = Math.sin(angle); // +1 = na frente (embaixo), -1 = atrás (em cima)
+        const depth01 = (depth + 1) / 2;
+        const scale = 0.78 + 0.22 * depth01;
+        btn.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${scale.toFixed(3)})`;
+        btn.style.opacity = (0.7 + 0.3 * depth01).toFixed(2);
+        btn.style.zIndex = String(10 + Math.round(depth * 10));
+      }
+      if (!reduced) raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => cancelAnimationFrame(raf);
+  }, [visible, orbits]);
+
+  const bestUid = tab === 'recommend' && visible.length > 0 ? visible[0].uid : null;
+  const filteredEmpty = !loading && visible.length === 0 && (online.length > 0 || recent.length > 0);
+  const totallyEmpty = !loading && online.length === 0 && recent.length === 0;
 
   return (
     <div className="min-h-full bg-ink pb-24">
@@ -135,18 +372,47 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
-        {/* bolhas: salas públicas reais; sem salas, estado vazio honesto */}
-        <div className="relative h-[340px] overflow-hidden rounded-3xl bg-panel ring-1 ring-paper/10">
+        {/* globo: céu estrelado + bolhas em órbita */}
+        <div
+          ref={globeRef}
+          className="relative h-[420px] overflow-hidden rounded-3xl ring-1 ring-paper/10"
+          style={{
+            background:
+              'radial-gradient(ellipse 90% 70% at 50% 45%, #2a2140 0%, #1a1626 55%, #0b0f16 100%)',
+          }}
+        >
+          {stars.map((s, i) => (
+            <span
+              key={i}
+              className="pointer-events-none absolute rounded-full bg-paper"
+              style={{ left: s.left, top: s.top, width: s.size, height: s.size, opacity: s.opacity }}
+            />
+          ))}
+          {/* anéis de órbita */}
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[46%] w-[92%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border border-paper/5" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[66%] w-[70%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border border-paper/5" />
+
+          {/* botão de filtro */}
+          <button
+            onClick={openFilter}
+            data-testid="btn-filter"
+            aria-label="Filtrar usuários"
+            className="absolute right-3 top-3 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+          >
+            <Icon name="filter" size={20} />
+          </button>
+
           {loading ? (
-            <p className="flex h-full items-center justify-center text-sm text-faint/60">
-              Procurando salas abertas...
+            <p className="absolute inset-0 flex items-center justify-center text-sm text-faint/60">
+              Procurando quem está online...
             </p>
-          ) : rooms.length === 0 ? (
-            <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+          ) : totallyEmpty ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
               <Mascot size={72} />
               <p className="mt-3 font-bold text-paper">Ninguém por aqui ainda</p>
               <p className="mt-1 text-sm text-faint/60">
-                Quando houver salas públicas abertas, elas aparecem aqui como bolhas. Crie a primeira.
+                Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a
+                primeira.
               </p>
               <button
                 onClick={onGoFesta}
@@ -155,50 +421,101 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
                 Criar minha sala
               </button>
             </div>
-          ) : (
-            <>
-              {ranked.slice(0, 12).map((room, i) => {
-                const spot = BUBBLE_SPOTS[i % BUBBLE_SPOTS.length];
-                const compat = compatFor(room, profile);
-                return (
-                  <button
-                    key={room.code}
-                    onClick={() => joinRoom(room)}
-                    className="absolute flex flex-col items-center gap-1 active:scale-95"
-                    style={{ left: spot.left, top: spot.top }}
-                    aria-label={`Entrar na sala ${room.name}, compatibilidade ${compat}%`}
-                  >
-                    <AvatarBadge name={room.hostName} color={room.color ?? '#a855f7'} size={spot.size} />
-                    <span className="max-w-[76px] truncate text-[11px] font-bold text-paper">
-                      {room.hostName}
-                    </span>
-                    <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-paper">
-                      {compat}%
-                    </span>
-                  </button>
-                );
-              })}
-              <p className="pointer-events-none absolute bottom-2 left-0 right-0 text-center text-[11px] text-faint/50">
-                Toque numa bolha para entrar na sala
+          ) : filteredEmpty ? (
+            <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+              <Mascot size={72} />
+              <p className="mt-3 font-bold text-paper">Você está em um planeta árido</p>
+              <p className="mt-1 text-sm leading-relaxed text-faint/60">
+                {filter.type === 'nearby'
+                  ? 'A busca por perto só mostra quem também compartilhou a região aproximada — ninguém fez isso ainda. Tente mudar os filtros ou volte mais tarde.'
+                  : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
               </p>
-            </>
+              <button
+                onClick={openFilter}
+                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+              >
+                Mudar filtros
+              </button>
+            </div>
+          ) : (
+            visible.map((u, i) => {
+              const compat = compatForUser(u, profile);
+              const orbit = orbits[i];
+              const isBest = u.uid === bestUid;
+              return (
+                <button
+                  key={u.uid}
+                  ref={(el) => {
+                    bubbleRefs.current[i] = el;
+                  }}
+                  onClick={() => setSelected(u)}
+                  data-testid={`globe-bubble-${u.uid}`}
+                  className="absolute left-0 top-0 flex flex-col items-center gap-1 active:scale-95"
+                  style={{ willChange: 'transform' }}
+                  aria-label={`Ver perfil de ${u.name}, compatibilidade ${compat}%`}
+                >
+                  {isBest && (
+                    <span className="whitespace-nowrap rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-paper">
+                      Melhor compatibilidade
+                    </span>
+                  )}
+                  <AvatarBadge
+                    name={u.name}
+                    color={u.color}
+                    size={orbit.size}
+                    imageUrl={u.avatarUrl}
+                  />
+                  <span className="max-w-[76px] truncate text-[11px] font-bold text-paper">
+                    {u.name}
+                  </span>
+                  <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-paper">
+                    {compat}%
+                  </span>
+                </button>
+              );
+            })
           )}
+          <p className="pointer-events-none absolute bottom-2 left-0 right-0 z-30 text-center text-[11px] text-faint/50">
+            Toque numa bolha para ver o perfil
+          </p>
         </div>
 
         {/* online agora: só com dado real */}
         <p className="mt-3 text-center text-sm text-mist/80">
-          {rooms.length === 0 ? (
-            'Nenhuma sala online no momento'
+          {online.length === 0 ? (
+            'Nenhum usuário online no momento'
           ) : (
             <>
               Online agora{' '}
-              <span className="text-base font-bold text-paper">{onlineCount}</span>
+              <span className="text-base font-bold text-paper">{online.length}</span>
             </>
           )}
         </p>
-        <p className="mt-1 text-center text-[11px] leading-relaxed text-faint/50">
-          A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e
-          movimento da sala — não é um dado do outro usuário.
+
+        {/* abas Recommend / Newcomer */}
+        <div className="mx-auto mt-3 flex max-w-xs gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10">
+          {(
+            [
+              ['recommend', 'Recommend'],
+              ['newcomer', 'Newcomer'],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              data-testid={`planet-tab-${key}`}
+              onClick={() => setTab(key)}
+              className={`flex-1 rounded-full py-2 text-sm font-bold active:scale-95 ${
+                tab === key ? 'bg-paper/15 text-paper' : 'text-faint/60'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-center text-[11px] leading-relaxed text-faint/50">
+          {tab === 'newcomer'
+            ? 'Novatos são as contas mais recentes do app.'
+            : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses e vibe — não é um dado do outro usuário.'}
         </p>
 
         {/* brinde de 1ª recarga */}
@@ -228,7 +545,12 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Entrar numa sala pública aberta
             </span>
-            <span className="mt-3 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-3 block text-xs font-bold text-mist">
+              {publicRooms.length === 0
+                ? 'Nenhuma sala aberta'
+                : `${publicRooms.length} ${publicRooms.length === 1 ? 'sala aberta' : 'salas abertas'}`}
+            </span>
+            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
               Iniciar
             </span>
           </button>
@@ -243,7 +565,12 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Fale com a sala mais compatível com você
             </span>
-            <span className="mt-3 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-3 block text-xs font-bold text-mist">
+              {compatRooms === 0
+                ? 'Nenhuma sala compatível'
+                : `${compatRooms} ${compatRooms === 1 ? 'sala compatível' : 'salas compatíveis'}`}
+            </span>
+            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
               Iniciar
             </span>
           </button>
@@ -259,6 +586,21 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
             <span className="block text-base font-bold text-paper">Sala de Voz</span>
             <span className="block text-xs text-faint/70">Ver todas as salas e criar a sua</span>
           </span>
+        </button>
+
+        {/* Games */}
+        <button
+          onClick={onGoGames}
+          className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel2 p-4 text-left ring-1 ring-paper/15 active:scale-[0.99]"
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist">
+            <Icon name="dice" size={22} />
+          </span>
+          <span className="flex-1">
+            <span className="block text-base font-bold text-paper">Games</span>
+            <span className="block text-xs text-faint/70">Ludo e mais jogos na Festa</span>
+          </span>
+          <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">Jogar</span>
         </button>
 
         {notice && (
@@ -278,6 +620,141 @@ export default function Planet({ profile, coins, onCoinsChange, onJoin, onGoFest
           são simulados no seu aparelho.
         </p>
       </main>
+
+      {/* folha de filtros */}
+      {showFilter && (
+        <div className="fixed inset-0 z-50">
+          <div
+            className="absolute inset-0 bg-black/60"
+            onClick={() => setShowFilter(false)}
+            aria-hidden="true"
+          />
+          <div
+            data-testid="filter-sheet"
+            className="absolute bottom-0 left-0 right-0 mx-auto max-h-[85vh] max-w-3xl overflow-y-auto rounded-t-3xl bg-panel px-5 pb-8 pt-4 animate-pop-in"
+          >
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg font-bold text-paper">Filtrar usuário(a)</h2>
+              <button
+                onClick={() => setShowFilter(false)}
+                aria-label="Fechar filtros"
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+
+            <p className="mt-5 text-sm font-bold text-faint/80">Tipos de filtro</p>
+            <div className="mt-2 flex gap-2">
+              <button
+                onClick={() => chooseFilterType('compat')}
+                data-testid="filter-type-compat"
+                className={`flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-bold ring-1 active:scale-95 ${
+                  draft.type === 'compat'
+                    ? 'bg-paper/15 text-paper ring-paper/40'
+                    : 'bg-panel2 text-mist ring-paper/10'
+                }`}
+              >
+                <Icon name="heart" size={16} />
+                Compatibilidade
+              </button>
+              <button
+                onClick={() => chooseFilterType('nearby')}
+                data-testid="filter-type-nearby"
+                className={`flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-bold ring-1 active:scale-95 ${
+                  draft.type === 'nearby'
+                    ? 'bg-paper/15 text-paper ring-paper/40'
+                    : 'bg-panel2 text-mist ring-paper/10'
+                }`}
+              >
+                <Icon name="pin" size={16} />
+                Ao redor
+              </button>
+            </div>
+            {draft.type === 'nearby' && (
+              <div className="mt-3 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/10">
+                <p className="text-sm leading-relaxed text-mist/90">
+                  Usamos sua localização só para mostrar quem está por perto. Guardamos apenas sua região
+                  aproximada, nunca o endereço exato.
+                </p>
+                {nearby === 'granted' && (
+                  <>
+                    <p className="mt-2 text-sm font-bold text-paper">Região aproximada ativa.</p>
+                    <button onClick={clearRegion} className="mt-1 text-sm font-bold text-mist underline">
+                      Desativar minha região
+                    </button>
+                  </>
+                )}
+                {nearby === 'denied' && (
+                  <p className="mt-2 text-sm text-mist/80">
+                    Acesso à localização negado — ative nas configurações do navegador para usar a busca por
+                    perto.
+                  </p>
+                )}
+                {nearby === 'unsupported' && (
+                  <p className="mt-2 text-sm text-mist/80">
+                    Este navegador não permite acesso à localização.
+                  </p>
+                )}
+                {nearby === 'unknown' && (
+                  <p className="mt-2 text-sm text-mist/80">
+                    Toque em “Ao redor” de novo para permitir a localização.
+                  </p>
+                )}
+              </div>
+            )}
+
+            <p className="mt-5 text-sm font-bold text-faint/80">Gênero</p>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              {(
+                [
+                  ['todos', 'Todos', 'users'],
+                  ['masculino', 'Masculino', 'user'],
+                  ['feminino', 'Feminino', 'user'],
+                ] as const
+              ).map(([value, label, icon]) => (
+                <button
+                  key={value}
+                  onClick={() => setDraft((d) => ({ ...d, gender: value as GenderFilter }))}
+                  data-testid={`filter-gender-${value}`}
+                  className={`flex flex-col items-center gap-2 rounded-2xl px-2 py-4 ring-1 active:scale-95 ${
+                    draft.gender === value
+                      ? 'bg-paper/15 text-paper ring-paper/40'
+                      : 'bg-panel2 text-mist ring-paper/10'
+                  }`}
+                >
+                  <Icon name={icon} size={22} />
+                  <span className="text-sm font-bold">{label}</span>
+                </button>
+              ))}
+            </div>
+            <p className="mt-2 text-xs leading-relaxed text-faint/60">
+              Quem não informou o gênero aparece só em “Todos”.
+            </p>
+
+            <button
+              onClick={() => {
+                setFilter(draft);
+                setShowFilter(false);
+              }}
+              data-testid="filter-apply"
+              className="mt-6 w-full rounded-full bg-brand py-3.5 text-sm font-bold uppercase tracking-wide text-paper active:scale-95"
+            >
+              Concluído
+            </button>
+          </div>
+        </div>
+      )}
+
+      {selected && (
+        <UserProfile
+          contact={selected}
+          me={profile}
+          onBack={() => setSelected(null)}
+          onFollowChange={() => undefined}
+          onJoinRoom={(room) => onJoin(room, room.hostUid === profile.uid)}
+        />
+      )}
 
       {showRecharge && (
         <RechargeModal coins={coins} onRecharge={recharge} onClose={() => setShowRecharge(false)} />

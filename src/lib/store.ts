@@ -52,6 +52,8 @@ export const KEYS = {
   /* ---------------- Parte 3: social, tarefas, carteira, acessórios ---------------- */
   /** Contatos conhecidos neste aparelho (uid -> contato). */
   contacts: 'fallou.social.contacts.v1',
+  /** Região aproximada do usuário (lat/lng arredondados, só p/ filtro "Ao redor"). */
+  myRegion: 'fallou.planet.my-region.v1',
   /** Relações: { following: Contact[], followers: Contact[] }. */
   follows: 'fallou.social.follows.v1',
   /** Posts de Momentos criados neste aparelho. */

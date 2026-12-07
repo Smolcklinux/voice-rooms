@@ -1,6 +1,16 @@
 export type AuthProvider = 'email' | 'google' | 'apple';
 export type Language = 'pt-BR' | 'en' | 'es';
 
+/** Gênero (opcional, escolhido no cadastro). Sem valor = aparece só no filtro "Todos". */
+export type Gender = 'masculino' | 'feminino' | 'outro' | 'prefiro-nao-dizer';
+
+export const GENDER_OPTIONS: { value: Gender; label: string }[] = [
+  { value: 'masculino', label: 'Masculino' },
+  { value: 'feminino', label: 'Feminino' },
+  { value: 'outro', label: 'Outro' },
+  { value: 'prefiro-nao-dizer', label: 'Prefiro não dizer' },
+];
+
 export interface Profile {
   /** UID numérico único da conta: 8 dígitos a partir de 10000000 (1–50 reservados p/ admins). */
   uid: string;
@@ -15,6 +25,8 @@ export interface Profile {
   interests?: string[];
   language?: Language;
   vibe?: string;
+  /** Gênero (opcional). Usado só pelo filtro do Planeta; sem ele, só aparece em "Todos". */
+  gender?: Gender;
   /** XP acumulado (nível/progresso, 100% local). */
   xp?: number;
   /** Foto do avatar enviada ao Cloudinary (URL). Sem ela, usa o selo com inicial. */

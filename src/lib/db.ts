@@ -1,4 +1,4 @@
-import type { ChatMessage, Language, Profile, RoomInfo } from './types';
+import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { levelFromXp } from './level';
 import { getSupabase, isSupabaseConfigured } from './supabase';
@@ -41,6 +41,11 @@ interface DbProfileRow {
   avatar_url?: string | null;
   xp?: number | null;
   level?: number | null;
+  gender?: string | null;
+  language?: string | null;
+  interests?: string[] | null;
+  vibe?: string | null;
+  created_at?: string | null;
 }
 
 interface DbMessageRow {
@@ -505,6 +510,7 @@ export interface EnsureProfileInput {
   interests?: string[];
   language?: Language;
   vibe?: string;
+  gender?: Gender;
   isAdmin?: boolean;
 }
 
@@ -548,6 +554,15 @@ export async function ensureProfile(
         level: 1,
         ...fields,
       });
+    }
+    // Gênero em chamada separada e best-effort: se a coluna ainda não
+    // existe no banco (a coluna gender vai na migração 003_block.sql), nada quebra.
+    if (input.gender) {
+      try {
+        await sb.from('profiles').update({ gender: input.gender }).eq('uid', uidNum);
+      } catch {
+        // ignora — o perfil local continua valendo
+      }
     }
     return { uidChanged: null };
   } catch {
@@ -610,6 +625,17 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
         vibe: profile.vibe ?? 'Descontraída',
       })
       .eq('uid', Number(profile.uid));
+    // Gênero separado e best-effort (coluna pode ainda não existir — vai na migração 003_block.sql).
+    if (profile.gender) {
+      try {
+        await sb
+          .from('profiles')
+          .update({ gender: profile.gender })
+          .eq('uid', Number(profile.uid));
+      } catch {
+        // ignora
+      }
+    }
   } catch {
     // ignora — o perfil local continua valendo
   }
@@ -627,16 +653,40 @@ export interface CloudContact {
   color: string;
   avatarUrl?: string;
   xp?: number;
+  /** Gênero (só quando o usuário informou; sem ele, só aparece no filtro "Todos"). */
+  gender?: Gender;
+  language?: Language;
+  interests?: string[];
+  vibe?: string;
+  /** Criação da conta (para a aba Novatos). */
+  createdAt?: number;
 }
 
+const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
+
 function toCloudContact(row: DbProfileRow): CloudContact {
+  const gender = VALID_GENDERS.includes((row.gender ?? '') as Gender)
+    ? (row.gender as Gender)
+    : undefined;
   return {
     uid: String(row.uid),
     name: row.display_name || `UID ${row.uid}`,
     color: row.avatar_color ?? AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
     avatarUrl: row.avatar_url ?? undefined,
     xp: row.xp ?? undefined,
+    gender,
+    language: row.language ? langCode(row.language) : undefined,
+    interests: Array.isArray(row.interests) ? row.interests : undefined,
+    vibe: row.vibe ?? undefined,
+    createdAt: row.created_at ? Date.parse(row.created_at) || undefined : undefined,
   };
+}
+
+/** Usuário online no globo: contato + a sala onde ele está (quando há uma). */
+export interface GlobeUser extends CloudContact {
+  roomCode?: string;
+  roomName?: string;
+  roomTopic?: string;
 }
 
 async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>> {
@@ -766,6 +816,87 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
       .maybeSingle();
     if (error || !data) return null;
     return toCloudContact(data as DbProfileRow);
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- globo do Planeta: quem está online / novatos ---------------- */
+
+/**
+ * Usuários online de verdade: quem está dentro de uma sala agora
+ * (tabela room_members) + os donos das salas públicas listadas.
+ * Null = sem Supabase/falha (quem chama cai para as salas locais).
+ * Nunca inventa usuários: sem ninguém, devolve lista vazia.
+ */
+export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const [membersRes, roomsRes] = await Promise.all([
+      sb.from('room_members').select('room_id,uid').limit(200),
+      sb.from('rooms').select('id,code,title,theme,owner_uid,is_public').eq('is_public', true).limit(100),
+    ]);
+    if (membersRes.error || roomsRes.error) return null;
+    const members = (membersRes.data ?? []) as { room_id: string; uid: number }[];
+    const rooms = (roomsRes.data ?? []) as {
+      id: string;
+      code: string;
+      title: string;
+      theme: string;
+      owner_uid: number;
+      is_public: boolean;
+    }[];
+    const roomById = new Map(rooms.map((r) => [r.id, r]));
+    const byUid = new Map<number, GlobeUser>();
+    const uids = new Set<number>();
+    for (const m of members) uids.add(m.uid);
+    for (const r of rooms) uids.add(r.owner_uid);
+    if (uids.size === 0) return [];
+    const contacts = await contactsByUids([...uids]);
+    // Sala de cada usuário: a sala onde ele está; se não estiver em nenhuma,
+    // a sala pública que ele é dono (quando houver).
+    const memberRoom = new Map<number, { code: string; title: string; theme: string }>();
+    for (const m of members) {
+      const r = roomById.get(m.room_id);
+      if (r) memberRoom.set(m.uid, { code: r.code, title: r.title, theme: r.theme });
+    }
+    const ownedRoom = new Map<number, { code: string; title: string; theme: string }>();
+    for (const r of rooms) {
+      ownedRoom.set(r.owner_uid, { code: r.code, title: r.title, theme: r.theme });
+    }
+    for (const uid of uids) {
+      const c = contacts.get(uid);
+      if (!c) continue;
+      const room = memberRoom.get(uid) ?? ownedRoom.get(uid);
+      byUid.set(uid, {
+        ...c,
+        roomCode: room?.code,
+        roomName: room?.title,
+        roomTopic: room?.theme,
+      });
+    }
+    return [...byUid.values()];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Contas mais recentes (aba Novatos): perfis ordenados pela criação,
+ * mais novos primeiro. Null = sem Supabase/falha.
+ */
+export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(limit);
+    if (error || !data) return null;
+    return (data as DbProfileRow[]).map(toCloudContact);
   } catch {
     return null;
   }

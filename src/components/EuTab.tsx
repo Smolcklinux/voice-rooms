@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
-import { AVATAR_COLORS, avatarInitial } from '../lib/types';
+import { AVATAR_COLORS, GENDER_OPTIONS, avatarInitial } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
 import { listReceivedGiftsOnCloud } from '../lib/db';
@@ -437,6 +437,24 @@ export default function EuTab({
                   style={{ background: c }}
                   aria-label={`Cor ${c}`}
                 />
+              ))}
+            </div>
+            <label className="mt-4 block text-xs font-bold text-faint/70">
+              Gênero <span className="font-normal">(opcional — usado só no filtro do Planeta)</span>
+            </label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {GENDER_OPTIONS.map((g) => (
+                <button
+                  key={g.value}
+                  onClick={() => onProfileChange({ ...profile, gender: g.value })}
+                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                    (profile.gender ?? 'prefiro-nao-dizer') === g.value
+                      ? 'bg-paper/15 text-paper ring-paper/40'
+                      : 'bg-panel text-mist ring-paper/10'
+                  }`}
+                >
+                  {g.label}
+                </button>
               ))}
             </div>
             <button

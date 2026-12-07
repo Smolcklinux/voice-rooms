@@ -1,5 +1,5 @@
 import { KEYS, store } from './store';
-import { randomUid } from './types';
+import { randomUid, type Gender, type Language } from './types';
 import * as db from './db';
 
 /**
@@ -23,6 +23,17 @@ export interface Contact {
   avatarUrl?: string;
   /** XP conhecido (quando veio do Supabase ou do perfil). */
   xp?: number;
+  /** Gênero (só quando o usuário informou). */
+  gender?: Gender;
+  language?: Language;
+  interests?: string[];
+  vibe?: string;
+  /** Criação da conta (para a aba Novatos do Planeta). */
+  createdAt?: number;
+  /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
+  roomCode?: string;
+  roomName?: string;
+  roomTopic?: string;
 }
 
 function allContacts(): Record<string, Contact> {
@@ -50,6 +61,14 @@ export function recordContact(c: Contact): void {
     color: c.color || prev?.color || '#a855f7',
     avatarUrl: c.avatarUrl ?? prev?.avatarUrl,
     xp: c.xp ?? prev?.xp,
+    gender: c.gender ?? prev?.gender,
+    language: c.language ?? prev?.language,
+    interests: c.interests ?? prev?.interests,
+    vibe: c.vibe ?? prev?.vibe,
+    createdAt: c.createdAt ?? prev?.createdAt,
+    roomCode: c.roomCode ?? prev?.roomCode,
+    roomName: c.roomName ?? prev?.roomName,
+    roomTopic: c.roomTopic ?? prev?.roomTopic,
   };
   store.setJson(KEYS.contacts, all);
 }

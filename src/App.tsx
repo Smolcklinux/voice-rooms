@@ -31,6 +31,7 @@ export default function App() {
   const [coins, setCoins] = useState<number>(() => loadCoins());
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
+  const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
@@ -98,6 +99,12 @@ export default function App() {
 
   const joinRoom = (room: RoomInfo, isHost: boolean) => setView({ kind: 'room', room, isHost });
 
+  /** Troca de aba pela navegação inferior (Festa sempre abre em Popularidade). */
+  const goTab = (t: TabId) => {
+    if (t === 'festa') setFestaTab('popularidade');
+    setTab(t);
+  };
+
   // Sem sessão: tela de acesso (login/cadastro).
   if (!profile) {
     if (checkingGoogle) {
@@ -145,11 +152,20 @@ export default function App() {
           coins={coins}
           onCoinsChange={updateCoins}
           onJoin={joinRoom}
-          onGoFesta={() => setTab('festa')}
+          onGoFesta={() => {
+            setFestaTab('popularidade');
+            setTab('festa');
+          }}
+          onGoGames={() => {
+            setFestaTab('jogos');
+            setTab('festa');
+          }}
         />
       )}
       {tab === 'festa' && (
         <Festa
+          key={festaTab}
+          initialTab={festaTab}
           profile={profile}
           coins={coins}
           onProfileChange={updateProfile}
@@ -171,7 +187,7 @@ export default function App() {
           onLogout={logout}
         />
       )}
-      <BottomNav tab={tab} onTab={setTab} />
+      <BottomNav tab={tab} onTab={goTab} />
     </div>
   );
 }
