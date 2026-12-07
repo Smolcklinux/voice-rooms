@@ -6,6 +6,11 @@ import { syncCoinsXp } from './lib/db';
 import AuthScreen from './components/AuthScreen';
 import Lobby from './components/Lobby';
 import RoomView from './components/RoomView';
+import BottomNav from './components/BottomNav';
+import type { TabId } from './components/BottomNav';
+import Planet from './components/Planet';
+import EuTab from './components/EuTab';
+import ComingSoon from './components/ComingSoon';
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
@@ -16,6 +21,7 @@ export default function App() {
   });
   const [coins, setCoins] = useState<number>(() => loadCoins());
   const [view, setView] = useState<View>({ kind: 'lobby' });
+  const [tab, setTab] = useState<TabId>('planeta');
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
 
   // Conta criada antes do Supabase (ou offline): espelha o perfil na nuvem
@@ -53,7 +59,10 @@ export default function App() {
     clearSession();
     setProfile(null);
     setView({ kind: 'lobby' });
+    setTab('planeta');
   };
+
+  const joinRoom = (room: RoomInfo, isHost: boolean) => setView({ kind: 'room', room, isHost });
 
   // Sem sessão: tela de acesso (login/cadastro).
   if (!profile) {
@@ -63,11 +72,14 @@ export default function App() {
         onAuth={(p) => {
           setProfile(p);
           setView({ kind: 'lobby' });
+          setTab('planeta');
         }}
       />
     );
   }
 
+  // Dentro da sala: a sala ocupa a tela toda (sem navegação inferior);
+  // ao sair, volta para a aba em que estava.
   if (view.kind === 'room') {
     return (
       <RoomView
@@ -84,13 +96,44 @@ export default function App() {
   }
 
   return (
-    <Lobby
-      profile={profile}
-      coins={coins}
-      onProfileChange={updateProfile}
-      onCoinsChange={updateCoins}
-      onJoin={(room, isHost) => setView({ kind: 'room', room, isHost })}
-      onLogout={logout}
-    />
+    <div className="min-h-full">
+      {tab === 'planeta' && (
+        <Planet
+          profile={profile}
+          coins={coins}
+          onCoinsChange={updateCoins}
+          onJoin={joinRoom}
+          onGoFesta={() => setTab('festa')}
+        />
+      )}
+      {tab === 'festa' && (
+        <Lobby
+          profile={profile}
+          coins={coins}
+          onProfileChange={updateProfile}
+          onCoinsChange={updateCoins}
+          onJoin={joinRoom}
+          onLogout={logout}
+        />
+      )}
+      {tab === 'momento' && (
+        <ComingSoon
+          title="Momento"
+          icon="camera"
+          text="Os Momentos — publicações e feed da comunidade — chegam na Parte 3 do redesenho."
+        />
+      )}
+      {tab === 'mensagem' && (
+        <ComingSoon
+          title="Mensagem"
+          icon="chat"
+          text="As mensagens diretas entre usuários chegam na Parte 3 do redesenho. Por enquanto, converse no chat dentro das salas."
+        />
+      )}
+      {tab === 'eu' && (
+        <EuTab profile={profile} coins={coins} onProfileChange={updateProfile} onLogout={logout} />
+      )}
+      <BottomNav tab={tab} onTab={setTab} />
+    </div>
   );
 }

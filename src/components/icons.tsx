@@ -25,7 +25,11 @@ export type IconName =
   | 'send'
   | 'copy'
   | 'chevronLeft'
-  | 'live';
+  | 'live'
+  | 'globe'
+  | 'music'
+  | 'camera'
+  | 'user';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -167,6 +171,32 @@ const PATHS: Record<IconName, ReactElement> = {
   ),
   chevronLeft: <polyline points="15 18 9 12 15 6" />,
   live: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />,
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+    </>
+  ),
+  music: (
+    <>
+      <path d="M9 18V5l12-2v13" />
+      <circle cx="6" cy="18" r="3" />
+      <circle cx="18" cy="16" r="3" />
+    </>
+  ),
+  camera: (
+    <>
+      <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+      <circle cx="12" cy="13" r="4" />
+    </>
+  ),
+  user: (
+    <>
+      <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+      <circle cx="12" cy="7" r="4" />
+    </>
+  ),
 };
 
 export function Icon({
