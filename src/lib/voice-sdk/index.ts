@@ -3,7 +3,7 @@ import type { GiftEvent } from '../types';
 import type { RoomSnapshot } from '../voice';
 import { LiveKitEngine } from './engine-livekit';
 import { PeerJSEngine } from './engine-peerjs';
-import { SeatStore } from './seats';
+import { SeatStore, firstFreeSeat } from './seats';
 import { markQuotaWarned, quotaExhausted, quotaShouldWarn, recordLiveKitMinutes } from './quota';
 import { clearLiveKitToken } from './tokens';
 import { playTestTone as playTone, unlockAudioContext } from './audio';
@@ -49,6 +49,8 @@ import type {
 export function createVoiceSdk(opts: VoiceSdkOptions): VoiceSdk {
   return new FallouVoiceSdk(opts);
 }
+
+export type { EngineKind, SdkSnapshot, SeatRequest, VoiceSdk, VoiceSdkOptions } from './types';
 
 class FallouVoiceSdk implements VoiceSdk {
   engine: EngineKind = 'peerjs';
@@ -155,7 +157,27 @@ class FallouVoiceSdk implements VoiceSdk {
 
   // ---------- assentos ----------
 
-  requestSeat(): Promise<void> {
+  /**
+   * Pede para subir no palco. O host sobe direto (primeiro assento
+   * livre); a plateia entra na lista de pedidos do host.
+   */
+  async requestSeat(): Promise<void> {
+    if (this.opts.isHost) {
+      const seat = firstFreeSeat(this.stageSeats(), [...this.locked]);
+      if (seat === null) {
+        this.opts.cb.onStageDenied();
+        return;
+      }
+      await this.seats.setMySeat(seat);
+      const ok = (await this.media?.enterStage()) ?? false;
+      if (!ok) {
+        this.opts.cb.onNotice?.(
+          'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
+        );
+        void this.seats.leaveSeat();
+      }
+      return;
+    }
     return this.seats.requestSeat();
   }
 

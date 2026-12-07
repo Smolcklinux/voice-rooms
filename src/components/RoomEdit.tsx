@@ -3,6 +3,12 @@ import type { Profile, RoomInfo } from '../lib/types';
 import { ROOM_THEMES } from '../lib/types';
 import { updateRoomInfo } from '../lib/roomsApi';
 import { ROOM_COVERS, loadRoomExtras } from '../lib/roomExtras';
+import {
+  WALLPAPER_PRESETS,
+  findWallpaperPreset,
+  wallpaperPresetId,
+  wallpaperPresetValue,
+} from '../lib/wallpapers';
 import { coverImageUrl, isCloudinaryConfigured, uploadImage } from '../lib/cloudinary';
 import { Icon } from './icons';
 
@@ -93,11 +99,17 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         </div>
 
         <label className="mt-4 block text-xs font-bold text-faint/70">Capa da sala</label>
-        {(coverPreview || coverUrl) && (
+        {(coverPreview || (coverUrl && coverUrl.startsWith('http'))) && (
           <img
             src={coverPreview || coverUrl}
             alt="Capa da sala"
             className="mt-2 h-28 w-full rounded-xl object-cover"
+          />
+        )}
+        {coverUrl && coverUrl.startsWith('preset:') && (
+          <div
+            className="mt-2 h-28 w-full rounded-xl ring-1 ring-paper/10"
+            style={{ background: findWallpaperPreset(wallpaperPresetId(coverUrl))?.css }}
           />
         )}
         <div className="mt-2 flex gap-2">
@@ -124,7 +136,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
               }}
               className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
             >
-              Remover foto
+              {coverUrl.startsWith('preset:') ? 'Remover fundo' : 'Remover foto'}
             </button>
           )}
         </div>
@@ -149,6 +161,46 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             </button>
           ))}
         </div>
+
+        <label className="mt-4 block text-xs font-bold text-faint/70">Papel de parede da sala</label>
+        <p className="mt-1 text-xs leading-relaxed text-faint/60">
+          O fundo que todo mundo vê ao entrar na sala. A foto da capa, quando enviada, vira o papel de
+          parede; sem foto, vale um fundo pronto.
+        </p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <button
+            onClick={() => setCoverUrl(undefined)}
+            className={`flex h-14 w-14 flex-col items-center justify-center rounded-xl text-[11px] font-bold ring-2 active:scale-90 ${
+              !coverUrl ? 'ring-paper' : 'ring-transparent'
+            }`}
+            style={{ background: '#141a24' }}
+            aria-label="Papel de parede padrão"
+          >
+            Padrão
+          </button>
+          {WALLPAPER_PRESETS.map((p) => {
+            const selected = coverUrl === wallpaperPresetValue(p.id);
+            return (
+              <button
+                key={p.id}
+                onClick={() => setCoverUrl(wallpaperPresetValue(p.id))}
+                className={`flex h-14 w-14 items-end justify-center rounded-xl pb-1 text-[11px] font-bold text-white ring-2 active:scale-90 ${
+                  selected ? 'ring-paper' : 'ring-transparent'
+                }`}
+                style={{ background: p.css }}
+                aria-label={`Papel de parede ${p.name}`}
+              >
+                {p.name}
+              </button>
+            );
+          })}
+        </div>
+        {coverUrl && coverUrl.startsWith('preset:') && (
+          <p className="mt-2 text-xs text-faint/60">
+            Fundo pronto selecionado: {findWallpaperPreset(wallpaperPresetId(coverUrl))?.name ?? ''}.
+            Para usar uma foto, envie uma foto da capa acima.
+          </p>
+        )}
 
         <label className="mt-4 block text-xs font-bold text-faint/70">Título</label>
         <input
@@ -215,8 +267,9 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           {saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
         </button>
         <p className="mt-2 text-center text-xs text-faint/50">
-          Título, tema e capa salvam na nuvem quando o Supabase está configurado; anúncio e etiquetas ficam
-          salvos neste aparelho. A foto da capa vai para o Cloudinary e só a URL é guardada.
+          Título, tema, capa e papel de parede salvam na nuvem quando o Supabase está configurado;
+          anúncio e etiquetas ficam salvos neste aparelho. A foto da capa vai para o Cloudinary e só a
+          URL é guardada.
         </p>
       </div>
     </div>

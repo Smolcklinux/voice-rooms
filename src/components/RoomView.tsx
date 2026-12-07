@@ -3,8 +3,9 @@ import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
-import { VoiceEngine } from '../lib/voice';
-import type { PeerState, RoomSnapshot } from '../lib/voice';
+import type { PeerState } from '../lib/voice';
+import { createVoiceSdk } from '../lib/voice-sdk';
+import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
 import { reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
 import {
@@ -19,7 +20,8 @@ import {
   recordStageSeconds,
   type Contact,
 } from '../lib/social';
-import { applyExtras, loadLockedSeats, saveLockedSeats } from '../lib/roomExtras';
+import { applyExtras } from '../lib/roomExtras';
+import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
 import { uploadAudio } from '../lib/cloudinary';
 import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
@@ -160,14 +162,14 @@ function VideoTile({
 type Tab = 'chat' | 'gifts' | 'ranking';
 
 export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave }: RoomViewProps) {
-  const engineRef = useRef<VoiceEngine | null>(null);
+  const engineRef = useRef<VoiceSdk | null>(null);
   const startedRef = useRef(false);
   const awardedJoinRef = useRef(false);
   // Tarefas diárias: tempo no palco e tempo ao vivo medidos de verdade.
   const stageSinceRef = useRef<number | null>(null);
   const roomSinceRef = useRef<number | null>(null);
   const audioEls = useRef(new Map<string, HTMLAudioElement>());
-  const [snap, setSnap] = useState<RoomSnapshot | null>(null);
+  const [snap, setSnap] = useState<SdkSnapshot | null>(null);
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(true);
   // Ouvinte entra sem microfone/câmera: mic e câmera começam desligados
@@ -201,8 +203,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [showInfo, setShowInfo] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showGames, setShowGames] = useState(false);
-  // Assentos trancados (controle local do host; assento ocupado destranca sozinho).
-  const [lockedSeats, setLockedSeats] = useState<number[]>(() => loadLockedSeats(room.code));
+  // Lista da plateia (fotos + nomes; abre da faixa da plateia).
+  const [showAudience, setShowAudience] = useState(false);
   // Reações rápidas (só neste aparelho — ver relatório).
   const [showReactions, setShowReactions] = useState(false);
   // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
@@ -260,7 +262,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
-    const engine = new VoiceEngine(room.code, profile, isHost, {
+    const engine = createVoiceSdk({
+      roomCode: room.code,
+      roomDbId: room.dbId,
+      hostUid: room.hostUid,
+      profile,
+      isHost,
+      cb: {
       onSnapshot: (s) => {
         setSnap(s);
         setJoining(false);
@@ -338,6 +346,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         setBigGift({ event, combo: c.count, key: now });
         playGiftSound(event.giftId);
       },
+      onNotice: (msg) => {
+        showToast(msg);
+      },
+      },
     });
     engineRef.current = engine;
     recordJoinedRoom(room.code);
@@ -382,17 +394,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const leaderboard = snap?.leaderboard ?? [];
   const topGifter = leaderboard[0] ?? null;
   const hostPeer = peers.find((p) => p.meta.isHost) ?? null;
-
-  // Assento ocupado destranca sozinho (o engine distribui assentos por chegada).
-  useEffect(() => {
-    const occupied = new Set(peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat));
-    setLockedSeats((cur) => {
-      const next = cur.filter((s) => !occupied.has(s));
-      if (next.length !== cur.length) saveLockedSeats(room.code, next);
-      return next;
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peers.length]);
+  // Estado do SDK de voz: motor ativo, pedidos de palco, assentos trancados.
+  const lockedSeats = snap?.lockedSeats ?? [];
+  const seatRequests = snap?.seatRequests ?? [];
+  const seatPending = snap?.seatPending ?? false;
+  const engineKind = snap?.engine ?? 'peerjs';
 
   // Contagem regressiva do PK (3 minutos).
   useEffect(() => {
@@ -425,18 +431,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       showToast('Só o host pode trancar ou destrancar assentos.');
       return;
     }
-    setLockedSeats((cur) => {
-      const next = cur.includes(seat) ? cur.filter((s) => s !== seat) : [...cur, seat];
-      saveLockedSeats(room.code, next);
-      showToast(cur.includes(seat) ? `Assento Nº${seat + 1} destrancado` : `Assento Nº${seat + 1} trancado`);
-      return next;
-    });
+    const locked = lockedSeats.includes(seat);
+    engineRef.current?.lockSeat(seat, !locked);
+    showToast(locked ? `Assento Nº${seat + 1} destrancado` : `Assento Nº${seat + 1} trancado`);
   };
 
   const unlockAllSeats = () => {
     if (!isHost) return;
-    setLockedSeats([]);
-    saveLockedSeats(room.code, []);
+    for (const s of lockedSeats) engineRef.current?.lockSeat(s, false);
     showToast('Todos os assentos foram destrancados');
   };
 
@@ -579,19 +581,23 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     engineRef.current?.setCam(next);
   };
 
-  /** Sobe no palco: pede microfone e câmera só neste momento. */
+  /** Sobe no palco: o host sobe direto; a plateia pede e o host aprova. O microfone e a câmera só são pedidos neste momento. */
   const goOnStage = async () => {
     const engine = engineRef.current;
     if (!engine) return;
-    // otimista: mic/câmera aparecem ligados na hora
-    setMicOn(true);
-    setCamOn(true);
-    const ok = await engine.goOnStage();
-    if (!ok) {
-      setMicOn(false);
-      setCamOn(false);
-      showToast('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+    if (seatPending) {
+      showToast('Seu pedido já foi enviado — aguarde o host aprovar.');
+      return;
     }
+    if (isHost) {
+      // otimista: mic/câmera aparecem ligados na hora
+      setMicOn(true);
+      setCamOn(true);
+      await engine.requestSeat();
+      return;
+    }
+    await engine.requestSeat();
+    showToast('Pedido enviado ao host — aguarde a aprovação.');
   };
 
   const testSound = () => {
@@ -720,18 +726,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   return (
     <div
       className="flex min-h-full flex-col bg-ink"
-      style={
-        roomState.coverUrl
-          ? {
-              backgroundImage:
-                'linear-gradient(to bottom, rgba(11,15,22,0.55), rgba(11,15,22,0.82)), url(' +
-                roomState.coverUrl +
-                ')',
-              backgroundSize: 'cover',
-              backgroundPosition: 'center',
-            }
-          : undefined
-      }
+      style={wallpaperStyle(roomState.coverUrl)}
       onPointerDown={() => {
         // qualquer toque na sala serve de gesto para desbloquear o áudio
         unlockFxAudio();
@@ -752,7 +747,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           <button onClick={() => setShowInfo(true)} className="min-w-0 flex-1 text-left active:opacity-80">
             <p className="truncate font-bold text-paper">{roomState.name}</p>
             <p className="truncate text-xs text-faint/60">
-              ID da sala: {roomState.code} • {peers.length} na sala • toque para ver informações
+              ID da sala: {roomState.code} • {peers.length} na sala
+              {engineKind === 'peerjs' ? ' • modo compatível' : ''} • toque para ver informações
             </p>
           </button>
           <button
@@ -882,6 +878,74 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           })}
         </div>
 
+        {/* plateia: fotos dos ouvintes + contador (toque abre a lista) */}
+        <div className="mt-3 flex justify-end">
+          <button
+            onClick={() => setShowAudience(true)}
+            className="flex items-center gap-2 rounded-full bg-inkdeep/70 py-1.5 pl-2 pr-3 ring-1 ring-paper/20 active:scale-95"
+            aria-label={`Plateia: ${audience.length} ouvintes — tocar para ver a lista`}
+          >
+            <span className="flex -space-x-2">
+              {audience.slice(0, 5).map((p) => (
+                <AvatarBadge
+                  key={p.meta.peerId}
+                  name={p.meta.name}
+                  color={p.meta.color}
+                  size={26}
+                  fontSize={11}
+                  imageUrl={p.meta.avatarUrl}
+                />
+              ))}
+              {audience.length === 0 && (
+                <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full bg-panel ring-1 ring-paper/20">
+                  <Icon name="users" size={13} className="text-faint/60" />
+                </span>
+              )}
+            </span>
+            <span className="flex items-center gap-1 text-sm font-bold text-paper">
+              <Icon name="users" size={15} />
+              {audience.length}
+            </span>
+            <span className="text-xs font-bold text-faint/70">na plateia</span>
+          </button>
+        </div>
+
+        {/* pedidos para subir no palco (só o host vê) */}
+        {isHost && seatRequests.length > 0 && (
+          <div className="mt-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/15">
+            <p className="flex items-center gap-2 text-sm font-bold text-paper">
+              <Icon name="users" size={16} />
+              Pedidos para subir ({seatRequests.length})
+            </p>
+            <div className="mt-2 space-y-2">
+              {seatRequests.map((r) => (
+                <div key={r.uid} className="flex items-center gap-3">
+                  <AvatarBadge
+                    name={r.name}
+                    color={r.color}
+                    size={32}
+                    fontSize={14}
+                    imageUrl={r.avatarUrl}
+                  />
+                  <span className="flex-1 truncate text-sm font-bold text-paper">{r.name}</span>
+                  <button
+                    onClick={() => void engineRef.current?.approveSeat(r.uid)}
+                    className="rounded-full bg-brand px-4 py-2 text-xs font-bold text-paper active:scale-95"
+                  >
+                    Aprovar
+                  </button>
+                  <button
+                    onClick={() => void engineRef.current?.rejectSeat(r.uid)}
+                    className="rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                  >
+                    Recusar
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
         {/* anúncio da sala (palavras do host) */}
         {roomState.announcement && (
           <p className="mt-4 rounded-xl bg-inkdeep/70 px-4 py-3 text-sm text-mist ring-1 ring-paper/10">
@@ -961,31 +1025,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               Fechar
             </button>
           </div>
-        )}
-
-        {/* plateia */}
-        {audience.length > 0 && (
-          <>
-            <h2 className="mt-5 flex items-center gap-2 text-sm font-bold text-faint/80">
-              <Icon name="users" size={16} />
-              Plateia ({audience.length})
-            </h2>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {audience.map((p) => (
-                <button
-                  key={p.meta.peerId}
-                  onClick={() => setSelectedPeer(p.meta.peerId)}
-                  className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-sm font-bold ring-1 active:scale-95 ${
-                    selectedPeer === p.meta.peerId ? 'bg-paper/10 ring-brand' : 'bg-panel ring-paper/10'
-                  } ${p.speaking ? 'speaking' : ''}`}
-                >
-                  <AvatarBadge name={p.meta.name} color={p.meta.color} size={26} fontSize={12} imageUrl={p.meta.avatarUrl} />
-                  {p.meta.name}
-                  {!p.meta.micOn && <Icon name="micOff" size={14} className="text-paper" />}
-                </button>
-              ))}
-            </div>
-          </>
         )}
 
         {/* ações sobre o participante selecionado */}
@@ -1388,6 +1427,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 <Icon name="switchCamera" size={20} />
               </button>
             </>
+          ) : seatPending ? (
+            <button
+              disabled
+              className="flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-paper/10 px-4 text-xs font-bold text-mist ring-1 ring-paper/20"
+            >
+              <Icon name="mic" size={16} />
+              Aguardando o host...
+            </button>
           ) : (
             <button
               data-testid="btn-go-stage"
@@ -1596,6 +1643,63 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             <p className="mt-3 text-center text-xs text-faint/50">
               O PK é local: o placar aparece neste aparelho e conta os presentes reais enviados
               na sala.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* lista da plateia (fotos + nomes) */}
+      {showAudience && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="users" size={20} />
+                Plateia ({audience.length})
+              </h3>
+              <button
+                onClick={() => setShowAudience(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            {audience.length === 0 ? (
+              <p className="mt-3 text-sm leading-relaxed text-mist">
+                Ninguém na plateia agora — só quem está no palco.
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {audience.map((p) => (
+                  <button
+                    key={p.meta.peerId}
+                    onClick={() => {
+                      setSelectedPeer(p.meta.peerId);
+                      setShowAudience(false);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl bg-panel px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                  >
+                    <AvatarBadge
+                      name={p.meta.name}
+                      color={p.meta.color}
+                      size={36}
+                      fontSize={15}
+                      imageUrl={p.meta.avatarUrl}
+                    />
+                    <span className="flex-1 truncate font-bold text-paper">
+                      {displayName(p.meta.uid, p.meta.name)}
+                    </span>
+                    <span className="flex items-center gap-1 text-xs font-bold text-faint/60">
+                      <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} />
+                      {p.meta.micOn ? 'Mic ligado' : 'Ouvindo'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-center text-xs text-faint/50">
+              Toque numa pessoa para ver o perfil, presentear ou denunciar.
             </p>
           </div>
         </div>
