@@ -33,6 +33,18 @@ export interface Profile {
   xp?: number;
   /** Foto do avatar enviada ao Cloudinary (URL). Sem ela, usa o selo com inicial. */
   avatarUrl?: string;
+  /** Fotos de capa do perfil (até 3, URLs do Cloudinary) — carrossel na página de perfil. */
+  coverPhotos?: string[];
+  /** Assinatura do perfil (texto livre, até 140 caracteres). */
+  bio?: string;
+  /** Tags do perfil (ex.: interesses em destaque). */
+  tags?: string[];
+}
+
+/** UID de administrador: 1–50 (o Gabriel é o UID 1). Só visual — quem é admin é definido pelo UID. */
+export function isAdminUid(uid: string): boolean {
+  const n = Number(uid);
+  return Number.isInteger(n) && n >= 1 && n <= 50;
 }
 
 export interface RoomInfo {
@@ -128,6 +140,8 @@ export type WireMessage =
   | { type: 'gift'; event: GiftEvent }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
+  /** O host tira alguém do palco (volta para a plateia). */
+  | { type: 'stage-remove'; peerId: string }
   | { type: 'seat'; peerId: string; seat: number }
   /** Ouvinte pede para subir no palco; o host responde com roster ou seat -1 (palco cheio). */
   | { type: 'stage-request'; peerId: string };

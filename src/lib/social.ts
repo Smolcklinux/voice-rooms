@@ -32,6 +32,14 @@ export interface Contact {
   vibe?: string;
   /** Criação da conta (para a aba Novatos do Planeta). */
   createdAt?: number;
+  /** Fotos de capa do perfil (até 3). */
+  coverPhotos?: string[];
+  /** Assinatura do perfil. */
+  bio?: string;
+  /** Tags do perfil. */
+  tags?: string[];
+  /** Administrador (UID 1–50). */
+  isAdmin?: boolean;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;
@@ -286,6 +294,98 @@ export async function getUserProfile(uid: string): Promise<Contact | null> {
     return cloud;
   }
   return getContact(uid);
+}
+
+/* ---------------- visitas ao perfil (Meus Visitantes) ---------------- */
+
+export interface ProfileVisitor {
+  uid: string;
+  name: string;
+  avatarUrl?: string;
+  color?: string;
+  at: number;
+}
+
+interface LocalVisitors {
+  [visitedUid: string]: ProfileVisitor[];
+}
+
+function loadLocalVisitors(): LocalVisitors {
+  return store.getJson<LocalVisitors>(KEYS.visitors, {});
+}
+
+/** Registra que eu visitei o perfil de alguém (nuvem + espelho local). Nunca quebra. */
+export function recordVisit(
+  visitedUid: string,
+  visitor: { uid: string; name: string; avatarUrl?: string; color?: string },
+): void {
+  if (!visitedUid || visitedUid === visitor.uid) return;
+  void db.recordVisitOnCloud(visitedUid, visitor.uid, visitor.name, visitor.avatarUrl);
+}
+
+/**
+ * Quem visitou o MEU perfil (nuvem quando configurado; senão o espelho
+ * local da última carga). Sem Supabase, devolve lista vazia honesta.
+ */
+export async function listVisitors(myUid: string): Promise<ProfileVisitor[]> {
+  const cloud = await db.listVisitorsOnCloud(myUid);
+  if (cloud) {
+    const mapped: ProfileVisitor[] = cloud.map((v) => ({
+      uid: v.visitorUid,
+      name: v.visitorName,
+      avatarUrl: v.visitorAvatarUrl,
+      at: v.visitedAt,
+    }));
+    // Espelho local: o número continua visível offline depois da primeira carga.
+    const all = loadLocalVisitors();
+    all[myUid] = mapped;
+    store.setJson(KEYS.visitors, all);
+    for (const v of mapped) {
+      recordContact({ uid: v.uid, name: v.name, color: '#a855f7', avatarUrl: v.avatarUrl });
+    }
+    return mapped;
+  }
+  return loadLocalVisitors()[myUid] ?? [];
+}
+
+/** Quantidade de visitantes do meu perfil (0 sem dado real). */
+export async function getVisitCount(myUid: string): Promise<number> {
+  return (await listVisitors(myUid)).length;
+}
+
+/* ---------------- histórico de chamadas de voz ---------------- */
+
+export interface CallHistoryEntry {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+  text: string;
+  at: number;
+}
+
+/**
+ * Histórico de chamadas de voz 1 a 1: as notas de chamada guardadas nas
+ * DMs ("Chamada de voz • 0:03", "Chamada perdida"...), mais recentes primeiro.
+ */
+export function listCallHistory(): CallHistoryEntry[] {
+  const threads = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const out: CallHistoryEntry[] = [];
+  for (const [uid, msgs] of Object.entries(threads)) {
+    for (const m of msgs) {
+      if (!m.text.startsWith('Chamada')) continue;
+      const c = getContact(uid);
+      out.push({
+        uid,
+        name: c?.name ?? `UID ${uid}`,
+        color: c?.color ?? '#a855f7',
+        avatarUrl: c?.avatarUrl,
+        text: m.text,
+        at: m.at,
+      });
+    }
+  }
+  return out.sort((a, b) => b.at - a.at);
 }
 
 /* ---------------- momentos ---------------- */
