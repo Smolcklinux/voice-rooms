@@ -25,6 +25,7 @@ import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RoomEdit from './RoomEdit';
 import FollowList from './FollowList';
 import BlockedList from './BlockedList';
+import ModerationPanel from './ModerationPanel';
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
 import WalletPanel from './WalletPanel';
@@ -70,6 +71,7 @@ type Panel =
   | 'dynamics'
   | 'followers'
   | 'blocked'
+  | 'moderation'
   | 'avatar';
 
 /**
@@ -489,6 +491,25 @@ export default function EuTab({
               <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
             </button>
 
+            {profile.isAdmin && (
+              <button
+                onClick={() => setPanel('moderation')}
+                data-testid="eu-moderation-card"
+                className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
+                  <Icon name="flag" size={20} />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold text-paper">Moderação</span>
+                  <span className="block text-sm text-faint/70">
+                    Analisar denúncias de usuários
+                  </span>
+                </span>
+                <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
+              </button>
+            )}
+
             <button
               onClick={onLogout}
               className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
@@ -521,6 +542,9 @@ export default function EuTab({
       )}
       {panel === 'blocked' && (
         <BlockedList me={profile} onClose={() => setPanel('none')} />
+      )}
+      {panel === 'moderation' && (
+        <ModerationPanel me={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'tasks' && (
         <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setPanel('none')} />

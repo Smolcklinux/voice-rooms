@@ -26,6 +26,7 @@ import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
+import ReportSheet from './ReportSheet';
 import Ludo from './Ludo';
 
 interface RoomViewProps {
@@ -198,6 +199,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [pkWinner, setPkWinner] = useState<string | null>(null);
   // Perfil aberto a partir de um participante (para seguir/bloquear).
   const [profilePeer, setProfilePeer] = useState<Contact | null>(null);
+  // Denúncia de um participante da sala (item 6 — reusa o ReportSheet).
+  const [reportPeer, setReportPeer] = useState<Contact | null>(null);
   // Quem eu bloqueei some do chat e da lista de participantes desta sala.
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
@@ -982,6 +985,19 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                         Presentear
                       </button>
                     )}
+                    {!isSelf && (
+                      <button
+                        onClick={() => {
+                          setReportPeer({ uid: p.meta.uid, name: displayName(p.meta.uid, p.meta.name), color: p.meta.color });
+                          setSelectedPeer(null);
+                        }}
+                        data-testid="room-report-participant-btn"
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                      >
+                        <Icon name="flag" size={16} />
+                        Denunciar
+                      </button>
+                    )}
                     {isHost && !isSelf && (
                       <>
                         <button
@@ -1439,6 +1455,16 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             // Bloqueei o host: saio da sala dele.
             if (uid && uid === (room.hostUid ?? hostPeer?.meta.uid)) onLeave();
           }}
+        />
+      )}
+
+      {reportPeer && (
+        <ReportSheet
+          targetUid={reportPeer.uid}
+          targetName={displayName(reportPeer.uid, reportPeer.name)}
+          targetType="user"
+          reporterUid={profile.uid}
+          onClose={() => setReportPeer(null)}
         />
       )}
     </div>
