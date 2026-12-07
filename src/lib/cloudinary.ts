@@ -7,7 +7,7 @@
  *
  * Upload unsigned (sem API secret — o secret NUNCA vai para o app):
  * POST para https://api.cloudinary.com/v1_1/<cloud>/image/upload com
- * FormData { file, upload_preset }. O preset "falou" é unsigned e salva
+ * FormData { file, upload_preset }. O preset "fallou" é unsigned e salva
  * na pasta "fallou".
  *
  * As chaves vêm das variáveis de ambiente VITE_CLOUDINARY_CLOUD_NAME e
@@ -40,8 +40,9 @@ export function isCloudinaryConfigured(): boolean {
  * - 'not-image' / 'not-audio': arquivo do tipo errado.
  * - 'too-large': acima de 5 MB.
  * - 'preset': o preset de upload não existe no Cloudinary (ou não é
- *   unsigned) — o upload é recusado pelo servidor. É o que acontece
- *   hoje com o preset "falou": a API devolve "Upload preset not found".
+ *   unsigned) — o upload é recusado pelo servidor. Foi o que acontecia
+ *   com o nome antigo "falou" (digitado errado): a API devolvia
+ *   "Upload preset not found". O preset certo é "fallou".
  * - 'timeout': o envio demorou demais (rede lenta).
  * - 'server': o Cloudinary recusou por outro motivo.
  * - 'network': sem conexão / falha de rede.

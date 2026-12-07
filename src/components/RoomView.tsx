@@ -19,7 +19,7 @@ import {
   recordStageSeconds,
   type Contact,
 } from '../lib/social';
-import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
+import { applyExtras, loadLockedSeats, saveLockedSeats } from '../lib/roomExtras';
 import { displayName } from '../lib/remarks';
 import { uploadAudio } from '../lib/cloudinary';
 import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
@@ -118,8 +118,9 @@ function VideoTile({
   return (
     <button
       onClick={onSelect}
-      className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition-all duration-300 ${
-        peer.speaking ? 'speaking scale-[1.04]' : 'ring-paper/10'
+      aria-label={peer.meta.name}
+      className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-all duration-300 ${
+        peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
       } ${selected ? 'ring-brand' : ''}`}
       style={{ background: peer.meta.color + '33' }}
     >
@@ -132,7 +133,7 @@ function VideoTile({
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : (
-        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={52} fontSize={22} imageUrl={peer.meta.avatarUrl} />
+        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={48} fontSize={20} imageUrl={peer.meta.avatarUrl} />
       )}
       {!isSelf && (
         <audio
@@ -144,13 +145,14 @@ function VideoTile({
           playsInline
         />
       )}
-      <span className="absolute bottom-1 left-1 right-1 flex items-center justify-center gap-1 truncate rounded-full bg-inkdeep/70 px-2 py-0.5 text-center text-[11px] font-bold">
-        {peer.meta.isHost && <Icon name="crown" size={12} className="shrink-0 text-mist" />}
-        <span className="truncate">{peer.meta.name}</span>
+      <span className="absolute right-0 top-0 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/80 text-paper ring-1 ring-paper/20">
+        <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={11} />
       </span>
-      <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
-        <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={13} />
-      </span>
+      {peer.meta.isHost && (
+        <span className="absolute -top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full bg-goldmist text-inkdeep ring-1 ring-paper/30">
+          <Icon name="crown" size={11} />
+        </span>
+      )}
     </button>
   );
 }
@@ -378,8 +380,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
   // Totais reais da sala (presentes desta sessão, via PeerJS).
   const leaderboard = snap?.leaderboard ?? [];
-  const totalGiftValue = leaderboard.reduce((sum, e) => sum + e.total, 0);
-  const roomLevel = roomLevelFromTotals(totalGiftValue);
   const topGifter = leaderboard[0] ?? null;
   const hostPeer = peers.find((p) => p.meta.isHost) ?? null;
 
@@ -720,6 +720,18 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   return (
     <div
       className="flex min-h-full flex-col bg-ink"
+      style={
+        roomState.coverUrl
+          ? {
+              backgroundImage:
+                'linear-gradient(to bottom, rgba(11,15,22,0.55), rgba(11,15,22,0.82)), url(' +
+                roomState.coverUrl +
+                ')',
+              backgroundSize: 'cover',
+              backgroundPosition: 'center',
+            }
+          : undefined
+      }
       onPointerDown={() => {
         // qualquer toque na sala serve de gesto para desbloquear o áudio
         unlockFxAudio();
@@ -743,14 +755,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               ID da sala: {roomState.code} • {peers.length} na sala • toque para ver informações
             </p>
           </button>
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-bold text-paper">
-            <Icon name="trophy" size={13} />
-            Lv.{roomLevel.level}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-bold text-paper">
-            <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
-            AO VIVO
-          </span>
           <button
             onClick={() => setShowRecharge(true)}
             className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
@@ -792,25 +796,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
         )}
 
-        {/* faixa de ranking em tempo real (só mostra posição com dados reais) */}
-        <button
-          onClick={() => setTab('ranking')}
-          className="mt-1 flex w-full items-center gap-2 rounded-xl bg-paper/10 px-3 py-2 text-left text-xs font-bold text-paper ring-1 ring-paper/15 active:scale-[0.99]"
-        >
-          <Icon name="zap" size={14} />
-          Tempo real
-          {topGifter ? (
-            <span className="truncate font-normal text-mist">
-              Líder da sala: {topGifter.name} • {topGifter.total.toLocaleString('pt-BR')} moedas em presentes
-            </span>
-          ) : (
-            <span className="font-normal text-faint/60">Ninguém recebeu presentes ainda</span>
-          )}
-          <Icon name="chevronLeft" size={14} className="ml-auto rotate-180 text-faint/60" />
-        </button>
-
         {/* host + trono do parceiro */}
-        <div className="mt-4 flex items-start justify-center gap-6">
+        <div className="mt-3 flex items-start justify-center gap-6">
           <div className="flex w-24 flex-col items-center text-center">
             {hostPeer ? (
               <>
@@ -847,24 +834,15 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </div>
         </div>
 
-        {/* palco: 8 assentos numerados */}
-        <div className="mt-4 flex items-center justify-between">
-          <h2 className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-bold text-faint/80">
-            <Icon name="users" size={16} />
-            Palco ({stage.length}/8)
-          </h2>
-          <span className="text-right text-xs text-faint/50">
-            {isHost ? 'toque num assento vazio para trancar ou destrancar' : 'toque num participante para interagir'}
-          </span>
-        </div>
-        <div className="mt-2 grid grid-cols-4 gap-2">
+        {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
+        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3">
           {Array.from({ length: 8 }, (_, seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
             if (p) {
               const setting = audioFor(p.meta.peerId);
               return (
-                <div key={seat} className="relative">
+                <div key={seat} className="flex flex-col items-center">
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -875,44 +853,41 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
                   />
-                  <span className="absolute left-1 top-1 rounded-full bg-inkdeep/70 px-1.5 py-0.5 text-[10px] font-bold text-paper">
-                    Nº{seat + 1}
-                    {p.meta.isHost ? ' • Host' : ''}
+                  <span className="mt-1.5 w-full truncate text-center text-xs font-bold text-paper">
+                    {p.meta.name}
                   </span>
                 </div>
               );
             }
             return (
-              <button
-                key={seat}
-                onClick={() => {
-                  if (isHost) toggleSeatLock(seat);
-                  else if (!locked && !onStage) void goOnStage();
-                  else if (locked) showToast('Este assento está trancado pelo host.');
-                }}
-                className={`relative flex aspect-square flex-col items-center justify-center rounded-2xl ring-1 transition active:scale-95 ${
-                  locked ? 'bg-panel text-faint/50 ring-paper/10' : 'bg-panel text-mist ring-paper/15'
-                }`}
-                aria-label={locked ? `Assento Nº${seat + 1} trancado` : `Assento Nº${seat + 1} livre`}
-              >
-                <Icon name={locked ? 'lock' : 'user'} size={26} />
-                <span className="mt-1 text-xs font-bold">Nº{seat + 1}</span>
-                <span className="text-[10px] text-faint/50">{locked ? 'Trancado' : 'Livre'}</span>
-              </button>
+              <div key={seat} className="flex flex-col items-center">
+                <button
+                  onClick={() => {
+                    if (isHost) toggleSeatLock(seat);
+                    else if (!locked && !onStage) void goOnStage();
+                    else if (locked) showToast('Este assento está trancado pelo host.');
+                  }}
+                  className={`relative flex aspect-square w-full items-center justify-center rounded-full ring-1 transition active:scale-95 ${
+                    locked
+                      ? 'bg-inkdeep/60 text-faint/50 ring-paper/10'
+                      : 'bg-panel/70 text-mist ring-paper/15'
+                  }`}
+                  aria-label={locked ? `Assento Nº${seat + 1} trancado` : `Assento Nº${seat + 1} livre — tocar para subir`}
+                >
+                  <Icon name={locked ? 'lock' : 'armchair'} size={26} />
+                </button>
+                <span className="mt-1.5 text-xs font-bold text-faint/70">Nº{seat + 1}</span>
+              </div>
             );
           })}
         </div>
 
-        {/* anúncio + regras da sala (palavras próprias) */}
+        {/* anúncio da sala (palavras do host) */}
         {roomState.announcement && (
-          <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10">
+          <p className="mt-4 rounded-xl bg-inkdeep/70 px-4 py-3 text-sm text-mist ring-1 ring-paper/10">
             {roomState.announcement}
           </p>
         )}
-        <p className="mt-3 px-1 text-sm leading-relaxed text-mist/80">
-          Respeite todas as pessoas na sala. Conteúdo impróprio não é permitido aqui. Quem
-          desrespeitar as regras pode ser silenciado ou removido pelo host.
-        </p>
 
         {/* barra de ferramentas: chat, reações, microfone, jogos, PK, presentes */}
         <div className="mt-4 flex items-center justify-between gap-1 rounded-2xl bg-panel px-2 py-2 ring-1 ring-paper/10">

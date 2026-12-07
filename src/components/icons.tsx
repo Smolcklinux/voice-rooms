@@ -55,7 +55,8 @@ export type IconName =
   | 'trash'
   | 'phone'
   | 'flag'
-  | 'bell';
+  | 'bell'
+  | 'armchair';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -361,6 +362,14 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
       <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+    </>
+  ),
+  armchair: (
+    <>
+      <path d="M6 11V7a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v4" />
+      <path d="M4 11a2 2 0 0 1 4 0v1h8v-1a2 2 0 0 1 4 0v3a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-3Z" />
+      <path d="M7 20v-2" />
+      <path d="M17 20v-2" />
     </>
   ),
   play: (
