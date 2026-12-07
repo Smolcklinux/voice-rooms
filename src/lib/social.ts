@@ -128,9 +128,13 @@ export async function refreshFollowsFromCloud(myUid: string): Promise<FollowStat
   const cloud = await db.listFollowsOnCloud(myUid);
   if (!cloud) return null;
   const local = loadFollows();
+  const blocked = loadBlockedUids();
   const merge = (a: Contact[], b: Contact[]): Contact[] => {
     const map = new Map<string, Contact>();
-    for (const c of [...a, ...b]) map.set(c.uid, c);
+    for (const c of [...a, ...b]) {
+      // Quem eu bloqueei não volta para as listas (nem pela nuvem).
+      if (!blocked.has(c.uid)) map.set(c.uid, c);
+    }
     return [...map.values()];
   };
   const next: FollowState = {
@@ -162,6 +166,85 @@ export async function getFollowCounts(
   return null;
 }
 
+/* ---------------- bloqueio (Parte 5) ---------------- */
+
+export interface BlockedUser {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+  at: number;
+}
+
+export function loadBlocked(): BlockedUser[] {
+  const list = store.getJson<BlockedUser[]>(KEYS.blocked, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveBlocked(list: BlockedUser[]): void {
+  store.setJson(KEYS.blocked, list);
+}
+
+export function loadBlockedUids(): Set<string> {
+  return new Set(loadBlocked().map((b) => b.uid));
+}
+
+export function isBlocked(uid: string): boolean {
+  return loadBlockedUids().has(uid);
+}
+
+/**
+ * Bloqueia alguém: some das bolhas do Planeta, da busca, das listas, do
+ * feed Momento e das mensagens; não pode entrar na minha sala nem ver
+ * meus posts. Bloquear também desfaz o seguir (nos dois sentidos, na
+ * visão local). Espelha na nuvem quando configurado (best-effort).
+ */
+export async function blockUser(c: Contact, myUid: string): Promise<void> {
+  recordContact(c);
+  const list = loadBlocked();
+  if (!list.some((b) => b.uid === c.uid)) {
+    saveBlocked([
+      ...list,
+      { uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl, at: Date.now() },
+    ]);
+  }
+  // Desfaz o seguir nos dois sentidos (visão local).
+  const s = loadFollows();
+  s.following = s.following.filter((x) => x.uid !== c.uid);
+  s.followers = s.followers.filter((x) => x.uid !== c.uid);
+  saveFollows(s);
+  await db.unfollowOnCloud(myUid, c.uid);
+  await db.blockOnCloud(myUid, c.uid);
+}
+
+/** Desbloqueia alguém (local + nuvem). */
+export async function unblockUser(uid: string, myUid: string): Promise<void> {
+  saveBlocked(loadBlocked().filter((b) => b.uid !== uid));
+  await db.unblockOnCloud(myUid, uid);
+}
+
+/** Puxa os bloqueios da nuvem e mescla com os locais. */
+export async function refreshBlockedFromCloud(myUid: string): Promise<BlockedUser[] | null> {
+  const cloud = await db.listBlockedOnCloud(myUid);
+  if (!cloud) return null;
+  const map = new Map<string, BlockedUser>();
+  for (const b of loadBlocked()) map.set(b.uid, b);
+  for (const c of cloud) {
+    if (!map.has(c.uid)) {
+      map.set(c.uid, {
+        uid: c.uid,
+        name: c.name,
+        color: c.color,
+        avatarUrl: c.avatarUrl,
+        at: Date.now(),
+      });
+    }
+  }
+  const next = [...map.values()].sort((a, b) => b.at - a.at);
+  saveBlocked(next);
+  return next;
+}
+
 /* ---------------- busca por nome ou UID ---------------- */
 
 /**
@@ -173,9 +256,10 @@ export async function getFollowCounts(
 export async function searchUsers(query: string, myUid: string): Promise<Contact[]> {
   const q = query.trim();
   if (!q) return [];
+  const blocked = loadBlockedUids();
   const cloud = await db.searchProfilesOnCloud(q);
   if (cloud) {
-    const mine = cloud.filter((c) => c.uid !== myUid);
+    const mine = cloud.filter((c) => c.uid !== myUid && !blocked.has(c.uid));
     for (const c of mine) recordContact(c);
     return mine;
   }
@@ -183,6 +267,7 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
   const numeric = /^\d+$/.test(q);
   return listKnownContacts().filter((c) => {
     if (c.uid === myUid) return false;
+    if (blocked.has(c.uid)) return false;
     if (numeric) return c.uid === q || c.uid.startsWith(q);
     return c.name.toLowerCase().includes(lower);
   });
@@ -236,13 +321,15 @@ function likedIds(): Record<string, boolean> {
   return store.getJson<Record<string, boolean>>(KEYS.momentLikes, {});
 }
 
-/** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. */
+/** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. Posts de quem eu bloqueei não aparecem. */
 export async function listMoments(myUid: string): Promise<MomentPost[]> {
   const local = loadMomentsLocal();
   const cloud = await db.listMomentsOnCloud();
   const liked = likedIds();
+  const blocked = loadBlockedUids();
   const map = new Map<string, MomentPost>();
   for (const p of [...(cloud ?? []), ...local]) {
+    if (blocked.has(p.uid)) continue;
     const prev = map.get(p.id);
     map.set(p.id, {
       ...p,

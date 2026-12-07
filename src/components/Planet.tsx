@@ -3,7 +3,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
 import { KEYS, store } from '../lib/store';
-import { listKnownContacts, recordContact, type Contact } from '../lib/social';
+import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, type Contact } from '../lib/social';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Mascot from './Mascot';
 import RechargeModal from './RechargeModal';
@@ -144,12 +144,25 @@ export default function Planet({
   const [showRecharge, setShowRecharge] = useState(false);
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
+  const [blockedTick, setBlockedTick] = useState(0);
+  const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
+
+  /** Quem eu bloqueei não aparece no globo nem na contagem (nem pela nuvem). */
+  const onlineVisible = useMemo(
+    () => online.filter((u) => !blockedUids.has(u.uid)),
+    [online, blockedUids],
+  );
+  const recentVisible = useMemo(
+    () => recent.filter((u) => !blockedUids.has(u.uid)),
+    [recent, blockedUids],
+  );
 
   const globeRef = useRef<HTMLDivElement>(null);
   const bubbleRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     let alive = true;
+    void refreshBlockedFromCloud(profile.uid);
     void (async () => {
       const allRooms = await fetchRooms();
       if (!alive) return;
@@ -222,8 +235,8 @@ export default function Planet({
     showToast(`+${amount} moedas adicionadas (recarga simulada)`);
   };
 
-  /** Salas públicas abertas (matchmaking nunca entra em sala privada). */
-  const publicRooms = rooms.filter((r) => !r.isPrivate);
+  /** Salas públicas abertas (matchmaking nunca entra em sala privada nem em sala de quem eu bloqueei). */
+  const publicRooms = rooms.filter((r) => !r.isPrivate && !blockedUids.has(r.hostUid ?? ''));
   const ranked = [...publicRooms].sort((a, b) => compatFor(b, profile) - compatFor(a, profile));
   const compatRooms = ranked.filter((r) => compatFor(r, profile) >= 87).length;
 
@@ -285,7 +298,7 @@ export default function Planet({
 
   /** Bolhas visíveis: aba + gênero + tipo de filtro, ordenadas. */
   const visible = useMemo(() => {
-    const base = tab === 'recommend' ? online : recent;
+    const base = tab === 'recommend' ? onlineVisible : recentVisible;
     let list = base;
     if (filter.gender !== 'todos') {
       list = list.filter((u) => u.gender === filter.gender);
@@ -306,7 +319,7 @@ export default function Planet({
     }
     return sorted.slice(0, 14);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, online, recent, filter]);
+  }, [tab, onlineVisible, recentVisible, filter]);
 
   const stars = useMemo(() => starField(70), []);
   const orbits = useMemo(() => visible.map((_, i) => orbitFor(i)), [visible]);
@@ -347,8 +360,8 @@ export default function Planet({
   }, [visible, orbits]);
 
   const bestUid = tab === 'recommend' && visible.length > 0 ? visible[0].uid : null;
-  const filteredEmpty = !loading && visible.length === 0 && (online.length > 0 || recent.length > 0);
-  const totallyEmpty = !loading && online.length === 0 && recent.length === 0;
+  const filteredEmpty = !loading && visible.length === 0 && (onlineVisible.length > 0 || recentVisible.length > 0);
+  const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
 
   return (
     <div className="min-h-full bg-ink pb-24">
@@ -482,12 +495,12 @@ export default function Planet({
 
         {/* online agora: só com dado real */}
         <p className="mt-3 text-center text-sm text-mist/80">
-          {online.length === 0 ? (
+          {onlineVisible.length === 0 ? (
             'Nenhum usuário online no momento'
           ) : (
             <>
               Online agora{' '}
-              <span className="text-base font-bold text-paper">{online.length}</span>
+              <span className="text-base font-bold text-paper">{onlineVisible.length}</span>
             </>
           )}
         </p>
@@ -752,6 +765,7 @@ export default function Planet({
           me={profile}
           onBack={() => setSelected(null)}
           onFollowChange={() => undefined}
+          onBlockChange={() => setBlockedTick((t) => t + 1)}
           onJoinRoom={(room) => onJoin(room, room.hostUid === profile.uid)}
         />
       )}

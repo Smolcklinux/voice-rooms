@@ -4,13 +4,16 @@ import { fetchRooms } from '../lib/roomsApi';
 import { getMyRoom } from '../lib/db';
 import type { Contact, MomentPost } from '../lib/social';
 import {
+  blockUser,
   followUser,
   getFollowCounts,
   getUserProfile,
+  isBlocked,
   isFollower,
   isFollowing,
   listMoments,
   toggleMomentLike,
+  unblockUser,
   unfollowUser,
 } from '../lib/social';
 import { levelFromXp } from '../lib/level';
@@ -28,18 +31,23 @@ export default function UserProfile({
   me,
   onBack,
   onFollowChange,
+  onBlockChange,
   onJoinRoom,
 }: {
   contact: Contact;
   me: Profile;
   onBack: () => void;
   onFollowChange: () => void;
+  /** Chamado quando o bloqueio muda (para a tela de trás atualizar as listas). Recebe o UID bloqueado/desbloqueado. */
+  onBlockChange?: (uid?: string) => void;
   /** Quando presente, mostra "Entrar na sala" se a pessoa tiver sala pública. */
   onJoinRoom?: (room: RoomInfo) => void;
 }) {
   const [person, setPerson] = useState<Contact>(contact);
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
   const [follower] = useState(() => isFollower(contact.uid));
+  const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
+  const [confirmBlock, setConfirmBlock] = useState(false);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [moments, setMoments] = useState<MomentPost[]>([]);
   const [loaded, setLoaded] = useState(false);
@@ -99,6 +107,22 @@ export default function UserProfile({
     onFollowChange();
   };
 
+  const doBlock = async () => {
+    await blockUser(person, me.uid);
+    setBlocked(true);
+    setFollowing(false);
+    setConfirmBlock(false);
+    onFollowChange();
+    onBlockChange?.(person.uid);
+    onBack();
+  };
+
+  const doUnblock = async () => {
+    await unblockUser(person.uid, me.uid);
+    setBlocked(false);
+    onBlockChange?.(person.uid);
+  };
+
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, me.uid);
     setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
@@ -144,15 +168,60 @@ export default function UserProfile({
           </p>
 
           {!isMe ? (
-            <button
-              onClick={() => void toggleFollow()}
-              data-testid="userprofile-follow-btn"
-              className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-bold active:scale-95 ${
-                following ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-brand text-paper'
-              }`}
-            >
-              {following ? 'Deixar de seguir' : 'Seguir'}
-            </button>
+            <>
+              {blocked ? (
+                <button
+                  onClick={() => void doUnblock()}
+                  data-testid="userprofile-unblock-btn"
+                  className="mt-5 w-full max-w-xs rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                >
+                  Desbloquear
+                </button>
+              ) : (
+                <button
+                  onClick={() => void toggleFollow()}
+                  data-testid="userprofile-follow-btn"
+                  className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-bold active:scale-95 ${
+                    following ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-brand text-paper'
+                  }`}
+                >
+                  {following ? 'Deixar de seguir' : 'Seguir'}
+                </button>
+              )}
+              {!blocked && !confirmBlock && (
+                <button
+                  onClick={() => setConfirmBlock(true)}
+                  data-testid="userprofile-block-btn"
+                  className="mt-3 w-full max-w-xs rounded-xl py-2.5 text-sm font-bold text-red-300/90 active:scale-95"
+                >
+                  Bloquear
+                </button>
+              )}
+              {!blocked && confirmBlock && (
+                <div className="mt-3 w-full max-w-xs rounded-2xl bg-panel p-4 text-left ring-1 ring-red-400/30">
+                  <p className="text-sm font-bold text-paper">Bloquear {person.name}?</p>
+                  <p className="mt-1 text-xs leading-relaxed text-faint/80">
+                    Você não verá mais os posts e mensagens dele, e ele não poderá entrar na sua
+                    sala.
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      onClick={() => setConfirmBlock(false)}
+                      className="flex-1 rounded-full bg-paper/10 py-2.5 text-sm font-bold text-paper active:scale-95"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      onClick={() => void doBlock()}
+                      data-testid="userprofile-block-confirm"
+                      className="flex-1 rounded-full bg-red-500 py-2.5 text-sm font-bold text-paper active:scale-95"
+                    >
+                      Bloquear
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           ) : (
             <p className="mt-5 text-sm text-faint/70">Este é o seu perfil.</p>
           )}

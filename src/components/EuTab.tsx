@@ -10,6 +10,7 @@ import {
   isFriend,
   listMoments,
   loadAccessories,
+  loadBlocked,
   loadFamily,
   loadFollows,
   loadReceivedGifts,
@@ -23,6 +24,7 @@ import { ACCESSORY_CATEGORIES } from '../lib/accessories';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RoomEdit from './RoomEdit';
 import FollowList from './FollowList';
+import BlockedList from './BlockedList';
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
 import WalletPanel from './WalletPanel';
@@ -67,6 +69,7 @@ type Panel =
   | 'accessories'
   | 'dynamics'
   | 'followers'
+  | 'blocked'
   | 'avatar';
 
 /**
@@ -468,6 +471,25 @@ export default function EuTab({
             </button>
 
             <button
+              onClick={() => setPanel('blocked')}
+              data-testid="eu-blocked-card"
+              className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
+                <Icon name="shield" size={20} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block font-bold text-paper">Usuários bloqueados</span>
+                <span className="block text-sm text-faint/70">
+                  {loadBlocked().length === 0
+                    ? 'Ninguém bloqueado'
+                    : `${loadBlocked().length} ${loadBlocked().length === 1 ? 'usuário bloqueado' : 'usuários bloqueados'}`}
+                </span>
+              </span>
+              <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
+            </button>
+
+            <button
               onClick={onLogout}
               className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
             >
@@ -496,6 +518,9 @@ export default function EuTab({
       )}
       {panel === 'followers' && (
         <FollowList me={profile} onClose={() => setPanel('none')} />
+      )}
+      {panel === 'blocked' && (
+        <BlockedList me={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'tasks' && (
         <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setPanel('none')} />

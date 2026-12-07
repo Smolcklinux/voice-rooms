@@ -9,8 +9,8 @@ import {
   syncSessionProfileToCloud,
 } from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
-import { syncCoinsXp } from './lib/db';
-import { markAppOpen, setTasksOwner } from './lib/social';
+import { isBlockedByCloud, syncCoinsXp } from './lib/db';
+import { isBlocked, markAppOpen, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
 import AuthScreen from './components/AuthScreen';
 import Festa from './components/Festa';
 import RoomView from './components/RoomView';
@@ -32,6 +32,7 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
   const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
+  const [joinNotice, setJoinNotice] = useState('');
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
@@ -64,6 +65,7 @@ export default function App() {
     bootedUidRef.current = profile.uid;
     setTasksOwner(profile.uid);
     markAppOpen();
+    void refreshBlockedFromCloud(profile.uid);
     void syncSessionProfileToCloud(profile).then((next) => {
       if (next) setProfile(next);
     });
@@ -97,7 +99,28 @@ export default function App() {
     setTab('planeta');
   };
 
-  const joinRoom = (room: RoomInfo, isHost: boolean) => setView({ kind: 'room', room, isHost });
+  /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono. */
+  const joinRoom = (room: RoomInfo, isHost: boolean) => {
+    if (isHost || !room.hostUid) {
+      setView({ kind: 'room', room, isHost });
+      return;
+    }
+    // Eu bloqueei o dono: a sala nem deveria aparecer, mas a checagem aqui cobre qualquer caminho.
+    if (isBlocked(room.hostUid)) {
+      setJoinNotice('Você bloqueou o dono desta sala.');
+      window.setTimeout(() => setJoinNotice(''), 3000);
+      return;
+    }
+    // O dono me bloqueou (checado na nuvem quando configurada): não entra.
+    void isBlockedByCloud(room.hostUid, profile?.uid ?? '').then((blocked) => {
+      if (blocked) {
+        setJoinNotice('O dono desta sala bloqueou você.');
+        window.setTimeout(() => setJoinNotice(''), 3000);
+        return;
+      }
+      setView({ kind: 'room', room, isHost });
+    });
+  };
 
   /** Troca de aba pela navegação inferior (Festa sempre abre em Popularidade). */
   const goTab = (t: TabId) => {
@@ -146,6 +169,11 @@ export default function App() {
 
   return (
     <div className="min-h-full">
+      {joinNotice && (
+        <div className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {joinNotice}
+        </div>
+      )}
       {tab === 'planeta' && (
         <Planet
           profile={profile}

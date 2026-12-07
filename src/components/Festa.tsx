@@ -3,6 +3,7 @@ import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db';
+import { loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
@@ -188,6 +189,8 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
   const level = levelFromXp(profile.xp ?? 0);
 
   const filtered = rooms
+    // Salas de quem eu bloqueei não aparecem (nem por código, nem na lista).
+    .filter((r) => !loadBlockedUids().has(r.hostUid ?? ''))
     .filter(
       (r) =>
         (r.name.toLowerCase().includes(search.toLowerCase()) ||

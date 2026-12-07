@@ -81,6 +81,8 @@ export interface ChatMessage {
   text: string;
   at: number;
   system?: boolean;
+  /** UID de quem falou (para filtrar mensagens de quem eu bloqueei). */
+  uid?: string;
   /** Nível de quem falou (quando o remetente informou; chat local/PeerJS). */
   level?: number;
 }

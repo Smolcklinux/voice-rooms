@@ -454,6 +454,7 @@ export class VoiceEngine {
       color: this.profile.color,
       text,
       at: Date.now(),
+      uid: this.profile.uid,
       // Nível de quem fala (exibido no chat da sala).
       level: levelFromXp(this.profile.xp ?? 0).level,
     };

@@ -3,6 +3,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
   listKnownContacts,
+  loadBlockedUids,
   loadDmThread,
   loadFamily,
   loadFollows,
@@ -68,7 +69,9 @@ export default function Mensagem({
       const cloudJoined = await listJoinedRoomsOnCloud(profile.uid);
       for (const r of cloudJoined ?? []) joinedCodes.add(r.code);
       const allRooms = await fetchRooms();
-      const myRooms = allRooms.filter((r) => joinedCodes.has(r.code));
+      // Salas de quem eu bloqueei não aparecem nas conversas.
+      const blocked = loadBlockedUids();
+      const myRooms = allRooms.filter((r) => joinedCodes.has(r.code) && !blocked.has(r.hostUid ?? ''));
       for (const r of myRooms) {
         let last: { from: string; text: string; at: number } | null = null;
         if (r.dbId) last = await getLastRoomMessageOnCloud(r.dbId);
@@ -83,11 +86,11 @@ export default function Mensagem({
           room: r,
         });
       }
-      // 2) Contatos com conversa direta.
+      // 2) Contatos com conversa direta (sem quem eu bloqueei).
       const follows = loadFollows();
       const contacts = new Map<string, Contact>();
       for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
-        if (c.uid !== profile.uid) contacts.set(c.uid, c);
+        if (c.uid !== profile.uid && !blocked.has(c.uid)) contacts.set(c.uid, c);
       }
       for (const c of contacts.values()) {
         const dms = loadDmThread(c.uid);
@@ -138,9 +141,10 @@ export default function Mensagem({
 
   const friends = useMemo(() => {
     const follows = loadFollows();
+    const blocked = loadBlockedUids();
     const map = new Map<string, Contact>();
     for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
-      if (c.uid !== profile.uid) map.set(c.uid, c);
+      if (c.uid !== profile.uid && !blocked.has(c.uid)) map.set(c.uid, c);
     }
     return [...map.values()];
   }, [profile.uid]);

@@ -23,6 +23,7 @@ Repositório: **https://github.com/Smolcklinux/voice-rooms** (branch `main`)
 - **Momento (feed)** — publicações com texto e foto opcional (foto via Cloudinary), curtidas, comentários e seguir a partir do feed. Os posts do próprio usuário aparecem na aba Momentos do perfil.
 - **Mensagem** — abas ALL / Friends / Official com conversas reais: chats das salas que você participou, mensagens diretas com contatos e o canal oficial de avisos do app. Nada inventado — sem histórico, o estado é vazio e honesto.
 - **Amigos / Seguindo / Seguidores** — 3 abas com contadores reais e busca única por nome ou UID ("Search Name/UID"). Seguir / Deixar de seguir funciona na hora (Supabase quando configurado, local quando não). Tocar numa pessoa abre o perfil dela (avatar, UID, níveis, estatísticas e os momentos dela).
+- **Bloquear usuário** — botão Bloquear no perfil e nas listas (com confirmação). Quem eu bloqueei some das bolhas do Planeta, da busca, das listas, do feed Momento, das mensagens e do chat da sala; não pode entrar na minha sala nem ver meus posts. Lista "Usuários bloqueados" na aba Eu, com Desbloquear. Tabela `blocked_users` no Supabase (migração 003) ou local sem ela.
 - **Eu completo** — avatar com foto, UID, níveis de Riqueza e Popularidade, estatísticas reais (amigos, seguindo, seguidores, visitantes), a própria sala, família com rank, galeria de presentes recebidos de verdade e grade de atalhos (Nível, SVIP, Aristocracia, Família, Loja, Medalha, Tarefas, Minha sala, Meus acessórios, Dinâmica).
 - **Tarefas diárias + Upgrade Tips** — meta de 60 corações em 3 dias, com progresso real medido no app (mensagens enviadas, tempo no palco, partidas de Ludo, tempo ao vivo, cristais gastos). Recompensas em corações e XP; tudo reinicia à meia-noite.
 - **Nível de Riqueza** — sobe com o valor gasto em presentes, com barra de progresso e grade de privilégios por nível. **Carteira** — abas cristal / ouros / moedas de jogo, bônus de primeira recarga e recarga simulada (Boleto, PIX, Google Pay — sem pagamento real).
@@ -64,6 +65,7 @@ Sem o Supabase, as salas vivem na memória das funções da Vercel e no navegado
 2. Cole o conteúdo inteiro de `supabase/schema.sql` deste repositório e clique em **Run**.
 3. O script cria as tabelas `profiles`, `rooms`, `room_members`, `messages` e `gifts_log`, a sequência de UID (`next_user_uid()`, 8 dígitos a partir de 10000000, IDs 1–50 reservados p/ admins) e liga o Realtime para salas, mensagens e presença.
 4. Para as funções sociais da Parte 3 (seguir, Momentos, tarefas, acessórios), rode também o arquivo `supabase/migrations/002_social.sql` no SQL Editor. Ele cria as tabelas `follows`, `moments_posts`, `moment_likes`, `daily_tasks` e `accessories_owned`, e adiciona as colunas `profiles.avatar_url` e `rooms.cover_url`. **Sem rodar o 002, o app continua funcionando em modo local** para essas funções (as chamadas ao banco falham em silêncio e caem para o `localStorage`).
+5. Para o bloqueio (Parte 5), rode também `supabase/migrations/003_block.sql` no SQL Editor. Ele cria a tabela `blocked_users` e adiciona a coluna `profiles.gender` (usada pelo filtro de gênero do Planeta). **Sem rodar o 003, o bloqueio funciona só neste aparelho** (e o gênero continua só local).
 
 ### 3. Copiar as chaves
 
@@ -208,6 +210,7 @@ voice-rooms/
 │   ├── schema.sql        # tabelas, sequência de UID, RLS e Realtime
 │   └── migrations/
 │       └── 002_social.sql # follows, moments_posts, moment_likes, daily_tasks, accessories_owned + avatar_url/cover_url
+│       └── 003_block.sql  # blocked_users + profiles.gender
 ├── src/
 │   ├── App.tsx           # portão de acesso (login) <-> lobby <-> sala
 │   ├── lib/

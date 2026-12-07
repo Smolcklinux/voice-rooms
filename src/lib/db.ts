@@ -109,6 +109,7 @@ export function toChatMessage(row: DbMessageRow): ChatMessage {
     color: AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
     text: row.body,
     at: Date.parse(row.created_at) || Date.now(),
+    uid: String(row.uid),
   };
 }
 
@@ -776,6 +777,89 @@ export async function followCountsOnCloud(
     ]);
     if (a.error || b.error) return null;
     return { following: a.count ?? 0, followers: b.count ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- bloqueio (Parte 5) ---------------- */
+
+/** Bloqueia alguém na nuvem (best-effort). */
+export async function blockOnCloud(myUid: string, targetUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('blocked_users').insert({
+      blocker_uid: Number(myUid),
+      blocked_uid: Number(targetUid),
+    });
+  } catch {
+    // o bloqueio local já vale — a nuvem sincroniza na próxima vez
+  }
+}
+
+/** Desbloqueia alguém na nuvem (best-effort). */
+export async function unblockOnCloud(myUid: string, targetUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('blocked_users')
+      .delete()
+      .eq('blocker_uid', Number(myUid))
+      .eq('blocked_uid', Number(targetUid));
+  } catch {
+    // ignora
+  }
+}
+
+/** Quem eu bloqueei, na nuvem (com nomes). Null = sem Supabase/falha. */
+export async function listBlockedOnCloud(myUid: string): Promise<CloudContact[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('blocked_users')
+      .select('blocked_uid')
+      .eq('blocker_uid', Number(myUid));
+    if (error || !data) return null;
+    const uids = [...new Set((data as { blocked_uid: number }[]).map((r) => r.blocked_uid))];
+    if (uids.length === 0) return [];
+    const names = await contactsByUids(uids);
+    return uids.map(
+      (u) =>
+        names.get(u) ?? {
+          uid: String(u),
+          name: `UID ${u}`,
+          color: AVATAR_COLORS[Math.abs(u) % AVATAR_COLORS.length],
+        },
+    );
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * O usuário `blockerUid` bloqueou `targetUid`? (para a checagem de entrada
+ * na sala: o dono bloqueou quem está tentando entrar.) Null = sem
+ * Supabase/falha (quem chama deixa entrar — o bloqueio local do dono não
+ * alcança outro aparelho sem a nuvem).
+ */
+export async function isBlockedByCloud(
+  blockerUid: string,
+  targetUid: string,
+): Promise<boolean | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('blocked_users')
+      .select('id')
+      .eq('blocker_uid', Number(blockerUid))
+      .eq('blocked_uid', Number(targetUid))
+      .maybeSingle();
+    if (error) return null;
+    return !!data;
   } catch {
     return null;
   }

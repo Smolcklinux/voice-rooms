@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
@@ -8,6 +8,7 @@ import type { PeerState, RoomSnapshot } from '../lib/voice';
 import { reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
 import {
+  loadBlockedUids,
   recordContact,
   recordGiftReceived,
   recordGiftSent,
@@ -16,12 +17,14 @@ import {
   recordLudoGame,
   recordMessageSent,
   recordStageSeconds,
+  type Contact,
 } from '../lib/social';
 import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
+import UserProfile from './UserProfile';
 import Ludo from './Ludo';
 
 interface RoomViewProps {
@@ -192,6 +195,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   } | null>(null);
   const [pkLeft, setPkLeft] = useState(0);
   const [pkWinner, setPkWinner] = useState<string | null>(null);
+  // Perfil aberto a partir de um participante (para seguir/bloquear).
+  const [profilePeer, setProfilePeer] = useState<Contact | null>(null);
+  // Quem eu bloqueei some do chat e da lista de participantes desta sala.
+  const [blockedTick, setBlockedTick] = useState(0);
+  const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
 
   const handleAudioEl = useCallback((peerId: string, el: HTMLAudioElement | null) => {
     if (el) audioEls.current.set(peerId, el);
@@ -233,9 +241,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       onSnapshot: (s) => {
         setSnap(s);
         setJoining(false);
-        // Contatos reais: quem está na sala vira contato conhecido.
+        // Contatos reais: quem está na sala vira contato conhecido (sem quem eu bloqueei).
         for (const p of s.peers) {
-          if (p.meta.uid !== profile.uid) {
+          if (p.meta.uid !== profile.uid && !loadBlockedUids().has(p.meta.uid)) {
             recordContact({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
           }
         }
@@ -318,8 +326,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   }, [snap?.chat.length, sbChat?.length]);
 
   // Chat exibido: do Supabase quando a sala está no banco, senão via PeerJS.
-  const chat = sbChat ?? snap?.chat ?? [];
-  const peers = snap?.peers ?? [];
+  // Mensagens e participantes de quem eu bloqueei não aparecem.
+  const chatRaw = sbChat ?? snap?.chat ?? [];
+  const chat = chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid));
+  const peersRaw = snap?.peers ?? [];
+  const peers = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -949,6 +960,17 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     {!isSelf && (
                       <button
                         onClick={() => {
+                          setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
+                        }}
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                      >
+                        <Icon name="user" size={16} />
+                        Perfil
+                      </button>
+                    )}
+                    {!isSelf && (
+                      <button
+                        onClick={() => {
                           setGiftTarget(p.meta.peerId);
                           setTab('gifts');
                           setSelectedPeer(null);
@@ -1403,6 +1425,20 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             </p>
           </div>
         </div>
+      )}
+
+      {profilePeer && (
+        <UserProfile
+          contact={profilePeer}
+          me={profile}
+          onBack={() => setProfilePeer(null)}
+          onFollowChange={() => undefined}
+          onBlockChange={(uid) => {
+            setBlockedTick((t) => t + 1);
+            // Bloqueei o host: saio da sala dele.
+            if (uid && uid === (room.hostUid ?? hostPeer?.meta.uid)) onLeave();
+          }}
+        />
       )}
     </div>
   );

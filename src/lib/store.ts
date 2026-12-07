@@ -56,6 +56,8 @@ export const KEYS = {
   myRegion: 'fallou.planet.my-region.v1',
   /** Relações: { following: Contact[], followers: Contact[] }. */
   follows: 'fallou.social.follows.v1',
+  /** Usuários bloqueados por mim (lista de { uid, name, color, avatarUrl?, at }). */
+  blocked: 'fallou.social.blocked.v1',
   /** Posts de Momentos criados neste aparelho. */
   moments: 'fallou.social.moments.v1',
   /** Likes dados neste aparelho (postId -> true). */
