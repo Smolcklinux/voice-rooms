@@ -20,6 +20,8 @@ export interface LeaderboardEntry {
 export interface RoomSnapshot {
   selfId: string;
   hostId: string;
+  /** true quando o usuário local está no palco (com microfone/câmera). */
+  onStage: boolean;
   peers: PeerState[];
   chat: ChatMessage[];
   gifts: GiftEvent[];
@@ -31,6 +33,8 @@ interface EngineCallbacks {
   onError: (msg: string) => void;
   onKicked: () => void;
   onGift: (event: GiftEvent) => void;
+  /** O host negou a subida ao palco (palco cheio). */
+  onStageDenied: () => void;
 }
 
 const HOST_SUFFIX = 'host';
@@ -83,16 +87,34 @@ export class VoiceEngine {
     return this.localStream;
   }
 
+  /**
+   * Entrada na sala: NINGUÉM precisa de microfone/câmera para entrar.
+   * Todo mundo entra como ouvinte (só escuta e usa o chat). O host tenta
+   * subir no palco na hora (comportamento anterior); se o aparelho não
+   * tiver microfone/câmera ou a permissão for negada, ele também entra
+   * como ouvinte e pode subir depois pelo botão "Subir no palco".
+   * O microfone/câmera só é pedido quando o usuário decide subir no
+   * palco pela primeira vez (ver goOnStage).
+   */
   async start(): Promise<void> {
     this.selfId = this.isHost ? hostPeerId(this.roomCode) : makePeerId(this.roomCode, this.profile.uid);
     this.hostId = hostPeerId(this.roomCode);
 
-    this.localStream = await navigator.mediaDevices.getUserMedia({
-      audio: { echoCancellation: true, noiseSuppression: true },
-      video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-    });
+    let onStage = false;
+    if (this.isHost) {
+      try {
+        this.localStream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true },
+          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+        });
+        onStage = true;
+      } catch {
+        // sem microfone/câmera: o host entra como ouvinte e sobe depois
+        this.localStream = null;
+      }
+    }
 
-    const selfMeta = this.makeMeta(0);
+    const selfMeta = this.makeMeta(onStage ? 0 : 8, onStage);
     this.peers.set(this.selfId, { meta: selfMeta, stream: this.localStream, speaking: false });
 
     this.peer = new Peer(this.selfId, {
@@ -135,7 +157,7 @@ export class VoiceEngine {
 
   // ---------- metadados ----------
 
-  private makeMeta(seat: number): PeerMeta {
+  private makeMeta(seat: number, onStage: boolean): PeerMeta {
     return {
       peerId: this.selfId,
       uid: this.profile.uid,
@@ -144,13 +166,45 @@ export class VoiceEngine {
       color: this.profile.color,
       isHost: this.isHost,
       seat,
-      micOn: true,
-      camOn: true,
+      onStage,
+      micOn: onStage,
+      camOn: onStage,
     };
   }
 
-  private nextSeat(): number {
-    return this.peers.size;
+  /** Quantos participantes estão no palco agora. */
+  private stageCount(): number {
+    let n = 0;
+    for (const p of this.peers.values()) if (p.meta.onStage) n++;
+    return n;
+  }
+
+  /** Assento para quem está chegando (palco: 0-7; plateia: 8+). */
+  private assignSeat(onStage: boolean): number {
+    if (onStage) return this.stageCount();
+    let n = 0;
+    for (const p of this.peers.values()) if (!p.meta.onStage) n++;
+    return 8 + n;
+  }
+
+  /**
+   * Reatribui os assentos mantendo a ordem atual (só o host faz isso):
+   * palco 0-7 por ordem de chegada, plateia 8+ por ordem de chegada.
+   * Chamado quando alguém entra, sai ou sobe no palco.
+   */
+  private reseat(): void {
+    const stage = [...this.peers.values()]
+      .filter((p) => p.meta.onStage)
+      .sort((a, b) => a.meta.seat - b.meta.seat);
+    const audience = [...this.peers.values()]
+      .filter((p) => !p.meta.onStage)
+      .sort((a, b) => a.meta.seat - b.meta.seat);
+    stage.forEach((p, i) => {
+      p.meta.seat = i;
+    });
+    audience.forEach((p, i) => {
+      p.meta.seat = 8 + i;
+    });
   }
 
   // ---------- conexões ----------
@@ -165,7 +219,7 @@ export class VoiceEngine {
     if (this.conns.has(conn.peer)) return;
     this.conns.set(conn.peer, conn);
     conn.on('open', () => {
-      conn.send({ type: 'hello', meta: this.makeMeta(this.peers.get(this.selfId)?.meta.seat ?? 0) } satisfies WireMessage);
+      conn.send({ type: 'hello', meta: this.makeMeta(this.peers.get(this.selfId)?.meta.seat ?? 0, this.peers.get(this.selfId)?.meta.onStage ?? false) } satisfies WireMessage);
       if (conn.peer !== this.hostId) {
         // garante o canal de mídia com esse peer
         this.callPeer(conn.peer);
@@ -183,7 +237,11 @@ export class VoiceEngine {
   }
 
   private registerCall(call: MediaConnection): void {
-    if (this.calls.has(call.peer)) return;
+    // Uma nova chamada do mesmo peer substitui a anterior: quando um
+    // ouvinte sobe no palco, ele reabre as chamadas com o stream — a
+    // chamada antiga (respondida sem mídia) não pode ficar no lugar.
+    const prev = this.calls.get(call.peer);
+    if (prev && prev !== call) prev.close();
     this.calls.set(call.peer, call);
     call.on('stream', (stream) => {
       const state = this.peers.get(call.peer);
@@ -229,7 +287,7 @@ export class VoiceEngine {
         const meta = { ...msg.meta, peerId: fromId };
         if (!this.peers.has(fromId)) {
           if (this.isHost) {
-            meta.seat = this.nextSeat();
+            meta.seat = this.assignSeat(meta.onStage);
             this.peers.set(fromId, { meta, stream: null, speaking: false });
             this.pushSystem(`${meta.name} entrou na sala`);
             this.broadcast({ type: 'peer-joined', meta });
@@ -248,8 +306,20 @@ export class VoiceEngine {
       case 'roster': {
         this.hostId = msg.hostId;
         for (const meta of msg.peers) {
-          if (meta.peerId === this.selfId) continue;
-          if (!this.peers.has(meta.peerId)) {
+          if (meta.peerId === this.selfId) {
+            // o host pode ter atualizado nosso assento/estágio
+            const self = this.peers.get(this.selfId);
+            if (self) {
+              self.meta.seat = meta.seat;
+              self.meta.onStage = meta.onStage;
+            }
+            continue;
+          }
+          const existing = this.peers.get(meta.peerId);
+          if (existing) {
+            // atualiza os dados (assento, palco/plateia, mic, câmera)
+            existing.meta = { ...existing.meta, ...meta };
+          } else {
             this.peers.set(meta.peerId, { meta, stream: null, speaking: false });
             this.connectTo(meta.peerId);
             this.callPeer(meta.peerId);
@@ -278,6 +348,7 @@ export class VoiceEngine {
         if (p) {
           p.meta.micOn = msg.micOn;
           p.meta.camOn = msg.camOn;
+          if (typeof msg.onStage === 'boolean') p.meta.onStage = msg.onStage;
           this.emit();
         }
         break;
@@ -305,10 +376,34 @@ export class VoiceEngine {
       }
       case 'seat': {
         const p = this.peers.get(msg.peerId);
-        if (p) {
-          p.meta.seat = msg.seat;
-          this.emit();
+        if (!p) break;
+        if (msg.seat === -1) {
+          // pedido de palco negado (palco cheio): volta a ser ouvinte
+          if (msg.peerId === this.selfId) {
+            p.meta.onStage = false;
+            p.meta.micOn = false;
+            p.meta.camOn = false;
+            this.emit();
+            this.cb.onStageDenied();
+          }
+          break;
         }
+        p.meta.seat = msg.seat;
+        this.emit();
+        break;
+      }
+      case 'stage-request': {
+        // só o host concede assento no palco
+        if (!this.isHost) break;
+        const p = this.peers.get(msg.peerId);
+        if (!p || p.meta.onStage) break;
+        if (this.stageCount() >= 8) {
+          this.sendTo(msg.peerId, { type: 'seat', peerId: msg.peerId, seat: -1 });
+          break;
+        }
+        p.meta.onStage = true;
+        this.reseat();
+        this.broadcastRoster();
         break;
       }
     }
@@ -329,7 +424,10 @@ export class VoiceEngine {
     this.calls.delete(peerId);
     this.analysers.delete(peerId);
     this.pushSystem(`${p.meta.name} saiu da sala`);
-    if (this.isHost) this.broadcastRoster();
+    if (this.isHost) {
+      this.reseat();
+      this.broadcastRoster();
+    }
     this.emit();
   }
 
@@ -378,6 +476,51 @@ export class VoiceEngine {
     cur.count += 1;
     this.giftTotals.set(key, cur);
     this.emit();
+  }
+
+  /**
+   * Sobe no palco ("subir na cadeira") pela primeira vez: é AQUI que o
+   * app pede microfone e câmera — nunca na entrada da sala.
+   * Otimista: o usuário aparece no palco na hora; se a permissão for
+   * negada ou o aparelho não tiver mídia, volta para a plateia e o
+   * retorno é false (a tela mostra o aviso).
+   */
+  async goOnStage(): Promise<boolean> {
+    const self = this.peers.get(this.selfId);
+    if (!self || self.meta.onStage) return true;
+    self.meta.onStage = true;
+    self.meta.micOn = true;
+    self.meta.camOn = true;
+    this.emit();
+    try {
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      });
+    } catch {
+      self.meta.onStage = false;
+      self.meta.micOn = false;
+      self.meta.camOn = false;
+      this.emit();
+      return false;
+    }
+    self.stream = this.localStream;
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: true, onStage: true });
+    if (this.isHost) {
+      this.reseat();
+      this.broadcastRoster();
+    } else {
+      this.sendTo(this.hostId, { type: 'stage-request', peerId: this.selfId });
+    }
+    // Reabre as chamadas de mídia com o stream: as antigas foram
+    // respondidas sem mídia quando o usuário era só ouvinte.
+    for (const call of this.calls.values()) call.close();
+    this.calls.clear();
+    await new Promise((r) => window.setTimeout(r, 150));
+    if (this.destroyed) return true;
+    for (const peerId of [...this.conns.keys()]) this.callPeer(peerId);
+    this.emit();
+    return true;
   }
 
   setMic(on: boolean, fromHost = false): void {
@@ -520,7 +663,7 @@ export class VoiceEngine {
       };
       for (const [id, p] of this.peers) check(id, p.stream);
       if (changed) this.emit();
-    }, 180);
+    }, 150);
   }
 
   // ---------- snapshot / saída ----------
@@ -544,6 +687,7 @@ export class VoiceEngine {
     this.cb.onSnapshot({
       selfId: this.selfId,
       hostId: this.hostId,
+      onStage: this.peers.get(this.selfId)?.meta.onStage ?? false,
       peers,
       chat: [...this.chat],
       gifts: [...this.giftFeed],

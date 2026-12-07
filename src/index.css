@@ -75,3 +75,19 @@ body {
 .coin-pop {
   animation: coin-pop 0.45s ease-out;
 }
+
+/* Entrada de um assento no palco/plateia (animação de montagem, não de rolagem). */
+@keyframes tile-enter {
+  0% {
+    transform: scale(0.92);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+.tile-enter {
+  animation: tile-enter 0.25s ease-out;
+}

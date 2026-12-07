@@ -183,8 +183,8 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-5">
-        {/* boas-vindas */}
-        <div className="rounded-2xl bg-panel p-5 ring-1 ring-paper/10">
+        {/* usuário + ações */}
+        <div>
           <p className="text-lg font-bold text-paper">{profile.name}</p>
           <p className="mt-1 text-sm text-mist/80">
             Nível {level.level} • {level.xpNeeded - level.xpInto} XP para o próximo nível
@@ -228,7 +228,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             <input
               value={code}
               onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="Código da sala"
+              placeholder="Código"
               maxLength={6}
               className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
             />
@@ -243,8 +243,8 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         {joinError && <p className="mt-2 text-sm text-paper">{joinError}</p>}
 
         {/* filtros por interesse, idioma e vibe (dados do cadastro) */}
-        <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="text-xs font-bold text-faint/70">INTERESSE</p>
+        <div className="mt-6 border-t border-paper/10 pt-4">
+          <p className="text-xs font-bold text-faint/70">Interesse</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {['Todas', ...ROOM_THEMES.map((t) => t.topic)].map((t) => (
               <button key={t} onClick={() => setFilterInterest(t)} className={filterChip(filterInterest === t)}>
@@ -252,7 +252,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs font-bold text-faint/70">IDIOMA</p>
+          <p className="mt-4 text-xs font-bold text-faint/70">Idioma</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button onClick={() => setFilterLanguage('all')} className={filterChip(filterLanguage === 'all')}>
               Todos
@@ -267,7 +267,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs font-bold text-faint/70">VIBE</p>
+          <p className="mt-4 text-xs font-bold text-faint/70">Vibe</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {['Todas', ...VIBES].map((v) => (
               <button key={v} onClick={() => setFilterVibe(v)} className={filterChip(filterVibe === v)}>
@@ -278,14 +278,11 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         </div>
 
         {/* lista de salas */}
-        <h2 className="mt-6 flex items-center gap-2 text-base font-bold text-mist">
-          <span className="h-2.5 w-2.5 rounded-full bg-paper/60" />
-          Salas ao vivo
-        </h2>
+        <h2 className="mt-6 text-base font-bold text-mist">Salas ao vivo</h2>
         {loading ? (
           <p className="mt-4 text-sm text-faint/60">Carregando salas...</p>
         ) : filtered.length === 0 ? (
-          <div className="mt-4 rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
+          <div className="mt-4 py-6 text-center">
             <div className="mx-auto flex justify-center">
               <Mascot size={88} />
             </div>
@@ -295,37 +292,35 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             </p>
           </div>
         ) : (
-          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <div className="mt-2 divide-y divide-paper/10 border-t border-paper/10">
             {filtered.map((room) => (
               <button
                 key={room.code}
                 onClick={() => onJoin(room, false)}
-                className="group rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 transition hover:bg-panel2 hover:ring-paper/30 active:scale-[0.98]"
+                className="group flex w-full items-start gap-3 py-4 text-left transition hover:bg-paper/[0.04] active:bg-paper/[0.06]"
               >
-                <div className="flex items-start gap-3">
-                  <AvatarBadge name={room.name} color={room.color ?? '#a855f7'} size={48} fontSize={20} />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold text-paper">{room.name}</p>
-                    <p className="text-xs text-faint/60">
-                      {room.topic} • Host: {room.hostName}
-                    </p>
-                    <p className="mt-1 text-xs text-faint/60">
-                      {LANGUAGES.find((l) => l.code === (room.language ?? 'pt-BR'))?.label ?? 'Português'} •{' '}
-                      {room.vibe ?? 'Descontraída'}
-                    </p>
-                    <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 rounded-full bg-paper/10 px-2 py-0.5 font-bold text-paper">
-                        <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
-                        AO VIVO
+                <AvatarBadge name={room.name} color={room.color ?? '#a855f7'} size={48} fontSize={20} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-bold text-paper">{room.name}</p>
+                  <p className="text-xs text-faint/60">
+                    {room.topic} • Host: {room.hostName}
+                  </p>
+                  <p className="mt-1 text-xs text-faint/60">
+                    {LANGUAGES.find((l) => l.code === (room.language ?? 'pt-BR'))?.label ?? 'Português'} •{' '}
+                    {room.vibe ?? 'Descontraída'}
+                  </p>
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                    <span className="flex items-center gap-1.5 rounded-full bg-paper/10 px-2 py-0.5 font-bold text-paper">
+                      <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
+                      AO VIVO
+                    </span>
+                    {room.isPrivate && (
+                      <span className="flex items-center gap-1 rounded-full bg-paper/10 px-2 py-0.5 text-faint/80">
+                        <Icon name="lock" size={12} />
+                        Privada
                       </span>
-                      {room.isPrivate && (
-                        <span className="flex items-center gap-1 rounded-full bg-paper/10 px-2 py-0.5 text-faint/80">
-                          <Icon name="lock" size={12} />
-                          Privada
-                        </span>
-                      )}
-                      <span className="text-faint/60">Código: {room.code}</span>
-                    </div>
+                    )}
+                    <span className="text-faint/60">Código: {room.code}</span>
                   </div>
                 </div>
               </button>
@@ -344,7 +339,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-bold text-paper">Criar sua sala</h3>
-            <label className="mt-4 block text-xs font-bold text-faint/70">NOME DA SALA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Nome da sala</label>
             <input
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
@@ -352,7 +347,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               maxLength={40}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-faint/70">TEMA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Tema</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {ROOM_THEMES.map((t) => (
                 <button
@@ -367,7 +362,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">IDIOMA DA SALA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Idioma da sala</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {LANGUAGES.map((l) => (
                 <button
@@ -381,7 +376,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">VIBE DA SALA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Vibe da sala</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {VIBES.map((v) => (
                 <button
@@ -395,7 +390,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 </button>
               ))}
             </div>
-            <label className="mt-4 flex cursor-pointer items-center justify-between rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+            <label className="mt-4 flex cursor-pointer items-center justify-between border-t border-paper/10 py-3">
               <span className="flex items-center gap-2 text-sm font-bold">
                 <Icon name="lock" size={16} />
                 Sala privada (só entra com o código)
@@ -452,9 +447,9 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               </div>
             </div>
             {/* nível e progresso: número GRANDE, legenda pequena embaixo */}
-            <div className="mt-4 rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
+            <div className="mt-4 border-y border-paper/10 py-5 text-center">
               <p className="text-5xl font-bold leading-none text-paper">{level.level}</p>
-              <p className="mt-1.5 text-xs font-bold tracking-widest text-faint">NÍVEL</p>
+              <p className="mt-1.5 text-xs font-bold text-faint">Nível</p>
               <div className="mt-4 h-2 overflow-hidden rounded-full bg-paper/10">
                 <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
               </div>
@@ -466,7 +461,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 {level.totalXp} XP no total • +20 XP por sala, +10 XP por presente enviado
               </p>
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">NOME</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Nome</label>
             <input
               value={profile.name}
               onChange={(e) => {
@@ -476,7 +471,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               maxLength={20}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-faint/70">COR</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">Cor</label>
             <div className="mt-2 flex gap-2">
               {AVATAR_COLORS.map((c) => (
                 <button
@@ -517,7 +512,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             <p className="mt-1 text-sm text-faint/70">
               Cada usuário pode criar no máximo 1 sala por vez. Para criar outra, exclua a atual.
             </p>
-            <div className="mt-4 rounded-xl bg-panel p-4 ring-1 ring-paper/10">
+            <div className="mt-4 border-t border-paper/10 pt-4">
               <p className="font-bold text-paper">{showMyRoom.name}</p>
               <p className="mt-1 text-xs text-faint/60">
                 {showMyRoom.topic} • Código: {showMyRoom.code} •{' '}

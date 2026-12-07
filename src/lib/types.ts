@@ -43,6 +43,8 @@ export interface PeerMeta {
   color: string;
   isHost: boolean;
   seat: number; // 0-7 palco, 8+ plateia
+  /** true quando está no palco (com microfone/câmera); false = ouvinte na plateia. */
+  onStage: boolean;
   micOn: boolean;
   camOn: boolean;
 }
@@ -83,12 +85,14 @@ export type WireMessage =
   | { type: 'roster'; peers: PeerMeta[]; hostId: string }
   | { type: 'peer-joined'; meta: PeerMeta }
   | { type: 'peer-left'; peerId: string }
-  | { type: 'peer-state'; peerId: string; micOn: boolean; camOn: boolean }
+  | { type: 'peer-state'; peerId: string; micOn: boolean; camOn: boolean; onStage?: boolean }
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'gift'; event: GiftEvent }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
-  | { type: 'seat'; peerId: string; seat: number };
+  | { type: 'seat'; peerId: string; seat: number }
+  /** Ouvinte pede para subir no palco; o host responde com roster ou seat -1 (palco cheio). */
+  | { type: 'stage-request'; peerId: string };
 
 export function avatarInitial(name: string): string {
   const letter = name.trim().charAt(0);

@@ -24,6 +24,7 @@ export type IconName =
   | 'coins'
   | 'send'
   | 'copy'
+  | 'chevronLeft'
   | 'live';
 
 const PATHS: Record<IconName, ReactElement> = {
@@ -164,6 +165,7 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
     </>
   ),
+  chevronLeft: <polyline points="15 18 9 12 15 6" />,
   live: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />,
 };
 

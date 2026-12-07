@@ -12,6 +12,7 @@ import {
   verifyPassword,
 } from '../lib/auth';
 import Mascot from './Mascot';
+import { Icon } from './icons';
 
 type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'privacy' | 'terms';
 
@@ -194,8 +195,9 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
-            ← Voltar para o acesso
+          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+            <Icon name="chevronLeft" size={16} />
+            Voltar para o acesso
           </button>
           <h1 className="mt-4 text-xl font-bold text-paper">
             {step === 'privacy' ? 'Privacidade' : 'Termos de Uso'}
@@ -224,7 +226,7 @@ export default function AuthScreen({
             Usamos esses dados para mostrar as salas certas para você. Você pode mudar depois no perfil.
           </p>
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">NOME</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
           <input
             data-testid="input-name"
             value={name}
@@ -234,7 +236,7 @@ export default function AuthScreen({
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">FAIXA ETÁRIA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Faixa etária</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {AGE_RANGES.map((a) => (
               <button key={a} data-testid={`age-${a}`} onClick={() => setAgeRange(a)} className={chip(ageRange === a)}>
@@ -243,7 +245,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">INTERESSES</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Interesses</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {INTERESTS.map((tag) => (
               <button
@@ -257,7 +259,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">IDIOMA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Idioma</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {LANGUAGES.map((l) => (
               <button
@@ -271,7 +273,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">VIBE DA SALA QUE VOCÊ PROCURA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Vibe da sala que você procura</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {VIBES.map((v) => (
               <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
@@ -302,8 +304,9 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
-            ← Voltar
+          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+            <Icon name="chevronLeft" size={16} />
+            Voltar
           </button>
           <h1 className="mt-4 text-xl font-bold text-paper">
             Continuar com {socialProvider === 'google' ? 'Google' : 'Apple'}
@@ -312,7 +315,7 @@ export default function AuthScreen({
             Login local de demonstração: informe seu nome para criar o perfil. O login social real via OAuth ainda
             não está conectado.
           </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">NOME</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
           <input
             data-testid="input-social-name"
             value={name}
@@ -341,14 +344,15 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
-            ← Voltar
+          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+            <Icon name="chevronLeft" size={16} />
+            Voltar
           </button>
           <h1 className="mt-4 text-xl font-bold text-paper">Continuar com e-mail</h1>
           <p className="mt-1 text-sm text-faint/70">
             Se o e-mail já tiver conta, validamos a senha. Se não tiver, criamos a conta na hora.
           </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">E-MAIL</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">E-mail</label>
           <input
             data-testid="input-email"
             type="email"
@@ -358,7 +362,7 @@ export default function AuthScreen({
             placeholder="voce@exemplo.com"
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          <label className="mt-4 block text-xs font-bold text-faint/70">SENHA</label>
+          <label className="mt-4 block text-xs font-bold text-faint/70">Senha</label>
           <input
             data-testid="input-password"
             type="password"
@@ -391,11 +395,7 @@ export default function AuthScreen({
     <div className="min-h-full bg-ink">
       <div className="mx-auto flex min-h-full max-w-md flex-col">
         <div className="flex h-[300px] shrink-0 items-center justify-center">
-          <div className="relative flex items-center justify-center">
-            <div className="absolute h-56 w-56 rounded-full ring-1 ring-paper/10" />
-            <div className="absolute h-40 w-40 rounded-full ring-1 ring-paper/10" />
-            <Mascot size={150} />
-          </div>
+          <Mascot size={150} />
         </div>
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
           <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>

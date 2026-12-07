@@ -91,8 +91,8 @@ function VideoTile({
   return (
     <button
       onClick={onSelect}
-      className={`relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition ${
-        peer.speaking ? 'speaking' : 'ring-paper/10'
+      className={`tile-enter relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition-all duration-300 ${
+        peer.speaking ? 'speaking scale-[1.04]' : 'ring-paper/10'
       } ${selected ? 'ring-brand' : ''}`}
       style={{ background: peer.meta.color + '33' }}
     >
@@ -124,11 +124,6 @@ function VideoTile({
       <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
         <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={13} />
       </span>
-      {peer.speaking && (
-        <span className="absolute left-1 top-1 rounded-full bg-paper/15 px-1.5 py-0.5 text-[10px] font-bold text-paper">
-          FALANDO
-        </span>
-      )}
     </button>
   );
 }
@@ -143,8 +138,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [snap, setSnap] = useState<RoomSnapshot | null>(null);
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(true);
-  const [micOn, setMicOn] = useState(true);
-  const [camOn, setCamOn] = useState(true);
+  // Ouvinte entra sem microfone/câmera: mic e câmera começam desligados
+  // e só ligam quando o usuário sobe no palco.
+  const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
@@ -210,6 +207,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       onKicked: () => {
         setError('Você foi expulso da sala pelo host.');
       },
+      onStageDenied: () => {
+        showToast('O palco está cheio no momento. Tente de novo mais tarde.');
+      },
       onGift: (event) => {
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
         setFloats((f) => [
@@ -228,10 +228,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     });
     engineRef.current = engine;
     engine.start().catch((e: unknown) => {
-      setError(
-        'Não consegui acessar microfone/câmera. Permita o acesso nas configurações do navegador e entre de novo. ' +
-          String(e),
-      );
+      setError('Não consegui conectar à sala. Verifique sua internet e entre de novo. ' + String(e));
       setJoining(false);
     });
     return () => {
@@ -251,6 +248,17 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   };
 
   const peers = snap?.peers ?? [];
+  const onStage = snap?.onStage ?? false;
+  const selfMeta = peers.find((p) => p.meta.peerId === snap?.selfId)?.meta;
+
+  // Sincroniza os indicadores de mic/câmera com o estado real do engine:
+  // quem já entra no palco (host) começa com mic/câmera ligados, e um
+  // mute pelo host também precisa refletir nos botões.
+  useEffect(() => {
+    if (!selfMeta) return;
+    setMicOn(selfMeta.micOn);
+    setCamOn(selfMeta.camOn);
+  }, [selfMeta?.micOn, selfMeta?.camOn]);
   const stage = peers.filter((p) => p.meta.seat < 8);
   const audience = peers.filter((p) => p.meta.seat >= 8);
   const self = peers.find((p) => p.meta.peerId === snap?.selfId);
@@ -285,6 +293,21 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     const next = !camOn;
     setCamOn(next);
     engineRef.current?.setCam(next);
+  };
+
+  /** Sobe no palco: pede microfone e câmera só neste momento. */
+  const goOnStage = async () => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    // otimista: mic/câmera aparecem ligados na hora
+    setMicOn(true);
+    setCamOn(true);
+    const ok = await engine.goOnStage();
+    if (!ok) {
+      setMicOn(false);
+      setCamOn(false);
+      showToast('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+    }
   };
 
   const testSound = () => {
@@ -376,10 +399,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           <button
             onClick={onLeave}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-lg text-paper active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
             aria-label="Sair da sala"
           >
-            ←
+            <Icon name="chevronLeft" size={20} />
           </button>
           <div className="min-w-0 flex-1">
             <p className="truncate font-bold text-paper">{room.name}</p>
@@ -406,14 +429,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-40 pt-4">
         {joining && (
-          <div className="rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
-            <div className="mx-auto flex h-12 w-12 animate-pulse items-center justify-center rounded-full bg-paper/10 text-mist">
-              <Icon name="mic" size={24} />
+          <div className="flex items-center gap-3 px-1 py-4">
+            <div className="flex h-10 w-10 animate-pulse items-center justify-center rounded-full bg-paper/10 text-mist">
+              <Icon name="mic" size={20} />
             </div>
-            <p className="mt-2 font-bold text-paper">Entrando na sala...</p>
-            <p className="mt-1 text-sm text-faint/60">
-              Ligando microfone e câmera e conectando com os participantes.
-            </p>
+            <div>
+              <p className="font-bold text-paper">Entrando na sala...</p>
+              <p className="text-sm text-faint/60">Conectando com os participantes.</p>
+            </div>
           </div>
         )}
 
@@ -432,7 +455,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         <div className="mt-4 flex items-center justify-between">
           <h2 className="flex items-center gap-2 text-sm font-bold text-faint/80">
             <Icon name="users" size={16} />
-            PALCO ({stage.length}/8)
+            Palco ({stage.length}/8)
           </h2>
           <span className="text-xs text-faint/50">toque num participante para interagir</span>
         </div>
@@ -453,16 +476,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               />
             );
           })}
-          {Array.from({ length: Math.max(0, 4 - (stage.length % 4 || 4)) }).map((_, i) =>
-            stage.length > 0 && stage.length % 4 !== 0 ? (
-              <div
-                key={'empty-' + i}
-                className="flex aspect-square items-center justify-center rounded-2xl bg-paper/[0.03] text-2xl text-faint/30 ring-1 ring-paper/5"
-              >
-                +
-              </div>
-            ) : null,
-          )}
         </div>
 
         {/* plateia */}
@@ -470,7 +483,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           <>
             <h2 className="mt-5 flex items-center gap-2 text-sm font-bold text-faint/80">
               <Icon name="users" size={16} />
-              PLATEIA ({audience.length})
+              Plateia ({audience.length})
             </h2>
             <div className="mt-2 flex flex-wrap gap-2">
               {audience.map((p) => (
@@ -492,7 +505,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
         {/* ações sobre o participante selecionado */}
         {selectedPeer && (
-          <div className="mt-4 animate-pop-in rounded-2xl bg-panel2 p-4 ring-1 ring-paper/30">
+          <div className="mt-4 border-y border-paper/10 py-4">
             {(() => {
               const p = peers.find((x) => x.meta.peerId === selectedPeer);
               if (!p) return null;
@@ -602,7 +615,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         )}
 
         {/* abas: chat / presentes / ranking */}
-        <div className="mt-5 overflow-hidden rounded-2xl bg-panel ring-1 ring-paper/10">
+        <div className="mt-5">
           <div className="flex border-b border-paper/10">
             {(
               [
@@ -614,8 +627,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`flex flex-1 items-center justify-center gap-2 py-3 text-sm font-bold ${
-                  tab === key ? 'bg-paper/10 text-paper' : 'text-faint/60'
+                className={`flex flex-1 items-center justify-center gap-2 border-b-2 py-3 text-sm font-bold ${
+                  tab === key ? 'border-paper text-paper' : 'border-transparent text-faint/60'
                 }`}
               >
                 <Icon name={icon} size={16} />
@@ -626,7 +639,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
           {tab === 'chat' && (
             <div className="flex h-64 flex-col">
-              <div className="flex-1 overflow-y-auto px-4 py-3">
+              <div className="flex-1 overflow-y-auto py-3">
                 {(snap?.chat ?? []).length === 0 && (
                   <p className="text-center text-sm text-faint/50">
                     Ninguém falou nada ainda. Diga oi!
@@ -648,7 +661,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 )}
                 <div ref={chatEndRef} />
               </div>
-              <div className="flex gap-2 border-t border-paper/10 p-3">
+              <div className="flex gap-2 border-t border-paper/10 py-3">
                 <input
                   value={chatText}
                   onChange={(e) => setChatText(e.target.value)}
@@ -671,7 +684,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           )}
 
           {tab === 'gifts' && (
-            <div className="p-4">
+            <div className="py-4">
               <p className="flex flex-wrap items-center gap-2 text-sm text-faint/70">
                 Presente para:
                 {targetPeer && (
@@ -707,18 +720,15 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           )}
 
           {tab === 'ranking' && (
-            <div className="p-4">
+            <div className="py-4">
               {(snap?.leaderboard ?? []).length === 0 ? (
                 <p className="py-4 text-center text-sm text-faint/50">
                   Ninguém recebeu presentes ainda. Seja o primeiro!
                 </p>
               ) : (
-                <ol className="space-y-2">
+                <ol className="divide-y divide-paper/10">
                   {(snap?.leaderboard ?? []).map((entry, i) => (
-                    <li
-                      key={entry.name}
-                      className="flex items-center gap-3 rounded-xl bg-ink px-4 py-3 ring-1 ring-paper/10"
-                    >
+                    <li key={entry.name} className="flex items-center gap-3 py-3">
                       <span className="w-8 text-center text-sm font-bold text-faint/80">
                         {i + 1}º
                       </span>
@@ -744,11 +754,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {/* presentes flutuando */}
       <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
         {floats.map((f) => (
-          <span
-            key={f.id}
-            className="gift-float absolute bottom-24 drop-shadow-[0_0_12px_rgba(238,241,246,0.3)]"
-            style={{ left: `${f.left}%` }}
-          >
+          <span key={f.id} className="gift-float absolute bottom-24" style={{ left: `${f.left}%` }}>
             <GiftIcon icon={f.icon} color={f.color} size={48} />
           </span>
         ))}
@@ -757,31 +763,44 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {/* controles fixos */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 px-4 py-3">
-          <button
-            onClick={toggleMic}
-            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-              micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
-            }`}
-            aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
-          >
-            <Icon name={micOn ? 'mic' : 'micOff'} size={20} />
-          </button>
-          <button
-            onClick={toggleCam}
-            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-              camOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
-            }`}
-            aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
-          >
-            <Icon name={camOn ? 'video' : 'videoOff'} size={20} />
-          </button>
-          <button
-            onClick={() => void engineRef.current?.switchCamera()}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
-            aria-label="Trocar câmera"
-          >
-            <Icon name="switchCamera" size={20} />
-          </button>
+          {onStage ? (
+            <>
+              <button
+                onClick={toggleMic}
+                className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+                  micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
+                }`}
+                aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
+              >
+                <Icon name={micOn ? 'mic' : 'micOff'} size={20} />
+              </button>
+              <button
+                onClick={toggleCam}
+                className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+                  camOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
+                }`}
+                aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
+              >
+                <Icon name={camOn ? 'video' : 'videoOff'} size={20} />
+              </button>
+              <button
+                onClick={() => void engineRef.current?.switchCamera()}
+                className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+                aria-label="Trocar câmera"
+              >
+                <Icon name="switchCamera" size={20} />
+              </button>
+            </>
+          ) : (
+            <button
+              data-testid="btn-go-stage"
+              onClick={() => void goOnStage()}
+              className="flex h-12 items-center gap-2 whitespace-nowrap rounded-full bg-brand px-5 text-sm font-bold text-paper active:scale-95"
+            >
+              <Icon name="mic" size={18} />
+              Subir no palco
+            </button>
+          )}
           <button
             onClick={testSound}
             className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
@@ -792,7 +811,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
           <button
             onClick={() => setTab('gifts')}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-brand text-paper shadow-lg shadow-inkdeep/40 active:scale-90"
+            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper active:scale-90 ${
+              onStage ? 'bg-brand' : 'bg-paper/10 ring-1 ring-paper/20'
+            }`}
             aria-label="Enviar presente"
           >
             <Icon name="gift" size={20} />
@@ -805,7 +826,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
         </div>
         <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-faint/40">
-          {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
+          {onStage ? (
+            <>
+              {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
+            </>
+          ) : (
+            'Você está na plateia — escuta e usa o chat'
+          )}
           {isHost && (
             <span className="flex items-center gap-1 text-mist">
               <Icon name="crown" size={11} />
