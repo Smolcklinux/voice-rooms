@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
-import type { Profile, RoomInfo } from '../lib/types';
-import { AVATAR_COLORS, ROOM_THEMES, avatarInitial, randomRoomCode } from '../lib/types';
-import { fetchRooms, registerRoom } from '../lib/roomsApi';
+import type { Language, Profile, RoomInfo } from '../lib/types';
+import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
+import { deleteLocalRoom, fetchRooms, registerRoom } from '../lib/roomsApi';
 import { RECHARGE_OPTIONS } from '../lib/gifts';
-import { saveMyRoom } from '../lib/profile';
+import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
 
 interface LobbyProps {
@@ -12,22 +12,35 @@ interface LobbyProps {
   onProfileChange: (p: Profile) => void;
   onCoinsChange: (n: number) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
+  onLogout: () => void;
 }
 
-export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, onJoin }: LobbyProps) {
+const PROVIDER_LABEL: Record<string, string> = {
+  email: 'E-mail',
+  google: 'Google',
+  apple: 'Apple',
+};
+
+export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout }: LobbyProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [filterInterest, setFilterInterest] = useState('Todas');
+  const [filterLanguage, setFilterLanguage] = useState<'all' | Language>('all');
+  const [filterVibe, setFilterVibe] = useState('Todas');
   const [code, setCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showRecharge, setShowRecharge] = useState(false);
+  const [showMyRoom, setShowMyRoom] = useState<RoomInfo | null>(null);
   const [toast, setToast] = useState('');
 
   const [roomName, setRoomName] = useState('');
   const [roomTopic, setRoomTopic] = useState(ROOM_THEMES[0].topic);
   const [roomPrivate, setRoomPrivate] = useState(false);
+  const [roomLanguage, setRoomLanguage] = useState<Language>(profile.language ?? 'pt-BR');
+  const [roomVibe, setRoomVibe] = useState(profile.vibe ?? 'Descontraída');
   const [creating, setCreating] = useState(false);
 
   const load = async () => {
@@ -45,7 +58,40 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
     window.setTimeout(() => setToast(''), 2600);
   };
 
+  /** Sala que este usuário já criou (limite de 1 sala por usuário). */
+  const myRoom = (): RoomInfo | null => {
+    const code = loadMyRoom();
+    if (!code) return null;
+    return rooms.find((r) => r.code === code) ?? null;
+  };
+
+  const openCreate = async () => {
+    // Se a sala registrada não existe mais na lista, o registro está obsoleto.
+    const existing = myRoom();
+    if (existing) {
+      setShowMyRoom(existing);
+      return;
+    }
+    if (loadMyRoom()) clearMyRoom();
+    setShowCreate(true);
+  };
+
+  const deleteMyRoom = async () => {
+    const room = showMyRoom;
+    if (!room) return;
+    deleteLocalRoom(room.code);
+    clearMyRoom();
+    setShowMyRoom(null);
+    setRooms((cur) => cur.filter((r) => r.code !== room.code));
+    showToast('Sala excluída. Você pode criar outra.');
+  };
+
   const createRoom = async () => {
+    if (myRoom()) {
+      setShowCreate(false);
+      setShowMyRoom(myRoom());
+      return;
+    }
     const name = roomName.trim() || `${profile.name} — Sala de ${roomTopic}`;
     setCreating(true);
     const theme = ROOM_THEMES.find((t) => t.topic === roomTopic) ?? ROOM_THEMES[0];
@@ -56,8 +102,11 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
       color: theme.color,
       isPrivate: roomPrivate,
       hostName: profile.name,
+      hostUid: profile.uid,
       createdAt: Date.now(),
       participants: 1,
+      language: roomLanguage,
+      vibe: roomVibe,
     };
     await registerRoom(room);
     saveMyRoom(room.code);
@@ -88,10 +137,17 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
   const filtered = rooms.filter(
     (r) =>
-      (!r.isPrivate || true) &&
       (r.name.toLowerCase().includes(search.toLowerCase()) ||
-        r.topic.toLowerCase().includes(search.toLowerCase())),
+        r.topic.toLowerCase().includes(search.toLowerCase())) &&
+      (filterInterest === 'Todas' || r.topic === filterInterest) &&
+      (filterLanguage === 'all' || (r.language ?? 'pt-BR') === filterLanguage) &&
+      (filterVibe === 'Todas' || (r.vibe ?? 'Descontraída') === filterVibe),
   );
+
+  const filterChip = (active: boolean) =>
+    `rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
+      active ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+    }`;
 
   return (
     <div className="min-h-full bg-ink pb-24">
@@ -131,7 +187,8 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
-              onClick={() => setShowCreate(true)}
+              data-testid="btn-create-room"
+              onClick={() => void openCreate()}
               className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-white active:scale-95"
             >
               <Icon name="plus" size={16} />
@@ -178,6 +235,41 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         </div>
         {joinError && <p className="mt-2 text-sm text-rose-300">{joinError}</p>}
 
+        {/* filtros por interesse, idioma e vibe (dados do cadastro) */}
+        <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-white/10">
+          <p className="text-xs font-bold text-purple-200/70">INTERESSE</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {['Todas', ...ROOM_THEMES.map((t) => t.topic)].map((t) => (
+              <button key={t} onClick={() => setFilterInterest(t)} className={filterChip(filterInterest === t)}>
+                {t}
+              </button>
+            ))}
+          </div>
+          <p className="mt-3 text-xs font-bold text-purple-200/70">IDIOMA</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <button onClick={() => setFilterLanguage('all')} className={filterChip(filterLanguage === 'all')}>
+              Todos
+            </button>
+            {LANGUAGES.map((l) => (
+              <button
+                key={l.code}
+                onClick={() => setFilterLanguage(l.code)}
+                className={filterChip(filterLanguage === l.code)}
+              >
+                {l.label}
+              </button>
+            ))}
+          </div>
+          <p className="mt-3 text-xs font-bold text-purple-200/70">VIBE</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            {['Todas', ...VIBES].map((v) => (
+              <button key={v} onClick={() => setFilterVibe(v)} className={filterChip(filterVibe === v)}>
+                {v}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* lista de salas */}
         <h2 className="mt-6 flex items-center gap-2 text-base font-bold text-purple-100">
           <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
@@ -209,6 +301,10 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                     <p className="truncate font-bold text-white">{room.name}</p>
                     <p className="text-xs text-purple-200/60">
                       {room.topic} • Host: {room.hostName}
+                    </p>
+                    <p className="mt-1 text-xs text-purple-200/60">
+                      {LANGUAGES.find((l) => l.code === (room.language ?? 'pt-BR'))?.label ?? 'Português'} •{' '}
+                      {room.vibe ?? 'Descontraída'}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
                       <span className="flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2 py-0.5 font-bold text-rose-300">
@@ -264,6 +360,34 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 </button>
               ))}
             </div>
+            <label className="mt-4 block text-xs font-bold text-purple-200/70">IDIOMA DA SALA</label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  onClick={() => setRoomLanguage(l.code)}
+                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                    roomLanguage === l.code ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+                  }`}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+            <label className="mt-4 block text-xs font-bold text-purple-200/70">VIBE DA SALA</label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {VIBES.map((v) => (
+                <button
+                  key={v}
+                  onClick={() => setRoomVibe(v)}
+                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                    roomVibe === v ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+                  }`}
+                >
+                  {v}
+                </button>
+              ))}
+            </div>
             <label className="mt-4 flex cursor-pointer items-center justify-between rounded-xl bg-panel px-4 py-3 ring-1 ring-white/10">
               <span className="flex items-center gap-2 text-sm font-bold">
                 <Icon name="lock" size={16} />
@@ -302,9 +426,23 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             <h3 className="text-lg font-bold text-white">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
               <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} />
-              <p className="text-sm text-purple-200/70">
-                Seu avatar é a inicial do seu nome, na cor escolhida abaixo.
-              </p>
+              <div>
+                <p className="text-sm text-purple-200/70">
+                  Seu avatar é a inicial do seu nome, na cor escolhida abaixo.
+                </p>
+                <p className="mt-1 text-sm text-purple-200/70">
+                  UID: <span className="font-bold text-white">{profile.uid}</span>
+                  {profile.isAdmin && (
+                    <span className="ml-2 rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/40">
+                      Administrador
+                    </span>
+                  )}
+                </p>
+                <p className="mt-1 text-sm text-purple-200/70">
+                  Conta: {PROVIDER_LABEL[profile.provider] ?? profile.provider}
+                  {profile.email ? ` • ${profile.email}` : ''}
+                </p>
+              </div>
             </div>
             <label className="mt-4 block text-xs font-bold text-purple-200/70">NOME</label>
             <input
@@ -339,6 +477,56 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             >
               Salvar perfil
             </button>
+            <button
+              onClick={onLogout}
+              className="mt-3 w-full rounded-xl bg-white/10 py-3 text-sm font-bold text-rose-300 active:scale-95"
+            >
+              Sair da conta
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* modal: você já tem uma sala (limite de 1 sala por usuário) */}
+      {showMyRoom && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
+            <h3 className="text-lg font-bold text-white">Você já tem uma sala</h3>
+            <p className="mt-1 text-sm text-purple-200/70">
+              Cada usuário pode criar no máximo 1 sala por vez. Para criar outra, exclua a atual.
+            </p>
+            <div className="mt-4 rounded-xl bg-panel p-4 ring-1 ring-white/10">
+              <p className="font-bold text-white">{showMyRoom.name}</p>
+              <p className="mt-1 text-xs text-purple-200/60">
+                {showMyRoom.topic} • Código: {showMyRoom.code} •{' '}
+                {LANGUAGES.find((l) => l.code === (showMyRoom.language ?? 'pt-BR'))?.label} •{' '}
+                {showMyRoom.vibe ?? 'Descontraída'}
+              </p>
+            </div>
+            <div className="mt-5 flex flex-col gap-2">
+              <button
+                onClick={() => {
+                  const room = showMyRoom;
+                  setShowMyRoom(null);
+                  onJoin(room, true);
+                }}
+                className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-white active:scale-95"
+              >
+                Entrar na minha sala
+              </button>
+              <button
+                onClick={() => void deleteMyRoom()}
+                className="w-full rounded-xl bg-rose-500/20 py-3 text-sm font-bold text-rose-300 ring-1 ring-rose-500/40 active:scale-95"
+              >
+                Excluir sala e criar outra
+              </button>
+              <button
+                onClick={() => setShowMyRoom(null)}
+                className="w-full rounded-xl bg-white/10 py-3 text-sm font-bold active:scale-95"
+              >
+                Fechar
+              </button>
+            </div>
           </div>
         </div>
       )}

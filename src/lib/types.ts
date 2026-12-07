@@ -1,8 +1,20 @@
+export type AuthProvider = 'email' | 'google' | 'apple';
+export type Language = 'pt-BR' | 'en' | 'es';
+
 export interface Profile {
+  /** UID numérico único da conta: 8 dígitos a partir de 10000000 (1–50 reservados p/ admins). */
   uid: string;
   name: string;
   avatar: string; // inicial do nome (1 letra), exibida no selo colorido
   color: string; // hex da cor do avatar
+  email?: string;
+  provider: AuthProvider;
+  isAdmin?: boolean;
+  /** Dados do cadastro (formulário "para conhecê-lo melhor"). */
+  ageRange?: string;
+  interests?: string[];
+  language?: Language;
+  vibe?: string;
 }
 
 export interface RoomInfo {
@@ -12,8 +24,13 @@ export interface RoomInfo {
   color: string; // cor do tema da sala
   isPrivate: boolean;
   hostName: string;
+  hostUid?: string;
   createdAt: number;
   participants?: number;
+  /** Idioma da sala (padrão: pt-BR p/ salas antigas sem o dado). */
+  language?: Language;
+  /** Vibe da sala (padrão: Descontraída p/ salas antigas sem o dado). */
+  vibe?: string;
 }
 
 export interface PeerMeta {
@@ -88,6 +105,18 @@ export const ROOM_THEMES = [
   { topic: 'Estudo', color: '#14b8a6' },
   { topic: 'Filmes', color: '#f97316' },
 ];
+
+export const AGE_RANGES = ['18-24', '25-34', '35-44', '45+'];
+
+export const INTERESTS = ['Música', 'Jogos', 'Karaokê', 'Namoro', 'Festa', 'Estudo', 'Filmes', 'Bate-papo'];
+
+export const LANGUAGES: { code: Language; label: string }[] = [
+  { code: 'pt-BR', label: 'Português' },
+  { code: 'en', label: 'English' },
+  { code: 'es', label: 'Español' },
+];
+
+export const VIBES = ['Descontraída', 'Romântica', 'Festa', 'Calma'];
 
 export function randomUid(): string {
   return Math.random().toString(36).slice(2, 8);

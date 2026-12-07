@@ -36,7 +36,10 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
       color: String(body.color ?? '#a855f7').slice(0, 7),
       isPrivate: Boolean(body.isPrivate),
       hostName: String(body.hostName ?? 'Host').slice(0, 30),
+      hostUid: String(body.hostUid ?? '').slice(0, 20) || undefined,
       createdAt: Number(body.createdAt) || Date.now(),
+      language: ['pt-BR', 'en', 'es'].includes(String(body.language)) ? (body.language as RoomInfo['language']) : 'pt-BR',
+      vibe: String(body.vibe ?? 'Descontraída').slice(0, 20),
     };
     rooms.set(room.code, room);
     res.status(201).json({ ok: true, room });

@@ -2,9 +2,18 @@ import type { RoomInfo } from './types';
 
 const LOCAL_ROOMS_KEY = 'fallou.rooms.local.v1';
 
+/** Salas antigas sem idioma/vibe ganham os valores padrão. */
+export function normalizeRoom(r: RoomInfo): RoomInfo {
+  return {
+    ...r,
+    language: r.language ?? 'pt-BR',
+    vibe: r.vibe ?? 'Descontraída',
+  };
+}
+
 function localRooms(): RoomInfo[] {
   try {
-    return JSON.parse(localStorage.getItem(LOCAL_ROOMS_KEY) ?? '[]') as RoomInfo[];
+    return (JSON.parse(localStorage.getItem(LOCAL_ROOMS_KEY) ?? '[]') as RoomInfo[]).map(normalizeRoom);
   } catch {
     return [];
   }
@@ -14,6 +23,11 @@ function saveLocalRooms(rooms: RoomInfo[]): void {
   localStorage.setItem(LOCAL_ROOMS_KEY, JSON.stringify(rooms));
 }
 
+/** Remove a sala do registro local (usado ao excluir a própria sala). */
+export function deleteLocalRoom(code: string): void {
+  saveLocalRooms(localRooms().filter((r) => r.code !== code));
+}
+
 /** Lista salas: tenta a API da Vercel e completa com as salas criadas neste navegador. */
 export async function fetchRooms(): Promise<RoomInfo[]> {
   const local = localRooms();
@@ -21,7 +35,7 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
     const res = await fetch('/api/rooms');
     if (!res.ok) throw new Error('api ' + res.status);
     const data = (await res.json()) as { rooms: RoomInfo[] };
-    const apiRooms = Array.isArray(data.rooms) ? data.rooms : [];
+    const apiRooms = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom);
     const seen = new Set(apiRooms.map((r) => r.code));
     return [...apiRooms, ...local.filter((r) => !seen.has(r.code))].sort(
       (a, b) => b.createdAt - a.createdAt,

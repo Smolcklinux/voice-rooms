@@ -1,15 +1,21 @@
 import { useState } from 'react';
 import type { Profile, RoomInfo } from './lib/types';
-import { loadCoins, loadProfile, saveCoins, saveProfile } from './lib/profile';
+import { clearSession, getLegacyGuestName, loadSessionProfile } from './lib/auth';
+import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
+import AuthScreen from './components/AuthScreen';
 import Lobby from './components/Lobby';
 import RoomView from './components/RoomView';
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
 export default function App() {
-  const [profile, setProfile] = useState<Profile>(() => loadProfile());
+  const [profile, setProfile] = useState<Profile | null>(() => {
+    migrateLegacyMyRooms();
+    return loadSessionProfile();
+  });
   const [coins, setCoins] = useState<number>(() => loadCoins());
   const [view, setView] = useState<View>({ kind: 'lobby' });
+  const [legacyName] = useState<string | null>(() => getLegacyGuestName());
 
   const updateProfile = (p: Profile) => {
     setProfile(p);
@@ -20,6 +26,25 @@ export default function App() {
     setCoins(n);
     saveCoins(n);
   };
+
+  const logout = () => {
+    clearSession();
+    setProfile(null);
+    setView({ kind: 'lobby' });
+  };
+
+  // Sem sessão: tela de acesso (login/cadastro).
+  if (!profile) {
+    return (
+      <AuthScreen
+        legacyName={legacyName}
+        onAuth={(p) => {
+          setProfile(p);
+          setView({ kind: 'lobby' });
+        }}
+      />
+    );
+  }
 
   if (view.kind === 'room') {
     return (
@@ -42,6 +67,7 @@ export default function App() {
       onProfileChange={updateProfile}
       onCoinsChange={updateCoins}
       onJoin={(room, isHost) => setView({ kind: 'room', room, isHost })}
+      onLogout={logout}
     />
   );
 }
