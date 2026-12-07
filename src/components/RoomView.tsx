@@ -21,7 +21,10 @@ import {
 } from '../lib/social';
 import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
 import { displayName } from '../lib/remarks';
+import { uploadAudio } from '../lib/cloudinary';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
+import VoicePlayer from './VoicePlayer';
+import VoiceRecorder from './VoiceRecorder';
 import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
@@ -589,6 +592,33 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     engineRef.current?.sendChat(text.slice(0, 200));
   };
 
+  // Mensagem de voz (item 7): o áudio sobe p/ o Cloudinary e só o link trafega.
+  const [uploadingVoice, setUploadingVoice] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
+  const sendVoice = async (blob: Blob, duration: number) => {
+    if (uploadingVoice) return;
+    setUploadingVoice(true);
+    const url = await uploadAudio(blob);
+    setUploadingVoice(false);
+    if (!url) {
+      showToast('Não consegui enviar o áudio. Verifique sua internet e tente de novo.');
+      return;
+    }
+    recordMessageSent();
+    if (sbChat !== null && room.dbId) {
+      // Chat compartilhado: salva no Supabase (o Realtime devolve para todos).
+      const msg = await db.sendMessage(room.dbId, profile.uid, profile.name, '', {
+        url,
+        duration,
+      });
+      if (msg) {
+        setSbChat((cur) => [...(cur ?? []), msg].slice(-200));
+        return;
+      }
+    }
+    engineRef.current?.sendVoiceMessage(url, duration);
+  };
+
   const sendGift = (giftId: string) => {
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
@@ -1106,35 +1136,46 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                       {m.text}
                     </p>
                   ) : (
-                    <p key={m.id} className="py-1 text-sm leading-snug">
+                    <div key={m.id} className="py-1 text-sm leading-snug">
                       <span style={{ color: m.color }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
                         {m.level ? ` • Nv.${m.level}` : ''}:
                       </span>{' '}
-                      <span className="text-paper">{m.text}</span>
-                    </p>
+                      {m.audioUrl ? (
+                        <span className="mt-0.5 block">
+                          <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
+                        </span>
+                      ) : (
+                        <span className="text-paper">{m.text}</span>
+                      )}
+                    </div>
                   ),
                 )}
                 <div ref={chatEndRef} />
               </div>
-              <div className="flex gap-2 border-t border-paper/10 py-3">
-                <input
-                  value={chatText}
-                  onChange={(e) => setChatText(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') sendChat();
-                  }}
-                  placeholder="Escreva uma mensagem..."
-                  maxLength={200}
-                  className="flex-1 rounded-full bg-ink px-4 py-2.5 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-                />
-                <button
-                  onClick={sendChat}
-                  className="flex items-center gap-1.5 rounded-full bg-panel2 px-5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
-                >
-                  <Icon name="send" size={15} />
-                  Enviar
-                </button>
+              <div className="flex items-center gap-2 border-t border-paper/10 py-3">
+                <VoiceRecorder onSend={sendVoice} disabled={uploadingVoice} onActiveChange={setVoiceActive} />
+                {!voiceActive && (
+                  <>
+                    <input
+                      value={chatText}
+                      onChange={(e) => setChatText(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') sendChat();
+                      }}
+                      placeholder="Escreva uma mensagem..."
+                      maxLength={200}
+                      className="flex-1 rounded-full bg-ink px-4 py-2.5 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                    />
+                    <button
+                      onClick={sendChat}
+                      className="flex items-center gap-1.5 rounded-full bg-panel2 px-5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                    >
+                      <Icon name="send" size={15} />
+                      Enviar
+                    </button>
+                  </>
+                )}
               </div>
             </div>
           )}

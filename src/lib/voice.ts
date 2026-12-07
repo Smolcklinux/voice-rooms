@@ -463,6 +463,25 @@ export class VoiceEngine {
     this.emit();
   }
 
+  /** Mensagem de voz (item 7): o áudio já subiu p/ o Cloudinary — aqui só o link trafega. */
+  sendVoiceMessage(audioUrl: string, duration: number): void {
+    const msg: ChatMessage = {
+      id: randomUid(),
+      from: this.profile.name,
+      avatar: this.profile.avatar,
+      color: this.profile.color,
+      text: '',
+      audioUrl,
+      audioDuration: duration,
+      at: Date.now(),
+      uid: this.profile.uid,
+      level: levelFromXp(this.profile.xp ?? 0).level,
+    };
+    this.chat.push(msg);
+    this.broadcast({ type: 'chat', msg });
+    this.emit();
+  }
+
   sendGift(event: GiftEvent): void {
     this.applyGift(event);
     this.broadcast({ type: 'gift', event });

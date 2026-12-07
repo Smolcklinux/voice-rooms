@@ -54,6 +54,8 @@ interface DbMessageRow {
   uid: number;
   display_name: string;
   body: string;
+  audio_url?: string | null;
+  audio_duration?: number | null;
   created_at: string;
 }
 
@@ -108,6 +110,8 @@ export function toChatMessage(row: DbMessageRow): ChatMessage {
     avatar: avatarInitial(row.display_name),
     color: AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
     text: row.body,
+    audioUrl: row.audio_url ?? undefined,
+    audioDuration: row.audio_duration ?? undefined,
     at: Date.parse(row.created_at) || Date.now(),
     uid: String(row.uid),
   };
@@ -424,13 +428,21 @@ export async function sendMessage(
   uid: string,
   displayName: string,
   body: string,
+  audio?: { url: string; duration: number },
 ): Promise<ChatMessage | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
     const { data, error } = await sb
       .from('messages')
-      .insert({ room_id: roomId, uid: Number(uid), display_name: displayName, body })
+      .insert({
+        room_id: roomId,
+        uid: Number(uid),
+        display_name: displayName,
+        body,
+        audio_url: audio?.url ?? null,
+        audio_duration: audio?.duration ?? null,
+      })
       .select('*')
       .single();
     if (error || !data) return null;
@@ -1333,20 +1345,32 @@ export async function listJoinedRoomsOnCloud(
 /** Última mensagem do chat de uma sala (para a prévia da conversa). */
 export async function getLastRoomMessageOnCloud(
   roomId: string,
-): Promise<{ from: string; text: string; at: number } | null> {
+): Promise<{ from: string; text: string; at: number; audioUrl?: string; audioDuration?: number } | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
     const { data, error } = await sb
       .from('messages')
-      .select('display_name,body,created_at')
+      .select('display_name,body,created_at,audio_url,audio_duration')
       .eq('room_id', roomId)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
     if (error || !data) return null;
-    const row = data as { display_name: string; body: string; created_at: string };
-    return { from: row.display_name, text: row.body, at: Date.parse(row.created_at) || Date.now() };
+    const row = data as {
+      display_name: string;
+      body: string;
+      created_at: string;
+      audio_url?: string | null;
+      audio_duration?: number | null;
+    };
+    return {
+      from: row.display_name,
+      text: row.body,
+      at: Date.parse(row.created_at) || Date.now(),
+      audioUrl: row.audio_url ?? undefined,
+      audioDuration: row.audio_duration ?? undefined,
+    };
   } catch {
     return null;
   }

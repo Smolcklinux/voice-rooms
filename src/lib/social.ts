@@ -697,6 +697,10 @@ export interface DmMessage {
   id: string;
   fromUid: string;
   text: string;
+  /** URL do áudio (Cloudinary) quando a mensagem é de voz. */
+  audioUrl?: string;
+  /** Duração do áudio em segundos (arredondada). */
+  audioDuration?: number;
   at: number;
 }
 
@@ -708,6 +712,22 @@ export function loadDmThread(uid: string): DmMessage[] {
 export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };
+  all[uid] = [...(all[uid] ?? []), msg].slice(-200);
+  store.setJson(KEYS.dmThreads, all);
+  return msg;
+}
+
+/** Mensagem de voz na DM (item 7): o áudio já subiu p/ o Cloudinary — aqui só o link é guardado. */
+export function sendDmVoice(uid: string, audioUrl: string, duration: number, myUid: string): DmMessage {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const msg: DmMessage = {
+    id: randomUid(),
+    fromUid: myUid,
+    text: '',
+    audioUrl,
+    audioDuration: duration,
+    at: Date.now(),
+  };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
   return msg;

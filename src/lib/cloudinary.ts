@@ -76,6 +76,37 @@ export function avatarImageUrl(url: string): string {
   return cloudinaryTransform(url, 'w_200,h_200,c_fill,g_face');
 }
 
+const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB (áudio de até 60 s cabe folgado)
+
+/**
+ * Envia um áudio para o Cloudinary (upload unsigned, recurso de vídeo —
+ * é assim que o Cloudinary trata áudio). Devolve a `secure_url` ou null
+ * quando o upload está desativado, o arquivo não é áudio, é grande demais
+ * ou o envio falhou. Nunca lança exceção — quem chama trata null como
+ * "não consegui enviar" e mostra o erro honestamente.
+ */
+export async function uploadAudio(file: File | Blob): Promise<string | null> {
+  const cfg = getCloudinaryConfig();
+  if (!cfg) return null;
+  if (!file.type.startsWith('audio/')) return null;
+  if (file.size > MAX_AUDIO_BYTES) return null;
+  try {
+    const form = new FormData();
+    form.append('file', file);
+    form.append('upload_preset', cfg.uploadPreset);
+    form.append('folder', FOLDER);
+    const res = await fetch(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { secure_url?: string };
+    return data.secure_url ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Capa da sala: largura 800, recorte preenchido. */
 export function coverImageUrl(url: string): string {
   return cloudinaryTransform(url, 'w_800,c_fill');

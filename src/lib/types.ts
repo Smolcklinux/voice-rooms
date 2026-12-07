@@ -81,6 +81,10 @@ export interface ChatMessage {
   text: string;
   at: number;
   system?: boolean;
+  /** URL do áudio (Cloudinary) quando a mensagem é de voz. */
+  audioUrl?: string;
+  /** Duração do áudio em segundos (arredondada). */
+  audioDuration?: number;
   /** UID de quem falou (para filtrar mensagens de quem eu bloqueei). */
   uid?: string;
   /** Nível de quem falou (quando o remetente informou; chat local/PeerJS). */

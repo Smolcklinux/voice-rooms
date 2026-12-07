@@ -11,12 +11,16 @@ import {
   loadUnread,
   recordMessageSent,
   sendDm,
+  sendDmVoice,
   setUnread,
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { displayName, getRemark } from '../lib/remarks';
 import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from '../lib/db';
+import { uploadAudio } from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
+import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
+import VoiceRecorder from './VoiceRecorder';
 import UserProfile from './UserProfile';
 
 type Tab = 'all' | 'friends' | 'official';
@@ -74,13 +78,17 @@ export default function Mensagem({
       const blocked = loadBlockedUids();
       const myRooms = allRooms.filter((r) => joinedCodes.has(r.code) && !blocked.has(r.hostUid ?? ''));
       for (const r of myRooms) {
-        let last: { from: string; text: string; at: number } | null = null;
+        let last: { from: string; text: string; at: number; audioUrl?: string; audioDuration?: number } | null = null;
         if (r.dbId) last = await getLastRoomMessageOnCloud(r.dbId);
         out.push({
           key: `room:${r.code}`,
           kind: 'room',
           title: r.name,
-          subtitle: last ? `${last.from}: ${last.text}` : 'Sala que você participou — sem mensagens ainda',
+          subtitle: last
+            ? last.audioUrl
+              ? `${last.from}: Mensagem de voz • ${formatVoiceDuration(last.audioDuration ?? 0)}`
+              : `${last.from}: ${last.text}`
+            : 'Sala que você participou — sem mensagens ainda',
           avatarName: r.name,
           avatarColor: r.color,
           at: last?.at ?? r.createdAt,
@@ -101,7 +109,9 @@ export default function Mensagem({
           key: `dm:${c.uid}`,
           kind: 'dm',
           title: c.name,
-          subtitle: lastMsg.text,
+          subtitle: lastMsg.audioUrl
+            ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}`
+            : lastMsg.text,
           avatarName: c.name,
           avatarColor: c.color,
           avatarUrl: c.avatarUrl,
@@ -223,7 +233,9 @@ export default function Mensagem({
                       </span>
                       <span className="block truncate text-xs text-faint/70">
                         {getRemark(c.uid) ? `${c.name} • ` : ''}UID {c.uid}
-                        {lastMsg ? ` • ${lastMsg.text}` : ' • Toque para conversar'}
+                        {lastMsg
+                          ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : lastMsg.text}`
+                          : ' • Toque para conversar'}
                       </span>
                     </span>
                   </button>
@@ -321,11 +333,16 @@ function ThreadView({
     fromUid?: string;
     from: string;
     text: string;
+    audioUrl?: string;
+    audioDuration?: number;
     at: number;
   }
   const [messages, setMessages] = useState<ThreadMsg[]>([]);
   const [loading, setLoading] = useState(thread.kind === 'room');
   const [text, setText] = useState('');
+  const [voiceError, setVoiceError] = useState('');
+  const [uploadingVoice, setUploadingVoice] = useState(false);
+  const [voiceActive, setVoiceActive] = useState(false);
 
   useEffect(() => {
     if (thread.kind === 'official') {
@@ -340,6 +357,8 @@ function ThreadView({
           fromUid: m.fromUid,
           from: m.fromUid === profile.uid ? profile.name : c.name,
           text: m.text,
+          audioUrl: m.audioUrl,
+          audioDuration: m.audioDuration,
           at: m.at,
         })),
       );
@@ -348,7 +367,14 @@ function ThreadView({
     if (thread.kind === 'room' && thread.room?.dbId) {
       void listMessages(thread.room.dbId, 100).then((list) => {
         setMessages(
-          (list ?? []).map((m) => ({ id: m.id, from: m.from, text: m.text, at: m.at })),
+          (list ?? []).map((m) => ({
+            id: m.id,
+            from: m.from,
+            text: m.text,
+            audioUrl: m.audioUrl,
+            audioDuration: m.audioDuration,
+            at: m.at,
+          })),
         );
         setLoading(false);
       });
@@ -369,6 +395,33 @@ function ThreadView({
     ]);
     recordMessageSent();
     setText('');
+  };
+
+  // Mensagem de voz na DM (item 7): o áudio sobe p/ o Cloudinary e só o link é guardado.
+  const sendVoiceDm = async (blob: Blob, duration: number) => {
+    if (uploadingVoice || !thread.contact) return;
+    setVoiceError('');
+    setUploadingVoice(true);
+    const url = await uploadAudio(blob);
+    setUploadingVoice(false);
+    if (!url) {
+      setVoiceError('Não consegui enviar o áudio. Verifique sua internet e tente de novo.');
+      return;
+    }
+    const msg = sendDmVoice(thread.contact.uid, url, duration, profile.uid);
+    setMessages((cur) => [
+      ...cur,
+      {
+        id: msg.id,
+        fromUid: msg.fromUid,
+        from: profile.name,
+        text: '',
+        audioUrl: msg.audioUrl,
+        audioDuration: msg.audioDuration,
+        at: msg.at,
+      },
+    ]);
+    recordMessageSent();
   };
 
   return (
@@ -428,7 +481,11 @@ function ThreadView({
                       {displayName(m.fromUid ?? '', m.from)}
                     </p>
                   )}
-                  {m.text}
+                  {m.audioUrl ? (
+                    <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
+                  ) : (
+                    m.text
+                  )}
                 </div>
               </div>
             );
@@ -437,25 +494,33 @@ function ThreadView({
       </main>
 
       <footer className="border-t border-paper/10 bg-ink/95 pb-6">
+        {voiceError && (
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs text-red-300">{voiceError}</p>
+        )}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           {thread.kind === 'dm' ? (
             <>
-              <input
-                value={text}
-                onChange={(e) => setText(e.target.value.slice(0, 500))}
-                placeholder="Escreva uma mensagem..."
-                className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') send();
-                }}
-              />
-              <button
-                onClick={send}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
-                aria-label="Enviar"
-              >
-                <Icon name="send" size={18} />
-              </button>
+              <VoiceRecorder onSend={sendVoiceDm} disabled={uploadingVoice} onActiveChange={setVoiceActive} />
+              {!voiceActive && (
+                <>
+                  <input
+                    value={text}
+                    onChange={(e) => setText(e.target.value.slice(0, 500))}
+                    placeholder="Escreva uma mensagem..."
+                    className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') send();
+                    }}
+                  />
+                  <button
+                    onClick={send}
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+                    aria-label="Enviar"
+                  >
+                    <Icon name="send" size={18} />
+                  </button>
+                </>
+              )}
             </>
           ) : thread.kind === 'room' && thread.room ? (
             <button
