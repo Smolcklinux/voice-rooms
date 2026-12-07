@@ -1,0 +1,342 @@
+import type { CSSProperties, ReactElement } from 'react';
+
+/** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
+export type IconName =
+  | 'mic'
+  | 'micOff'
+  | 'video'
+  | 'videoOff'
+  | 'switchCamera'
+  | 'gift'
+  | 'chat'
+  | 'trophy'
+  | 'users'
+  | 'search'
+  | 'plus'
+  | 'volume'
+  | 'volumeOff'
+  | 'soundTest'
+  | 'close'
+  | 'check'
+  | 'lock'
+  | 'crown'
+  | 'leave'
+  | 'coins'
+  | 'send'
+  | 'copy'
+  | 'live';
+
+const PATHS: Record<IconName, ReactElement> = {
+  mic: (
+    <>
+      <rect x="9" y="2" width="6" height="12" rx="3" />
+      <path d="M5 10v2a7 7 0 0 0 14 0v-2" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </>
+  ),
+  micOff: (
+    <>
+      <line x1="2" y1="2" x2="22" y2="22" />
+      <path d="M18.9 12.7A7 7 0 0 0 18 10v-1.5a3 3 0 0 0-5.1-2.1M15 9.9V5a3 3 0 0 0-5.7-1.3" />
+      <path d="M17 16.9A7 7 0 0 1 5 12v-2m5.4 9.9A7 7 0 0 0 19 12" />
+      <line x1="12" y1="19" x2="12" y2="22" />
+    </>
+  ),
+  video: (
+    <>
+      <path d="M23 7l-7 5 7 5V7z" />
+      <rect x="1" y="5" width="15" height="14" rx="2" />
+    </>
+  ),
+  videoOff: (
+    <>
+      <path d="M16 16v1a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2m5.66 0H14a2 2 0 0 1 2 2v3.34l1 1L23 7v10" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </>
+  ),
+  switchCamera: (
+    <>
+      <polyline points="23 4 23 10 17 10" />
+      <polyline points="1 20 1 14 7 14" />
+      <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
+    </>
+  ),
+  gift: (
+    <>
+      <polyline points="20 12 20 22 4 22 4 12" />
+      <rect x="2" y="7" width="20" height="5" />
+      <line x1="12" y1="22" x2="12" y2="7" />
+      <path d="M12 7H7.5a2.5 2.5 0 0 1 0-5C11 2 12 7 12 7z" />
+      <path d="M12 7h4.5a2.5 2.5 0 0 0 0-5C13 2 12 7 12 7z" />
+    </>
+  ),
+  chat: (
+    <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z" />
+  ),
+  trophy: (
+    <>
+      <path d="M8 21h8" />
+      <path d="M12 17v4" />
+      <path d="M7 4h10v6a5 5 0 0 1-10 0V4z" />
+      <path d="M7 6H4.5a2.5 2.5 0 0 0 0 5H7" />
+      <path d="M17 6h2.5a2.5 2.5 0 0 1 0 5H17" />
+    </>
+  ),
+  users: (
+    <>
+      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </>
+  ),
+  search: (
+    <>
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </>
+  ),
+  plus: (
+    <>
+      <line x1="12" y1="5" x2="12" y2="19" />
+      <line x1="5" y1="12" x2="19" y2="12" />
+    </>
+  ),
+  volume: (
+    <>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </>
+  ),
+  volumeOff: (
+    <>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <line x1="23" y1="9" x2="17" y2="15" />
+      <line x1="17" y1="9" x2="23" y2="15" />
+    </>
+  ),
+  soundTest: (
+    <>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+      <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </>
+  ),
+  close: (
+    <>
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
+    </>
+  ),
+  check: <polyline points="20 6 9 17 4 12" />,
+  lock: (
+    <>
+      <rect x="3" y="11" width="18" height="11" rx="2" />
+      <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+    </>
+  ),
+  crown: <path d="M3 8l4.5 3L12 5l4.5 6L21 8l-1.6 10H4.6L3 8z" fill="currentColor" stroke="none" />,
+  leave: (
+    <>
+      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+      <polyline points="16 17 21 12 16 7" />
+      <line x1="21" y1="12" x2="9" y2="12" />
+    </>
+  ),
+  coins: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M15 9.5c-.6-1-1.7-1.5-3-1.5-1.8 0-3 .9-3 2.2 0 2.8 6 1.4 6 3.9 0 1.3-1.2 2.2-3 2.2-1.3 0-2.4-.5-3-1.5" />
+      <line x1="12" y1="7" x2="12" y2="8" />
+      <line x1="12" y1="16" x2="12" y2="17" />
+    </>
+  ),
+  send: (
+    <>
+      <line x1="22" y1="2" x2="11" y2="13" />
+      <polygon points="22 2 15 22 11 13 2 9 22 2" />
+    </>
+  ),
+  copy: (
+    <>
+      <rect x="9" y="9" width="13" height="13" rx="2" />
+      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+    </>
+  ),
+  live: <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />,
+};
+
+export function Icon({
+  name,
+  size = 20,
+  className = '',
+  style,
+}: {
+  name: IconName;
+  size?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      style={style}
+      aria-hidden="true"
+    >
+      {PATHS[name]}
+    </svg>
+  );
+}
+
+/** Avatar com a inicial do nome dentro de um círculo colorido. */
+export function AvatarBadge({
+  name,
+  color,
+  size = 40,
+  fontSize,
+}: {
+  name: string;
+  color: string;
+  size?: number;
+  fontSize?: number;
+}) {
+  const initial = (name.trim().charAt(0) || 'F').toUpperCase();
+  return (
+    <span
+      className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-white"
+      style={{ background: color, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}
+    >
+      {initial}
+    </span>
+  );
+}
+
+/** Desenhos SVG simples dos presentes (preenchidos com a cor do presente). */
+export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: string; size?: number }) {
+  const common = {
+    width: size,
+    height: size,
+    viewBox: '0 0 24 24',
+    'aria-hidden': true as const,
+  };
+  switch (icon) {
+    case 'rose':
+      return (
+        <svg {...common}>
+          <g fill={color}>
+            <circle cx="12" cy="6.5" r="3.6" />
+            <circle cx="7.5" cy="10.5" r="3.6" />
+            <circle cx="16.5" cy="10.5" r="3.6" />
+            <circle cx="9" cy="15.5" r="3.6" />
+            <circle cx="15" cy="15.5" r="3.6" />
+          </g>
+          <circle cx="12" cy="11" r="3" fill="#ffffff" opacity="0.9" />
+          <path d="M12 18.5V22" stroke="#22c55e" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+    case 'heart':
+      return (
+        <svg {...common}>
+          <path
+            d="M12 21C7 16.5 3 13 3 8.9 3 6 5.2 4 7.8 4c1.7 0 3.2.9 4.2 2.3C13 4.9 14.5 4 16.2 4 18.8 4 21 6 21 8.9c0 4.1-4 7.6-9 12.1z"
+            fill={color}
+          />
+        </svg>
+      );
+    case 'kiss':
+      return (
+        <svg {...common}>
+          <path
+            d="M2 10.5c2.5-2.6 6-2.6 10 0 4-2.6 7.5-2.6 10 0-1 4.8-4.5 8-10 8s-9-3.2-10-8z"
+            fill={color}
+          />
+          <path d="M8 13.5h8" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" opacity="0.8" />
+        </svg>
+      );
+    case 'beer':
+      return (
+        <svg {...common}>
+          <path d="M6 5h10v12a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2V5z" fill={color} />
+          <path d="M16 7h1.5a2.5 2.5 0 0 1 0 5H16" fill="none" stroke={color} strokeWidth="2" />
+          <circle cx="9" cy="4" r="1.4" fill={color} />
+          <circle cx="12.5" cy="3" r="1.4" fill={color} />
+          <path d="M8.5 11h5" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" opacity="0.85" />
+        </svg>
+      );
+    case 'cake':
+      return (
+        <svg {...common}>
+          <path d="M4 13h16v5a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-5z" fill={color} />
+          <rect x="4" y="9.5" width="16" height="3.5" fill={color} opacity="0.75" />
+          <path d="M8 5.5V9.5M12 4.5V9.5M16 5.5V9.5" stroke={color} strokeWidth="1.8" strokeLinecap="round" />
+          <circle cx="8" cy="4" r="1.1" fill="#fbbf24" />
+          <circle cx="12" cy="3" r="1.1" fill="#fbbf24" />
+          <circle cx="16" cy="4" r="1.1" fill="#fbbf24" />
+        </svg>
+      );
+    case 'crown':
+      return (
+        <svg {...common}>
+          <path d="M3 8l4.5 3L12 5l4.5 6L21 8l-1.6 10H4.6L3 8z" fill={color} />
+        </svg>
+      );
+    case 'car':
+      return (
+        <svg {...common}>
+          <path
+            d="M3 14l1.8-4.6A2 2 0 0 1 6.7 8h10.6a2 2 0 0 1 1.9 1.4L21 14v4h-2.5M3 14v4h2.5M3 14h18"
+            fill="none"
+            stroke={color}
+            strokeWidth="2"
+            strokeLinejoin="round"
+          />
+          <circle cx="7.5" cy="18" r="2" fill={color} />
+          <circle cx="16.5" cy="18" r="2" fill={color} />
+        </svg>
+      );
+    case 'rocket':
+      return (
+        <svg {...common}>
+          <path
+            d="M12 2c3 2.2 4.5 5.8 4.5 9.2L19 14l-3.4.6c-.8 2.4-2 3.9-3.6 4.9-1.6-1-2.8-2.5-3.6-4.9L5 14l2.5-2.8C7.5 7.8 9 4.2 12 2z"
+            fill={color}
+          />
+          <circle cx="12" cy="9.5" r="2" fill="#ffffff" opacity="0.85" />
+        </svg>
+      );
+    case 'diamond':
+      return (
+        <svg {...common}>
+          <path d="M7 3h10l4 6-9 12L3 9l4-6z" fill={color} />
+          <path d="M3 9h18M12 21L8.5 9 12 3l3.5 6L12 21" stroke="#ffffff" strokeWidth="1" fill="none" opacity="0.7" />
+        </svg>
+      );
+    case 'castle':
+      return (
+        <svg {...common}>
+          <path
+            d="M6 21V10l-2-1V5h2v2.5h2V5h2.5v2.5h2V5H15v2.5h2V5h2v4l-2 1v11H6z"
+            fill={color}
+          />
+        </svg>
+      );
+    default:
+      return (
+        <svg {...common}>
+          <circle cx="12" cy="12" r="9" fill={color} />
+          <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#ffffff">
+            {icon.charAt(0).toUpperCase()}
+          </text>
+        </svg>
+      );
+  }
+}

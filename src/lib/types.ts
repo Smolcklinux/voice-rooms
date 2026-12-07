@@ -1,7 +1,7 @@
 export interface Profile {
   uid: string;
   name: string;
-  avatar: string; // emoji
+  avatar: string; // inicial do nome (1 letra), exibida no selo colorido
   color: string; // hex da cor do avatar
 }
 
@@ -9,7 +9,7 @@ export interface RoomInfo {
   code: string;
   name: string;
   topic: string;
-  emoji: string;
+  color: string; // cor do tema da sala
   isPrivate: boolean;
   hostName: string;
   createdAt: number;
@@ -20,7 +20,7 @@ export interface PeerMeta {
   peerId: string;
   uid: string;
   name: string;
-  avatar: string;
+  avatar: string; // inicial do nome (1 letra)
   color: string;
   isHost: boolean;
   seat: number; // 0-7 palco, 8+ plateia
@@ -31,7 +31,7 @@ export interface PeerMeta {
 export interface ChatMessage {
   id: string;
   from: string;
-  avatar: string;
+  avatar: string; // inicial do nome (1 letra)
   color: string;
   text: string;
   at: number;
@@ -41,7 +41,7 @@ export interface ChatMessage {
 export interface GiftDef {
   id: string;
   name: string;
-  emoji: string;
+  icon: string; // chave do desenho SVG em GiftIcon
   price: number;
   color: string;
 }
@@ -49,11 +49,11 @@ export interface GiftDef {
 export interface GiftEvent {
   id: string;
   giftId: string;
-  emoji: string;
+  icon: string; // chave do desenho SVG em GiftIcon
   giftName: string;
   price: number;
   fromName: string;
-  fromAvatar: string;
+  fromAvatar: string; // inicial do nome (1 letra)
   toName: string;
   toPeerId: string;
   at: number;
@@ -71,19 +71,22 @@ export type WireMessage =
   | { type: 'kick'; targetId: string }
   | { type: 'seat'; peerId: string; seat: number };
 
-export const AVATARS = ['🦊', '🐼', '🦁', '🐯', '🦄', '🐸', '🦉', '🐺', '🦋', '🔥', '🌙', '⭐', '🎭', '👑', '💎', '🍓'];
+export function avatarInitial(name: string): string {
+  const letter = name.trim().charAt(0);
+  return letter ? letter.toUpperCase() : 'F';
+}
 
 export const AVATAR_COLORS = ['#a855f7', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6', '#f97316'];
 
 export const ROOM_THEMES = [
-  { topic: 'Música', emoji: '🎵' },
-  { topic: 'Bate-papo', emoji: '💬' },
-  { topic: 'Jogos', emoji: '🎮' },
-  { topic: 'Namoro', emoji: '💘' },
-  { topic: 'Karaokê', emoji: '🎤' },
-  { topic: 'Festa', emoji: '🎉' },
-  { topic: 'Estudo', emoji: '📚' },
-  { topic: 'Filmes', emoji: '🎬' },
+  { topic: 'Música', color: '#a855f7' },
+  { topic: 'Bate-papo', color: '#3b82f6' },
+  { topic: 'Jogos', color: '#10b981' },
+  { topic: 'Namoro', color: '#ec4899' },
+  { topic: 'Karaokê', color: '#f59e0b' },
+  { topic: 'Festa', color: '#ef4444' },
+  { topic: 'Estudo', color: '#14b8a6' },
+  { topic: 'Filmes', color: '#f97316' },
 ];
 
 export function randomUid(): string {

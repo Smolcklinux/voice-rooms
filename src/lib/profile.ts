@@ -1,25 +1,41 @@
 import type { Profile } from './types';
-import { AVATAR_COLORS, AVATARS, randomUid } from './types';
+import { AVATAR_COLORS, avatarInitial, randomUid } from './types';
 import { STARTING_COINS } from './gifts';
 
 const PROFILE_KEY = 'fallou.profile.v1';
 const COINS_KEY = 'fallou.coins.v1';
 const MY_ROOMS_KEY = 'fallou.myrooms.v1';
 
+/** O avatar é a inicial do nome (1 letra). Perfis antigos com emoji são migrados. */
+function normalizeProfile(p: Partial<Profile> & { name?: string }): Profile | null {
+  if (!p.uid || !p.name) return null;
+  const name = p.name.slice(0, 20);
+  return {
+    uid: p.uid,
+    name,
+    avatar: avatarInitial(name),
+    color: p.color ?? AVATAR_COLORS[0],
+  };
+}
+
 export function loadProfile(): Profile {
   try {
     const raw = localStorage.getItem(PROFILE_KEY);
     if (raw) {
-      const p = JSON.parse(raw) as Profile;
-      if (p.uid && p.name) return p;
+      const p = normalizeProfile(JSON.parse(raw) as Profile);
+      if (p) {
+        saveProfile(p);
+        return p;
+      }
     }
   } catch {
     // ignora e cria um novo
   }
+  const name = 'Convidado-' + randomUid().slice(0, 4);
   const profile: Profile = {
     uid: randomUid(),
-    name: 'Convidado-' + randomUid().slice(0, 4),
-    avatar: AVATARS[Math.floor(Math.random() * AVATARS.length)],
+    name,
+    avatar: avatarInitial(name),
     color: AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)],
   };
   saveProfile(profile);

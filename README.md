@@ -1,4 +1,4 @@
-# Fallou Chat Voice 🎙️
+# Fallou Chat Voice
 
 App de **salas de voz e vídeo ao vivo** estilo Hago / Soulchill / Falla: entre numa sala, suba no palco, converse por voz e vídeo, mande presentes animados e suba no ranking — tudo funcionando de verdade, direto no navegador.
 
@@ -10,9 +10,10 @@ Repositório: **https://github.com/Smolcklinux/voice-rooms** (branch `main`)
 - **Sala de voz e vídeo real (WebRTC)** — microfone e câmera via `getUserMedia`, ligar/desligar mic e câmera, trocar câmera frontal/traseira, grade de vídeo dos participantes, áudio de todos em tempo real.
 - **Palco estilo Hago** — até 8 assentos no palco (círculos com avatar/vídeo) + plateia. Indicador de quem está falando (análise de volume via Web Audio API). O host pode mutar e expulsar participantes.
 - **Chat de texto em tempo real** dentro da sala.
-- **Presentes funcionando** — catálogo com 10 presentes (🌹 Rosa 10 até 🏰 Castelo 1999 moedas). Cada usuário começa com 1000 moedas (localStorage). Enviar presente anima na tela de **todos** na sala, desconta as moedas, soma no ranking da sala em tempo real.
+- **Presentes funcionando** — catálogo com 10 presentes (Rosa 10 até Castelo 1999 moedas). Cada usuário começa com 1000 moedas (localStorage). Enviar presente anima na tela de **todos** na sala, desconta as moedas, soma no ranking da sala em tempo real.
 - **Recarga de moedas** — simulada (sem pagamento real, avisado no app).
-- **Perfil** — nome, avatar emoji e cor, persistidos em localStorage.
+- **Perfil** — nome, avatar com a inicial do nome e cor, persistidos em localStorage.
+- **Áudio confiável** — o vídeo remoto é sempre mudo (só imagem) e o som de cada participante vem de um elemento de áudio dedicado, com `play()` explícito. Se o navegador bloquear o autoplay, aparece o botão "Ativar som". Cada participante tem controle próprio de volume e mudo, e há um botão "Testar som" que toca um tom curto para confirmar a saída de áudio do aparelho.
 
 ## Stack
 
@@ -81,8 +82,9 @@ voice-rooms/
 │   │   ├── roomsApi.ts   # cliente da API + fallback local
 │   │   └── voice.ts      # motor WebRTC/PeerJS (mesh, assentos, fala)
 │   └── components/
+│       ├── icons.tsx     # ícones SVG, selo de avatar e desenhos dos presentes
 │       ├── Lobby.tsx     # lista de salas, criar, perfil, recarga
-│       └── RoomView.tsx  # palco, vídeo, chat, presentes, ranking
+│       └── RoomView.tsx  # palco, vídeo, áudio, chat, presentes, ranking
 ├── vercel.json           # rewrites SPA
 └── README.md
 ```

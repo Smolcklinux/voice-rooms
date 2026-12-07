@@ -33,7 +33,7 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
       code: String(body.code).toUpperCase(),
       name: String(body.name).slice(0, 60),
       topic: String(body.topic ?? 'Bate-papo').slice(0, 30),
-      emoji: String(body.emoji ?? '🎙️').slice(0, 4),
+      color: String(body.color ?? '#a855f7').slice(0, 7),
       isPrivate: Boolean(body.isPrivate),
       hostName: String(body.hostName ?? 'Host').slice(0, 30),
       createdAt: Number(body.createdAt) || Date.now(),
