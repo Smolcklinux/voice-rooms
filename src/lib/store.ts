@@ -82,6 +82,8 @@ export const KEYS = {
   receivedGifts: 'fallou.social.receivedGifts.v1',
   /** Códigos das salas em que o usuário já entrou. */
   joinedRooms: 'fallou.social.joinedRooms.v1',
+  /** Chaves de efeitos da sala (item 9): { entryEffect, giftSound }. */
+  roomFx: 'fallou.room.fx.v1',
   /** Visitantes do perfil: 0 até existir dado real (só cresce com dado real). */
   visitors: 'fallou.social.visitors.v1',
 } as const;

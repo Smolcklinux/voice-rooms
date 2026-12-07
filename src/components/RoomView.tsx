@@ -22,6 +22,9 @@ import {
 import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
 import { displayName } from '../lib/remarks';
 import { uploadAudio } from '../lib/cloudinary';
+import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
+import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
+import { GiftAnimation } from './GiftAnimation';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import VoicePlayer from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
@@ -174,6 +177,16 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
   const [floats, setFloats] = useState<FloatGift[]>([]);
   const [toast, setToast] = useState('');
+  // Item 9 — efeitos da sala: chaves do usuário, presente grande em tela
+  // cheia, efeito de entrada e folha de configurações.
+  const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
+  const [bigGift, setBigGift] = useState<BigGift | null>(null);
+  const [entryFx, setEntryFx] = useState<EntryFx | null>(null);
+  const [showFxSettings, setShowFxSettings] = useState(false);
+  // Combo: mesmo presente, do mesmo remetente p/ o mesmo destino, em até 5 s.
+  const comboRef = useRef({ key: '', count: 0, at: 0 });
+  // Quem já estava no palco no snapshot anterior (p/ detectar quem subiu).
+  const stagePeersRef = useRef<Set<string> | null>(null);
   const [showRecharge, setShowRecharge] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState<Set<string>>(new Set());
   const [peerAudio, setPeerAudio] = useState<Record<string, PeerAudioSetting>>({});
@@ -254,6 +267,24 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             recordContact({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
           }
         }
+        // Item 9 — efeito de entrada: alguém subiu no palco com efeito
+        // equipado (ignora o primeiro snapshot, que já tem o palco cheio).
+        const stageNow = new Set(
+          s.peers.filter((p) => p.meta.onStage).map((p) => p.meta.peerId),
+        );
+        const prevStage = stagePeersRef.current;
+        stagePeersRef.current = stageNow;
+        if (prevStage) {
+          for (const p of s.peers) {
+            if (p.meta.onStage && !prevStage.has(p.meta.peerId) && p.meta.entryEffect) {
+              if (loadRoomFx().entryEffect) {
+                setEntryFx({ name: p.meta.name, effectId: p.meta.entryEffect, key: Date.now() });
+                playEntrySound();
+              }
+              break;
+            }
+          }
+        }
         // Tempo no palco (tarefa "Participar da festa"): mede de verdade.
         if (s.onStage && stageSinceRef.current === null) {
           stageSinceRef.current = Date.now();
@@ -291,18 +322,18 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             at: event.at,
           });
         }
-        setFloats((f) => [
-          ...f,
-          {
-            id: event.id + '-' + randomUid(),
-            icon: event.icon,
-            color: def?.color ?? '#a855f7',
-            left: 15 + Math.random() * 70,
-          },
-        ]);
-        window.setTimeout(() => {
-          setFloats((f) => f.slice(1));
-        }, 2900);
+        // Item 9 — animação grande em tela cheia + combo + som do presente.
+        const key = `${event.giftId}|${event.fromName}|${event.toPeerId}`;
+        const now = Date.now();
+        const c = comboRef.current;
+        if (c.key === key && now - c.at < 5000) c.count += 1;
+        else {
+          c.key = key;
+          c.count = 1;
+        }
+        c.at = now;
+        setBigGift({ event, combo: c.count, key: now });
+        playGiftSound(event.giftId);
       },
     });
     engineRef.current = engine;
@@ -681,6 +712,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       className="flex min-h-full flex-col bg-ink"
       onPointerDown={() => {
         // qualquer toque na sala serve de gesto para desbloquear o áudio
+        unlockFxAudio();
         if (audioBlocked.size > 0) unlockAllAudio();
         else engineRef.current?.unlockAudio();
       }}
@@ -715,6 +747,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           >
             <Icon name="coins" size={16} />
             {coins.toLocaleString('pt-BR')}
+          </button>
+          <button
+            onClick={() => setShowFxSettings(true)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            aria-label="Configurações da sala"
+          >
+            <Icon name="settings" size={18} />
           </button>
         </div>
       </header>
@@ -1198,10 +1237,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     key={g.id}
                     onClick={() => sendGift(g.id)}
                     disabled={!targetPeer}
-                    className="flex flex-col items-center rounded-xl bg-ink px-1 py-3 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
+                    className="flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
                   >
-                    <GiftIcon icon={g.icon} color={g.color} size={34} />
-                    <span className="mt-1 text-[11px] font-bold text-paper">{g.name}</span>
+                    <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
+                      <GiftAnimation giftId={g.id} preview />
+                    </span>
+                    <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
                     <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
                       <Icon name="coins" size={11} />
                       {g.price}
@@ -1210,8 +1251,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 ))}
               </div>
               <p className="mt-3 text-xs leading-relaxed text-faint/50">
-                O presente anima na tela de todo mundo na sala e conta no ranking. Suas moedas ficam salvas neste
-                aparelho.
+                Cada presente tem sua própria animação e som — a prévia aparece no cartão.
+                Ao enviar, a animação toca em tela cheia para todo mundo na sala e conta no
+                ranking. Suas moedas ficam salvas neste aparelho.
               </p>
             </div>
           )}
@@ -1248,7 +1290,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         </div>
       </main>
 
-      {/* presentes flutuando */}
+      {/* presentes flutuando (reações rápidas) */}
       <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
         {floats.map((f) => (
           <span key={f.id} className="gift-float absolute bottom-24" style={{ left: `${f.left}%` }}>
@@ -1256,6 +1298,79 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </span>
         ))}
       </div>
+
+      {/* item 9 — animação grande do presente + efeito de entrada */}
+      {bigGift && <GiftOverlay gift={bigGift} onClose={() => setBigGift(null)} />}
+      {entryFx && <EntryOverlay entry={entryFx} onClose={() => setEntryFx(null)} />}
+
+      {/* item 9 — configurações de efeitos da sala */}
+      {showFxSettings && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="settings" size={20} />
+                Efeitos da sala
+              </h3>
+              <button
+                onClick={() => setShowFxSettings(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <div className="mt-4 space-y-3">
+              {(
+                [
+                  ['entryEffect', 'Efeito de entrada', 'Animação quando alguém sobe ao palco com efeito equipado.'],
+                  ['giftSound', 'Som dos presentes', 'Som junto com a animação do presente, em volume baixo.'],
+                ] as const
+              ).map(([key, label, desc]) => (
+                <button
+                  key={key}
+                  role="switch"
+                  aria-checked={roomFx[key]}
+                  onClick={() => {
+                    const next = { ...roomFx, [key]: !roomFx[key] };
+                    setRoomFx(next);
+                    saveRoomFx(next);
+                  }}
+                  className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-bold text-paper">{label}</span>
+                    <span className="block text-xs leading-relaxed text-faint/70">{desc}</span>
+                  </span>
+                  <span
+                    className={`flex h-7 w-12 shrink-0 items-center rounded-full px-1 transition ${
+                      roomFx[key] ? 'justify-end bg-brand' : 'justify-start bg-paper/20'
+                    }`}
+                  >
+                    <span className="h-5 w-5 rounded-full bg-paper shadow" />
+                  </span>
+                </button>
+              ))}
+            </div>
+            <button
+              onClick={() => {
+                if (!roomFx.giftSound) {
+                  showToast('Ligue o "Som dos presentes" para ouvir o exemplo');
+                  return;
+                }
+                playGiftSound('crown');
+              }}
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+            >
+              <Icon name="volume" size={16} />
+              Ouvir exemplo de som de presente
+            </button>
+            <p className="mt-3 text-center text-xs text-faint/50">
+              As chaves valem só para você, neste aparelho.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* controles fixos: subir no microfone / mic+câmera, convidar, destrancar */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
@@ -1325,6 +1440,22 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             title="Testar som"
           >
             <Icon name="soundTest" size={16} />
+          </button>
+          <button
+            onClick={() => {
+              const next = { ...roomFx, giftSound: !roomFx.giftSound };
+              setRoomFx(next);
+              saveRoomFx(next);
+              if (next.giftSound) playGiftSound('crown');
+              else showToast('Som dos presentes desligado');
+            }}
+            className={`flex h-9 w-9 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+              roomFx.giftSound ? 'bg-paper/10 ring-paper/20' : 'bg-paper/20 ring-paper/30'
+            }`}
+            aria-label={roomFx.giftSound ? 'Silenciar sons dos presentes' : 'Ativar sons dos presentes'}
+            title="Som dos presentes"
+          >
+            <Icon name={roomFx.giftSound ? 'volume' : 'volumeOff'} size={16} />
           </button>
           <button
             onClick={() => setTab('gifts')}

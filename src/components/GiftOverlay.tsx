@@ -1,0 +1,102 @@
+/**
+ * Item 9 — Sobreposição grande do presente na sala (tela cheia) + efeito de entrada.
+ *
+ * Quando um presente é recebido, a sala inteira vê: a animação daquele
+ * presente, o nome de quem enviou em destaque, o nome de quem recebeu e o
+ * contador de combo (x2, x3...) quando o mesmo presente vem em sequência.
+ * O som (sintetizado) toca junto. Toque fecha. Presentes caros (499+) ganham
+ * brilho dourado e ficam mais tempo na tela.
+ */
+import { useEffect } from 'react';
+import type { GiftEvent } from '../lib/types';
+import { GIFT_CATALOG } from '../lib/gifts';
+import { GiftAnimation, EntryEffectScene } from './GiftAnimation';
+import { Icon } from './icons';
+
+export interface BigGift {
+  event: GiftEvent;
+  combo: number;
+  key: number;
+}
+
+export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose: () => void }) {
+  const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
+  const price = def?.price ?? gift.event.price;
+  const isBig = price >= 499;
+  useEffect(() => {
+    const t = window.setTimeout(onClose, isBig ? 4600 : 3600);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gift.key]);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/70 backdrop-blur-[2px]"
+      onClick={onClose}
+      role="button"
+      aria-label="Fechar animação do presente"
+    >
+      <div
+        className={`relative h-[78vh] w-full max-w-3xl overflow-hidden ${isBig ? 'fx-gold-frame' : ''}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <GiftAnimation giftId={gift.event.giftId} />
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+          <span className="rounded-full bg-inkdeep/60 px-4 py-1 text-xs font-bold tracking-wide text-mist ring-1 ring-paper/20">
+            {gift.event.giftName} • {price.toLocaleString('pt-BR')} moedas
+          </span>
+          <p className="mt-4 max-w-full truncate text-3xl font-black text-paper drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+            {gift.event.fromName}
+          </p>
+          <p className="mt-1 text-sm font-bold text-mist drop-shadow-[0_2px_6px_rgba(0,0,0,0.9)]">
+            enviou {isBig ? 'um presente especial' : 'um presente'} para
+          </p>
+          <p className="mt-1 max-w-full truncate text-3xl font-black text-mist drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
+            {gift.event.toName}
+          </p>
+          {gift.combo >= 2 && (
+            <span className="fx-combo mt-4 flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-lg font-black text-paper shadow-xl">
+              <Icon name="zap" size={18} />
+              Combo x{gift.combo}
+            </span>
+          )}
+        </div>
+        <button
+          onClick={onClose}
+          className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-inkdeep/60 text-paper ring-1 ring-paper/20 active:scale-90"
+          aria-label="Fechar"
+        >
+          <Icon name="close" size={18} />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+export interface EntryFx {
+  name: string;
+  effectId: string;
+  key: number;
+}
+
+export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () => void }) {
+  useEffect(() => {
+    const t = window.setTimeout(onClose, 3200);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.key]);
+
+  return (
+    <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden" aria-hidden>
+      <EntryEffectScene effectId={entry.effectId} />
+      <div className="absolute inset-x-0 top-20 flex justify-center px-4">
+        <div className="fx-entry-banner flex items-center gap-2 rounded-full bg-inkdeep/70 px-5 py-3 text-center shadow-xl ring-1 ring-paper/25">
+          <Icon name="sparkles" size={18} className="shrink-0 text-mist" />
+          <p className="text-sm font-bold text-paper">
+            {entry.name} <span className="font-normal text-mist">subiu ao palco</span>
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

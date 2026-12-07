@@ -111,7 +111,492 @@ body {
   .pet-float,
   .gift-float,
   .tile-enter,
-  .speaking {
-    animation: none;
+  .speaking,
+  .fx-scene * {
+    animation: none !important;
+  }
+}
+
+/* ============ Item 9 — animações dos presentes (CSS/SVG puro) ============ */
+
+.fx-scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  /* unidades cqw/cqh das animações resolvem contra a cena: a mesma animação
+     funciona em tela cheia e na prévia pequena da loja. */
+  container-type: size;
+}
+
+.fx-center {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  filter: drop-shadow(0 6px 18px rgba(0, 0, 0, 0.55));
+}
+
+.fx-preview .fx-center {
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.5));
+}
+
+/* --- partículas --- */
+.fx-petal {
+  position: absolute;
+  top: -8%;
+  width: 14px;
+  height: 18px;
+  border-radius: 60% 40% 60% 40%;
+  opacity: 0.95;
+  animation: fx-petal-fall 3s linear infinite;
+}
+.fx-preview .fx-petal {
+  width: 8px;
+  height: 10px;
+}
+
+.fx-rise {
+  position: absolute;
+  bottom: -10%;
+  animation: fx-rise 3s ease-in infinite;
+}
+
+.fx-confetti {
+  position: absolute;
+  top: -6%;
+  width: 9px;
+  height: 14px;
+  border-radius: 2px;
+  animation: fx-confetti-fall 3s linear infinite;
+}
+.fx-preview .fx-confetti {
+  width: 6px;
+  height: 9px;
+}
+
+.fx-spark {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  animation: fx-sparkle 1.6s ease-in-out infinite;
+}
+.fx-preview .fx-spark {
+  width: 6px;
+  height: 6px;
+}
+
+.fx-bubble {
+  position: absolute;
+  bottom: -8%;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  border: 2px solid rgba(251, 191, 36, 0.85);
+  background: rgba(251, 191, 36, 0.25);
+  animation: fx-bubble-rise 2.8s ease-in infinite;
+}
+
+.fx-star {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #fef9c3;
+  box-shadow: 0 0 8px 2px rgba(254, 249, 195, 0.7);
+  animation: fx-twinkle 1.4s ease-in-out infinite;
+}
+
+/* --- peças de cena --- */
+.fx-rays {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 130%;
+  aspect-ratio: 1;
+  transform: translate(-50%, -50%);
+  background: repeating-conic-gradient(from 0deg, rgba(251, 191, 36, 0.28) 0deg 10deg, transparent 10deg 24deg);
+  border-radius: 999px;
+  animation: fx-rays-spin 14s linear infinite;
+  mask-image: radial-gradient(circle, black 0%, transparent 68%);
+  -webkit-mask-image: radial-gradient(circle, black 0%, transparent 68%);
+}
+
+.fx-glow {
+  position: absolute;
+  left: 50%;
+  top: 62%;
+  width: 90%;
+  aspect-ratio: 1.6;
+  transform: translate(-50%, -50%);
+  background: radial-gradient(ellipse, rgba(168, 85, 247, 0.45), transparent 70%);
+}
+
+.fx-road {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 18%;
+  height: 4px;
+  background: repeating-linear-gradient(90deg, rgba(238, 241, 246, 0.7) 0 26px, transparent 26px 52px);
+  opacity: 0.7;
+}
+
+.fx-car {
+  position: absolute;
+  left: 0;
+  bottom: 20%;
+  animation: fx-car-drive 3.2s ease-in-out infinite;
+}
+
+.fx-speed {
+  position: absolute;
+  height: 3px;
+  width: 44px;
+  border-radius: 999px;
+  background: rgba(238, 241, 246, 0.55);
+  animation: fx-speed-line 0.7s linear infinite;
+}
+.fx-speed-1 {
+  bottom: 30%;
+}
+.fx-speed-2 {
+  bottom: 24%;
+  animation-delay: 0.2s;
+}
+.fx-speed-3 {
+  bottom: 36%;
+  animation-delay: 0.4s;
+}
+
+.fx-flame {
+  position: absolute;
+  left: 50%;
+  top: 58%;
+  width: 26px;
+  height: 60px;
+  transform: translateX(-50%);
+  background: linear-gradient(#fde68a, #f97316, transparent);
+  border-radius: 50% 50% 50% 50% / 60% 60% 40% 40%;
+  filter: blur(1px);
+  animation: fx-flame-flick 0.35s ease-in-out infinite alternate;
+}
+
+.fx-clink-l,
+.fx-clink-r {
+  position: absolute;
+  top: 24%;
+  animation: fx-clink 1.1s ease-in-out infinite;
+}
+.fx-clink-l {
+  left: 30%;
+  transform: rotate(-18deg);
+}
+.fx-clink-r {
+  right: 30%;
+  transform: rotate(18deg) scaleX(-1);
+  animation-name: fx-clink-r;
+}
+
+.fx-entry-glow {
+  position: absolute;
+  inset: 0;
+}
+
+.fx-entry-banner {
+  animation: fx-entry-in 0.45s ease-out;
+}
+
+.fx-gold-frame {
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.65), 0 0 60px rgba(251, 191, 36, 0.35);
+  border-radius: 24px;
+}
+
+/* --- centro --- */
+.fx-pop {
+  animation: fx-pop 0.55s ease-out;
+}
+.fx-beat {
+  animation: fx-beat 1.1s ease-in-out infinite;
+}
+.fx-shine {
+  animation: fx-shine 1.8s ease-in-out infinite;
+}
+.fx-spin-slow {
+  animation: fx-diamond-spin 5s linear infinite;
+}
+.fx-launch {
+  animation: fx-rocket-launch 3.2s ease-in-out infinite;
+}
+.fx-castle-rise {
+  animation: fx-castle-rise 0.8s ease-out;
+}
+.fx-car-bob {
+  animation: fx-car-bob 0.5s ease-in-out infinite;
+}
+.fx-bob {
+  animation: fx-bob 1.4s ease-in-out infinite;
+}
+.fx-combo {
+  animation: fx-combo-pop 0.4s ease-out;
+}
+
+/* --- keyframes --- */
+@keyframes fx-petal-fall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(115cqh) rotate(340deg);
+    opacity: 0.9;
+  }
+}
+
+@keyframes fx-rise {
+  0% {
+    transform: translateY(0) scale(0.6);
+    opacity: 0;
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-105cqh) scale(1.15) rotate(12deg);
+    opacity: 0;
+  }
+}
+
+@keyframes fx-confetti-fall {
+  0% {
+    transform: translateY(0) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(110cqh) rotate(720deg);
+    opacity: 0.85;
+  }
+}
+
+@keyframes fx-sparkle {
+  0%,
+  100% {
+    transform: scale(0.4);
+    opacity: 0.3;
+  }
+  50% {
+    transform: scale(1.5);
+    opacity: 1;
+  }
+}
+
+@keyframes fx-bubble-rise {
+  0% {
+    transform: translateY(0) scale(0.7);
+    opacity: 0;
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(-90cqh) scale(1.2);
+    opacity: 0;
+  }
+}
+
+@keyframes fx-twinkle {
+  0%,
+  100% {
+    opacity: 0.25;
+    transform: scale(0.7);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.3);
+  }
+}
+
+@keyframes fx-rays-spin {
+  to {
+    transform: translate(-50%, -50%) rotate(360deg);
+  }
+}
+
+@keyframes fx-car-drive {
+  0% {
+    transform: translateX(-30cqw);
+  }
+  55% {
+    transform: translateX(105cqw);
+  }
+  100% {
+    transform: translateX(105cqw);
+  }
+}
+
+@keyframes fx-speed-line {
+  0% {
+    transform: translateX(20cqw);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(-30cqw);
+    opacity: 0;
+  }
+}
+
+@keyframes fx-flame-flick {
+  from {
+    transform: translateX(-50%) scaleY(1);
+  }
+  to {
+    transform: translateX(-50%) scaleY(1.25) scaleX(0.9);
+  }
+}
+
+@keyframes fx-clink {
+  0%,
+  100% {
+    transform: rotate(-18deg) translateX(0);
+  }
+  50% {
+    transform: rotate(-8deg) translateX(14px);
+  }
+}
+@keyframes fx-clink-r {
+  0%,
+  100% {
+    transform: rotate(18deg) scaleX(-1) translateX(0);
+  }
+  50% {
+    transform: rotate(8deg) scaleX(-1) translateX(14px);
+  }
+}
+
+@keyframes fx-pop {
+  0% {
+    transform: translate(-50%, -50%) scale(0.3);
+    opacity: 0;
+  }
+  60% {
+    transform: translate(-50%, -50%) scale(1.12);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes fx-beat {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  18% {
+    transform: translate(-50%, -50%) scale(1.18);
+  }
+  36% {
+    transform: translate(-50%, -50%) scale(1);
+  }
+  54% {
+    transform: translate(-50%, -50%) scale(1.12);
+  }
+}
+
+@keyframes fx-shine {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    filter: drop-shadow(0 0 6px rgba(251, 191, 36, 0.5));
+  }
+  50% {
+    transform: translate(-50%, -50%) scale(1.1);
+    filter: drop-shadow(0 0 26px rgba(251, 191, 36, 0.95));
+  }
+}
+
+@keyframes fx-diamond-spin {
+  0% {
+    transform: translate(-50%, -50%) rotateY(0deg);
+  }
+  100% {
+    transform: translate(-50%, -50%) rotateY(360deg);
+  }
+}
+
+@keyframes fx-rocket-launch {
+  0% {
+    transform: translate(-50%, 24%) scale(0.9);
+  }
+  55% {
+    transform: translate(-50%, -60%) scale(1.05);
+  }
+  100% {
+    transform: translate(-50%, -60%) scale(1.05);
+  }
+}
+
+@keyframes fx-castle-rise {
+  0% {
+    transform: translate(-50%, 30%) scale(0.85);
+    opacity: 0;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes fx-car-bob {
+  0%,
+  100% {
+    transform: translate(-50%, -50%);
+  }
+  50% {
+    transform: translate(-50%, calc(-50% - 6px));
+  }
+}
+
+@keyframes fx-bob {
+  0%,
+  100% {
+    transform: translate(-50%, -50%) rotate(-2deg);
+  }
+  50% {
+    transform: translate(-50%, calc(-50% - 10px)) rotate(2deg);
+  }
+}
+
+@keyframes fx-combo-pop {
+  0% {
+    transform: scale(0.5);
+    opacity: 0;
+  }
+  70% {
+    transform: scale(1.15);
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+}
+
+@keyframes fx-entry-in {
+  0% {
+    transform: translateY(-18px) scale(0.9);
+    opacity: 0;
+  }
+  100% {
+    transform: translateY(0) scale(1);
+    opacity: 1;
   }
 }

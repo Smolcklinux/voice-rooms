@@ -71,6 +71,8 @@ export interface PeerMeta {
   onStage: boolean;
   micOn: boolean;
   camOn: boolean;
+  /** Efeito de entrada equipado (acessório "Efeitos de Entrada") — item 9. */
+  entryEffect?: string;
 }
 
 export interface ChatMessage {

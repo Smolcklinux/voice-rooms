@@ -3,6 +3,7 @@ import type { DataConnection, MediaConnection } from 'peerjs';
 import type { ChatMessage, GiftEvent, PeerMeta, Profile, WireMessage } from './types';
 import { randomUid } from './types';
 import { levelFromXp } from './level';
+import { loadAccessories } from './social';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -174,6 +175,8 @@ export class VoiceEngine {
       onStage,
       micOn: onStage,
       camOn: onStage,
+      // Efeito de entrada equipado (item 9) — viaja no hello/roster p/ todos.
+      entryEffect: loadAccessories().equipped['entry'],
     };
   }
 
@@ -518,6 +521,8 @@ export class VoiceEngine {
     self.meta.onStage = true;
     self.meta.micOn = true;
     self.meta.camOn = true;
+    // Efeito de entrada pode ter sido equipado depois de entrar na sala.
+    self.meta.entryEffect = loadAccessories().equipped['entry'];
     this.emit();
     try {
       this.localStream = await navigator.mediaDevices.getUserMedia({

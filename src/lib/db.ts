@@ -654,6 +654,20 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
   }
 }
 
+/** Sincroniza as chaves de efeitos da sala (item 9, best-effort; coluna room_fx na migração 006). */
+export async function syncRoomFx(
+  uid: string,
+  prefs: { entryEffect: boolean; giftSound: boolean },
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('profiles').update({ room_fx: prefs }).eq('uid', Number(uid));
+  } catch {
+    // ignora — o valor local continua valendo
+  }
+}
+
 /* ---------------- social (Parte 3): follows, busca, momentos, tarefas ---------------- */
 
 /**
