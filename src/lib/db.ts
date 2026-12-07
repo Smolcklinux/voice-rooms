@@ -1376,6 +1376,37 @@ export async function getLastRoomMessageOnCloud(
   }
 }
 
+/* ---------------- chamada 1 a 1 (item 8) ---------------- */
+
+/** Grava meu peer de chamadas 1 a 1 no perfil (best-effort). */
+export async function setMyPeerId(uid: string, peerId: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
+  } catch {
+    // ignora — a ligação cai para "usuário offline" sem o peer na nuvem
+  }
+}
+
+/** Peer de chamadas 1 a 1 de um usuário. Null = sem Supabase/falha/sem peer. */
+export async function getPeerIdOnCloud(uid: string): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('peer_id')
+      .eq('uid', Number(uid))
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as { peer_id?: string | null };
+    return row.peer_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /* ---------------- Realtime ---------------- */
 
 /**

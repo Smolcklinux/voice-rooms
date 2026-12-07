@@ -18,6 +18,7 @@ import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { displayName, getRemark } from '../lib/remarks';
 import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from '../lib/db';
 import { uploadAudio } from '../lib/cloudinary';
+import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
@@ -384,6 +385,29 @@ function ThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Nota de chamada (item 8) gravada enquanto a DM está aberta: recarrega.
+  useEffect(() => {
+    if (thread.kind !== 'dm' || !thread.contact) return;
+    const uid = thread.contact.uid;
+    const onUpdated = (e: Event) => {
+      const detail = (e as CustomEvent<{ uid?: string }>).detail;
+      if (detail?.uid !== uid) return;
+      setMessages(
+        loadDmThread(uid).map((m) => ({
+          id: m.id,
+          fromUid: m.fromUid,
+          from: m.fromUid === profile.uid ? profile.name : thread.contact!.name,
+          text: m.text,
+          audioUrl: m.audioUrl,
+          audioDuration: m.audioDuration,
+          at: m.at,
+        })),
+      );
+    };
+    window.addEventListener('fallou:dm-updated', onUpdated);
+    return () => window.removeEventListener('fallou:dm-updated', onUpdated);
+  }, [thread.kind, thread.contact?.uid]);
+
   const send = () => {
     if (thread.kind !== 'dm' || !thread.contact) return;
     const body = text.trim();
@@ -451,6 +475,24 @@ function ThreadView({
               </span>
             </span>
           </button>
+          {/* Ligação 1 a 1 (item 8): só na DM — na sala a voz é do palco. */}
+          {thread.kind === 'dm' && thread.contact && (
+            <button
+              onClick={() =>
+                requestCall({
+                  uid: thread.contact!.uid,
+                  name: thread.contact!.name,
+                  color: thread.contact!.color,
+                  avatarUrl: thread.contact!.avatarUrl,
+                })
+              }
+              data-testid="dm-call-btn"
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+              aria-label={`Ligar para ${thread.title}`}
+            >
+              <Icon name="phone" size={18} />
+            </button>
+          )}
         </div>
       </header>
 

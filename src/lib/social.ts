@@ -733,6 +733,19 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
   return msg;
 }
 
+/** Nota de chamada na DM (ex.: "Chamada de voz • 0:42", "Chamada perdida"). */
+export function recordCallNote(uid: string, text: string, fromUid: string): DmMessage {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const msg: DmMessage = { id: randomUid(), fromUid, text, at: Date.now() };
+  all[uid] = [...(all[uid] ?? []), msg].slice(-200);
+  store.setJson(KEYS.dmThreads, all);
+  // Avisa a DM aberta (se for essa) para recarregar — o storage não avisa na mesma aba.
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
+  }
+  return msg;
+}
+
 /* ---------------- não lidas / salas participadas ---------------- */
 
 export function loadUnread(): Record<string, number> {

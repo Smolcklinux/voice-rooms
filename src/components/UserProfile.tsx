@@ -15,6 +15,7 @@ import {
   unfollowUser,
 } from '../lib/social';
 import { getRemark } from '../lib/remarks';
+import { requestCall } from '../lib/call';
 import { levelFromXp } from '../lib/level';
 import { AvatarBadge, Icon } from './icons';
 import ProfileMenu from './ProfileMenu';
@@ -176,15 +177,33 @@ export default function UserProfile({
                   ou a lista “Usuários bloqueados” na aba Eu.
                 </p>
               ) : (
-                <button
-                  onClick={() => void toggleFollow()}
-                  data-testid="userprofile-follow-btn"
-                  className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-bold active:scale-95 ${
-                    following ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-brand text-paper'
-                  }`}
-                >
-                  {following ? 'Deixar de seguir' : 'Seguir'}
-                </button>
+                <>
+                  <button
+                    onClick={() => void toggleFollow()}
+                    data-testid="userprofile-follow-btn"
+                    className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-bold active:scale-95 ${
+                      following ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-brand text-paper'
+                    }`}
+                  >
+                    {following ? 'Deixar de seguir' : 'Seguir'}
+                  </button>
+                  {/* Ligação 1 a 1 (item 8). */}
+                  <button
+                    onClick={() =>
+                      requestCall({
+                        uid: person.uid,
+                        name: person.name,
+                        color: person.color,
+                        avatarUrl: person.avatarUrl,
+                      })
+                    }
+                    data-testid="userprofile-call-btn"
+                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                  >
+                    <Icon name="phone" size={17} />
+                    Ligar
+                  </button>
+                </>
               )}
             </>
           ) : (
