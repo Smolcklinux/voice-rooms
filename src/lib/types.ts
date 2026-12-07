@@ -66,6 +66,8 @@ export interface PeerMeta {
   uid: string;
   name: string;
   avatar: string; // inicial do nome (1 letra)
+  /** Foto de perfil (URL do Cloudinary) — viaja no hello/roster para todos. Sem ela, usa o selo com inicial. */
+  avatarUrl?: string;
   color: string;
   isHost: boolean;
   seat: number; // 0-7 palco, 8+ plateia

@@ -132,7 +132,7 @@ function VideoTile({
           className="absolute inset-0 h-full w-full object-cover"
         />
       ) : (
-        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={52} fontSize={22} />
+        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={52} fontSize={22} imageUrl={peer.meta.avatarUrl} />
       )}
       {!isSelf && (
         <audio
@@ -815,7 +815,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             {hostPeer ? (
               <>
                 <div className="relative">
-                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} />
+                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} imageUrl={hostPeer.meta.avatarUrl} />
                   <span className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-ink">
                     <Icon name="crown" size={13} />
                   </span>
@@ -1004,7 +1004,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     selectedPeer === p.meta.peerId ? 'bg-paper/10 ring-brand' : 'bg-panel ring-paper/10'
                   } ${p.speaking ? 'speaking' : ''}`}
                 >
-                  <AvatarBadge name={p.meta.name} color={p.meta.color} size={26} fontSize={12} />
+                  <AvatarBadge name={p.meta.name} color={p.meta.color} size={26} fontSize={12} imageUrl={p.meta.avatarUrl} />
                   {p.meta.name}
                   {!p.meta.micOn && <Icon name="micOff" size={14} className="text-paper" />}
                 </button>
@@ -1024,7 +1024,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               return (
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} />
+                    <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} imageUrl={p.meta.avatarUrl} />
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 truncate font-bold text-paper">
                         {displayName(p.meta.uid, p.meta.name)}
@@ -1043,7 +1043,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     {!isSelf && (
                       <button
                         onClick={() => {
-                          setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
+                          setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl });
                         }}
                         className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
                       >
@@ -1067,7 +1067,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     {!isSelf && (
                       <button
                         onClick={() => {
-                          setReportPeer({ uid: p.meta.uid, name: displayName(p.meta.uid, p.meta.name), color: p.meta.color });
+                          setReportPeer({ uid: p.meta.uid, name: displayName(p.meta.uid, p.meta.name), color: p.meta.color, avatarUrl: p.meta.avatarUrl });
                           setSelectedPeer(null);
                         }}
                         data-testid="room-report-participant-btn"
@@ -1235,7 +1235,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 Presente para:
                 {targetPeer && (
                   <span className="flex items-center gap-2 font-bold text-paper">
-                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} />
+                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} imageUrl={targetPeer.meta.avatarUrl} />
                     {targetPeer.meta.name}
                   </span>
                 )}
@@ -1281,7 +1281,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                       <span className="w-8 text-center text-sm font-bold text-faint/80">
                         {i + 1}º
                       </span>
-                      <AvatarBadge name={entry.name} color={entry.color} size={32} fontSize={14} />
+                      <AvatarBadge name={entry.name} color={entry.color} size={32} fontSize={14} imageUrl={entry.avatarUrl} />
                       <span className="flex-1 truncate font-bold text-paper">{entry.name}</span>
                       <span className="flex items-center gap-1 text-sm font-bold text-mist">
                         <Icon name="coins" size={14} />
@@ -1603,7 +1603,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                             : 'bg-panel ring-paper/10'
                         }`}
                       >
-                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} />
+                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} />
                         <span className="flex-1 truncate font-bold text-paper">{p.meta.name}</span>
                         {p.meta.isHost && <span className="text-xs font-bold text-mist">Host</span>}
                       </button>

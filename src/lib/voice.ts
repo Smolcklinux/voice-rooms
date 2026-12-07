@@ -14,6 +14,8 @@ export interface PeerState {
 export interface LeaderboardEntry {
   name: string;
   avatar: string;
+  /** Foto de perfil de quem recebeu os presentes (quando houver). */
+  avatarUrl?: string;
   color: string;
   total: number;
   count: number;
@@ -169,6 +171,7 @@ export class VoiceEngine {
       uid: this.profile.uid,
       name: this.profile.name,
       avatar: this.profile.avatar,
+      avatarUrl: this.profile.avatarUrl,
       color: this.profile.color,
       isHost: this.isHost,
       seat,
@@ -498,6 +501,7 @@ export class VoiceEngine {
     const cur = this.giftTotals.get(key) ?? {
       name: event.toName,
       avatar: this.peers.get(key)?.meta.avatar ?? event.toName.charAt(0).toUpperCase(),
+      avatarUrl: this.peers.get(key)?.meta.avatarUrl,
       color: this.peers.get(key)?.meta.color ?? '#a855f7',
       total: 0,
       count: 0,
