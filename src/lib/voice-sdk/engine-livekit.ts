@@ -112,11 +112,10 @@ export class LiveKitEngine implements MediaEngine {
     this.selfIdentity = room.localParticipant.identity;
     this.attachSpeaking(room.localParticipant);
     this.pushSystem(`${this.profile.name} entrou na sala`);
-    // Host tenta subir no palco na hora (como no PeerJS); sem mídia,
-    // entra como ouvinte e sobe depois pelo botão.
-    if (this.isHost) {
-      await this.acquireStageMedia();
-    }
+    // Todo mundo entra como ouvinte — NINGUÉM sobe no palco sozinho na
+    // entrada, nem o host (correção do bug do host duplicado: antes o host
+    // publicava o microfone na hora e aparecia no destaque E na cadeira
+    // Nº1). Quem quiser falar sobe pelo botão ou tocando numa cadeira.
     this.emit();
   }
 

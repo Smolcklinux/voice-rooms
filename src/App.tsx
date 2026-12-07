@@ -9,7 +9,7 @@ import {
   syncSessionProfileToCloud,
 } from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
-import { syncProfile } from './lib/roomsApi';
+import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, syncCoinsXp } from './lib/db';
 import { isBlocked, markAppOpen, recordCallNote, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
 import { notifyUser, refreshPushSubscription } from './lib/push';
@@ -74,6 +74,38 @@ export default function App() {
     // só na abertura do app
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Link de convite (/?sala=CÓDIGO): abre a sala direto ao abrir o app.
+  // Antes o parâmetro era ignorado e o convidado caía no lobby — o código
+  // "dava erro" na prática porque nada acontecia.
+  const inviteHandledRef = useRef(false);
+  useEffect(() => {
+    if (!profile || inviteHandledRef.current) return;
+    inviteHandledRef.current = true;
+    let code = '';
+    try {
+      code = new URLSearchParams(window.location.search).get('sala') ?? '';
+    } catch {
+      code = '';
+    }
+    code = code.trim().toUpperCase();
+    if (!code) return;
+    try {
+      window.history.replaceState(null, '', window.location.pathname);
+    } catch {
+      // segue mesmo assim
+    }
+    void fetchRoomByCode(code).then((room) => {
+      if (!room) {
+        setJoinNotice('Sala do convite não encontrada. Confira o código e tente de novo.');
+        window.setTimeout(() => setJoinNotice(''), 3000);
+        return;
+      }
+      joinRoom(room, room.hostUid === profile.uid);
+    });
+    // só na abertura do app, depois do login
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
 
   // Conta criada antes do Supabase (ou offline): espelha o perfil na nuvem
   // quando as chaves estiverem configuradas (corrige o UID se houve colisão).

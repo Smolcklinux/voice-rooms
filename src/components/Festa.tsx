@@ -171,7 +171,10 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
       setJoinError('Sala não encontrada. Confira o código e tente de novo.');
       return;
     }
-    onJoin(found, found.hostName === profile.name && false);
+    // Quem entra na própria sala pelo código continua sendo o host (antes
+    // o isHost vinha sempre false e o dono perdia os controles da sala,
+    // inclusive aprovar subidas no palco).
+    onJoin(found, found.hostUid === profile.uid);
   };
 
   const recharge = (amount: number) => {

@@ -39,6 +39,12 @@ interface EngineCallbacks {
   onGift: (event: GiftEvent) => void;
   /** O host negou a subida ao palco (palco cheio). */
   onStageDenied: () => void;
+  /** O host me tirou do palco (voltei para a plateia). */
+  onRemovedFromStage?: () => void;
+  /** (modo manual) Um ouvinte pediu para subir — o host aprova/recusa. */
+  onStageRequest?: (peerId: string) => void;
+  /** (modo manual) O host aprovou minha subida; o assento é o número dado. */
+  onSeatGranted?: (seat: number) => void;
 }
 
 const HOST_SUFFIX = 'host';
@@ -75,6 +81,18 @@ export class VoiceEngine {
   private speakTimer: number | null = null;
   private connectTimer: number | null = null;
   private destroyed = false;
+  /**
+   * Assentos manuais (SDK de voz, estilo ZEGOCLOUD): quando true, o host
+   * NÃO aprova subidas sozinho — o pedido vai para onStageRequest e a
+   * aprovação vem de approveStageRequest/assignSeatTo; reseat() não
+   * renumera ninguém (o assento é regra de negócio, não do motor).
+   */
+  private manualSeats = false;
+
+  /** Liga/desliga o modo de assentos manuais (antes de start()). */
+  setManualSeats(v: boolean): void {
+    this.manualSeats = v;
+  }
 
   constructor(roomCode: string, profile: Profile, isHost: boolean, cb: EngineCallbacks) {
     this.roomCode = roomCode;
@@ -93,33 +111,17 @@ export class VoiceEngine {
 
   /**
    * Entrada na sala: NINGUÉM precisa de microfone/câmera para entrar.
-   * Todo mundo entra como ouvinte (só escuta e usa o chat). O host tenta
-   * subir no palco na hora (comportamento anterior); se o aparelho não
-   * tiver microfone/câmera ou a permissão for negada, ele também entra
-   * como ouvinte e pode subir depois pelo botão "Subir no palco".
-   * O microfone/câmera só é pedido quando o usuário decide subir no
-   * palco pela primeira vez (ver goOnStage).
+   * Todo mundo entra como ouvinte (só escuta e usa o chat) — inclusive o
+   * host (correção do bug do host duplicado: antes o host subia no palco
+   * na hora e aparecia no destaque E na cadeira Nº1). O microfone/câmera
+   * só é pedido quando o usuário decide subir no palco (ver goOnStage).
    */
   async start(): Promise<void> {
     this.selfId = this.isHost ? hostPeerId(this.roomCode) : makePeerId(this.roomCode, this.profile.uid);
     this.hostId = hostPeerId(this.roomCode);
 
-    let onStage = false;
-    if (this.isHost) {
-      try {
-        this.localStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true },
-          video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-        });
-        onStage = true;
-      } catch {
-        // sem microfone/câmera: o host entra como ouvinte e sobe depois
-        this.localStream = null;
-      }
-    }
-
-    const selfMeta = this.makeMeta(onStage ? 0 : 8, onStage);
-    this.peers.set(this.selfId, { meta: selfMeta, stream: this.localStream, speaking: false });
+    const selfMeta = this.makeMeta(8, false);
+    this.peers.set(this.selfId, { meta: selfMeta, stream: null, speaking: false });
 
     // Servidor de sinalização: nuvem pública do PeerJS por padrão.
     // Para testes locais ou auto-hospedagem, dá para apontar outro
@@ -202,8 +204,11 @@ export class VoiceEngine {
    * Reatribui os assentos mantendo a ordem atual (só o host faz isso):
    * palco 0-7 por ordem de chegada, plateia 8+ por ordem de chegada.
    * Chamado quando alguém entra, sai ou sobe no palco.
+   * No modo manual (SDK), não renumera ninguém: o assento é decidido
+   * pelo SDK (aprovação do host), não pelo motor.
    */
   private reseat(): void {
+    if (this.manualSeats) return;
     const stage = [...this.peers.values()]
       .filter((p) => p.meta.onStage)
       .sort((a, b) => a.meta.seat - b.meta.seat);
@@ -385,6 +390,13 @@ export class VoiceEngine {
         }
         break;
       }
+      case 'stage-remove': {
+        if (msg.peerId === this.selfId) {
+          this.leaveStage();
+          this.cb.onRemovedFromStage?.();
+        }
+        break;
+      }
       case 'seat': {
         const p = this.peers.get(msg.peerId);
         if (!p) break;
@@ -400,6 +412,7 @@ export class VoiceEngine {
           break;
         }
         p.meta.seat = msg.seat;
+        if (msg.peerId === this.selfId && msg.seat < 8) this.cb.onSeatGranted?.(msg.seat);
         this.emit();
         break;
       }
@@ -408,6 +421,11 @@ export class VoiceEngine {
         if (!this.isHost) break;
         const p = this.peers.get(msg.peerId);
         if (!p || p.meta.onStage) break;
+        if (this.manualSeats) {
+          // o pedido vai para a lista do host (SDK aprova/recusa)
+          this.cb.onStageRequest?.(msg.peerId);
+          break;
+        }
         if (this.stageCount() >= 8) {
           this.sendTo(msg.peerId, { type: 'seat', peerId: msg.peerId, seat: -1 });
           break;
@@ -528,12 +546,7 @@ export class VoiceEngine {
     // Efeito de entrada pode ter sido equipado depois de entrar na sala.
     self.meta.entryEffect = loadAccessories().equipped['entry'];
     this.emit();
-    try {
-      this.localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true },
-        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
-      });
-    } catch {
+    if (!(await this.acquireStageMedia())) {
       self.meta.onStage = false;
       self.meta.micOn = false;
       self.meta.camOn = false;
@@ -616,6 +629,139 @@ export class VoiceEngine {
     if (!this.isHost || targetId === this.selfId) return;
     this.sendTo(targetId, { type: 'kick', targetId });
     window.setTimeout(() => this.removePeer(targetId), 400);
+  }
+
+  // ---------- assentos manuais (SDK, estilo ZEGOCLOUD) ----------
+
+  /** (modo manual) O host aprova o pedido: o pedido sobe no palco. */
+  approveStageRequest(peerId: string): void {
+    if (!this.isHost) return;
+    const p = this.peers.get(peerId);
+    if (!p || p.meta.onStage) return;
+    if (this.stageCount() >= 8) {
+      this.denyStageRequest(peerId);
+      return;
+    }
+    p.meta.onStage = true;
+    this.reseat();
+    this.broadcastRoster();
+  }
+
+  /** (modo manual) O host recusa o pedido: o pedido volta a ser ouvinte. */
+  denyStageRequest(peerId: string): void {
+    if (!this.isHost) return;
+    this.sendTo(peerId, { type: 'seat', peerId, seat: -1 });
+  }
+
+  /**
+   * (modo manual) O host dá um assento numerado a alguém: avisa o dono do
+   * assento com a mensagem 'seat' e atualiza o roster para todo mundo.
+   */
+  assignSeatTo(peerId: string, seat: number): void {
+    if (!this.isHost) return;
+    const p = this.peers.get(peerId);
+    if (!p) return;
+    p.meta.seat = seat;
+    p.meta.onStage = true;
+    this.sendTo(peerId, { type: 'seat', peerId, seat });
+    this.broadcastRoster();
+  }
+
+  /**
+   * Pede microfone e câmera (só quando o usuário decide subir no palco).
+   * Não muda nada na tela — só adquire a mídia. false = permissão negada
+   * ou aparelho sem mídia.
+   */
+  async acquireStageMedia(): Promise<boolean> {
+    try {
+      this.localStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true },
+        video: { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' },
+      });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Entra no palco depois de aprovado: liga mic/câmera, avisa todo mundo
+   * e reabre as chamadas de mídia com o stream. Não pede permissão — a
+   * mídia já foi adquirida por acquireStageMedia().
+   */
+  enterStage(): void {
+    const self = this.peers.get(this.selfId);
+    if (!self || self.meta.onStage) return;
+    self.meta.onStage = true;
+    self.meta.micOn = true;
+    self.meta.camOn = true;
+    self.meta.entryEffect = loadAccessories().equipped['entry'];
+    self.stream = this.localStream;
+    this.emit();
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: true, onStage: true });
+    // Reabre as chamadas de mídia com o stream: as antigas foram
+    // respondidas sem mídia quando o usuário era só ouvinte.
+    for (const call of this.calls.values()) call.close();
+    this.calls.clear();
+    void (async () => {
+      await new Promise((r) => window.setTimeout(r, 150));
+      if (this.destroyed) return;
+      for (const peerId of [...this.conns.keys()]) this.callPeer(peerId);
+      this.emit();
+    })();
+  }
+
+  /** Desce do palco para a plateia: desliga mic/câmera e libera a mídia. */
+  leaveStage(): void {
+    const self = this.peers.get(this.selfId);
+    if (!self || !self.meta.onStage) return;
+    self.meta.onStage = false;
+    self.meta.micOn = false;
+    self.meta.camOn = false;
+    // Assento de plateia (8+ por ordem): o palco fica com o número livre.
+    const audienceCount = [...this.peers.values()].filter(
+      (p) => !p.meta.onStage && p.meta.peerId !== this.selfId,
+    ).length;
+    self.meta.seat = 8 + audienceCount;
+    this.localStream?.getTracks().forEach((t) => t.stop());
+    this.localStream = null;
+    self.stream = null;
+    this.emit();
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: false, camOn: false, onStage: false });
+    this.broadcast({ type: 'seat', peerId: this.selfId, seat: self.meta.seat });
+    if (this.isHost) {
+      this.reseat();
+      this.broadcastRoster();
+    }
+  }
+
+  /** O host tira alguém do palco (volta para a plateia; não expulsa da sala). */
+  removeFromStage(peerId: string): void {
+    if (!this.isHost || peerId === this.selfId) return;
+    const p = this.peers.get(peerId);
+    if (!p || !p.meta.onStage) return;
+    p.meta.onStage = false;
+    p.meta.micOn = false;
+    p.meta.camOn = false;
+    this.sendTo(peerId, { type: 'stage-remove', peerId });
+    this.broadcastRoster();
+  }
+
+  /**
+   * (modo manual) Envia meu pedido de palco para o host — sem subir ainda.
+   * O host aprova/recusa pela lista do SDK.
+   */
+  requestStage(): void {
+    this.sendTo(this.hostId, { type: 'stage-request', peerId: this.selfId });
+  }
+
+  /** (modo manual) Define meu assento (decidido pelo SDK). */
+  setSelfSeat(seat: number): void {
+    const self = this.peers.get(this.selfId);
+    if (self) {
+      self.meta.seat = seat;
+      this.emit();
+    }
   }
 
   // ---------- detecção de fala ----------

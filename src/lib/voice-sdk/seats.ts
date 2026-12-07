@@ -101,8 +101,13 @@ export class SeatStore {
       for (const m of (members ?? []) as MemberRow[]) {
         this.seatByUid.set(String(m.uid), m.seat);
       }
-      const mine = this.seatByUid.get(this.opts.profile.uid) ?? null;
-      this.mySeat = mine;
+      // Entrada sempre como ouvinte: meu assento começa vazio, mesmo que
+      // uma sessão anterior tenha deixado um assento gravado no banco
+      // (assento velho fazia o usuário aparecer no palco sem microfone e
+      // travava o pedido de subida — o assento "já ocupado" bloqueava o
+      // requestSeat em silêncio). Os outros mantêm os assentos deles.
+      this.mySeat = null;
+      this.seatByUid.set(this.opts.profile.uid, null);
       this.opts.onChange();
 
       this.channel = sb
@@ -145,7 +150,7 @@ export class SeatStore {
   }
 
   /** Ouvinte pede para subir — vai para a lista do host. */
-  async requestSeat(): Promise<void> {
+  async requestSeat(seat?: number): Promise<void> {
     if (this.mySeat !== null || this.myPending) return;
     this.myPending = true;
     this.opts.onChange();
@@ -154,11 +159,14 @@ export class SeatStore {
       const roomId = this.opts.roomDbId;
       if (sb && roomId) {
         try {
+          // Pedido velho da sessão anterior trava o insert (unique
+          // room_id+uid) e caía para o modo local em silêncio: apaga antes.
+          await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(this.opts.profile.uid));
           const { error } = await sb.from('seat_requests').insert({
             room_id: roomId,
             uid: Number(this.opts.profile.uid),
             display_name: this.opts.profile.name,
-            requested_seat: null,
+            requested_seat: seat ?? null,
           });
           if (error) throw error;
           return;
@@ -207,12 +215,14 @@ export class SeatStore {
             { onConflict: 'room_id,uid' },
           );
           await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
-          return;
         } catch {
           this.useSupabase = false;
         }
       }
     }
+    // Confirmação também pelo canal de dados do motor (o Realtime pode
+    // entregar a exclusão do pedido antes da escrita do assento; sem este
+    // sinal, o convidado ficava esperando e nunca subia).
     this.opts.sendSignal({ type: 'seat-approved', uid, seat });
   }
 
@@ -358,7 +368,8 @@ export class SeatStore {
       this.opts.onChange();
       // Meu pedido sumiu sem assento: foi recusado (a aprovação escreve
       // o assento em room_members antes de apagar o pedido; se o assento
-      // chegar em até 1,2 s, não é recusa).
+      // chegar em até 3 s, não é recusa — o Realtime pode entregar a
+      // exclusão antes da escrita do assento numa rede lenta).
       if (uid === this.opts.profile.uid && this.myPending && this.mySeat === null) {
         if (this.deniedTimer !== null) window.clearTimeout(this.deniedTimer);
         this.deniedTimer = window.setTimeout(() => {
@@ -368,7 +379,7 @@ export class SeatStore {
             this.opts.onChange();
             this.opts.onDenied();
           }
-        }, 1200);
+        }, 3000);
       }
     }
   }
@@ -384,10 +395,12 @@ export class SeatStore {
       if (prev !== row.seat) this.opts.onChange();
       return;
     }
-    const wasPending = this.myPending;
     this.mySeat = row.seat;
     if (row.seat !== null) this.myPending = false;
     if (prev !== row.seat) this.opts.onChange();
-    if (row.seat !== null && wasPending) this.opts.onGranted(row.seat);
+    // Assento chegou: subo no palco (com microfone) — mesmo que o pedido
+    // já tenha sido dado como negado por uma entrega fora de ordem do
+    // Realtime, ou que a aprovação tenha vindo de outro caminho.
+    if (row.seat !== null && prev !== row.seat) this.opts.onGranted(row.seat);
   }
 }

@@ -366,8 +366,11 @@ export async function joinRoom(
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Entrada sempre como ouvinte: o assento começa vazio (limpa assento
+    // velho de sessão anterior — sem isso, o usuário reentrava "no palco"
+    // sem microfone e o pedido de subida era ignorado em silêncio).
     await sb.from('room_members').upsert(
-      { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker },
+      { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker, seat: null },
       { onConflict: 'room_id,uid' },
     );
   } catch {

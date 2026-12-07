@@ -97,28 +97,58 @@ class FallouVoiceSdk implements VoiceSdk {
     await this.seats.start();
     // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
     if (!quotaExhausted()) {
-      const lk = new LiveKitEngine(
-        this.opts.roomCode,
-        this.opts.profile,
-        this.opts.isHost,
-        this.mediaCallbacks(),
-        { hostUid: this.opts.hostUid },
-      );
-      try {
-        await lk.start();
-        this.media = lk;
-        this.engine = 'livekit';
-        this.startQuotaTimer();
-        this.emit();
-        return;
-      } catch {
-        // Sem token = sem configuração (dev local): cai em silêncio.
-        // Qualquer outro motivo: avisa e usa o modo compatível.
-        if (lk.lastTokenReason !== null && lk.lastTokenReason !== 'not-configured') {
-          this.opts.cb.onNotice?.(
-            'Não consegui ligar o modo de voz novo — usando o modo compatível.',
-          );
+      let notConfigured = false;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const lk = new LiveKitEngine(
+          this.opts.roomCode,
+          this.opts.profile,
+          this.opts.isHost,
+          this.mediaCallbacks(),
+          { hostUid: this.opts.hostUid },
+        );
+        try {
+          await lk.start();
+          this.media = lk;
+          this.engine = 'livekit';
+          this.startQuotaTimer();
+          this.emit();
+          return;
+        } catch {
+          const reason = lk.lastTokenReason;
+          try {
+            lk.leave();
+          } catch {
+            // ignora
+          }
+          // Falha de autenticação do token (sessão inválida/expirada,
+          // código/UID inválido ou bloqueio): cair em silêncio para o
+          // PeerJS dividia a sala em dois mundos (host no LiveKit,
+          // convidado no PeerJS) e ninguém se via nem se ouvia — o
+          // "áudio de um lado só" e o "código dando erro". Agora mostra
+          // o erro de verdade em vez de entrar numa sala quebrada.
+          if (reason === 'invalid' || reason === 'unauthorized' || reason === 'blocked') {
+            this.opts.cb.onError(
+              'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
+            );
+            return;
+          }
+          if (reason === 'not-configured') {
+            notConfigured = true;
+            break;
+          }
+          // Falha de rede ou do servidor: uma nova tentativa antes de
+          // cair para o modo compatível.
+          if (attempt === 0) {
+            await new Promise((r) => window.setTimeout(r, 800));
+            continue;
+          }
+          break;
         }
+      }
+      if (!notConfigured) {
+        this.opts.cb.onNotice?.(
+          'Não consegui ligar o modo de voz novo — usando o modo compatível.',
+        );
       }
     } else {
       this.opts.cb.onNotice?.(
@@ -179,6 +209,40 @@ class FallouVoiceSdk implements VoiceSdk {
       return;
     }
     return this.seats.requestSeat();
+  }
+
+  /**
+   * Senta numa cadeira específica (0-7). O host senta direto; quem já
+   * está no palco troca de cadeira direto; quem está na plateia pede
+   * aquele assento ao host (requested_seat). Tocar na própria cadeira
+   * desce do palco (leaveSeat).
+   */
+  async takeSeat(seat: number): Promise<void> {
+    if (this.stageSeats().includes(seat)) return;
+    if (this.locked.has(seat)) {
+      this.opts.cb.onNotice?.('Este assento está trancado pelo host.');
+      return;
+    }
+    if (this.opts.isHost) {
+      const wasOnStage = this.lastMerged?.onStage ?? false;
+      await this.seats.setMySeat(seat);
+      if (!wasOnStage) {
+        const ok = (await this.media?.enterStage()) ?? false;
+        if (!ok) {
+          this.opts.cb.onNotice?.(
+            'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
+          );
+          void this.seats.leaveSeat();
+        }
+      }
+      return;
+    }
+    // Já estou no palco: troco de cadeira direto (já fui aprovado).
+    if (this.seats.mySeat !== null) {
+      await this.seats.setMySeat(seat);
+      return;
+    }
+    return this.seats.requestSeat(seat);
   }
 
   approveSeat(uid: string): Promise<void> {

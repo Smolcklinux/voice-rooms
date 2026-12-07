@@ -104,18 +104,22 @@ function VideoTile({
     }
   }, [peer.stream]);
 
+  const hasVideo = peer.stream && peer.meta.camOn && peer.stream.getVideoTracks().some((t) => t.enabled);
+  // Quantidade de trilhas de áudio: quando o microfone do outro lado chega
+  // depois (ele subiu no palco depois de eu entrar), o play() precisa ser
+  // tentado de novo — sem isso, o áudio ficava de um lado só.
+  const audioTracks = peer.stream ? peer.stream.getAudioTracks().length : 0;
+
   useEffect(() => {
     const el = audioRef.current;
     if (!el || isSelf) return;
     el.srcObject = peer.stream;
     el.volume = volume;
     el.muted = muted;
-    if (peer.stream) {
+    if (peer.stream && (audioTracks > 0 || el.paused)) {
       void el.play().catch(() => onAudioBlocked(peer.meta.peerId));
     }
-  }, [peer.stream, isSelf, volume, muted, onAudioBlocked]);
-
-  const hasVideo = peer.stream && peer.meta.camOn && peer.stream.getVideoTracks().some((t) => t.enabled);
+  }, [peer.stream, audioTracks, peer.meta.peerId, isSelf, volume, muted, onAudioBlocked]);
 
   return (
     <button
@@ -548,6 +552,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const stage = peers.filter((p) => p.meta.seat < 8);
   const audience = peers.filter((p) => p.meta.seat >= 8);
   const self = peers.find((p) => p.meta.peerId === snap?.selfId);
+  // A foto de quem está na plateia não pode sumir — nem a minha: se estou
+  // na plateia e não apareço na lista, entro nela aqui.
+  const audienceShown =
+    !self || self.meta.onStage || audience.some((p) => p.meta.peerId === self.meta.peerId)
+      ? audience
+      : [...audience, self];
   const targetPeer =
     peers.find((p) => p.meta.peerId === giftTarget) ??
     peers.find((p) => p.meta.isHost && p.meta.peerId !== snap?.selfId) ??
@@ -845,7 +855,15 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     selected={selectedPeer === p.meta.peerId}
                     volume={setting.volume}
                     muted={setting.muted}
-                    onSelect={() => setSelectedPeer(p.meta.peerId)}
+                    onSelect={() => {
+                      // Tocar na própria cadeira desce do palco.
+                      if (p.meta.peerId === snap?.selfId) {
+                        engineRef.current?.leaveSeat();
+                        showToast('Você desceu do palco');
+                        return;
+                      }
+                      setSelectedPeer(p.meta.peerId);
+                    }}
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
                   />
@@ -856,12 +874,17 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               );
             }
             return (
-              <div key={seat} className="flex flex-col items-center">
+              <div key={seat} className="relative flex flex-col items-center">
                 <button
                   onClick={() => {
-                    if (isHost) toggleSeatLock(seat);
-                    else if (!locked && !onStage) void goOnStage();
-                    else if (locked) showToast('Este assento está trancado pelo host.');
+                    if (locked) {
+                      showToast('Este assento está trancado pelo host.');
+                      return;
+                    }
+                    // Tocar numa cadeira vazia senta nela (host senta direto;
+                    // plateia pede aquele assento ao host). Quem já está no
+                    // palco troca de cadeira.
+                    void engineRef.current?.takeSeat(seat);
                   }}
                   className={`relative flex aspect-square w-full items-center justify-center rounded-full ring-1 transition active:scale-95 ${
                     locked
@@ -872,6 +895,18 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 >
                   <Icon name={locked ? 'lock' : 'armchair'} size={26} />
                 </button>
+                {isHost && (
+                  <button
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleSeatLock(seat);
+                    }}
+                    className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/80 text-paper ring-1 ring-paper/20 active:scale-90"
+                    aria-label={locked ? `Destrancar assento Nº${seat + 1}` : `Trancar assento Nº${seat + 1}`}
+                  >
+                    <Icon name={locked ? 'unlock' : 'lock'} size={11} />
+                  </button>
+                )}
                 <span className="mt-1.5 text-xs font-bold text-faint/70">Nº{seat + 1}</span>
               </div>
             );
@@ -883,10 +918,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           <button
             onClick={() => setShowAudience(true)}
             className="flex items-center gap-2 rounded-full bg-inkdeep/70 py-1.5 pl-2 pr-3 ring-1 ring-paper/20 active:scale-95"
-            aria-label={`Plateia: ${audience.length} ouvintes — tocar para ver a lista`}
+            aria-label={`Plateia: ${audienceShown.length} ouvintes — tocar para ver a lista`}
           >
             <span className="flex -space-x-2">
-              {audience.slice(0, 5).map((p) => (
+              {audienceShown.slice(0, 5).map((p) => (
                 <AvatarBadge
                   key={p.meta.peerId}
                   name={p.meta.name}
@@ -896,7 +931,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   imageUrl={p.meta.avatarUrl}
                 />
               ))}
-              {audience.length === 0 && (
+              {audienceShown.length === 0 && (
                 <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full bg-panel ring-1 ring-paper/20">
                   <Icon name="users" size={13} className="text-faint/60" />
                 </span>
@@ -904,7 +939,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             </span>
             <span className="flex items-center gap-1 text-sm font-bold text-paper">
               <Icon name="users" size={15} />
-              {audience.length}
+              {audienceShown.length}
             </span>
             <span className="text-xs font-bold text-faint/70">na plateia</span>
           </button>
@@ -1655,7 +1690,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="users" size={20} />
-                Plateia ({audience.length})
+                Plateia ({audienceShown.length})
               </h3>
               <button
                 onClick={() => setShowAudience(false)}
@@ -1665,13 +1700,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 <Icon name="close" size={18} />
               </button>
             </div>
-            {audience.length === 0 ? (
+            {audienceShown.length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">
                 Ninguém na plateia agora — só quem está no palco.
               </p>
             ) : (
               <div className="mt-3 space-y-2">
-                {audience.map((p) => (
+                {audienceShown.map((p) => (
                   <button
                     key={p.meta.peerId}
                     onClick={() => {

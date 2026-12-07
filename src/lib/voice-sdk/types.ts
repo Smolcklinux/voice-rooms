@@ -65,6 +65,8 @@ export interface VoiceSdk {
 
   /** Ouvinte pede para subir no palco (vai para a lista do host). */
   requestSeat(): Promise<void>;
+  /** Senta numa cadeira específica (host senta direto; plateia pede aquele assento). */
+  takeSeat(seat: number): Promise<void>;
   /** O host aprova o pedido (o assento é o primeiro livre). */
   approveSeat(uid: string): Promise<void>;
   /** O host recusa o pedido. */
