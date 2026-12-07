@@ -1,0 +1,124 @@
+import { KEYS, store } from './store';
+import type { RoomInfo } from './types';
+
+/**
+ * Extras da sala que vivem só no aparelho (Parte 2).
+ *
+ * A tabela `rooms` do Supabase não tem colunas de capa/anúncio/etiquetas,
+ * então esses campos ficam no localStorage (por código da sala) e viajam
+ * junto com a sala no modo local. Título, tema, idioma, vibe e privacidade
+ * são persistidos no Supabase via db.updateRoom quando configurado.
+ */
+
+export interface RoomExtras {
+  cover?: string; // cor do selo/capa
+  announcement?: string; // até 100 caracteres
+  tags?: string[]; // no máximo 3
+}
+
+export const ROOM_COVERS = [
+  '#a855f7',
+  '#ec4899',
+  '#f59e0b',
+  '#10b981',
+  '#3b82f6',
+  '#ef4444',
+  '#14b8a6',
+  '#f97316',
+];
+
+function allExtras(): Record<string, RoomExtras> {
+  return store.getJson<Record<string, RoomExtras>>(KEYS.roomExtras, {});
+}
+
+export function loadRoomExtras(code: string): RoomExtras {
+  return allExtras()[code.toUpperCase()] ?? {};
+}
+
+export function saveRoomExtras(code: string, extras: RoomExtras): void {
+  const all = allExtras();
+  all[code.toUpperCase()] = {
+    cover: extras.cover,
+    announcement: (extras.announcement ?? '').slice(0, 100),
+    tags: (extras.tags ?? []).slice(0, 3),
+  };
+  store.setJson(KEYS.roomExtras, all);
+}
+
+/** Aplica os extras locais sobre a sala (capa, anúncio, etiquetas). */
+export function applyExtras(room: RoomInfo): RoomInfo {
+  const e = loadRoomExtras(room.code);
+  return { ...room, cover: e.cover ?? room.cover, announcement: e.announcement ?? room.announcement, tags: e.tags ?? room.tags };
+}
+
+/* ---------------- favoritos ---------------- */
+
+export function isFavorite(code: string): boolean {
+  const favs = store.getJson<string[]>(KEYS.favorites, []);
+  return favs.includes(code.toUpperCase());
+}
+
+export function toggleFavorite(code: string): boolean {
+  const key = code.toUpperCase();
+  const favs = store.getJson<string[]>(KEYS.favorites, []);
+  const next = favs.includes(key) ? favs.filter((c) => c !== key) : [...favs, key];
+  store.setJson(KEYS.favorites, next);
+  return next.includes(key);
+}
+
+export function favoriteCount(code: string): number {
+  // Contador local: 1 quando este usuário favoritou, 0 caso contrário.
+  // Sem contador global no banco (plano gratuito, sem coluna) — o número
+  // exibido é o de favoritos deste aparelho.
+  return isFavorite(code) ? 1 : 0;
+}
+
+/* ---------------- assentos trancados (controle local do host) ---------------- */
+
+/** Assentos trancados por padrão: Nº3–Nº8 (índices 2–7); Nº1–Nº2 livres. */
+export const DEFAULT_LOCKED_SEATS = [2, 3, 4, 5, 6, 7];
+
+export function loadLockedSeats(code: string): number[] {
+  const all = store.getJson<Record<string, number[]>>(KEYS.lockedSeats, {});
+  const saved = all[code.toUpperCase()];
+  return saved ?? [...DEFAULT_LOCKED_SEATS];
+}
+
+export function saveLockedSeats(code: string, seats: number[]): void {
+  const all = store.getJson<Record<string, number[]>>(KEYS.lockedSeats, {});
+  all[code.toUpperCase()] = seats;
+  store.setJson(KEYS.lockedSeats, all);
+}
+
+/* ---------------- nível da sala ---------------- */
+
+/**
+ * Nível da sala a partir de presentes reais (valor total em moedas) e
+ * membros presentes. Cada 500 moedas em presentes = 1 nível.
+ * Sem presentes, a sala é Lv.1 com progresso 0.
+ */
+export function roomLevelFromTotals(totalGiftValue: number): {
+  level: number;
+  pct: number;
+  into: number;
+  needed: number;
+} {
+  const level = 1 + Math.floor(totalGiftValue / 500);
+  const into = totalGiftValue % 500;
+  return { level, pct: Math.min(100, Math.round((into / 500) * 100)), into, needed: 500 };
+}
+
+/** Meta diária da sala: 100 moedas em presentes. Recompensa: +100 moedas. */
+export const DAILY_GIFT_GOAL = 100;
+export const DAILY_REWARD_COINS = 100;
+
+export function dailyRewardClaimed(code: string): boolean {
+  const all = store.getJson<Record<string, string>>(KEYS.dailyReward, {});
+  return all[code.toUpperCase()] === new Date().toISOString().slice(0, 10);
+}
+
+export function claimDailyReward(code: string): void {
+  const all = store.getJson<Record<string, string>>(KEYS.dailyReward, {});
+  all[code.toUpperCase()] = new Date().toISOString().slice(0, 10);
+  store.setJson(KEYS.dailyReward, all);
+}

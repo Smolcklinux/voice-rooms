@@ -1,14 +1,15 @@
 import type { Profile, RoomInfo } from './types';
 import { KEYS, store } from './store';
 import * as db from './db';
+import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
 
 /** Salas antigas sem idioma/vibe ganham os valores padrão. */
 export function normalizeRoom(r: RoomInfo): RoomInfo {
-  return {
+  return applyExtras({
     ...r,
     language: r.language ?? 'pt-BR',
     vibe: r.vibe ?? 'Descontraída',
-  };
+  });
 }
 
 function localRooms(): RoomInfo[] {
@@ -147,4 +148,29 @@ export async function reportGift(payload: {
 /** Sincroniza o perfil editado com o Supabase (quando configurado). */
 export async function syncProfile(profile: Profile): Promise<void> {
   await db.syncProfileFields(profile);
+}
+
+/**
+ * Salva as informações da sala editada pelo host.
+ * Título/tema/idioma/vibe/privacidade vão para o Supabase quando configurado;
+ * capa, anúncio e etiquetas ficam no aparelho (sem coluna no banco).
+ * Devolve a sala atualizada (com extras aplicados).
+ */
+export async function updateRoomInfo(
+  room: RoomInfo,
+  uid: string,
+  extras: RoomExtras,
+): Promise<RoomInfo> {
+  saveRoomExtras(room.code, extras);
+  if (db.isSupabaseConfigured()) {
+    await db.updateRoom(room, uid);
+  } else {
+    // Modo local: atualiza o registro local da sala.
+    const local = store.getJson<RoomInfo[]>(KEYS.localRooms, []);
+    store.setJson(
+      KEYS.localRooms,
+      local.map((r) => (r.code === room.code ? { ...r, ...room } : r)),
+    );
+  }
+  return normalizeRoom(room);
 }

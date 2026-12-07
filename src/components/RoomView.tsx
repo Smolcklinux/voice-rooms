@@ -7,8 +7,12 @@ import { VoiceEngine } from '../lib/voice';
 import type { PeerState, RoomSnapshot } from '../lib/voice';
 import { reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
+import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RechargeModal from './RechargeModal';
+import RoomInfoPanel from './RoomInfoPanel';
+import RoomEdit from './RoomEdit';
+import Ludo from './Ludo';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -92,7 +96,7 @@ function VideoTile({
   return (
     <button
       onClick={onSelect}
-      className={`tile-enter relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition-all duration-300 ${
+      className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition-all duration-300 ${
         peer.speaking ? 'speaking scale-[1.04]' : 'ring-paper/10'
       } ${selected ? 'ring-brand' : ''}`}
       style={{ background: peer.meta.color + '33' }}
@@ -150,12 +154,31 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [floats, setFloats] = useState<FloatGift[]>([]);
   const [toast, setToast] = useState('');
   const [showRecharge, setShowRecharge] = useState(false);
-  const [copied, setCopied] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState<Set<string>>(new Set());
   const [peerAudio, setPeerAudio] = useState<Record<string, PeerAudioSetting>>({});
   // Chat do Supabase (null = sala só local / sem Supabase: chat via PeerJS).
   const [sbChat, setSbChat] = useState<ChatMessage[] | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  // Sala exibida (com extras locais: capa, anúncio, etiquetas).
+  const [roomState, setRoomState] = useState<RoomInfo>(() => applyExtras(room));
+  const [showInfo, setShowInfo] = useState(false);
+  const [showEdit, setShowEdit] = useState(false);
+  const [showGames, setShowGames] = useState(false);
+  // Assentos trancados (controle local do host; assento ocupado destranca sozinho).
+  const [lockedSeats, setLockedSeats] = useState<number[]>(() => loadLockedSeats(room.code));
+  // Reações rápidas (só neste aparelho — ver relatório).
+  const [showReactions, setShowReactions] = useState(false);
+  // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
+  const [showPk, setShowPk] = useState(false);
+  const [pkOpponent, setPkOpponent] = useState<string | null>(null);
+  const [pk, setPk] = useState<{
+    aName: string;
+    bName: string;
+    endsAt: number;
+    startTotals: Record<string, number>;
+  } | null>(null);
+  const [pkLeft, setPkLeft] = useState(0);
+  const [pkWinner, setPkWinner] = useState<string | null>(null);
 
   const handleAudioEl = useCallback((peerId: string, el: HTMLAudioElement | null) => {
     if (el) audioEls.current.set(peerId, el);
@@ -247,13 +270,118 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
   // Chat exibido: do Supabase quando a sala está no banco, senão via PeerJS.
   const chat = sbChat ?? snap?.chat ?? [];
+  const peers = snap?.peers ?? [];
 
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(''), 2600);
   };
 
-  const peers = snap?.peers ?? [];
+  // Totais reais da sala (presentes desta sessão, via PeerJS).
+  const leaderboard = snap?.leaderboard ?? [];
+  const totalGiftValue = leaderboard.reduce((sum, e) => sum + e.total, 0);
+  const roomLevel = roomLevelFromTotals(totalGiftValue);
+  const topGifter = leaderboard[0] ?? null;
+  const hostPeer = peers.find((p) => p.meta.isHost) ?? null;
+
+  // Assento ocupado destranca sozinho (o engine distribui assentos por chegada).
+  useEffect(() => {
+    const occupied = new Set(peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat));
+    setLockedSeats((cur) => {
+      const next = cur.filter((s) => !occupied.has(s));
+      if (next.length !== cur.length) saveLockedSeats(room.code, next);
+      return next;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peers.length]);
+
+  // Contagem regressiva do PK (3 minutos).
+  useEffect(() => {
+    if (!pk) return;
+    const id = window.setInterval(() => {
+      const left = Math.max(0, Math.ceil((pk.endsAt - Date.now()) / 1000));
+      setPkLeft(left);
+      if (left <= 0) {
+        window.clearInterval(id);
+        const totals: Record<string, number> = {};
+        for (const e of leaderboard) totals[e.name] = e.total;
+        const scoreA = (totals[pk.aName] ?? 0) - (pk.startTotals[pk.aName] ?? 0);
+        const scoreB = (totals[pk.bName] ?? 0) - (pk.startTotals[pk.bName] ?? 0);
+        const winner = scoreA === scoreB ? 'Empate!' : scoreA > scoreB ? pk.aName : pk.bName;
+        setPkWinner(winner);
+        setPk(null);
+        showToast(
+          winner === 'Empate!'
+            ? 'PK terminou em empate!'
+            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} moedas)`,
+        );
+      }
+    }, 500);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pk]);
+
+  const toggleSeatLock = (seat: number) => {
+    if (!isHost) {
+      showToast('Só o host pode trancar ou destrancar assentos.');
+      return;
+    }
+    setLockedSeats((cur) => {
+      const next = cur.includes(seat) ? cur.filter((s) => s !== seat) : [...cur, seat];
+      saveLockedSeats(room.code, next);
+      showToast(cur.includes(seat) ? `Assento Nº${seat + 1} destrancado` : `Assento Nº${seat + 1} trancado`);
+      return next;
+    });
+  };
+
+  const unlockAllSeats = () => {
+    if (!isHost) return;
+    setLockedSeats([]);
+    saveLockedSeats(room.code, []);
+    showToast('Todos os assentos foram destrancados');
+  };
+
+  const invite = async () => {
+    const link = `${window.location.origin}/?sala=${roomState.code}`;
+    try {
+      await navigator.clipboard.writeText(`Entre na sala ${roomState.name} no Fallou Chat Voice! Código: ${roomState.code} — ${link}`);
+      showToast('Convite copiado — cole onde quiser');
+    } catch {
+      showToast(`Código da sala: ${roomState.code}`);
+    }
+  };
+
+  const sendReaction = (giftId: string) => {
+    const def = GIFT_CATALOG.find((g) => g.id === giftId);
+    if (!def) return;
+    setFloats((f) => [
+      ...f,
+      { id: randomUid(), icon: def.icon, color: def.color, left: 15 + Math.random() * 70 },
+    ]);
+    window.setTimeout(() => setFloats((f) => f.slice(1)), 2900);
+    setShowReactions(false);
+  };
+
+  const startPk = () => {
+    if (!pkOpponent) return;
+    const opp = peers.find((p) => p.meta.peerId === pkOpponent);
+    if (!opp) return;
+    const startTotals: Record<string, number> = {};
+    for (const e of leaderboard) startTotals[e.name] = e.total;
+    setPk({ aName: profile.name, bName: opp.meta.name, endsAt: Date.now() + 180_000, startTotals });
+    setPkWinner(null);
+    setPkLeft(180);
+    setShowPk(false);
+    showToast(`PK iniciado: você x ${opp.meta.name} — 3 minutos!`);
+  };
+
+  const pkScores = pk
+    ? {
+        a: (leaderboard.find((e) => e.name === pk.aName)?.total ?? 0) - (pk.startTotals[pk.aName] ?? 0),
+        b: (leaderboard.find((e) => e.name === pk.bName)?.total ?? 0) - (pk.startTotals[pk.bName] ?? 0),
+      }
+    : null;
+
   const onStage = snap?.onStage ?? false;
   const selfMeta = peers.find((p) => p.meta.peerId === snap?.selfId)?.meta;
 
@@ -434,16 +562,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     showToast(`${gift.name} enviado para ${targetPeer.meta.name}!`);
   };
 
-  const copyCode = async () => {
-    try {
-      await navigator.clipboard.writeText(room.code);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      showToast('Código da sala: ' + room.code);
-    }
-  };
-
   if (error) {
     return (
       <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
@@ -471,7 +589,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         else engineRef.current?.unlockAudio();
       }}
     >
-      {/* topo da sala */}
+      {/* topo da sala — toque para abrir as informações da sala */}
       <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           <button
@@ -481,15 +599,16 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="truncate font-bold text-paper">{room.name}</p>
+          <button onClick={() => setShowInfo(true)} className="min-w-0 flex-1 text-left active:opacity-80">
+            <p className="truncate font-bold text-paper">{roomState.name}</p>
             <p className="truncate text-xs text-faint/60">
-              {room.topic} • {peers.length} na sala • Código{' '}
-              <button onClick={() => void copyCode()} className="font-bold text-mist">
-                {room.code} {copied ? 'Copiado' : ''}
-              </button>
+              ID da sala: {roomState.code} • {peers.length} na sala • toque para ver informações
             </p>
-          </div>
+          </button>
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-bold text-paper">
+            <Icon name="trophy" size={13} />
+            Lv.{roomLevel.level}
+          </span>
           <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-bold text-paper">
             <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
             AO VIVO
@@ -528,32 +647,201 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
         )}
 
-        {/* palco */}
+        {/* faixa de ranking em tempo real (só mostra posição com dados reais) */}
+        <button
+          onClick={() => setTab('ranking')}
+          className="mt-1 flex w-full items-center gap-2 rounded-xl bg-paper/10 px-3 py-2 text-left text-xs font-bold text-paper ring-1 ring-paper/15 active:scale-[0.99]"
+        >
+          <Icon name="zap" size={14} />
+          Tempo real
+          {topGifter ? (
+            <span className="truncate font-normal text-mist">
+              Líder da sala: {topGifter.name} • {topGifter.total.toLocaleString('pt-BR')} moedas em presentes
+            </span>
+          ) : (
+            <span className="font-normal text-faint/60">Ninguém recebeu presentes ainda</span>
+          )}
+          <Icon name="chevronLeft" size={14} className="ml-auto rotate-180 text-faint/60" />
+        </button>
+
+        {/* host + trono do parceiro */}
+        <div className="mt-4 flex items-start justify-center gap-6">
+          <div className="flex w-24 flex-col items-center text-center">
+            {hostPeer ? (
+              <>
+                <div className="relative">
+                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} />
+                  <span className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-ink">
+                    <Icon name="crown" size={13} />
+                  </span>
+                </div>
+                <p className="mt-2 w-full truncate text-sm font-bold text-paper">{hostPeer.meta.name}</p>
+                <p className="text-[11px] font-bold text-mist">Host</p>
+              </>
+            ) : (
+              <>
+                <div className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-panel ring-1 ring-paper/10">
+                  <Icon name="crown" size={28} className="text-faint/50" />
+                </div>
+                <p className="mt-2 text-sm font-bold text-paper">Host</p>
+                <p className="text-[11px] text-faint/50">entrando...</p>
+              </>
+            )}
+          </div>
+          <div className="flex w-24 flex-col items-center text-center">
+            <div className="flex h-[72px] w-[72px] flex-col items-center justify-center rounded-2xl bg-paper/10 ring-2 ring-paper/30">
+              <Icon name="crown" size={28} className="text-mist" />
+              <span className="mt-0.5 text-[10px] font-bold text-mist">Parceiro</span>
+            </div>
+            <p className="mt-2 w-full truncate text-sm font-bold text-paper">
+              {topGifter ? topGifter.name : 'Parceiro'}
+            </p>
+            <p className="text-[11px] text-faint/60">
+              {topGifter ? 'Maior presenteado da sala' : 'Trono vazio'}
+            </p>
+          </div>
+        </div>
+
+        {/* palco: 8 assentos numerados */}
         <div className="mt-4 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-faint/80">
+          <h2 className="flex shrink-0 items-center gap-2 whitespace-nowrap text-sm font-bold text-faint/80">
             <Icon name="users" size={16} />
             Palco ({stage.length}/8)
           </h2>
-          <span className="text-xs text-faint/50">toque num participante para interagir</span>
+          <span className="text-right text-xs text-faint/50">
+            {isHost ? 'toque num assento vazio para trancar ou destrancar' : 'toque num participante para interagir'}
+          </span>
         </div>
         <div className="mt-2 grid grid-cols-4 gap-2">
-          {stage.map((p) => {
-            const setting = audioFor(p.meta.peerId);
+          {Array.from({ length: 8 }, (_, seat) => {
+            const p = stage.find((x) => x.meta.seat === seat);
+            const locked = lockedSeats.includes(seat);
+            if (p) {
+              const setting = audioFor(p.meta.peerId);
+              return (
+                <div key={seat} className="relative">
+                  <VideoTile
+                    peer={p}
+                    isSelf={p.meta.peerId === snap?.selfId}
+                    selected={selectedPeer === p.meta.peerId}
+                    volume={setting.volume}
+                    muted={setting.muted}
+                    onSelect={() => setSelectedPeer(p.meta.peerId)}
+                    onAudioEl={handleAudioEl}
+                    onAudioBlocked={handleAudioBlocked}
+                  />
+                  <span className="absolute left-1 top-1 rounded-full bg-inkdeep/70 px-1.5 py-0.5 text-[10px] font-bold text-paper">
+                    Nº{seat + 1}
+                    {p.meta.isHost ? ' • Host' : ''}
+                  </span>
+                </div>
+              );
+            }
             return (
-              <VideoTile
-                key={p.meta.peerId}
-                peer={p}
-                isSelf={p.meta.peerId === snap?.selfId}
-                selected={selectedPeer === p.meta.peerId}
-                volume={setting.volume}
-                muted={setting.muted}
-                onSelect={() => setSelectedPeer(p.meta.peerId)}
-                onAudioEl={handleAudioEl}
-                onAudioBlocked={handleAudioBlocked}
-              />
+              <button
+                key={seat}
+                onClick={() => {
+                  if (isHost) toggleSeatLock(seat);
+                  else if (!locked && !onStage) void goOnStage();
+                  else if (locked) showToast('Este assento está trancado pelo host.');
+                }}
+                className={`relative flex aspect-square flex-col items-center justify-center rounded-2xl ring-1 transition active:scale-95 ${
+                  locked ? 'bg-panel text-faint/50 ring-paper/10' : 'bg-panel text-mist ring-paper/15'
+                }`}
+                aria-label={locked ? `Assento Nº${seat + 1} trancado` : `Assento Nº${seat + 1} livre`}
+              >
+                <Icon name={locked ? 'lock' : 'user'} size={26} />
+                <span className="mt-1 text-xs font-bold">Nº{seat + 1}</span>
+                <span className="text-[10px] text-faint/50">{locked ? 'Trancado' : 'Livre'}</span>
+              </button>
             );
           })}
         </div>
+
+        {/* anúncio + regras da sala (palavras próprias) */}
+        {roomState.announcement && (
+          <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10">
+            {roomState.announcement}
+          </p>
+        )}
+        <p className="mt-3 px-1 text-sm leading-relaxed text-mist/80">
+          Respeite todas as pessoas na sala. Conteúdo impróprio não é permitido aqui. Quem
+          desrespeitar as regras pode ser silenciado ou removido pelo host.
+        </p>
+
+        {/* barra de ferramentas: chat, reações, microfone, jogos, PK, presentes */}
+        <div className="mt-4 flex items-center justify-between gap-1 rounded-2xl bg-panel px-2 py-2 ring-1 ring-paper/10">
+          {(
+            [
+              ['chat', 'Chat', 'chat', () => setTab('chat')],
+              ['reacoes', 'Reações', 'heart', () => setShowReactions((v) => !v)],
+              ['mic', 'Microfone', 'mic', () => (onStage ? toggleMic() : void goOnStage())],
+              ['jogos', 'Jogos', 'dice', () => setShowGames(true)],
+              ['pk', 'PK', 'zap', () => setShowPk(true)],
+              ['presentes', 'Presentes', 'gift', () => setTab('gifts')],
+            ] as const
+          ).map(([key, label, icon, action]) => (
+            <button
+              key={key}
+              onClick={action}
+              className="flex flex-1 flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-bold text-mist active:scale-95"
+            >
+              <Icon name={icon} size={20} />
+              {label}
+              {key === 'pk' && pk && (
+                <span className="text-[10px] font-bold text-paper">
+                  {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}
+                </span>
+              )}
+            </button>
+          ))}
+        </div>
+        {showReactions && (
+          <div className="mt-2 flex flex-wrap gap-2 rounded-2xl bg-panel px-3 py-3 ring-1 ring-paper/10">
+            <span className="w-full text-xs font-bold text-faint/70">Toque para reagir na tela:</span>
+            {GIFT_CATALOG.slice(0, 5).map((g) => (
+              <button
+                key={g.id}
+                onClick={() => sendReaction(g.id)}
+                className="flex flex-col items-center rounded-xl bg-ink px-3 py-2 ring-1 ring-paper/10 active:scale-90"
+                aria-label={`Reagir com ${g.name}`}
+              >
+                <GiftIcon icon={g.icon} color={g.color} size={30} />
+                <span className="mt-1 text-[11px] font-bold text-paper">{g.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+        {pk && pkScores && (
+          <div className="mt-2 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/20">
+            <p className="flex items-center gap-2 text-sm font-bold text-paper">
+              <Icon name="zap" size={16} />
+              PK em andamento — {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}
+            </p>
+            <div className="mt-2 flex items-center justify-between text-sm">
+              <span className="font-bold text-paper">
+                {pk.aName}: {pkScores.a.toLocaleString('pt-BR')}
+              </span>
+              <span className="text-faint/60">x</span>
+              <span className="font-bold text-paper">
+                {pk.bName}: {pkScores.b.toLocaleString('pt-BR')}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-faint/60">
+              Vale quem receber mais moedas em presentes até o fim do tempo.
+            </p>
+          </div>
+        )}
+        {pkWinner && (
+          <div className="mt-2 rounded-2xl bg-brand/20 px-4 py-3 text-center ring-1 ring-paper/20">
+            <p className="font-bold text-paper">
+              {pkWinner === 'Empate!' ? 'PK terminou em empate!' : `${pkWinner} venceu o PK!`}
+            </p>
+            <button onClick={() => setPkWinner(null)} className="mt-1 text-xs font-bold text-mist underline">
+              Fechar
+            </button>
+          </div>
+        )}
 
         {/* plateia */}
         {audience.length > 0 && (
@@ -730,7 +1018,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   ) : (
                     <p key={m.id} className="py-1 text-sm leading-snug">
                       <span style={{ color: m.color }} className="font-bold">
-                        {m.from}:
+                        {m.from}
+                        {m.level ? ` • Nv.${m.level}` : ''}:
                       </span>{' '}
                       <span className="text-paper">{m.text}</span>
                     </p>
@@ -837,14 +1126,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         ))}
       </div>
 
-      {/* controles fixos */}
+      {/* controles fixos: subir no microfone / mic+câmera, convidar, destrancar */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-1 pt-3">
           {onStage ? (
             <>
               <button
                 onClick={toggleMic}
-                className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
                   micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
                 }`}
                 aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
@@ -853,7 +1142,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               </button>
               <button
                 onClick={toggleCam}
-                className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
                   camOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
                 }`}
                 aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
@@ -862,7 +1151,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               </button>
               <button
                 onClick={() => void engineRef.current?.switchCamera()}
-                className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
                 aria-label="Trocar câmera"
               >
                 <Icon name="switchCamera" size={20} />
@@ -872,51 +1161,71 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             <button
               data-testid="btn-go-stage"
               onClick={() => void goOnStage()}
-              className="flex h-12 items-center gap-2 whitespace-nowrap rounded-full bg-brand px-5 text-sm font-bold text-paper active:scale-95"
+              className="flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-brand px-4 text-xs font-bold text-paper active:scale-95"
             >
-              <Icon name="mic" size={18} />
-              Subir no palco
+              <Icon name="mic" size={16} />
+              Subir no microfone
             </button>
           )}
           <button
+            onClick={() => void invite()}
+            className="flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper/10 px-3 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            aria-label="Convidar para a sala"
+          >
+            <Icon name="share" size={16} />
+            Convidar
+          </button>
+          {isHost && (
+            <button
+              onClick={unlockAllSeats}
+              className="flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper/10 px-3 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              aria-label="Destrancar assentos"
+            >
+              <Icon name="unlock" size={16} />
+              Destrancar
+            </button>
+          )}
+        </div>
+        <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-2 pt-1">
+          <button
             onClick={testSound}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
             aria-label="Testar som"
             title="Testar som"
           >
-            <Icon name="soundTest" size={20} />
+            <Icon name="soundTest" size={16} />
           </button>
           <button
             onClick={() => setTab('gifts')}
-            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper active:scale-90 ${
+            className={`flex h-9 w-9 items-center justify-center rounded-full text-paper active:scale-90 ${
               onStage ? 'bg-brand' : 'bg-paper/10 ring-1 ring-paper/20'
             }`}
             aria-label="Enviar presente"
           >
-            <Icon name="gift" size={20} />
+            <Icon name="gift" size={16} />
           </button>
           <button
             onClick={onLeave}
-            className="rounded-full bg-paper/15 px-5 py-3 text-sm font-bold text-paper active:scale-95"
+            className="rounded-full bg-paper/15 px-4 py-2 text-xs font-bold text-paper active:scale-95"
           >
             Sair
           </button>
+          <p className="flex items-center gap-1.5 text-[11px] text-faint/40">
+            {onStage ? (
+              <>
+                {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
+              </>
+            ) : (
+              'Você está na plateia — escuta e usa o chat'
+            )}
+            {isHost && (
+              <span className="flex items-center gap-1 text-mist">
+                <Icon name="crown" size={11} />
+                Você é o host
+              </span>
+            )}
+          </p>
         </div>
-        <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-faint/40">
-          {onStage ? (
-            <>
-              {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
-            </>
-          ) : (
-            'Você está na plateia — escuta e usa o chat'
-          )}
-          {isHost && (
-            <span className="flex items-center gap-1 text-mist">
-              <Icon name="crown" size={11} />
-              Você é o host
-            </span>
-          )}
-        </p>
       </div>
 
       {/* modal recarga (tema próprio dourado) */}
@@ -935,6 +1244,113 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}
+        </div>
+      )}
+
+      {/* painel de informações da sala */}
+      {showInfo && (
+        <RoomInfoPanel
+          room={roomState}
+          coins={coins}
+          peers={peers}
+          leaderboard={leaderboard}
+          isHost={isHost}
+          onClose={() => setShowInfo(false)}
+          onEdit={() => {
+            setShowInfo(false);
+            setShowEdit(true);
+          }}
+          onCoinsChange={onCoinsChange}
+          onToast={showToast}
+        />
+      )}
+
+      {/* edição da própria sala */}
+      {showEdit && (
+        <RoomEdit
+          room={roomState}
+          profile={profile}
+          onClose={() => setShowEdit(false)}
+          onSaved={(r) => setRoomState(r)}
+        />
+      )}
+
+      {/* jogos dentro da sala */}
+      {showGames && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto">
+            <Ludo onClose={() => setShowGames(false)} />
+          </div>
+        </div>
+      )}
+
+      {/* PK: desafio local de presentes (3 minutos) */}
+      {showPk && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="zap" size={20} />
+                PK — desafio de presentes
+              </h3>
+              <button
+                onClick={() => setShowPk(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            {pk ? (
+              <p className="mt-3 text-sm text-mist">
+                PK em andamento: {pk.aName} x {pk.bName} — termina em{' '}
+                {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}. Vale quem
+                receber mais moedas em presentes.
+              </p>
+            ) : stage.filter((p) => p.meta.peerId !== snap?.selfId).length === 0 ? (
+              <p className="mt-3 text-sm leading-relaxed text-mist">
+                Para um PK é preciso outra pessoa no palco. No momento só você está no palco —
+                convide alguém para subir e tente de novo.
+              </p>
+            ) : (
+              <>
+                <p className="mt-3 text-sm leading-relaxed text-mist">
+                  Escolha quem desafiar no palco. Durante 3 minutos, vale quem receber mais
+                  moedas em presentes — o placar usa os presentes reais da sala.
+                </p>
+                <div className="mt-3 space-y-2">
+                  {stage
+                    .filter((p) => p.meta.peerId !== snap?.selfId)
+                    .map((p) => (
+                      <button
+                        key={p.meta.peerId}
+                        onClick={() => setPkOpponent(p.meta.peerId)}
+                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ring-1 active:scale-[0.99] ${
+                          pkOpponent === p.meta.peerId
+                            ? 'bg-paper/15 ring-paper/40'
+                            : 'bg-panel ring-paper/10'
+                        }`}
+                      >
+                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} />
+                        <span className="flex-1 truncate font-bold text-paper">{p.meta.name}</span>
+                        {p.meta.isHost && <span className="text-xs font-bold text-mist">Host</span>}
+                      </button>
+                    ))}
+                </div>
+                <button
+                  onClick={startPk}
+                  disabled={!pkOpponent}
+                  className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95"
+                >
+                  Iniciar PK (3 minutos)
+                </button>
+              </>
+            )}
+            <p className="mt-3 text-center text-xs text-faint/50">
+              O PK é local: o placar aparece neste aparelho e conta os presentes reais enviados
+              na sala.
+            </p>
+          </div>
         </div>
       )}
     </div>

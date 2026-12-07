@@ -35,6 +35,12 @@ export interface RoomInfo {
   vibe?: string;
   /** id (uuid) da sala no Supabase — ausente em salas só locais. */
   dbId?: string;
+  /** Capa da sala: cor do selo escolhida pelo host (sem upload). */
+  cover?: string;
+  /** Anúncio da sala, até 100 caracteres (texto do host). */
+  announcement?: string;
+  /** Etiquetas da sala (temas), no máximo 3. */
+  tags?: string[];
 }
 
 export interface PeerMeta {
@@ -59,6 +65,8 @@ export interface ChatMessage {
   text: string;
   at: number;
   system?: boolean;
+  /** Nível de quem falou (quando o remetente informou; chat local/PeerJS). */
+  level?: number;
 }
 
 export interface GiftDef {

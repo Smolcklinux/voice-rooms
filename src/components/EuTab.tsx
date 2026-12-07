@@ -1,9 +1,10 @@
-import { useState } from 'react';
-import type { Profile } from '../lib/types';
+import { useEffect, useState } from 'react';
+import type { Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, avatarInitial } from '../lib/types';
 import { levelFromXp } from '../lib/level';
-import { syncProfile } from '../lib/roomsApi';
+import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
 import { AvatarBadge, Icon } from './icons';
+import RoomEdit from './RoomEdit';
 
 interface EuTabProps {
   profile: Profile;
@@ -25,7 +26,16 @@ const PROVIDER_LABEL: Record<string, string> = {
  */
 export default function EuTab({ profile, coins, onProfileChange, onLogout }: EuTabProps) {
   const [toast, setToast] = useState('');
+  const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
+  const [showEditRoom, setShowEditRoom] = useState(false);
   const level = levelFromXp(profile.xp ?? 0);
+
+  useEffect(() => {
+    void fetchMyRoom(profile.uid).then((r) => {
+      if (r) setMyRoom(r);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -117,6 +127,27 @@ export default function EuTab({ profile, coins, onProfileChange, onLogout }: EuT
         >
           Salvar perfil
         </button>
+
+        {/* minha sala: editar informações (capa, título, etiquetas, anúncio) */}
+        {myRoom && (
+          <div className="mt-4 rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+            <p className="flex items-center gap-2 font-bold text-paper">
+              <Icon name="music" size={18} />
+              Minha sala
+            </p>
+            <p className="mt-1 truncate text-sm text-faint/70">
+              {myRoom.name} • Código: {myRoom.code}
+            </p>
+            <button
+              onClick={() => setShowEditRoom(true)}
+              className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            >
+              <Icon name="edit" size={16} />
+              Editar informações da sala
+            </button>
+          </div>
+        )}
+
         <button
           onClick={onLogout}
           className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
@@ -133,6 +164,18 @@ export default function EuTab({ profile, coins, onProfileChange, onLogout }: EuT
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}
         </div>
+      )}
+
+      {showEditRoom && myRoom && (
+        <RoomEdit
+          room={myRoom}
+          profile={profile}
+          onClose={() => setShowEditRoom(false)}
+          onSaved={(r) => {
+            setMyRoom(r);
+            showToast('Sala atualizada');
+          }}
+        />
       )}
     </div>
   );

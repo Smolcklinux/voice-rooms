@@ -4,7 +4,7 @@ import { clearSession, getLegacyGuestName, loadSessionProfile, syncSessionProfil
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { syncCoinsXp } from './lib/db';
 import AuthScreen from './components/AuthScreen';
-import Lobby from './components/Lobby';
+import Festa from './components/Festa';
 import RoomView from './components/RoomView';
 import BottomNav from './components/BottomNav';
 import type { TabId } from './components/BottomNav';
@@ -107,7 +107,7 @@ export default function App() {
         />
       )}
       {tab === 'festa' && (
-        <Lobby
+        <Festa
           profile={profile}
           coins={coins}
           onProfileChange={updateProfile}

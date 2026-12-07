@@ -248,6 +248,96 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
   }
 }
 
+/**
+ * Atualiza título, tema, idioma, vibe e privacidade da sala do dono.
+ * Capa, anúncio e etiquetas não têm coluna no banco — ficam no aparelho
+ * (ver lib/roomExtras.ts). Null/false = sem Supabase/falha.
+ */
+export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { error } = await sb
+      .from('rooms')
+      .update({
+        title: room.name.slice(0, 60),
+        theme: room.topic,
+        language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
+        vibe: room.vibe ?? 'Descontraída',
+        is_public: !room.isPrivate,
+      })
+      .eq('code', room.code.trim().toUpperCase())
+      .eq('owner_uid', Number(uid));
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
+/** Total de presentes (valor em moedas e quantidade) por sala — para o filtro Riqueza e o nível da sala. */
+export async function roomGiftTotals(): Promise<Map<string, { total: number; count: number }> | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.from('gifts_log').select('room_id,amount');
+    if (error || !data) return null;
+    const map = new Map<string, { total: number; count: number }>();
+    for (const row of data as { room_id: string; amount: number }[]) {
+      const cur = map.get(row.room_id) ?? { total: 0, count: 0 };
+      cur.total += Number(row.amount) || 0;
+      cur.count += 1;
+      map.set(row.room_id, cur);
+    }
+    return map;
+  } catch {
+    return null;
+  }
+}
+
+export interface RoomSupporter {
+  uid: string;
+  name: string;
+  total: number;
+  count: number;
+}
+
+/** TOP supporters da sala: quem mais enviou presentes (valor total). */
+export async function listRoomTopSupporters(roomId: string, limit = 2): Promise<RoomSupporter[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('gifts_log')
+      .select('from_uid,amount')
+      .eq('room_id', roomId);
+    if (error || !data) return null;
+    const totals = new Map<number, { total: number; count: number }>();
+    for (const row of data as { from_uid: number; amount: number }[]) {
+      const cur = totals.get(row.from_uid) ?? { total: 0, count: 0 };
+      cur.total += Number(row.amount) || 0;
+      cur.count += 1;
+      totals.set(row.from_uid, cur);
+    }
+    if (totals.size === 0) return [];
+    const uids = [...totals.keys()];
+    const { data: members } = await sb
+      .from('room_members')
+      .select('uid,display_name')
+      .eq('room_id', roomId)
+      .in('uid', uids);
+    const names = new Map<number, string>();
+    for (const m of (members ?? []) as { uid: number; display_name: string }[]) {
+      names.set(m.uid, m.display_name);
+    }
+    return [...totals.entries()]
+      .map(([uid, t]) => ({ uid: String(uid), name: names.get(uid) ?? `UID ${uid}`, total: t.total, count: t.count }))
+      .sort((a, b) => b.total - a.total)
+      .slice(0, limit);
+  } catch {
+    return null;
+  }
+}
+
 /* ---------------- presença na sala ---------------- */
 
 export async function joinRoom(

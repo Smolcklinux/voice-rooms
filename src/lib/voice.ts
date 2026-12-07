@@ -2,6 +2,7 @@ import Peer from 'peerjs';
 import type { DataConnection, MediaConnection } from 'peerjs';
 import type { ChatMessage, GiftEvent, PeerMeta, Profile, WireMessage } from './types';
 import { randomUid } from './types';
+import { levelFromXp } from './level';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -117,11 +118,15 @@ export class VoiceEngine {
     const selfMeta = this.makeMeta(onStage ? 0 : 8, onStage);
     this.peers.set(this.selfId, { meta: selfMeta, stream: this.localStream, speaking: false });
 
+    // Servidor de sinalização: nuvem pública do PeerJS por padrão.
+    // Para testes locais ou auto-hospedagem, dá para apontar outro
+    // servidor com VITE_PEER_HOST / VITE_PEER_PORT / VITE_PEER_PATH /
+    // VITE_PEER_SECURE (sem essas variáveis, nada muda).
     this.peer = new Peer(this.selfId, {
-      host: '0.peerjs.com',
-      port: 443,
-      path: '/',
-      secure: true,
+      host: import.meta.env.VITE_PEER_HOST ?? '0.peerjs.com',
+      port: Number(import.meta.env.VITE_PEER_PORT ?? 443),
+      path: import.meta.env.VITE_PEER_PATH ?? '/',
+      secure: import.meta.env.VITE_PEER_SECURE !== 'false',
       debug: 0,
     });
 
@@ -449,6 +454,8 @@ export class VoiceEngine {
       color: this.profile.color,
       text,
       at: Date.now(),
+      // Nível de quem fala (exibido no chat da sala).
+      level: levelFromXp(this.profile.xp ?? 0).level,
     };
     this.chat.push(msg);
     this.broadcast({ type: 'chat', msg });

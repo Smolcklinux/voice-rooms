@@ -1,0 +1,163 @@
+import { useState } from 'react';
+import type { Profile, RoomInfo } from '../lib/types';
+import { ROOM_THEMES } from '../lib/types';
+import { updateRoomInfo } from '../lib/roomsApi';
+import { ROOM_COVERS, loadRoomExtras } from '../lib/roomExtras';
+import { Icon } from './icons';
+
+interface RoomEditProps {
+  room: RoomInfo;
+  profile: Profile;
+  onClose: () => void;
+  onSaved: (room: RoomInfo) => void;
+}
+
+/**
+ * Edição da própria sala ("Informações de sala").
+ * Capa (selo/cor, sem upload), título, tema, etiquetas e anúncio de até
+ * 100 caracteres com contador. Salva no Supabase quando configurado
+ * (título/tema) e no aparelho (capa, anúncio, etiquetas).
+ */
+export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
+  const extras = loadRoomExtras(room.code);
+  const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#a855f7');
+  const [title, setTitle] = useState(room.name);
+  const [topic, setTopic] = useState(room.topic);
+  const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
+  const [announcement, setAnnouncement] = useState(extras.announcement ?? room.announcement ?? '');
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+
+  const toggleTag = (t: string) => {
+    setTags((cur) => {
+      if (cur.includes(t)) return cur.filter((x) => x !== t);
+      if (cur.length >= 3) return cur;
+      return [...cur, t];
+    });
+  };
+
+  const save = async () => {
+    setSaving(true);
+    const updated: RoomInfo = {
+      ...room,
+      name: title.trim() || room.name,
+      topic,
+      color: cover,
+      cover,
+      announcement: announcement.trim(),
+      tags,
+    };
+    const result = await updateRoomInfo(updated, profile.uid, {
+      cover,
+      announcement: announcement.trim(),
+      tags,
+    });
+    setSaving(false);
+    setSaved(true);
+    onSaved(result);
+    window.setTimeout(onClose, 900);
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+      <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+        <div className="flex items-center justify-between">
+          <h3 className="text-lg font-bold text-paper">Informações da sala</h3>
+          <button
+            onClick={onClose}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            aria-label="Fechar"
+          >
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+
+        <label className="mt-4 block text-xs font-bold text-faint/70">Capa da sala</label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ROOM_COVERS.map((c) => (
+            <button
+              key={c}
+              onClick={() => setCover(c)}
+              className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg font-bold text-white ring-2 active:scale-90 ${
+                cover === c ? 'ring-paper' : 'ring-transparent'
+              }`}
+              style={{ background: `linear-gradient(135deg, ${c}, #141a24)` }}
+              aria-label={`Capa ${c}`}
+            >
+              {(title.trim().charAt(0) || 'F').toUpperCase()}
+            </button>
+          ))}
+        </div>
+
+        <label className="mt-4 block text-xs font-bold text-faint/70">Título</label>
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value.slice(0, 60))}
+          maxLength={60}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        />
+
+        <label className="mt-4 block text-xs font-bold text-faint/70">Tema</label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ROOM_THEMES.map((t) => (
+            <button
+              key={t.topic}
+              onClick={() => {
+                setTopic(t.topic);
+                if (!tags.includes(t.topic)) setTags((cur) => [t.topic, ...cur.filter((x) => x !== t.topic)].slice(0, 3));
+              }}
+              className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                topic === t.topic ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
+              }`}
+            >
+              <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} />
+              {t.topic}
+            </button>
+          ))}
+        </div>
+
+        <label className="mt-4 block text-xs font-bold text-faint/70">Etiquetas (até 3)</label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {ROOM_THEMES.map((t) => (
+            <button
+              key={t.topic}
+              onClick={() => toggleTag(t.topic)}
+              className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                tags.includes(t.topic) ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
+              }`}
+            >
+              {t.topic}
+            </button>
+          ))}
+        </div>
+
+        <label className="mt-4 flex items-center justify-between text-xs font-bold text-faint/70">
+          <span>Anúncio da sala</span>
+          <span className={announcement.length >= 100 ? 'text-paper' : ''}>
+            {announcement.length}/100
+          </span>
+        </label>
+        <textarea
+          value={announcement}
+          onChange={(e) => setAnnouncement(e.target.value.slice(0, 100))}
+          maxLength={100}
+          rows={3}
+          placeholder="Escreva um recado para quem entrar na sala..."
+          className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+        />
+
+        <button
+          onClick={() => void save()}
+          disabled={saving}
+          className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+        >
+          {saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
+        </button>
+        <p className="mt-2 text-center text-xs text-faint/50">
+          Título e tema salvam na nuvem quando o Supabase está configurado; capa, anúncio e
+          etiquetas ficam salvas neste aparelho.
+        </p>
+      </div>
+    </div>
+  );
+}

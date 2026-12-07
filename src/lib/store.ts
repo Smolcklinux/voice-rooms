@@ -41,6 +41,14 @@ export const KEYS = {
   legacyMyRooms: 'fallou.myrooms.v1',
   /** Salas criadas neste navegador (fallback local da API). */
   localRooms: 'fallou.rooms.local.v1',
+  /** Extras da sala (capa, anúncio, etiquetas) por código — local. */
+  roomExtras: 'fallou.rooms.extras.v1',
+  /** Códigos das salas favoritadas por este usuário. */
+  favorites: 'fallou.rooms.favorites.v1',
+  /** Assentos trancados por sala (código -> índices 0-7), controle local do host. */
+  lockedSeats: 'fallou.rooms.lockedSeats.v1',
+  /** Recompensa diária da sala já resgatada (código -> data ISO). */
+  dailyReward: 'fallou.rooms.dailyReward.v1',
 } as const;
 
 export const store = {
