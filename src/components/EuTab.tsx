@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, GENDER_OPTIONS, avatarInitial } from '../lib/types';
 import { levelFromXp } from '../lib/level';
-import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
+import { fetchMyRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
 import { listReceivedGiftsOnCloud } from '../lib/db';
 import { GIFT_CATALOG } from '../lib/gifts';
 import {
@@ -51,6 +51,8 @@ interface EuTabProps {
   onAwardXp: (n: number) => void;
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
+  /** Chamado quando "Minha sala" é tocado e o usuário não tem sala (abre a criação). */
+  onCreateRoom?: () => void;
 }
 
 type Panel =
@@ -86,6 +88,7 @@ export default function EuTab({
   onAwardXp,
   onJoinRoom,
   onLogout,
+  onCreateRoom,
 }: EuTabProps) {
   const [toast, setToast] = useState('');
   const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
@@ -113,8 +116,19 @@ export default function EuTab({
   })();
 
   useEffect(() => {
-    void fetchMyRoom(profile.uid).then((r) => {
-      if (r) setMyRoom(r);
+    void fetchMyRoom(profile.uid).then(async (r) => {
+      if (r) {
+        setMyRoom(r);
+        return;
+      }
+      // Sem sala na nuvem mas com sala só-local neste aparelho: tenta
+      // recuperar na nuvem com o mesmo código antes de concluir que o
+      // usuário não tem sala.
+      const repaired = await repairMyRoom(profile.uid);
+      if (repaired) {
+        setMyRoom(repaired);
+        showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`);
+      }
     });
     void getFollowCounts(profile.uid, profile.uid).then((c) => {
       if (c) setCounts(c);
@@ -400,8 +414,13 @@ export default function EuTab({
                 <button
                   key={`${s.id}-${i}`}
                   onClick={() => {
-                    if (s.label === 'Minha sala') setShowEditRoom(true);
-                    else setPanel(s.id);
+                    if (s.label === 'Minha sala') {
+                      // Antes: só abria o editor quando já havia sala; sem
+                      // sala, o botão não fazia NADA. Agora, sem sala, vai
+                      // criar uma.
+                      if (myRoom) setShowEditRoom(true);
+                      else onCreateRoom?.();
+                    } else setPanel(s.id);
                   }}
                   data-testid={`eu-shortcut-${s.label}`}
                   className="flex flex-col items-center gap-1.5 rounded-2xl bg-panel px-1 py-3 ring-1 ring-paper/10 active:scale-95"

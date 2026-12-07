@@ -52,6 +52,8 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
   const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
+  /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
+  const [festaAutoCreate, setFestaAutoCreate] = useState(false);
   const [joinNotice, setJoinNotice] = useState('');
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
@@ -579,6 +581,8 @@ export default function App() {
         <Festa
           key={festaTab}
           initialTab={festaTab}
+          autoCreate={festaAutoCreate}
+          onAutoCreateConsumed={() => setFestaAutoCreate(false)}
           profile={profile}
           coins={coins}
           onProfileChange={updateProfile}
@@ -598,6 +602,11 @@ export default function App() {
           onAwardXp={awardXp}
           onJoinRoom={joinRoom}
           onLogout={logout}
+          onCreateRoom={() => {
+            setFestaAutoCreate(true);
+            setFestaTab('popularidade');
+            setTab('festa');
+          }}
         />
       )}
       <BottomNav tab={tab} onTab={goTab} />

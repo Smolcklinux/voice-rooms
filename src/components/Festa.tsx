@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
-import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, syncProfile } from '../lib/roomsApi';
+import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db';
 import { loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
@@ -20,9 +20,12 @@ interface FestaProps {
   onLogout: () => void;
   /** Aba inicial (o Planeta abre direto nos Jogos pelo cartão Games). */
   initialTab?: 'popularidade' | 'jogos';
+  /** Abrir o formulário de criar sala ao montar (vindo do "Minha sala" da Eu). */
+  autoCreate?: boolean;
+  onAutoCreateConsumed?: () => void;
 }
 
-export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout, initialTab }: FestaProps) {
+export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -58,6 +61,17 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
     ]);
     setRooms(all);
     if (mine !== undefined) setMyRoomOnline(mine);
+    // Sala criada só neste aparelho (nuvem falhou na criação): tenta gravar
+    // na nuvem com o mesmo código antes que o usuário perceba que o código
+    // não funciona em outro aparelho.
+    if (mine === null && isSupabaseConfigured()) {
+      const repaired = await repairMyRoom(profile.uid);
+      if (repaired) {
+        setMyRoomOnline(repaired);
+        setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
+        showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`);
+      }
+    }
     if (totals) setGiftTotals(totals);
     if (!silent) setLoading(false);
   };
@@ -65,6 +79,26 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
   useEffect(() => {
     void load();
   }, []);
+
+  // "Minha sala" (aba Eu) abre o formulário de criar sala aqui. Antes de
+  // abrir, tenta recuperar uma sala só-local na nuvem — sem isso, o
+  // openCreate apagaria o registro local achando que estava obsoleto.
+  useEffect(() => {
+    if (!autoCreate) return;
+    void (async () => {
+      if (isSupabaseConfigured()) {
+        const repaired = await repairMyRoom(profile.uid);
+        if (repaired) {
+          setMyRoomOnline(repaired);
+          setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
+          showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`);
+        }
+      }
+      openCreate();
+      onAutoCreateConsumed?.();
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoCreate]);
 
   // Lista ao vivo: Realtime do Supabase; se não confirmar em 3 s, polling leve
   // a cada 5 s só enquanto o lobby estiver aberto. Sem Supabase, nada muda.
@@ -111,7 +145,10 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
       setShowMyRoom(existing);
       return;
     }
-    if (loadMyRoom()) clearMyRoom();
+    // Nunca apagar o registro local enquanto a lista ainda está carregando:
+    // sem isso, uma sala só-local (ex.: "Pudim" 49HBYS) era apagada antes de
+    // o reparo na nuvem acontecer.
+    if (loadMyRoom() && !loading) clearMyRoom();
     setShowCreate(true);
   };
 
@@ -154,6 +191,13 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
     setCreating(false);
     setShowCreate(false);
     setRoomName('');
+    if (!created.cloudSaved) {
+      // A sala existe só neste aparelho — antes o app fingia que estava
+      // tudo certo e o código não funcionava em nenhum outro aparelho.
+      showToast('Sala criada só neste aparelho — a nuvem não respondeu. Verifique a internet; ao reabrir o app ela tenta salvar de novo.');
+      onJoin(created.room, true);
+      return;
+    }
     if (created.existing) {
       setShowMyRoom(created.room);
       showToast('Você já tem uma sala — entre nela ou exclua para criar outra.');

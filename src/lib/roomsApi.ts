@@ -1,5 +1,6 @@
 import type { Profile, RoomInfo } from './types';
 import { KEYS, store } from './store';
+import { loadMyRoom } from './profile';
 import * as db from './db';
 import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
 
@@ -83,18 +84,22 @@ export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
  * Registra a sala. Com Supabase, a sala nasce no banco (e volta a sala
  * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
  * fallback local como antes.
+ * `cloudSaved` diz se a sala está de fato na nuvem: quando o Supabase está
+ * configurado mas a gravação falha, a sala fica só neste aparelho (local +
+ * /api/rooms, que é memória por instância e some no redeploy) — o chamador
+ * precisa avisar o usuário em vez de fingir que deu tudo certo.
  */
 export async function registerRoom(
   room: RoomInfo,
   profile: Profile,
-): Promise<{ room: RoomInfo; existing: boolean }> {
+): Promise<{ room: RoomInfo; existing: boolean; cloudSaved: boolean }> {
   if (db.isSupabaseConfigured()) {
     const created = await db.createRoom(room, profile);
     if (created) {
       saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
-      return created;
+      return { ...created, cloudSaved: true };
     }
-    // Supabase falhou — cai para o caminho antigo.
+    // Supabase falhou — cai para o caminho antigo (só local).
   }
   saveLocalRooms([room, ...localRooms().filter((r) => r.code !== room.code)]);
   try {
@@ -106,7 +111,33 @@ export async function registerRoom(
   } catch {
     // API indisponível (ex.: dev local sem vercel dev) — o fallback local já salvou.
   }
-  return { room, existing: false };
+  return { room, existing: false, cloudSaved: !db.isSupabaseConfigured() };
+}
+
+/**
+ * Recupera uma sala criada só neste aparelho (localStorage) e grava na nuvem
+ * com o MESMO código — é o que salva salas antigas como a "Pudim" 49HBYS do
+ * Gabriel, criada quando a gravação no Supabase falhou em silêncio: no
+ * aparelho dela a sala existe, em qualquer outro ela não existe.
+ * Só repara a sala do próprio usuário (hostUid === uid) e só quando ele não
+ * tem nenhuma sala na nuvem. Devolve a sala recuperada ou null.
+ */
+export async function repairMyRoom(uid: string): Promise<RoomInfo | null> {
+  if (!db.isSupabaseConfigured()) return null;
+  try {
+    const mine = await db.getMyRoom(uid);
+    if (mine) return mine;
+    const code = loadMyRoom();
+    if (!code) return null;
+    const local = localRooms().find((r) => r.code === code && r.hostUid === uid);
+    if (!local) return null;
+    const created = await db.createRoom(local, { uid, name: local.hostName } as Profile);
+    if (!created) return null;
+    saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
+    return created.room;
+  } catch {
+    return null;
+  }
 }
 
 /** Exclui a sala do usuário (no Supabase quando configurado + registro local). */

@@ -46,6 +46,13 @@ interface DbProfileRow {
   interests?: string[] | null;
   vibe?: string | null;
   created_at?: string | null;
+  /** Fotos de capa do perfil (até 3) — migração 010. */
+  cover_photos?: string[] | null;
+  /** Assinatura do perfil — migração 010. */
+  bio?: string | null;
+  /** Tags do perfil — migração 010. */
+  tags?: string[] | null;
+  is_admin?: boolean | null;
 }
 
 interface DbMessageRow {
@@ -239,6 +246,11 @@ export async function createRoom(
     if (error || !data) {
       // Corrida: outra aba criou a sala no meio do caminho.
       const retry = await getMyRoom(profile.uid);
+      if (!retry) {
+        // Antes este erro era engolido em silêncio e a sala ficava só no
+        // aparelho (a "Pudim" 49HBYS do Gabriel nunca chegou ao banco).
+        console.warn('[Fallou] createRoom: gravação no Supabase falhou:', error?.message ?? 'sem dados');
+      }
       return retry ? { room: retry, existing: true } : null;
     }
     const row = data as DbRoomRow;
@@ -530,6 +542,12 @@ export interface EnsureProfileInput {
   vibe?: string;
   gender?: Gender;
   isAdmin?: boolean;
+  /** Fotos de capa do perfil (até 3) — sincronizadas best-effort (migração 010). */
+  coverPhotos?: string[];
+  /** Assinatura do perfil — sincronizada best-effort (migração 010). */
+  bio?: string;
+  /** Tags do perfil — sincronizadas best-effort (migração 010). */
+  tags?: string[];
 }
 
 /**
@@ -589,6 +607,20 @@ export async function ensureProfile(
       } catch {
         // ignora — o perfil local continua valendo
       }
+    }
+    // Capa/assinatura/tags em chamada separada e best-effort (colunas
+    // cover_photos/bio/tags, migração 010). Sem elas, nada quebra.
+    try {
+      await sb
+        .from('profiles')
+        .update({
+          cover_photos: input.coverPhotos ?? [],
+          bio: input.bio ?? null,
+          tags: input.tags ?? [],
+        })
+        .eq('uid', uidNum);
+    } catch {
+      // ignora — o perfil local continua valendo
     }
     return { uidChanged: null };
   } catch {
@@ -669,6 +701,19 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       } catch {
         // ignora
       }
+    }
+    // Capa/assinatura/tags separadas e best-effort (migração 010).
+    try {
+      await sb
+        .from('profiles')
+        .update({
+          cover_photos: profile.coverPhotos ?? [],
+          bio: profile.bio ?? null,
+          tags: profile.tags ?? [],
+        })
+        .eq('uid', Number(profile.uid));
+    } catch {
+      // ignora
     }
   } catch {
     // ignora — o perfil local continua valendo
@@ -776,6 +821,14 @@ export interface CloudContact {
   vibe?: string;
   /** Criação da conta (para a aba Novatos). */
   createdAt?: number;
+  /** Fotos de capa do perfil (até 3). */
+  coverPhotos?: string[];
+  /** Assinatura do perfil. */
+  bio?: string;
+  /** Tags do perfil. */
+  tags?: string[];
+  /** Administrador (UID 1–50). */
+  isAdmin?: boolean;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -795,6 +848,10 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     interests: Array.isArray(row.interests) ? row.interests : undefined,
     vibe: row.vibe ?? undefined,
     createdAt: row.created_at ? Date.parse(row.created_at) || undefined : undefined,
+    coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos : undefined,
+    bio: row.bio ?? undefined,
+    tags: Array.isArray(row.tags) ? row.tags : undefined,
+    isAdmin: row.is_admin === true ? true : undefined,
   };
 }
 
@@ -1178,6 +1235,71 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
       .maybeSingle();
     if (error || !data) return null;
     return toCloudContact(data as DbProfileRow);
+  } catch {
+    return null;
+  }
+}
+
+/* ---------------- visitas ao perfil (migração 010) ---------------- */
+
+export interface ProfileVisitRow {
+  visitorUid: string;
+  visitorName: string;
+  visitorAvatarUrl?: string;
+  visitedAt: number;
+}
+
+/**
+ * Registra que `visitorUid` visitou o perfil de `visitedUid`. Uma linha
+ * por par (visita repetida só atualiza a data). Best-effort, nunca quebra.
+ */
+export async function recordVisitOnCloud(
+  visitedUid: string,
+  visitorUid: string,
+  visitorName: string,
+  visitorAvatarUrl?: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || visitedUid === visitorUid) return;
+  try {
+    await sb.from('profile_visits').upsert(
+      {
+        visited_uid: Number(visitedUid),
+        visitor_uid: Number(visitorUid),
+        visitor_name: visitorName,
+        visitor_avatar_url: visitorAvatarUrl ?? null,
+        visited_at: new Date().toISOString(),
+      },
+      { onConflict: 'visited_uid,visitor_uid' },
+    );
+  } catch {
+    // ignora — a visita não fica registrada, mas o app continua
+  }
+}
+
+/** Quem visitou o perfil de `uid`, mais recentes primeiro. Null = sem Supabase/falha. */
+export async function listVisitorsOnCloud(uid: string): Promise<ProfileVisitRow[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profile_visits')
+      .select('visitor_uid,visitor_name,visitor_avatar_url,visited_at')
+      .eq('visited_uid', Number(uid))
+      .order('visited_at', { ascending: false })
+      .limit(100);
+    if (error || !data) return null;
+    return (data as {
+      visitor_uid: number;
+      visitor_name: string;
+      visitor_avatar_url: string | null;
+      visited_at: string;
+    }[]).map((r) => ({
+      visitorUid: String(r.visitor_uid),
+      visitorName: r.visitor_name,
+      visitorAvatarUrl: r.visitor_avatar_url ?? undefined,
+      visitedAt: Date.parse(r.visited_at) || Date.now(),
+    }));
   } catch {
     return null;
   }
