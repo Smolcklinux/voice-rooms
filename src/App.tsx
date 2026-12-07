@@ -27,6 +27,16 @@ export default function App() {
     saveCoins(n);
   };
 
+  /** Soma XP ao perfil logado (nível/progresso, 100% local). */
+  const awardXp = (n: number) => {
+    setProfile((cur) => {
+      if (!cur) return cur;
+      const next = { ...cur, xp: (cur.xp ?? 0) + n };
+      saveProfile(next);
+      return next;
+    });
+  };
+
   const logout = () => {
     clearSession();
     setProfile(null);
@@ -55,6 +65,7 @@ export default function App() {
         coins={coins}
         isHost={view.isHost}
         onCoinsChange={updateCoins}
+        onAwardXp={awardXp}
         onLeave={() => setView({ kind: 'lobby' })}
       />
     );

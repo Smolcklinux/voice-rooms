@@ -16,7 +16,8 @@ Repositório: **https://github.com/Smolcklinux/voice-rooms** (branch `main`)
 - **Palco estilo Hago** — até 8 assentos no palco (círculos com avatar/vídeo) + plateia. Indicador de quem está falando (análise de volume via Web Audio API). O host pode mutar e expulsar participantes.
 - **Chat de texto em tempo real** dentro da sala.
 - **Presentes funcionando** — catálogo com 10 presentes (Rosa 10 até Castelo 1999 moedas). Cada usuário começa com 1000 moedas (localStorage). Enviar presente anima na tela de **todos** na sala, desconta as moedas, soma no ranking da sala em tempo real.
-- **Recarga de moedas** — simulada (sem pagamento real, avisado no app).
+- **Recarga de moedas** — simulada (sem pagamento real, avisado no app), com tema visual próprio dourado.
+- **Nível e XP** — o usuário ganha +20 XP ao entrar numa sala e +10 XP por presente enviado. O nível e o progresso para o próximo nível aparecem no perfil (número grande, legenda pequena embaixo) e resumidos no lobby.
 - **Perfil** — nome, avatar com a inicial do nome e cor, UID numérico, provedor da conta e e-mail (quando houver), persistidos em localStorage. Dá para sair da conta no modal de perfil. O perfil antigo "Convidado-xxxx" não existe mais: ao abrir o app, quem não está logado cai na tela de acesso; se havia um nome real salvo no aparelho, ele já vem pré-preenchido no cadastro.
 - **Áudio confiável** — o vídeo remoto é sempre mudo (só imagem) e o som de cada participante vem de um elemento de áudio dedicado, com `play()` explícito. Se o navegador bloquear o autoplay, aparece o botão "Ativar som". Cada participante tem controle próprio de volume e mudo, e há um botão "Testar som" que toca um tom curto para confirmar a saída de áudio do aparelho.
 
@@ -74,9 +75,20 @@ Não há servidor de contas. As contas ficam guardadas **neste aparelho** (local
 - **Sessão:** o UID da conta logada fica em localStorage; sem sessão, o app abre na tela de acesso.
 - **UID:** sequencial a partir de 10000000 (8 dígitos), com o próximo UID e os UIDs usados guardados em localStorage; 1–50 reservados p/ admins (o primeiro admin é o ID 1, Gabriel).
 
+## Design — as 5 regras (Parte 2)
+
+1. **Uma cor de destaque só:** roxo profundo `#7c3aed`, usada **somente no botão principal** de cada tela ("Continuar com Google", "Continuar", "Criar minha conta", "Criar sala", "Criar e entrar", "Salvar perfil", "Entrar na minha sala", o botão de presente da sala e "Voltar ao lobby" na tela de erro). Todo o resto da interface usa tons neutros (cinzas/azulados escuros + off-white): chips selecionados, abas, selos ("Último usado", "AO VIVO", "Administrador"), links, ícones e botões secundários/destrutivos são todos neutros. A cor aparece também no mascote (logo), que é a marca do app, não um elemento de interface.
+2. **Recarga com tema próprio:** a tela de recarga (`src/components/RechargeModal.tsx`, usada no lobby e na sala) tem fundo e destaques próprios — tons quentes/dourados escuros (`#1e1710`, `#2b2113`, dourado `#e0a93e`) — distintos do tema principal. Continua funcional (recarga simulada, avisado no app que não há pagamento real).
+3. **Sem preto e branco puros:** fundo `#141a24`, texto `#eef1f6` (off-white); nenhum `#000`/`#fff` em nenhum arquivo do projeto (incluindo `public/favicon.svg` e `public/icons.svg`). Overlays usam `#0b0f16` com transparência.
+4. **Mascote com no máximo 3 cores:** rostinho com fones (`src/components/Mascot.tsx`) em `#7c3aed`, `#eef1f6` e `#141a24` — usado no logo do lobby, na tela de acesso e no estado vazio do lobby (sem salas). O `favicon.svg` é o mesmo mascote.
+5. **Número de progresso grande, texto pequeno embaixo:** o perfil mostra o nível em número grande (texto 5xl) com a legenda "NÍVEL" pequena embaixo, barra de progresso e "X / Y XP — faltam Z XP para o nível N+1". XP: +20 por entrar numa sala, +10 por presente enviado; para subir do nível N para o N+1 são `100 * N` XP (`src/lib/level.ts`).
+
+Exceções conscientes às regras 1 e 3 (conteúdo, não interface): as cores dos **presentes** (cada presente tem sua cor no catálogo), as cores de **avatar** escolhidas pelo usuário e as cores dos **temas de sala** continuam coloridas — são conteúdo gerado/escolhido, não destaque da interface. O logotipo do Google no botão de login mantém as cores da marca.
+
 ## Limites do plano gratuito da Vercel (o que foi feito para não estourar)
 
 - **Sem dependências pesadas:** nenhuma lib nova foi adicionada nesta parte — autenticação, hash (Web Crypto nativo) e filtros usam só o que o navegador já tem. O bundle final continua enxuto (~383 kB JS, ~112 kB gzip).
+- **Parte 2 (design) sem custo de plano:** nenhuma dependência nova; mascote é SVG inline, nível/XP é cálculo local em `src/lib/level.ts` (sem chamada de API), e a recarga continua simulada no aparelho. O bundle ficou em ~381 kB JS (~112 kB gzip) e o build em ~2,7 s.
 - **Sem chamadas de API em excesso:** login, cadastro, sessão, UID e filtros são 100% locais (localStorage). A única chamada de rede do lobby continua sendo o `GET /api/rooms` ao carregar/atualizar a lista.
 - **Funções serverless mínimas e leves:** `api/` continua com 3 funções em memória, sem banco e sem estado persistente; a única mudança foi aceitar os campos `language`, `vibe` e `hostUid` no registro da sala.
 - **Sem build pesado:** `tsc + vite` em ~2 s; nada de geração de imagem, OCR ou processamento no servidor.
@@ -105,11 +117,14 @@ voice-rooms/
 │   │   ├── types.ts      # tipos + constantes (avatars, temas, idades, idiomas, vibes)
 │   │   ├── auth.ts       # autenticação local: contas, hash, UID, sessão
 │   │   ├── gifts.ts      # catálogo de presentes
+│   │   ├── level.ts      # nível e XP (local, sem API)
 │   │   ├── profile.ts    # moedas e sala própria (localStorage)
 │   │   ├── roomsApi.ts   # cliente da API + fallback local
 │   │   └── voice.ts      # motor WebRTC/PeerJS (mesh, assentos, fala)
 │   └── components/
 │       ├── icons.tsx     # ícones SVG, selo de avatar e desenhos dos presentes
+│       ├── Mascot.tsx    # mascote do Fallou (SVG, 3 cores)
+│       ├── RechargeModal.tsx # recarga de moedas (tema próprio dourado)
 │       ├── AuthScreen.tsx # tela de acesso, cadastro, Privacidade e Termos
 │       ├── Lobby.tsx     # lista de salas, filtros, criar, perfil, recarga
 │       └── RoomView.tsx  # palco, vídeo, áudio, chat, presentes, ranking

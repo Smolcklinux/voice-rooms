@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { GiftEvent, Profile, RoomInfo } from '../lib/types';
 import { randomUid } from '../lib/types';
-import { GIFT_CATALOG, RECHARGE_OPTIONS } from '../lib/gifts';
+import { GIFT_CATALOG } from '../lib/gifts';
+import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import { VoiceEngine } from '../lib/voice';
 import type { PeerState, RoomSnapshot } from '../lib/voice';
 import { reportGift } from '../lib/roomsApi';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
+import RechargeModal from './RechargeModal';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -13,6 +15,7 @@ interface RoomViewProps {
   coins: number;
   isHost: boolean;
   onCoinsChange: (n: number) => void;
+  onAwardXp: (n: number) => void;
   onLeave: () => void;
 }
 
@@ -89,7 +92,7 @@ function VideoTile({
     <button
       onClick={onSelect}
       className={`relative flex aspect-square flex-col items-center justify-center overflow-hidden rounded-2xl ring-2 transition ${
-        peer.speaking ? 'speaking' : 'ring-white/10'
+        peer.speaking ? 'speaking' : 'ring-paper/10'
       } ${selected ? 'ring-brand' : ''}`}
       style={{ background: peer.meta.color + '33' }}
     >
@@ -114,15 +117,15 @@ function VideoTile({
           playsInline
         />
       )}
-      <span className="absolute bottom-1 left-1 right-1 flex items-center justify-center gap-1 truncate rounded-full bg-black/60 px-2 py-0.5 text-center text-[11px] font-bold">
-        {peer.meta.isHost && <Icon name="crown" size={12} className="shrink-0 text-amber-300" />}
+      <span className="absolute bottom-1 left-1 right-1 flex items-center justify-center gap-1 truncate rounded-full bg-inkdeep/70 px-2 py-0.5 text-center text-[11px] font-bold">
+        {peer.meta.isHost && <Icon name="crown" size={12} className="shrink-0 text-mist" />}
         <span className="truncate">{peer.meta.name}</span>
       </span>
-      <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-black/60 text-white">
+      <span className="absolute right-1 top-1 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
         <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={13} />
       </span>
       {peer.speaking && (
-        <span className="absolute left-1 top-1 rounded-full bg-emerald-500 px-1.5 py-0.5 text-[10px] font-bold text-white">
+        <span className="absolute left-1 top-1 rounded-full bg-paper/15 px-1.5 py-0.5 text-[10px] font-bold text-paper">
           FALANDO
         </span>
       )}
@@ -132,9 +135,10 @@ function VideoTile({
 
 type Tab = 'chat' | 'gifts' | 'ranking';
 
-export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onLeave }: RoomViewProps) {
+export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave }: RoomViewProps) {
   const engineRef = useRef<VoiceEngine | null>(null);
   const startedRef = useRef(false);
+  const awardedJoinRef = useRef(false);
   const audioEls = useRef(new Map<string, HTMLAudioElement>());
   const [snap, setSnap] = useState<RoomSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -193,6 +197,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       onSnapshot: (s) => {
         setSnap(s);
         setJoining(false);
+        // +XP por entrar na sala (uma única vez por entrada).
+        if (!awardedJoinRef.current) {
+          awardedJoinRef.current = true;
+          onAwardXp(XP_PER_ROOM_JOIN);
+        }
       },
       onError: (msg) => {
         setError(msg);
@@ -301,6 +310,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       return;
     }
     onCoinsChange(coins - gift.price);
+    onAwardXp(XP_PER_GIFT);
     const event: GiftEvent = {
       id: randomUid(),
       giftId: gift.id,
@@ -337,14 +347,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   if (error) {
     return (
       <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
-        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-rose-500/20 text-rose-300">
+        <div className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/10 text-paper">
           <Icon name="close" size={28} />
         </div>
-        <h2 className="mt-4 text-xl font-bold text-white">Não foi possível entrar na sala</h2>
-        <p className="mt-2 max-w-sm text-sm text-purple-200/70">{error}</p>
+        <h2 className="mt-4 text-xl font-bold text-paper">Não foi possível entrar na sala</h2>
+        <p className="mt-2 max-w-sm text-sm text-faint/70">{error}</p>
         <button
           onClick={onLeave}
-          className="mt-6 rounded-full bg-brand px-6 py-3 text-sm font-bold text-white active:scale-95"
+          className="mt-6 rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95"
         >
           Voltar ao lobby
         </button>
@@ -362,31 +372,31 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       }}
     >
       {/* topo da sala */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-ink/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           <button
             onClick={onLeave}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-white/10 text-lg text-white active:scale-95"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-lg text-paper active:scale-95"
             aria-label="Sair da sala"
           >
             ←
           </button>
           <div className="min-w-0 flex-1">
-            <p className="truncate font-bold text-white">{room.name}</p>
-            <p className="truncate text-xs text-purple-200/60">
+            <p className="truncate font-bold text-paper">{room.name}</p>
+            <p className="truncate text-xs text-faint/60">
               {room.topic} • {peers.length} na sala • Código{' '}
-              <button onClick={() => void copyCode()} className="font-bold text-purple-300">
+              <button onClick={() => void copyCode()} className="font-bold text-mist">
                 {room.code} {copied ? 'Copiado' : ''}
               </button>
             </p>
           </div>
-          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-rose-500/20 px-2.5 py-1 text-xs font-bold text-rose-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+          <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-bold text-paper">
+            <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
             AO VIVO
           </span>
           <button
             onClick={() => setShowRecharge(true)}
-            className="flex shrink-0 items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1.5 text-sm font-bold text-amber-300 ring-1 ring-amber-400/40 active:scale-95"
+            className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
           >
             <Icon name="coins" size={16} />
             {coins.toLocaleString('pt-BR')}
@@ -396,12 +406,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
       <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-40 pt-4">
         {joining && (
-          <div className="rounded-2xl bg-panel p-6 text-center ring-1 ring-white/10">
-            <div className="mx-auto flex h-12 w-12 animate-pulse items-center justify-center rounded-full bg-brand/20 text-purple-300">
+          <div className="rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
+            <div className="mx-auto flex h-12 w-12 animate-pulse items-center justify-center rounded-full bg-paper/10 text-mist">
               <Icon name="mic" size={24} />
             </div>
-            <p className="mt-2 font-bold text-white">Entrando na sala...</p>
-            <p className="mt-1 text-sm text-purple-200/60">
+            <p className="mt-2 font-bold text-paper">Entrando na sala...</p>
+            <p className="mt-1 text-sm text-faint/60">
               Ligando microfone e câmera e conectando com os participantes.
             </p>
           </div>
@@ -411,7 +421,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         {audioBlocked.size > 0 && (
           <button
             onClick={unlockAllAudio}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400/15 px-4 py-3 text-sm font-bold text-amber-300 ring-1 ring-amber-400/50 active:scale-[0.99]"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-mist ring-1 ring-paper/30 active:scale-[0.99]"
           >
             <Icon name="volume" size={18} />
             O navegador bloqueou o som — toque aqui para ativar o áudio
@@ -420,11 +430,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
         {/* palco */}
         <div className="mt-4 flex items-center justify-between">
-          <h2 className="flex items-center gap-2 text-sm font-bold text-purple-200/80">
+          <h2 className="flex items-center gap-2 text-sm font-bold text-faint/80">
             <Icon name="users" size={16} />
             PALCO ({stage.length}/8)
           </h2>
-          <span className="text-xs text-purple-200/50">toque num participante para interagir</span>
+          <span className="text-xs text-faint/50">toque num participante para interagir</span>
         </div>
         <div className="mt-2 grid grid-cols-4 gap-2">
           {stage.map((p) => {
@@ -447,7 +457,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             stage.length > 0 && stage.length % 4 !== 0 ? (
               <div
                 key={'empty-' + i}
-                className="flex aspect-square items-center justify-center rounded-2xl bg-white/[0.03] text-2xl text-purple-200/30 ring-1 ring-white/5"
+                className="flex aspect-square items-center justify-center rounded-2xl bg-paper/[0.03] text-2xl text-faint/30 ring-1 ring-paper/5"
               >
                 +
               </div>
@@ -458,7 +468,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         {/* plateia */}
         {audience.length > 0 && (
           <>
-            <h2 className="mt-5 flex items-center gap-2 text-sm font-bold text-purple-200/80">
+            <h2 className="mt-5 flex items-center gap-2 text-sm font-bold text-faint/80">
               <Icon name="users" size={16} />
               PLATEIA ({audience.length})
             </h2>
@@ -468,12 +478,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   key={p.meta.peerId}
                   onClick={() => setSelectedPeer(p.meta.peerId)}
                   className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-sm font-bold ring-1 active:scale-95 ${
-                    selectedPeer === p.meta.peerId ? 'bg-brand/30 ring-brand' : 'bg-panel ring-white/10'
+                    selectedPeer === p.meta.peerId ? 'bg-paper/10 ring-brand' : 'bg-panel ring-paper/10'
                   } ${p.speaking ? 'speaking' : ''}`}
                 >
                   <AvatarBadge name={p.meta.name} color={p.meta.color} size={26} fontSize={12} />
                   {p.meta.name}
-                  {!p.meta.micOn && <Icon name="micOff" size={14} className="text-rose-300" />}
+                  {!p.meta.micOn && <Icon name="micOff" size={14} className="text-paper" />}
                 </button>
               ))}
             </div>
@@ -482,7 +492,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
         {/* ações sobre o participante selecionado */}
         {selectedPeer && (
-          <div className="mt-4 animate-pop-in rounded-2xl bg-panel2 p-4 ring-1 ring-brand/50">
+          <div className="mt-4 animate-pop-in rounded-2xl bg-panel2 p-4 ring-1 ring-paper/30">
             {(() => {
               const p = peers.find((x) => x.meta.peerId === selectedPeer);
               if (!p) return null;
@@ -493,16 +503,16 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   <div className="flex flex-wrap items-center gap-2">
                     <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} />
                     <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 truncate font-bold text-white">
+                      <p className="flex items-center gap-1.5 truncate font-bold text-paper">
                         {p.meta.name}
                         {p.meta.isHost && (
-                          <span className="flex items-center gap-1 text-xs font-bold text-amber-300">
+                          <span className="flex items-center gap-1 text-xs font-bold text-mist">
                             <Icon name="crown" size={13} />
                             Host
                           </span>
                         )}
                       </p>
-                      <p className="text-xs text-purple-200/60">
+                      <p className="text-xs text-faint/60">
                         {p.meta.seat < 8 ? 'No palco' : 'Na plateia'} •{' '}
                         {p.meta.micOn ? 'Mic ligado' : 'Mic desligado'}
                       </p>
@@ -514,7 +524,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                           setTab('gifts');
                           setSelectedPeer(null);
                         }}
-                        className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-white active:scale-95"
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         <Icon name="gift" size={16} />
                         Presentear
@@ -527,7 +537,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                             engineRef.current?.hostMute(p.meta.peerId);
                             showToast(`${p.meta.name} foi mutado`);
                           }}
-                          className="flex items-center gap-1.5 rounded-full bg-white/10 px-4 py-2 text-sm font-bold active:scale-95"
+                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold active:scale-95"
                         >
                           <Icon name="micOff" size={15} />
                           Mutar
@@ -538,7 +548,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                             setSelectedPeer(null);
                             showToast(`${p.meta.name} foi expulso`);
                           }}
-                          className="rounded-full bg-rose-600 px-4 py-2 text-sm font-bold text-white active:scale-95"
+                          className="rounded-full bg-paper/15 px-4 py-2 text-sm font-bold text-paper active:scale-95"
                         >
                           Expulsar
                         </button>
@@ -546,15 +556,15 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     )}
                     <button
                       onClick={() => setSelectedPeer(null)}
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-white/5 text-sm font-bold active:scale-95"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-paper/5 text-sm font-bold active:scale-95"
                       aria-label="Fechar"
                     >
                       <Icon name="close" size={16} />
                     </button>
                   </div>
                   {!isSelf && (
-                    <div className="mt-3 border-t border-white/10 pt-3">
-                      <p className="text-xs font-bold text-purple-200/70">
+                    <div className="mt-3 border-t border-paper/10 pt-3">
+                      <p className="text-xs font-bold text-faint/70">
                         Volume de {p.meta.name}
                       </p>
                       <div className="mt-2 flex items-center gap-3">
@@ -562,8 +572,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                           onClick={() => togglePeerMuted(p.meta.peerId)}
                           className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${
                             setting.muted
-                              ? 'bg-rose-500/80 text-white ring-rose-400'
-                              : 'bg-white/10 text-white ring-white/20'
+                              ? 'bg-paper/20 text-paper ring-paper/30'
+                              : 'bg-paper/10 text-paper ring-paper/20'
                           }`}
                           aria-label={setting.muted ? 'Ativar som deste participante' : 'Silenciar este participante'}
                         >
@@ -576,10 +586,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                           value={Math.round(setting.volume * 100)}
                           disabled={setting.muted}
                           onChange={(e) => setPeerVolume(p.meta.peerId, Number(e.target.value) / 100)}
-                          className="flex-1 accent-fuchsia-500 disabled:opacity-40"
+                          className="flex-1 accent-paper disabled:opacity-40"
                           aria-label={`Volume de ${p.meta.name}`}
                         />
-                        <span className="w-10 text-right text-xs font-bold text-purple-200/80">
+                        <span className="w-10 text-right text-xs font-bold text-faint/80">
                           {setting.muted ? 'Mudo' : `${Math.round(setting.volume * 100)}%`}
                         </span>
                       </div>
@@ -592,8 +602,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         )}
 
         {/* abas: chat / presentes / ranking */}
-        <div className="mt-5 overflow-hidden rounded-2xl bg-panel ring-1 ring-white/10">
-          <div className="flex border-b border-white/10">
+        <div className="mt-5 overflow-hidden rounded-2xl bg-panel ring-1 ring-paper/10">
+          <div className="flex border-b border-paper/10">
             {(
               [
                 ['chat', 'Chat', 'chat'],
@@ -605,7 +615,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 key={key}
                 onClick={() => setTab(key)}
                 className={`flex flex-1 items-center justify-center gap-2 py-3 text-sm font-bold ${
-                  tab === key ? 'bg-brand/25 text-white' : 'text-purple-200/60'
+                  tab === key ? 'bg-paper/10 text-paper' : 'text-faint/60'
                 }`}
               >
                 <Icon name={icon} size={16} />
@@ -618,13 +628,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             <div className="flex h-64 flex-col">
               <div className="flex-1 overflow-y-auto px-4 py-3">
                 {(snap?.chat ?? []).length === 0 && (
-                  <p className="text-center text-sm text-purple-200/50">
+                  <p className="text-center text-sm text-faint/50">
                     Ninguém falou nada ainda. Diga oi!
                   </p>
                 )}
                 {(snap?.chat ?? []).map((m) =>
                   m.system ? (
-                    <p key={m.id} className="py-1 text-center text-xs text-purple-300/70">
+                    <p key={m.id} className="py-1 text-center text-xs text-mist/70">
                       {m.text}
                     </p>
                   ) : (
@@ -632,13 +642,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                       <span style={{ color: m.color }} className="font-bold">
                         {m.from}:
                       </span>{' '}
-                      <span className="text-purple-50">{m.text}</span>
+                      <span className="text-paper">{m.text}</span>
                     </p>
                   ),
                 )}
                 <div ref={chatEndRef} />
               </div>
-              <div className="flex gap-2 border-t border-white/10 p-3">
+              <div className="flex gap-2 border-t border-paper/10 p-3">
                 <input
                   value={chatText}
                   onChange={(e) => setChatText(e.target.value)}
@@ -647,11 +657,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   }}
                   placeholder="Escreva uma mensagem..."
                   maxLength={200}
-                  className="flex-1 rounded-full bg-ink px-4 py-2.5 text-sm outline-none ring-1 ring-white/10 placeholder:text-purple-200/40 focus:ring-brand"
+                  className="flex-1 rounded-full bg-ink px-4 py-2.5 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                 />
                 <button
                   onClick={sendChat}
-                  className="flex items-center gap-1.5 rounded-full bg-brand px-5 text-sm font-bold text-white active:scale-95"
+                  className="flex items-center gap-1.5 rounded-full bg-panel2 px-5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
                 >
                   <Icon name="send" size={15} />
                   Enviar
@@ -662,10 +672,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
           {tab === 'gifts' && (
             <div className="p-4">
-              <p className="flex flex-wrap items-center gap-2 text-sm text-purple-200/70">
+              <p className="flex flex-wrap items-center gap-2 text-sm text-faint/70">
                 Presente para:
                 {targetPeer && (
-                  <span className="flex items-center gap-2 font-bold text-white">
+                  <span className="flex items-center gap-2 font-bold text-paper">
                     <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} />
                     {targetPeer.meta.name}
                   </span>
@@ -678,18 +688,18 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     key={g.id}
                     onClick={() => sendGift(g.id)}
                     disabled={!targetPeer}
-                    className="flex flex-col items-center rounded-xl bg-ink px-1 py-3 ring-1 ring-white/10 transition active:scale-90 disabled:opacity-40"
+                    className="flex flex-col items-center rounded-xl bg-ink px-1 py-3 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
                   >
                     <GiftIcon icon={g.icon} color={g.color} size={34} />
-                    <span className="mt-1 text-[11px] font-bold text-white">{g.name}</span>
-                    <span className="flex items-center gap-1 text-[11px] font-bold text-amber-300">
+                    <span className="mt-1 text-[11px] font-bold text-paper">{g.name}</span>
+                    <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
                       <Icon name="coins" size={11} />
                       {g.price}
                     </span>
                   </button>
                 ))}
               </div>
-              <p className="mt-3 text-xs leading-relaxed text-purple-200/50">
+              <p className="mt-3 text-xs leading-relaxed text-faint/50">
                 O presente anima na tela de todo mundo na sala e conta no ranking. Suas moedas ficam salvas neste
                 aparelho.
               </p>
@@ -699,7 +709,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           {tab === 'ranking' && (
             <div className="p-4">
               {(snap?.leaderboard ?? []).length === 0 ? (
-                <p className="py-4 text-center text-sm text-purple-200/50">
+                <p className="py-4 text-center text-sm text-faint/50">
                   Ninguém recebeu presentes ainda. Seja o primeiro!
                 </p>
               ) : (
@@ -707,23 +717,23 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   {(snap?.leaderboard ?? []).map((entry, i) => (
                     <li
                       key={entry.name}
-                      className="flex items-center gap-3 rounded-xl bg-ink px-4 py-3 ring-1 ring-white/10"
+                      className="flex items-center gap-3 rounded-xl bg-ink px-4 py-3 ring-1 ring-paper/10"
                     >
-                      <span className="w-8 text-center text-sm font-bold text-purple-200/80">
+                      <span className="w-8 text-center text-sm font-bold text-faint/80">
                         {i + 1}º
                       </span>
                       <AvatarBadge name={entry.name} color={entry.color} size={32} fontSize={14} />
-                      <span className="flex-1 truncate font-bold text-white">{entry.name}</span>
-                      <span className="flex items-center gap-1 text-sm font-bold text-amber-300">
+                      <span className="flex-1 truncate font-bold text-paper">{entry.name}</span>
+                      <span className="flex items-center gap-1 text-sm font-bold text-mist">
                         <Icon name="coins" size={14} />
                         {entry.total.toLocaleString('pt-BR')}
                       </span>
-                      <span className="text-xs text-purple-200/60">{entry.count} presentes</span>
+                      <span className="text-xs text-faint/60">{entry.count} presentes</span>
                     </li>
                   ))}
                 </ol>
               )}
-              <p className="mt-3 text-xs text-purple-200/50">
+              <p className="mt-3 text-xs text-faint/50">
                 Ranking da sala em tempo real, somando todos os presentes recebidos.
               </p>
             </div>
@@ -736,7 +746,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         {floats.map((f) => (
           <span
             key={f.id}
-            className="gift-float absolute bottom-24 drop-shadow-[0_0_12px_rgba(168,85,247,0.8)]"
+            className="gift-float absolute bottom-24 drop-shadow-[0_0_12px_rgba(238,241,246,0.3)]"
             style={{ left: `${f.left}%` }}
           >
             <GiftIcon icon={f.icon} color={f.color} size={48} />
@@ -745,12 +755,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       </div>
 
       {/* controles fixos */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-white/10 bg-ink/95 backdrop-blur">
+      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center justify-center gap-3 px-4 py-3">
           <button
             onClick={toggleMic}
-            className={`flex h-12 w-12 items-center justify-center rounded-full text-white ring-1 active:scale-90 ${
-              micOn ? 'bg-white/10 ring-white/20' : 'bg-rose-600 ring-rose-400'
+            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+              micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
             }`}
             aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
           >
@@ -758,8 +768,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
           <button
             onClick={toggleCam}
-            className={`flex h-12 w-12 items-center justify-center rounded-full text-white ring-1 active:scale-90 ${
-              camOn ? 'bg-white/10 ring-white/20' : 'bg-rose-600 ring-rose-400'
+            className={`flex h-12 w-12 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
+              camOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
             }`}
             aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
           >
@@ -767,14 +777,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
           <button
             onClick={() => void engineRef.current?.switchCamera()}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/20 active:scale-90"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
             aria-label="Trocar câmera"
           >
             <Icon name="switchCamera" size={20} />
           </button>
           <button
             onClick={testSound}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10 text-white ring-1 ring-white/20 active:scale-90"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
             aria-label="Testar som"
             title="Testar som"
           >
@@ -782,22 +792,22 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </button>
           <button
             onClick={() => setTab('gifts')}
-            className="flex h-12 w-12 items-center justify-center rounded-full bg-brand text-white shadow-lg shadow-fuchsia-900/50 active:scale-90"
+            className="flex h-12 w-12 items-center justify-center rounded-full bg-brand text-paper shadow-lg shadow-inkdeep/40 active:scale-90"
             aria-label="Enviar presente"
           >
             <Icon name="gift" size={20} />
           </button>
           <button
             onClick={onLeave}
-            className="rounded-full bg-rose-600 px-5 py-3 text-sm font-bold text-white active:scale-95"
+            className="rounded-full bg-paper/15 px-5 py-3 text-sm font-bold text-paper active:scale-95"
           >
             Sair
           </button>
         </div>
-        <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-purple-200/40">
+        <p className="flex items-center justify-center gap-1.5 pb-2 text-center text-[11px] text-faint/40">
           {micOn ? 'Mic ligado' : 'Mic desligado'} • {camOn ? 'Câmera ligada' : 'Câmera desligada'}
           {isHost && (
-            <span className="flex items-center gap-1 text-amber-300">
+            <span className="flex items-center gap-1 text-mist">
               <Icon name="crown" size={11} />
               Você é o host
             </span>
@@ -805,48 +815,21 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         </p>
       </div>
 
-      {/* modal recarga */}
+      {/* modal recarga (tema próprio dourado) */}
       {showRecharge && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
-            <h3 className="flex items-center gap-2 text-lg font-bold text-white">
-              <Icon name="coins" size={20} className="text-amber-300" />
-              Recarregar moedas
-            </h3>
-            <p className="mt-1 text-sm text-purple-200/70">
-              Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece.
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {RECHARGE_OPTIONS.map((amount) => (
-                <button
-                  key={amount}
-                  onClick={() => {
-                    onCoinsChange(coins + amount);
-                    setShowRecharge(false);
-                    showToast(`+${amount} moedas adicionadas (recarga simulada)`);
-                  }}
-                  className="rounded-xl bg-amber-400/15 px-4 py-4 font-bold text-amber-300 ring-1 ring-amber-400/40 active:scale-95"
-                >
-                  <span className="flex items-center justify-center gap-1.5">
-                    <Icon name="coins" size={16} />
-                    {amount.toLocaleString('pt-BR')}
-                  </span>
-                  <span className="block text-xs font-normal text-amber-200/60">moedas</span>
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => setShowRecharge(false)}
-              className="mt-4 w-full rounded-xl bg-white/10 py-3 text-sm font-bold active:scale-95"
-            >
-              Fechar
-            </button>
-          </div>
-        </div>
+        <RechargeModal
+          coins={coins}
+          onRecharge={(amount) => {
+            onCoinsChange(coins + amount);
+            setShowRecharge(false);
+            showToast(`+${amount} moedas adicionadas (recarga simulada)`);
+          }}
+          onClose={() => setShowRecharge(false)}
+        />
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-white px-4 py-2 text-sm font-bold text-black shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}
         </div>
       )}

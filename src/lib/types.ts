@@ -15,6 +15,8 @@ export interface Profile {
   interests?: string[];
   language?: Language;
   vibe?: string;
+  /** XP acumulado (nível/progresso, 100% local). */
+  xp?: number;
 }
 
 export interface RoomInfo {

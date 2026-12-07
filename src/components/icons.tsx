@@ -212,7 +212,7 @@ export function AvatarBadge({
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
   return (
     <span
-      className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-white"
+      className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-paper"
       style={{ background: color, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}
     >
       {initial}
@@ -239,7 +239,7 @@ export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: stri
             <circle cx="9" cy="15.5" r="3.6" />
             <circle cx="15" cy="15.5" r="3.6" />
           </g>
-          <circle cx="12" cy="11" r="3" fill="#ffffff" opacity="0.9" />
+          <circle cx="12" cy="11" r="3" fill="#eef1f6" opacity="0.9" />
           <path d="M12 18.5V22" stroke="#22c55e" strokeWidth="2" strokeLinecap="round" />
         </svg>
       );
@@ -259,7 +259,7 @@ export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: stri
             d="M2 10.5c2.5-2.6 6-2.6 10 0 4-2.6 7.5-2.6 10 0-1 4.8-4.5 8-10 8s-9-3.2-10-8z"
             fill={color}
           />
-          <path d="M8 13.5h8" stroke="#ffffff" strokeWidth="1.4" strokeLinecap="round" opacity="0.8" />
+          <path d="M8 13.5h8" stroke="#eef1f6" strokeWidth="1.4" strokeLinecap="round" opacity="0.8" />
         </svg>
       );
     case 'beer':
@@ -269,7 +269,7 @@ export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: stri
           <path d="M16 7h1.5a2.5 2.5 0 0 1 0 5H16" fill="none" stroke={color} strokeWidth="2" />
           <circle cx="9" cy="4" r="1.4" fill={color} />
           <circle cx="12.5" cy="3" r="1.4" fill={color} />
-          <path d="M8.5 11h5" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" opacity="0.85" />
+          <path d="M8.5 11h5" stroke="#eef1f6" strokeWidth="1.6" strokeLinecap="round" opacity="0.85" />
         </svg>
       );
     case 'cake':
@@ -310,14 +310,14 @@ export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: stri
             d="M12 2c3 2.2 4.5 5.8 4.5 9.2L19 14l-3.4.6c-.8 2.4-2 3.9-3.6 4.9-1.6-1-2.8-2.5-3.6-4.9L5 14l2.5-2.8C7.5 7.8 9 4.2 12 2z"
             fill={color}
           />
-          <circle cx="12" cy="9.5" r="2" fill="#ffffff" opacity="0.85" />
+          <circle cx="12" cy="9.5" r="2" fill="#eef1f6" opacity="0.85" />
         </svg>
       );
     case 'diamond':
       return (
         <svg {...common}>
           <path d="M7 3h10l4 6-9 12L3 9l4-6z" fill={color} />
-          <path d="M3 9h18M12 21L8.5 9 12 3l3.5 6L12 21" stroke="#ffffff" strokeWidth="1" fill="none" opacity="0.7" />
+          <path d="M3 9h18M12 21L8.5 9 12 3l3.5 6L12 21" stroke="#eef1f6" strokeWidth="1" fill="none" opacity="0.7" />
         </svg>
       );
     case 'castle':
@@ -333,7 +333,7 @@ export function GiftIcon({ icon, color, size = 32 }: { icon: string; color: stri
       return (
         <svg {...common}>
           <circle cx="12" cy="12" r="9" fill={color} />
-          <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#ffffff">
+          <text x="12" y="16" textAnchor="middle" fontSize="11" fontWeight="bold" fill="#eef1f6">
             {icon.charAt(0).toUpperCase()}
           </text>
         </svg>

@@ -11,6 +11,7 @@ import {
   setSession,
   verifyPassword,
 } from '../lib/auth';
+import Mascot from './Mascot';
 
 type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'privacy' | 'terms';
 
@@ -19,62 +20,6 @@ type Pending =
   | { kind: 'social'; provider: AuthProvider }
   | null;
 
-/** Arte da tela de acesso (SVG próprio, sem emoji): palco com vozes e ondas de som. */
-function LoginArt() {
-  return (
-    <svg viewBox="0 0 390 300" className="h-full w-full" role="img" aria-label="Ilustração de uma sala de voz ao vivo">
-      <defs>
-        <linearGradient id="artBg" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#2b1650" />
-          <stop offset="55%" stopColor="#17102a" />
-          <stop offset="100%" stopColor="#0b0713" />
-        </linearGradient>
-        <linearGradient id="artRing" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0%" stopColor="#a855f7" />
-          <stop offset="100%" stopColor="#ec4899" />
-        </linearGradient>
-      </defs>
-      <rect width="390" height="300" fill="url(#artBg)" />
-      <circle cx="195" cy="150" r="118" fill="none" stroke="#a855f7" strokeOpacity="0.18" strokeWidth="1.5" />
-      <circle cx="195" cy="150" r="88" fill="none" stroke="#ec4899" strokeOpacity="0.22" strokeWidth="1.5" />
-      <circle cx="195" cy="150" r="58" fill="#a855f7" fillOpacity="0.14" />
-      {/* palco central com microfone */}
-      <circle cx="195" cy="150" r="44" fill="url(#artRing)" />
-      <g stroke="#ffffff" strokeWidth="4" strokeLinecap="round" fill="none">
-        <rect x="188" y="128" width="14" height="28" rx="7" fill="#ffffff" stroke="none" />
-        <path d="M180 152v4a15 15 0 0 0 30 0v-4" />
-        <line x1="195" y1="171" x2="195" y2="180" />
-      </g>
-      {/* participantes ao redor */}
-      <g>
-        <circle cx="92" cy="86" r="26" fill="#3b82f6" />
-        <text x="92" y="95" textAnchor="middle" fontSize="24" fontWeight="bold" fill="#ffffff">A</text>
-        <circle cx="298" cy="86" r="26" fill="#10b981" />
-        <text x="298" y="95" textAnchor="middle" fontSize="24" fontWeight="bold" fill="#ffffff">B</text>
-        <circle cx="72" cy="212" r="26" fill="#f59e0b" />
-        <text x="72" y="221" textAnchor="middle" fontSize="24" fontWeight="bold" fill="#ffffff">C</text>
-        <circle cx="318" cy="212" r="26" fill="#ef4444" />
-        <text x="318" y="221" textAnchor="middle" fontSize="24" fontWeight="bold" fill="#ffffff">D</text>
-      </g>
-      {/* ondas de som */}
-      <g fill="#a855f7">
-        <rect x="150" y="228" width="6" height="18" rx="3" opacity="0.9" />
-        <rect x="161" y="220" width="6" height="34" rx="3" opacity="0.7" />
-        <rect x="172" y="232" width="6" height="12" rx="3" opacity="0.9" />
-        <rect x="212" y="232" width="6" height="12" rx="3" opacity="0.9" />
-        <rect x="223" y="220" width="6" height="34" rx="3" opacity="0.7" />
-        <rect x="234" y="228" width="6" height="18" rx="3" opacity="0.9" />
-      </g>
-      {/* linhas de conexão */}
-      <g stroke="#a855f7" strokeOpacity="0.45" strokeWidth="1.5" strokeDasharray="4 4">
-        <line x1="112" y1="98" x2="158" y2="128" />
-        <line x1="278" y1="98" x2="232" y2="128" />
-        <line x1="92" y1="200" x2="158" y2="172" />
-        <line x1="298" y1="200" x2="232" y2="172" />
-      </g>
-    </svg>
-  );
-}
 
 function GoogleMark() {
   return (
@@ -97,7 +42,7 @@ function AppleMark() {
 
 function LastUsedBadge() {
   return (
-    <span className="rounded-full bg-emerald-400/20 px-2 py-0.5 text-[11px] font-bold text-emerald-300 ring-1 ring-emerald-400/40">
+    <span className="rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-paper/20">
       Último usado
     </span>
   );
@@ -235,7 +180,7 @@ export default function AuthScreen({
 
   const chip = (selected: boolean) =>
     `rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-      selected ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+      selected ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
     }`;
 
   const goBack = () => {
@@ -249,18 +194,18 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-purple-200/80 active:scale-95">
+          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
             ← Voltar para o acesso
           </button>
-          <h1 className="mt-4 text-xl font-bold text-white">
+          <h1 className="mt-4 text-xl font-bold text-paper">
             {step === 'privacy' ? 'Privacidade' : 'Termos de Uso'}
           </h1>
-          <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-purple-100/80">
+          <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-mist/80">
             {step === 'privacy' ? PRIVACY_TEXT : TERMS_TEXT}
           </p>
           <button
             onClick={goBack}
-            className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-bold text-white active:scale-95"
+            className="mt-6 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
           >
             Voltar
           </button>
@@ -274,22 +219,22 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <h1 className="text-xl font-bold text-white">Conte um pouco sobre você</h1>
-          <p className="mt-1 text-sm text-purple-200/70">
+          <h1 className="text-xl font-bold text-paper">Conte um pouco sobre você</h1>
+          <p className="mt-1 text-sm text-faint/70">
             Usamos esses dados para mostrar as salas certas para você. Você pode mudar depois no perfil.
           </p>
 
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">NOME</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">NOME</label>
           <input
             data-testid="input-name"
             value={name}
             onChange={(e) => setName(e.target.value.slice(0, 20))}
             placeholder="Como você quer ser chamado?"
             maxLength={20}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
 
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">FAIXA ETÁRIA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">FAIXA ETÁRIA</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {AGE_RANGES.map((a) => (
               <button key={a} data-testid={`age-${a}`} onClick={() => setAgeRange(a)} className={chip(ageRange === a)}>
@@ -298,7 +243,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">INTERESSES</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">INTERESSES</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {INTERESTS.map((tag) => (
               <button
@@ -312,7 +257,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">IDIOMA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">IDIOMA</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {LANGUAGES.map((l) => (
               <button
@@ -326,7 +271,7 @@ export default function AuthScreen({
             ))}
           </div>
 
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">VIBE DA SALA QUE VOCÊ PROCURA</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">VIBE DA SALA QUE VOCÊ PROCURA</label>
           <div className="mt-2 flex flex-wrap gap-2">
             {VIBES.map((v) => (
               <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
@@ -335,16 +280,16 @@ export default function AuthScreen({
             ))}
           </div>
 
-          {onboardingError && <p className="mt-4 text-sm text-rose-300">{onboardingError}</p>}
+          {onboardingError && <p className="mt-4 text-sm text-paper">{onboardingError}</p>}
           <button
             data-testid="btn-finish-onboarding"
             onClick={() => void finishOnboarding()}
             disabled={busy}
-            className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-white disabled:opacity-50 active:scale-95"
+            className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Criando sua conta...' : 'Criar minha conta'}
           </button>
-          <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-purple-200/70 active:scale-95">
+          <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-faint/70 active:scale-95">
             Voltar
           </button>
         </div>
@@ -357,24 +302,24 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-purple-200/80 active:scale-95">
+          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
             ← Voltar
           </button>
-          <h1 className="mt-4 text-xl font-bold text-white">
+          <h1 className="mt-4 text-xl font-bold text-paper">
             Continuar com {socialProvider === 'google' ? 'Google' : 'Apple'}
           </h1>
-          <p className="mt-1 text-sm text-purple-200/70">
+          <p className="mt-1 text-sm text-faint/70">
             Login local de demonstração: informe seu nome para criar o perfil. O login social real via OAuth ainda
             não está conectado.
           </p>
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">NOME</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">NOME</label>
           <input
             data-testid="input-social-name"
             value={name}
             onChange={(e) => setName(e.target.value.slice(0, 20))}
             placeholder="Como você quer ser chamado?"
             maxLength={20}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
           <button
             data-testid="btn-social-name-continue"
@@ -382,7 +327,7 @@ export default function AuthScreen({
               if (name.trim().length < 2) return;
               setStep('onboarding');
             }}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-white active:scale-95"
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper active:scale-95"
           >
             Continuar
           </button>
@@ -396,14 +341,14 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="text-sm font-bold text-purple-200/80 active:scale-95">
+          <button onClick={goBack} className="text-sm font-bold text-faint/80 active:scale-95">
             ← Voltar
           </button>
-          <h1 className="mt-4 text-xl font-bold text-white">Continuar com e-mail</h1>
-          <p className="mt-1 text-sm text-purple-200/70">
+          <h1 className="mt-4 text-xl font-bold text-paper">Continuar com e-mail</h1>
+          <p className="mt-1 text-sm text-faint/70">
             Se o e-mail já tiver conta, validamos a senha. Se não tiver, criamos a conta na hora.
           </p>
-          <label className="mt-5 block text-xs font-bold text-purple-200/70">E-MAIL</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">E-MAIL</label>
           <input
             data-testid="input-email"
             type="email"
@@ -411,9 +356,9 @@ export default function AuthScreen({
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="voce@exemplo.com"
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          <label className="mt-4 block text-xs font-bold text-purple-200/70">SENHA</label>
+          <label className="mt-4 block text-xs font-bold text-faint/70">SENHA</label>
           <input
             data-testid="input-password"
             type="password"
@@ -421,18 +366,18 @@ export default function AuthScreen({
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Mínimo de 6 caracteres"
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          {emailError && <p className="mt-3 text-sm text-rose-300">{emailError}</p>}
+          {emailError && <p className="mt-3 text-sm text-paper">{emailError}</p>}
           <button
             data-testid="btn-email-continue"
             onClick={() => void continueWithEmail()}
             disabled={busy}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-white disabled:opacity-50 active:scale-95"
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Verificando...' : 'Continuar'}
           </button>
-          <p className="mt-4 text-center text-xs leading-relaxed text-purple-200/50">
+          <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
             Conta local de demonstração, guardada apenas neste aparelho. A senha é salva como hash, nunca em texto
             claro.
           </p>
@@ -445,18 +390,22 @@ export default function AuthScreen({
   return (
     <div className="min-h-full bg-ink">
       <div className="mx-auto flex min-h-full max-w-md flex-col">
-        <div className="h-[300px] shrink-0">
-          <LoginArt />
+        <div className="flex h-[300px] shrink-0 items-center justify-center">
+          <div className="relative flex items-center justify-center">
+            <div className="absolute h-56 w-56 rounded-full ring-1 ring-paper/10" />
+            <div className="absolute h-40 w-40 rounded-full ring-1 ring-paper/10" />
+            <Mascot size={150} />
+          </div>
         </div>
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
-          <p className="text-center text-lg font-bold text-white">Fallou Chat Voice</p>
-          <p className="mt-1 text-center text-sm text-purple-200/70">Salas de voz e vídeo ao vivo</p>
+          <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>
+          <p className="mt-1 text-center text-sm text-faint/70">Salas de voz e vídeo ao vivo</p>
 
           <div className="mt-6 flex flex-col gap-3">
             <button
               data-testid="btn-google"
               onClick={() => continueWithSocial('google')}
-              className="flex items-center justify-center gap-3 rounded-xl bg-white py-3.5 text-sm font-bold text-gray-800 active:scale-[0.98]"
+              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-bold text-paper active:scale-[0.98]"
             >
               <GoogleMark />
               Continuar com Google
@@ -465,7 +414,7 @@ export default function AuthScreen({
             <button
               data-testid="btn-apple"
               onClick={() => continueWithSocial('apple')}
-              className="flex items-center justify-center gap-3 rounded-xl bg-black py-3.5 text-sm font-bold text-white ring-1 ring-white/25 active:scale-[0.98]"
+              className="flex items-center justify-center gap-3 rounded-xl bg-panel py-3.5 text-sm font-bold text-paper ring-1 ring-paper/25 active:scale-[0.98]"
             >
               <AppleMark />
               Continuar com Apple
@@ -476,7 +425,7 @@ export default function AuthScreen({
           <button
             data-testid="link-email"
             onClick={() => setStep('email')}
-            className="mt-5 text-center text-sm font-bold text-purple-200/80 underline underline-offset-4 active:scale-95"
+            className="mt-5 text-center text-sm font-bold text-faint/80 underline underline-offset-4 active:scale-95"
           >
             Continuar com e-mail
             {lastMethod === 'email' && (
@@ -486,7 +435,7 @@ export default function AuthScreen({
             )}
           </button>
 
-          <div className="mt-auto pt-8 text-center text-xs text-purple-200/50">
+          <div className="mt-auto pt-8 text-center text-xs text-faint/50">
             <button data-testid="link-privacy" onClick={() => setStep('privacy')} className="font-bold underline underline-offset-4">
               Privacidade
             </button>

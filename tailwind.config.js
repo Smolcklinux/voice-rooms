@@ -4,12 +4,27 @@ export default {
   theme: {
     extend: {
       colors: {
-        ink: '#0b0713',
-        panel: '#17102a',
-        panel2: '#1f1538',
-        brand: '#a855f7',
-        brand2: '#ec4899',
-        gold: '#fbbf24',
+        // Tema principal: neutros cinza-azulados profundos (nunca preto/branco puros).
+        ink: '#141a24',
+        inkdeep: '#0b0f16',
+        panel: '#1c2534',
+        panel2: '#232f42',
+        // Texto: off-white (nunca #eef1f6).
+        paper: '#eef1f6',
+        mist: '#b8c1d1',
+        faint: '#93a1b5',
+        // ÚNICA cor de destaque do app: roxo profundo.
+        // Usada SOMENTE no botão principal de cada tela.
+        brand: '#7c3aed',
+        branddeep: '#6d28d9',
+        // Tema próprio da recarga: tons quentes/dourados escuros.
+        goldbg: '#1e1710',
+        goldpanel: '#2b2113',
+        goldpanel2: '#352917',
+        gold: '#e0a93e',
+        goldsoft: '#f2d492',
+        goldtext: '#f4e9d2',
+        goldmist: '#c9b48a',
       },
       animation: {
         'float-up': 'floatUp 2.6s ease-out forwards',
@@ -28,8 +43,8 @@ export default {
           '100%': { transform: 'scale(1)', opacity: '1' },
         },
         pulseRing: {
-          '0%': { boxShadow: '0 0 0 0 rgba(168, 85, 247, 0.55)' },
-          '100%': { boxShadow: '0 0 0 14px rgba(168, 85, 247, 0)' },
+          '0%': { boxShadow: '0 0 0 0 rgba(238, 241, 246, 0.45)' },
+          '100%': { boxShadow: '0 0 0 14px rgba(238, 241, 246, 0)' },
         },
         wiggle: {
           '0%, 100%': { transform: 'rotate(-6deg)' },

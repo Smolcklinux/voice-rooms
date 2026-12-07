@@ -2,9 +2,11 @@ import { useEffect, useState } from 'react';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { deleteLocalRoom, fetchRooms, registerRoom } from '../lib/roomsApi';
-import { RECHARGE_OPTIONS } from '../lib/gifts';
+import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
+import Mascot from './Mascot';
+import RechargeModal from './RechargeModal';
 
 interface LobbyProps {
   profile: Profile;
@@ -135,6 +137,8 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
     showToast(`+${amount} moedas adicionadas (recarga simulada)`);
   };
 
+  const level = levelFromXp(profile.xp ?? 0);
+
   const filtered = rooms.filter(
     (r) =>
       (r.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -146,31 +150,31 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
   const filterChip = (active: boolean) =>
     `rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
-      active ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+      active ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
     }`;
 
   return (
     <div className="min-h-full bg-ink pb-24">
       {/* topo */}
-      <header className="sticky top-0 z-30 border-b border-white/10 bg-ink/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-brand text-white">
-            <Icon name="mic" size={22} />
-          </div>
+          <Mascot size={40} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-bold leading-tight text-white">Fallou Chat Voice</h1>
-            <p className="text-xs text-purple-200/60">Salas de voz e vídeo ao vivo</p>
+            <h1 className="truncate text-xl font-bold leading-tight text-paper">Fallou Chat Voice</h1>
+            <p className="text-xs text-faint/60">Salas de voz e vídeo ao vivo</p>
           </div>
           <button
+            data-testid="btn-coins"
             onClick={() => setShowRecharge(true)}
-            className="flex items-center gap-1.5 rounded-full bg-amber-400/15 px-3 py-1.5 text-sm font-bold text-amber-300 ring-1 ring-amber-400/40 active:scale-95"
+            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
           >
             <Icon name="coins" size={16} />
             {coins.toLocaleString('pt-BR')}
           </button>
           <button
+            data-testid="btn-profile"
             onClick={() => setShowProfile(true)}
-            className="rounded-full ring-2 ring-white/20 active:scale-95"
+            className="rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
             <AvatarBadge name={profile.name} color={profile.color} size={40} />
@@ -180,23 +184,26 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
       <main className="mx-auto max-w-3xl px-4 pt-5">
         {/* boas-vindas */}
-        <div className="rounded-2xl bg-panel p-5 ring-1 ring-white/10">
-          <p className="text-lg font-bold text-white">Olá, {profile.name}</p>
-          <p className="mt-1 text-sm text-purple-100/80">
+        <div className="rounded-2xl bg-panel p-5 ring-1 ring-paper/10">
+          <p className="text-lg font-bold text-paper">{profile.name}</p>
+          <p className="mt-1 text-sm text-mist/80">
+            Nível {level.level} • {level.xpNeeded - level.xpInto} XP para o próximo nível
+          </p>
+          <p className="mt-1 text-sm text-mist/80">
             Entre numa sala ao vivo, suba no palco, converse por voz e vídeo e mande presentes para quem você curtir.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
               data-testid="btn-create-room"
               onClick={() => void openCreate()}
-              className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-white active:scale-95"
+              className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
             >
               <Icon name="plus" size={16} />
               Criar sala
             </button>
             <button
               onClick={() => void load()}
-              className="flex items-center gap-2 rounded-full bg-white/10 px-4 py-2.5 text-sm font-bold ring-1 ring-white/15 active:scale-95"
+              className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-bold ring-1 ring-paper/15 active:scale-95"
             >
               <Icon name="switchCamera" size={16} />
               Atualizar lista
@@ -206,15 +213,15 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
         {/* busca + código */}
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <div className="flex flex-1 items-center gap-2 rounded-xl bg-panel px-3 ring-1 ring-white/10 focus-within:ring-brand">
-            <span className="text-purple-200/50">
+          <div className="flex flex-1 items-center gap-2 rounded-xl bg-panel px-3 ring-1 ring-paper/10 focus-within:ring-paper/40">
+            <span className="text-faint/50">
               <Icon name="search" size={18} />
             </span>
             <input
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar sala por nome ou tema..."
-              className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-purple-200/40"
+              className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-faint/40"
             />
           </div>
           <div className="flex gap-2">
@@ -223,21 +230,21 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="Código da sala"
               maxLength={6}
-              className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold tracking-[0.2em] outline-none ring-1 ring-white/10 placeholder:text-purple-200/40 focus:ring-brand"
+              className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
             />
             <button
               onClick={() => void joinByCode()}
-              className="rounded-xl bg-brand px-4 py-3 text-sm font-bold text-white active:scale-95"
+              className="rounded-xl bg-panel2 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Entrar
             </button>
           </div>
         </div>
-        {joinError && <p className="mt-2 text-sm text-rose-300">{joinError}</p>}
+        {joinError && <p className="mt-2 text-sm text-paper">{joinError}</p>}
 
         {/* filtros por interesse, idioma e vibe (dados do cadastro) */}
-        <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-white/10">
-          <p className="text-xs font-bold text-purple-200/70">INTERESSE</p>
+        <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <p className="text-xs font-bold text-faint/70">INTERESSE</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {['Todas', ...ROOM_THEMES.map((t) => t.topic)].map((t) => (
               <button key={t} onClick={() => setFilterInterest(t)} className={filterChip(filterInterest === t)}>
@@ -245,7 +252,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs font-bold text-purple-200/70">IDIOMA</p>
+          <p className="mt-3 text-xs font-bold text-faint/70">IDIOMA</p>
           <div className="mt-2 flex flex-wrap gap-2">
             <button onClick={() => setFilterLanguage('all')} className={filterChip(filterLanguage === 'all')}>
               Todos
@@ -260,7 +267,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               </button>
             ))}
           </div>
-          <p className="mt-3 text-xs font-bold text-purple-200/70">VIBE</p>
+          <p className="mt-3 text-xs font-bold text-faint/70">VIBE</p>
           <div className="mt-2 flex flex-wrap gap-2">
             {['Todas', ...VIBES].map((v) => (
               <button key={v} onClick={() => setFilterVibe(v)} className={filterChip(filterVibe === v)}>
@@ -271,19 +278,19 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         </div>
 
         {/* lista de salas */}
-        <h2 className="mt-6 flex items-center gap-2 text-base font-bold text-purple-100">
-          <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+        <h2 className="mt-6 flex items-center gap-2 text-base font-bold text-mist">
+          <span className="h-2.5 w-2.5 rounded-full bg-paper/60" />
           Salas ao vivo
         </h2>
         {loading ? (
-          <p className="mt-4 text-sm text-purple-200/60">Carregando salas...</p>
+          <p className="mt-4 text-sm text-faint/60">Carregando salas...</p>
         ) : filtered.length === 0 ? (
-          <div className="mt-4 rounded-2xl bg-panel p-6 text-center ring-1 ring-white/10">
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-white/5 text-purple-200/60">
-              <Icon name="mic" size={24} />
+          <div className="mt-4 rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
+            <div className="mx-auto flex justify-center">
+              <Mascot size={88} />
             </div>
-            <p className="mt-3 font-bold text-white">Nenhuma sala por aqui ainda</p>
-            <p className="mt-1 text-sm text-purple-200/60">
+            <p className="mt-3 font-bold text-paper">Nenhuma sala por aqui ainda</p>
+            <p className="mt-1 text-sm text-faint/60">
               Crie a primeira sala e chame seus amigos com o código.
             </p>
           </div>
@@ -293,31 +300,31 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
               <button
                 key={room.code}
                 onClick={() => onJoin(room, false)}
-                className="group rounded-2xl bg-panel p-4 text-left ring-1 ring-white/10 transition hover:bg-panel2 hover:ring-brand/60 active:scale-[0.98]"
+                className="group rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 transition hover:bg-panel2 hover:ring-paper/30 active:scale-[0.98]"
               >
                 <div className="flex items-start gap-3">
                   <AvatarBadge name={room.name} color={room.color ?? '#a855f7'} size={48} fontSize={20} />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-bold text-white">{room.name}</p>
-                    <p className="text-xs text-purple-200/60">
+                    <p className="truncate font-bold text-paper">{room.name}</p>
+                    <p className="text-xs text-faint/60">
                       {room.topic} • Host: {room.hostName}
                     </p>
-                    <p className="mt-1 text-xs text-purple-200/60">
+                    <p className="mt-1 text-xs text-faint/60">
                       {LANGUAGES.find((l) => l.code === (room.language ?? 'pt-BR'))?.label ?? 'Português'} •{' '}
                       {room.vibe ?? 'Descontraída'}
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                      <span className="flex items-center gap-1.5 rounded-full bg-rose-500/20 px-2 py-0.5 font-bold text-rose-300">
-                        <span className="h-1.5 w-1.5 rounded-full bg-rose-400" />
+                      <span className="flex items-center gap-1.5 rounded-full bg-paper/10 px-2 py-0.5 font-bold text-paper">
+                        <span className="h-1.5 w-1.5 rounded-full bg-paper/60" />
                         AO VIVO
                       </span>
                       {room.isPrivate && (
-                        <span className="flex items-center gap-1 rounded-full bg-white/10 px-2 py-0.5 text-purple-200/80">
+                        <span className="flex items-center gap-1 rounded-full bg-paper/10 px-2 py-0.5 text-faint/80">
                           <Icon name="lock" size={12} />
                           Privada
                         </span>
                       )}
-                      <span className="text-purple-200/60">Código: {room.code}</span>
+                      <span className="text-faint/60">Código: {room.code}</span>
                     </div>
                   </div>
                 </div>
@@ -326,7 +333,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
           </div>
         )}
 
-        <p className="mt-8 text-center text-xs leading-relaxed text-purple-200/40">
+        <p className="mt-8 text-center text-xs leading-relaxed text-faint/40">
           Fallou Chat Voice • As salas usam conexão direta entre os participantes (WebRTC). Funciona melhor com até
           8 pessoas no palco. Presentes e moedas são simulados no seu aparelho.
         </p>
@@ -334,25 +341,25 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
       {/* modal criar sala */}
       {showCreate && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
-            <h3 className="text-lg font-bold text-white">Criar sua sala</h3>
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">NOME DA SALA</label>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">Criar sua sala</h3>
+            <label className="mt-4 block text-xs font-bold text-faint/70">NOME DA SALA</label>
             <input
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
               placeholder="Ex.: Noite de karaokê"
               maxLength={40}
-              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">TEMA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">TEMA</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {ROOM_THEMES.map((t) => (
                 <button
                   key={t.topic}
                   onClick={() => setRoomTopic(t.topic)}
                   className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-                    roomTopic === t.topic ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+                    roomTopic === t.topic ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
                   <span className="h-2.5 w-2.5 rounded-full" style={{ background: t.color }} />
@@ -360,35 +367,35 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">IDIOMA DA SALA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">IDIOMA DA SALA</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {LANGUAGES.map((l) => (
                 <button
                   key={l.code}
                   onClick={() => setRoomLanguage(l.code)}
                   className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-                    roomLanguage === l.code ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+                    roomLanguage === l.code ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
                   {l.label}
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">VIBE DA SALA</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">VIBE DA SALA</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {VIBES.map((v) => (
                 <button
                   key={v}
                   onClick={() => setRoomVibe(v)}
                   className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-                    roomVibe === v ? 'bg-brand text-white ring-brand' : 'bg-panel text-purple-100 ring-white/10'
+                    roomVibe === v ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
                   {v}
                 </button>
               ))}
             </div>
-            <label className="mt-4 flex cursor-pointer items-center justify-between rounded-xl bg-panel px-4 py-3 ring-1 ring-white/10">
+            <label className="mt-4 flex cursor-pointer items-center justify-between rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
               <span className="flex items-center gap-2 text-sm font-bold">
                 <Icon name="lock" size={16} />
                 Sala privada (só entra com o código)
@@ -397,20 +404,20 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 type="checkbox"
                 checked={roomPrivate}
                 onChange={(e) => setRoomPrivate(e.target.checked)}
-                className="h-5 w-5 accent-fuchsia-500"
+                className="h-5 w-5 accent-paper"
               />
             </label>
             <div className="mt-5 flex gap-2">
               <button
                 onClick={() => setShowCreate(false)}
-                className="flex-1 rounded-xl bg-white/10 py-3 text-sm font-bold active:scale-95"
+                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={() => void createRoom()}
                 disabled={creating}
-                className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-white disabled:opacity-50 active:scale-95"
+                className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
               >
                 {creating ? 'Criando...' : 'Criar e entrar'}
               </button>
@@ -421,30 +428,45 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
       {/* modal perfil */}
       {showProfile && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
-            <h3 className="text-lg font-bold text-white">Seu perfil</h3>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
               <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} />
               <div>
-                <p className="text-sm text-purple-200/70">
+                <p className="text-sm text-faint/70">
                   Seu avatar é a inicial do seu nome, na cor escolhida abaixo.
                 </p>
-                <p className="mt-1 text-sm text-purple-200/70">
-                  UID: <span className="font-bold text-white">{profile.uid}</span>
+                <p className="mt-1 text-sm text-faint/70">
+                  UID: <span className="font-bold text-paper">{profile.uid}</span>
                   {profile.isAdmin && (
-                    <span className="ml-2 rounded-full bg-amber-400/20 px-2 py-0.5 text-[11px] font-bold text-amber-300 ring-1 ring-amber-400/40">
+                    <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-paper/20">
                       Administrador
                     </span>
                   )}
                 </p>
-                <p className="mt-1 text-sm text-purple-200/70">
+                <p className="mt-1 text-sm text-faint/70">
                   Conta: {PROVIDER_LABEL[profile.provider] ?? profile.provider}
                   {profile.email ? ` • ${profile.email}` : ''}
                 </p>
               </div>
             </div>
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">NOME</label>
+            {/* nível e progresso: número GRANDE, legenda pequena embaixo */}
+            <div className="mt-4 rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
+              <p className="text-5xl font-bold leading-none text-paper">{level.level}</p>
+              <p className="mt-1.5 text-xs font-bold tracking-widest text-faint">NÍVEL</p>
+              <div className="mt-4 h-2 overflow-hidden rounded-full bg-paper/10">
+                <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
+              </div>
+              <p className="mt-2 text-xs text-mist">
+                {level.xpInto} / {level.xpNeeded} XP — faltam {level.xpNeeded - level.xpInto} XP para o
+                nível {level.level + 1}
+              </p>
+              <p className="mt-1 text-xs text-faint">
+                {level.totalXp} XP no total • +20 XP por sala, +10 XP por presente enviado
+              </p>
+            </div>
+            <label className="mt-4 block text-xs font-bold text-faint/70">NOME</label>
             <input
               value={profile.name}
               onChange={(e) => {
@@ -452,16 +474,16 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 onProfileChange({ ...profile, name, avatar: avatarInitial(name) });
               }}
               maxLength={20}
-              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-white/10 focus:ring-brand"
+              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-purple-200/70">COR</label>
+            <label className="mt-4 block text-xs font-bold text-faint/70">COR</label>
             <div className="mt-2 flex gap-2">
               {AVATAR_COLORS.map((c) => (
                 <button
                   key={c}
                   onClick={() => onProfileChange({ ...profile, color: c })}
                   className={`h-9 w-9 rounded-full ring-2 active:scale-90 ${
-                    profile.color === c ? 'ring-white' : 'ring-transparent'
+                    profile.color === c ? 'ring-paper' : 'ring-transparent'
                   }`}
                   style={{ background: c }}
                   aria-label={`Cor ${c}`}
@@ -473,13 +495,13 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                 setShowProfile(false);
                 showToast('Perfil salvo');
               }}
-              className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-white active:scale-95"
+              className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
             >
               Salvar perfil
             </button>
             <button
               onClick={onLogout}
-              className="mt-3 w-full rounded-xl bg-white/10 py-3 text-sm font-bold text-rose-300 active:scale-95"
+              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
             >
               Sair da conta
             </button>
@@ -489,15 +511,15 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
       {/* modal: você já tem uma sala (limite de 1 sala por usuário) */}
       {showMyRoom && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
-            <h3 className="text-lg font-bold text-white">Você já tem uma sala</h3>
-            <p className="mt-1 text-sm text-purple-200/70">
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">Você já tem uma sala</h3>
+            <p className="mt-1 text-sm text-faint/70">
               Cada usuário pode criar no máximo 1 sala por vez. Para criar outra, exclua a atual.
             </p>
-            <div className="mt-4 rounded-xl bg-panel p-4 ring-1 ring-white/10">
-              <p className="font-bold text-white">{showMyRoom.name}</p>
-              <p className="mt-1 text-xs text-purple-200/60">
+            <div className="mt-4 rounded-xl bg-panel p-4 ring-1 ring-paper/10">
+              <p className="font-bold text-paper">{showMyRoom.name}</p>
+              <p className="mt-1 text-xs text-faint/60">
                 {showMyRoom.topic} • Código: {showMyRoom.code} •{' '}
                 {LANGUAGES.find((l) => l.code === (showMyRoom.language ?? 'pt-BR'))?.label} •{' '}
                 {showMyRoom.vibe ?? 'Descontraída'}
@@ -510,19 +532,19 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
                   setShowMyRoom(null);
                   onJoin(room, true);
                 }}
-                className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-white active:scale-95"
+                className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
               >
                 Entrar na minha sala
               </button>
               <button
                 onClick={() => void deleteMyRoom()}
-                className="w-full rounded-xl bg-rose-500/20 py-3 text-sm font-bold text-rose-300 ring-1 ring-rose-500/40 active:scale-95"
+                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/30 active:scale-95"
               >
                 Excluir sala e criar outra
               </button>
               <button
                 onClick={() => setShowMyRoom(null)}
-                className="w-full rounded-xl bg-white/10 py-3 text-sm font-bold active:scale-95"
+                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold active:scale-95"
               >
                 Fechar
               </button>
@@ -531,41 +553,13 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
         </div>
       )}
 
-      {/* modal recarga */}
+      {/* modal recarga (tema próprio dourado) */}
       {showRecharge && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-white/15">
-            <h3 className="text-lg font-bold text-white">Recarregar moedas</h3>
-            <p className="mt-1 text-sm text-purple-200/70">
-              Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece.
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {RECHARGE_OPTIONS.map((amount) => (
-                <button
-                  key={amount}
-                  onClick={() => recharge(amount)}
-                  className="rounded-xl bg-amber-400/15 px-4 py-4 font-bold text-amber-300 ring-1 ring-amber-400/40 active:scale-95"
-                >
-                  <span className="flex items-center justify-center gap-1.5">
-                    <Icon name="coins" size={16} />
-                    {amount.toLocaleString('pt-BR')}
-                  </span>
-                  <span className="block text-xs font-normal text-amber-200/60">moedas</span>
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => setShowRecharge(false)}
-              className="mt-4 w-full rounded-xl bg-white/10 py-3 text-sm font-bold active:scale-95"
-            >
-              Fechar
-            </button>
-          </div>
-        </div>
+        <RechargeModal coins={coins} onRecharge={recharge} onClose={() => setShowRecharge(false)} />
       )}
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-white px-4 py-2 text-sm font-bold text-black shadow-xl">
+        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}
         </div>
       )}
