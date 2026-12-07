@@ -39,7 +39,15 @@ export type IconName =
   | 'share'
   | 'unlock'
   | 'star'
-  | 'zap';
+  | 'zap'
+  | 'wallet'
+  | 'medal'
+  | 'gem'
+  | 'store'
+  | 'sparkles'
+  | 'image'
+  | 'eye'
+  | 'shield';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -265,6 +273,60 @@ const PATHS: Record<IconName, ReactElement> = {
     <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2" />
   ),
   zap: <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />,
+  wallet: (
+    <>
+      <path d="M20 7H4a2 2 0 0 1 0-4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5" />
+      <path d="M16 13h.01" />
+      <path d="M2 7h20" />
+    </>
+  ),
+  medal: (
+    <>
+      <circle cx="12" cy="9" r="6" />
+      <path d="M8.5 14L7 22l5-3 5 3-1.5-8" />
+      <path d="M12 6.5l.9 1.8 2 .3-1.4 1.4.3 2-1.8-1-1.8 1 .3-2L9.1 8.6l2-.3.9-1.8z" fill="currentColor" stroke="none" />
+    </>
+  ),
+  gem: (
+    <>
+      <path d="M6 3h12l4 6-10 12L2 9l4-6z" />
+      <path d="M2 9h20" />
+      <path d="M12 21L8 9l4-6 4 6-4 12" />
+    </>
+  ),
+  store: (
+    <>
+      <path d="M3 9l1.5-5h15L21 9" />
+      <path d="M4 9v11a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9" />
+      <path d="M9 21v-6h6v6" />
+      <path d="M3 9a3 3 0 0 0 6 0 3 3 0 0 0 6 0 3 3 0 0 0 6 0" />
+    </>
+  ),
+  sparkles: (
+    <>
+      <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z" />
+      <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+    </>
+  ),
+  image: (
+    <>
+      <rect x="3" y="3" width="18" height="18" rx="2" />
+      <circle cx="8.5" cy="8.5" r="1.5" />
+      <path d="M21 15l-5-5L5 21" />
+    </>
+  ),
+  eye: (
+    <>
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </>
+  ),
+  shield: (
+    <>
+      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <path d="M9 12l2 2 4-4" />
+    </>
+  ),
 };
 
 export function Icon({
@@ -297,19 +359,31 @@ export function Icon({
   );
 }
 
-/** Avatar com a inicial do nome dentro de um círculo colorido. */
+/** Avatar com a inicial do nome dentro de um círculo colorido (ou a foto enviada). */
 export function AvatarBadge({
   name,
   color,
   size = 40,
   fontSize,
+  imageUrl,
 }: {
   name: string;
   color: string;
   size?: number;
   fontSize?: number;
+  imageUrl?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
+  if (imageUrl) {
+    return (
+      <img
+        src={imageUrl}
+        alt={name}
+        className="shrink-0 rounded-full object-cover"
+        style={{ width: size, height: size }}
+      />
+    );
+  }
   return (
     <span
       className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-paper"

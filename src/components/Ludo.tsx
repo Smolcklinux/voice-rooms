@@ -43,7 +43,14 @@ function canMove(pos: TokenPos, dice: number): boolean {
   return pos + dice <= 56;
 }
 
-export default function Ludo({ onClose }: { onClose?: () => void }) {
+export default function Ludo({
+  onClose,
+  onGamePlayed,
+}: {
+  onClose?: () => void;
+  /** Chamado uma vez quando alguém vence (tarefa "Tempo de jogo"). */
+  onGamePlayed?: (won: boolean) => void;
+}) {
   const [mode, setMode] = useState<'bot' | '2p'>('bot');
   const [tokens, setTokens] = useState<TokenPos[][]>([
     [-1, -1, -1, -1],
@@ -54,6 +61,18 @@ export default function Ludo({ onClose }: { onClose?: () => void }) {
   const [rolled, setRolled] = useState(false);
   const [log, setLog] = useState('Vermelho começa. Role o dado.');
   const [winner, setWinner] = useState<number | null>(null);
+  const countedWinnerRef = useRef<number | null>(null);
+
+  // Vitória conta uma vez por partida para a tarefa diária.
+  useEffect(() => {
+    if (winner === null) {
+      countedWinnerRef.current = null;
+      return;
+    }
+    if (countedWinnerRef.current === winner) return;
+    countedWinnerRef.current = winner;
+    onGamePlayed?.(winner === 0);
+  }, [winner, onGamePlayed]);
 
   const playerLabel = (p: number) => (mode === 'bot' ? (p === 0 ? 'Você' : 'Robô') : `Jogador ${p + 1}`);
 

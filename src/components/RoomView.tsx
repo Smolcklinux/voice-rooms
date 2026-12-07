@@ -7,6 +7,16 @@ import { VoiceEngine } from '../lib/voice';
 import type { PeerState, RoomSnapshot } from '../lib/voice';
 import { reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
+import {
+  recordContact,
+  recordGiftReceived,
+  recordGiftSent,
+  recordJoinedRoom,
+  recordLiveSeconds,
+  recordLudoGame,
+  recordMessageSent,
+  recordStageSeconds,
+} from '../lib/social';
 import { applyExtras, loadLockedSeats, roomLevelFromTotals, saveLockedSeats } from '../lib/roomExtras';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RechargeModal from './RechargeModal';
@@ -139,6 +149,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const engineRef = useRef<VoiceEngine | null>(null);
   const startedRef = useRef(false);
   const awardedJoinRef = useRef(false);
+  // Tarefas diárias: tempo no palco e tempo ao vivo medidos de verdade.
+  const stageSinceRef = useRef<number | null>(null);
+  const roomSinceRef = useRef<number | null>(null);
   const audioEls = useRef(new Map<string, HTMLAudioElement>());
   const [snap, setSnap] = useState<RoomSnapshot | null>(null);
   const [error, setError] = useState('');
@@ -220,6 +233,19 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       onSnapshot: (s) => {
         setSnap(s);
         setJoining(false);
+        // Contatos reais: quem está na sala vira contato conhecido.
+        for (const p of s.peers) {
+          if (p.meta.uid !== profile.uid) {
+            recordContact({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
+          }
+        }
+        // Tempo no palco (tarefa "Participar da festa"): mede de verdade.
+        if (s.onStage && stageSinceRef.current === null) {
+          stageSinceRef.current = Date.now();
+        } else if (!s.onStage && stageSinceRef.current !== null) {
+          recordStageSeconds((Date.now() - stageSinceRef.current) / 1000);
+          stageSinceRef.current = null;
+        }
         // +XP por entrar na sala (uma única vez por entrada).
         if (!awardedJoinRef.current) {
           awardedJoinRef.current = true;
@@ -238,6 +264,18 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       },
       onGift: (event) => {
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
+        // Presente recebido por mim: entra na galeria do perfil.
+        if (event.toPeerId === engineRef.current?.myPeerId) {
+          recordGiftReceived({
+            giftId: event.giftId,
+            giftName: event.giftName,
+            icon: event.icon,
+            color: def?.color ?? '#a855f7',
+            price: event.price,
+            fromName: event.fromName,
+            at: event.at,
+          });
+        }
         setFloats((f) => [
           ...f,
           {
@@ -253,11 +291,22 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       },
     });
     engineRef.current = engine;
+    recordJoinedRoom(room.code);
+    roomSinceRef.current = Date.now();
     engine.start().catch((e: unknown) => {
       setError('Não consegui conectar à sala. Verifique sua internet e entre de novo. ' + String(e));
       setJoining(false);
     });
     return () => {
+      // Ao sair: fecha os contadores de tempo (palco e ao vivo).
+      if (stageSinceRef.current !== null) {
+        recordStageSeconds((Date.now() - stageSinceRef.current) / 1000);
+        stageSinceRef.current = null;
+      }
+      if (roomSinceRef.current !== null) {
+        recordLiveSeconds((Date.now() - roomSinceRef.current) / 1000);
+        roomSinceRef.current = null;
+      }
       engine.leave();
       engineRef.current = null;
     };
@@ -505,6 +554,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     const text = chatText.trim();
     if (!text) return;
     setChatText('');
+    recordMessageSent();
     if (sbChat !== null && room.dbId) {
       // Chat compartilhado: salva no Supabase (o Realtime devolve para todos).
       void db.sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200)).then((msg) => {
@@ -535,6 +585,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     }
     onCoinsChange(coins - gift.price);
     onAwardXp(XP_PER_GIFT);
+    recordGiftSent(gift.price);
     const event: GiftEvent = {
       id: randomUid(),
       giftId: gift.id,
@@ -1279,7 +1330,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {showGames && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto">
-            <Ludo onClose={() => setShowGames(false)} />
+            <Ludo onClose={() => setShowGames(false)} onGamePlayed={() => recordLudoGame()} />
           </div>
         </div>
       )}

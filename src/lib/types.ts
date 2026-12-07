@@ -17,6 +17,8 @@ export interface Profile {
   vibe?: string;
   /** XP acumulado (nível/progresso, 100% local). */
   xp?: number;
+  /** Foto do avatar enviada ao Cloudinary (URL). Sem ela, usa o selo com inicial. */
+  avatarUrl?: string;
 }
 
 export interface RoomInfo {
@@ -37,6 +39,8 @@ export interface RoomInfo {
   dbId?: string;
   /** Capa da sala: cor do selo escolhida pelo host (sem upload). */
   cover?: string;
+  /** Foto da capa enviada ao Cloudinary (URL). Sem ela, usa a cor da capa. */
+  coverUrl?: string;
   /** Anúncio da sala, até 100 caracteres (texto do host). */
   announcement?: string;
   /** Etiquetas da sala (temas), no máximo 3. */

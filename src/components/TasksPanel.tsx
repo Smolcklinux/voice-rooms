@@ -1,0 +1,255 @@
+import { useState } from 'react';
+import type { Profile } from '../lib/types';
+import {
+  HEARTS_CYCLE_DAYS,
+  HEARTS_GOAL,
+  addHearts,
+  claimTask,
+  loadDayProgress,
+  type DayProgress,
+} from '../lib/social';
+import { Icon } from './icons';
+
+interface TaskDef {
+  id: string;
+  title: string;
+  desc: string;
+  goal: number;
+  get: (p: DayProgress) => number;
+  format: (v: number, goal: number) => string;
+  hearts: number;
+  xp: number;
+}
+
+const TASKS: TaskDef[] = [
+  {
+    id: 'friends',
+    title: 'Interação com amigos',
+    desc: 'Envie 5 mensagens aos amigos um ao outro',
+    goal: 5,
+    get: (p) => p.messagesSent,
+    format: (v, g) => `${Math.min(v, g)}/${g}`,
+    hearts: 10,
+    xp: 20,
+  },
+  {
+    id: 'party',
+    title: 'Participar da festa',
+    desc: 'Pegue o microfone na sala da festa e fale por mais de 1 minuto',
+    goal: 60,
+    get: (p) => p.stageSeconds,
+    format: (v, g) => `${Math.min(v, g)}s/${g}s`,
+    hearts: 15,
+    xp: 30,
+  },
+  {
+    id: 'ludo',
+    title: 'Tempo de jogo',
+    desc: 'Participe de 1 jogo e ganhe a partida.',
+    goal: 1,
+    get: (p) => p.ludoGames,
+    format: (v, g) => `${Math.min(v, g)}/${g}`,
+    hearts: 10,
+    xp: 20,
+  },
+];
+
+/** Tarefas bônus do Upgrade Tips (exp extra, com limite por dia). */
+const BONUS: TaskDef[] = [
+  {
+    id: 'tip-open',
+    title: 'Abrir o app',
+    desc: 'Abra o app 1 vez hoje',
+    goal: 1,
+    get: (p) => Math.min(p.appOpens, 1),
+    format: (v, g) => `${v}/${g}`,
+    hearts: 0,
+    xp: 5,
+  },
+  {
+    id: 'tip-live',
+    title: 'Assistir transmissão ao vivo',
+    desc: 'Fique 5 minutos numa sala ao vivo',
+    goal: 300,
+    get: (p) => p.liveSeconds,
+    format: (v, g) => `${Math.floor(Math.min(v, g) / 60)} min / ${Math.floor(g / 60)} min`,
+    hearts: 0,
+    xp: 10,
+  },
+  {
+    id: 'tip-spend',
+    title: 'Gastar cristais',
+    desc: 'Gastar cristais dá exp — 1 XP a cada 10 cristais, até 50 XP por dia',
+    goal: 500,
+    get: (p) => p.crystalsSpentToday,
+    format: (v, g) => `${Math.min(v, g)}/${g} cristais`,
+    hearts: 0,
+    xp: 50,
+  },
+];
+
+/**
+ * Tarefas diárias + Upgrade Tips (Parte 3).
+ * Progresso real medido no app (mensagens, tempo no palco, partidas de
+ * Ludo, tempo ao vivo, cristais gastos). Recompensas em corações: a meta
+ * é 60 corações em 3 dias — ao completar, o ciclo concede 1 vale de
+ * Match de Voz e 50 cristais. Reinicia à meia-noite.
+ */
+export default function TasksPanel({
+  profile,
+  onAwardXp,
+  onClose,
+}: {
+  profile: Profile;
+  onAwardXp: (n: number) => void;
+  onClose: () => void;
+}) {
+  const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
+  const [toast, setToast] = useState('');
+  void profile;
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(''), 2600);
+  };
+
+  const claim = (t: TaskDef) => {
+    const done = t.get(progress) >= t.goal;
+    if (!done || progress.claimed[t.id]) return;
+    if (!claimTask(t.id)) return;
+    let next = loadDayProgress();
+    if (t.hearts > 0) next = addHearts(t.hearts);
+    if (t.xp > 0) onAwardXp(t.xp);
+    setProgress(next);
+    showToast(
+      t.hearts > 0
+        ? `+${t.hearts} corações e +${t.xp} XP`
+        : `+${t.xp} XP`,
+    );
+  };
+
+  const remaining = Math.max(0, HEARTS_GOAL - progress.hearts);
+  const cycleDay =
+    Math.floor(
+      (Date.parse(progress.date) - Date.parse(progress.cycleStart)) / 86400000,
+    ) + 1;
+
+  const renderTask = (t: TaskDef) => {
+    const value = t.get(progress);
+    const done = value >= t.goal;
+    const claimed = !!progress.claimed[t.id];
+    const pct = Math.min(100, Math.round((value / t.goal) * 100));
+    return (
+      <div key={t.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="font-bold text-paper">
+              {t.title}{' '}
+              <span className="text-sm font-normal text-faint">{t.format(value, t.goal)}</span>
+            </p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">{t.desc}</p>
+            <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-paper/10">
+              <div className="h-full rounded-full bg-brand" style={{ width: `${pct}%` }} />
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            {t.hearts > 0 && (
+              <span className="flex items-center gap-1 text-sm font-bold text-paper">
+                <Icon name="heart" size={16} />
+                ×{t.hearts}
+              </span>
+            )}
+            <span className="text-xs font-bold text-faint">+{t.xp} XP</span>
+            <button
+              onClick={() => claim(t)}
+              disabled={!done || claimed}
+              data-testid={`task-claim-${t.id}`}
+              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+                claimed
+                  ? 'bg-paper/10 text-faint/60'
+                  : done
+                    ? 'bg-brand text-paper'
+                    : 'bg-paper/10 text-faint/60'
+              }`}
+            >
+              {claimed ? 'Resgatado' : done ? 'Resgatar' : 'Ir'}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+          <button
+            onClick={onClose}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            aria-label="Voltar"
+            data-testid="tasks-back"
+          >
+            <Icon name="chevronLeft" size={20} />
+          </button>
+          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">Tarefas diárias</h1>
+          <span className="rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-mist ring-1 ring-paper/20">
+            Dia {cycleDay} de {HEARTS_CYCLE_DAYS}
+          </span>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
+        {/* meta de corações */}
+        <div className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <p className="flex items-center gap-2 text-base font-bold text-paper">
+            <Icon name="heart" size={20} />
+            Ainda precisa: ×{remaining} corações
+          </p>
+          <p className="mt-1 text-sm text-faint/70">
+            Precisa ser concluída em {HEARTS_CYCLE_DAYS} dias — faltam {HEARTS_CYCLE_DAYS - cycleDay + 1} dia(s)
+            neste ciclo.
+          </p>
+          <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper/10">
+            <div
+              className="h-full rounded-full bg-paper/70"
+              style={{ width: `${Math.min(100, Math.round((progress.hearts / HEARTS_GOAL) * 100))}%` }}
+            />
+          </div>
+          <p className="mt-2 text-xs text-faint/70">
+            {progress.hearts} / {HEARTS_GOAL} corações
+            {progress.rewardsGranted
+              ? ' — ciclo completo! Prêmio concedido: 1 vale de Match de Voz e 50 cristais.'
+              : ''}
+          </p>
+          <div className="mt-3 flex flex-wrap gap-2">
+            {['Match de Voz ×1', '50 cristais'].map((r) => (
+              <span
+                key={r}
+                className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/20"
+              >
+                {r}
+              </span>
+            ))}
+          </div>
+        </div>
+
+        <h2 className="pt-2 text-base font-bold text-paper">Tarefas de hoje</h2>
+        {TASKS.map(renderTask)}
+
+        <h2 className="pt-2 text-base font-bold text-paper">Upgrade Tips — tarefas bônus</h2>
+        <p className="text-sm leading-relaxed text-faint/70">
+          Exp extra todos os dias. O limite de exp por dia é de 50 XP nas tarefas bônus, e tudo reinicia
+          à meia-noite.
+        </p>
+        {BONUS.map(renderTask)}
+      </main>
+
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
+    </div>
+  );
+}

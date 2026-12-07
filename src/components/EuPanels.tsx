@@ -1,0 +1,430 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import type { Profile } from '../lib/types';
+import { levelFromXp } from '../lib/level';
+import {
+  createFamily,
+  familyRank,
+  isFriend,
+  loadDayProgress,
+  loadFamily,
+  loadFollows,
+  loadMomentsLocal,
+  loadReceivedGifts,
+  loadWallet,
+  ownAccessory,
+  type Family,
+} from '../lib/social';
+import { ACCESSORY_CATEGORIES } from '../lib/accessories';
+import { loadMyRoom } from '../lib/profile';
+import {
+  DAILY_GIFT_GOAL,
+  DAILY_REWARD_COINS,
+  claimDailyReward,
+  dailyRewardClaimed,
+  roomLevelFromTotals,
+} from '../lib/roomExtras';
+import { roomGiftTotals } from '../lib/db';
+import { Icon } from './icons';
+
+/** Moldura comum dos painéis pequenos do Eu (tela cheia com voltar). */
+function PanelShell({
+  title,
+  onClose,
+  children,
+  testId,
+}: {
+  title: string;
+  onClose: () => void;
+  children: ReactNode;
+  testId: string;
+}) {
+  return (
+    <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+          <button
+            onClick={onClose}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            aria-label="Voltar"
+            data-testid={testId}
+          >
+            <Icon name="chevronLeft" size={20} />
+          </button>
+          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">{title}</h1>
+        </div>
+      </header>
+      <main className="mx-auto max-w-3xl px-4 pt-4">{children}</main>
+    </div>
+  );
+}
+
+function TierRow({
+  name,
+  desc,
+  reached,
+  current,
+}: {
+  name: string;
+  desc: string;
+  reached: boolean;
+  current: boolean;
+}) {
+  return (
+    <div
+      className={`flex items-center gap-3 rounded-2xl bg-panel p-4 ring-1 ${
+        current ? 'ring-brand' : 'ring-paper/10'
+      } ${reached ? '' : 'opacity-60'}`}
+    >
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist">
+        <Icon name={reached ? 'crown' : 'lock'} size={20} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block font-bold text-paper">
+          {name}
+          {current && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold">Atual</span>}
+        </span>
+        <span className="block text-sm text-faint/80">{desc}</span>
+      </span>
+    </div>
+  );
+}
+
+/**
+ * SVIP: progressão por atividade (nível). Sem cobrança real e sem prometer
+ * benefícios pagos — os tiers desbloqueiam molduras e selos no app.
+ */
+export function SvipPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  const level = levelFromXp(profile.xp ?? 0).level;
+  const tiers = [
+    { tier: 1, need: 2, desc: 'Moldura roxa e selo SVIP 1 no perfil.' },
+    { tier: 2, need: 5, desc: 'Moldura dourada e efeito de microfone dourado.' },
+    { tier: 3, need: 10, desc: 'Moldura arco-íris e trono dourado no palco.' },
+    { tier: 4, need: 15, desc: 'Efeito de entrada exclusivo e selo SVIP 4.' },
+  ];
+  const current = tiers.filter((t) => level >= t.need).length;
+  return (
+    <PanelShell title="SVIP" onClose={onClose} testId="svip-back">
+      <p className="text-sm leading-relaxed text-faint/80">
+        SVIP é progressão por atividade: quanto mais você participa, maior o tier. Não há cobrança real nem
+        benefícios pagos nesta versão.
+      </p>
+      <p className="mt-3 text-sm font-bold text-paper">
+        Seu nível: {level} • Tier atual: SVIP {current}
+      </p>
+      <div className="mt-4 space-y-3">
+        {tiers.map((t) => (
+          <TierRow
+            key={t.tier}
+            name={`SVIP ${t.tier}`}
+            desc={`Nível ${t.need} — ${t.desc}`}
+            reached={level >= t.need}
+            current={current === t.tier}
+          />
+        ))}
+      </div>
+    </PanelShell>
+  );
+}
+
+/** Aristocracia: ranks por Nível de Riqueza (presentes enviados). */
+export function AristocracyPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  const wallet = loadWallet();
+  void profile;
+  const wealth = levelFromXp(wallet.totalGiftSpent).level;
+  const ranks = [
+    { name: 'Barão', need: 2 },
+    { name: 'Visconde', need: 5 },
+    { name: 'Conde', need: 10 },
+    { name: 'Duque', need: 15 },
+    { name: 'Rei', need: 20 },
+  ];
+  const current = ranks.filter((r) => wealth >= r.need).length;
+  return (
+    <PanelShell title="Aristocracia" onClose={onClose} testId="aristocracy-back">
+      <p className="text-sm leading-relaxed text-faint/80">
+        Seu título de aristocracia sobe com o Nível de Riqueza — ou seja, com os presentes que você envia nas
+        salas. Sem cobrança real.
+      </p>
+      <p className="mt-3 text-sm font-bold text-paper">
+        Nível de Riqueza: {wealth} • Título atual: {current > 0 ? ranks[current - 1].name : 'Nenhum ainda'}
+      </p>
+      <div className="mt-4 space-y-3">
+        {ranks.map((r, i) => (
+          <TierRow
+            key={r.name}
+            name={r.name}
+            desc={`Nível de Riqueza ${r.need}`}
+            reached={wealth >= r.need}
+            current={current === i + 1}
+          />
+        ))}
+      </div>
+    </PanelShell>
+  );
+}
+
+/** Família: crie a sua ou veja o rank (membros + presentes recebidos). */
+export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  const [family, setFamily] = useState<Family | null>(() => loadFamily());
+  const [name, setName] = useState('');
+  const giftsValue = loadReceivedGifts().reduce((s, g) => s + g.price, 0);
+  const rank = family ? familyRank(1, giftsValue) : '—';
+
+  if (!family) {
+    return (
+      <PanelShell title="Família" onClose={onClose} testId="family-back">
+        <p className="text-sm leading-relaxed text-faint/80">
+          Crie uma família para reunir seus amigos: o rank da família sobe com os membros e os presentes que
+          vocês recebem juntos.
+        </p>
+        <label className="mt-5 block text-xs font-bold text-faint/70">Nome da família</label>
+        <input
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 30))}
+          placeholder="Ex.: Família Pudim"
+          maxLength={30}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        />
+        <button
+          onClick={() => {
+            if (name.trim().length < 2) return;
+            setFamily(createFamily(name));
+          }}
+          disabled={name.trim().length < 2}
+          className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+        >
+          Criar família
+        </button>
+        <p className="mt-3 text-xs leading-relaxed text-faint/60">
+          Por enquanto a família fica neste aparelho e tem só você como membro. Convide amigos pelas salas.
+        </p>
+      </PanelShell>
+    );
+  }
+
+  return (
+    <PanelShell title="Família" onClose={onClose} testId="family-back">
+      <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
+        <p className="text-xl font-bold text-paper">{family.name}</p>
+        <p className="mt-1 text-sm text-faint/70">
+          Rank: <span className="font-bold text-paper">{rank}</span> • 1 membro
+        </p>
+        <p className="mt-1 text-xs text-faint/60">
+          Presentes recebidos: {giftsValue.toLocaleString('pt-BR')} moedas em valor
+        </p>
+      </div>
+      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <p className="font-bold text-paper">Membros</p>
+        <p className="mt-2 text-sm text-mist">
+          {profile.name} (você) — UID {profile.uid}
+        </p>
+      </div>
+    </PanelShell>
+  );
+}
+
+/** Medalhas: conquistas reais medidas no app. */
+export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  const level = levelFromXp(profile.xp ?? 0).level;
+  const wallet = loadWallet();
+  const follows = loadFollows();
+  const hasFriend = follows.following.some((c) => isFriend(c.uid));
+  const day = loadDayProgress();
+  const medals = [
+    { name: 'Primeira sala', desc: 'Criou a sua primeira sala.', earned: loadMyRoom() !== null },
+    { name: 'Primeiro presente', desc: 'Enviou o primeiro presente.', earned: wallet.totalGiftSpent > 0 },
+    { name: 'Primeiro momento', desc: 'Publicou o primeiro momento.', earned: loadMomentsLocal().some((m) => m.uid === profile.uid) },
+    { name: 'Amigo de verdade', desc: 'Tem um amigo (seguem um ao outro).', earned: hasFriend },
+    { name: 'Ciclo completo', desc: 'Completou o ciclo de 60 corações.', earned: day.rewardsGranted },
+    { name: 'Nível 5', desc: 'Chegou ao nível 5.', earned: level >= 5 },
+  ];
+  const earnedCount = medals.filter((m) => m.earned).length;
+  return (
+    <PanelShell title="Medalha" onClose={onClose} testId="medals-back">
+      <p className="text-sm text-faint/80">
+        {earnedCount} de {medals.length} medalhas conquistadas.
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        {medals.map((m) => (
+          <div
+            key={m.name}
+            className={`flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10 ${
+              m.earned ? '' : 'opacity-55'
+            }`}
+          >
+            <span className="flex h-12 w-12 items-center justify-center rounded-full bg-paper/10 text-mist">
+              <Icon name={m.earned ? 'medal' : 'lock'} size={22} />
+            </span>
+            <p className="mt-2 text-sm font-bold text-paper">{m.name}</p>
+            <p className="mt-0.5 text-xs leading-tight text-faint/70">{m.desc}</p>
+            <p className="mt-2 text-xs font-bold text-faint">{m.earned ? 'Conquistada' : 'Bloqueada'}</p>
+          </div>
+        ))}
+      </div>
+    </PanelShell>
+  );
+}
+
+/** Loja: acessórios à venda por moedas (simulada, sem pagamento real). */
+export function ShopPanel({
+  coins,
+  onCoinsChange,
+  onClose,
+}: {
+  coins: number;
+  onCoinsChange: (n: number) => void;
+  onClose: () => void;
+}) {
+  const [bought, setBought] = useState<string[]>([]);
+  const [toast, setToast] = useState('');
+  const items = ACCESSORY_CATEGORIES.flatMap((c) =>
+    c.items.filter((i) => i.unlock.type === 'shop').map((i) => ({ ...i, category: c.id, categoryLabel: c.label })),
+  );
+
+  const buy = (item: (typeof items)[number]) => {
+    if (item.unlock.type !== 'shop') return;
+    if (coins < item.unlock.price) {
+      setToast('Moedas insuficientes.');
+      window.setTimeout(() => setToast(''), 2600);
+      return;
+    }
+    onCoinsChange(coins - item.unlock.price);
+    ownAccessory(item.category, item.id);
+    setBought((cur) => [...cur, item.id]);
+    setToast(`${item.name} comprado — veja em Meus acessórios.`);
+    window.setTimeout(() => setToast(''), 2600);
+  };
+
+  return (
+    <PanelShell title="Loja" onClose={onClose} testId="shop-back">
+      <p className="text-sm leading-relaxed text-faint/80">
+        Loja simulada: compre acessórios com moedas de jogo. Nenhum pagamento real acontece.
+      </p>
+      <p className="mt-2 text-sm font-bold text-paper">
+        Suas moedas: {coins.toLocaleString('pt-BR')}
+      </p>
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        {items.map((item) => (
+          <div key={item.id} className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10">
+            <span
+              className="flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold"
+              style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
+            >
+              {item.badge}
+            </span>
+            <p className="mt-3 text-sm font-bold text-paper">{item.name}</p>
+            <p className="mt-0.5 text-xs text-faint/70">{item.categoryLabel}</p>
+            <button
+              onClick={() => buy(item)}
+              disabled={bought.includes(item.id)}
+              className="mt-3 w-full rounded-full bg-brand py-2 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            >
+              {bought.includes(item.id)
+                ? 'Comprado'
+                : item.unlock.type === 'shop'
+                  ? `Comprar • ${item.unlock.price} moedas`
+                  : 'Comprar'}
+            </button>
+          </div>
+        ))}
+      </div>
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
+    </PanelShell>
+  );
+}
+
+/** Dinâmica: nível da sala e meta diária de presentes. */
+export function DynamicsPanel({
+  coins,
+  onCoinsChange,
+  onClose,
+}: {
+  coins: number;
+  onCoinsChange: (n: number) => void;
+  onClose: () => void;
+}) {
+  const [total, setTotal] = useState(() =>
+    loadReceivedGifts().reduce((s, g) => s + g.price, 0),
+  );
+  const [toast, setToast] = useState('');
+  const myCode = loadMyRoom();
+
+  useEffect(() => {
+    void roomGiftTotals().then((map) => {
+      if (!map || !myCode) return;
+      // Totais por sala (dbId) — sem o dbId local, soma tudo como aproximação.
+      let sum = 0;
+      for (const v of map.values()) sum += v.total;
+      if (sum > 0) setTotal(sum);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const level = roomLevelFromTotals(total);
+  const claimed = myCode ? dailyRewardClaimed(myCode) : true;
+  const goalMet = total >= DAILY_GIFT_GOAL;
+
+  const claim = () => {
+    if (!myCode || !goalMet || claimed) return;
+    claimDailyReward(myCode);
+    onCoinsChange(coins + DAILY_REWARD_COINS);
+    setToast(`Meta batida! +${DAILY_REWARD_COINS} moedas.`);
+    window.setTimeout(() => setToast(''), 2600);
+  };
+
+  return (
+    <PanelShell title="Dinâmica" onClose={onClose} testId="dynamics-back">
+      <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
+        <p className="text-4xl font-bold text-paper">Nv. {level.level}</p>
+        <p className="mt-1 text-sm font-bold text-faint">Nível da sua sala</p>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper/10">
+          <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
+        </div>
+        <p className="mt-2 text-xs text-mist">
+          {level.into} / {level.needed} moedas em presentes para o próximo nível
+        </p>
+      </div>
+
+      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <p className="font-bold text-paper">Meta diária da sala</p>
+        <p className="mt-1 text-sm text-faint/80">
+          Receba {DAILY_GIFT_GOAL} moedas em presentes e ganhe {DAILY_REWARD_COINS} moedas.
+        </p>
+        <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper/10">
+          <div
+            className="h-full rounded-full bg-brand"
+            style={{ width: `${Math.min(100, Math.round((total / DAILY_GIFT_GOAL) * 100))}%` }}
+          />
+        </div>
+        <p className="mt-2 text-xs text-mist">
+          {Math.min(total, DAILY_GIFT_GOAL)} / {DAILY_GIFT_GOAL} moedas
+        </p>
+        <button
+          onClick={claim}
+          disabled={!goalMet || claimed || !myCode}
+          className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+        >
+          {!myCode
+            ? 'Crie uma sala para participar'
+            : claimed
+              ? 'Recompensa de hoje já resgatada'
+              : goalMet
+                ? `Resgatar +${DAILY_REWARD_COINS} moedas`
+                : 'Meta ainda não batida'}
+        </button>
+      </div>
+      <p className="mt-3 text-xs leading-relaxed text-faint/60">
+        Os valores vêm dos presentes registrados no app (locais e do Supabase quando configurado).
+      </p>
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
+    </PanelShell>
+  );
+}

@@ -1,0 +1,461 @@
+import { useEffect, useMemo, useState } from 'react';
+import type { Profile, RoomInfo } from '../lib/types';
+import type { Contact } from '../lib/social';
+import {
+  listKnownContacts,
+  loadDmThread,
+  loadFamily,
+  loadFollows,
+  loadJoinedRooms,
+  loadUnread,
+  recordMessageSent,
+  sendDm,
+  setUnread,
+} from '../lib/social';
+import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
+import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from '../lib/db';
+import { AvatarBadge, Icon } from './icons';
+import UserProfile from './UserProfile';
+
+type Tab = 'all' | 'friends' | 'official';
+
+interface Thread {
+  key: string;
+  kind: 'room' | 'dm' | 'official';
+  title: string;
+  subtitle: string;
+  avatarName: string;
+  avatarColor: string;
+  avatarUrl?: string;
+  at: number;
+  room?: RoomInfo;
+  contact?: Contact;
+}
+
+const OFFICIAL_WELCOME =
+  'Bem-vindo ao Fallou Chat Voice! Aqui você recebe avisos do app. As conversas com pessoas aparecem quando você conhece alguém nas salas ou no Momento.';
+
+/**
+ * Aba Mensagem: conversas REAIS — nada inventado.
+ * - Salas em que você já entrou (com a última mensagem do chat da sala).
+ * - Contatos (quem você segue / seguidores) com mensagens diretas locais.
+ * - Canal oficial do app (avisos do sistema).
+ * Abrir uma conversa mostra o histórico real ou o estado vazio honesto.
+ */
+export default function Mensagem({
+  profile,
+  onJoinRoom,
+}: {
+  profile: Profile;
+  onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
+}) {
+  const [tab, setTab] = useState<Tab>('all');
+  const [threads, setThreads] = useState<Thread[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState<Thread | null>(null);
+  const [selected, setSelected] = useState<Contact | null>(null);
+  const [unread, setUnreadState] = useState<Record<string, number>>(() => loadUnread());
+  const family = loadFamily();
+
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      const out: Thread[] = [];
+      // 1) Salas em que já entrou.
+      const joinedCodes = new Set(loadJoinedRooms());
+      const myRoom = await fetchMyRoom(profile.uid);
+      if (myRoom) joinedCodes.add(myRoom.code);
+      const cloudJoined = await listJoinedRoomsOnCloud(profile.uid);
+      for (const r of cloudJoined ?? []) joinedCodes.add(r.code);
+      const allRooms = await fetchRooms();
+      const myRooms = allRooms.filter((r) => joinedCodes.has(r.code));
+      for (const r of myRooms) {
+        let last: { from: string; text: string; at: number } | null = null;
+        if (r.dbId) last = await getLastRoomMessageOnCloud(r.dbId);
+        out.push({
+          key: `room:${r.code}`,
+          kind: 'room',
+          title: r.name,
+          subtitle: last ? `${last.from}: ${last.text}` : 'Sala que você participou — sem mensagens ainda',
+          avatarName: r.name,
+          avatarColor: r.color,
+          at: last?.at ?? r.createdAt,
+          room: r,
+        });
+      }
+      // 2) Contatos com conversa direta.
+      const follows = loadFollows();
+      const contacts = new Map<string, Contact>();
+      for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
+        if (c.uid !== profile.uid) contacts.set(c.uid, c);
+      }
+      for (const c of contacts.values()) {
+        const dms = loadDmThread(c.uid);
+        if (dms.length === 0) continue;
+        const lastMsg = dms[dms.length - 1];
+        out.push({
+          key: `dm:${c.uid}`,
+          kind: 'dm',
+          title: c.name,
+          subtitle: lastMsg.text,
+          avatarName: c.name,
+          avatarColor: c.color,
+          avatarUrl: c.avatarUrl,
+          at: lastMsg.at,
+          contact: c,
+        });
+      }
+      // 3) Canal oficial.
+      out.push({
+        key: 'official',
+        kind: 'official',
+        title: 'Fallou — Avisos',
+        subtitle: OFFICIAL_WELCOME,
+        avatarName: 'Fallou',
+        avatarColor: '#7c3aed',
+        at: Date.now(),
+      });
+      out.sort((a, b) => b.at - a.at);
+      if (alive) {
+        setThreads(out);
+        setLoading(false);
+      }
+    };
+    void load();
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const openThread = (t: Thread) => {
+    setOpen(t);
+    if ((unread[t.key] ?? 0) > 0) {
+      setUnread(t.key, 0);
+      setUnreadState(loadUnread());
+    }
+  };
+
+  const friends = useMemo(() => {
+    const follows = loadFollows();
+    const map = new Map<string, Contact>();
+    for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
+      if (c.uid !== profile.uid) map.set(c.uid, c);
+    }
+    return [...map.values()];
+  }, [profile.uid]);
+
+  const shown =
+    tab === 'all'
+      ? threads
+      : tab === 'official'
+        ? threads.filter((t) => t.kind === 'official')
+        : threads.filter((t) => t.kind === 'dm');
+
+  return (
+    <div className="min-h-full bg-ink pb-24">
+      <header className="border-b border-paper/10 bg-ink/90">
+        <div className="mx-auto max-w-3xl px-4 py-3">
+          <h1 className="text-xl font-bold leading-tight text-paper">Mensagem</h1>
+          <p className="text-xs text-faint/60">Suas conversas e avisos do app</p>
+        </div>
+        <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-3">
+          {(
+            [
+              { id: 'all', label: 'ALL' },
+              { id: 'friends', label: 'Friends' },
+              { id: 'official', label: 'Official' },
+            ] as { id: Tab; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setTab(t.id)}
+              data-testid={`msg-tab-${t.id}`}
+              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+                tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 pt-2">
+        {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando conversas...</p>}
+        {!loading && tab === 'friends' && friends.length === 0 && (
+          <div className="py-12 text-center">
+            <p className="text-base font-bold text-paper">Nenhum contato ainda</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+              Conheça pessoas nas salas e no feed Momento — quem você seguir ou quem seguir você aparece aqui.
+            </p>
+          </div>
+        )}
+        {!loading && tab !== 'friends' && shown.length === 0 && (
+          <div className="py-12 text-center">
+            <p className="text-base font-bold text-paper">Nenhuma conversa ainda</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+              Entre numa sala e converse no chat — a conversa da sala aparece aqui depois.
+            </p>
+          </div>
+        )}
+
+        {tab === 'friends' ? (
+          <div>
+            {friends.map((c) => {
+              const dms = loadDmThread(c.uid);
+              const lastMsg = dms[dms.length - 1];
+              return (
+                <div key={c.uid} className="flex items-center gap-3 border-b border-paper/5 py-3">
+                  <button
+                    onClick={() => setSelected(c)}
+                    className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
+                  >
+                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
+                    <span className="min-w-0">
+                      <span className="block truncate font-bold text-paper">{c.name}</span>
+                      <span className="block truncate text-xs text-faint/70">
+                        UID {c.uid}
+                        {lastMsg ? ` • ${lastMsg.text}` : ' • Toque para conversar'}
+                      </span>
+                    </span>
+                  </button>
+                  <button
+                    onClick={() =>
+                      openThread({
+                        key: `dm:${c.uid}`,
+                        kind: 'dm',
+                        title: c.name,
+                        subtitle: '',
+                        avatarName: c.name,
+                        avatarColor: c.color,
+                        avatarUrl: c.avatarUrl,
+                        at: Date.now(),
+                        contact: c,
+                      })
+                    }
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                    aria-label={`Conversar com ${c.name}`}
+                  >
+                    <Icon name="chat" size={18} />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          shown.map((t) => (
+            <button
+              key={t.key}
+              onClick={() => openThread(t)}
+              className="flex w-full items-center gap-3 border-b border-paper/5 py-3 text-left active:opacity-70"
+              data-testid={`msg-thread-${t.key}`}
+            >
+              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-2">
+                  <span className="truncate font-bold text-paper">{t.title}</span>
+                  {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
+                    <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-brand/40">
+                      Família {family.name}
+                    </span>
+                  )}
+                  {t.kind === 'official' && (
+                    <span className="shrink-0 rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold text-mist ring-1 ring-paper/20">
+                      Oficial
+                    </span>
+                  )}
+                </span>
+                <span className="block truncate text-sm text-faint/70">{t.subtitle}</span>
+              </span>
+              {(unread[t.key] ?? 0) > 0 && (
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
+                  {unread[t.key]}
+                </span>
+              )}
+            </button>
+          ))
+        )}
+      </main>
+
+      {open && (
+        <ThreadView
+          thread={open}
+          profile={profile}
+          onClose={() => setOpen(null)}
+          onJoinRoom={onJoinRoom}
+          onOpenUser={setSelected}
+        />
+      )}
+      {selected && (
+        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => undefined} />
+      )}
+    </div>
+  );
+}
+
+function ThreadView({
+  thread,
+  profile,
+  onClose,
+  onJoinRoom,
+  onOpenUser,
+}: {
+  thread: Thread;
+  profile: Profile;
+  onClose: () => void;
+  onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
+  onOpenUser: (c: Contact) => void;
+}) {
+  interface ThreadMsg {
+    id: string;
+    fromUid?: string;
+    from: string;
+    text: string;
+    at: number;
+  }
+  const [messages, setMessages] = useState<ThreadMsg[]>([]);
+  const [loading, setLoading] = useState(thread.kind === 'room');
+  const [text, setText] = useState('');
+
+  useEffect(() => {
+    if (thread.kind === 'official') {
+      setMessages([{ id: 'official-1', from: 'Fallou', text: OFFICIAL_WELCOME, at: Date.now() }]);
+      return;
+    }
+    if (thread.kind === 'dm' && thread.contact) {
+      const c = thread.contact;
+      setMessages(
+        loadDmThread(c.uid).map((m) => ({
+          id: m.id,
+          fromUid: m.fromUid,
+          from: m.fromUid === profile.uid ? profile.name : c.name,
+          text: m.text,
+          at: m.at,
+        })),
+      );
+      return;
+    }
+    if (thread.kind === 'room' && thread.room?.dbId) {
+      void listMessages(thread.room.dbId, 100).then((list) => {
+        setMessages(
+          (list ?? []).map((m) => ({ id: m.id, from: m.from, text: m.text, at: m.at })),
+        );
+        setLoading(false);
+      });
+    } else {
+      setLoading(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const send = () => {
+    if (thread.kind !== 'dm' || !thread.contact) return;
+    const body = text.trim();
+    if (!body) return;
+    const msg = sendDm(thread.contact.uid, body, profile.uid);
+    setMessages((cur) => [
+      ...cur,
+      { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at },
+    ]);
+    recordMessageSent();
+    setText('');
+  };
+
+  return (
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink">
+      <header className="border-b border-paper/10 bg-ink/95">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+          <button
+            onClick={onClose}
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            aria-label="Voltar"
+          >
+            <Icon name="chevronLeft" size={20} />
+          </button>
+          <button
+            onClick={() => thread.contact && onOpenUser(thread.contact)}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
+          >
+            <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} />
+            <span className="min-w-0">
+              <span className="block truncate font-bold text-paper">{thread.title}</span>
+              <span className="block text-xs text-faint/60">
+                {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
+              </span>
+            </span>
+          </button>
+        </div>
+      </header>
+
+      <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4">
+        {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando histórico...</p>}
+        {!loading && messages.length === 0 && (
+          <div className="py-12 text-center">
+            <p className="text-base font-bold text-paper">Nenhuma mensagem ainda</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+              {thread.kind === 'room'
+                ? 'Ninguém escreveu no chat desta sala ainda. Entre na sala e seja o primeiro.'
+                : 'Envie a primeira mensagem abaixo.'}
+            </p>
+          </div>
+        )}
+        <div className="space-y-2 pb-4">
+          {messages.map((m) => {
+            const mine = m.fromUid === profile.uid;
+            return (
+              <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+                <div
+                  className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                    mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
+                  }`}
+                >
+                  {!mine && thread.kind !== 'official' && (
+                    <p className="mb-0.5 text-xs font-bold text-faint">{m.from}</p>
+                  )}
+                  {m.text}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </main>
+
+      <footer className="border-t border-paper/10 bg-ink/95 pb-6">
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
+          {thread.kind === 'dm' ? (
+            <>
+              <input
+                value={text}
+                onChange={(e) => setText(e.target.value.slice(0, 500))}
+                placeholder="Escreva uma mensagem..."
+                className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') send();
+                }}
+              />
+              <button
+                onClick={send}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+                aria-label="Enviar"
+              >
+                <Icon name="send" size={18} />
+              </button>
+            </>
+          ) : thread.kind === 'room' && thread.room ? (
+            <button
+              onClick={() => onJoinRoom(thread.room!, thread.room!.hostUid === profile.uid)}
+              className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+            >
+              Entrar na sala para conversar
+            </button>
+          ) : (
+            <p className="w-full py-2 text-center text-xs text-faint/60">
+              Este é o canal oficial do app — não recebe respostas.
+            </p>
+          )}
+        </div>
+      </footer>
+    </div>
+  );
+}

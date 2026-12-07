@@ -9,8 +9,10 @@ import {
   getLastMethod,
   setLastMethod,
   setSession,
+  signInWithGoogle,
   verifyPassword,
 } from '../lib/auth';
+import { isSupabaseConfigured } from '../lib/supabase';
 import Mascot from './Mascot';
 import { Icon } from './icons';
 
@@ -91,6 +93,7 @@ export default function AuthScreen({
   const [onboardingError, setOnboardingError] = useState('');
 
   const [busy, setBusy] = useState(false);
+  const [googleError, setGoogleError] = useState('');
 
   const loginExisting = (account: { uid: string; profile: Profile; provider: AuthProvider }) => {
     setSession(account.uid);
@@ -125,7 +128,27 @@ export default function AuthScreen({
     setStep('onboarding');
   };
 
-  const continueWithSocial = (provider: AuthProvider) => {
+  const continueWithSocial = async (provider: AuthProvider) => {
+    // Google com Supabase configurado: OAuth de verdade (redireciona para
+    // o Google e volta para o app). Sem Supabase, cai para o fluxo local.
+    if (provider === 'google' && isSupabaseConfigured()) {
+      setGoogleError('');
+      setBusy(true);
+      const res = await signInWithGoogle();
+      setBusy(false);
+      if (!res.ok) {
+        if (res.reason === 'provider-disabled') {
+          setGoogleError(
+            'O login com Google ainda não foi habilitado no painel do Supabase (Auth > Providers > Google). Avise o administrador.',
+          );
+        } else {
+          setGoogleError('Não consegui abrir o login com Google. Tente de novo ou use o e-mail.');
+        }
+        return;
+      }
+      // OAuth ok: o navegador redireciona para o Google.
+      return;
+    }
     const existing = findAccountByProvider(provider);
     if (existing) {
       loginExisting(existing);
@@ -312,8 +335,9 @@ export default function AuthScreen({
             Continuar com {socialProvider === 'google' ? 'Google' : 'Apple'}
           </h1>
           <p className="mt-1 text-sm text-faint/70">
-            Login local de demonstração: informe seu nome para criar o perfil. O login social real via OAuth ainda
-            não está conectado.
+            {socialProvider === 'apple'
+              ? 'Login com Apple ainda é local neste aparelho: informe seu nome para criar o perfil. O login Apple real exige conta paga de desenvolvedor e não está nesta versão.'
+              : 'Login local de demonstração (sem Supabase configurado): informe seu nome para criar o perfil. Com o Supabase configurado, o login com Google passa a ser feito direto com a sua conta Google.'}
           </p>
           <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
           <input
@@ -404,22 +428,28 @@ export default function AuthScreen({
           <div className="mt-6 flex flex-col gap-3">
             <button
               data-testid="btn-google"
-              onClick={() => continueWithSocial('google')}
-              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-bold text-paper active:scale-[0.98]"
+              onClick={() => void continueWithSocial('google')}
+              disabled={busy}
+              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-[0.98]"
             >
               <GoogleMark />
-              Continuar com Google
+              {busy ? 'Abrindo o Google...' : 'Continuar com Google'}
               {lastMethod === 'google' && <LastUsedBadge />}
             </button>
+            {googleError && <p className="text-sm text-paper">{googleError}</p>}
             <button
               data-testid="btn-apple"
-              onClick={() => continueWithSocial('apple')}
+              onClick={() => void continueWithSocial('apple')}
               className="flex items-center justify-center gap-3 rounded-xl bg-panel py-3.5 text-sm font-bold text-paper ring-1 ring-paper/25 active:scale-[0.98]"
             >
               <AppleMark />
               Continuar com Apple
               {lastMethod === 'apple' && <LastUsedBadge />}
             </button>
+            <p className="text-center text-xs leading-relaxed text-faint/50">
+              O login com Apple é local por enquanto (exige conta paga de desenvolvedor). O login com Google é
+              feito com a sua conta Google quando o Supabase está configurado.
+            </p>
           </div>
 
           <button

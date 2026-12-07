@@ -1,0 +1,630 @@
+import { KEYS, store } from './store';
+import { randomUid } from './types';
+import * as db from './db';
+
+/**
+ * Camada social local do Fallou Chat Voice (Parte 3).
+ *
+ * Tudo aqui é local-first: funciona sem Supabase (localStorage) e, quando
+ * o Supabase está configurado, espelha o que dá para a nuvem em
+ * best-effort (ver src/lib/db.ts) sem nunca quebrar o app.
+ *
+ * REGRA DE OURO: nenhum usuário falso. Contatos só existem quando o
+ * usuário realmente os encontrou (numa sala, seguindo, presente ou
+ * busca no Supabase). Listas vazias mostram estado vazio honesto.
+ */
+
+/* ---------------- contatos conhecidos ---------------- */
+
+export interface Contact {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+  /** XP conhecido (quando veio do Supabase ou do perfil). */
+  xp?: number;
+}
+
+function allContacts(): Record<string, Contact> {
+  return store.getJson<Record<string, Contact>>(KEYS.contacts, {});
+}
+
+export function listKnownContacts(): Contact[] {
+  return Object.values(allContacts()).sort((a, b) =>
+    a.name.localeCompare(b.name, 'pt-BR'),
+  );
+}
+
+export function getContact(uid: string): Contact | null {
+  return allContacts()[uid] ?? null;
+}
+
+/** Registra alguém que o usuário encontrou de verdade (sala, presente, busca). */
+export function recordContact(c: Contact): void {
+  if (!c.uid || !c.name) return;
+  const all = allContacts();
+  const prev = all[c.uid];
+  all[c.uid] = {
+    uid: c.uid,
+    name: c.name,
+    color: c.color || prev?.color || '#a855f7',
+    avatarUrl: c.avatarUrl ?? prev?.avatarUrl,
+    xp: c.xp ?? prev?.xp,
+  };
+  store.setJson(KEYS.contacts, all);
+}
+
+/* ---------------- follows ---------------- */
+
+export interface FollowState {
+  following: Contact[];
+  followers: Contact[];
+}
+
+export function loadFollows(): FollowState {
+  const raw = store.getJson<FollowState>(KEYS.follows, { following: [], followers: [] });
+  return {
+    following: Array.isArray(raw.following) ? raw.following : [],
+    followers: Array.isArray(raw.followers) ? raw.followers : [],
+  };
+}
+
+function saveFollows(s: FollowState): void {
+  store.setJson(KEYS.follows, s);
+}
+
+export function isFollowing(uid: string): boolean {
+  return loadFollows().following.some((c) => c.uid === uid);
+}
+
+export function isFollower(uid: string): boolean {
+  return loadFollows().followers.some((c) => c.uid === uid);
+}
+
+export function isFriend(uid: string): boolean {
+  return isFollowing(uid) && isFollower(uid);
+}
+
+/** Segue alguém: registra local na hora e espelha no Supabase quando configurado. */
+export async function followUser(c: Contact, myUid: string): Promise<void> {
+  recordContact(c);
+  const s = loadFollows();
+  if (!s.following.some((x) => x.uid === c.uid)) {
+    s.following = [...s.following, c];
+    saveFollows(s);
+  }
+  await db.followOnCloud(myUid, c.uid);
+}
+
+/** Deixa de seguir: atualiza local na hora e espelha no Supabase quando configurado. */
+export async function unfollowUser(uid: string, myUid: string): Promise<void> {
+  const s = loadFollows();
+  s.following = s.following.filter((x) => x.uid !== uid);
+  saveFollows(s);
+  await db.unfollowOnCloud(myUid, uid);
+}
+
+/** Puxa as relações da nuvem (quando configurado) e mescla com as locais. */
+export async function refreshFollowsFromCloud(myUid: string): Promise<FollowState | null> {
+  const cloud = await db.listFollowsOnCloud(myUid);
+  if (!cloud) return null;
+  const local = loadFollows();
+  const merge = (a: Contact[], b: Contact[]): Contact[] => {
+    const map = new Map<string, Contact>();
+    for (const c of [...a, ...b]) map.set(c.uid, c);
+    return [...map.values()];
+  };
+  const next: FollowState = {
+    following: merge(local.following, cloud.following),
+    followers: merge(local.followers, cloud.followers),
+  };
+  saveFollows(next);
+  for (const c of [...next.following, ...next.followers]) recordContact(c);
+  return next;
+}
+
+/**
+ * Contagens de seguindo/seguidores de um usuário.
+ * - Nuvem (quando configurado): contagens reais da tabela follows.
+ * - Local: só conhecemos as NOSSAS relações — para o próprio usuário,
+ *   devolve os tamanhos das listas locais; para outro usuário, devolve
+ *   null (o perfil mostra "—" com a nota de que faltam os dados).
+ */
+export async function getFollowCounts(
+  uid: string,
+  myUid?: string,
+): Promise<{ following: number; followers: number } | null> {
+  const cloud = await db.followCountsOnCloud(uid);
+  if (cloud) return cloud;
+  if (myUid && uid === myUid) {
+    const s = loadFollows();
+    return { following: s.following.length, followers: s.followers.length };
+  }
+  return null;
+}
+
+/* ---------------- busca por nome ou UID ---------------- */
+
+/**
+ * Busca usuários reais por nome ou UID numérico (campo único "Search Name/UID").
+ * - Supabase configurado: busca na tabela profiles (nome parcial ou UID exato).
+ * - Sem ele: busca só nos contatos conhecidos neste aparelho.
+ * Nunca inventa usuários: sem resultado, devolve lista vazia.
+ */
+export async function searchUsers(query: string, myUid: string): Promise<Contact[]> {
+  const q = query.trim();
+  if (!q) return [];
+  const cloud = await db.searchProfilesOnCloud(q);
+  if (cloud) {
+    const mine = cloud.filter((c) => c.uid !== myUid);
+    for (const c of mine) recordContact(c);
+    return mine;
+  }
+  const lower = q.toLowerCase();
+  const numeric = /^\d+$/.test(q);
+  return listKnownContacts().filter((c) => {
+    if (c.uid === myUid) return false;
+    if (numeric) return c.uid === q || c.uid.startsWith(q);
+    return c.name.toLowerCase().includes(lower);
+  });
+}
+
+/** Perfil de um usuário pelo UID (nuvem quando configurado, contato local se não). */
+export async function getUserProfile(uid: string): Promise<Contact | null> {
+  const cloud = await db.getProfileOnCloud(uid);
+  if (cloud) {
+    recordContact(cloud);
+    return cloud;
+  }
+  return getContact(uid);
+}
+
+/* ---------------- momentos ---------------- */
+
+export interface MomentComment {
+  id: string;
+  uid: string;
+  name: string;
+  text: string;
+  at: number;
+}
+
+export interface MomentPost {
+  id: string;
+  uid: string;
+  authorName: string;
+  authorColor: string;
+  authorAvatarUrl?: string;
+  text: string;
+  imageUrl?: string;
+  at: number;
+  likes: number;
+  likedByMe: boolean;
+  views: number;
+  comments: MomentComment[];
+}
+
+export function loadMomentsLocal(): MomentPost[] {
+  const list = store.getJson<MomentPost[]>(KEYS.moments, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveMomentsLocal(list: MomentPost[]): void {
+  store.setJson(KEYS.moments, list);
+}
+
+function likedIds(): Record<string, boolean> {
+  return store.getJson<Record<string, boolean>>(KEYS.momentLikes, {});
+}
+
+/** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. */
+export async function listMoments(myUid: string): Promise<MomentPost[]> {
+  const local = loadMomentsLocal();
+  const cloud = await db.listMomentsOnCloud();
+  const liked = likedIds();
+  const map = new Map<string, MomentPost>();
+  for (const p of [...(cloud ?? []), ...local]) {
+    const prev = map.get(p.id);
+    map.set(p.id, {
+      ...p,
+      likedByMe: liked[p.id] ?? p.likedByMe ?? false,
+      views: Math.max(prev?.views ?? 0, p.views ?? 0),
+    });
+  }
+  void myUid;
+  return [...map.values()].sort((a, b) => b.at - a.at);
+}
+
+export function listMyMoments(uid: string): MomentPost[] {
+  return loadMomentsLocal().filter((p) => p.uid === uid);
+}
+
+export async function createMoment(
+  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  text: string,
+  imageUrl?: string,
+): Promise<MomentPost> {
+  const post: MomentPost = {
+    id: `local-${randomUid()}`,
+    uid: author.uid,
+    authorName: author.name,
+    authorColor: author.color,
+    authorAvatarUrl: author.avatarUrl,
+    text: text.trim().slice(0, 500),
+    imageUrl,
+    at: Date.now(),
+    likes: 0,
+    likedByMe: false,
+    views: 0,
+    comments: [],
+  };
+  saveMomentsLocal([post, ...loadMomentsLocal()]);
+  const cloudId = await db.createMomentOnCloud(author, post.text, imageUrl);
+  if (cloudId) {
+    // Troca o id local pelo id da nuvem para curtidas/comentários baterem.
+    saveMomentsLocal(
+      loadMomentsLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId } : p)),
+    );
+    post.id = cloudId;
+  }
+  return post;
+}
+
+export async function toggleMomentLike(
+  post: MomentPost,
+  myUid: string,
+): Promise<MomentPost> {
+  const liked = likedIds();
+  const nextLiked = !post.likedByMe;
+  liked[post.id] = nextLiked;
+  store.setJson(KEYS.momentLikes, liked);
+  const next: MomentPost = {
+    ...post,
+    likedByMe: nextLiked,
+    likes: Math.max(0, post.likes + (nextLiked ? 1 : -1)),
+  };
+  saveMomentsLocal(loadMomentsLocal().map((p) => (p.id === post.id ? next : p)));
+  await db.likeMomentOnCloud(post.id, myUid, nextLiked);
+  return next;
+}
+
+export function addMomentComment(
+  postId: string,
+  comment: MomentComment,
+): MomentPost | null {
+  const list = loadMomentsLocal();
+  const post = list.find((p) => p.id === postId);
+  if (!post) return null;
+  const next = { ...post, comments: [...post.comments, comment].slice(-50) };
+  saveMomentsLocal(list.map((p) => (p.id === postId ? next : p)));
+  return next;
+}
+
+export function bumpMomentViews(postId: string): void {
+  const list = loadMomentsLocal();
+  const post = list.find((p) => p.id === postId);
+  if (!post) return;
+  saveMomentsLocal(
+    list.map((p) => (p.id === postId ? { ...p, views: p.views + 1 } : p)),
+  );
+}
+
+/* ---------------- carteira ---------------- */
+
+export interface WalletState {
+  crystals: number;
+  gold: number;
+  /** Valor total já gasto em presentes (base do Nível de Riqueza). */
+  totalGiftSpent: number;
+  /** Cristais já gastos (dá exp no Upgrade Tips). */
+  totalCrystalsSpent: number;
+  /** Bônus de primeira recarga já usado. */
+  firstRechargeDone: boolean;
+  /** Vales de Match de Voz ganhos nas tarefas. */
+  voiceMatchVouchers: number;
+}
+
+export function loadWallet(): WalletState {
+  const raw = store.getJson<WalletState>(KEYS.wallet, {
+    crystals: 0,
+    gold: 0,
+    totalGiftSpent: 0,
+    totalCrystalsSpent: 0,
+    firstRechargeDone: false,
+    voiceMatchVouchers: 0,
+  });
+  return {
+    crystals: raw.crystals ?? 0,
+    gold: raw.gold ?? 0,
+    totalGiftSpent: raw.totalGiftSpent ?? 0,
+    totalCrystalsSpent: raw.totalCrystalsSpent ?? 0,
+    firstRechargeDone: raw.firstRechargeDone ?? false,
+    voiceMatchVouchers: raw.voiceMatchVouchers ?? 0,
+  };
+}
+
+export function saveWallet(w: WalletState): void {
+  store.setJson(KEYS.wallet, w);
+}
+
+/** Registra um presente enviado (soma no Nível de Riqueza). */
+export function recordGiftSent(price: number): void {
+  const w = loadWallet();
+  w.totalGiftSpent += Math.max(0, price);
+  saveWallet(w);
+}
+
+/** Gasta cristais (registra para o exp diário do Upgrade Tips). */
+export function spendCrystals(n: number): boolean {
+  const w = loadWallet();
+  if (w.crystals < n) return false;
+  w.crystals -= n;
+  w.totalCrystalsSpent += n;
+  saveWallet(w);
+  return true;
+}
+
+/* ---------------- tarefas diárias ---------------- */
+
+export interface DayProgress {
+  date: string; // YYYY-MM-DD
+  messagesSent: number;
+  stageSeconds: number;
+  ludoGames: number;
+  appOpens: number;
+  liveSeconds: number;
+  crystalsSpentToday: number;
+  /** Corações ganhos no ciclo atual (meta 60 em 3 dias). */
+  hearts: number;
+  cycleStart: string; // YYYY-MM-DD do início do ciclo de 3 dias
+  rewardsGranted: boolean;
+  claimed: Record<string, boolean>;
+}
+
+/** UID dono do progresso de tarefas (definido pelo App ao logar). */
+let tasksOwner = '';
+
+export function setTasksOwner(uid: string): void {
+  tasksOwner = uid;
+}
+
+export const HEARTS_GOAL = 60;
+export const HEARTS_CYCLE_DAYS = 3;
+
+function todayKey(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function emptyDay(date: string): DayProgress {
+  return {
+    date,
+    messagesSent: 0,
+    stageSeconds: 0,
+    ludoGames: 0,
+    appOpens: 0,
+    liveSeconds: 0,
+    crystalsSpentToday: 0,
+    hearts: 0,
+    cycleStart: date,
+    rewardsGranted: false,
+    claimed: {},
+  };
+}
+
+export function loadDayProgress(): DayProgress {
+  const today = todayKey();
+  const raw = store.getJson<DayProgress | null>(KEYS.tasks, null);
+  if (!raw || raw.date !== today) {
+    // Novo dia: mantém o ciclo de corações se ainda estiver dentro dos 3 dias.
+    const prev = raw && raw.cycleStart ? raw : null;
+    const next = emptyDay(today);
+    if (prev) {
+      const start = Date.parse(prev.cycleStart);
+      const ageDays = Math.floor((Date.parse(today) - start) / 86400000);
+      if (ageDays < HEARTS_CYCLE_DAYS) {
+        next.cycleStart = prev.cycleStart;
+        next.hearts = prev.hearts;
+        next.rewardsGranted = prev.rewardsGranted;
+      }
+    }
+    store.setJson(KEYS.tasks, next);
+    return next;
+  }
+  return raw;
+}
+
+function saveDay(p: DayProgress): void {
+  store.setJson(KEYS.tasks, p);
+  if (tasksOwner) void db.saveDayProgressOnCloud(tasksOwner, p);
+}
+
+export function markAppOpen(): void {
+  const p = loadDayProgress();
+  p.appOpens += 1;
+  saveDay(p);
+}
+
+export function recordMessageSent(): void {
+  const p = loadDayProgress();
+  p.messagesSent += 1;
+  saveDay(p);
+}
+
+export function recordStageSeconds(n: number): void {
+  if (n <= 0) return;
+  const p = loadDayProgress();
+  p.stageSeconds += Math.round(n);
+  saveDay(p);
+}
+
+export function recordLiveSeconds(n: number): void {
+  if (n <= 0) return;
+  const p = loadDayProgress();
+  p.liveSeconds += Math.round(n);
+  saveDay(p);
+}
+
+export function recordLudoGame(): void {
+  const p = loadDayProgress();
+  p.ludoGames += 1;
+  saveDay(p);
+}
+
+export function recordCrystalsSpentToday(n: number): void {
+  const p = loadDayProgress();
+  p.crystalsSpentToday += n;
+  saveDay(p);
+}
+
+/** Soma corações ao ciclo (recompensa de tarefa) e concede o prêmio ao bater a meta. */
+export function addHearts(n: number): DayProgress {
+  const p = loadDayProgress();
+  p.hearts += n;
+  if (p.hearts >= HEARTS_GOAL && !p.rewardsGranted) {
+    p.rewardsGranted = true;
+    const w = loadWallet();
+    w.voiceMatchVouchers += 1;
+    w.crystals += 50;
+    saveWallet(w);
+  }
+  saveDay(p);
+  return p;
+}
+
+export function claimTask(id: string): boolean {
+  const p = loadDayProgress();
+  if (p.claimed[id]) return false;
+  p.claimed[id] = true;
+  saveDay(p);
+  return true;
+}
+
+/* ---------------- acessórios ---------------- */
+
+export interface AccessoriesState {
+  owned: Record<string, string[]>;
+  equipped: Record<string, string>;
+}
+
+export function loadAccessories(): AccessoriesState {
+  const raw = store.getJson<AccessoriesState>(KEYS.accessories, { owned: {}, equipped: {} });
+  return { owned: raw.owned ?? {}, equipped: raw.equipped ?? {} };
+}
+
+export function saveAccessories(s: AccessoriesState): void {
+  store.setJson(KEYS.accessories, s);
+}
+
+/** Veste ou remove (tocar de novo remove) — um por categoria por vez. */
+export function toggleEquip(category: string, id: string): AccessoriesState {
+  const s = loadAccessories();
+  if (s.equipped[category] === id) delete s.equipped[category];
+  else s.equipped[category] = id;
+  saveAccessories(s);
+  return s;
+}
+
+export function ownAccessory(category: string, id: string): void {
+  const s = loadAccessories();
+  const list = s.owned[category] ?? [];
+  if (!list.includes(id)) {
+    s.owned[category] = [...list, id];
+    saveAccessories(s);
+  }
+}
+
+export function isOwned(category: string, id: string): boolean {
+  return (loadAccessories().owned[category] ?? []).includes(id);
+}
+
+/* ---------------- família ---------------- */
+
+export interface Family {
+  name: string;
+  createdAt: number;
+}
+
+export function loadFamily(): Family | null {
+  return store.getJson<Family | null>(KEYS.family, null);
+}
+
+export function createFamily(name: string): Family {
+  const f: Family = { name: name.trim().slice(0, 30), createdAt: Date.now() };
+  store.setJson(KEYS.family, f);
+  return f;
+}
+
+/** Rank da família a partir de membros (só o dono por enquanto) e presentes recebidos. */
+export function familyRank(members: number, giftsValue: number): string {
+  const score = members * 10 + Math.floor(giftsValue / 100);
+  if (score >= 100) return 'Diamante';
+  if (score >= 50) return 'Ouro';
+  if (score >= 20) return 'Prata';
+  return 'Bronze';
+}
+
+/* ---------------- presentes recebidos (galeria do perfil) ---------------- */
+
+export interface ReceivedGift {
+  giftId: string;
+  giftName: string;
+  icon: string;
+  color: string;
+  price: number;
+  fromName: string;
+  at: number;
+}
+
+export function loadReceivedGifts(): ReceivedGift[] {
+  const list = store.getJson<ReceivedGift[]>(KEYS.receivedGifts, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function recordGiftReceived(g: ReceivedGift): void {
+  const list = loadReceivedGifts();
+  store.setJson(KEYS.receivedGifts, [g, ...list].slice(0, 100));
+}
+
+/* ---------------- mensagens diretas (locais) ---------------- */
+
+export interface DmMessage {
+  id: string;
+  fromUid: string;
+  text: string;
+  at: number;
+}
+
+export function loadDmThread(uid: string): DmMessage[] {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  return all[uid] ?? [];
+}
+
+export function sendDm(uid: string, text: string, myUid: string): DmMessage {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };
+  all[uid] = [...(all[uid] ?? []), msg].slice(-200);
+  store.setJson(KEYS.dmThreads, all);
+  return msg;
+}
+
+/* ---------------- não lidas / salas participadas ---------------- */
+
+export function loadUnread(): Record<string, number> {
+  return store.getJson<Record<string, number>>(KEYS.unread, {});
+}
+
+export function setUnread(key: string, n: number): void {
+  const all = loadUnread();
+  if (n <= 0) delete all[key];
+  else all[key] = n;
+  store.setJson(KEYS.unread, all);
+}
+
+export function recordJoinedRoom(code: string): void {
+  const list = store.getJson<string[]>(KEYS.joinedRooms, []);
+  if (!list.includes(code)) store.setJson(KEYS.joinedRooms, [...list, code].slice(-50));
+}
+
+export function loadJoinedRooms(): string[] {
+  return store.getJson<string[]>(KEYS.joinedRooms, []);
+}

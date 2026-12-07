@@ -1,15 +1,17 @@
 import type { AuthProvider, Profile } from './types';
 import { AVATAR_COLORS, avatarInitial } from './types';
 import { KEYS, store } from './store';
-import { allocateUidOnline, ensureProfile } from './db';
+import { allocateUidOnline, ensureProfile, getProfileByEmail } from './db';
+import { getSupabase } from './supabase';
 
 /**
  * Autenticação LOCAL de demonstração — não há servidor de contas.
  * Contas de e-mail + senha ficam guardadas neste aparelho (localStorage),
  * com a senha armazenada apenas como hash SHA-256 com salt (nunca em texto
- * claro). Login social REAL via OAuth não existe aqui: os botões Google/Apple
- * criam um perfil local e registram o provedor escolhido; o código está
- * preparado para receber credenciais OAuth depois (ver README).
+ * claro). Login com Google REAL via OAuth do Supabase (quando configurado):
+ * o botão Google redireciona para o Google e volta com a sessão; o nome e
+ * a foto vêm do Google. O login com Apple continua local — o OAuth da Apple
+ * exige conta paga de desenvolvedor e não está nesta versão.
  *
  * Com o Supabase configurado (ver src/lib/db.ts), o UID passa a ser alocado
  * no servidor (rpc next_user_uid) e o perfil é espelhado na tabela profiles
@@ -176,6 +178,7 @@ async function syncAccountToCloud(account: LocalAccount): Promise<LocalAccount> 
     provider: account.provider,
     name: account.profile.name,
     avatarColor: account.profile.color,
+    avatarUrl: account.profile.avatarUrl,
     ageRange: account.profile.ageRange,
     interests: account.profile.interests,
     language: account.profile.language,
@@ -225,6 +228,141 @@ export function updateAccountProfile(uid: string, profile: Profile): void {
   if (idx >= 0) {
     accounts[idx] = { ...accounts[idx], profile };
     saveAccounts(accounts);
+  }
+}
+
+/* ---------------- login com Google (OAuth real via Supabase) ---------------- */
+
+/**
+ * Inicia o login com Google de verdade: redireciona para o Google e volta
+ * para o app (window.location.origin). Só funciona quando o Supabase está
+ * configurado E o provedor Google está habilitado no painel do Supabase
+ * (Auth > Providers > Google, com Client ID/Secret) — sem isso o Supabase
+ * devolve erro e o botão mostra que o login ainda não foi habilitado.
+ * Sem Supabase, devolve { ok: false, reason: 'not-configured' } e quem
+ * chama cai para o comportamento local atual.
+ */
+export async function signInWithGoogle(): Promise<
+  { ok: true } | { ok: false; reason: 'not-configured' | 'provider-disabled' | 'error'; detail?: string }
+> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, reason: 'not-configured' };
+  try {
+    const { error } = await sb.auth.signInWithOAuth({
+      provider: 'google',
+      options: { redirectTo: window.location.origin },
+    });
+    if (error) {
+      const msg = error.message ?? '';
+      if (/provider (is not|not) enabled/i.test(msg) || /unsupported provider/i.test(msg)) {
+        return { ok: false, reason: 'provider-disabled', detail: msg };
+      }
+      return { ok: false, reason: 'error', detail: msg };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: 'error', detail: String(e) };
+  }
+}
+
+/**
+ * Ao carregar o app: verifica se há sessão do Supabase (volta do OAuth do
+ * Google) e transforma o usuário do Google num perfil do app.
+ *
+ * - Nome e foto vêm do user_metadata do Google (a foto vai para avatarUrl).
+ * - O UID continua numérico de 8 dígitos: reutiliza o UID do perfil que já
+ *   existir na nuvem para este e-mail; se for conta nova, aloca via rpc
+ *   next_user_uid() (admin 1–50; Gabriel = 1) e espelha o perfil na tabela
+ *   profiles, corrigindo colisão de UID como nas contas de e-mail.
+ * - Sem sessão ou sem Supabase, devolve null e o app segue o fluxo normal.
+ */
+export async function loadGoogleSessionProfile(): Promise<Profile | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data } = await sb.auth.getSession();
+    const user = data.session?.user;
+    if (!user) return null;
+    const email = (user.email ?? '').trim().toLowerCase();
+    if (!email) return null;
+    const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+    const rawName = String(meta.full_name ?? meta.name ?? '').trim();
+    const name = (rawName || email.split('@')[0] || 'Usuário').slice(0, 20);
+    const avatarUrl = String(meta.avatar_url ?? meta.picture ?? '').trim() || undefined;
+    const isAdmin = email === ADMIN_EMAIL;
+
+    // Conta local Google com este e-mail (do fluxo antigo ou de login anterior).
+    let account = listAccounts().find((a) => a.provider === 'google' && a.email === email);
+    // Perfil na nuvem com este e-mail: o UID dele é o que vale.
+    const cloud = await getProfileByEmail(email);
+    let uid = cloud?.uid ?? account?.uid ?? null;
+    if (!uid) {
+      uid = (await allocateUidOnline(isAdmin, email)) ?? allocateUid(isAdmin);
+    }
+    const color = account?.profile.color ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
+    if (account) {
+      // Atualiza nome/foto do Google e migra para o UID da nuvem se mudou.
+      const next: LocalAccount = {
+        ...account,
+        uid,
+        profile: {
+          ...account.profile,
+          uid,
+          name,
+          avatar: avatarInitial(name),
+          color,
+          email,
+          avatarUrl: avatarUrl ?? account.profile.avatarUrl,
+          isAdmin: isAdmin || undefined,
+        },
+      };
+      const accounts = listAccounts();
+      const idx = accounts.findIndex((a) => a.uid === account!.uid);
+      if (idx >= 0) {
+        accounts[idx] = next;
+        saveAccounts(accounts);
+      }
+      if (getSessionUid() === account.uid) setSession(uid);
+      account = next;
+    } else {
+      account = {
+        uid,
+        email,
+        passwordHash: '',
+        salt: '',
+        provider: 'google',
+        createdAt: Date.now(),
+        profile: {
+          uid,
+          name,
+          avatar: avatarInitial(name),
+          color,
+          email,
+          provider: 'google',
+          avatarUrl,
+          isAdmin: isAdmin || undefined,
+        },
+      };
+      saveAccounts([...listAccounts(), account]);
+    }
+    // Espelha na nuvem (cria a linha ou atualiza nome/foto; corrige colisão de UID).
+    const synced = await syncAccountToCloud(account);
+    setSession(synced.uid);
+    setLastMethod('google');
+    return synced.profile;
+  } catch {
+    return null;
+  }
+}
+
+/** Encerra a sessão do Supabase (logout do Google) — best-effort. */
+export async function signOutFromCloud(): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.auth.signOut();
+  } catch {
+    // ignora
   }
 }
 

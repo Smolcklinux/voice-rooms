@@ -20,11 +20,20 @@ Repositório: **https://github.com/Smolcklinux/voice-rooms** (branch `main`)
 - **Nível e XP** — o usuário ganha +20 XP ao entrar numa sala e +10 XP por presente enviado. O nível e o progresso para o próximo nível aparecem no perfil (número grande, legenda pequena embaixo) e resumidos no lobby.
 - **Perfil** — nome, avatar com a inicial do nome e cor, UID numérico, provedor da conta e e-mail (quando houver), persistidos em localStorage. Dá para sair da conta no modal de perfil. O perfil antigo "Convidado-xxxx" não existe mais: ao abrir o app, quem não está logado cai na tela de acesso; se havia um nome real salvo no aparelho, ele já vem pré-preenchido no cadastro.
 - **Áudio confiável** — o vídeo remoto é sempre mudo (só imagem) e o som de cada participante vem de um elemento de áudio dedicado, com `play()` explícito. Se o navegador bloquear o autoplay, aparece o botão "Ativar som". Cada participante tem controle próprio de volume e mudo, e há um botão "Testar som" que toca um tom curto para confirmar a saída de áudio do aparelho.
+- **Momento (feed)** — publicações com texto e foto opcional (foto via Cloudinary), curtidas, comentários e seguir a partir do feed. Os posts do próprio usuário aparecem na aba Momentos do perfil.
+- **Mensagem** — abas ALL / Friends / Official com conversas reais: chats das salas que você participou, mensagens diretas com contatos e o canal oficial de avisos do app. Nada inventado — sem histórico, o estado é vazio e honesto.
+- **Amigos / Seguindo / Seguidores** — 3 abas com contadores reais e busca única por nome ou UID ("Search Name/UID"). Seguir / Deixar de seguir funciona na hora (Supabase quando configurado, local quando não). Tocar numa pessoa abre o perfil dela (avatar, UID, níveis, estatísticas e os momentos dela).
+- **Eu completo** — avatar com foto, UID, níveis de Riqueza e Popularidade, estatísticas reais (amigos, seguindo, seguidores, visitantes), a própria sala, família com rank, galeria de presentes recebidos de verdade e grade de atalhos (Nível, SVIP, Aristocracia, Família, Loja, Medalha, Tarefas, Minha sala, Meus acessórios, Dinâmica).
+- **Tarefas diárias + Upgrade Tips** — meta de 60 corações em 3 dias, com progresso real medido no app (mensagens enviadas, tempo no palco, partidas de Ludo, tempo ao vivo, cristais gastos). Recompensas em corações e XP; tudo reinicia à meia-noite.
+- **Nível de Riqueza** — sobe com o valor gasto em presentes, com barra de progresso e grade de privilégios por nível. **Carteira** — abas cristal / ouros / moedas de jogo, bônus de primeira recarga e recarga simulada (Boleto, PIX, Google Pay — sem pagamento real).
+- **Avatar com foto** — grade de selos com iniciais e cores + envio de foto (Cloudinary). **Meus acessórios** — 6 abas (Luz traseira, Molduras, Efeitos de Entrada, Assento de Mic, Cartões de Sala, Janela de bate-papo), ganhos por nível, ciclo de tarefas ou loja simulada; tocar veste, tocar de novo remove.
+- **Login com Google de verdade** — OAuth via Supabase (ver seção 5 abaixo). O login com Apple continua local (exige conta paga de desenvolvedor).
 
 ## Stack
 
 - **Frontend:** React 19 + Vite + TypeScript + Tailwind CSS
 - **Banco de dados (gratuito):** [Supabase](https://supabase.com/) — Postgres + Realtime. Salas, chat, presença e histórico de presentes vivem no banco; perfis (UID, moedas, XP) também. Sem as chaves, o app roda em modo local (ver seção Supabase).
+- **Imagens (gratuito):** [Cloudinary](https://cloudinary.com/) — avatar, capa de sala e fotos de Momentos (upload unsigned, sem API secret no app). Sem as chaves, o envio de foto fica desativado e o app usa os selos de inicial (ver seção Cloudinary).
 - **Tempo real:** [PeerJS](https://peerjs.com/) (WebRTC mesh P2P, servidor público gratuito de sinalização `0.peerjs.com` — sem chaves, sem conta em serviço pago)
 - **Backend:** Vercel Serverless Functions em `api/` (Node): `GET/POST /api/rooms`, `GET /api/gifts`, `GET/POST /api/leaderboard` — usadas só como fallback quando o Supabase não está configurado
 
@@ -54,6 +63,7 @@ Sem o Supabase, as salas vivem na memória das funções da Vercel e no navegado
 1. No painel do projeto, abra o **SQL Editor** → **New query**.
 2. Cole o conteúdo inteiro de `supabase/schema.sql` deste repositório e clique em **Run**.
 3. O script cria as tabelas `profiles`, `rooms`, `room_members`, `messages` e `gifts_log`, a sequência de UID (`next_user_uid()`, 8 dígitos a partir de 10000000, IDs 1–50 reservados p/ admins) e liga o Realtime para salas, mensagens e presença.
+4. Para as funções sociais da Parte 3 (seguir, Momentos, tarefas, acessórios), rode também o arquivo `supabase/migrations/002_social.sql` no SQL Editor. Ele cria as tabelas `follows`, `moments_posts`, `moment_likes`, `daily_tasks` e `accessories_owned`, e adiciona as colunas `profiles.avatar_url` e `rooms.cover_url`. **Sem rodar o 002, o app continua funcionando em modo local** para essas funções (as chamadas ao banco falham em silêncio e caem para o `localStorage`).
 
 ### 3. Copiar as chaves
 
@@ -74,15 +84,36 @@ Sem o Supabase, as salas vivem na memória das funções da Vercel e no navegado
 - **UID:** com o Supabase configurado, o UID numérico é gerado no servidor (`rpc next_user_uid()`), sem colisão entre aparelhos. O Gabriel continua sendo o admin **UID 1**.
 - **Sem as chaves, o app roda em modo local** (salas no navegador + API da Vercel) e continua funcionando — só não compartilha salas entre aparelhos.
 
-### 5. Login com Google/Apple de verdade (ainda não ligado)
+### 5. Login com Google de verdade (OAuth via Supabase)
 
-O login social real continua dependendo de configurar os provedores no **Auth do Supabase** (Authentication → Providers → Google/Apple) e trocar o `continueWithSocial` em `src/components/AuthScreen.tsx` pelo fluxo OAuth do Supabase (`supabase.auth.signInWithOAuth`). Hoje os botões criam um perfil local e registram o provedor escolhido — **não finja que o OAuth já funciona**. O Google é gratuito (OAuth Client ID no Google Cloud Console); a Apple exige conta Apple Developer paga (US$ 99/ano).
+O botão "Continuar com Google" usa o OAuth do Supabase (`supabase.auth.signInWithOAuth({ provider: 'google' })`): redireciona para o Google e volta para o app, que cria/espelha o perfil na tabela `profiles` com o UID numérico de 8 dígitos (reutilizando o UID que já existir para o e-mail; conta nova aloca via `rpc next_user_uid()`; Gabriel continua sendo o admin **UID 1**). Nome e foto vêm do Google — a foto vai para `profiles.avatar_url` e aparece no avatar.
+
+Para habilitar, no painel do Supabase: **Authentication → Providers → Google → Enable**, com o **Client ID** e o **Client Secret** de um OAuth Client gratuito no Google Cloud Console (tipo "Web application"). Em **Authentication → URL Configuration**, confira se a **Site URL** e os **Redirect URLs** incluem a URL de produção (ex.: `https://voice-rooms-nine.vercel.app`) e `http://localhost:5173` para testar local.
+
+Sem o provedor habilitado, o botão mostra a mensagem "O login com Google ainda não foi habilitado no painel do Supabase". Sem as chaves do Supabase, o botão Google cai para o comportamento local atual e o login por e-mail continua funcionando — o app nunca quebra sem as chaves.
+
+**Apple continua local:** o login com Apple exige conta Apple Developer paga (US$ 99/ano) para criar Service ID + chave, e não está nesta versão — o botão Apple cria um perfil local e deixa isso claro na tela.
+
+## Cloudinary — imagens do app (avatar, capa de sala, Momentos)
+
+As imagens vão para o [Cloudinary](https://cloudinary.com/) (plano gratuito); no Supabase guardamos **só a URL** (`profiles.avatar_url`, `rooms.cover_url`, `moments_posts.image_url`) — nenhum arquivo de imagem vai para o banco. O upload é *unsigned* (sem API secret — **o secret nunca vai para o app**): `POST https://api.cloudinary.com/v1_1/<cloud>/image/upload` com `FormData { file, upload_preset }`.
+
+1. Crie uma conta gratuita no Cloudinary e anote o **cloud name**.
+2. Em **Settings → Upload**, crie um **upload preset unsigned** chamado `falou` (pasta `fallou`).
+3. No `.env.local` (dev) e nas variáveis da Vercel (Production, Preview e Development):
+   ```bash
+   VITE_CLOUDINARY_CLOUD_NAME=SEU-CLOUD-NAME
+   VITE_CLOUDINARY_UPLOAD_PRESET=falou
+   ```
+4. Sem essas variáveis, o envio de foto fica desativado e o app continua com os selos de inicial — nunca quebra sem as chaves.
+
+Limite do plano gratuito: 25 GB de armazenamento/mês e transformações com folga para o uso do app (avatars 200×200, capas 800 px, fotos de Momentos até 800 px de largura, no máximo 5 MB por imagem).
 
 ## Deploy na Vercel
 
 1. Importe o repositório `Smolcklinux/voice-rooms` na Vercel.
 2. Framework: **Vite**. Build command: `npm run build`. Output: `dist`.
-3. **Variáveis de ambiente** (Settings → Environment Variables): `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` — sem elas o deploy funciona, mas o app roda em modo local.
+3. **Variáveis de ambiente** (Settings → Environment Variables): `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` — sem elas o deploy funciona, mas o app roda em modo local. Para as fotos (avatar, capa, Momentos), adicione também `VITE_CLOUDINARY_CLOUD_NAME` e `VITE_CLOUDINARY_UPLOAD_PRESET` (ver seção Cloudinary).
 4. Pronto — o frontend e as funções `api/` sobem juntos.
 
 ## Arquitetura
@@ -116,15 +147,13 @@ Todo acesso a dados passa por **uma camada só**:
 - **Transporte em tempo real** — voz e vídeo dentro da sala trafegam por WebRTC (PeerJS) em `voice.ts`; o chat usa o Supabase (Realtime) quando a sala está no banco e o PeerJS quando não está.
 - **`supabase/schema.sql`** — o contrato do banco: tabelas, sequência de UID, RLS aberto (MVP) e Realtime. Rode no SQL Editor do Supabase.
 
-## Autenticação (local, de demonstração)
+## Autenticação (local, de demonstração) + Google OAuth
 
-Não há servidor de contas. As contas ficam guardadas **neste aparelho** (localStorage):
+Não há servidor de contas próprio. As contas de e-mail ficam guardadas **neste aparelho** (localStorage):
 
 - **E-mail + senha:** a senha é guardada apenas como **hash SHA-256 com salt** (Web Crypto; com fallback simples fora de contexto seguro) — nunca em texto claro.
-- **Google / Apple:** os botões criam um **perfil local** e registram o provedor escolhido. **O login social REAL via OAuth ainda não funciona** — ele exige credenciais que ainda não existem:
-  - **Google:** um OAuth Client ID gratuito no Google Cloud Console (tipo "Web application"), com a origem JavaScript autorizada = a URL de produção. Depois, o fluxo passa a usar a biblioteca Google Identity Services (`google.accounts.id`) e o `id_token` recebido precisa ser validado no servidor (função em `api/`) antes de criar a sessão.
-  - **Apple:** exige conta **Apple Developer paga** (US$ 99/ano) para criar um Service ID + chave; o fluxo é o "Sign in with Apple" via `appleid.auth.signIn`, também com validação do token no servidor.
-  - O código já está preparado: `src/lib/auth.ts` centraliza criação de conta, UID e sessão (`createSocialAccount` / `findAccountByProvider`), e o perfil já guarda `provider: 'google' | 'apple'`. Quando as credenciais existirem, basta trocar o `continueWithSocial` em `src/components/AuthScreen.tsx` pelo fluxo OAuth real e vincular a conta ao `provider` + identificador do provedor.
+- **Google (OAuth de verdade):** com o Supabase configurado e o provedor Google habilitado no Auth (ver seção 5 acima), o botão Google redireciona para o Google e volta com a sessão (`src/lib/auth.ts`: `signInWithGoogle()` / `loadGoogleSessionProfile()`). O perfil é espelhado na tabela `profiles` com UID numérico de 8 dígitos; nome e foto vêm do Google. Sem o provedor habilitado, o botão avisa que ainda não foi habilitado; sem Supabase, cai para o perfil local.
+- **Apple (local):** o botão Apple cria um **perfil local** e registra o provedor escolhido. O login Apple real exige conta **Apple Developer paga** (US$ 99/ano) e não está nesta versão.
 - **Sessão:** o UID da conta logada fica em localStorage; sem sessão, o app abre na tela de acesso.
 - **UID:** sequencial a partir de 10000000 (8 dígitos), com o próximo UID e os UIDs usados guardados em localStorage; 1–50 reservados p/ admins (o primeiro admin é o ID 1, Gabriel).
 
@@ -157,7 +186,9 @@ Exceções conscientes às regras 1 e 3 (conteúdo, não interface): as cores do
 ## Limites honestos
 
 - **Sem as chaves do Supabase, as salas não são compartilhadas:** o app funciona em modo local (salas no navegador + API da Vercel), e um amigo em outro celular não vê a sua sala. Coloque `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` na Vercel para ligar o compartilhamento.
-- **Autenticação local de demonstração:** contas, senhas (com hash), UIDs e sessão vivem só no aparelho. Não há recuperação de senha, verificação de e-mail nem sincronização entre aparelhos — limpar os dados do site apaga a conta. O login social é simulado localmente (ver seção acima); o OAuth real depende das credenciais.
+- **Autenticação local de demonstração:** contas, senhas (com hash), UIDs e sessão vivem só no aparelho. Não há recuperação de senha, verificação de e-mail nem sincronização entre aparelhos — limpar os dados do site apaga a conta. O login com Google é OAuth de verdade quando o provedor está habilitado no Supabase (ver seção 5); o login Apple é local (ver seção acima).
+- **Amigos/seguidores e busca sem Supabase:** sem o banco, as relações vivem só neste aparelho e a busca só encontra contatos conhecidos (quem você encontrou nas salas ou seguiu). Com o Supabase + migração 002, seguir e buscar funcionam entre aparelhos.
+- **Momentos e tarefas sem Supabase:** os posts, curtidas e o progresso das tarefas ficam no aparelho. Com o Supabase + migração 002, os posts e as curtidas são compartilhados; o progresso das tarefas também é salvo no banco (tabela `daily_tasks`).
 - **Mesh P2P:** cada participante se conecta com todos os outros. Funciona bem com até **~8 pessoas no palco**; acima disso o consumo de banda/CPU cresce e a qualidade cai. Não é um SFU (como LiveKit/Agora) — para centenas de ouvintes seria preciso um servidor de mídia dedicado.
 - **Presentes e moedas são simulados localmente:** não há pagamento real, carteira nem servidor de economia. As moedas ficam no `localStorage` do aparelho.
 - **Sem moderação central nem gravação das salas.**
@@ -174,26 +205,42 @@ voice-rooms/
 │   ├── gifts.ts          # GET /api/gifts
 │   └── leaderboard.ts    # GET/POST /api/leaderboard
 ├── supabase/
-│   └── schema.sql        # tabelas, sequência de UID, RLS e Realtime
+│   ├── schema.sql        # tabelas, sequência de UID, RLS e Realtime
+│   └── migrations/
+│       └── 002_social.sql # follows, moments_posts, moment_likes, daily_tasks, accessories_owned + avatar_url/cover_url
 ├── src/
 │   ├── App.tsx           # portão de acesso (login) <-> lobby <-> sala
 │   ├── lib/
 │   │   ├── types.ts      # tipos + constantes (avatars, temas, idades, idiomas, vibes)
-│   │   ├── auth.ts       # autenticação local: contas, hash, UID, sessão
+│   │   ├── auth.ts       # autenticação local + login Google OAuth via Supabase
+│   │   ├── cloudinary.ts # upload unsigned de imagens (avatar, capa, Momentos)
+│   │   ├── social.ts     # camada social local: follows, momentos, tarefas, carteira, acessórios
+│   │   ├── accessories.ts # catálogo de acessórios (6 categorias, arte em CSS)
 │   │   ├── gifts.ts      # catálogo de presentes
 │   │   ├── level.ts      # nível e XP (local, sem API)
 │   │   ├── profile.ts    # moedas e sala própria (localStorage via store)
 │   │   ├── roomsApi.ts   # salas/presentes/ranking (Supabase ou /api/* + local)
 │   │   ├── store.ts      # CAMADA ÚNICA DE DADOS LOCAIS (só aqui há localStorage)
 │   │   ├── supabase.ts   # cliente Supabase preguiçoso (null sem as chaves)
-│   │   ├── db.ts         # operações no Supabase (salas, chat, presentes, perfis)
+│   │   ├── db.ts         # operações no Supabase (salas, chat, presentes, perfis, social)
 │   │   ├── voice.ts      # motor WebRTC/PeerJS (mesh, assentos, fala)
 │   └── components/
 │       ├── icons.tsx     # ícones SVG, selo de avatar e desenhos dos presentes
 │       ├── Mascot.tsx    # mascote do Fallou (SVG, 3 cores)
 │       ├── RechargeModal.tsx # recarga de moedas (tema próprio dourado)
 │       ├── AuthScreen.tsx # tela de acesso, cadastro, Privacidade e Termos
-│       ├── Lobby.tsx     # lista de salas, filtros, criar, perfil, recarga
+│       ├── Festa.tsx     # lobby de salas (filtros, Ludo, criação)
+│       ├── Momento.tsx   # feed de Momentos (publicar, curtir, comentar, seguir)
+│       ├── Mensagem.tsx  # conversas (salas, contatos, canal oficial)
+│       ├── EuTab.tsx     # perfil completo (estatísticas, sala, família, atalhos)
+│       ├── FollowList.tsx # Amigos/Seguindo/Seguidores + busca por nome/UID
+│       ├── UserProfile.tsx # perfil de outro usuário
+│       ├── TasksPanel.tsx # tarefas diárias + Upgrade Tips
+│       ├── WealthLevel.tsx # Nível de Riqueza e privilégios
+│       ├── WalletPanel.tsx # carteira (cristal/ouros/moedas, recarga simulada)
+│       ├── AvatarPicker.tsx # configurar avatar (selos + foto Cloudinary)
+│       ├── AccessoriesPanel.tsx # Meus acessórios (6 abas + FAQ)
+│       ├── EuPanels.tsx  # SVIP, Aristocracia, Família, Medalha, Loja, Dinâmica
 │       └── RoomView.tsx  # palco, vídeo, áudio, chat, presentes, ranking
 ├── vercel.json           # rewrites SPA
 └── README.md

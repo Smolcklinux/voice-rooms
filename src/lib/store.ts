@@ -49,6 +49,33 @@ export const KEYS = {
   lockedSeats: 'fallou.rooms.lockedSeats.v1',
   /** Recompensa diária da sala já resgatada (código -> data ISO). */
   dailyReward: 'fallou.rooms.dailyReward.v1',
+  /* ---------------- Parte 3: social, tarefas, carteira, acessórios ---------------- */
+  /** Contatos conhecidos neste aparelho (uid -> contato). */
+  contacts: 'fallou.social.contacts.v1',
+  /** Relações: { following: Contact[], followers: Contact[] }. */
+  follows: 'fallou.social.follows.v1',
+  /** Posts de Momentos criados neste aparelho. */
+  moments: 'fallou.social.moments.v1',
+  /** Likes dados neste aparelho (postId -> true). */
+  momentLikes: 'fallou.social.momentLikes.v1',
+  /** Progresso das tarefas diárias (por data). */
+  tasks: 'fallou.social.tasks.v1',
+  /** Carteira: cristais, ouros, gastos e vales. */
+  wallet: 'fallou.social.wallet.v1',
+  /** Acessórios: { owned: {cat: [ids]}, equipped: {cat: id} }. */
+  accessories: 'fallou.social.accessories.v1',
+  /** Mensagens diretas locais (uid do contato -> mensagens). */
+  dmThreads: 'fallou.social.dmThreads.v1',
+  /** Não lidas por conversa (chave -> quantidade). */
+  unread: 'fallou.social.unread.v1',
+  /** Família criada neste aparelho. */
+  family: 'fallou.social.family.v1',
+  /** Presentes recebidos (galeria do perfil). */
+  receivedGifts: 'fallou.social.receivedGifts.v1',
+  /** Códigos das salas em que o usuário já entrou. */
+  joinedRooms: 'fallou.social.joinedRooms.v1',
+  /** Visitantes do perfil: 0 até existir dado real (só cresce com dado real). */
+  visitors: 'fallou.social.visitors.v1',
 } as const;
 
 export const store = {

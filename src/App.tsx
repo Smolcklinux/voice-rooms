@@ -1,8 +1,16 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from './lib/types';
-import { clearSession, getLegacyGuestName, loadSessionProfile, syncSessionProfileToCloud } from './lib/auth';
+import {
+  clearSession,
+  getLegacyGuestName,
+  loadGoogleSessionProfile,
+  loadSessionProfile,
+  signOutFromCloud,
+  syncSessionProfileToCloud,
+} from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { syncCoinsXp } from './lib/db';
+import { markAppOpen, setTasksOwner } from './lib/social';
 import AuthScreen from './components/AuthScreen';
 import Festa from './components/Festa';
 import RoomView from './components/RoomView';
@@ -10,7 +18,8 @@ import BottomNav from './components/BottomNav';
 import type { TabId } from './components/BottomNav';
 import Planet from './components/Planet';
 import EuTab from './components/EuTab';
-import ComingSoon from './components/ComingSoon';
+import Momento from './components/Momento';
+import Mensagem from './components/Mensagem';
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
@@ -23,17 +32,41 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
+  // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
+  const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
 
-  // Conta criada antes do Supabase (ou offline): espelha o perfil na nuvem
-  // quando as chaves estiverem configuradas (corrige o UID se houve colisão).
   useEffect(() => {
-    if (!profile) return;
-    void syncSessionProfileToCloud(profile).then((next) => {
-      if (next) setProfile(next);
+    if (profile) {
+      setCheckingGoogle(false);
+      return;
+    }
+    let alive = true;
+    void loadGoogleSessionProfile().then((p) => {
+      if (!alive) return;
+      if (p) setProfile(p);
+      setCheckingGoogle(false);
     });
+    return () => {
+      alive = false;
+    };
     // só na abertura do app
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Conta criada antes do Supabase (ou offline): espelha o perfil na nuvem
+  // quando as chaves estiverem configuradas (corrige o UID se houve colisão).
+  // Roda uma vez por conta logada (vale também para quem entrou com Google).
+  const bootedUidRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!profile) return;
+    if (bootedUidRef.current === profile.uid) return;
+    bootedUidRef.current = profile.uid;
+    setTasksOwner(profile.uid);
+    markAppOpen();
+    void syncSessionProfileToCloud(profile).then((next) => {
+      if (next) setProfile(next);
+    });
+  }, [profile]);
 
   const updateProfile = (p: Profile) => {
     setProfile(p);
@@ -57,6 +90,7 @@ export default function App() {
 
   const logout = () => {
     clearSession();
+    void signOutFromCloud();
     setProfile(null);
     setView({ kind: 'lobby' });
     setTab('planeta');
@@ -66,6 +100,14 @@ export default function App() {
 
   // Sem sessão: tela de acesso (login/cadastro).
   if (!profile) {
+    if (checkingGoogle) {
+      return (
+        <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
+          <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+          <p className="mt-2 text-sm text-faint/70">Verificando sua sessão...</p>
+        </div>
+      );
+    }
     return (
       <AuthScreen
         legacyName={legacyName}
@@ -116,22 +158,18 @@ export default function App() {
           onLogout={logout}
         />
       )}
-      {tab === 'momento' && (
-        <ComingSoon
-          title="Momento"
-          icon="camera"
-          text="Os Momentos — publicações e feed da comunidade — chegam na Parte 3 do redesenho."
-        />
-      )}
-      {tab === 'mensagem' && (
-        <ComingSoon
-          title="Mensagem"
-          icon="chat"
-          text="As mensagens diretas entre usuários chegam na Parte 3 do redesenho. Por enquanto, converse no chat dentro das salas."
-        />
-      )}
+      {tab === 'momento' && <Momento profile={profile} />}
+      {tab === 'mensagem' && <Mensagem profile={profile} onJoinRoom={joinRoom} />}
       {tab === 'eu' && (
-        <EuTab profile={profile} coins={coins} onProfileChange={updateProfile} onLogout={logout} />
+        <EuTab
+          profile={profile}
+          coins={coins}
+          onProfileChange={updateProfile}
+          onCoinsChange={updateCoins}
+          onAwardXp={awardXp}
+          onJoinRoom={joinRoom}
+          onLogout={logout}
+        />
       )}
       <BottomNav tab={tab} onTab={setTab} />
     </div>

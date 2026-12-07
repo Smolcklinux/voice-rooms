@@ -3,6 +3,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import { ROOM_THEMES } from '../lib/types';
 import { updateRoomInfo } from '../lib/roomsApi';
 import { ROOM_COVERS, loadRoomExtras } from '../lib/roomExtras';
+import { coverImageUrl, isCloudinaryConfigured, uploadImage } from '../lib/cloudinary';
 import { Icon } from './icons';
 
 interface RoomEditProps {
@@ -14,19 +15,36 @@ interface RoomEditProps {
 
 /**
  * Edição da própria sala ("Informações de sala").
- * Capa (selo/cor, sem upload), título, tema, etiquetas e anúncio de até
- * 100 caracteres com contador. Salva no Supabase quando configurado
- * (título/tema) e no aparelho (capa, anúncio, etiquetas).
+ * Capa com foto enviada ao Cloudinary (ou cor, como fallback), título, tema,
+ * etiquetas e anúncio de até 100 caracteres com contador. Salva no Supabase
+ * quando configurado (título/tema/capa) e no aparelho (capa, anúncio, etiquetas).
  */
 export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
   const extras = loadRoomExtras(room.code);
   const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#a855f7');
+  const [coverUrl, setCoverUrl] = useState<string | undefined>(extras.coverUrl ?? room.coverUrl);
+  const [coverPreview, setCoverPreview] = useState('');
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [title, setTitle] = useState(room.name);
   const [topic, setTopic] = useState(room.topic);
   const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
   const [announcement, setAnnouncement] = useState(extras.announcement ?? room.announcement ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const cloudConfigured = isCloudinaryConfigured();
+
+  const pickCover = async (f: File | null) => {
+    if (!f) return;
+    setCoverPreview(URL.createObjectURL(f));
+    setUploadingCover(true);
+    const uploaded = await uploadImage(f);
+    setUploadingCover(false);
+    if (!uploaded) {
+      setCoverPreview('');
+      return;
+    }
+    setCoverUrl(coverImageUrl(uploaded));
+  };
 
   const toggleTag = (t: string) => {
     setTags((cur) => {
@@ -44,11 +62,13 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
       topic,
       color: cover,
       cover,
+      coverUrl,
       announcement: announcement.trim(),
       tags,
     };
     const result = await updateRoomInfo(updated, profile.uid, {
       cover,
+      coverUrl,
       announcement: announcement.trim(),
       tags,
     });
@@ -73,13 +93,54 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         </div>
 
         <label className="mt-4 block text-xs font-bold text-faint/70">Capa da sala</label>
+        {(coverPreview || coverUrl) && (
+          <img
+            src={coverPreview || coverUrl}
+            alt="Capa da sala"
+            className="mt-2 h-28 w-full rounded-xl object-cover"
+          />
+        )}
+        <div className="mt-2 flex gap-2">
+          <label
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+              cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint/50 ring-paper/10'
+            }`}
+          >
+            <Icon name="image" size={16} />
+            {uploadingCover ? 'Enviando...' : 'Enviar foto da capa'}
+            <input
+              type="file"
+              accept="image/*"
+              className="hidden"
+              disabled={!cloudConfigured || uploadingCover}
+              onChange={(e) => void pickCover(e.target.files?.[0] ?? null)}
+            />
+          </label>
+          {coverUrl && (
+            <button
+              onClick={() => {
+                setCoverUrl(undefined);
+                setCoverPreview('');
+              }}
+              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            >
+              Remover foto
+            </button>
+          )}
+        </div>
+        {!cloudConfigured && (
+          <p className="mt-2 text-xs leading-relaxed text-faint/60">
+            A foto da capa precisa do Cloudinary configurado (ver README). Enquanto isso, escolha uma cor
+            abaixo.
+          </p>
+        )}
         <div className="mt-2 flex flex-wrap gap-2">
           {ROOM_COVERS.map((c) => (
             <button
               key={c}
               onClick={() => setCover(c)}
               className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg font-bold text-white ring-2 active:scale-90 ${
-                cover === c ? 'ring-paper' : 'ring-transparent'
+                cover === c && !coverUrl ? 'ring-paper' : 'ring-transparent'
               }`}
               style={{ background: `linear-gradient(135deg, ${c}, #141a24)` }}
               aria-label={`Capa ${c}`}
@@ -154,8 +215,8 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           {saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
         </button>
         <p className="mt-2 text-center text-xs text-faint/50">
-          Título e tema salvam na nuvem quando o Supabase está configurado; capa, anúncio e
-          etiquetas ficam salvas neste aparelho.
+          Título, tema e capa salvam na nuvem quando o Supabase está configurado; anúncio e etiquetas ficam
+          salvos neste aparelho. A foto da capa vai para o Cloudinary e só a URL é guardada.
         </p>
       </div>
     </div>

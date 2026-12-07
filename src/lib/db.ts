@@ -30,12 +30,17 @@ interface DbRoomRow {
   vibe: string;
   is_public: boolean;
   created_at: string;
+  cover_url?: string | null;
 }
 
 interface DbProfileRow {
   uid: number;
   email: string | null;
   display_name: string;
+  avatar_color?: string | null;
+  avatar_url?: string | null;
+  xp?: number | null;
+  level?: number | null;
 }
 
 interface DbMessageRow {
@@ -87,6 +92,7 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     language: langCode(row.language),
     vibe: row.vibe || 'Descontraída',
     dbId: row.id,
+    coverUrl: row.cover_url ?? undefined,
   };
 }
 
@@ -265,6 +271,7 @@ export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> 
         language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
         vibe: room.vibe ?? 'Descontraída',
         is_public: !room.isPrivate,
+        cover_url: room.coverUrl ?? null,
       })
       .eq('code', room.code.trim().toUpperCase())
       .eq('owner_uid', Number(uid));
@@ -493,6 +500,7 @@ export interface EnsureProfileInput {
   provider: string;
   name: string;
   avatarColor: string;
+  avatarUrl?: string;
   ageRange?: string;
   interests?: string[];
   language?: Language;
@@ -526,6 +534,7 @@ export async function ensureProfile(
       language: LANG_TO_LABEL[input.language ?? 'pt-BR'],
       vibe: input.vibe ?? 'Descontraída',
       avatar_color: input.avatarColor,
+      avatar_url: input.avatarUrl ?? null,
       is_admin: input.isAdmin ?? false,
       provider: input.provider,
     };
@@ -541,6 +550,26 @@ export async function ensureProfile(
       });
     }
     return { uidChanged: null };
+  } catch {
+    return null;
+  }
+}
+
+/** Perfil na nuvem pelo e-mail (para o login Google reutilizar o UID existente). */
+export async function getProfileByEmail(
+  email: string,
+): Promise<{ uid: string; name: string } | null> {
+  const sb = getSupabase();
+  if (!sb || !email) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('uid,display_name')
+      .eq('email', email.trim().toLowerCase())
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as DbProfileRow;
+    return { uid: String(row.uid), name: row.display_name };
   } catch {
     return null;
   }
@@ -564,7 +593,7 @@ export async function syncCoinsXp(
   }
 }
 
-/** Sincroniza nome/cor/dados do perfil editado (chamado ao salvar o perfil). */
+/** Sincroniza nome/cor/foto/dados do perfil editado (chamado ao salvar o perfil). */
 export async function syncProfileFields(profile: Profile): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
@@ -574,6 +603,7 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       .update({
         display_name: profile.name,
         avatar_color: profile.color,
+        avatar_url: profile.avatarUrl ?? null,
         age_range: profile.ageRange ?? null,
         interests: profile.interests ?? [],
         language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
@@ -582,6 +612,365 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       .eq('uid', Number(profile.uid));
   } catch {
     // ignora — o perfil local continua valendo
+  }
+}
+
+/* ---------------- social (Parte 3): follows, busca, momentos, tarefas ---------------- */
+
+/**
+ * Contato vindo da nuvem. O `social.ts` converte para o tipo Contact
+ * local — este módulo não importa `social.ts` (evita ciclo).
+ */
+export interface CloudContact {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+  xp?: number;
+}
+
+function toCloudContact(row: DbProfileRow): CloudContact {
+  return {
+    uid: String(row.uid),
+    name: row.display_name || `UID ${row.uid}`,
+    color: row.avatar_color ?? AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
+    avatarUrl: row.avatar_url ?? undefined,
+    xp: row.xp ?? undefined,
+  };
+}
+
+async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>> {
+  const map = new Map<number, CloudContact>();
+  const sb = getSupabase();
+  if (!sb || uids.length === 0) return map;
+  try {
+    const { data } = await sb.from('profiles').select('*').in('uid', uids);
+    for (const p of (data ?? []) as DbProfileRow[]) map.set(p.uid, toCloudContact(p));
+  } catch {
+    // segue sem nomes
+  }
+  return map;
+}
+
+export async function followOnCloud(myUid: string, targetUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('follows').insert({
+      follower_uid: Number(myUid),
+      following_uid: Number(targetUid),
+    });
+  } catch {
+    // o follow local já vale — a nuvem sincroniza na próxima vez
+  }
+}
+
+export async function unfollowOnCloud(myUid: string, targetUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('follows')
+      .delete()
+      .eq('follower_uid', Number(myUid))
+      .eq('following_uid', Number(targetUid));
+  } catch {
+    // ignora
+  }
+}
+
+/** Relações na nuvem: quem eu sigo e quem me segue (com nomes). Null = sem Supabase/falha. */
+export async function listFollowsOnCloud(
+  myUid: string,
+): Promise<{ following: CloudContact[]; followers: CloudContact[] } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('follows')
+      .select('follower_uid,following_uid')
+      .or(`follower_uid.eq.${Number(myUid)},following_uid.eq.${Number(myUid)}`);
+    if (error || !data) return null;
+    const followingUids: number[] = [];
+    const followerUids: number[] = [];
+    for (const r of data as { follower_uid: number; following_uid: number }[]) {
+      if (r.follower_uid === Number(myUid)) followingUids.push(r.following_uid);
+      if (r.following_uid === Number(myUid)) followerUids.push(r.follower_uid);
+    }
+    const names = await contactsByUids([...new Set([...followingUids, ...followerUids])]);
+    const toList = (uids: number[]): CloudContact[] =>
+      uids.map(
+        (u) =>
+          names.get(u) ?? {
+            uid: String(u),
+            name: `UID ${u}`,
+            color: AVATAR_COLORS[Math.abs(u) % AVATAR_COLORS.length],
+          },
+      );
+    return { following: toList(followingUids), followers: toList(followerUids) };
+  } catch {
+    return null;
+  }
+}
+
+/** Contagens de seguindo/seguidores de um usuário na nuvem. Null = sem Supabase/falha. */
+export async function followCountsOnCloud(
+  uid: string,
+): Promise<{ following: number; followers: number } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const [a, b] = await Promise.all([
+      sb.from('follows').select('id', { count: 'exact', head: true }).eq('follower_uid', Number(uid)),
+      sb.from('follows').select('id', { count: 'exact', head: true }).eq('following_uid', Number(uid)),
+    ]);
+    if (a.error || b.error) return null;
+    return { following: a.count ?? 0, followers: b.count ?? 0 };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Busca usuários reais por nome (parcial) ou UID numérico exato.
+ * Null = sem Supabase/falha (quem chama cai para os contatos locais).
+ */
+export async function searchProfilesOnCloud(query: string): Promise<CloudContact[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const q = query.trim().replace(/[%_]/g, '');
+    if (!q) return [];
+    const numeric = /^\d+$/.test(q);
+    let req = sb.from('profiles').select('*').limit(20);
+    req = numeric
+      ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
+      : req.ilike('display_name', `%${q}%`);
+    const { data, error } = await req;
+    if (error || !data) return null;
+    return (data as DbProfileRow[]).map(toCloudContact);
+  } catch {
+    return null;
+  }
+}
+
+/** Perfil de um usuário pelo UID na nuvem. Null = sem Supabase/falha/sem perfil. */
+export async function getProfileOnCloud(uid: string): Promise<CloudContact | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('*')
+      .eq('uid', Number(uid))
+      .maybeSingle();
+    if (error || !data) return null;
+    return toCloudContact(data as DbProfileRow);
+  } catch {
+    return null;
+  }
+}
+
+interface DbMomentRow {
+  id: string;
+  uid: number;
+  display_name: string;
+  avatar_color: string | null;
+  avatar_url: string | null;
+  body: string;
+  image_url: string | null;
+  created_at: string;
+}
+
+/** Posts de Momentos da nuvem (mais recentes primeiro). Null = sem Supabase/falha. */
+export async function listMomentsOnCloud(): Promise<
+  import('./social').MomentPost[] | null
+> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .select('*')
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !data) return null;
+    const rows = data as DbMomentRow[];
+    const likeCounts = new Map<string, number>();
+    if (rows.length > 0) {
+      const { data: likes } = await sb
+        .from('moment_likes')
+        .select('post_id')
+        .in('post_id', rows.map((r) => r.id));
+      for (const l of (likes ?? []) as { post_id: string }[]) {
+        likeCounts.set(l.post_id, (likeCounts.get(l.post_id) ?? 0) + 1);
+      }
+    }
+    return rows.map((r) => ({
+      id: r.id,
+      uid: String(r.uid),
+      authorName: r.display_name,
+      authorColor: r.avatar_color ?? '#a855f7',
+      authorAvatarUrl: r.avatar_url ?? undefined,
+      text: r.body,
+      imageUrl: r.image_url ?? undefined,
+      at: Date.parse(r.created_at) || Date.now(),
+      likes: likeCounts.get(r.id) ?? 0,
+      likedByMe: false,
+      views: 0,
+      comments: [],
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Cria o post na nuvem e devolve o id. Null = sem Supabase/falha. */
+export async function createMomentOnCloud(
+  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  text: string,
+  imageUrl?: string,
+): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .insert({
+        uid: Number(author.uid),
+        display_name: author.name,
+        avatar_color: author.color,
+        avatar_url: author.avatarUrl ?? null,
+        body: text,
+        image_url: imageUrl ?? null,
+      })
+      .select('id')
+      .single();
+    if (error || !data) return null;
+    return (data as { id: string }).id;
+  } catch {
+    return null;
+  }
+}
+
+/** Curte/descurte um post na nuvem (best-effort). */
+export async function likeMomentOnCloud(
+  postId: string,
+  myUid: string,
+  liked: boolean,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return;
+  try {
+    if (liked) {
+      await sb.from('moment_likes').insert({ post_id: postId, uid: Number(myUid) });
+    } else {
+      await sb.from('moment_likes').delete().eq('post_id', postId).eq('uid', Number(myUid));
+    }
+  } catch {
+    // ignora
+  }
+}
+
+/** Salva o progresso do dia na nuvem (upsert por uid+dia). Best-effort. */
+export async function saveDayProgressOnCloud(
+  uid: string,
+  p: import('./social').DayProgress,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || !uid) return;
+  try {
+    await sb.from('daily_tasks').upsert(
+      {
+        uid: Number(uid),
+        day: p.date,
+        messages_sent: p.messagesSent,
+        stage_seconds: p.stageSeconds,
+        ludo_games: p.ludoGames,
+        hearts: p.hearts,
+        claimed: p.claimed,
+      },
+      { onConflict: 'uid,day' },
+    );
+  } catch {
+    // o progresso local continua valendo
+  }
+}
+
+/** Presentes recebidos por mim (do gifts_log, com o nome de quem enviou). */
+export async function listReceivedGiftsOnCloud(
+  myUid: string,
+): Promise<
+  { giftId: string; giftName: string; price: number; fromName: string; at: number }[] | null
+> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('gifts_log')
+      .select('gift_id,amount,from_uid,created_at')
+      .eq('to_uid', Number(myUid))
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error || !data) return null;
+    const rows = data as { gift_id: string; amount: number; from_uid: number; created_at: string }[];
+    const names = await contactsByUids([...new Set(rows.map((r) => r.from_uid))]);
+    return rows.map((r) => ({
+      giftId: r.gift_id,
+      giftName: r.gift_id,
+      price: r.amount,
+      fromName: names.get(r.from_uid)?.name ?? `UID ${r.from_uid}`,
+      at: Date.parse(r.created_at) || Date.now(),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Salas em que eu já entrei (room_members), com título e código. */
+export async function listJoinedRoomsOnCloud(
+  myUid: string,
+): Promise<{ dbId: string; code: string; name: string }[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('room_members')
+      .select('room_id')
+      .eq('uid', Number(myUid));
+    if (error || !data) return null;
+    const ids = [...new Set((data as { room_id: string }[]).map((r) => r.room_id))];
+    if (ids.length === 0) return [];
+    const { data: rooms } = await sb.from('rooms').select('id,code,title').in('id', ids);
+    return ((rooms ?? []) as { id: string; code: string; title: string }[]).map((r) => ({
+      dbId: r.id,
+      code: r.code,
+      name: r.title,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/** Última mensagem do chat de uma sala (para a prévia da conversa). */
+export async function getLastRoomMessageOnCloud(
+  roomId: string,
+): Promise<{ from: string; text: string; at: number } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('messages')
+      .select('display_name,body,created_at')
+      .eq('room_id', roomId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as { display_name: string; body: string; created_at: string };
+    return { from: row.display_name, text: row.body, at: Date.parse(row.created_at) || Date.now() };
+  } catch {
+    return null;
   }
 }
 

@@ -12,6 +12,7 @@ import type { RoomInfo } from './types';
 
 export interface RoomExtras {
   cover?: string; // cor do selo/capa
+  coverUrl?: string; // foto da capa enviada ao Cloudinary (URL)
   announcement?: string; // até 100 caracteres
   tags?: string[]; // no máximo 3
 }
@@ -39,6 +40,7 @@ export function saveRoomExtras(code: string, extras: RoomExtras): void {
   const all = allExtras();
   all[code.toUpperCase()] = {
     cover: extras.cover,
+    coverUrl: extras.coverUrl,
     announcement: (extras.announcement ?? '').slice(0, 100),
     tags: (extras.tags ?? []).slice(0, 3),
   };
@@ -48,7 +50,13 @@ export function saveRoomExtras(code: string, extras: RoomExtras): void {
 /** Aplica os extras locais sobre a sala (capa, anúncio, etiquetas). */
 export function applyExtras(room: RoomInfo): RoomInfo {
   const e = loadRoomExtras(room.code);
-  return { ...room, cover: e.cover ?? room.cover, announcement: e.announcement ?? room.announcement, tags: e.tags ?? room.tags };
+  return {
+    ...room,
+    cover: e.cover ?? room.cover,
+    coverUrl: e.coverUrl ?? room.coverUrl,
+    announcement: e.announcement ?? room.announcement,
+    tags: e.tags ?? room.tags,
+  };
 }
 
 /* ---------------- favoritos ---------------- */
