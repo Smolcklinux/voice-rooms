@@ -63,7 +63,7 @@ Sem o Supabase, as salas vivem na memória das funções da Vercel e no navegado
    VITE_SUPABASE_URL=https://SEU-PROJETO.supabase.co
    VITE_SUPABASE_ANON_KEY=SUA-CHAVE-ANON
    ```
-3. Na Vercel (**Project → Settings → Environment Variables**), crie as mesmas duas variáveis (`VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`) e faça um novo deploy (ou um push na `main` — o deploy é automático).
+3. Na Vercel (**Project → Settings → Environment Variables**), crie as mesmas duas variáveis (`VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`) e faça um novo deploy (ou um push na `main` — o deploy é automático). Projeto "fallou-chat-voice" criado em 2026-12-07 (região São Paulo, plano gratuito) e variáveis configuradas na Vercel em 2026-12-07 (Production, Preview e Development).
 
 ### 4. Como o app usa o Supabase
 
