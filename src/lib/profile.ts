@@ -8,6 +8,19 @@ export function saveProfile(p: Profile): void {
   updateAccountProfile(p.uid, p);
 }
 
+/**
+ * Perfil incompleto: precisa passar pela tela "Complete seu cadastro".
+ * Incompleto quando falta o gênero, quando falta a idade (número OU a faixa
+ * etária do cadastro normal — quem fez o cadastro normal já informou a faixa
+ * e não vê a tela) ou quando o nome de usuário está vazio/curto demais.
+ */
+export function isProfileIncomplete(p: Profile): boolean {
+  if (!p.gender) return true;
+  if (p.age == null && !p.ageRange) return true;
+  if (p.name.trim().length < 2) return true;
+  return false;
+}
+
 export function loadCoins(): number {
   const raw = store.getString(KEYS.coins);
   if (raw === null) {

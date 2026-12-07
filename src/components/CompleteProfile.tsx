@@ -1,0 +1,126 @@
+import { useState } from 'react';
+import type { Gender, Profile } from '../lib/types';
+import { GENDER_OPTIONS, avatarInitial } from '../lib/types';
+import { PET_LOGIN_IMAGE } from '../assets/petLogin';
+
+/**
+ * Tela "Complete seu cadastro" — aparece logo após o primeiro login com
+ * Google quando o perfil está incompleto (sem gênero, sem idade e/ou sem
+ * nome de usuário). Não pode ser pulada: sem botão de fechar ou de pular.
+ * Depois de salvo, o gênero fica travado (mesma regra do cadastro normal).
+ */
+export default function CompleteProfile({
+  profile,
+  onComplete,
+}: {
+  profile: Profile;
+  onComplete: (next: Profile) => void;
+}) {
+  const [name, setName] = useState(profile.name.trim().length >= 2 ? profile.name : '');
+  const [gender, setGender] = useState<Gender | ''>(profile.gender ?? '');
+  const [age, setAge] = useState(profile.age != null ? String(profile.age) : '');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const save = () => {
+    const nm = name.trim();
+    if (nm.length < 2) {
+      setError('Digite seu nome de usuário (mínimo 2 letras).');
+      return;
+    }
+    if (!gender) {
+      setError('Escolha seu gênero.');
+      return;
+    }
+    const raw = age.trim();
+    if (!raw) {
+      setError('Digite sua idade.');
+      return;
+    }
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 13 || n > 100) {
+      setError('A idade precisa estar entre 13 e 100 anos.');
+      return;
+    }
+    setBusy(true);
+    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n });
+  };
+
+  const chip = (selected: boolean) =>
+    `rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+      selected ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
+    }`;
+
+  return (
+    <div className="min-h-full bg-ink">
+      <div className="mx-auto max-w-md px-5 py-6">
+        <img
+          src={PET_LOGIN_IMAGE}
+          alt="Pet do Fallou Chat Voice"
+          data-testid="complete-pet"
+          className="h-28 w-full rounded-2xl object-cover"
+        />
+        <h1 className="mt-5 text-xl font-bold text-paper">Complete seu cadastro</h1>
+        <p className="mt-1 text-sm text-faint/70">
+          Falta pouco para entrar: confirme seus dados. O gênero, depois de salvo, não pode ser alterado.
+        </p>
+
+        <label className="mt-5 block text-xs font-bold text-faint/70">Nome de usuário</label>
+        <input
+          data-testid="complete-name"
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 20))}
+          placeholder="Como você quer ser chamado?"
+          maxLength={20}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        />
+
+        <label className="mt-5 block text-xs font-bold text-faint/70">
+          Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
+        </label>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {GENDER_OPTIONS.map((g) => (
+            <button
+              key={g.value}
+              data-testid={`complete-gender-${g.value}`}
+              onClick={() => setGender(g.value)}
+              className={chip(gender === g.value)}
+            >
+              {g.label}
+            </button>
+          ))}
+        </div>
+
+        <label className="mt-5 block text-xs font-bold text-faint/70">Idade</label>
+        <input
+          data-testid="complete-age"
+          type="number"
+          inputMode="numeric"
+          min={13}
+          max={100}
+          value={age}
+          onChange={(e) => setAge(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
+          placeholder="Ex.: 25"
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        />
+
+        {error && (
+          <p data-testid="complete-error" className="mt-4 text-sm text-paper">
+            {error}
+          </p>
+        )}
+        <button
+          data-testid="complete-save"
+          onClick={save}
+          disabled={busy}
+          className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+        >
+          {busy ? 'Salvando...' : 'Salvar e entrar'}
+        </button>
+        <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
+          Seus dados ficam guardados no seu perfil.
+        </p>
+      </div>
+    </div>
+  );
+}

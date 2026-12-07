@@ -9,6 +9,7 @@ import {
   syncSessionProfileToCloud,
 } from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
+import { syncProfile } from './lib/roomsApi';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, syncCoinsXp } from './lib/db';
 import { isBlocked, markAppOpen, recordCallNote, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
 import { notifyUser, refreshPushSubscription } from './lib/push';
@@ -24,6 +25,8 @@ import CallOverlay from './components/CallOverlay';
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import AuthScreen from './components/AuthScreen';
+import CompleteProfile from './components/CompleteProfile';
+import { isProfileIncomplete } from './lib/profile';
 import Festa from './components/Festa';
 import RoomView from './components/RoomView';
 import BottomNav from './components/BottomNav';
@@ -470,6 +473,20 @@ export default function App() {
           setProfile(p);
           setView({ kind: 'lobby' });
           setTab('planeta');
+        }}
+      />
+    );
+  }
+
+  // Perfil incompleto (ex.: primeiro login com Google, sem gênero/idade/
+  // nome): tela "Complete seu cadastro" antes de entrar no app. Sem pular.
+  if (isProfileIncomplete(profile)) {
+    return (
+      <CompleteProfile
+        profile={profile}
+        onComplete={(next) => {
+          updateProfile(next);
+          void syncProfile(next);
         }}
       />
     );

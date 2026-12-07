@@ -520,6 +520,8 @@ export interface EnsureProfileInput {
   avatarColor: string;
   avatarUrl?: string;
   ageRange?: string;
+  /** Idade em anos (tela "Complete seu cadastro"); sincronizada best-effort (coluna age, migração 008). */
+  age?: number;
   interests?: string[];
   language?: Language;
   vibe?: string;
@@ -573,6 +575,14 @@ export async function ensureProfile(
     if (input.gender) {
       try {
         await sb.from('profiles').update({ gender: input.gender }).eq('uid', uidNum);
+      } catch {
+        // ignora — o perfil local continua valendo
+      }
+    }
+    // Idade em chamada separada e best-effort (coluna age, migração 008).
+    if (input.age != null) {
+      try {
+        await sb.from('profiles').update({ age: input.age }).eq('uid', uidNum);
       } catch {
         // ignora — o perfil local continua valendo
       }
@@ -645,6 +655,14 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
           .from('profiles')
           .update({ gender: profile.gender })
           .eq('uid', Number(profile.uid));
+      } catch {
+        // ignora
+      }
+    }
+    // Idade separada e best-effort (coluna age, migração 008).
+    if (profile.age != null) {
+      try {
+        await sb.from('profiles').update({ age: profile.age }).eq('uid', Number(profile.uid));
       } catch {
         // ignora
       }

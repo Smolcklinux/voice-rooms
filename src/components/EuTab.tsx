@@ -456,6 +456,15 @@ export default function EuTab({
             >
               {GENDER_OPTIONS.find((g) => g.value === profile.gender)?.label ?? 'Não informado'}
             </div>
+            <label className="mt-4 block text-xs font-bold text-faint/70">
+              Idade <span className="font-normal">(informada no cadastro — não pode ser alterada)</span>
+            </label>
+            <div
+              data-testid="eu-age-locked"
+              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
+            >
+              {profile.age != null ? `${profile.age} anos` : (profile.ageRange ?? 'Não informada')}
+            </div>
             <button
               onClick={() => {
                 void syncProfile(profile);

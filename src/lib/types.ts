@@ -27,6 +27,8 @@ export interface Profile {
   vibe?: string;
   /** Gênero (escolhido no cadastro; não pode ser alterado). Usado só pelo filtro do Planeta; sem ele, só aparece em "Todos". */
   gender?: Gender;
+  /** Idade em anos (13–100), informada no cadastro ou na tela "Complete seu cadastro" (login Google). */
+  age?: number;
   /** XP acumulado (nível/progresso, 100% local). */
   xp?: number;
   /** Foto do avatar enviada ao Cloudinary (URL). Sem ela, usa o selo com inicial. */
