@@ -51,9 +51,9 @@ function LastUsedBadge() {
 
 const PRIVACY_TEXT = `Privacidade — Fallou Chat Voice
 
-Esta é uma versão de demonstração com autenticação local: sua conta (e-mail e senha com hash, nome, faixa etária, interesses, idioma e vibe) fica guardada apenas neste aparelho, no armazenamento local do navegador. Nada é enviado para um servidor de contas, porque não existe um.
+Sua conta (e-mail e senha com hash, nome, faixa etária, interesses, idioma e vibe) fica guardada neste aparelho, no armazenamento local do navegador. Quando o banco de dados (Supabase) está configurado, seu perfil (nome, e-mail, interesses, idioma, vibe, moedas e XP) também é salvo lá, para que as salas funcionem entre aparelhos — a senha nunca sai do aparelho.
 
-As salas usam conexão direta entre os participantes (WebRTC). Áudio, vídeo, chat e presentes trafegam entre os navegadores, sem gravação.
+As salas usam conexão direta entre os participantes (WebRTC) para áudio e vídeo. A lista de salas, o chat e os presentes passam pelo banco de dados quando ele está configurado. Não há gravação de áudio ou vídeo.
 
 Você pode apagar todos os seus dados a qualquer momento limpando os dados do site no navegador.`;
 
@@ -169,7 +169,7 @@ export default function AuthScreen({
     if (pending.kind === 'email') {
       account = await createEmailAccount(pending.email, pending.password, base);
     } else {
-      account = createSocialAccount(pending.provider, base);
+      account = await createSocialAccount(pending.provider, base);
     }
     setBusy(false);
     loginExisting(account);
@@ -382,8 +382,8 @@ export default function AuthScreen({
             {busy ? 'Verificando...' : 'Continuar'}
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-            Conta local de demonstração, guardada apenas neste aparelho. A senha é salva como hash, nunca em texto
-            claro.
+            Conta de demonstração, guardada neste aparelho. A senha é salva como hash, nunca em texto
+            claro. Com o banco configurado, o perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
           </p>
         </div>
       </div>

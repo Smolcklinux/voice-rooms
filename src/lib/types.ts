@@ -33,6 +33,8 @@ export interface RoomInfo {
   language?: Language;
   /** Vibe da sala (padrão: Descontraída p/ salas antigas sem o dado). */
   vibe?: string;
+  /** id (uuid) da sala no Supabase — ausente em salas só locais. */
+  dbId?: string;
 }
 
 export interface PeerMeta {

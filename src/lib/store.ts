@@ -7,11 +7,11 @@
  * (`auth.ts`, `profile.ts`, `roomsApi.ts`) e os componentes só usam as
  * funções abaixo (e nunca `localStorage`).
  *
- * Por que: o app vai ganhar banco de dados de verdade com Supabase depois.
- * Na hora da troca, basta reimplementar ESTE módulo (mesmas assinaturas,
- * lendo/escrevendo no Supabase em vez de `localStorage`) e apontar o
- * `roomsApi.ts` para o Supabase em vez de `/api/*` — nenhum componente e
- * nenhum módulo de domínio precisa mudar.
+ * Por que: o app ganhou banco de dados de verdade com Supabase
+ * (`src/lib/db.ts` + `src/lib/supabase.ts`). Os dados persistidos locais
+ * continuam passando por aqui; os dados compartilhados (salas, chat,
+ * presentes, perfis na nuvem) passam pelo `db.ts` — `roomsApi.ts` escolhe
+ * entre os dois conforme o Supabase esteja configurado ou não.
  *
  * O que NÃO passa por aqui (e por quê):
  * - Voz/vídeo/chat/presentes dentro da sala: trafegam em tempo real por

@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { GiftEvent, Profile, RoomInfo } from '../lib/types';
+import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import { VoiceEngine } from '../lib/voice';
 import type { PeerState, RoomSnapshot } from '../lib/voice';
 import { reportGift } from '../lib/roomsApi';
+import * as db from '../lib/db';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import RechargeModal from './RechargeModal';
 
@@ -152,6 +153,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [copied, setCopied] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState<Set<string>>(new Set());
   const [peerAudio, setPeerAudio] = useState<Record<string, PeerAudioSetting>>({});
+  // Chat do Supabase (null = sala só local / sem Supabase: chat via PeerJS).
+  const [sbChat, setSbChat] = useState<ChatMessage[] | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
 
   const handleAudioEl = useCallback((peerId: string, el: HTMLAudioElement | null) => {
@@ -240,7 +243,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [snap?.chat.length]);
+  }, [snap?.chat.length, sbChat?.length]);
+
+  // Chat exibido: do Supabase quando a sala está no banco, senão via PeerJS.
+  const chat = sbChat ?? snap?.chat ?? [];
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -259,6 +265,57 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     setMicOn(selfMeta.micOn);
     setCamOn(selfMeta.camOn);
   }, [selfMeta?.micOn, selfMeta?.camOn]);
+
+  // Chat e presença no Supabase (quando a sala existe no banco): o chat passa
+  // a ser compartilhado entre aparelhos, com Realtime e polling de fallback.
+  // Sem Supabase (ou sala só local), o chat continua via PeerJS. Voz/vídeo
+  // não mudam: continuam P2P pelo engine.
+  useEffect(() => {
+    if (!room.dbId || !db.isSupabaseConfigured()) return;
+    const roomId = room.dbId;
+    void db.joinRoom(roomId, profile.uid, profile.name, isHost);
+    void db.listMessages(roomId).then((msgs) => {
+      if (msgs) setSbChat(msgs);
+    });
+    let pollId: number | undefined;
+    const fallbackTimer = window.setTimeout(() => {
+      pollId = window.setInterval(() => {
+        void db.listMessages(roomId).then((msgs) => {
+          if (msgs) setSbChat(msgs);
+        });
+      }, 5000);
+    }, 3000);
+    const unsubscribe = db.subscribeMessages(
+      roomId,
+      (msg) => {
+        setSbChat((cur) => {
+          if (!cur) return [msg];
+          if (cur.some((m) => m.id === msg.id)) return cur;
+          return [...cur, msg].slice(-200);
+        });
+      },
+      (ok) => {
+        if (ok) {
+          window.clearTimeout(fallbackTimer);
+          if (pollId !== undefined) window.clearInterval(pollId);
+        }
+      },
+    );
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      if (pollId !== undefined) window.clearInterval(pollId);
+      unsubscribe();
+      void db.leaveRoom(roomId, profile.uid);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Sobe/desce do palco: atualiza a presença no Supabase.
+  useEffect(() => {
+    if (!room.dbId || !db.isSupabaseConfigured()) return;
+    void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
+  }, [onStage]);
+
   const stage = peers.filter((p) => p.meta.seat < 8);
   const audience = peers.filter((p) => p.meta.seat >= 8);
   const self = peers.find((p) => p.meta.peerId === snap?.selfId);
@@ -319,8 +376,24 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const sendChat = () => {
     const text = chatText.trim();
     if (!text) return;
-    engineRef.current?.sendChat(text.slice(0, 200));
     setChatText('');
+    if (sbChat !== null && room.dbId) {
+      // Chat compartilhado: salva no Supabase (o Realtime devolve para todos).
+      void db.sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200)).then((msg) => {
+        if (msg) {
+          setSbChat((cur) => {
+            if (!cur) return [msg];
+            if (cur.some((m) => m.id === msg.id)) return cur;
+            return [...cur, msg].slice(-200);
+          });
+        } else {
+          // Falhou: manda pelo PeerJS como antes.
+          engineRef.current?.sendChat(text.slice(0, 200));
+        }
+      });
+      return;
+    }
+    engineRef.current?.sendChat(text.slice(0, 200));
   };
 
   const sendGift = (giftId: string) => {
@@ -354,6 +427,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       toName: targetPeer.meta.name,
       price: gift.price,
     });
+    // Histórico compartilhado: registra o presente no Supabase quando a sala está no banco.
+    if (room.dbId) {
+      void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price);
+    }
     showToast(`${gift.name} enviado para ${targetPeer.meta.name}!`);
   };
 
@@ -640,12 +717,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           {tab === 'chat' && (
             <div className="flex h-64 flex-col">
               <div className="flex-1 overflow-y-auto py-3">
-                {(snap?.chat ?? []).length === 0 && (
+                {chat.length === 0 && (
                   <p className="text-center text-sm text-faint/50">
                     Ninguém falou nada ainda. Diga oi!
                   </p>
                 )}
-                {(snap?.chat ?? []).map((m) =>
+                {chat.map((m) =>
                   m.system ? (
                     <p key={m.id} className="py-1 text-center text-xs text-mist/70">
                       {m.text}

@@ -1,5 +1,6 @@
-import type { RoomInfo } from './types';
+import type { Profile, RoomInfo } from './types';
 import { KEYS, store } from './store';
+import * as db from './db';
 
 /** Salas antigas sem idioma/vibe ganham os valores padrão. */
 export function normalizeRoom(r: RoomInfo): RoomInfo {
@@ -23,9 +24,24 @@ export function deleteLocalRoom(code: string): void {
   saveLocalRooms(localRooms().filter((r) => r.code !== code));
 }
 
-/** Lista salas: tenta a API da Vercel e completa com as salas criadas neste navegador. */
+/**
+ * Lista salas: com Supabase configurado, a lista vem do banco (a mesma em
+ * todos os aparelhos); sem ele, tenta a API da Vercel e completa com as
+ * salas criadas neste navegador.
+ */
 export async function fetchRooms(): Promise<RoomInfo[]> {
   const local = localRooms();
+  if (db.isSupabaseConfigured()) {
+    const online = await db.listRooms();
+    if (online) {
+      const seen = new Set(online.map((r) => r.code));
+      // Salas antigas só locais continuam visíveis até migrarem.
+      return [...online, ...local.filter((r) => !seen.has(r.code))].sort(
+        (a, b) => b.createdAt - a.createdAt,
+      );
+    }
+    // Supabase falhou — cai para o caminho antigo.
+  }
   try {
     const res = await fetch('/api/rooms');
     if (!res.ok) throw new Error('api ' + res.status);
@@ -40,8 +56,45 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
   }
 }
 
-/** Registra a sala na API da Vercel (e sempre no fallback local). */
-export async function registerRoom(room: RoomInfo): Promise<void> {
+/** Busca uma sala pelo código (no Supabase quando configurado). */
+export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
+  if (db.isSupabaseConfigured()) {
+    const found = await db.getRoomByCode(code);
+    if (found) return found;
+  }
+  const all = await fetchRooms();
+  return all.find((r) => r.code.toUpperCase() === code.trim().toUpperCase()) ?? null;
+}
+
+/** Sala que este usuário já tem (limite de 1 sala por usuário). */
+export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
+  if (db.isSupabaseConfigured()) {
+    const mine = await db.getMyRoom(uid);
+    if (mine) return mine;
+  }
+  const code = store.getString(KEYS.myRoom);
+  if (!code) return null;
+  const all = await fetchRooms();
+  return all.find((r) => r.code === code) ?? null;
+}
+
+/**
+ * Registra a sala. Com Supabase, a sala nasce no banco (e volta a sala
+ * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
+ * fallback local como antes.
+ */
+export async function registerRoom(
+  room: RoomInfo,
+  profile: Profile,
+): Promise<{ room: RoomInfo; existing: boolean }> {
+  if (db.isSupabaseConfigured()) {
+    const created = await db.createRoom(room, profile);
+    if (created) {
+      saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
+      return created;
+    }
+    // Supabase falhou — cai para o caminho antigo.
+  }
   saveLocalRooms([room, ...localRooms().filter((r) => r.code !== room.code)]);
   try {
     await fetch('/api/rooms', {
@@ -51,6 +104,15 @@ export async function registerRoom(room: RoomInfo): Promise<void> {
     });
   } catch {
     // API indisponível (ex.: dev local sem vercel dev) — o fallback local já salvou.
+  }
+  return { room, existing: false };
+}
+
+/** Exclui a sala do usuário (no Supabase quando configurado + registro local). */
+export async function deleteRoom(code: string, uid: string): Promise<void> {
+  deleteLocalRoom(code);
+  if (db.isSupabaseConfigured()) {
+    await db.deleteRoomByCode(code, uid);
   }
 }
 
@@ -80,4 +142,9 @@ export async function reportGift(payload: {
   } catch {
     // ranking local continua funcionando mesmo sem a API
   }
+}
+
+/** Sincroniza o perfil editado com o Supabase (quando configurado). */
+export async function syncProfile(profile: Profile): Promise<void> {
+  await db.syncProfileFields(profile);
 }

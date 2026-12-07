@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
-import { deleteLocalRoom, fetchRooms, registerRoom } from '../lib/roomsApi';
+import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, syncProfile } from '../lib/roomsApi';
+import { isSupabaseConfigured, subscribeRooms } from '../lib/db';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
@@ -44,15 +45,47 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
   const [roomLanguage, setRoomLanguage] = useState<Language>(profile.language ?? 'pt-BR');
   const [roomVibe, setRoomVibe] = useState(profile.vibe ?? 'Descontraída');
   const [creating, setCreating] = useState(false);
+  // Sala própria vista pelo banco (null = nenhuma; undefined = modo local).
+  const [myRoomOnline, setMyRoomOnline] = useState<RoomInfo | null | undefined>(undefined);
 
-  const load = async () => {
-    setLoading(true);
-    setRooms(await fetchRooms());
-    setLoading(false);
+  const load = async (silent = false) => {
+    if (!silent) setLoading(true);
+    const [all, mine] = await Promise.all([
+      fetchRooms(),
+      isSupabaseConfigured() ? fetchMyRoom(profile.uid) : Promise.resolve(undefined),
+    ]);
+    setRooms(all);
+    if (mine !== undefined) setMyRoomOnline(mine);
+    if (!silent) setLoading(false);
   };
 
   useEffect(() => {
     void load();
+  }, []);
+
+  // Lista ao vivo: Realtime do Supabase; se não confirmar em 3 s, polling leve
+  // a cada 5 s só enquanto o lobby estiver aberto. Sem Supabase, nada muda.
+  useEffect(() => {
+    if (!isSupabaseConfigured()) return;
+    let pollId: number | undefined;
+    const fallbackTimer = window.setTimeout(() => {
+      pollId = window.setInterval(() => void load(true), 5000);
+    }, 3000);
+    const unsubscribe = subscribeRooms(
+      () => void load(true),
+      (ok) => {
+        if (ok) {
+          window.clearTimeout(fallbackTimer);
+          if (pollId !== undefined) window.clearInterval(pollId);
+        }
+      },
+    );
+    return () => {
+      window.clearTimeout(fallbackTimer);
+      if (pollId !== undefined) window.clearInterval(pollId);
+      unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const showToast = (msg: string) => {
@@ -62,6 +95,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
 
   /** Sala que este usuário já criou (limite de 1 sala por usuário). */
   const myRoom = (): RoomInfo | null => {
+    if (myRoomOnline !== undefined) return myRoomOnline;
     const code = loadMyRoom();
     if (!code) return null;
     return rooms.find((r) => r.code === code) ?? null;
@@ -81,8 +115,9 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
   const deleteMyRoom = async () => {
     const room = showMyRoom;
     if (!room) return;
-    deleteLocalRoom(room.code);
+    await deleteRoom(room.code, profile.uid);
     clearMyRoom();
+    setMyRoomOnline(null);
     setShowMyRoom(null);
     setRooms((cur) => cur.filter((r) => r.code !== room.code));
     showToast('Sala excluída. Você pode criar outra.');
@@ -110,20 +145,25 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
       language: roomLanguage,
       vibe: roomVibe,
     };
-    await registerRoom(room);
-    saveMyRoom(room.code);
+    const created = await registerRoom(room, profile);
+    saveMyRoom(created.room.code);
+    if (created.existing) setMyRoomOnline(created.room);
     setCreating(false);
     setShowCreate(false);
     setRoomName('');
-    onJoin(room, true);
+    if (created.existing) {
+      setShowMyRoom(created.room);
+      showToast('Você já tem uma sala — entre nela ou exclua para criar outra.');
+      return;
+    }
+    onJoin(created.room, true);
   };
 
   const joinByCode = async () => {
     const c = code.trim().toUpperCase();
     if (!c) return;
     setJoinError('');
-    const all = await fetchRooms();
-    const found = all.find((r) => r.code.toUpperCase() === c);
+    const found = await fetchRoomByCode(c);
     if (!found) {
       setJoinError('Sala não encontrada. Confira o código e tente de novo.');
       return;
@@ -488,6 +528,7 @@ export default function Lobby({ profile, coins, onProfileChange, onCoinsChange, 
             <button
               onClick={() => {
                 setShowProfile(false);
+                void syncProfile(profile);
                 showToast('Perfil salvo');
               }}
               className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"

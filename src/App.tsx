@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from './lib/types';
-import { clearSession, getLegacyGuestName, loadSessionProfile } from './lib/auth';
+import { clearSession, getLegacyGuestName, loadSessionProfile, syncSessionProfileToCloud } from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
+import { syncCoinsXp } from './lib/db';
 import AuthScreen from './components/AuthScreen';
 import Lobby from './components/Lobby';
 import RoomView from './components/RoomView';
@@ -17,6 +18,17 @@ export default function App() {
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
 
+  // Conta criada antes do Supabase (ou offline): espelha o perfil na nuvem
+  // quando as chaves estiverem configuradas (corrige o UID se houve colisão).
+  useEffect(() => {
+    if (!profile) return;
+    void syncSessionProfileToCloud(profile).then((next) => {
+      if (next) setProfile(next);
+    });
+    // só na abertura do app
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const updateProfile = (p: Profile) => {
     setProfile(p);
     saveProfile(p);
@@ -25,16 +37,16 @@ export default function App() {
   const updateCoins = (n: number) => {
     setCoins(n);
     saveCoins(n);
+    if (profile) void syncCoinsXp(profile.uid, n, profile.xp ?? 0);
   };
 
   /** Soma XP ao perfil logado (nível/progresso, 100% local). */
   const awardXp = (n: number) => {
-    setProfile((cur) => {
-      if (!cur) return cur;
-      const next = { ...cur, xp: (cur.xp ?? 0) + n };
-      saveProfile(next);
-      return next;
-    });
+    if (!profile) return;
+    const next = { ...profile, xp: (profile.xp ?? 0) + n };
+    setProfile(next);
+    saveProfile(next);
+    void syncCoinsXp(next.uid, coins, next.xp ?? 0);
   };
 
   const logout = () => {
