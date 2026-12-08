@@ -3,7 +3,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
 import { KEYS, store } from '../lib/store';
-import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, type Contact } from '../lib/social';
+import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Mascot from './Mascot';
@@ -138,6 +138,11 @@ export default function Planet({
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
   const [draft, setDraft] = useState<FilterState>(DEFAULT_FILTER);
+  // Fatia 6 — busca de usuário por nome ou UID (lupa no topo).
+  const [showSearch, setShowSearch] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Contact[]>([]);
+  const [searching, setSearching] = useState(false);
   const [nearby, setNearby] = useState<NearbyState>(() =>
     store.getJson<{ lat: number; lng: number } | null>(KEYS.myRegion, null) ? 'granted' : 'unknown',
   );
@@ -224,6 +229,26 @@ export default function Planet({
     // carrega uma vez por abertura da aba
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Fatia 6 — busca com debounce: 2+ caracteres, por nome ou UID de 8 dígitos.
+  // Sem Supabase, busca nos contatos conhecidos deste aparelho.
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!showSearch || q.length < 2) {
+      setSearchResults([]);
+      setSearching(false);
+      return;
+    }
+    setSearching(true);
+    const t = window.setTimeout(() => {
+      void searchUsers(q, profile.uid).then((list) => {
+        setSearchResults(list);
+        setSearching(false);
+      });
+    }, 350);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchQuery, showSearch]);
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -375,6 +400,14 @@ export default function Planet({
             <p className="text-xs text-faint/60">Encontre sua turma ao vivo</p>
           </div>
           <button
+            onClick={() => setShowSearch((v) => !v)}
+            data-testid="btn-search"
+            aria-label="Buscar usuário por nome ou UID"
+            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+          >
+            <Icon name="search" size={18} />
+          </button>
+          <button
             data-testid="btn-coins"
             onClick={() => setShowRecharge(true)}
             className="flex items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
@@ -383,9 +416,72 @@ export default function Planet({
             {coins.toLocaleString('pt-BR')}
           </button>
         </div>
+        {showSearch && (
+          <div className="mx-auto max-w-3xl px-4 pb-3">
+            <div className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 ring-1 ring-paper/20">
+              <Icon name="search" size={18} className="shrink-0 text-faint/60" />
+              <input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Buscar por nome ou UID"
+                autoFocus
+                enterKeyHint="search"
+                className="min-w-0 flex-1 bg-transparent text-sm font-bold text-paper outline-none placeholder:text-faint/50"
+                aria-label="Buscar usuário por nome ou UID"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Limpar busca"
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                >
+                  <Icon name="close" size={14} />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
+        {/* Fatia 6 — resultados da busca: foto, nome e UID; tocar abre o perfil. */}
+        {showSearch && searchQuery.trim().length >= 2 && (
+          <div className="mb-4 rounded-3xl bg-panel p-3 ring-1 ring-paper/10">
+            <p className="px-2 pb-2 pt-1 text-xs font-bold uppercase tracking-wide text-faint/60">
+              Usuários
+            </p>
+            {searching ? (
+              <p className="px-2 py-4 text-center text-sm text-faint/60">Buscando...</p>
+            ) : searchResults.length === 0 ? (
+              <p className="px-2 py-4 text-center text-sm text-faint/60">
+                Nenhum usuário encontrado para “{searchQuery.trim()}”.
+              </p>
+            ) : (
+              <ul>
+                {searchResults.map((c) => (
+                  <li key={c.uid}>
+                    <button
+                      onClick={() => {
+                        setSelected(c);
+                        setShowSearch(false);
+                        setSearchQuery('');
+                      }}
+                      className="flex w-full items-center gap-3 rounded-2xl px-2 py-2 text-left active:bg-paper/5"
+                    >
+                      <AvatarBadge name={c.name} color={c.color} size={44} imageUrl={c.avatarUrl} />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-sm font-bold text-paper">
+                          {displayName(c.uid, c.name)}
+                        </span>
+                        <span className="block text-xs text-faint/60">UID {c.uid}</span>
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
         {/* globo: céu estrelado + bolhas em órbita */}
         <div
           ref={globeRef}
