@@ -90,6 +90,8 @@ export const KEYS = {
   pushSub: 'fallou.notif.sub.v1',
   /** Visitantes do perfil: 0 até existir dado real (só cresce com dado real). */
   visitors: 'fallou.social.visitors.v1',
+  /** Feedbacks enviados neste aparelho (Perguntas & Feedback da aba Eu). */
+  feedback: 'fallou.social.feedback.v1',
 } as const;
 
 export const store = {

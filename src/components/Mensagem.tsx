@@ -2,6 +2,8 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
+  getContact,
+  getUserProfile,
   listKnownContacts,
   loadBlockedUids,
   loadDmThread,
@@ -52,9 +54,15 @@ const OFFICIAL_WELCOME =
 export default function Mensagem({
   profile,
   onJoinRoom,
+  openDmUid,
+  onDmOpened,
 }: {
   profile: Profile;
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
+  /** UID da DM pedida pelo botão "Mandar mensagem" do perfil (abre a conversa). */
+  openDmUid?: string | null;
+  /** Chamado depois de abrir a DM pedida (para limpar o pedido). */
+  onDmOpened?: () => void;
 }) {
   const [tab, setTab] = useState<Tab>('all');
   const [threads, setThreads] = useState<Thread[]>([]);
@@ -150,6 +158,43 @@ export default function Mensagem({
       setUnreadState(loadUnread());
     }
   };
+
+  // DM pedida pelo botão "Mandar mensagem" do perfil: abre a conversa com
+  // a pessoa (cria a thread na hora quando ainda não há mensagens).
+  useEffect(() => {
+    if (!openDmUid || loading) return;
+    const existing = threads.find((t) => t.kind === 'dm' && t.contact?.uid === openDmUid);
+    if (existing) {
+      openThread(existing);
+      onDmOpened?.();
+      return;
+    }
+    let alive = true;
+    void (async () => {
+      const c = getContact(openDmUid) ?? (await getUserProfile(openDmUid));
+      if (!alive || !c) {
+        onDmOpened?.();
+        return;
+      }
+      openThread({
+        key: `dm:${c.uid}`,
+        kind: 'dm',
+        title: c.name,
+        subtitle: '',
+        avatarName: c.name,
+        avatarColor: c.color,
+        avatarUrl: c.avatarUrl,
+        at: Date.now(),
+        contact: c,
+      });
+      onDmOpened?.();
+    })();
+    return () => {
+      alive = false;
+    };
+    // só quando chega um pedido novo de DM
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDmUid, loading]);
 
   const friends = useMemo(() => {
     const follows = loadFollows();

@@ -814,6 +814,21 @@ export function loadDmThread(uid: string): DmMessage[] {
   return all[uid] ?? [];
 }
 
+/* ---------------- abrir DM pelo perfil (Mandar mensagem) ---------------- */
+
+/** Handler registrado pelo App: abre a aba Mensagem na conversa com o contato. */
+let dmRequestHandler: ((c: Contact) => void) | null = null;
+
+export function setDmRequestHandler(h: ((c: Contact) => void) | null): void {
+  dmRequestHandler = h;
+}
+
+/** Pede para abrir a DM com o contato (botão "Mandar mensagem" do perfil). */
+export function requestDm(c: Contact): void {
+  recordContact(c);
+  dmRequestHandler?.(c);
+}
+
 export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };

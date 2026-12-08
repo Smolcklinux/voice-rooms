@@ -11,7 +11,7 @@ import {
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, syncCoinsXp } from './lib/db';
-import { isBlocked, markAppOpen, recordCallNote, refreshBlockedFromCloud, setTasksOwner } from './lib/social';
+import { isBlocked, markAppOpen, recordCallNote, recordContact, refreshBlockedFromCloud, setDmRequestHandler, setTasksOwner } from './lib/social';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
   callPeerId,
@@ -55,7 +55,22 @@ export default function App() {
   /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
   const [festaAutoCreate, setFestaAutoCreate] = useState(false);
   const [joinNotice, setJoinNotice] = useState('');
+  /** DM pedida pelo botão "Mandar mensagem" do perfil (abre na aba Mensagem). */
+  const [pendingDmUid, setPendingDmUid] = useState<string | null>(null);
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
+  // "Mandar mensagem" no perfil: abre a aba Mensagem na DM com a pessoa.
+  useEffect(() => {
+    if (!profile) return;
+    setDmRequestHandler((c) => {
+      recordContact(c);
+      setPendingDmUid(c.uid);
+      setTab('mensagem');
+    });
+    return () => setDmRequestHandler(null);
+    // só ao entrar/sair da conta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
 
@@ -592,7 +607,14 @@ export default function App() {
         />
       )}
       {tab === 'momento' && <Momento profile={profile} />}
-      {tab === 'mensagem' && <Mensagem profile={profile} onJoinRoom={joinRoom} />}
+      {tab === 'mensagem' && (
+        <Mensagem
+          profile={profile}
+          onJoinRoom={joinRoom}
+          openDmUid={pendingDmUid}
+          onDmOpened={() => setPendingDmUid(null)}
+        />
+      )}
       {tab === 'eu' && (
         <EuTab
           profile={profile}
@@ -602,6 +624,7 @@ export default function App() {
           onAwardXp={awardXp}
           onJoinRoom={joinRoom}
           onLogout={logout}
+          onGoMomento={() => setTab('momento')}
           onCreateRoom={() => {
             setFestaAutoCreate(true);
             setFestaTab('popularidade');

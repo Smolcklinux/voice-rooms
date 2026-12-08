@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
+import { GENDER_OPTIONS } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
-import { getMyRoom } from '../lib/db';
-import type { Contact, MomentPost } from '../lib/social';
+import { getMyRoom, listReceivedGiftsOnCloud, syncProfileFields } from '../lib/db';
+import type { Contact, MomentPost, ReceivedGift } from '../lib/social';
 import {
   followUser,
   getFollowCounts,
@@ -10,22 +11,47 @@ import {
   isBlocked,
   isFollower,
   isFollowing,
+  isFriend,
   listMoments,
+  loadFollows,
+  loadReceivedGifts,
+  loadWallet,
+  recordVisit,
+  requestDm,
   toggleMomentLike,
   unfollowUser,
 } from '../lib/social';
 import { getRemark } from '../lib/remarks';
 import { requestCall } from '../lib/call';
+import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
-import { AvatarBadge, Icon } from './icons';
+import { GIFT_CATALOG } from '../lib/gifts';
+import { AvatarBadge, GiftIcon, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import ProfileMenu from './ProfileMenu';
+import AvatarPicker from './AvatarPicker';
+
+function timeAgo(at: number): string {
+  const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
+  if (s < 60) return 'agora';
+  const m = Math.floor(s / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h} h`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d} d`;
+  return new Date(at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+}
 
 /**
- * Perfil de outro usuário (aberto da lista de seguidores, da busca ou do feed).
- * O UID é o identificador para encontrar qualquer pessoa: avatar, nome,
- * UID, níveis, estatísticas e os momentos dele. Seguir / Deixar de seguir
- * funciona aqui também. Nunca inventa dados — sem Supabase, as contagens
- * mostram só o que este aparelho conhece.
+ * Página de perfil dedicada (só abre quando alguém toca no nome ou na
+ * setinha — na aba Eu é o próprio usuário; nas listas é outro usuário).
+ * Estrutura como o print do SoulChill, sem copiar marca/nome/logo/textos:
+ * capa com até 3 fotos (carrossel), avatar, nome com lápis para editar
+ * (só o dono), UID, selos/níveis, estatísticas, abas Profile/Momentos,
+ * assinatura, tags, "Meu nível", sala de bate-papo e galeria de presentes.
+ * Outro usuário: sem lápis e sem edição; com Seguir/Deixar de seguir e
+ * Mandar mensagem. Abrir o perfil de outro usuário registra a visita.
  */
 export default function UserProfile({
   contact,
@@ -34,6 +60,7 @@ export default function UserProfile({
   onFollowChange,
   onBlockChange,
   onJoinRoom,
+  onProfileChange,
 }: {
   contact: Contact;
   me: Profile;
@@ -43,6 +70,8 @@ export default function UserProfile({
   onBlockChange?: (uid?: string) => void;
   /** Quando presente, mostra "Entrar na sala" se a pessoa tiver sala pública. */
   onJoinRoom?: (room: RoomInfo) => void;
+  /** Só para o próprio perfil: chamado quando o dono edita nome, capa, bio, tags ou avatar. */
+  onProfileChange?: (p: Profile) => void;
 }) {
   const [person, setPerson] = useState<Contact>(contact);
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
@@ -51,38 +80,86 @@ export default function UserProfile({
   const [showMenu, setShowMenu] = useState(false);
   const [remarkTick, setRemarkTick] = useState(0);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
+  const [friendsCount, setFriendsCount] = useState<number | null>(null);
   const [moments, setMoments] = useState<MomentPost[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [room, setRoom] = useState<RoomInfo | null>(null);
+  const [gifts, setGifts] = useState<ReceivedGift[]>([]);
+  const [subTab, setSubTab] = useState<'profile' | 'moments'>('profile');
+  const [coverIdx, setCoverIdx] = useState(0);
+  const [editingCover, setEditingCover] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [nameDraft, setNameDraft] = useState('');
+  const [editingBio, setEditingBio] = useState(false);
+  const [bioDraft, setBioDraft] = useState('');
+  const [newTag, setNewTag] = useState('');
+  const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [toast, setToast] = useState('');
+  const fileRef = useRef<HTMLInputElement | null>(null);
   const isMe = contact.uid === me.uid;
+
+  const showToast = (msg: string) => {
+    setToast(msg);
+    window.setTimeout(() => setToast(''), 2600);
+  };
 
   useEffect(() => {
     let alive = true;
+    // Abrir o perfil de outro usuário registra a visita (Meus Visitantes).
+    if (!isMe) recordVisit(contact.uid, me);
     void getUserProfile(contact.uid).then((p) => {
       if (alive && p) setPerson(p);
     });
     void getFollowCounts(contact.uid, me.uid).then((c) => {
       if (alive && c) setCounts(c);
     });
+    if (isMe) {
+      const follows = loadFollows();
+      setFriendsCount(follows.following.filter((c) => isFriend(c.uid)).length);
+    }
     void listMoments(me.uid).then((all) => {
       if (!alive) return;
       setMoments(all.filter((m) => m.uid === contact.uid));
       setLoaded(true);
     });
+    void listReceivedGiftsOnCloud(contact.uid).then((cloud) => {
+      if (!alive) return;
+      const mapped: ReceivedGift[] = (cloud ?? []).map((g) => {
+        const def = GIFT_CATALOG.find((d) => d.id === g.giftId);
+        return {
+          giftId: g.giftId,
+          giftName: def?.name ?? g.giftName,
+          icon: def?.icon ?? 'gift',
+          color: def?.color ?? '#a855f7',
+          price: g.price,
+          fromName: g.fromName,
+          at: g.at,
+        };
+      });
+      if (isMe) {
+        const local = loadReceivedGifts();
+        const seen = new Set(local.map((g) => `${g.giftId}-${g.at}-${g.fromName}`));
+        setGifts([...local, ...mapped.filter((g) => !seen.has(`${g.giftId}-${g.at}-${g.fromName}`))]);
+      } else {
+        setGifts(mapped);
+      }
+    });
     return () => {
       alive = false;
     };
+    // só na abertura do perfil
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Sala pública da pessoa (para o botão "Entrar na sala" do globo).
+  // Sala da pessoa (para o botão "Entrar na sala" e a seção da sala).
   useEffect(() => {
     if (!onJoinRoom) return;
     let alive = true;
     void (async () => {
       const cloud = await getMyRoom(contact.uid);
       if (!alive) return;
-      if (cloud && !cloud.isPrivate) {
+      if (cloud) {
         setRoom(cloud);
         return;
       }
@@ -97,6 +174,17 @@ export default function UserProfile({
   }, [contact.uid]);
 
   const level = levelFromXp(person.xp ?? 0);
+  const wealth = levelFromXp(loadWallet().totalGiftSpent);
+  const covers = person.coverPhotos ?? [];
+  const cover = covers.length > 0 ? covers[Math.min(coverIdx, covers.length - 1)] : null;
+  const genderLabel = GENDER_OPTIONS.find((g) => g.value === person.gender)?.label;
+
+  /** Salva uma edição do próprio perfil (local + nuvem, best-effort). */
+  const saveMyProfile = (next: Profile) => {
+    setPerson((cur) => ({ ...cur, ...next, uid: cur.uid }));
+    onProfileChange?.(next);
+    void syncProfileFields(next);
+  };
 
   const toggleFollow = async () => {
     if (following) {
@@ -112,6 +200,73 @@ export default function UserProfile({
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, me.uid);
     setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
+  };
+
+  const confirmName = () => {
+    const name = nameDraft.trim();
+    if (name.length < 2) {
+      showToast('O nome precisa de ao menos 2 letras.');
+      return;
+    }
+    if (name.length > 30) {
+      showToast('O nome tem no máximo 30 letras.');
+      return;
+    }
+    saveMyProfile({ ...me, name });
+    setEditingName(false);
+    showToast('Nome atualizado');
+  };
+
+  const confirmBio = () => {
+    saveMyProfile({ ...me, bio: bioDraft.trim().slice(0, 140) || undefined });
+    setEditingBio(false);
+    showToast('Assinatura atualizada');
+  };
+
+  const addTag = () => {
+    const tag = newTag.trim().slice(0, 20);
+    if (!tag) return;
+    const tags = [...(me.tags ?? [])];
+    if (tags.includes(tag)) {
+      setNewTag('');
+      return;
+    }
+    if (tags.length >= 6) {
+      showToast('No máximo 6 tags.');
+      return;
+    }
+    tags.push(tag);
+    saveMyProfile({ ...me, tags });
+    setNewTag('');
+  };
+
+  const removeTag = (tag: string) => {
+    saveMyProfile({ ...me, tags: (me.tags ?? []).filter((t) => t !== tag) });
+  };
+
+  const onCoverFile = async (file: File | undefined) => {
+    if (!file || !isMe) return;
+    if (covers.length >= 3) {
+      showToast('No máximo 3 fotos de capa.');
+      return;
+    }
+    setUploadingCover(true);
+    const url = await uploadImage(file);
+    setUploadingCover(false);
+    if (!url) {
+      showToast('Não consegui enviar a foto, tente de novo.');
+      return;
+    }
+    const next = [...covers, url];
+    saveMyProfile({ ...me, coverPhotos: next });
+    setCoverIdx(next.length - 1);
+    showToast('Foto de capa adicionada');
+  };
+
+  const removeCover = (idx: number) => {
+    const next = covers.filter((_, i) => i !== idx);
+    saveMyProfile({ ...me, coverPhotos: next });
+    setCoverIdx(0);
   };
 
   return (
@@ -140,22 +295,148 @@ export default function UserProfile({
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl px-4 pt-6">
+      {/* capa com até 3 fotos (carrossel) */}
+      <div className="relative h-52 w-full overflow-hidden bg-panel">
+        {cover ? (
+          <img src={cover} alt="" className="h-full w-full object-cover" />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#3b0764] via-[#1e1b4b] to-[#0f172a]">
+            <span className="text-4xl font-bold text-white/30">
+              {(person.name.trim().charAt(0) || 'F').toUpperCase()}
+            </span>
+          </div>
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-ink via-transparent to-transparent" />
+        {covers.length > 1 && (
+          <>
+            <button
+              onClick={() => setCoverIdx((i) => (i - 1 + covers.length) % covers.length)}
+              className="absolute left-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-paper active:scale-90"
+              aria-label="Foto anterior"
+            >
+              <Icon name="chevronLeft" size={18} />
+            </button>
+            <button
+              onClick={() => setCoverIdx((i) => (i + 1) % covers.length)}
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full bg-black/50 text-paper active:scale-90"
+              aria-label="Próxima foto"
+            >
+              <Icon name="chevronLeft" size={18} className="rotate-180" />
+            </button>
+            <div className="absolute bottom-2 left-1/2 flex -translate-x-1/2 gap-1.5">
+              {covers.map((_, i) => (
+                <button
+                  key={i}
+                  onClick={() => setCoverIdx(i)}
+                  aria-label={`Foto ${i + 1}`}
+                  className={`h-1.5 rounded-full ${i === coverIdx ? 'w-5 bg-paper' : 'w-1.5 bg-paper/50'}`}
+                />
+              ))}
+            </div>
+          </>
+        )}
+        {isMe && (
+          <button
+            onClick={() => setEditingCover((v) => !v)}
+            className="absolute right-3 top-3 rounded-full bg-black/50 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+          >
+            {editingCover ? 'Concluir' : 'Editar capa'}
+          </button>
+        )}
+        {isMe && editingCover && (
+          <div className="absolute bottom-2 left-2 right-2 flex gap-2">
+            {covers.map((c, i) => (
+              <div key={c} className="relative h-12 w-12 overflow-hidden rounded-xl ring-2 ring-paper/60">
+                <img src={c} alt="" className="h-full w-full object-cover" />
+                <button
+                  onClick={() => removeCover(i)}
+                  aria-label="Remover foto de capa"
+                  className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-paper"
+                >
+                  ×
+                </button>
+              </div>
+            ))}
+            {covers.length < 3 && (
+              <button
+                onClick={() => fileRef.current?.click()}
+                disabled={uploadingCover}
+                className="flex h-12 w-12 flex-col items-center justify-center rounded-xl bg-black/50 text-paper ring-1 ring-paper/40 active:scale-95 disabled:opacity-60"
+                aria-label="Adicionar foto de capa"
+              >
+                <Icon name="plus" size={18} />
+                <span className="text-[9px] font-bold">{uploadingCover ? 'Enviando...' : 'Adicionar'}</span>
+              </button>
+            )}
+          </div>
+        )}
+        <input
+          ref={fileRef}
+          type="file"
+          accept="image/*"
+          className="hidden"
+          onChange={(e) => {
+            void onCoverFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </div>
+
+      <main className="mx-auto -mt-10 max-w-3xl px-4">
         <div className="flex flex-col items-center text-center">
-          <AvatarBadge name={person.name} color={person.color} size={96} fontSize={40} imageUrl={person.avatarUrl} />
-          <p key={remarkTick} className="mt-4 text-xl font-bold text-paper">
-            {/* Apelido no lugar do nome (só eu vejo); original pequeno embaixo. */}
-            {getRemark(contact.uid) ?? person.name}
-          </p>
+          <button
+            onClick={() => isMe && setShowAvatarPicker(true)}
+            disabled={!isMe}
+            className="rounded-full ring-4 ring-ink active:scale-95 disabled:opacity-100"
+            aria-label={isMe ? 'Trocar foto do perfil' : undefined}
+          >
+            <AvatarBadge name={person.name} color={person.color} size={96} fontSize={40} imageUrl={person.avatarUrl} />
+          </button>
+
+          {/* nome + lápis + selos */}
+          <div key={remarkTick} className="mt-3 flex max-w-full items-center gap-1.5">
+            <p className="truncate text-xl font-bold text-paper">
+              {getRemark(contact.uid) ?? person.name}
+            </p>
+            <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
+            {isMe && (
+              <button
+                onClick={() => {
+                  setNameDraft(person.name);
+                  setEditingName(true);
+                }}
+                data-testid="userprofile-edit-name-btn"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist active:scale-90"
+                aria-label="Editar o nome de exibição"
+              >
+                <Icon name="edit" size={14} />
+              </button>
+            )}
+          </div>
           {getRemark(contact.uid) && (
             <p className="mt-0.5 text-xs text-faint/60">Nome original: {person.name}</p>
           )}
-          <p className="mt-1 text-sm text-faint/70">
-            UID: <span className="font-bold text-paper">{person.uid}</span>
+          <p className="mt-1.5 flex flex-wrap items-center justify-center gap-2 text-sm text-faint/70">
+            <span>
+              UID: <span className="font-bold text-paper">{person.uid}</span>
+            </span>
+            {genderLabel && (
+              <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-bold text-mist">
+                {genderLabel}
+              </span>
+            )}
+            {me.age != null && isMe && (
+              <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-bold text-mist">
+                {me.age} anos
+              </span>
+            )}
           </p>
           <p className="mt-2 flex items-center gap-2 text-sm">
             <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
-              Nível {level.level}
+              Riqueza Lv.{wealth.level}
+            </span>
+            <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
+              Popularidade Lv.{level.level}
             </span>
             {following && follower && (
               <span className="rounded-full bg-brand/20 px-3 py-1 font-bold text-paper ring-1 ring-brand/40">
@@ -187,7 +468,14 @@ export default function UserProfile({
                   >
                     {following ? 'Deixar de seguir' : 'Seguir'}
                   </button>
-                  {/* Ligação 1 a 1 (item 8). */}
+                  <button
+                    onClick={() => requestDm(person)}
+                    data-testid="userprofile-message-btn"
+                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                  >
+                    <Icon name="chat" size={17} />
+                    Mandar mensagem
+                  </button>
                   <button
                     onClick={() =>
                       requestCall({
@@ -221,7 +509,14 @@ export default function UserProfile({
           )}
         </div>
 
+        {/* estatísticas */}
         <div className="mt-7 grid grid-cols-3 gap-2 text-center">
+          <div className="rounded-2xl bg-panel px-2 py-4 ring-1 ring-paper/10">
+            <p className="text-xl font-bold text-paper">
+              {friendsCount != null ? friendsCount.toLocaleString('pt-BR') : '—'}
+            </p>
+            <p className="mt-0.5 text-xs font-bold text-faint">Amigos</p>
+          </div>
           <div className="rounded-2xl bg-panel px-2 py-4 ring-1 ring-paper/10">
             <p className="text-xl font-bold text-paper">
               {counts ? counts.following.toLocaleString('pt-BR') : '—'}
@@ -234,10 +529,6 @@ export default function UserProfile({
             </p>
             <p className="mt-0.5 text-xs font-bold text-faint">Seguidores</p>
           </div>
-          <div className="rounded-2xl bg-panel px-2 py-4 ring-1 ring-paper/10">
-            <p className="text-xl font-bold text-paper">{moments.length}</p>
-            <p className="mt-0.5 text-xs font-bold text-faint">Momentos</p>
-          </div>
         </div>
         {!counts && (
           <p className="mt-2 text-center text-xs text-faint/50">
@@ -245,53 +536,307 @@ export default function UserProfile({
           </p>
         )}
 
-        <h2 className="mt-8 text-base font-bold text-paper">
-          Momentos · {moments.length}
-        </h2>
-        {!loaded && <p className="mt-3 text-sm text-faint/70">Carregando momentos...</p>}
-        {loaded && moments.length === 0 && (
-          <p className="mt-3 text-sm text-faint/70">
-            {person.name} ainda não publicou nenhum momento.
-          </p>
-        )}
-        <div className="mt-3 space-y-4">
-          {moments.map((m) => (
-            <article key={m.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-              <p className="text-xs text-faint/60">
-                {new Date(m.at).toLocaleString('pt-BR', {
-                  day: '2-digit',
-                  month: '2-digit',
-                  year: 'numeric',
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
-              </p>
-              <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-paper">{m.text}</p>
-              {m.imageUrl && (
-                <img src={m.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" />
-              )}
-              <div className="mt-3 flex items-center gap-5 text-sm text-faint">
-                <button
-                  onClick={() => void like(m)}
-                  className={`flex items-center gap-1.5 active:scale-95 ${m.likedByMe ? 'font-bold text-paper' : ''}`}
-                  aria-label="Curtir"
-                >
-                  <Icon name="heart" size={18} />
-                  {m.likes}
-                </button>
-                <span className="flex items-center gap-1.5">
-                  <Icon name="chat" size={18} />
-                  {m.comments.length}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <Icon name="eye" size={18} />
-                  {m.views}
-                </span>
-              </div>
-            </article>
+        {/* abas Profile / Momentos */}
+        <div className="mt-6 flex gap-1 border-b border-paper/10">
+          {(
+            [
+              { id: 'profile', label: 'Profile' },
+              { id: 'moments', label: `Momentos · ${moments.length}` },
+            ] as { id: 'profile' | 'moments'; label: string }[]
+          ).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => setSubTab(t.id)}
+              data-testid={`userprofile-tab-${t.id}`}
+              className={`px-4 py-2.5 text-sm font-bold active:scale-95 ${
+                subTab === t.id ? 'border-b-2 border-paper text-paper' : 'text-faint/70'
+              }`}
+            >
+              {t.label}
+            </button>
           ))}
         </div>
+
+        {subTab === 'moments' ? (
+          <div className="space-y-4 pt-4">
+            {!loaded && <p className="py-8 text-center text-sm text-faint/70">Carregando momentos...</p>}
+            {loaded && moments.length === 0 && (
+              <p className="py-8 text-center text-sm text-faint/70">
+                {person.name} ainda não publicou nenhum momento.
+              </p>
+            )}
+            {moments.map((m) => (
+              <article key={m.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+                <p className="text-xs text-faint/60">{timeAgo(m.at)}</p>
+                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-paper">{m.text}</p>
+                {m.imageUrl && (
+                  <img src={m.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" />
+                )}
+                <div className="mt-3 flex items-center gap-5 text-sm text-faint">
+                  <button
+                    onClick={() => void like(m)}
+                    className={`flex items-center gap-1.5 active:scale-95 ${m.likedByMe ? 'font-bold text-paper' : ''}`}
+                    aria-label="Curtir"
+                  >
+                    <Icon name="heart" size={18} />
+                    {m.likes}
+                  </button>
+                  <span className="flex items-center gap-1.5">
+                    <Icon name="chat" size={18} />
+                    {m.comments.length}
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Icon name="eye" size={18} />
+                    {m.views}
+                  </span>
+                </div>
+              </article>
+            ))}
+          </div>
+        ) : (
+          <div className="pt-5">
+            {/* assinatura */}
+            <div className="flex items-center gap-2">
+              <h2 className="text-base font-bold text-paper">Assinatura</h2>
+              {isMe && !editingBio && (
+                <button
+                  onClick={() => {
+                    setBioDraft(person.bio ?? '');
+                    setEditingBio(true);
+                  }}
+                  className="flex h-7 w-7 items-center justify-center rounded-full bg-paper/10 text-mist active:scale-90"
+                  aria-label="Editar assinatura"
+                >
+                  <Icon name="edit" size={13} />
+                </button>
+              )}
+            </div>
+            {editingBio ? (
+              <div className="mt-2">
+                <textarea
+                  value={bioDraft}
+                  onChange={(e) => setBioDraft(e.target.value.slice(0, 140))}
+                  rows={2}
+                  placeholder="Escreva algo sobre você..."
+                  className="w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+                />
+                <p className="mt-1 text-right text-xs text-faint/60">{bioDraft.length}/140</p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    onClick={confirmBio}
+                    className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-bold text-paper active:scale-95"
+                  >
+                    Salvar
+                  </button>
+                  <button
+                    onClick={() => setEditingBio(false)}
+                    className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper active:scale-95"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-1 text-sm leading-relaxed text-faint/80">
+                {person.bio?.trim() ? person.bio : 'O usuário não escreveu nada.'}
+              </p>
+            )}
+
+            {/* tags */}
+            <h2 className="mt-6 text-base font-bold text-paper">Tags</h2>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {(person.tags ?? []).map((t) => (
+                <span
+                  key={t}
+                  className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20"
+                >
+                  {t}
+                  {isMe && (
+                    <button
+                      onClick={() => removeTag(t)}
+                      aria-label={`Remover tag ${t}`}
+                      className="text-faint"
+                    >
+                      ×
+                    </button>
+                  )}
+                </span>
+              ))}
+              {isMe && (
+                <span className="flex items-center gap-1 rounded-full bg-paper/5 px-2 py-1 ring-1 ring-paper/20">
+                  <input
+                    value={newTag}
+                    onChange={(e) => setNewTag(e.target.value.slice(0, 20))}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') addTag();
+                    }}
+                    placeholder="Adicionar tag"
+                    className="w-24 bg-transparent text-xs font-bold text-paper outline-none placeholder:text-faint/50"
+                  />
+                  <button onClick={addTag} aria-label="Adicionar tag" className="text-mist">
+                    <Icon name="plus" size={14} />
+                  </button>
+                </span>
+              )}
+              {(!person.tags || person.tags.length === 0) && !isMe && (
+                <span className="text-sm text-faint/60">Sem tags.</span>
+              )}
+            </div>
+
+            {/* meu nível */}
+            <h2 className="mt-6 text-base font-bold text-paper">Meu nível</h2>
+            <div className="mt-2 grid grid-cols-3 gap-2">
+              <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
+                <p className="text-lg font-bold text-paper">Lv.{wealth.level}</p>
+                <p className="mt-0.5 text-xs font-bold text-faint">Riqueza</p>
+              </div>
+              <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
+                <p className="text-lg font-bold text-paper">Lv.{level.level}</p>
+                <p className="mt-0.5 text-xs font-bold text-faint">Popularidade</p>
+              </div>
+              <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
+                <p className="text-lg font-bold text-paper">{gifts.length}</p>
+                <p className="mt-0.5 text-xs font-bold text-faint">Presentes</p>
+              </div>
+            </div>
+
+            {/* sala de bate-papo */}
+            <h2 className="mt-6 text-base font-bold text-paper">Sala de bate-papo</h2>
+            {room ? (
+              <button
+                onClick={() => onJoinRoom?.(room)}
+                disabled={!onJoinRoom}
+                className="mt-2 flex w-full items-center gap-3 overflow-hidden rounded-2xl bg-panel text-left ring-1 ring-paper/10 active:scale-[0.99] disabled:opacity-100"
+              >
+                {room.coverUrl ? (
+                  <img src={room.coverUrl} alt="" className="h-16 w-16 shrink-0 object-cover" />
+                ) : (
+                  <span
+                    className="flex h-16 w-16 shrink-0 items-center justify-center text-xl font-bold text-white"
+                    style={{ background: `linear-gradient(135deg, ${room.color}, #141a24)` }}
+                  >
+                    {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+                  </span>
+                )}
+                <span className="min-w-0 flex-1 py-3 pr-3">
+                  <span className="block truncate font-bold text-paper">{room.name}</span>
+                  <span className="block text-xs text-faint/70">
+                    Código: {room.code} • {room.isPrivate ? 'Privada' : 'Pública'}
+                  </span>
+                </span>
+                <Icon name="chevronLeft" size={18} className="mr-3 rotate-180 text-faint" />
+              </button>
+            ) : (
+              <p className="mt-2 text-sm text-faint/70">
+                {isMe ? 'Você ainda não tem uma sala.' : `${person.name} não tem sala aberta no momento.`}
+              </p>
+            )}
+
+            {/* galeria de presentes */}
+            <h2 className="mt-6 text-base font-bold text-paper">Presentes recebidos</h2>
+            {gifts.length === 0 ? (
+              <p className="mt-2 text-sm text-faint/70">
+                Nenhum presente recebido ainda.
+              </p>
+            ) : (
+              <div className="mt-2 grid grid-cols-4 gap-2">
+                {gifts.slice(0, 12).map((g, i) => (
+                  <div
+                    key={`${g.giftId}-${g.at}-${i}`}
+                    className="flex flex-col items-center rounded-xl bg-panel p-2 ring-1 ring-paper/10"
+                  >
+                    <GiftIcon icon={g.icon} color={g.color} size={28} />
+                    <span className="mt-1 w-full truncate text-center text-[11px] font-bold text-paper">
+                      {g.giftName}
+                    </span>
+                    <span className="w-full truncate text-center text-[10px] text-faint/70">
+                      de {g.fromName}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* dados travados (só no próprio perfil) */}
+            {isMe && (
+              <div className="mt-6">
+                <p className="text-xs font-bold text-faint/70">
+                  Gênero <span className="font-normal">(escolhido no cadastro — não pode ser alterado)</span>
+                </p>
+                <div
+                  data-testid="userprofile-gender-locked"
+                  className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
+                >
+                  {genderLabel ?? 'Não informado'}
+                </div>
+                <p className="mt-4 text-xs font-bold text-faint/70">
+                  Idade <span className="font-normal">(informada no cadastro — não pode ser alterada)</span>
+                </p>
+                <div
+                  data-testid="userprofile-age-locked"
+                  className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
+                >
+                  {me.age != null ? `${me.age} anos` : (me.ageRange ?? 'Não informada')}
+                </div>
+                <p className="mt-4 text-xs font-bold text-faint/70">Cor do avatar</p>
+                <div className="mt-2 flex gap-2">
+                  {(['#a855f7', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'] as const).map((c) => (
+                    <button
+                      key={c}
+                      onClick={() => saveMyProfile({ ...me, color: c })}
+                      className={`h-9 w-9 rounded-full ring-2 active:scale-90 ${
+                        me.color === c ? 'ring-paper' : 'ring-transparent'
+                      }`}
+                      style={{ background: c }}
+                      aria-label={`Cor ${c}`}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </main>
+
+      {/* diálogo: editar o nome de exibição */}
+      {editingName && (
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/60 px-6" onClick={() => setEditingName(false)}>
+          <div
+            className="w-full max-w-sm rounded-3xl bg-panel p-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <h2 className="text-lg font-bold text-paper">Editar o nome de exibição</h2>
+            <input
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value.slice(0, 30))}
+              maxLength={30}
+              autoFocus
+              className="mt-4 w-full rounded-xl bg-panel2 px-4 py-3 text-sm font-bold text-paper outline-none ring-1 ring-paper/20 focus:ring-paper/50"
+            />
+            <p className="mt-1 text-right text-xs text-faint/60">{nameDraft.length}/30</p>
+            <div className="mt-4 flex gap-3">
+              <button
+                onClick={() => setEditingName(false)}
+                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              >
+                CANCELAR
+              </button>
+              <button
+                onClick={confirmName}
+                className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              >
+                CONFIRMAR
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-[90] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
 
       {/* Menu do perfil (engrenagem): apelido, bloquear, denunciar, compartilhar, copiar UID. */}
       {showMenu && !isMe && (
@@ -308,6 +853,17 @@ export default function UserProfile({
             if (uid && isBlocked(uid)) onBack();
           }}
           onRemarkChange={() => setRemarkTick((t) => t + 1)}
+        />
+      )}
+
+      {showAvatarPicker && isMe && (
+        <AvatarPicker
+          profile={me}
+          onProfileChange={(next) => {
+            saveMyProfile(next);
+            setShowAvatarPicker(false);
+          }}
+          onClose={() => setShowAvatarPicker(false)}
         />
       )}
     </div>
