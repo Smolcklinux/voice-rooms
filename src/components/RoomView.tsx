@@ -54,6 +54,9 @@ import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
 import Ludo from './Ludo';
+import { ShopPanel } from './EuPanels';
+import TasksPanel from './TasksPanel';
+import AccessoriesPanel from './AccessoriesPanel';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -261,6 +264,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [showGamesCard, setShowGamesCard] = useState(false);
   // Engrenagem no topo: menu da sala (Convidar / Sala / Efeitos / Sair).
   const [showGearMenu, setShowGearMenu] = useState(false);
+  // Faixa de digitar do palco: abre pelo botão de chat da barra de ícones
+  // (na plateia o campo já está na barra). Fechar o teclado esconde a faixa.
+  const [showChatInput, setShowChatInput] = useState(false);
+  const chatBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Centro de Diversão (3 pontinhos no topo): Loja, acessórios, tarefas, jogos.
+  const [showFunCenter, setShowFunCenter] = useState(false);
+  const [funPanel, setFunPanel] = useState<'none' | 'shop' | 'accessories' | 'tasks'>('none');
   // Configuração da sala (tema, papel de parede, boas-vindas) — só o dono edita.
   const [showRoomSettings, setShowRoomSettings] = useState(false);
   // Boas-vindas automáticas: quem já recebeu (para não repetir na sessão).
@@ -550,7 +560,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   useEffect(() => {
     leaderboardRef.current = leaderboard;
   });
-  const topGifter = leaderboard[0] ?? null;
   const hostPeer = peers.find((p) => p.meta.isHost) ?? null;
   // Estado do SDK de voz: motor ativo, pedidos de palco, assentos trancados.
   const lockedSeats = snap?.lockedSeats ?? [];
@@ -853,6 +862,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     engineRef.current?.setMic(next);
   };
 
+  // Microfone da barra de baixo: no palco muta/desmuta; na plateia avisa
+  // que é preciso subir numa cadeira para falar.
+  const handleMicButton = () => {
+    if (onStage) toggleMic();
+    else showToast('Suba no palco para falar — toque numa cadeira vazia.');
+  };
+
   const sendChat = () => {
     const text = chatText.trim();
     if (!text) return;
@@ -1009,6 +1025,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           >
             <Icon name="settings" size={18} />
           </button>
+          <button
+            onClick={() => setShowFunCenter(true)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            aria-label="Centro de Diversão"
+          >
+            <Icon name="dots" size={18} />
+          </button>
         </div>
       </header>
 
@@ -1035,55 +1058,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             O navegador bloqueou o som — toque aqui para ativar o áudio
           </button>
         )}
-
-        {/* host + trono do parceiro — o destaque do host é só exibição
-            (não é assento: tocar nele abre as ações do dono da sala) */}
-        <div className="mt-3 flex items-start justify-center gap-6">
-          <button
-            onClick={() => {
-              if (hostPeer) setSelectedPeer(hostPeer.meta.peerId);
-            }}
-            className="flex w-24 flex-col items-center text-center active:opacity-80"
-            aria-label={hostPeer ? `Dono da sala: ${hostPeer.meta.name} — tocar para ver ações` : 'Host entrando...'}
-          >
-            {hostPeer ? (
-              <>
-                <div className="relative">
-                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} imageUrl={hostPeer.meta.avatarUrl} frameId={hostPeer.meta.frame} />
-                  <span className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-ink">
-                    <Icon name="crown" size={13} />
-                  </span>
-                </div>
-                <p className="mt-2 w-full truncate text-sm font-bold text-paper">{hostPeer.meta.name}</p>
-                <p className="text-[11px] font-bold text-mist">Host</p>
-                <p className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
-                  <Icon name="home" size={11} />
-                  Dono da sala
-                </p>
-              </>
-            ) : (
-              <>
-                <div className="flex h-[72px] w-[72px] items-center justify-center rounded-full bg-panel ring-1 ring-paper/10">
-                  <Icon name="crown" size={28} className="text-faint/50" />
-                </div>
-                <p className="mt-2 text-sm font-bold text-paper">Host</p>
-                <p className="text-[11px] text-faint/50">entrando...</p>
-              </>
-            )}
-          </button>
-          <div className="flex w-24 flex-col items-center text-center">
-            <div className="flex h-[72px] w-[72px] flex-col items-center justify-center rounded-2xl bg-paper/10 ring-2 ring-paper/30">
-              <Icon name="crown" size={28} className="text-mist" />
-              <span className="mt-0.5 text-[10px] font-bold text-mist">Parceiro</span>
-            </div>
-            <p className="mt-2 w-full truncate text-sm font-bold text-paper">
-              {topGifter ? topGifter.name : 'Parceiro'}
-            </p>
-            <p className="text-[11px] text-faint/60">
-              {topGifter ? 'Maior presenteado da sala' : 'Trono vazio'}
-            </p>
-          </div>
-        </div>
 
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3">
@@ -1609,7 +1583,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 <div ref={chatEndRef} />
               </div>
               <p className="border-t border-paper/10 py-2 text-center text-xs text-faint/50">
-                Digite na barra de baixo para falar no chat.
+                Na plateia, digite na barra de baixo; no palco, toque no ícone de chat.
               </p>
             </div>
           )}
@@ -1998,6 +1972,82 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         </div>
       )}
 
+      {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem
+          no app — Loja, Meus acessórios, Tarefas diárias e Jogos da sala.
+          Nada de família completa nem recarga de verdade (adiados). */}
+      {showFunCenter && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="gamepad" size={20} />
+                Centro de Diversão
+              </h3>
+              <button
+                onClick={() => setShowFunCenter(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  setShowFunCenter(false);
+                  setFunPanel('shop');
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="store" size={24} className="text-mist" />
+                <span className="text-sm font-bold text-paper">Loja</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowFunCenter(false);
+                  setFunPanel('accessories');
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="sparkles" size={24} className="text-mist" />
+                <span className="text-sm font-bold text-paper">Meus acessórios</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowFunCenter(false);
+                  setFunPanel('tasks');
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="calendar" size={24} className="text-mist" />
+                <span className="text-sm font-bold text-paper">Tarefas diárias</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowFunCenter(false);
+                  setShowGamesCard(true);
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="dice" size={24} className="text-mist" />
+                <span className="text-sm font-bold text-paper">Jogos da sala</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* telas do Centro de Diversão (as mesmas da aba Eu) */}
+      {funPanel === 'shop' && (
+        <ShopPanel coins={coins} onCoinsChange={onCoinsChange} onClose={() => setFunPanel('none')} />
+      )}
+      {funPanel === 'accessories' && (
+        <AccessoriesPanel profile={profile} coins={coins} onCoinsChange={onCoinsChange} onClose={() => setFunPanel('none')} />
+      )}
+      {funPanel === 'tasks' && (
+        <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setFunPanel('none')} />
+      )}
+
       {/* configuração da sala (engrenagem > Sala) — só o dono edita */}
       {showRoomSettings && (
         <RoomEdit
@@ -2008,86 +2058,195 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         />
       )}
 
-      {/* barra de baixo (única): emoji à esquerda, campo de chat, enviar,
-          mensagens privadas, PK, caixa de presentes, jogos e — só no palco —
-          o microfone para mutar/desmutar. A barra de ferramentas do topo e o
-          campo do meio foram removidos (pedido do Gabriel): só esta barra
-          existe para digitar na sala. Subir é tocando numa cadeira; convidar
-          e sair ficam na engrenagem; trancar/destrancar, na folha da cadeira. */}
+      {/* barra de baixo — dois estados (pedido do Gabriel):
+          PLATEIA: a barra atual (emoji, campo "Diga..." com enviar, chat
+          privado, PK, presentes, jogos) + menu (≡) para o Menu da sala,
+          com botões menores para caber tudo sem espremer o campo.
+          PALCO: fileira só de ícones — chat (abre o campo de digitar),
+          emoji, microfone (sempre visível, muta/desmuta), menu, jogos,
+          chat privado, PK, caixa de presentes. O campo de digitar não fica
+          fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
         {seatPending && (
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-bold text-mist">
             Aguardando o host aprovar...
           </p>
         )}
-        <div className="mx-auto flex max-w-3xl items-center gap-1.5 px-4 py-3">
-          <button
-            onClick={() => setShowEmojiSheet(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel text-mist ring-1 ring-paper/15 active:scale-90"
-            aria-label="Emojis"
-          >
-            <Icon name="smile" size={20} />
-          </button>
-          <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">
-            <input
-              value={chatText}
-              onChange={(e) => setChatText(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') sendChat();
-              }}
-              placeholder="Diga algo..."
-              maxLength={200}
-              className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
-              aria-label="Escrever mensagem no chat da sala"
-            />
+        {onStage && showChatInput && (
+          <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-3">
+            <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">
+              <input
+                autoFocus
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    sendChat();
+                    setShowChatInput(false);
+                  }
+                }}
+                onFocus={() => {
+                  if (chatBlurTimer.current) {
+                    clearTimeout(chatBlurTimer.current);
+                    chatBlurTimer.current = null;
+                  }
+                }}
+                onBlur={() => {
+                  if (chatBlurTimer.current) clearTimeout(chatBlurTimer.current);
+                  chatBlurTimer.current = setTimeout(() => setShowChatInput(false), 200);
+                }}
+                placeholder="Diga algo..."
+                maxLength={200}
+                className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
+                aria-label="Escrever mensagem no chat da sala"
+              />
+              <button
+                onClick={() => {
+                  sendChat();
+                  setShowChatInput(false);
+                }}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
+                aria-label="Enviar mensagem"
+              >
+                <Icon name="send" size={17} />
+              </button>
+            </div>
             <button
-              onClick={sendChat}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
-              aria-label="Enviar mensagem"
+              onClick={() => setShowChatInput(false)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+              aria-label="Fechar o campo de digitar"
             >
-              <Icon name="send" size={18} />
+              <Icon name="close" size={18} />
             </button>
           </div>
-          <button
-            onClick={() => setShowDm(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-            aria-label="Mensagens privadas"
-          >
-            <Icon name="chat" size={19} />
-          </button>
-          <button
-            onClick={() => setShowPk(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-            aria-label="PK — desafio de presentes"
-          >
-            <span className="text-sm font-black italic text-mist">PK</span>
-          </button>
-          <button
-            onClick={() => setShowGiftShop(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
-            aria-label="Caixa de presentes"
-          >
-            <Icon name="gift" size={19} />
-          </button>
-          <button
-            onClick={() => setShowGamesCard(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-            aria-label="Jogos da sala"
-          >
-            <Icon name="dice" size={19} />
-          </button>
-          {onStage && (
+        )}
+        {onStage ? (
+          <div className="mx-auto flex max-w-3xl items-center justify-between px-3 py-3">
             <button
-              onClick={toggleMic}
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${
-                micOn ? 'bg-panel text-paper ring-paper/15' : 'bg-paper/15 text-paper ring-paper/30'
+              onClick={() => setShowChatInput((v) => !v)}
+              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90 ${
+                showChatInput ? 'bg-paper/10 text-mist' : 'text-paper'
               }`}
+              aria-label="Escrever no chat"
+            >
+              <Icon name="chat" size={22} />
+            </button>
+            <button
+              onClick={() => setShowEmojiSheet(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              aria-label="Emojis"
+            >
+              <Icon name="smile" size={22} />
+            </button>
+            <button
+              onClick={handleMicButton}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90"
               aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
             >
-              <Icon name={micOn ? 'mic' : 'micOff'} size={19} />
+              <Icon name={micOn ? 'mic' : 'micOff'} size={22} className={micOn ? 'text-paper' : 'text-red-400'} />
             </button>
-          )}
-        </div>
+            <button
+              onClick={() => setShowGearMenu(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              aria-label="Menu da sala"
+            >
+              <Icon name="menu" size={22} />
+            </button>
+            <button
+              onClick={() => setShowGamesCard(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              aria-label="Jogos da sala"
+            >
+              <Icon name="dice" size={22} />
+            </button>
+            <button
+              onClick={() => setShowDm(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              aria-label="Mensagens privadas"
+            >
+              <Icon name="chatText" size={22} />
+            </button>
+            <button
+              onClick={() => setShowPk(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              aria-label="PK — desafio de presentes"
+            >
+              <span className="text-base font-black italic text-mist">PK</span>
+            </button>
+            <button
+              onClick={() => setShowGiftShop(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+              aria-label="Caixa de presentes"
+            >
+              <Icon name="gift" size={21} />
+            </button>
+          </div>
+        ) : (
+          <div className="mx-auto flex max-w-3xl items-center gap-1 px-3 py-3">
+            <button
+              onClick={() => setShowEmojiSheet(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-mist ring-1 ring-paper/15 active:scale-90"
+              aria-label="Emojis"
+            >
+              <Icon name="smile" size={19} />
+            </button>
+            <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1 ring-1 ring-paper/10">
+              <input
+                value={chatText}
+                onChange={(e) => setChatText(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') sendChat();
+                }}
+                placeholder="Diga algo..."
+                maxLength={200}
+                className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
+                aria-label="Escrever mensagem no chat da sala"
+              />
+              <button
+                onClick={sendChat}
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
+                aria-label="Enviar mensagem"
+              >
+                <Icon name="send" size={17} />
+              </button>
+            </div>
+            <button
+              onClick={() => setShowDm(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+              aria-label="Mensagens privadas"
+            >
+              <Icon name="chat" size={18} />
+            </button>
+            <button
+              onClick={() => setShowPk(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+              aria-label="PK — desafio de presentes"
+            >
+              <span className="text-sm font-black italic text-mist">PK</span>
+            </button>
+            <button
+              onClick={() => setShowGiftShop(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+              aria-label="Caixa de presentes"
+            >
+              <Icon name="gift" size={18} />
+            </button>
+            <button
+              onClick={() => setShowGamesCard(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+              aria-label="Jogos da sala"
+            >
+              <Icon name="dice" size={18} />
+            </button>
+            <button
+              onClick={() => setShowGearMenu(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+              aria-label="Menu da sala"
+            >
+              <Icon name="menu" size={18} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* modal recarga (tema próprio dourado) */}

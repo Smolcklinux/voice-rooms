@@ -61,7 +61,10 @@ export type IconName =
   | 'home'
   | 'armchair'
   | 'flame'
-  | 'smile';
+  | 'smile'
+  | 'menu'
+  | 'dots'
+  | 'chatText';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -392,6 +395,30 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M8 14s1.5 2 4 2 4-2 4-2" />
       <line x1="9" y1="9" x2="9.01" y2="9" />
       <line x1="15" y1="9" x2="15.01" y2="9" />
+    </>
+  ),
+  // Três risquinhos (menu da barra de baixo da sala).
+  menu: (
+    <>
+      <line x1="3" y1="6" x2="21" y2="6" />
+      <line x1="3" y1="12" x2="21" y2="12" />
+      <line x1="3" y1="18" x2="21" y2="18" />
+    </>
+  ),
+  // Três pontinhos verticais (Centro de Diversão, no topo da sala).
+  dots: (
+    <>
+      <circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none" />
+    </>
+  ),
+  // Balão de conversa com linhas (chat privado).
+  chatText: (
+    <>
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      <line x1="9" y1="9" x2="15" y2="9" />
+      <line x1="9" y1="13" x2="13" y2="13" />
     </>
   ),
   play: (
