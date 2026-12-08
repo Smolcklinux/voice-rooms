@@ -16,6 +16,7 @@ import {
 import { getRemark } from '../lib/remarks';
 import { levelFromXp } from '../lib/level';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
 
 type Tab = 'friends' | 'following' | 'followers';
@@ -202,7 +203,10 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
               >
                 <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
                 <span className="min-w-0">
-                  <span className="block truncate font-bold text-paper">{remark ?? c.name}</span>
+                  <span className="flex items-center gap-1.5">
+                    <span className="block truncate font-bold text-paper">{remark ?? c.name}</span>
+                    <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
+                  </span>
                   <span className="block text-xs text-faint/70">
                     {remark ? `${c.name} • ` : ''}UID {c.uid} • Nível {level.level}
                     {follower && following ? ' • Amigos' : follower ? ' • Segue você' : ''}

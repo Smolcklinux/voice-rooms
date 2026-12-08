@@ -15,6 +15,7 @@ import { isCloudinaryConfigured, momentImageUrl, uploadFailureMessage, uploadIma
 import { displayName, getRemark } from '../lib/remarks';
 import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
 
 function timeAgo(at: number): string {
@@ -81,8 +82,11 @@ export function MomentCard({
             imageUrl={post.authorAvatarUrl}
           />
           <span className="min-w-0">
-            <span className="block truncate font-bold text-paper">
-              {displayName(post.uid, post.authorName)}
+            <span className="flex items-center gap-1.5">
+              <span className="block truncate font-bold text-paper">
+                {displayName(post.uid, post.authorName)}
+              </span>
+              <AdminBadges uid={post.uid} size={14} />
             </span>
             <span className="block text-xs text-faint/60">
               {getRemark(post.uid) ? `${post.authorName} • ` : ''}UID {post.uid} • {timeAgo(post.at)}

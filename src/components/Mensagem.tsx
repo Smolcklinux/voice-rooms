@@ -22,6 +22,7 @@ import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from 
 import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import UserProfile from './UserProfile';
@@ -274,8 +275,11 @@ export default function Mensagem({
                   >
                     <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
                     <span className="min-w-0">
-                      <span className="block truncate font-bold text-paper">
-                        {displayName(c.uid, c.name)}
+                      <span className="flex items-center gap-1.5">
+                        <span className="block truncate font-bold text-paper">
+                          {displayName(c.uid, c.name)}
+                        </span>
+                        <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
                       </span>
                       <span className="block truncate text-xs text-faint/70">
                         {getRemark(c.uid) ? `${c.name} • ` : ''}UID {c.uid}
@@ -322,6 +326,9 @@ export default function Mensagem({
                   <span className="truncate font-bold text-paper">
                     {t.kind === 'dm' && t.contact ? displayName(t.contact.uid, t.title) : t.title}
                   </span>
+                  {t.kind === 'dm' && t.contact && (
+                    <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={14} />
+                  )}
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
                     <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-brand/40">
                       Família {family.name}
@@ -510,10 +517,15 @@ function ThreadView({
           >
             <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} />
             <span className="min-w-0">
-              <span className="block truncate font-bold text-paper">
-                {thread.kind === 'dm' && thread.contact
-                  ? displayName(thread.contact.uid, thread.title)
-                  : thread.title}
+              <span className="flex items-center gap-1.5 font-bold text-paper">
+                <span className="block truncate">
+                  {thread.kind === 'dm' && thread.contact
+                    ? displayName(thread.contact.uid, thread.title)
+                    : thread.title}
+                </span>
+                {thread.kind === 'dm' && thread.contact && (
+                  <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={14} />
+                )}
               </span>
               <span className="block text-xs text-faint/60">
                 {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
