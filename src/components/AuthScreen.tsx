@@ -212,14 +212,19 @@ export default function AuthScreen({
       vibe,
       gender,
     };
-    let account;
-    if (pending.kind === 'email') {
-      account = await createEmailAccount(pending.email, pending.password, base);
-    } else {
-      account = await createSocialAccount(pending.provider, base);
+    try {
+      const account =
+        pending.kind === 'email'
+          ? await createEmailAccount(pending.email, pending.password, base)
+          : await createSocialAccount(pending.provider, base);
+      setBusy(false);
+      loginExisting(account);
+    } catch {
+      // Sem isso, uma falha (ex.: sem UID de admin livre) deixava o botão
+      // travado em "Criando sua conta..." sem nenhuma mensagem.
+      setBusy(false);
+      setOnboardingError('Não consegui criar a conta. Tente de novo.');
     }
-    setBusy(false);
-    loginExisting(account);
   };
 
   const toggleInterest = (tag: string) => {
@@ -288,15 +293,15 @@ export default function AuthScreen({
             Foto de perfil <span className="font-normal">(opcional — da sua galeria)</span>
           </label>
           <div className="mt-2 flex items-center gap-3">
-            {photoPreview || photoUrl ? (
-              <img
-                src={photoPreview || photoUrl}
-                alt="Foto de perfil"
-                className="h-16 w-16 shrink-0 rounded-full object-cover ring-2 ring-paper/30"
-              />
-            ) : (
-              <AvatarBadge name={name || 'Você'} color={AVATAR_COLORS[0]} size={64} fontSize={26} />
-            )}
+            {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
+                o <img> com object-cover aqui cortava retrato no círculo. */}
+            <AvatarBadge
+              name={name || 'Você'}
+              color={AVATAR_COLORS[0]}
+              size={64}
+              fontSize={26}
+              imageUrl={photoPreview || photoUrl}
+            />
             <div className="flex flex-1 flex-col gap-2">
               <label
                 className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${

@@ -101,6 +101,10 @@ export class PeerJSEngine implements MediaEngine {
     this.engine.sendReaction(emoji);
   }
 
+  broadcastLook(): void {
+    this.engine.broadcastLook();
+  }
+
   goOnStage(): Promise<boolean> {
     return this.engine.goOnStage();
   }

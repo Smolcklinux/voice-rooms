@@ -82,6 +82,9 @@ export default function Mensagem({
   const [open, setOpen] = useState<Thread | null>(null);
   const [selected, setSelected] = useState<Contact | null>(null);
   const [unread, setUnreadState] = useState<Record<string, number>>(() => loadUnread());
+  // Seguir/deixar de seguir dentro do perfil aberto daqui precisa
+  // atualizar as listas (antes elas só recarregavam ao trocar de aba).
+  const [followTick, setFollowTick] = useState(0);
   const family = loadFamily();
 
   useEffect(() => {
@@ -169,8 +172,9 @@ export default function Mensagem({
     return () => {
       alive = false;
     };
+    // recarrega também quando seguir/deixar de seguir muda as listas
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [followTick]);
 
   const openThread = (t: Thread) => {
     setOpen(t);
@@ -225,7 +229,7 @@ export default function Mensagem({
       if (c.uid !== profile.uid && !blocked.has(c.uid)) map.set(c.uid, c);
     }
     return [...map.values()];
-  }, [profile.uid]);
+  }, [profile.uid, followTick]);
 
   const shown =
     tab === 'all'
@@ -244,9 +248,9 @@ export default function Mensagem({
         <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-3">
           {(
             [
-              { id: 'all', label: 'ALL' },
-              { id: 'friends', label: 'Friends' },
-              { id: 'official', label: 'Official' },
+              { id: 'all', label: 'Todas' },
+              { id: 'friends', label: 'Amigos' },
+              { id: 'official', label: 'Oficial' },
             ] as { id: Tab; label: string }[]
           ).map((t) => (
             <button
@@ -382,7 +386,7 @@ export default function Mensagem({
         />
       )}
       {selected && (
-        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => undefined} />
+        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => setFollowTick((t) => t + 1)} />
       )}
     </div>
   );

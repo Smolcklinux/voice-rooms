@@ -375,9 +375,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       onGift: (event) => {
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
         // Rank "Riqueza por hora": registra quem recebeu, quanto e quando.
+        // O evento traz peerId; o rank casa por UID — resolve aqui (antes
+        // gravava o peerId como UID e o avatar do rank nunca resolvia).
+        const toUid =
+          peersRef.current.find((p) => p.meta.peerId === event.toPeerId)?.meta.uid ?? event.toPeerId;
         setGiftLog((cur) => [
           ...cur.slice(-199),
-          { toUid: event.toPeerId, toName: event.toName, price: event.price, at: event.at },
+          { toUid, toName: event.toName, price: event.price, at: event.at },
         ]);
         // Presente recebido por mim: entra na galeria do perfil.
         if (event.toPeerId === engineRef.current?.myPeerId) {
@@ -459,6 +463,24 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Visual equipado (moldura + balão) ao vivo: se o usuário vestir/trocar
+  // um acessório com a sala aberta, o novo visual viaja pelo canal de
+  // dados na hora para todo mundo (broadcastLook), sem reentrar na sala.
+  // A mochila fica fora da sala, então a troca é detectada aqui por
+  // leitura periódica do que está vestido (local, sem rede).
+  useEffect(() => {
+    const last = { ...loadAccessories().equipped };
+    const timer = window.setInterval(() => {
+      const equipped = loadAccessories().equipped;
+      if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble']) {
+        last['frame'] = equipped['frame'];
+        last['bubble'] = equipped['bubble'];
+        engineRef.current?.broadcastLook();
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [snap?.chat.length, sbChat?.length]);
@@ -481,6 +503,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
   // Totais reais da sala (presentes desta sessão, via PeerJS).
   const leaderboard = snap?.leaderboard ?? [];
+  // O leaderboard muda durante o PK; a contagem lê por este ref — o closure
+  // do useEffect do PK capturaria o leaderboard do início e todo PK
+  // terminaria em empate.
+  const leaderboardRef = useRef(leaderboard);
+  useEffect(() => {
+    leaderboardRef.current = leaderboard;
+  });
   const topGifter = leaderboard[0] ?? null;
   const hostPeer = peers.find((p) => p.meta.isHost) ?? null;
   // Estado do SDK de voz: motor ativo, pedidos de palco, assentos trancados.
@@ -502,7 +531,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       if (left <= 0) {
         window.clearInterval(id);
         const totals: Record<string, number> = {};
-        for (const e of leaderboard) totals[e.name] = e.total;
+        for (const e of leaderboardRef.current) totals[e.name] = e.total;
         const scoreA = (totals[pk.aName] ?? 0) - (pk.startTotals[pk.aName] ?? 0);
         const scoreB = (totals[pk.bName] ?? 0) - (pk.startTotals[pk.bName] ?? 0);
         const winner = scoreA === scoreB ? 'Empate!' : scoreA > scoreB ? pk.aName : pk.bName;
@@ -722,11 +751,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     !self || self.meta.onStage || audience.some((p) => p.meta.peerId === self.meta.peerId)
       ? audience
       : [...audience, self];
+  // Presente nunca vai para si mesmo: o destino só pode ser outro
+  // participante. Sozinho na sala não há destino — o envio fica desabilitado.
+  const otherPeers = peers.filter((p) => p.meta.peerId !== snap?.selfId);
   const targetPeer =
-    peers.find((p) => p.meta.peerId === giftTarget) ??
-    peers.find((p) => p.meta.isHost && p.meta.peerId !== snap?.selfId) ??
-    peers.find((p) => p.meta.peerId !== snap?.selfId) ??
-    self ??
+    otherPeers.find((p) => p.meta.peerId === giftTarget) ??
+    otherPeers.find((p) => p.meta.isHost) ??
+    otherPeers[0] ??
     null;
 
   // Calor da sala: gente online + presentes da sessão + reações. O calor
@@ -1175,6 +1206,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                           if (ok) {
                             setMicOn(true);
                             showToast('Você subiu no palco!');
+                          } else {
+                            showToast('Não foi possível subir no palco. Tente de novo.');
                           }
                         }}
                         className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"

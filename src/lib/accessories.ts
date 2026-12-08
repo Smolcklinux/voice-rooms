@@ -63,7 +63,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-purple', name: 'Moldura roxa', desc: 'Roxo profundo, a cor do app.', unlock: { type: 'level', level: 2 }, badge: 'Você', bg: '#7c3aed' },
       { id: 'frame-gold', name: 'Moldura dourada', desc: 'Dourada, para quem subiu de nível.', unlock: { type: 'level', level: 5 }, badge: 'Você', bg: '#e0a93e', fg: '#1e1710' },
       { id: 'frame-hearts', name: 'Moldura de corações', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Você', bg: '#ec4899' },
-      { id: 'frame-rainbow', name: 'Moldura arco-íris', desc: 'Todas as cores, para os mais dedicados.', unlock: { type: 'level', level: 10 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7)' },
+      { id: 'frame-rainbow', name: 'Moldura arco-íris', desc: 'Todas as cores, para os mais dedicados.', unlock: { type: 'level', level: 10 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7)', animClass: 'avatar-frame-rainbow' },
       { id: 'frame-neon', name: 'Moldura neon', desc: 'Brilho neon na loja.', unlock: { type: 'shop', price: 500 }, badge: 'Você', bg: '#0ea5e9' },
       { id: 'frame-fofo', name: 'Moldura fofa', desc: 'Rosa com corações, pulsa de carinho. Animada.', unlock: { type: 'shop', price: 400 }, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#ec4899)', animClass: 'avatar-frame-fofo' },
       { id: 'frame-ouro', name: 'Moldura dourada', desc: 'Dourado girando, para chamar atenção. Animada.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'avatar-frame-ouro' },

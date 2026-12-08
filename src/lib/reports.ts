@@ -46,6 +46,29 @@ function saveReportsLocal(list: Report[]): void {
 }
 
 /**
+ * Tenta reenviar as denúncias que ficaram só neste aparelho (nuvem fora
+ * do ar na hora do envio). Sem ela, o aviso "será sincronizada quando o
+ * banco estiver disponível" era uma promessa vazia: nada nunca tentava
+ * de novo. Chamado a cada novo envio — best-effort, nunca quebra.
+ */
+export async function retryPendingReports(): Promise<void> {
+  const pending = loadReportsLocal().filter((r) => r.pendingSync && r.id.startsWith('local-'));
+  if (pending.length === 0) return;
+  const list = loadReportsLocal();
+  let changed = false;
+  for (const r of pending) {
+    const synced = await db.submitReportOnCloud(r);
+    if (!synced?.id) continue;
+    const idx = list.findIndex((x) => x.id === r.id);
+    if (idx >= 0) {
+      list[idx] = { ...list[idx], id: synced.id, pendingSync: false };
+      changed = true;
+    }
+  }
+  if (changed) saveReportsLocal(list);
+}
+
+/**
  * Envia a denúncia. Devolve a denúncia salva e se ela chegou à nuvem
  * (false = guardada só neste aparelho; a Moderação ainda não a vê).
  */
@@ -57,6 +80,8 @@ export async function submitReport(input: {
   reason: ReportReason;
   details: string;
 }): Promise<{ report: Report; synced: boolean }> {
+  // Primeiro tenta reenviar as pendentes antigas (a nuvem pode ter voltado).
+  await retryPendingReports();
   const report: Report = {
     id: `local-${randomUid()}`,
     reporterUid: input.reporterUid,

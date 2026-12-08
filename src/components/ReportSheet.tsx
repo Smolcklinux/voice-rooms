@@ -71,7 +71,7 @@ export default function ReportSheet({
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               {sent === 'synced'
                 ? 'Nossa equipe vai analisar e tomar as medidas necessárias.'
-                : 'Ela foi guardada neste aparelho e será sincronizada quando o banco estiver disponível.'}
+                : 'Ela ficou guardada só neste aparelho (a Moderação ainda não a vê). Na próxima denúncia, com a nuvem disponível, tentamos enviar as pendentes de novo.'}
             </p>
             <button
               onClick={onClose}

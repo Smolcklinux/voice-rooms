@@ -161,8 +161,14 @@ export default function TasksPanel({
             )}
             <span className="text-xs font-bold text-faint">+{t.xp} XP</span>
             <button
-              onClick={() => claim(t)}
-              disabled={!done || claimed}
+              onClick={() => {
+                if (claimed) return;
+                // "Ir": a tarefa se faz fora daqui — fecha o painel para o
+                // usuário ir fazê-la (antes o botão não fazia nada).
+                if (done) claim(t);
+                else onClose();
+              }}
+              disabled={claimed}
               data-testid={`task-claim-${t.id}`}
               className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
                 claimed

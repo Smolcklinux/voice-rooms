@@ -100,8 +100,13 @@ export interface PeerMeta {
   /** Efeito de entrada equipado (acessório "Efeitos de Entrada") — item 9. */
   entryEffect?: string;
   /** Moldura de avatar vestida (acessório "Molduras") — viaja no
-   * hello/roster (PeerJS) e nos metadados do token LiveKit para todos. */
+   * hello/roster (PeerJS) e nos metadados do token LiveKit para todos.
+   * No meio da sessão, o valor ao vivo vem da mensagem 'look' do wire. */
   frame?: string;
+  /** Balão de chat vestido (acessório "Janela de bate-papo") — valor ao
+   * vivo da mensagem 'look' do wire; mensagens sem balão próprio usam
+   * este como fallback. */
+  bubble?: string;
 }
 
 export interface ChatMessage {
@@ -158,6 +163,12 @@ export type WireMessage =
   | { type: 'gift'; event: GiftEvent }
   /** Reação com emoji — aparece voando na tela de todo mundo na sala. */
   | { type: 'reaction'; emoji: string; fromName: string; fromPeerId: string; animId?: string }
+  /** Visual equipado (moldura + balão) — vale na hora para todo mundo na
+   * sala, sem reentrar: quem veste/troca transmite, quem recebe atualiza
+   * o participante (avatar com moldura e balão das mensagens). Também é
+   * enviado ao entrar na sala e quando alguém novo entra, para não
+   * depender do meta do token LiveKit (que fica em cache ~55 min). */
+  | { type: 'look'; peerId: string; frame?: string; bubble?: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */

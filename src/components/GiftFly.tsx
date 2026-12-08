@@ -8,6 +8,7 @@
  * — só a animação grande. Com "reduzir movimento", o voo não aparece.
  */
 import type { CSSProperties } from 'react';
+import { useEffect } from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftIcon } from './icons';
 
@@ -24,6 +25,23 @@ export interface GiftFlyItem {
 
 export default function GiftFly({ fly, onDone }: { fly: GiftFlyItem; onDone: (id: number) => void }) {
   const def = GIFT_CATALOG.find((g) => g.id === fly.giftId);
+  // Com "reduzir movimento" o CSS esconde o voo (display:none) e o
+  // onAnimationEnd nunca dispara — sem isso o item ficava preso na
+  // lista até outro presente empurrá-lo para fora.
+  useEffect(() => {
+    let t: number | undefined;
+    try {
+      if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        t = window.setTimeout(() => onDone(fly.id), 100);
+      }
+    } catch {
+      // ignora
+    }
+    return () => {
+      if (t !== undefined) window.clearTimeout(t);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   if (!def) return null;
   const style = {
     left: fly.fromX,

@@ -69,15 +69,15 @@ export default function AvatarPicker({
         </div>
 
         <div className="mt-4 flex justify-center">
-          {preview || photoUrl ? (
-            <img
-              src={preview || photoUrl}
-              alt="Avatar"
-              className="h-24 w-24 rounded-full object-cover ring-2 ring-paper/30"
-            />
-          ) : (
-            <AvatarBadge name={profile.name} color={color} size={96} fontSize={40} />
-          )}
+          {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
+              o <img> com object-cover aqui cortava retrato no círculo. */}
+          <AvatarBadge
+            name={profile.name}
+            color={color}
+            size={96}
+            fontSize={40}
+            imageUrl={preview || photoUrl}
+          />
         </div>
 
         <label className="mt-5 block text-xs font-bold text-faint/70">Foto do avatar</label>

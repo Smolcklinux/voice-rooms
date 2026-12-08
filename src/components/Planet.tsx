@@ -582,12 +582,12 @@ export default function Planet({
           )}
         </p>
 
-        {/* abas Recommend / Newcomer */}
+        {/* abas Recomendados / Novatos */}
         <div className="mx-auto mt-3 flex max-w-xs gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10">
           {(
             [
-              ['recommend', 'Recommend'],
-              ['newcomer', 'Newcomer'],
+              ['recommend', 'Recomendados'],
+              ['newcomer', 'Novatos'],
             ] as const
           ).map(([key, label]) => (
             <button

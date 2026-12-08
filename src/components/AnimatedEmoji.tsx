@@ -53,6 +53,12 @@ function loadLottieData(id: string): Promise<unknown> {
     if (!r.ok) throw new Error(`emoji animado ${id} não encontrado`);
     return r.json() as Promise<unknown>;
   });
+  // Falha não fica cacheada: sem isso, um download que falhou uma vez
+  // (rede fora do ar) deixava o emoji em fallback para sempre, até
+  // recarregar o app.
+  p.catch(() => {
+    if (lottieCache.get(id) === p) lottieCache.delete(id);
+  });
   lottieCache.set(id, p);
   return p;
 }

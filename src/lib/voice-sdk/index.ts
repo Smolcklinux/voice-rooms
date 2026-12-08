@@ -345,6 +345,15 @@ class FallouVoiceSdk implements VoiceSdk {
     this.media?.sendReaction(emoji);
   }
 
+  /**
+   * Transmite meu visual equipado (moldura + balão) para todo mundo na
+   * sala, na hora — sem reentrar. O motor (LiveKit ou PeerJS) decide o
+   * transporte; a tela só chama quando o visual muda com a sala aberta.
+   */
+  broadcastLook(): void {
+    this.media?.broadcastLook();
+  }
+
   unlockAudio(): void {
     if (this.media) this.media.unlockAudio();
     else unlockAudioContext();

@@ -178,7 +178,9 @@ export default function UserProfile({
   }, [contact.uid]);
 
   const level = levelFromXp(person.xp ?? 0);
-  const wealth = levelFromXp(loadWallet().totalGiftSpent);
+  // Riqueza = presentes ENVIADOS por mim: só sei a minha. No perfil de
+  // outra pessoa o valor era o MEU (bug) — sem dado dela, mostra "—".
+  const wealth = isMe ? levelFromXp(loadWallet().totalGiftSpent) : null;
   const covers = person.coverPhotos ?? [];
   const cover = covers.length > 0 ? covers[Math.min(coverIdx, covers.length - 1)] : null;
   const genderLabel = GENDER_OPTIONS.find((g) => g.value === person.gender)?.label;
@@ -212,8 +214,8 @@ export default function UserProfile({
       showToast('O nome precisa de ao menos 2 letras.');
       return;
     }
-    if (name.length > 30) {
-      showToast('O nome tem no máximo 30 letras.');
+    if (name.length > 20) {
+      showToast('O nome tem no máximo 20 letras.');
       return;
     }
     saveMyProfile({ ...me, name });
@@ -454,7 +456,7 @@ export default function UserProfile({
           </p>
           <p className="mt-2 flex items-center gap-2 text-sm">
             <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
-              Riqueza Lv.{wealth.level}
+              Riqueza Lv.{wealth ? wealth.level : '—'}
             </span>
             <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
               Popularidade Lv.{level.level}
@@ -561,7 +563,7 @@ export default function UserProfile({
         <div className="mt-6 flex gap-1 border-b border-paper/10">
           {(
             [
-              { id: 'profile', label: 'Profile' },
+              { id: 'profile', label: 'Perfil' },
               { id: 'moments', label: `Momentos · ${moments.length}` },
             ] as { id: 'profile' | 'moments'; label: string }[]
           ).map((t) => (
@@ -708,7 +710,7 @@ export default function UserProfile({
             <h2 className="mt-6 text-base font-bold text-paper">Meu nível</h2>
             <div className="mt-2 grid grid-cols-3 gap-2">
               <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
-                <p className="text-lg font-bold text-paper">Lv.{wealth.level}</p>
+                <p className="text-lg font-bold text-paper">Lv.{wealth ? wealth.level : '—'}</p>
                 <p className="mt-0.5 text-xs font-bold text-faint">Riqueza</p>
               </div>
               <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
@@ -825,12 +827,12 @@ export default function UserProfile({
             <h2 className="text-lg font-bold text-paper">Editar o nome de exibição</h2>
             <input
               value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value.slice(0, 30))}
-              maxLength={30}
+              onChange={(e) => setNameDraft(e.target.value.slice(0, 20))}
+              maxLength={20}
               autoFocus
               className="mt-4 w-full rounded-xl bg-panel2 px-4 py-3 text-sm font-bold text-paper outline-none ring-1 ring-paper/20 focus:ring-paper/50"
             />
-            <p className="mt-1 text-right text-xs text-faint/60">{nameDraft.length}/30</p>
+            <p className="mt-1 text-right text-xs text-faint/60">{nameDraft.length}/20</p>
             <div className="mt-4 flex gap-3">
               <button
                 onClick={() => setEditingName(false)}

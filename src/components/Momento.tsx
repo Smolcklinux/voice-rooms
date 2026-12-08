@@ -5,6 +5,7 @@ import {
   addMomentComment,
   bumpMomentViews,
   createMoment,
+  ensureMomentLocal,
   followUser,
   isFollowing,
   listMoments,
@@ -47,9 +48,18 @@ export function MomentCard({
   const [comments, setComments] = useState(post.comments);
   const isMine = post.uid === me.uid;
 
+  // O post pode mudar por fora (curtida, recarga do feed): acompanha os
+  // comentários novos em vez de ficar com a lista da primeira montagem.
+  useEffect(() => {
+    setComments(post.comments);
+  }, [post.comments]);
+
   const sendComment = () => {
     const text = comment.trim();
     if (!text) return;
+    // Post só da nuvem: garante o espelho local antes de comentar, senão
+    // o comentário sumia em silêncio (não havia post local para anexar).
+    ensureMomentLocal(post);
     const next = addMomentComment(post.id, {
       id: randomUid(),
       uid: me.uid,

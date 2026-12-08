@@ -73,6 +73,11 @@ export class LiveKitEngine implements MediaEngine {
   private giftTotals = new Map<string, LeaderboardEntry>();
   private giftFeed: GiftEvent[] = [];
   private seatByUid = new Map<string, number>();
+  /** Visual equipado ao vivo (moldura + balão) por participante — vem da
+   * mensagem 'look' do canal de dados e vale mais que o meta do token
+   * (que fica em cache ~55 min). Sem ele, a troca de moldura/balão no
+   * meio da sessão só aparecia na próxima entrada. */
+  private lookByPeerId = new Map<string, { frame?: string; bubble?: string }>();
   /** MediaStream combinado (áudio + vídeo) por participante — estável, só troca as trilhas. */
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
@@ -112,6 +117,9 @@ export class LiveKitEngine implements MediaEngine {
     await room.connect(res.token.url, res.token.token);
     this.selfIdentity = room.localParticipant.identity;
     this.attachSpeaking(room.localParticipant);
+    // Visual equipado ao vivo: o meta do token pode estar em cache (~55 min)
+    // com a moldura antiga — o 'look' lido na hora corrige para todo mundo.
+    this.publishLook();
     this.pushSystem(`${this.profile.name} entrou na sala`);
     // Todo mundo entra como ouvinte — NINGUÉM sobe no palco sozinho na
     // entrada, nem o host (correção do bug do host duplicado: antes o host
@@ -130,6 +138,7 @@ export class LiveKitEngine implements MediaEngine {
     // Os listeners de fala morrem com a sala descartada; aqui só limpo o mapa.
     this.speakingHandlers.clear();
     this.streams.clear();
+    this.lookByPeerId.clear();
     closeAudioContext();
   }
 
@@ -284,6 +293,29 @@ export class LiveKitEngine implements MediaEngine {
     this.cb.onReaction?.(event);
   }
 
+  /**
+   * Visual equipado ao vivo: lê moldura + balão na hora e transmite para
+   * todo mundo na sala (mensagem 'look'). Quem recebe atualiza o avatar
+   * (moldura) e o balão das mensagens sem reentrar. Também atualiza o
+   * meu próprio snapshot na hora (meu meta já é lido ao vivo).
+   */
+  broadcastLook(): void {
+    this.publishLook();
+    this.emit();
+  }
+
+  /** Publica meu visual atual no canal de dados (sem mexer no snapshot). */
+  private publishLook(): void {
+    if (!this.room || !this.selfIdentity) return;
+    const equipped = loadAccessories().equipped;
+    void this.publishWire({
+      type: 'look',
+      peerId: this.selfIdentity,
+      frame: equipped['frame'],
+      bubble: equipped['bubble'],
+    });
+  }
+
   private applyGift(event: GiftEvent): void {
     this.giftFeed.push(event);
     if (this.giftFeed.length > 50) this.giftFeed = this.giftFeed.slice(-50);
@@ -377,8 +409,21 @@ export class LiveKitEngine implements MediaEngine {
     }
     switch (msg.type) {
       case 'chat': {
+        // Mensagem sem balão próprio usa o balão ao vivo de quem falou.
+        if (msg.msg.bubble === undefined && sender) {
+          const look = this.lookByPeerId.get(sender.identity);
+          if (look?.bubble !== undefined) msg.msg = { ...msg.msg, bubble: look.bubble };
+        }
         this.chat.push(msg.msg);
         if (this.chat.length > 200) this.chat = this.chat.slice(-200);
+        this.emit();
+        break;
+      }
+      case 'look': {
+        // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
+        // o participante na hora, sem reentrar na sala.
+        if (msg.peerId === this.selfIdentity) break;
+        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble });
         this.emit();
         break;
       }
@@ -495,6 +540,7 @@ export class LiveKitEngine implements MediaEngine {
     camOn: boolean;
     entryEffect?: string;
     frame?: string;
+    bubble?: string;
   } {
     const meta = this.parseMeta(p);
     const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
@@ -503,6 +549,11 @@ export class LiveKitEngine implements MediaEngine {
     const camPub = p.getTrackPublication(Track.Source.Camera);
     const onStage = micPub !== undefined;
     const assigned = this.seatByUid.get(p.identity);
+    const liveLook =
+      p.identity === this.selfIdentity
+        ? undefined
+        : this.lookByPeerId.get(p.identity);
+    const hasLiveLook = liveLook !== undefined;
     return {
       peerId: p.identity,
       uid,
@@ -517,13 +568,20 @@ export class LiveKitEngine implements MediaEngine {
       camOn: camPub !== undefined && !camPub.isMuted,
       entryEffect:
         p.identity === this.selfIdentity ? loadAccessories().equipped['entry'] : undefined,
-      // Moldura de avatar vestida (loja, migração 015): a minha é lida na
-      // hora (vale até trocar no meio da sessão); a dos outros vem nos
-      // metadados do token LiveKit (vale a partir da próxima entrada).
+      // Moldura/balão de avatar vestidos (loja, migração 015): o meu é lido
+      // na hora; o dos outros vem do 'look' ao vivo (vale na hora, sem
+      // reentrar) e só cai para o meta do token quando ainda não chegou
+      // nenhum 'look' (ex.: participante que entrou antes de mim). Um
+      // 'look' sem moldura significa "removeu a moldura" — não volta
+      // para o meta do token.
       frame:
         p.identity === this.selfIdentity
           ? loadAccessories().equipped['frame']
-          : (meta.frame ?? undefined),
+          : (hasLiveLook ? liveLook.frame : (meta.frame ?? undefined)),
+      bubble:
+        p.identity === this.selfIdentity
+          ? loadAccessories().equipped['bubble']
+          : liveLook?.bubble,
     };
   }
 
@@ -578,12 +636,16 @@ export class LiveKitEngine implements MediaEngine {
     room.on(RoomEvent.ParticipantConnected, (p: RemoteParticipant) => {
       this.attachSpeaking(p);
       this.rebuildStream(p);
+      // Quem acabou de entrar não viu meus 'look' anteriores — reenvio meu
+      // visual atual para ele (e ele faz o mesmo comigo ao conectar).
+      this.publishLook();
       this.pushSystem(`${p.name || 'Alguém'} entrou na sala`);
       this.emit();
     });
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       this.detachSpeaking(p);
       this.streams.delete(p.identity);
+      this.lookByPeerId.delete(p.identity);
       this.pushSystem(`${p.name || 'Alguém'} saiu da sala`);
       this.emit();
     });
@@ -615,6 +677,9 @@ export class LiveKitEngine implements MediaEngine {
       this.handleData(payload, sender, topic);
     });
     room.on(RoomEvent.Reconnected, () => {
+      // Depois de uma queda e volta, os outros podem ter descartado meu
+      // visual — reenvio para valer na hora, sem reentrar.
+      this.publishLook();
       this.emit();
     });
     room.on(RoomEvent.Disconnected, () => {

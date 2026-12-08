@@ -28,6 +28,7 @@ export default function RoomInviteSheet({
   const [invited, setInvited] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
   const [noCloud, setNoCloud] = useState(false);
+  const [inviteError, setInviteError] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -71,6 +72,7 @@ export default function RoomInviteSheet({
   };
 
   const inviteFriend = async (friend: Contact) => {
+    setInviteError(false);
     const invite = await sendRoomInvite(roomCode, roomName, profile.uid, profile.name, friend.uid);
     if (invite) {
       setInvited((cur) => new Set(cur).add(friend.uid));
@@ -83,6 +85,10 @@ export default function RoomInviteSheet({
         `${profile.name} te convidou para a sala ${roomName}.`,
         `/?sala=${roomCode}`,
       );
+    } else {
+      // Sem Supabase, o convite dentro do app não tem como chegar — antes
+      // o toque não fazia nada e parecia que o botão estava quebrado.
+      setInviteError(true);
     }
   };
 
@@ -121,6 +127,12 @@ export default function RoomInviteSheet({
         {noCloud && (
           <p className="mt-3 rounded-xl bg-paper/5 px-3 py-2 text-center text-xs text-faint/70 ring-1 ring-paper/10">
             Sem conexão com a nuvem agora — o convite dentro do app pode não chegar. Copie o link acima.
+          </p>
+        )}
+
+        {inviteError && (
+          <p className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-center text-xs font-bold text-red-300 ring-1 ring-red-500/30">
+            Não consegui enviar o convite agora (sem conexão com a nuvem). Copie o link da sala acima e mande para seu amigo.
           </p>
         )}
 

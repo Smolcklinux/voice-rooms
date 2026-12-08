@@ -80,6 +80,17 @@ export function recordContact(c: Contact): void {
     interests: c.interests ?? prev?.interests,
     vibe: c.vibe ?? prev?.vibe,
     createdAt: c.createdAt ?? prev?.createdAt,
+    // Estes campos eram descartados aqui: a moldura e o balão que vieram
+    // da nuvem sumiam do contato local — e a DM do outro lado nunca
+    // mostrava o balão dele (Mensagem usa contact.bubbleId), nem a lista
+    // mostrava a moldura. Preservar quando vierem, manter o anterior
+    // quando não vierem.
+    coverPhotos: c.coverPhotos ?? prev?.coverPhotos,
+    bio: c.bio ?? prev?.bio,
+    tags: c.tags ?? prev?.tags,
+    isAdmin: c.isAdmin ?? prev?.isAdmin,
+    frameId: c.frameId ?? prev?.frameId,
+    bubbleId: c.bubbleId ?? prev?.bubbleId,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
     roomTopic: c.roomTopic ?? prev?.roomTopic,
@@ -513,6 +524,18 @@ export function addMomentComment(
   const next = { ...post, comments: [...post.comments, comment].slice(-50) };
   saveMomentsLocal(list.map((p) => (p.id === postId ? next : p)));
   return next;
+}
+
+/**
+ * Garante que o post exista no espelho local antes de comentar/curtir:
+ * posts que vieram só da nuvem não estavam na lista local e o comentário
+ * sumia em silêncio (addMomentComment devolvia null). O post é guardado
+ * como está (com os comentários que já tem) para o comentário persistir.
+ */
+export function ensureMomentLocal(post: MomentPost): void {
+  const list = loadMomentsLocal();
+  if (list.some((p) => p.id === post.id)) return;
+  saveMomentsLocal([post, ...list]);
 }
 
 export function bumpMomentViews(postId: string): void {

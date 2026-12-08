@@ -132,6 +132,12 @@ export interface VoiceSdk {
   sendGift(event: GiftEvent): void;
   /** Envia uma reação com emoji para todo mundo na sala. */
   sendReaction(emoji: string, animId?: string): void;
+  /**
+   * Transmite meu visual equipado (moldura + balão) pelo canal de dados
+   * para todo mundo na sala, na hora — sem reentrar. Usado quando visto/
+   * troco um acessório com a sala aberta e ao entrar na sala.
+   */
+  broadcastLook(): void;
 
   /** Gesto do usuário: desbloqueia a saída de áudio do aparelho. */
   unlockAudio(): void;
@@ -195,6 +201,8 @@ export interface MediaEngine {
   sendGift(event: GiftEvent): void;
   /** Reação com emoji (canal de dados do motor, para todo mundo na sala). */
   sendReaction(emoji: string, animId?: string): void;
+  /** Transmite meu visual equipado (moldura + balão) pelo canal de dados. */
+  broadcastLook(): void;
   /** Host: sobe no palco na hora. Ouvinte: comportamento do motor (o SDK usa requestSeat). */
   goOnStage(): Promise<boolean>;
   /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */

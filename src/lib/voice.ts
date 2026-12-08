@@ -192,6 +192,8 @@ export class VoiceEngine {
       entryEffect: loadAccessories().equipped['entry'],
       // Moldura de avatar vestida (loja, migração 015) — viaja junto.
       frame: loadAccessories().equipped['frame'],
+      // Balão de chat vestido (loja, migração 015) — viaja junto.
+      bubble: loadAccessories().equipped['bubble'],
     };
   }
 
@@ -380,9 +382,26 @@ export class VoiceEngine {
         break;
       }
       case 'chat': {
+        // Mensagem sem balão próprio usa o balão ao vivo de quem falou.
+        if (msg.msg.bubble === undefined) {
+          const from = this.peers.get(fromId);
+          if (from?.meta.bubble !== undefined) msg.msg = { ...msg.msg, bubble: from.meta.bubble };
+        }
         this.chat.push(msg.msg);
         if (this.chat.length > 200) this.chat = this.chat.slice(-200);
         this.emit();
+        break;
+      }
+      case 'look': {
+        // Visual equipado de alguém mudou no meio da sessão: atualiza o
+        // participante na hora, sem reentrar na sala.
+        if (msg.peerId === this.selfId) break;
+        const p = this.peers.get(msg.peerId);
+        if (p) {
+          p.meta.frame = msg.frame;
+          p.meta.bubble = msg.bubble;
+          this.emit();
+        }
         break;
       }
       case 'gift': {
@@ -556,6 +575,23 @@ export class VoiceEngine {
     this.cb.onReaction?.(event);
   }
 
+  /**
+   * Visual equipado ao vivo: lê moldura + balão na hora e transmite para
+   * todo mundo na sala (mensagem 'look'). Quem recebe atualiza o avatar
+   * (moldura) e o balão das mensagens sem reentrar.
+   */
+  broadcastLook(): void {
+    const self = this.peers.get(this.selfId);
+    if (self) {
+      const equipped = loadAccessories().equipped;
+      self.meta.frame = equipped['frame'];
+      self.meta.bubble = equipped['bubble'];
+    }
+    const equipped = loadAccessories().equipped;
+    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'] });
+    this.emit();
+  }
+
   private applyGift(event: GiftEvent): void {
     this.giftFeed.push(event);
     if (this.giftFeed.length > 50) this.giftFeed = this.giftFeed.slice(-50);
@@ -589,6 +625,9 @@ export class VoiceEngine {
     self.meta.camOn = false;
     // Efeito de entrada pode ter sido equipado depois de entrar na sala.
     self.meta.entryEffect = loadAccessories().equipped['entry'];
+    // Moldura também pode ter sido trocada depois de entrar na sala.
+    self.meta.frame = loadAccessories().equipped['frame'];
+    self.meta.bubble = loadAccessories().equipped['bubble'];
     this.emit();
     if (!(await this.acquireStageMedia())) {
       self.meta.onStage = false;
@@ -730,6 +769,8 @@ export class VoiceEngine {
     self.meta.micOn = true;
     self.meta.camOn = false;
     self.meta.entryEffect = loadAccessories().equipped['entry'];
+    self.meta.frame = loadAccessories().equipped['frame'];
+    self.meta.bubble = loadAccessories().equipped['bubble'];
     self.stream = this.localStream;
     this.emit();
     this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: true, camOn: false, onStage: true });

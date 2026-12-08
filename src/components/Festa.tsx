@@ -41,6 +41,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   const [roomName, setRoomName] = useState('');
   const [roomTopic, setRoomTopic] = useState(ROOM_THEMES[0].topic);
+  // Nome editado no modal de perfil: rascunho local, só salvo no botão
+  // "Salvar perfil" (antes cada tecla já gravava — apagar o nome deixava
+  // o perfil inválido e o app caía na tela "Complete seu cadastro").
+  const [nameDraft, setNameDraft] = useState('');
   const [roomPrivate, setRoomPrivate] = useState(false);
   const [roomLanguage, setRoomLanguage] = useState<Language>(profile.language ?? 'pt-BR');
   const [roomVibe, setRoomVibe] = useState(profile.vibe ?? 'Descontraída');
@@ -226,7 +230,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       (r) =>
         (r.name.toLowerCase().includes(search.toLowerCase()) ||
           r.topic.toLowerCase().includes(search.toLowerCase())) &&
-        filterInterest === 'Todas' || r.topic === filterInterest,
+        (filterInterest === 'Todas' || r.topic === filterInterest),
     )
     .sort((a, b) => {
       if (sortFilter === 'novatos') return b.createdAt - a.createdAt;
@@ -258,7 +262,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           </div>
           <button
             data-testid="btn-profile"
-            onClick={() => setShowProfile(true)}
+            onClick={() => {
+              setNameDraft(profile.name);
+              setShowProfile(true);
+            }}
             className="rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
@@ -404,7 +411,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 {filtered.map((room) => (
                   <button
                     key={room.code}
-                    onClick={() => onJoin(room, false)}
+                    onClick={() => onJoin(room, room.hostUid === profile.uid)}
                     className="overflow-hidden rounded-2xl bg-panel text-left ring-1 ring-paper/10 transition active:scale-[0.98]"
                   >
                     {/* capa: selo com inicial na cor da sala */}
@@ -583,11 +590,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             </div>
             <label className="mt-4 block text-xs font-bold text-faint/70">Nome</label>
             <input
-              value={profile.name}
-              onChange={(e) => {
-                const name = e.target.value.slice(0, 20);
-                onProfileChange({ ...profile, name, avatar: avatarInitial(name) });
-              }}
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value.slice(0, 20))}
               maxLength={20}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
@@ -607,8 +611,15 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             </div>
             <button
               onClick={() => {
+                const name = nameDraft.trim();
+                if (name.length < 2) {
+                  showToast('O nome precisa de ao menos 2 letras.');
+                  return;
+                }
+                const next = { ...profile, name, avatar: avatarInitial(name) };
+                onProfileChange(next);
                 setShowProfile(false);
-                void syncProfile(profile);
+                void syncProfile(next);
                 showToast('Perfil salvo');
               }}
               className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"

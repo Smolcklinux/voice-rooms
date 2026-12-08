@@ -31,7 +31,7 @@ const TABS: { id: Tab; label: string }[] = [
  * Amigos / Seguindo / Seguidores (Parte 3 — prioridade).
  *
  * - 3 abas com contadores reais (das relações).
- * - Busca única "Search Name/UID": digitar nome ou os 8 dígitos do UID
+ * - Busca única "Buscar por nome ou UID": digitar nome ou os 8 dígitos do UID
  *   encontra usuários reais — do Supabase (tabela profiles) quando
  *   configurado, ou dos contatos conhecidos neste aparelho quando não.
  *   Nunca inventa usuários: sem resultado, estado vazio honesto.
@@ -143,7 +143,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Search Name/UID"
+              placeholder="Buscar por nome ou UID"
               data-testid="follow-search"
               className="w-full bg-transparent text-sm text-paper outline-none placeholder:text-faint/50"
             />

@@ -856,6 +856,16 @@ body {
   animation: frame-spin 3s linear infinite;
 }
 
+/* Moldura arco-íris: todas as cores girando. */
+.avatar-frame-rainbow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #ef4444, #f59e0b, #10b981, #3b82f6, #a855f7, #ef4444);
+  animation: frame-spin 4s linear infinite;
+}
+
 /* Moldura de Natal: verde/vermelho girando + neve caindo. */
 .avatar-frame-natal::before {
   content: '';
@@ -888,10 +898,12 @@ body {
   .avatar-frame-ouro,
   .avatar-frame-neon,
   .avatar-frame-natal,
+  .avatar-frame-rainbow,
   .avatar-frame-fofo::before,
   .avatar-frame-ouro::before,
   .avatar-frame-neon::before,
   .avatar-frame-natal::before,
+  .avatar-frame-rainbow::before,
   .avatar-frame-natal::after {
     animation: none !important;
   }

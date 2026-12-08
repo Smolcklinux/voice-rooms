@@ -1,5 +1,6 @@
 import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
+import { GIFT_CATALOG } from './gifts';
 import { levelFromXp } from './level';
 import { getSupabase, isSupabaseConfigured } from './supabase';
 
@@ -509,19 +510,28 @@ export async function sendMessage(
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('messages')
-      .insert({
-        room_id: roomId,
-        uid: Number(uid),
-        display_name: displayName,
-        body,
-        audio_url: audio?.url ?? null,
-        audio_duration: audio?.duration ?? null,
-        ...(opts?.bubble ? { bubble_id: opts.bubble } : {}),
-      })
-      .select('*')
-      .single();
+    const insertOnce = async (withBubble: boolean) => {
+      const { data, error } = await sb
+        .from('messages')
+        .insert({
+          room_id: roomId,
+          uid: Number(uid),
+          display_name: displayName,
+          body,
+          audio_url: audio?.url ?? null,
+          audio_duration: audio?.duration ?? null,
+          ...(withBubble && opts?.bubble ? { bubble_id: opts.bubble } : {}),
+        })
+        .select('*')
+        .single();
+      return { data, error };
+    };
+    let { data, error } = await insertOnce(true);
+    if ((error || !data) && opts?.bubble && /bubble_id/i.test(error?.message ?? '')) {
+      // A coluna bubble_id só existe depois da migração 015: sem ela,
+      // salva a mensagem sem o balão em vez de perder o chat inteiro.
+      ({ data, error } = await insertOnce(false));
+    }
     if (error || !data) return null;
     return toChatMessage(data as DbMessageRow);
   } catch {
@@ -798,15 +808,18 @@ export async function ensureProfile(
     }
     // Capa/assinatura/tags em chamada separada e best-effort (colunas
     // cover_photos/bio/tags, migração 010). Sem elas, nada quebra.
+    // Só escreve o que o chamador trouxe: sem coverPhotos/bio/tags no
+    // perfil local (ex.: login, que não passa esses campos), a nuvem NÃO
+    // é zerada — antes, todo login apagava cover_photos/bio/tags com
+    // []/null e os outros aparelhos deixavam de ver a capa do perfil.
     try {
-      await sb
-        .from('profiles')
-        .update({
-          cover_photos: input.coverPhotos ?? [],
-          bio: input.bio ?? null,
-          tags: input.tags ?? [],
-        })
-        .eq('uid', uidNum);
+      const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
+      if (input.coverPhotos !== undefined) extraFields.cover_photos = input.coverPhotos;
+      if (input.bio !== undefined) extraFields.bio = input.bio;
+      if (input.tags !== undefined) extraFields.tags = input.tags;
+      if (Object.keys(extraFields).length > 0) {
+        await sb.from('profiles').update(extraFields).eq('uid', uidNum);
+      }
     } catch {
       // ignora — o perfil local continua valendo
     }
@@ -907,15 +920,17 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       }
     }
     // Capa/assinatura/tags separadas e best-effort (migração 010).
+    // Só escreve quando o perfil traz o dado: um Profile sem
+    // coverPhotos (ex.: salvo por um fluxo que só mudou o avatar) não
+    // pode zerar a capa que já está na nuvem.
     try {
-      await sb
-        .from('profiles')
-        .update({
-          cover_photos: profile.coverPhotos ?? [],
-          bio: profile.bio ?? null,
-          tags: profile.tags ?? [],
-        })
-        .eq('uid', Number(profile.uid));
+      const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
+      if (profile.coverPhotos !== undefined) extraFields.cover_photos = profile.coverPhotos;
+      if (profile.bio !== undefined) extraFields.bio = profile.bio;
+      if (profile.tags !== undefined) extraFields.tags = profile.tags;
+      if (Object.keys(extraFields).length > 0) {
+        await sb.from('profiles').update(extraFields).eq('uid', Number(profile.uid));
+      }
     } catch {
       // ignora
     }
@@ -1789,7 +1804,8 @@ export async function listReceivedGiftsOnCloud(
     const names = await contactsByUids([...new Set(rows.map((r) => r.from_uid))]);
     return rows.map((r) => ({
       giftId: r.gift_id,
-      giftName: r.gift_id,
+      // Nome de verdade do catálogo ("Rosa"), não o id cru ("rose").
+      giftName: GIFT_CATALOG.find((g) => g.id === r.gift_id)?.name ?? r.gift_id,
       price: r.amount,
       fromName: names.get(r.from_uid)?.name ?? `UID ${r.from_uid}`,
       at: Date.parse(r.created_at) || Date.now(),

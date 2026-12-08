@@ -71,9 +71,13 @@ export default function RoomInfoPanel({
   const level = roomLevelFromTotals(totalGifts);
   const dailyProgress = Math.min(totalGifts, DAILY_GIFT_GOAL);
   const dailyDone = totalGifts >= DAILY_GIFT_GOAL;
+  // Supporters: a nuvem quando tem dados; sem ela (lista vazia), os da
+  // sessão local — antes, a nuvem vazia escondia os presentes desta
+  // sessão, que são os únicos que existem quando o log ainda não chegou.
   const topLocal: RoomSupporter[] =
-    supporters ??
-    leaderboard.slice(0, 2).map((e) => ({ uid: '', name: e.name, total: e.total, count: e.count }));
+    supporters && supporters.length > 0
+      ? supporters
+      : leaderboard.slice(0, 2).map((e) => ({ uid: '', name: e.name, total: e.total, count: e.count }));
   const members = [...peers].sort((a, b) => Number(b.meta.isHost) - Number(a.meta.isHost));
 
   const claimReward = () => {

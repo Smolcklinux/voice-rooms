@@ -191,7 +191,16 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                   </div>
                   {r.status === 'pendente' && (
                     <div className="mt-3 flex gap-2">
-                      {confirmBlockId === r.id ? (
+                      {r.targetType === 'room' ? (
+                        <button
+                          onClick={() => void dismiss(r)}
+                          disabled={busy}
+                          data-testid={`moderation-dismiss-${r.id}`}
+                          className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
+                        >
+                          {busy ? 'Salvando...' : 'Dispensar'}
+                        </button>
+                      ) : confirmBlockId === r.id ? (
                         <>
                           <button
                             onClick={() => void blockTarget(r)}

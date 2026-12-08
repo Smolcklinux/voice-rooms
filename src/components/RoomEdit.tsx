@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { ROOM_THEMES } from '../lib/types';
 import { updateRoomInfo } from '../lib/roomsApi';
@@ -9,7 +9,7 @@ import {
   wallpaperPresetId,
   wallpaperPresetValue,
 } from '../lib/wallpapers';
-import { coverImageUrl, isCloudinaryConfigured, uploadImage } from '../lib/cloudinary';
+import { coverImageUrl, isCloudinaryConfigured, uploadImageDetailed, uploadFailureMessage } from '../lib/cloudinary';
 import { Icon } from './icons';
 
 interface RoomEditProps {
@@ -31,6 +31,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [coverUrl, setCoverUrl] = useState<string | undefined>(extras.coverUrl ?? room.coverUrl);
   const [coverPreview, setCoverPreview] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverError, setCoverError] = useState('');
   const [title, setTitle] = useState(room.name);
   const [topic, setTopic] = useState(room.topic);
   const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
@@ -42,16 +43,33 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
 
   const pickCover = async (f: File | null) => {
     if (!f) return;
-    setCoverPreview(URL.createObjectURL(f));
+    setCoverError('');
+    // Revoga a prévia anterior antes de criar outra (sem isso, cada
+    // escolha vazava uma URL de objeto).
+    if (coverPreview) URL.revokeObjectURL(coverPreview);
+    const preview = URL.createObjectURL(f);
+    setCoverPreview(preview);
     setUploadingCover(true);
-    const uploaded = await uploadImage(f);
+    const uploaded = await uploadImageDetailed(f);
     setUploadingCover(false);
-    if (!uploaded) {
+    if (!uploaded.ok) {
+      // Antes a falha era silenciosa: a prévia sumia e o usuário não
+      // sabia por que a foto não entrou.
+      URL.revokeObjectURL(preview);
       setCoverPreview('');
+      setCoverError(uploadFailureMessage(uploaded.reason));
       return;
     }
-    setCoverUrl(coverImageUrl(uploaded));
+    setCoverUrl(coverImageUrl(uploaded.url));
   };
+
+  // Libera a URL da prévia quando ela troca ou ao fechar a folha.
+  useEffect(
+    () => () => {
+      if (coverPreview) URL.revokeObjectURL(coverPreview);
+    },
+    [coverPreview],
+  );
 
   const toggleTag = (t: string) => {
     setTags((cur) => {
@@ -146,6 +164,11 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           <p className="mt-2 text-xs leading-relaxed text-faint/60">
             A foto da capa precisa do Cloudinary configurado (ver README). Enquanto isso, escolha uma cor
             abaixo.
+          </p>
+        )}
+        {coverError && (
+          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-bold leading-relaxed text-red-300 ring-1 ring-red-500/30">
+            {coverError}
           </p>
         )}
         <div className="mt-2 flex flex-wrap gap-2">
