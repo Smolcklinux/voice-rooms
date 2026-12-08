@@ -977,6 +977,32 @@ export async function deleteAllMyDMs(uid: string): Promise<void> {
   }
 }
 
+/**
+ * Apaga SÓ a conversa direta com um contato: na nuvem (tabela
+ * direct_messages, só o par uid/otherUid, nos dois sentidos) e no
+ * aparelho (só aquela thread local + o contador de não lidas dela).
+ * Outras conversas não são tocadas. As notas de chamada vivem
+ * dentro da thread de DM e vão junto com ela.
+ * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
+ * ou carteira — só essa DM.
+ */
+export async function deleteDmWith(uid: string, otherUid: string): Promise<void> {
+  // Local: só a thread com esse contato + a não lida dela.
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  delete all[otherUid];
+  store.setJson(KEYS.dmThreads, all);
+  const unread = loadUnread();
+  if (unread[`dm:${otherUid}`] !== undefined) {
+    delete unread[`dm:${otherUid}`];
+    store.setJson(KEYS.unread, unread);
+  }
+  // Nuvem (migração 015): apaga só o par — best-effort.
+  await db.deleteDirectMessagesOnCloud(uid, otherUid);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: otherUid } }));
+  }
+}
+
 /* ---------------- não lidas / salas participadas ---------------- */
 
 export function loadUnread(): Record<string, number> {

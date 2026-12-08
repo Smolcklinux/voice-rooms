@@ -678,6 +678,28 @@ export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<voi
   }
 }
 
+/**
+ * Apaga SÓ a conversa direta com um contato na nuvem (enviadas e
+ * recebidas entre os dois UIDs, nos dois sentidos). Outras threads
+ * não são tocadas. Só toca na tabela direct_messages.
+ * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
+ */
+export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  const me = Number(myUid);
+  const other = Number(otherUid);
+  if (!Number.isFinite(me) || !Number.isFinite(other)) return;
+  try {
+    await sb
+      .from('direct_messages')
+      .delete()
+      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`);
+  } catch {
+    // ignora — a limpeza local já aconteceu; a nuvem é best-effort
+  }
+}
+
 /* ---------------- presentes ---------------- */
 
 export async function logGift(

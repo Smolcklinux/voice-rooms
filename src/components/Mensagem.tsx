@@ -3,6 +3,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
   deleteAllMyDMs,
+  deleteDmWith,
   getContact,
   getUserProfile,
   listKnownContacts,
@@ -436,6 +437,7 @@ export default function Mensagem({
           thread={open}
           profile={profile}
           onClose={() => setOpen(null)}
+          onThreadDeleted={() => setFollowTick((t) => t + 1)}
           onJoinRoom={onJoinRoom}
           onOpenUser={setSelected}
         />
@@ -451,12 +453,15 @@ function ThreadView({
   thread,
   profile,
   onClose,
+  onThreadDeleted,
   onJoinRoom,
   onOpenUser,
 }: {
   thread: Thread;
   profile: Profile;
   onClose: () => void;
+  /** Chamado depois de apagar só esta conversa (recarrega a lista). */
+  onThreadDeleted?: () => void;
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
   onOpenUser: (c: Contact) => void;
 }) {
@@ -475,6 +480,20 @@ function ThreadView({
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
+  const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
+  const [deletingOne, setDeletingOne] = useState(false);
+
+  /** Excluir só esta conversa (DM): apaga na nuvem e no aparelho. */
+  const confirmDeleteOneDm = async () => {
+    if (deletingOne || thread.kind !== 'dm' || !thread.contact) return;
+    setDeletingOne(true);
+    await deleteDmWith(profile.uid, thread.contact.uid);
+    setShowDeleteOneConfirm(false);
+    setDeletingOne(false);
+    onThreadDeleted?.();
+    onClose();
+  };
 
   useEffect(() => {
     if (thread.kind === 'official') {
@@ -655,6 +674,17 @@ function ThreadView({
               <Icon name="phone" size={18} />
             </button>
           )}
+          {/* Excluir SÓ esta conversa (DM): lixeira no cabeçalho da conversa. */}
+          {thread.kind === 'dm' && thread.contact && (
+            <button
+              onClick={() => setShowDeleteOneConfirm(true)}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
+              aria-label="Excluir esta conversa"
+              title="Excluir esta conversa"
+            >
+              <Icon name="trash" size={18} />
+            </button>
+          )}
         </div>
       </header>
 
@@ -743,6 +773,35 @@ function ThreadView({
           )}
         </div>
       </footer>
+
+      {showDeleteOneConfirm && thread.kind === 'dm' && thread.contact && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteOneConfirm(false)}>
+          <div
+            className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-base font-bold text-paper">Excluir esta conversa?</p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/70">
+              Isso apaga as mensagens com {thread.title} para você e para a outra pessoa. Não dá para desfazer.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                onClick={() => setShowDeleteOneConfirm(false)}
+                className="flex-1 rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={confirmDeleteOneDm}
+                disabled={deletingOne}
+                className="flex-1 rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+              >
+                {deletingOne ? 'Excluindo...' : 'Excluir conversa'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
