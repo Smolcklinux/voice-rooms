@@ -142,6 +142,12 @@ export type WireMessage =
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */
   | { type: 'stage-remove'; peerId: string }
+  /** O host convida alguém da plateia para uma cadeira (peerId = convidado). */
+  | { type: 'seat-invite'; peerId: string; seat: number | null; fromName: string }
+  /** O convidado responde ao convite (peerId = convidado). */
+  | { type: 'seat-invite-reply'; peerId: string; accepted: boolean }
+  /** O host cancela o convite (peerId = convidado). */
+  | { type: 'seat-invite-cancel'; peerId: string }
   | { type: 'seat'; peerId: string; seat: number }
   /** Ouvinte pede para subir no palco; o host responde com roster ou seat -1 (palco cheio). */
   | { type: 'stage-request'; peerId: string };

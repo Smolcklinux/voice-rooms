@@ -27,6 +27,21 @@ export interface SeatRequest {
   at: number;
 }
 
+/** Convite do host para alguém da plateia subir numa cadeira. */
+export interface SeatInvite {
+  id: string;
+  /** UID do convidado. */
+  uid: string;
+  name: string;
+  avatarUrl?: string;
+  color: string;
+  /** Assento oferecido (null = primeiro livre na hora de aceitar). */
+  seat: number | null;
+  fromUid: string;
+  fromName: string;
+  at: number;
+}
+
 /**
  * Snapshot da sala para a tela: o mesmo RoomSnapshot do motor PeerJS
  * (peers com stream, chat, presentes, ranking) + o estado do SDK
@@ -39,6 +54,10 @@ export interface SdkSnapshot extends RoomSnapshot {
   /** Meu pedido para subir está aguardando o host. */
   seatPending: boolean;
   lockedSeats: number[];
+  /** Convites do host para eu subir numa cadeira (eu decido aceitar ou recusar). */
+  seatInvites: SeatInvite[];
+  /** Convites que eu (host) enviei e ainda aguardam resposta. */
+  sentSeatInvites: SeatInvite[];
 }
 
 export interface SdkCallbacks {
@@ -71,6 +90,14 @@ export interface VoiceSdk {
   approveSeat(uid: string): Promise<void>;
   /** O host recusa o pedido. */
   rejectSeat(uid: string): Promise<void>;
+  /** O host convida alguém da plateia para uma cadeira (o convidado decide). */
+  inviteToSeat(target: { uid: string; name: string; avatarUrl?: string; color: string }): Promise<void>;
+  /** Aceito o convite do host para a cadeira (false = palco cheio). */
+  acceptSeatInvite(id: string): Promise<boolean>;
+  /** Recuso o convite do host para a cadeira. */
+  declineSeatInvite(id: string): void;
+  /** O host cancela um convite enviado que ainda aguarda resposta. */
+  cancelSeatInvite(uid: string): void;
   /** Desce do palco para a plateia. */
   leaveSeat(): void;
 
@@ -111,7 +138,11 @@ export interface VoiceSdkOptions {
 export type SeatSignal =
   | { type: 'seat-request'; uid: string; name: string; avatarUrl?: string; color: string }
   | { type: 'seat-approved'; uid: string; seat: number }
-  | { type: 'seat-denied'; uid: string };
+  | { type: 'seat-denied'; uid: string }
+  | { type: 'seat-invite'; uid: string; name: string; avatarUrl?: string; color: string; seat: number | null; fromUid: string; fromName: string }
+  | { type: 'seat-invite-accepted'; uid: string; seat: number | null }
+  | { type: 'seat-invite-declined'; uid: string }
+  | { type: 'seat-invite-cancelled'; uid: string };
 
 /** Callbacks que um motor de mídia entrega ao SDK. */
 export interface MediaEngineCallbacks {

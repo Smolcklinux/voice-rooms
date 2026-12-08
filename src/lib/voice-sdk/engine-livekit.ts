@@ -297,6 +297,29 @@ export class LiveKitEngine implements MediaEngine {
       void this.publishWire({ type: 'stage-request', peerId: this.selfIdentity });
       return;
     }
+    if (msg.type === 'seat-invite') {
+      const peerId = this.identityForUid(msg.uid);
+      if (!peerId) return;
+      void this.publishWire(
+        { type: 'seat-invite', peerId, seat: msg.seat ?? null, fromName: msg.fromName ?? '' },
+        [peerId],
+      );
+      return;
+    }
+    if (msg.type === 'seat-invite-accepted' || msg.type === 'seat-invite-declined') {
+      void this.publishWire({
+        type: 'seat-invite-reply',
+        peerId: this.selfIdentity,
+        accepted: msg.type === 'seat-invite-accepted',
+      });
+      return;
+    }
+    if (msg.type === 'seat-invite-cancelled') {
+      const peerId = this.identityForUid(msg.uid);
+      if (!peerId) return;
+      void this.publishWire({ type: 'seat-invite-cancel', peerId }, [peerId]);
+      return;
+    }
     const peerId = this.identityForUid(msg.uid);
     if (!peerId) return;
     if (msg.type === 'seat-approved') {
@@ -388,6 +411,41 @@ export class LiveKitEngine implements MediaEngine {
           name: meta.name,
           avatarUrl: meta.avatarUrl,
           color: meta.color,
+        });
+        break;
+      }
+      case 'seat-invite': {
+        // O host me convidou para uma cadeira — eu decido se subo ou não.
+        if (msg.peerId !== this.selfIdentity || !sender) break;
+        const hostMeta = this.metaFromParticipant(sender);
+        this.cb.onSeatSignal?.({
+          type: 'seat-invite',
+          uid: this.profile.uid,
+          name: this.profile.name,
+          avatarUrl: this.profile.avatarUrl,
+          color: this.profile.color,
+          seat: msg.seat,
+          fromUid: hostMeta.uid,
+          fromName: msg.fromName || hostMeta.name,
+        });
+        break;
+      }
+      case 'seat-invite-reply': {
+        // Só o host recebe a resposta do convidado.
+        if (!this.isHost || !sender) break;
+        const meta = this.metaFromParticipant(sender);
+        if (msg.accepted) {
+          this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: meta.uid, seat: null });
+        } else {
+          this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: meta.uid });
+        }
+        break;
+      }
+      case 'seat-invite-cancel': {
+        if (msg.peerId !== this.selfIdentity) break;
+        this.cb.onSeatSignal?.({
+          type: 'seat-invite-cancelled',
+          uid: this.profile.uid,
         });
         break;
       }

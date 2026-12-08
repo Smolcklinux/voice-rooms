@@ -28,6 +28,7 @@ import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, t
 import { notifyUser } from '../lib/push';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
 import { GiftAnimation } from './GiftAnimation';
+import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import VoicePlayer from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
@@ -391,6 +392,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const lockedSeats = snap?.lockedSeats ?? [];
   const seatRequests = snap?.seatRequests ?? [];
   const seatPending = snap?.seatPending ?? false;
+  // Convites do host para a cadeira: os meus (para aceitar/recusar) e os
+  // que eu enviei como host (aguardando resposta).
+  const seatInvites = snap?.seatInvites ?? [];
+  const sentSeatInvites = snap?.sentSeatInvites ?? [];
   const engineKind = snap?.engine ?? 'peerjs';
 
   // Contagem regressiva do PK (3 minutos).
@@ -846,8 +851,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
                   />
-                  <span className="mt-1.5 w-full truncate text-center text-xs font-bold text-paper">
-                    {p.meta.name}
+                  <span className="mt-1.5 flex w-full items-center justify-center gap-1 text-center text-xs font-bold text-paper">
+                    <span className="min-w-0 truncate">{p.meta.name}</span>
+                    <AdminBadges uid={p.meta.uid} size={14} />
                   </span>
                   {p.meta.isHost && (
                     <span className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
@@ -962,6 +968,61 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+        )}
+
+        {/* convite do host para a cadeira — eu decido aceitar ou recusar */}
+        {seatInvites.length > 0 && (
+          <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+            <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="mic" size={20} />
+                Convite para a cadeira
+              </h3>
+              <div className="mt-3 space-y-3">
+                {seatInvites.map((inv) => (
+                  <div key={inv.id} className="rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+                    <p className="text-sm leading-relaxed text-paper">
+                      <span className="font-bold">{inv.fromName}</span> te convidou para subir{' '}
+                      {inv.seat !== null ? (
+                        <>
+                          na cadeira <span className="font-bold">Nº{inv.seat + 1}</span>
+                        </>
+                      ) : (
+                        'no palco'
+                      )}
+                      . Você decide se quer subir ou não.
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button
+                        onClick={async () => {
+                          const ok = (await engineRef.current?.acceptSeatInvite(inv.id)) ?? false;
+                          if (ok) {
+                            setMicOn(true);
+                            showToast('Você subiu no palco!');
+                          }
+                        }}
+                        className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+                      >
+                        Aceitar e subir
+                      </button>
+                      <button
+                        onClick={() => {
+                          engineRef.current?.declineSeatInvite(inv.id);
+                          showToast('Você recusou o convite.');
+                        }}
+                        className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                      >
+                        Recusar
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <p className="mt-3 text-center text-xs text-faint/50">
+                Ao aceitar, seu microfone é ligado e você sobe no palco.
+              </p>
             </div>
           </div>
         )}
@@ -1136,6 +1197,35 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                             Descer do palco
                           </button>
                         )}
+                        {p.meta.seat >= 8 &&
+                          (sentSeatInvites.some((v) => v.uid === p.meta.uid) ? (
+                            <button
+                              onClick={() => {
+                                engineRef.current?.cancelSeatInvite(p.meta.uid);
+                                showToast('Convite cancelado');
+                              }}
+                              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                            >
+                              <Icon name="close" size={15} />
+                              Cancelar convite
+                            </button>
+                          ) : (
+                            <button
+                              onClick={() => {
+                                void engineRef.current?.inviteToSeat({
+                                  uid: p.meta.uid,
+                                  name: p.meta.name,
+                                  avatarUrl: p.meta.avatarUrl,
+                                  color: p.meta.color,
+                                });
+                                showToast(`Convite enviado para ${p.meta.name}`);
+                              }}
+                              className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper active:scale-95"
+                            >
+                              <Icon name="mic" size={15} />
+                              Convidar p/ cadeira
+                            </button>
+                          ))}
                         <button
                           onClick={() => {
                             engineRef.current?.hostKick(p.meta.peerId);
@@ -1676,8 +1766,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                       fontSize={15}
                       imageUrl={p.meta.avatarUrl}
                     />
-                    <span className="flex-1 truncate font-bold text-paper">
-                      {displayName(p.meta.uid, p.meta.name)}
+                    <span className="flex flex-1 items-center gap-1.5 truncate font-bold text-paper">
+                      <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>
+                      <AdminBadges uid={p.meta.uid} size={14} />
                     </span>
                     <span className="flex items-center gap-1 text-xs font-bold text-faint/60">
                       <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} />

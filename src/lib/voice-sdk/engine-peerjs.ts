@@ -17,10 +17,12 @@ import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
 export class PeerJSEngine implements MediaEngine {
   private engine: VoiceEngine;
   private cb: MediaEngineCallbacks;
+  private profile: Profile;
   private lastSnap: RoomSnapshot | null = null;
 
   constructor(roomCode: string, profile: Profile, isHost: boolean, cb: MediaEngineCallbacks) {
     this.cb = cb;
+    this.profile = profile;
     this.engine = new VoiceEngine(roomCode, profile, isHost, {
       onSnapshot: (s) => {
         this.lastSnap = s;
@@ -33,6 +35,35 @@ export class PeerJSEngine implements MediaEngine {
       onRemovedFromStage: () => this.cb.onRemovedFromStage?.(),
       onStageRequest: (peerId) => this.cb.onStageRequest?.(peerId),
       onSeatGranted: (seat) => this.cb.onSeatGranted?.(seat),
+      onSeatInvite: (msg) => {
+        if (msg.kind === 'invite') {
+          // O convidado sou eu.
+          this.cb.onSeatSignal?.({
+            type: 'seat-invite',
+            uid: this.profile.uid,
+            name: this.profile.name,
+            avatarUrl: this.profile.avatarUrl,
+            color: this.profile.color,
+            seat: msg.seat,
+            fromUid: this.hostUid(),
+            fromName: msg.fromName,
+          });
+          return;
+        }
+        if (msg.kind === 'invite-reply') {
+          // Só o host recebe: acha o UID do convidado pelo peerId.
+          const peer = this.lastSnap?.peers.find((p) => p.meta.peerId === msg.peerId);
+          if (!peer) return;
+          if (msg.accepted) {
+            this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: peer.meta.uid, seat: null });
+          } else {
+            this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: peer.meta.uid });
+          }
+          return;
+        }
+        // invite-cancel: o convidado sou eu.
+        this.cb.onSeatSignal?.({ type: 'seat-invite-cancelled', uid: this.profile.uid });
+      },
     });
     this.engine.setManualSeats(true);
   }
@@ -122,6 +153,24 @@ export class PeerJSEngine implements MediaEngine {
       this.engine.requestStage();
       return;
     }
+    if (msg.type === 'seat-invite') {
+      const peerId = this.peerIdForUid(msg.uid);
+      if (!peerId) return;
+      this.engine.sendSeatInvite(peerId, msg.seat ?? null, msg.fromName);
+      return;
+    }
+    if (msg.type === 'seat-invite-accepted' || msg.type === 'seat-invite-declined') {
+      const hostId = this.lastSnap?.hostId;
+      if (!hostId) return;
+      this.engine.sendSeatInviteReply(hostId, msg.type === 'seat-invite-accepted');
+      return;
+    }
+    if (msg.type === 'seat-invite-cancelled') {
+      const peerId = this.peerIdForUid(msg.uid);
+      if (!peerId) return;
+      this.engine.cancelSeatInvite(peerId);
+      return;
+    }
     const peerId = this.peerIdForUid(msg.uid);
     if (!peerId) return;
     if (msg.type === 'seat-approved') {
@@ -129,6 +178,12 @@ export class PeerJSEngine implements MediaEngine {
       return;
     }
     this.engine.denyStageRequest(peerId);
+  }
+
+  private hostUid(): string {
+    const hostId = this.lastSnap?.hostId;
+    if (!hostId) return '';
+    return this.lastSnap?.peers.find((p) => p.meta.peerId === hostId)?.meta.uid ?? '';
   }
 
   private peerIdForUid(uid: string): string | null {

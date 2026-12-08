@@ -1,6 +1,6 @@
 import { getSupabase } from '../supabase';
 import type { Profile } from '../types';
-import type { SeatSignal } from './types';
+import type { SeatInvite, SeatSignal } from './types';
 
 /**
  * Assentos — regra de negócio do Fallou (não do motor de voz).
@@ -35,6 +35,8 @@ export interface SeatStoreOptions {
   onGranted: (seat: number) => void;
   /** Meu pedido foi recusado pelo host. */
   onDenied: () => void;
+  /** Alguém recusou meu convite para a cadeira (só o host recebe). */
+  onInviteDeclined?: (uid: string, name: string) => void;
   /** Envia um sinal de assento pelo motor (salas só locais). */
   sendSignal: (msg: SeatSignal) => void;
   /** Assentos 0-7 ocupados agora (para escolher o primeiro livre). */
@@ -47,6 +49,16 @@ interface SeatRequestRow {
   uid: number;
   display_name: string;
   requested_seat: number | null;
+  created_at: string;
+}
+
+interface SeatInviteRow {
+  id: string;
+  uid: number;
+  display_name: string;
+  seat: number | null;
+  invited_by_uid: number;
+  invited_by_name: string;
   created_at: string;
 }
 
@@ -64,6 +76,10 @@ export function firstFreeSeat(occupied: number[], locked: number[]): number | nu
 
 export class SeatStore {
   requests: SeatRequest[] = [];
+  /** Convites do host para eu subir numa cadeira (eu decido). */
+  invites: SeatInvite[] = [];
+  /** Convites que eu (host) enviei e aguardam resposta. */
+  sentInvites: SeatInvite[] = [];
   mySeat: number | null = null;
   myPending = false;
 
@@ -85,9 +101,10 @@ export class SeatStore {
     const roomId = this.opts.roomDbId;
     if (!sb || !roomId) return;
     try {
-      const [{ data: reqs }, { data: members }] = await Promise.all([
+      const [{ data: reqs }, { data: members }, { data: invs }] = await Promise.all([
         sb.from('seat_requests').select('uid,display_name,requested_seat,created_at').eq('room_id', roomId),
         sb.from('room_members').select('uid,seat').eq('room_id', roomId),
+        sb.from('seat_invites').select('id,uid,display_name,seat,invited_by_uid,invited_by_name,created_at').eq('room_id', roomId).eq('status', 'pending'),
       ]);
       for (const r of (reqs ?? []) as SeatRequestRow[]) {
         this.requests.push({
@@ -100,6 +117,20 @@ export class SeatStore {
       }
       for (const m of (members ?? []) as MemberRow[]) {
         this.seatByUid.set(String(m.uid), m.seat);
+      }
+      for (const v of (invs ?? []) as SeatInviteRow[]) {
+        const inv: SeatInvite = {
+          id: v.id,
+          uid: String(v.uid),
+          name: v.display_name,
+          color: '#a855f7',
+          seat: v.seat,
+          fromUid: String(v.invited_by_uid),
+          fromName: v.invited_by_name,
+          at: new Date(v.created_at).getTime(),
+        };
+        if (inv.uid === this.opts.profile.uid) this.invites.push(inv);
+        else if (inv.fromUid === this.opts.profile.uid) this.sentInvites.push(inv);
       }
       // Entrada sempre como ouvinte: meu assento começa vazio, mesmo que
       // uma sessão anterior tenha deixado um assento gravado no banco
@@ -116,6 +147,11 @@ export class SeatStore {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'seat_requests', filter: `room_id=eq.${roomId}` },
           (payload) => this.handleRequestChange(payload),
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'seat_invites', filter: `room_id=eq.${roomId}` },
+          (payload) => this.handleInviteChange(payload),
         )
         .on(
           'postgres_changes',
@@ -246,6 +282,141 @@ export class SeatStore {
     this.opts.sendSignal({ type: 'seat-denied', uid });
   }
 
+  // ---------- convite do host para a cadeira ----------
+
+  /** O host convida alguém da plateia para uma cadeira (o convidado decide). */
+  async invite(
+    target: { uid: string; name: string; avatarUrl?: string; color: string },
+    seat?: number,
+  ): Promise<void> {
+    if (!this.opts.isHost) return;
+    if (this.sentInvites.some((v) => v.uid === target.uid)) return;
+    const inv: SeatInvite = {
+      id: `local-${Date.now()}`,
+      uid: target.uid,
+      name: target.name,
+      avatarUrl: target.avatarUrl,
+      color: target.color,
+      seat: seat ?? null,
+      fromUid: this.opts.profile.uid,
+      fromName: this.opts.profile.name,
+      at: Date.now(),
+    };
+    if (this.useSupabase) {
+      const sb = getSupabase();
+      const roomId = this.opts.roomDbId;
+      if (sb && roomId) {
+        try {
+          await sb.from('seat_invites').delete().eq('room_id', roomId).eq('uid', Number(target.uid));
+          const { data, error } = await sb
+            .from('seat_invites')
+            .insert({
+              room_id: roomId,
+              uid: Number(target.uid),
+              display_name: target.name,
+              seat: seat ?? null,
+              invited_by_uid: Number(this.opts.profile.uid),
+              invited_by_name: this.opts.profile.name,
+              status: 'pending',
+            })
+            .select('id')
+            .single();
+          if (error) throw error;
+          if (data) inv.id = (data as { id: string }).id;
+        } catch {
+          this.useSupabase = false;
+        }
+      }
+    }
+    this.sentInvites.push(inv);
+    this.opts.onChange();
+    // Salas só locais (ou Supabase fora): o convite viaja pelo motor.
+    this.opts.sendSignal({
+      type: 'seat-invite',
+      uid: target.uid,
+      name: target.name,
+      avatarUrl: target.avatarUrl,
+      color: target.color,
+      seat: seat ?? null,
+      fromUid: this.opts.profile.uid,
+      fromName: this.opts.profile.name,
+    });
+  }
+
+  /**
+   * Aceito o convite do host: subo na cadeira oferecida (ou na primeira
+   * livre, se ela já foi ocupada). null = palco cheio, não deu para subir.
+   */
+  async acceptInvite(id: string): Promise<number | null> {
+    const inv = this.invites.find((v) => v.id === id);
+    if (!inv) return null;
+    const occupied = this.opts.occupiedSeats();
+    const locked = this.opts.lockedSeats();
+    let seat = inv.seat !== null && !occupied.includes(inv.seat) && !locked.includes(inv.seat) ? inv.seat : null;
+    if (seat === null) seat = firstFreeSeat(occupied, locked);
+    if (seat === null) return null;
+    this.invites = this.invites.filter((v) => v.id !== id);
+    this.opts.onChange();
+    if (this.useSupabase) {
+      const sb = getSupabase();
+      const roomId = this.opts.roomDbId;
+      if (sb && roomId) {
+        try {
+          await sb.from('seat_invites').delete().eq('id', id);
+        } catch {
+          // presença é secundária
+        }
+      }
+    }
+    this.opts.sendSignal({ type: 'seat-invite-accepted', uid: this.opts.profile.uid, seat });
+    await this.setMySeat(seat);
+    // setMySeat só chama onGranted quando havia um pedido pendente; no
+    // convite, subo direto aqui (o motor pede o microfone neste momento).
+    this.opts.onGranted(seat);
+    return seat;
+  }
+
+  /** Recuso o convite do host para a cadeira (fico na plateia). */
+  async declineInvite(id: string): Promise<void> {
+    const inv = this.invites.find((v) => v.id === id);
+    if (!inv) return;
+    this.invites = this.invites.filter((v) => v.id !== id);
+    this.opts.onChange();
+    if (this.useSupabase) {
+      const sb = getSupabase();
+      const roomId = this.opts.roomDbId;
+      if (sb && roomId) {
+        try {
+          await sb.from('seat_invites').delete().eq('id', id);
+        } catch {
+          // ignora
+        }
+      }
+    }
+    this.opts.sendSignal({ type: 'seat-invite-declined', uid: this.opts.profile.uid });
+  }
+
+  /** O host cancela um convite enviado que ainda aguarda resposta. */
+  async cancelInvite(uid: string): Promise<void> {
+    if (!this.opts.isHost) return;
+    const inv = this.sentInvites.find((v) => v.uid === uid);
+    if (!inv) return;
+    this.sentInvites = this.sentInvites.filter((v) => v.uid !== uid);
+    this.opts.onChange();
+    if (this.useSupabase) {
+      const sb = getSupabase();
+      const roomId = this.opts.roomDbId;
+      if (sb && roomId) {
+        try {
+          await sb.from('seat_invites').delete().eq('id', inv.id);
+        } catch {
+          // ignora
+        }
+      }
+    }
+    this.opts.sendSignal({ type: 'seat-invite-cancelled', uid });
+  }
+
   /** Eu desço do palco (meu assento volta a ficar livre). */
   async leaveSeat(): Promise<void> {
     if (this.mySeat === null) return;
@@ -330,6 +501,49 @@ export class SeatStore {
       this.opts.onChange();
       return;
     }
+    if (msg.type === 'seat-invite') {
+      // O host me convidou para uma cadeira — decido aceitar ou recusar.
+      if (msg.uid !== this.opts.profile.uid) return;
+      // O mesmo convite pode chegar pelo Realtime e pelo motor: 1 só por host.
+      if (this.invites.some((v) => v.fromUid === msg.fromUid)) return;
+      this.invites.push({
+        id: `sig-${msg.fromUid}-${Date.now()}`,
+        uid: msg.uid,
+        name: msg.name,
+        avatarUrl: msg.avatarUrl,
+        color: msg.color,
+        seat: msg.seat,
+        fromUid: msg.fromUid,
+        fromName: msg.fromName,
+        at: Date.now(),
+      });
+      this.opts.onChange();
+      return;
+    }
+    if (msg.type === 'seat-invite-accepted') {
+      // Só o host recebe: o convidado aceitou (e já subiu ou vai subir).
+      if (!this.opts.isHost) return;
+      this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
+      if (msg.seat !== null && msg.seat !== undefined) {
+        this.seatByUid.set(msg.uid, msg.seat);
+      }
+      this.opts.onChange();
+      return;
+    }
+    if (msg.type === 'seat-invite-declined') {
+      if (!this.opts.isHost) return;
+      const inv = this.sentInvites.find((v) => v.uid === msg.uid);
+      this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
+      this.opts.onChange();
+      if (inv) this.opts.onInviteDeclined?.(inv.uid, inv.name);
+      return;
+    }
+    if (msg.type === 'seat-invite-cancelled') {
+      if (msg.uid !== this.opts.profile.uid) return;
+      this.invites = this.invites.filter((v) => v.uid !== msg.uid);
+      this.opts.onChange();
+      return;
+    }
     if (msg.uid !== this.opts.profile.uid) return;
     if (msg.type === 'seat-approved') {
       this.mySeat = msg.seat;
@@ -343,6 +557,46 @@ export class SeatStore {
     this.myPending = false;
     this.opts.onChange();
     this.opts.onDenied();
+  }
+
+  private handleInviteChange(payload: { eventType: string; new: unknown; old: unknown }): void {
+    if (this.stopped) return;
+    if (payload.eventType === 'INSERT') {
+      const row = payload.new as SeatInviteRow;
+      const inv: SeatInvite = {
+        id: row.id,
+        uid: String(row.uid),
+        name: row.display_name,
+        color: '#a855f7',
+        seat: row.seat,
+        fromUid: String(row.invited_by_uid),
+        fromName: row.invited_by_name,
+        at: new Date(row.created_at).getTime(),
+      };
+      // O mesmo convite pode ter chegado antes pelo motor (id sig-...):
+      // troca o id pelo da linha, em vez de duplicar.
+      const dup = this.invites.findIndex((v) => v.uid === inv.uid && v.fromUid === inv.fromUid);
+      if (inv.uid === this.opts.profile.uid) {
+        if (dup >= 0) this.invites[dup] = { ...this.invites[dup], id: inv.id, seat: inv.seat };
+        else this.invites.push(inv);
+        this.opts.onChange();
+        return;
+      }
+      const dupSent = this.sentInvites.findIndex((v) => v.uid === inv.uid);
+      if (inv.fromUid === this.opts.profile.uid) {
+        if (dupSent >= 0) this.sentInvites[dupSent] = { ...this.sentInvites[dupSent], id: inv.id, seat: inv.seat };
+        else this.sentInvites.push(inv);
+        this.opts.onChange();
+      }
+      return;
+    }
+    if (payload.eventType === 'DELETE') {
+      const row = payload.old as { id: string };
+      const before = this.invites.length + this.sentInvites.length;
+      this.invites = this.invites.filter((v) => v.id !== row.id);
+      this.sentInvites = this.sentInvites.filter((v) => v.id !== row.id);
+      if (this.invites.length + this.sentInvites.length !== before) this.opts.onChange();
+    }
   }
 
   private handleRequestChange(payload: { eventType: string; new: unknown; old: unknown }): void {

@@ -77,6 +77,9 @@ class FallouVoiceSdk implements VoiceSdk {
         void this.enterStageAfterGrant();
       },
       onDenied: () => this.opts.cb.onStageDenied(),
+      onInviteDeclined: (_uid, name) => {
+        this.opts.cb.onNotice?.(`${name} recusou o convite para a cadeira.`);
+      },
       sendSignal: (msg: SeatSignal) => {
         this.media?.sendSeatSignal(msg);
       },
@@ -251,6 +254,33 @@ class FallouVoiceSdk implements VoiceSdk {
 
   rejectSeat(uid: string): Promise<void> {
     return this.seats.reject(uid);
+  }
+
+  /**
+   * O host convida alguém da plateia para uma cadeira. O convidado
+   * decide aceitar ou recusar (o convite chega pelo Supabase e/ou pelo
+   * canal de dados do motor).
+   */
+  inviteToSeat(target: { uid: string; name: string; avatarUrl?: string; color: string }): Promise<void> {
+    return this.seats.invite(target);
+  }
+
+  /** Aceito o convite do host (false = palco cheio, não deu para subir). */
+  async acceptSeatInvite(id: string): Promise<boolean> {
+    const seat = await this.seats.acceptInvite(id);
+    if (seat === null) {
+      this.opts.cb.onNotice?.('O palco está cheio no momento. Tente de novo mais tarde.');
+      return false;
+    }
+    return true;
+  }
+
+  declineSeatInvite(id: string): void {
+    void this.seats.declineInvite(id);
+  }
+
+  cancelSeatInvite(uid: string): void {
+    void this.seats.cancelInvite(uid);
   }
 
   leaveSeat(): void {
@@ -464,6 +494,8 @@ class FallouVoiceSdk implements VoiceSdk {
       seatRequests: [...this.seats.requests],
       seatPending: this.seats.myPending,
       lockedSeats: [...this.locked],
+      seatInvites: [...this.seats.invites],
+      sentSeatInvites: [...this.seats.sentInvites],
     };
     this.opts.cb.onSnapshot(this.lastMerged);
   }

@@ -45,6 +45,13 @@ interface EngineCallbacks {
   onStageRequest?: (peerId: string) => void;
   /** (modo manual) O host aprovou minha subida; o assento é o número dado. */
   onSeatGranted?: (seat: number) => void;
+  /** Convite do host para a cadeira (modo manual): convite, resposta ou cancelamento. */
+  onSeatInvite?: (
+    msg:
+      | { kind: 'invite'; peerId: string; seat: number | null; fromName: string }
+      | { kind: 'invite-reply'; peerId: string; accepted: boolean }
+      | { kind: 'invite-cancel'; peerId: string },
+  ) => void;
 }
 
 const HOST_SUFFIX = 'host';
@@ -415,6 +422,25 @@ export class VoiceEngine {
         this.emit();
         break;
       }
+      case 'seat-invite': {
+        // O host me convidou para uma cadeira — eu decido se subo ou não.
+        if (msg.peerId === this.selfId) {
+          this.cb.onSeatInvite?.({ kind: 'invite', peerId: fromId, seat: msg.seat, fromName: msg.fromName });
+        }
+        break;
+      }
+      case 'seat-invite-reply': {
+        // Só o host recebe a resposta do convidado.
+        if (!this.isHost) break;
+        this.cb.onSeatInvite?.({ kind: 'invite-reply', peerId: msg.peerId, accepted: msg.accepted });
+        break;
+      }
+      case 'seat-invite-cancel': {
+        if (msg.peerId === this.selfId) {
+          this.cb.onSeatInvite?.({ kind: 'invite-cancel', peerId: fromId });
+        }
+        break;
+      }
       case 'stage-request': {
         // só o host concede assento no palco
         if (!this.isHost) break;
@@ -624,6 +650,23 @@ export class VoiceEngine {
   denyStageRequest(peerId: string): void {
     if (!this.isHost) return;
     this.sendTo(peerId, { type: 'seat', peerId, seat: -1 });
+  }
+
+  /** (modo manual) O host convida alguém da plateia para uma cadeira. */
+  sendSeatInvite(peerId: string, seat: number | null, fromName: string): void {
+    if (!this.isHost) return;
+    this.sendTo(peerId, { type: 'seat-invite', peerId, seat, fromName });
+  }
+
+  /** (modo manual) O convidado responde ao convite do host. */
+  sendSeatInviteReply(peerId: string, accepted: boolean): void {
+    this.sendTo(peerId, { type: 'seat-invite-reply', peerId: this.selfId, accepted });
+  }
+
+  /** (modo manual) O host cancela um convite para a cadeira. */
+  cancelSeatInvite(peerId: string): void {
+    if (!this.isHost) return;
+    this.sendTo(peerId, { type: 'seat-invite-cancel', peerId });
   }
 
   /**
