@@ -57,7 +57,9 @@ export type IconName =
   | 'flag'
   | 'bell'
   | 'home'
-  | 'armchair';
+  | 'armchair'
+  | 'flame'
+  | 'smile';
 
 const PATHS: Record<IconName, ReactElement> = {
   mic: (
@@ -379,6 +381,17 @@ const PATHS: Record<IconName, ReactElement> = {
       <path d="M17 20v-2" />
     </>
   ),
+  flame: (
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+  ),
+  smile: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M8 14s1.5 2 4 2 4-2 4-2" />
+      <line x1="9" y1="9" x2="9.01" y2="9" />
+      <line x1="15" y1="9" x2="15.01" y2="9" />
+    </>
+  ),
   play: (
     <polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none" />
   ),
@@ -452,8 +465,12 @@ export function AvatarBadge({
         className="relative shrink-0 overflow-hidden rounded-full"
         style={{ width: size, height: size }}
       >
-        {/* A própria foto desfocada preenche o círculo; a foto inteira aparece por cima sem cortar o rosto. Fotos em retrato (como a do Google) perdiam a testa e o queixo com object-cover — agora o rosto aparece inteiro, qualquer que seja o formato da foto. */}
+        {/* A foto de trás é SÓ fundo: desfocada e escurecida, atrás da foto
+            da frente. A foto da frente aparece inteira (object-contain) sem
+            cortar o rosto — fotos em retrato (como a do Google) perdiam a
+            testa e o queixo com object-cover. */}
         <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
+        <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
         <img src={imageUrl} alt={name} className="absolute inset-0 h-full w-full object-contain" />
       </span>
     );

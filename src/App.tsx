@@ -613,6 +613,7 @@ export default function App() {
           onCoinsChange={updateCoins}
           onAwardXp={awardXp}
           onLeave={() => setView({ kind: 'lobby' })}
+          onJoinRoom={joinRoom}
         />
         <CallOverlay
           call={callUi}

@@ -1,0 +1,63 @@
+import Pet from './Pet';
+
+/**
+ * Emojis animados do pet (o pet de verdade do Fallou, da tela de login).
+ * Cada um é o pet com um selinho de emoji: joinha, abraço, coração e
+ * apaixonado — cada um com sua própria animação. Tocar solta o efeito fofo
+ * na sala (corações + o pet subindo na tela, como as reações) e aquece a
+ * sala um pouco.
+ */
+export type PetReactionKind = 'joinha' | 'abraco' | 'coracao' | 'apaixonado';
+
+export interface PetReactionDef {
+  kind: PetReactionKind;
+  label: string;
+  /** Emoji que viaja para todo mundo na sala (canal de dados do motor). */
+  emoji: string;
+  /** Classe de animação do card. */
+  anim: string;
+}
+
+const PET_REACTIONS: PetReactionDef[] = [
+  { kind: 'joinha', label: 'Joinha', emoji: '👍', anim: 'pet-wiggle' },
+  { kind: 'abraco', label: 'Abraço', emoji: '🤗', anim: 'pet-hug' },
+  { kind: 'coracao', label: 'Coração', emoji: '❤️', anim: 'pet-beat' },
+  { kind: 'apaixonado', label: 'Apaixonado', emoji: '😍', anim: 'pet-float' },
+];
+
+export function PetEmojiButton({
+  def,
+  size = 52,
+  onTap,
+}: {
+  def: PetReactionDef;
+  size?: number;
+  onTap: (def: PetReactionDef) => void;
+}) {
+  return (
+    <button
+      onClick={() => onTap(def)}
+      className="flex flex-col items-center gap-1.5 active:scale-90"
+      aria-label={def.label}
+    >
+      <span className={`relative block ${def.anim}`}>
+        <Pet size={size} />
+        <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-panel text-base ring-1 ring-paper/20">
+          {def.emoji}
+        </span>
+      </span>
+      <span className="text-[11px] font-bold text-mist">{def.label}</span>
+    </button>
+  );
+}
+
+/** Card com os 4 emojis animados do pet. */
+export default function PetEmojiCard({ onTap }: { onTap: (def: PetReactionDef) => void }) {
+  return (
+    <div className="flex items-center justify-around gap-2 rounded-2xl bg-panel px-3 py-3 ring-1 ring-paper/10">
+      {PET_REACTIONS.map((def) => (
+        <PetEmojiButton key={def.kind} def={def} onTap={onTap} />
+      ))}
+    </div>
+  );
+}

@@ -923,6 +923,51 @@ export async function unfollowOnCloud(myUid: string, targetUid: string): Promise
   }
 }
 
+/** Seguir a sala na nuvem (migração 014): o usuário vira membro da sala. Sem a tabela, o follow local já vale. */
+export async function followRoomOnCloud(roomId: string, uid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('room_followers').insert({ room_id: roomId, uid: Number(uid) });
+  } catch {
+    // o follow local já vale — a nuvem sincroniza na próxima vez
+  }
+}
+
+/** Deixar de seguir a sala na nuvem (migração 014). */
+export async function unfollowRoomOnCloud(roomId: string, uid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb.from('room_followers').delete().eq('room_id', roomId).eq('uid', Number(uid));
+  } catch {
+    // ignora
+  }
+}
+
+/** Membros da sala na nuvem (migração 014): quem segue a sala, com nomes. Null = sem Supabase/falha. */
+export async function listRoomFollowersOnCloud(roomId: string): Promise<CloudContact[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.from('room_followers').select('uid').eq('room_id', roomId);
+    if (error || !data) return null;
+    const uids = (data as { uid: number }[]).map((r) => r.uid);
+    if (uids.length === 0) return [];
+    const names = await contactsByUids(uids);
+    return uids.map(
+      (u) =>
+        names.get(u) ?? {
+          uid: String(u),
+          name: `UID ${u}`,
+          color: AVATAR_COLORS[Math.abs(u) % AVATAR_COLORS.length],
+        },
+    );
+  } catch {
+    return null;
+  }
+}
+
 /** Relações na nuvem: quem eu sigo e quem me segue (com nomes). Null = sem Supabase/falha. */
 export async function listFollowsOnCloud(
   myUid: string,

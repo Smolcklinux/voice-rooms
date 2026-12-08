@@ -26,12 +26,25 @@ import { displayName } from '../lib/remarks';
 import { uploadAudio } from '../lib/cloudinary';
 import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
 import { notifyUser } from '../lib/push';
+import {
+  followRoom,
+  isFollowingRoom,
+  loadRoomFollowersLocal,
+  refreshRoomFollowersFromCloud,
+  unfollowRoom,
+} from '../lib/roomFollowers';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
 import GiftFly, { type GiftFlyItem } from './GiftFly';
 import RoomInviteSheet from './RoomInviteSheet';
 import { GiftAnimation } from './GiftAnimation';
 import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, Icon } from './icons';
+import Pet from './Pet';
+import PetEmojiCard, { type PetReactionDef } from './PetEmojis';
+import SeatSheet from './SeatSheet';
+import RankSheet, { type WealthHourEntry } from './RankSheet';
+import GiftShopSheet from './GiftShopSheet';
+import DmSheet from './DmSheet';
 import VoicePlayer from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import RechargeModal from './RechargeModal';
@@ -49,6 +62,8 @@ interface RoomViewProps {
   onCoinsChange: (n: number) => void;
   onAwardXp: (n: number) => void;
   onLeave: () => void;
+  /** Entrar noutra sala a partir da folha de mensagens privadas. */
+  onJoinRoom?: (room: RoomInfo, isHost: boolean) => void;
 }
 
 interface PeerAudioSetting {
@@ -149,12 +164,12 @@ function VideoTile({
   );
 }
 
-type Tab = 'chat' | 'gifts' | 'ranking';
+type Tab = 'chat' | 'gifts';
 
 /** Reações com emoji (pedido do Gabriel): tocam e voam na tela de todo mundo. */
 const REACTION_EMOJIS = ['❤️', '😂', '👏', '🔥', '😮', '🎉', '😍', '👍'];
 
-export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave }: RoomViewProps) {
+export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
   const engineRef = useRef<VoiceSdk | null>(null);
   const startedRef = useRef(false);
   const awardedJoinRef = useRef(false);
@@ -214,6 +229,27 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   // Reações com emoji — voam na tela de todo mundo na sala (canal de dados do motor).
   const [showReactions, setShowReactions] = useState(false);
   const [emojiFloats, setEmojiFloats] = useState<{ id: string; emoji: string; left: number }[]>([]);
+  // Folha de ações da cadeira (abre ao tocar numa cadeira): Subir, Convidar,
+  // Silenciar, Trancar/Destrancar o assento e Silenciar todos (dono).
+  const [seatSheet, setSeatSheet] = useState<{ seat: number; peerId: string | null } | null>(null);
+  // Seletor de emojis da barra de baixo (emojis animados do pet + reações).
+  const [showEmojiSheet, setShowEmojiSheet] = useState(false);
+  // Mensagens privadas dentro da sala (ALL / Friends / Official).
+  const [showDm, setShowDm] = useState(false);
+  // Caixa de presentes (loja como folha, com saldo, quantidade e Enviar).
+  const [showGiftShop, setShowGiftShop] = useState(false);
+  // Rank da sala (folha do calor): Riqueza por hora + HOT + membros.
+  const [showRank, setShowRank] = useState(false);
+  // Pet voando/subindo na tela quando alguém reage com um emoji do pet.
+  const [petFloats, setPetFloats] = useState<{ id: string; left: number }[]>([]);
+  // Calor da sala: reações com emoji do pet e reações aquecem um pouco.
+  const [petReactions, setPetReactions] = useState(0);
+  const [reactionCount, setReactionCount] = useState(0);
+  // Presentes recebidos nesta sessão (para a "Riqueza por hora" do rank).
+  const [giftLog, setGiftLog] = useState<{ toUid: string; toName: string; price: number; at: number }[]>([]);
+  // Seguir a sala: o usuário vira membro da sala (migração 014).
+  const [following, setFollowing] = useState(() => isFollowingRoom(room.code, profile.uid));
+  const [members, setMembers] = useState<Contact[]>(() => loadRoomFollowersLocal(room.code));
   // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
   const [showPk, setShowPk] = useState(false);
   const [pkOpponent, setPkOpponent] = useState<string | null>(null);
@@ -324,6 +360,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         setError('Você foi expulso da sala pelo host.');
       },
       onReaction: (event) => {
+        setReactionCount((c) => c + 1);
         setEmojiFloats((cur) => [
           ...cur.slice(-5),
           { id: `${Date.now()}-${Math.random()}`, emoji: event.emoji, left: 15 + Math.random() * 70 },
@@ -335,6 +372,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       },
       onGift: (event) => {
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
+        // Rank "Riqueza por hora": registra quem recebeu, quanto e quando.
+        setGiftLog((cur) => [
+          ...cur.slice(-199),
+          { toUid: event.toPeerId, toName: event.toName, price: event.price, at: event.at },
+        ]);
         // Presente recebido por mim: entra na galeria do perfil.
         if (event.toPeerId === engineRef.current?.myPeerId) {
           recordGiftReceived({
@@ -485,12 +527,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     showToast(locked ? `Assento Nº${seat + 1} destrancado` : `Assento Nº${seat + 1} trancado`);
   };
 
-  const unlockAllSeats = () => {
-    if (!isHost) return;
-    for (const s of lockedSeats) engineRef.current?.lockSeat(s, false);
-    showToast('Todos os assentos foram destrancados');
-  };
-
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
   // dentro da folha).
   const [showInviteFriends, setShowInviteFriends] = useState(false);
@@ -499,6 +535,50 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const sendReaction = (emoji: string) => {
     engineRef.current?.sendReaction(emoji);
     setShowReactions(false);
+  };
+
+  /** Reação com emoji do pet: o emoji voa para todo mundo e o pet sobe na
+   * tela com corações — efeito fofo que aquece a sala um pouco. */
+  const sendPetReaction = (def: PetReactionDef) => {
+    engineRef.current?.sendReaction(def.emoji);
+    setPetFloats((cur) => [...cur.slice(-3), { id: `${Date.now()}-${Math.random()}`, left: 15 + Math.random() * 70 }]);
+    window.setTimeout(() => setPetFloats((cur) => cur.slice(1)), 2900);
+    setPetReactions((c) => c + 1);
+    setShowEmojiSheet(false);
+  };
+
+  /** Silenciar todos no palco (só o host): muta cada um pelo motor. */
+  const muteAllOnStage = () => {
+    if (!isHost) return;
+    let n = 0;
+    for (const p of stage) {
+      if (p.meta.peerId === snap?.selfId) continue;
+      engineRef.current?.hostMute(p.meta.peerId);
+      n += 1;
+    }
+    showToast(n > 0 ? `Todos no palco foram silenciados (${n})` : 'Ninguém no palco para silenciar');
+  };
+
+  /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
+  const toggleFollow = () => {
+    if (following) {
+      void unfollowRoom(room.code, room.dbId, profile.uid);
+      setMembers((cur) => cur.filter((c) => c.uid !== profile.uid));
+      setFollowing(false);
+      showToast('Você deixou de seguir esta sala');
+      return;
+    }
+    const me: Contact = {
+      uid: profile.uid,
+      name: profile.name,
+      color: profile.color,
+      avatarUrl: profile.avatarUrl,
+      isAdmin: profile.isAdmin,
+    };
+    void followRoom(room.code, room.dbId, me);
+    setMembers((cur) => (cur.some((c) => c.uid === me.uid) ? cur : [...cur, me]));
+    setFollowing(true);
+    showToast('Você agora é membro desta sala');
   };
 
   const startPk = () => {
@@ -536,6 +616,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   useEffect(() => {
     sbChatRef.current = sbChat;
   }, [sbChat]);
+
+  // Membros da sala: puxa da nuvem (quando configurada) e mescla com os locais.
+  useEffect(() => {
+    void refreshRoomFollowersFromCloud(room.code, room.dbId).then((list) => {
+      if (list) setMembers(list);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Mensagem automática de boas-vindas: quando alguém entra na sala, o
   // dono envia o texto configurado no chat (uma vez por pessoa, por
@@ -634,6 +722,39 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     self ??
     null;
 
+  // Calor da sala: gente online + presentes da sessão + reações. O calor
+  // aparece no topo (chama + número); tocar nele abre a folha do rank com
+  // Riqueza por hora e HOT. Emojis do pet e reações aquecem um pouco.
+  const giftCoinsSession = giftLog.reduce((s, g) => s + g.price, 0);
+  const heat = Math.round(peers.length * 10 + giftCoinsSession / 10 + petReactions * 3 + reactionCount);
+  const heatLabel = heat < 30 ? 'Fria' : heat < 80 ? 'Morna' : heat < 150 ? 'Quente' : 'Pegando fogo';
+  const wealthHour: WealthHourEntry[] = useMemo(() => {
+    const since = Date.now() - 3600_000;
+    const byUid = new Map<string, WealthHourEntry>();
+    for (const g of giftLog) {
+      if (g.at < since) continue;
+      const cur = byUid.get(g.toUid) ?? {
+        uid: g.toUid,
+        name: g.toName,
+        color: '#a855f7',
+        total: 0,
+        count: 0,
+      };
+      cur.total += g.price;
+      cur.count += 1;
+      byUid.set(g.toUid, cur);
+    }
+    for (const e of byUid.values()) {
+      const p = peers.find((x) => x.meta.uid === e.uid);
+      if (p) {
+        e.name = p.meta.name;
+        e.color = p.meta.color;
+        e.avatarUrl = p.meta.avatarUrl;
+      }
+    }
+    return [...byUid.values()].sort((a, b) => b.total - a.total);
+  }, [giftLog, peers]);
+
   const audioFor = (peerId: string): PeerAudioSetting =>
     peerAudio[peerId] ?? { volume: 1, muted: false };
 
@@ -712,53 +833,61 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     engineRef.current?.sendVoiceMessage(url, duration);
   };
 
-  const sendGift = (giftId: string) => {
+  const sendGift = (giftId: string, qty = 1) => {
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine || !targetPeer) return;
-    if (coins < gift.price) {
+    const count = Math.max(1, Math.min(5, Math.floor(qty) || 1));
+    const total = gift.price * count;
+    if (coins < total) {
       showToast('Moedas insuficientes — recarregue para mandar esse presente');
       setShowRecharge(true);
       return;
     }
-    onCoinsChange(coins - gift.price);
-    onAwardXp(XP_PER_GIFT);
-    recordGiftSent(gift.price);
-    const event: GiftEvent = {
-      id: randomUid(),
-      giftId: gift.id,
-      icon: gift.icon,
-      giftName: gift.name,
-      price: gift.price,
-      fromName: profile.name,
-      fromAvatar: profile.avatar,
-      fromPeerId: engine.myPeerId,
-      toName: targetPeer.meta.name,
-      toPeerId: targetPeer.meta.peerId,
-      at: Date.now(),
-    };
-    engine.sendGift(event);
+    onCoinsChange(coins - total);
+    onAwardXp(XP_PER_GIFT * count);
+    recordGiftSent(total);
+    for (let i = 0; i < count; i++) {
+      const event: GiftEvent = {
+        id: randomUid(),
+        giftId: gift.id,
+        icon: gift.icon,
+        giftName: gift.name,
+        price: gift.price,
+        fromName: profile.name,
+        fromAvatar: profile.avatar,
+        fromPeerId: engine.myPeerId,
+        toName: targetPeer.meta.name,
+        toPeerId: targetPeer.meta.peerId,
+        at: Date.now(),
+      };
+      engine.sendGift(event);
+      void reportGift({
+        roomCode: room.code,
+        giftId: gift.id,
+        fromName: profile.name,
+        toName: targetPeer.meta.name,
+        price: gift.price,
+      });
+      // Histórico compartilhado: registra o presente no Supabase quando a sala está no banco.
+      if (room.dbId) {
+        void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price);
+      }
+    }
     // Push (item 10): avisa quem recebeu o presente (best-effort).
     void notifyUser(
       targetPeer.meta.uid,
       profile.uid,
       'gift',
       'Presente recebido',
-      `${profile.name} te enviou ${gift.name} na sala ${roomState.name}.`,
+      `${profile.name} te enviou ${count > 1 ? `${count}× ${gift.name}` : gift.name} na sala ${roomState.name}.`,
       '/',
     );
-    void reportGift({
-      roomCode: room.code,
-      giftId: gift.id,
-      fromName: profile.name,
-      toName: targetPeer.meta.name,
-      price: gift.price,
-    });
-    // Histórico compartilhado: registra o presente no Supabase quando a sala está no banco.
-    if (room.dbId) {
-      void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price);
-    }
-    showToast(`${gift.name} enviado para ${targetPeer.meta.name}!`);
+    showToast(
+      count > 1
+        ? `${count}× ${gift.name} enviado para ${targetPeer.meta.name}!`
+        : `${gift.name} enviado para ${targetPeer.meta.name}!`,
+    );
   };
 
   if (error) {
@@ -806,6 +935,24 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               ID da sala: {roomState.code} • {peers.length} na sala
               {engineKind === 'peerjs' ? ' • modo compatível' : ''} • toque para ver informações
             </p>
+          </button>
+          <button
+            onClick={toggleFollow}
+            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
+              following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-brand'
+            }`}
+            aria-label={following ? 'Deixar de seguir esta sala' : 'Seguir esta sala'}
+          >
+            <Icon name="heart" size={14} />
+            {following ? 'Seguindo' : 'Seguir'}
+          </button>
+          <button
+            onClick={() => setShowRank(true)}
+            className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/20 active:scale-95"
+            aria-label={`Calor da sala: ${heat} (${heatLabel}) — tocar para ver o rank`}
+          >
+            <Icon name="flame" size={14} className="text-orange-400" />
+            {heat.toLocaleString('pt-BR')}
           </button>
           <button
             onClick={() => setShowRecharge(true)}
@@ -919,13 +1066,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     volume={setting.volume}
                     muted={setting.muted}
                     onSelect={() => {
-                      // Tocar na própria cadeira desce do palco.
-                      if (p.meta.peerId === snap?.selfId) {
-                        engineRef.current?.leaveSeat();
-                        showToast('Você desceu do palco');
-                        return;
-                      }
-                      setSelectedPeer(p.meta.peerId);
+                      // Tocar numa cadeira abre a folha de ações da cadeira.
+                      setSeatSheet({ seat, peerId: p.meta.peerId });
                     }}
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
@@ -947,14 +1089,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               <div key={seat} className="relative flex flex-col items-center">
                 <button
                   onClick={() => {
-                    if (locked) {
-                      showToast('Este assento está trancado pelo host.');
-                      return;
-                    }
-                    // Tocar numa cadeira vazia senta nela (host senta direto;
-                    // plateia pede aquele assento ao host). Quem já está no
-                    // palco troca de cadeira.
-                    void engineRef.current?.takeSeat(seat);
+                    // Tocar numa cadeira vazia abre a folha de ações da cadeira.
+                    setSeatSheet({ seat, peerId: null });
                   }}
                   className={`relative flex aspect-square w-full items-center justify-center rounded-full ring-1 transition active:scale-95 ${
                     locked
@@ -965,18 +1101,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 >
                   <Icon name={locked ? 'lock' : 'armchair'} size={26} />
                 </button>
-                {isHost && (
-                  <button
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      toggleSeatLock(seat);
-                    }}
-                    className="absolute -right-0.5 -top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/80 text-paper ring-1 ring-paper/20 active:scale-90"
-                    aria-label={locked ? `Destrancar assento Nº${seat + 1}` : `Trancar assento Nº${seat + 1}`}
-                  >
-                    <Icon name={locked ? 'unlock' : 'lock'} size={11} />
-                  </button>
-                )}
                 <span className="mt-1.5 text-xs font-bold text-faint/70">Nº{seat + 1}</span>
               </div>
             );
@@ -1422,15 +1546,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           </div>
         )}
 
-        {/* abas: chat / presentes / ranking */}
+        {/* abas: chat / presentes (o rank saiu daqui — agora é o calor no topo) */}
         <div className="mt-5">
           <div className="flex border-b border-paper/10">
             {(
               [
                 ['chat', 'Chat', 'chat'],
                 ['gifts', 'Presentes', 'gift'],
-                ['ranking', 'Ranking', 'trophy'],
-              ] as [Tab, string, 'chat' | 'gift' | 'trophy'][]
+              ] as [Tab, string, 'chat' | 'gift'][]
             ).map(([key, label, icon]) => (
               <button
                 key={key}
@@ -1541,36 +1664,6 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               </p>
             </div>
           )}
-
-          {tab === 'ranking' && (
-            <div className="py-4">
-              {(snap?.leaderboard ?? []).length === 0 ? (
-                <p className="py-4 text-center text-sm text-faint/50">
-                  Ninguém recebeu presentes ainda. Seja o primeiro!
-                </p>
-              ) : (
-                <ol className="divide-y divide-paper/10">
-                  {(snap?.leaderboard ?? []).map((entry, i) => (
-                    <li key={entry.name} className="flex items-center gap-3 py-3">
-                      <span className="w-8 text-center text-sm font-bold text-faint/80">
-                        {i + 1}º
-                      </span>
-                      <AvatarBadge name={entry.name} color={entry.color} size={32} fontSize={14} imageUrl={entry.avatarUrl} />
-                      <span className="flex-1 truncate font-bold text-paper">{entry.name}</span>
-                      <span className="flex items-center gap-1 text-sm font-bold text-mist">
-                        <Icon name="coins" size={14} />
-                        {entry.total.toLocaleString('pt-BR')}
-                      </span>
-                      <span className="text-xs text-faint/60">{entry.count} presentes</span>
-                    </li>
-                  ))}
-                </ol>
-              )}
-              <p className="mt-3 text-xs text-faint/50">
-                Ranking da sala em tempo real, somando todos os presentes recebidos.
-              </p>
-            </div>
-          )}
         </div>
       </main>
 
@@ -1579,6 +1672,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         {emojiFloats.map((f) => (
           <span key={f.id} className="gift-float absolute bottom-24 text-5xl" style={{ left: `${f.left}%` }}>
             {f.emoji}
+          </span>
+        ))}
+        {petFloats.map((f) => (
+          <span key={f.id} className="gift-float absolute bottom-24 flex flex-col items-center" style={{ left: `${f.left}%` }}>
+            <span className="text-3xl">❤️</span>
+            <Pet size={56} />
           </span>
         ))}
       </div>
@@ -1594,6 +1693,165 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
           roomCode={roomState.code}
           profile={profile}
           onClose={() => setShowInviteFriends(false)}
+        />
+      )}
+
+      {/* folha de ações da cadeira (abre ao tocar numa cadeira) */}
+      {seatSheet && (
+        <SeatSheet
+          seat={seatSheet.seat}
+          peer={peers.find((p) => p.meta.peerId === seatSheet.peerId) ?? null}
+          isSelf={seatSheet.peerId === snap?.selfId}
+          isHost={isHost}
+          locked={lockedSeats.includes(seatSheet.seat)}
+          audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
+          sentSeatInvites={sentSeatInvites}
+          onClose={() => setSeatSheet(null)}
+          onGoUp={(seat) => {
+            if (lockedSeats.includes(seat)) {
+              showToast('Este assento está trancado pelo host.');
+              return;
+            }
+            void engineRef.current?.takeSeat(seat);
+          }}
+          onInvite={(peer, seat) => {
+            void engineRef.current?.inviteToSeat(
+              { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
+              seat,
+            );
+            showToast(`Convite enviado para ${peer.meta.name} — cadeira Nº${seat + 1}`);
+          }}
+          onCancelInvite={(uid) => {
+            engineRef.current?.cancelSeatInvite(uid);
+            showToast('Convite cancelado');
+          }}
+          onMute={(peerId) => {
+            engineRef.current?.hostMute(peerId);
+            showToast('Participante mutado');
+          }}
+          onMuteSelf={toggleMic}
+          onMuteAll={muteAllOnStage}
+          onToggleLock={toggleSeatLock}
+          onTakeDown={(peerId) => {
+            if (peerId === snap?.selfId) {
+              engineRef.current?.leaveSeat();
+              showToast('Você desceu do palco');
+              return;
+            }
+            engineRef.current?.removeFromStage(peerId);
+            showToast('Desceu do palco');
+          }}
+          onOpenProfile={(peer) => {
+            setProfilePeer({ uid: peer.meta.uid, name: peer.meta.name, color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
+          }}
+          onGift={(peer) => {
+            setGiftTarget(peer.meta.peerId);
+            setTab('gifts');
+          }}
+          onReport={(peer) => {
+            setReportPeer({ uid: peer.meta.uid, name: displayName(peer.meta.uid, peer.meta.name), color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
+          }}
+          onMuteLocal={togglePeerMuted}
+        />
+      )}
+
+      {/* folha do rank da sala (calor): Riqueza por hora + HOT + membros */}
+      {showRank && (
+        <RankSheet
+          heat={heat}
+          heatLabel={heatLabel}
+          onlineCount={peers.length}
+          wealthHour={wealthHour}
+          members={members}
+          following={following}
+          onToggleFollow={toggleFollow}
+          onClose={() => setShowRank(false)}
+        />
+      )}
+
+      {/* seletor de emojis: emojis animados do pet + reações */}
+      {showEmojiSheet && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+                <Icon name="smile" size={20} />
+                Emojis
+              </h3>
+              <button
+                onClick={() => setShowEmojiSheet(false)}
+                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-3 text-xs font-bold text-faint/70">
+              Pet do Fallou — toque para soltar na sala e aquecer um pouco:
+            </p>
+            <div className="mt-2">
+              <PetEmojiCard onTap={sendPetReaction} />
+            </div>
+            <p className="mt-4 text-xs font-bold text-faint/70">Reações — todo mundo na sala vê:</p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {REACTION_EMOJIS.map((emoji) => (
+                <button
+                  key={emoji}
+                  onClick={() => {
+                    sendReaction(emoji);
+                    setShowEmojiSheet(false);
+                  }}
+                  className="flex h-12 w-12 items-center justify-center rounded-xl bg-ink text-3xl ring-1 ring-paper/10 active:scale-90"
+                  aria-label={`Reagir com ${emoji}`}
+                >
+                  {emoji}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* caixa de presentes (loja como folha, com saldo, quantidade e Enviar) */}
+      {showGiftShop && (
+        <GiftShopSheet
+          coins={coins}
+          target={
+            targetPeer
+              ? {
+                  peerId: targetPeer.meta.peerId,
+                  name: targetPeer.meta.name,
+                  color: targetPeer.meta.color,
+                  avatarUrl: targetPeer.meta.avatarUrl,
+                }
+              : null
+          }
+          stagePeers={stage.map((p) => ({
+            peerId: p.meta.peerId,
+            name: p.meta.name,
+            color: p.meta.color,
+            avatarUrl: p.meta.avatarUrl,
+          }))}
+          onSelectTarget={(peerId) => setGiftTarget(peerId)}
+          onSend={(giftId, qty) => sendGift(giftId, qty)}
+          onRecharge={() => {
+            setShowGiftShop(false);
+            setShowRecharge(true);
+          }}
+          onClose={() => setShowGiftShop(false)}
+        />
+      )}
+
+      {/* mensagens privadas dentro da sala (ALL / Friends / Official) */}
+      {showDm && (
+        <DmSheet
+          profile={profile}
+          onJoinRoom={(r, h) => {
+            setShowDm(false);
+            if (onJoinRoom) onJoinRoom(r, h);
+            else showToast('Saia desta sala para entrar em outra.');
+          }}
+          onClose={() => setShowDm(false)}
         />
       )}
       {entryFx && <EntryOverlay entry={entryFx} onClose={() => setEntryFx(null)} />}
@@ -1751,51 +2009,58 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         />
       )}
 
-      {/* barra de baixo: só mutar (no palco), destrancar (host) e a linha de
-          status — subir é tocando numa cadeira vazia; convidar, sair e
-          presente foram para a engrenagem / barra de cima */}
+      {/* barra de baixo: campo de chat com emoji, mensagens privadas, PK e
+          caixa de presentes — como no print. Subir é tocando numa cadeira;
+          mutar fica na barra de cima e na folha da cadeira; convidar, sair
+          e destrancar ficam na engrenagem / folha da cadeira. */}
       <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
-        {(onStage || isHost) && (
-          <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-1 pt-3">
-            {onStage && (
-              <button
-                onClick={toggleMic}
-                className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper ring-1 active:scale-90 ${
-                  micOn ? 'bg-paper/10 ring-paper/20' : 'bg-paper/15 ring-paper/30'
-                }`}
-                aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
-              >
-                <Icon name={micOn ? 'mic' : 'micOff'} size={20} />
-              </button>
-            )}
-            {isHost && (
-              <button
-                onClick={unlockAllSeats}
-                className="flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper/10 px-3 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
-                aria-label="Destrancar assentos"
-              >
-                <Icon name="unlock" size={16} />
-                Destrancar
-              </button>
-            )}
-          </div>
-        )}
-        <div className="mx-auto flex max-w-3xl items-center justify-center gap-2 px-4 pb-2 pt-0.5">
-          <p className="flex items-center gap-1.5 text-[11px] text-faint/40">
-            {onStage ? (
-              <>{micOn ? 'Mic ligado' : 'Mic desligado'}</>
-            ) : seatPending ? (
-              'Aguardando o host aprovar...'
-            ) : (
-              'Você está na plateia — escuta e usa o chat'
-            )}
-            {isHost && (
-              <span className="flex items-center gap-1 text-mist">
-                <Icon name="home" size={11} />
-                Você é o dono da sala
-              </span>
-            )}
+        {seatPending && (
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-bold text-mist">
+            Aguardando o host aprovar...
           </p>
+        )}
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
+          <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">
+            <input
+              value={chatText}
+              onChange={(e) => setChatText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') sendChat();
+              }}
+              placeholder="Diga algo..."
+              maxLength={200}
+              className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
+              aria-label="Escrever mensagem no chat da sala"
+            />
+            <button
+              onClick={() => setShowEmojiSheet(true)}
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
+              aria-label="Emojis"
+            >
+              <Icon name="smile" size={22} />
+            </button>
+          </div>
+          <button
+            onClick={() => setShowDm(true)}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+            aria-label="Mensagens privadas"
+          >
+            <Icon name="chat" size={20} />
+          </button>
+          <button
+            onClick={() => setShowPk(true)}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+            aria-label="PK — desafio de presentes"
+          >
+            <span className="text-sm font-black italic text-mist">PK</span>
+          </button>
+          <button
+            onClick={() => setShowGiftShop(true)}
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+            aria-label="Caixa de presentes"
+          >
+            <Icon name="gift" size={20} />
+          </button>
         </div>
       </div>
 

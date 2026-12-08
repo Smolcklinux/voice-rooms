@@ -47,6 +47,8 @@ export const KEYS = {
   roomExtras: 'fallou.rooms.extras.v1',
   /** Códigos das salas favoritadas por este usuário. */
   favorites: 'fallou.rooms.favorites.v1',
+  /** Membros/seguidores de cada sala (código da sala -> contatos) — espelho local da tabela room_followers. */
+  roomFollowers: 'fallou.rooms.followers.v1',
   /** Assentos trancados por sala (código -> índices 0-7), controle local do host. */
   lockedSeats: 'fallou.rooms.lockedSeats.v1',
   /** Recompensa diária da sala já resgatada (código -> data ISO). */

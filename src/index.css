@@ -123,8 +123,61 @@ body {
   animation: pet-float 4s ease-in-out infinite;
 }
 
+/* Emojis animados do pet na sala: joinha balança, abraço pulsa, coração
+   bate, apaixonado flutua (desligados com "reduzir movimento"). */
+@keyframes pet-wiggle {
+  0%,
+  100% {
+    transform: rotate(-7deg);
+  }
+  50% {
+    transform: rotate(8deg) translateY(-4px);
+  }
+}
+
+.pet-wiggle {
+  animation: pet-wiggle 1.6s ease-in-out infinite;
+}
+
+@keyframes pet-hug {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.14);
+  }
+}
+
+.pet-hug {
+  animation: pet-hug 1.4s ease-in-out infinite;
+}
+
+@keyframes pet-beat {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.18);
+  }
+  45% {
+    transform: scale(0.96);
+  }
+  60% {
+    transform: scale(1.1);
+  }
+}
+
+.pet-beat {
+  animation: pet-beat 1.2s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .pet-float,
+  .pet-wiggle,
+  .pet-hug,
+  .pet-beat,
   .gift-float,
   .tile-enter,
   .speaking,

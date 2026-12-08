@@ -35,6 +35,22 @@ const ADMIN_UID_MAX = 50;
 /** E-mail do Gabriel (primeiro administrador, UID 1). */
 export const ADMIN_EMAIL = 'gabrieln0661@gmail.com';
 
+/**
+ * A foto do Google vem como `https://lh3.googleusercontent.com/a/...=s96-c`:
+ * o `-c` corta a foto em quadrado NO SERVIDOR — uma selfie em retrato perde
+ * a testa e o queixo antes mesmo de chegar no app (por isso a foto do perfil
+ * continuava cortada mesmo com o avatar exibindo a foto inteira). Sem o `-c`
+ * e com tamanho maior (`=s512`), a foto vem inteira, sem corte.
+ */
+export function normalizeGooglePhotoUrl(url: string): string {
+  const u = url.trim();
+  if (!u || !u.includes('googleusercontent.com')) return u;
+  return u
+    .replace(/=s\d+-c(?=[&#]|$)/, '=s512')
+    .replace(/=s\d+(?=[&#]|$)/, '=s512')
+    .replace(/([?&])sz=\d+(?=[&#]|$)/, '$1sz=512');
+}
+
 /* ---------------- UID ---------------- */
 
 /** Aloca o próximo UID livre. IDs 1–50 são reservados p/ administradores. */
@@ -289,7 +305,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
     const rawName = String(meta.full_name ?? meta.name ?? '').trim();
     const name = (rawName || email.split('@')[0] || 'Usuário').slice(0, 20);
-    const avatarUrl = String(meta.avatar_url ?? meta.picture ?? '').trim() || undefined;
+    const avatarUrl = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
     const isAdmin = email === ADMIN_EMAIL;
 
     // Conta local Google com este e-mail (do fluxo antigo ou de login anterior).
@@ -383,12 +399,13 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
     const user = data.session?.user;
     if (user) {
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-      photo = String(meta.avatar_url ?? meta.picture ?? '').trim() || undefined;
+      photo = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
     }
     if (!photo) {
-      // Sem foto no Google: adota a foto que já estiver na nuvem.
+      // Sem foto no Google: adota a foto que já estiver na nuvem (também
+      // normalizada — ela pode ser a URL antiga do Google, com o corte).
       const cloud = await getProfileByEmail(account.email);
-      photo = cloud?.avatarUrl ?? undefined;
+      photo = cloud?.avatarUrl ? normalizeGooglePhotoUrl(cloud.avatarUrl) : undefined;
     }
     if (!photo || photo === account.profile.avatarUrl) return null;
     const next: LocalAccount = {
