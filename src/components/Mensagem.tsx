@@ -5,12 +5,15 @@ import {
   getContact,
   getUserProfile,
   listKnownContacts,
+  loadAccessories,
   loadBlockedUids,
   loadDmThread,
   loadFamily,
   loadFollows,
   loadJoinedRooms,
   loadUnread,
+  mergeDmThreads,
+  receiveDm,
   recordMessageSent,
   sendDm,
   sendDmVoice,
@@ -18,7 +21,15 @@ import {
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { displayName, getRemark } from '../lib/remarks';
-import { getLastRoomMessageOnCloud, listJoinedRoomsOnCloud, listMessages } from '../lib/db';
+import {
+  getLastRoomMessageOnCloud,
+  listDirectMessages,
+  listJoinedRoomsOnCloud,
+  listMessages,
+  markDirectMessagesRead,
+  subscribeDirectMessages,
+} from '../lib/db';
+import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
@@ -112,7 +123,16 @@ export default function Mensagem({
         if (c.uid !== profile.uid && !blocked.has(c.uid)) contacts.set(c.uid, c);
       }
       for (const c of contacts.values()) {
-        const dms = loadDmThread(c.uid);
+        // Visual vestido dele (moldura/balão) direto da nuvem, quando der.
+        const fresh = await getUserProfile(c.uid);
+        if (fresh) {
+          c.frameId = fresh.frameId;
+          c.bubbleId = fresh.bubbleId;
+        }
+        // Histórico: local + nuvem fundidos (a DM agora sincroniza — migração 015).
+        const local = loadDmThread(c.uid);
+        const cloud = await listDirectMessages(profile.uid, c.uid, 200);
+        const dms = cloud ? mergeDmThreads(local, cloud) : local;
         if (dms.length === 0) continue;
         const lastMsg = dms[dms.length - 1];
         out.push({
@@ -273,7 +293,7 @@ export default function Mensagem({
                     onClick={() => setSelected(c)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
                   >
-                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} />
+                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={c.frameId} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="block truncate font-bold text-paper">
@@ -320,7 +340,7 @@ export default function Mensagem({
               className="flex w-full items-center gap-3 border-b border-paper/5 py-3 text-left active:opacity-70"
               data-testid={`msg-thread-${t.key}`}
             >
-              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} />
+              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact?.frameId} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-bold text-paper">
@@ -404,8 +424,8 @@ function ThreadView({
     }
     if (thread.kind === 'dm' && thread.contact) {
       const c = thread.contact;
-      setMessages(
-        loadDmThread(c.uid).map((m) => ({
+      const toView = (list: { id: string; fromUid: string; text: string; audioUrl?: string; audioDuration?: number; at: number }[]) =>
+        list.map((m) => ({
           id: m.id,
           fromUid: m.fromUid,
           from: m.fromUid === profile.uid ? profile.name : c.name,
@@ -413,9 +433,35 @@ function ThreadView({
           audioUrl: m.audioUrl,
           audioDuration: m.audioDuration,
           at: m.at,
-        })),
-      );
-      return;
+        }));
+      // Histórico local na hora; a nuvem completa em seguida (migração 015).
+      setMessages(toView(loadDmThread(c.uid)));
+      void (async () => {
+        const cloud = await listDirectMessages(profile.uid, c.uid, 200);
+        if (cloud) setMessages(toView(mergeDmThreads(loadDmThread(c.uid), cloud)));
+        void markDirectMessagesRead(c.uid, profile.uid);
+      })();
+      // Ao vivo: DM que chega da nuvem entra na conversa aberta.
+      return subscribeDirectMessages(profile.uid, (cloudMsg) => {
+        if (cloudMsg.fromUid !== c.uid) return;
+        receiveDm(c.uid, cloudMsg);
+        setMessages((cur) => {
+          if (cur.some((m) => m.id === cloudMsg.id)) return cur;
+          return [
+            ...cur,
+            {
+              id: cloudMsg.id,
+              fromUid: cloudMsg.fromUid,
+              from: c.name,
+              text: cloudMsg.text,
+              audioUrl: cloudMsg.audioUrl,
+              audioDuration: cloudMsg.audioDuration,
+              at: cloudMsg.at,
+            },
+          ];
+        });
+        void markDirectMessagesRead(c.uid, profile.uid);
+      });
     }
     if (thread.kind === 'room' && thread.room?.dbId) {
       void listMessages(thread.room.dbId, 100).then((list) => {
@@ -515,7 +561,7 @@ function ThreadView({
             onClick={() => thread.contact && onOpenUser(thread.contact)}
             className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
           >
-            <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} />
+            <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact?.frameId} />
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 font-bold text-paper">
                 <span className="block truncate">
@@ -568,12 +614,15 @@ function ThreadView({
         <div className="space-y-2 pb-4">
           {messages.map((m) => {
             const mine = m.fromUid === profile.uid;
+            // Balão de chat vestido: o meu ou o do contato (loja, migração 015).
+            const bubbleId = mine ? loadAccessories().equipped['bubble'] : thread.contact?.bubbleId;
             return (
               <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                 <div
                   className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
                     mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
-                  }`}
+                  } ${bubbleClassFor(bubbleId)}`}
+                  style={bubbleStyleFor(bubbleId)}
                 >
                   {!mine && thread.kind !== 'official' && (
                     <p className="mb-0.5 text-xs font-bold text-faint">

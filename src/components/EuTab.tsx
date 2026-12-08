@@ -19,7 +19,6 @@ import {
 } from '../lib/social';
 import { KEYS, store } from '../lib/store';
 import { requestCall } from '../lib/call';
-import { ACCESSORY_CATEGORIES } from '../lib/accessories';
 import { AvatarBadge, Icon } from './icons';
 import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
@@ -140,13 +139,8 @@ export default function EuTab({
   const friendsCount = follows.following.filter((c) => isFriend(c.uid)).length;
   const family = loadFamily();
 
-  // Moldura de avatar vestida (acessório), se houver.
-  const accessories = loadAccessories();
-  const frameItem = (() => {
-    const cat = ACCESSORY_CATEGORIES.find((c) => c.id === 'frame');
-    const equipped = accessories.equipped['frame'];
-    return cat?.items.find((i) => i.id === equipped) ?? null;
-  })();
+  // Moldura de avatar vestida (acessório) — anel animado no AvatarBadge.
+  const myFrameId = loadAccessories().equipped['frame'];
 
   // CP (parceiro): quem mais enviou presentes para mim.
   const cp = (() => {
@@ -255,7 +249,6 @@ export default function EuTab({
             onClick={() => setPanel('avatar')}
             aria-label="Trocar foto do perfil"
             className="shrink-0 rounded-full active:scale-95"
-            style={frameItem ? { boxShadow: `0 0 0 3px ${frameItem.bg}, 0 0 0 6px rgba(238,241,246,0.15)` } : undefined}
           >
             <AvatarBadge
               name={profile.name}
@@ -263,6 +256,7 @@ export default function EuTab({
               size={72}
               fontSize={30}
               imageUrl={profile.avatarUrl}
+              frameId={myFrameId}
             />
           </button>
           <div className="min-w-0 flex-1">

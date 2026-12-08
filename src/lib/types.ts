@@ -33,6 +33,13 @@ export interface Profile {
   xp?: number;
   /** Foto do avatar enviada ao Cloudinary (URL). Sem ela, usa o selo com inicial. */
   avatarUrl?: string;
+  /** Moldura de avatar vestida (id do catálogo de acessórios) — viaja na
+   * nuvem (profiles.equipped_frame, migração 015) para aparecer em volta
+   * da foto em listas, perfil e DMs dos outros aparelhos. */
+  frameId?: string;
+  /** Balão de chat vestido (id do catálogo de acessórios) — viaja na nuvem
+   * (profiles.equipped_bubble, migração 015). */
+  bubbleId?: string;
   /** Fotos de capa do perfil (até 3, URLs do Cloudinary) — carrossel na página de perfil. */
   coverPhotos?: string[];
   /** Assinatura do perfil (texto livre, até 140 caracteres). */
@@ -92,6 +99,9 @@ export interface PeerMeta {
   camOn: boolean;
   /** Efeito de entrada equipado (acessório "Efeitos de Entrada") — item 9. */
   entryEffect?: string;
+  /** Moldura de avatar vestida (acessório "Molduras") — viaja no
+   * hello/roster (PeerJS) e nos metadados do token LiveKit para todos. */
+  frame?: string;
 }
 
 export interface ChatMessage {
@@ -110,6 +120,9 @@ export interface ChatMessage {
   uid?: string;
   /** Nível de quem falou (quando o remetente informou; chat local/PeerJS). */
   level?: number;
+  /** Balão de chat vestido de quem falou (id do catálogo de acessórios) —
+   * viaja no wire e fica salvo em messages.bubble_id (migração 015). */
+  bubble?: string;
 }
 
 export interface GiftDef {

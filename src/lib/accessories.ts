@@ -1,3 +1,5 @@
+import type { CSSProperties } from 'react';
+
 /**
  * Catálogo de acessórios (Parte 3) — arte original em CSS/SVG, nada copiado
  * do SoulChill. Cada acessório é desenhado com gradientes e texto próprios.
@@ -27,6 +29,9 @@ export interface AccessoryItem {
   /** Fundo CSS da prévia. */
   bg: string;
   fg?: string;
+  /** Classe CSS de animação (balões e molduras novos, loja) — aplicada na
+   * prévia da mochila/loja e no uso real (chat e avatar). */
+  animClass?: string;
 }
 
 export interface AccessoryCategory {
@@ -60,6 +65,10 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-hearts', name: 'Moldura de corações', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Você', bg: '#ec4899' },
       { id: 'frame-rainbow', name: 'Moldura arco-íris', desc: 'Todas as cores, para os mais dedicados.', unlock: { type: 'level', level: 10 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7)' },
       { id: 'frame-neon', name: 'Moldura neon', desc: 'Brilho neon na loja.', unlock: { type: 'shop', price: 500 }, badge: 'Você', bg: '#0ea5e9' },
+      { id: 'frame-fofo', name: 'Moldura fofa', desc: 'Rosa com corações, pulsa de carinho. Animada.', unlock: { type: 'shop', price: 400 }, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#ec4899)', animClass: 'avatar-frame-fofo' },
+      { id: 'frame-ouro', name: 'Moldura dourada', desc: 'Dourado girando, para chamar atenção. Animada.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'avatar-frame-ouro' },
+      { id: 'frame-neon-vivo', name: 'Moldura neon viva', desc: 'Neon pulsante em volta da foto. Animada.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: '#0ea5e9', animClass: 'avatar-frame-neon' },
+      { id: 'frame-natal', name: 'Moldura de Natal', desc: 'Verde e vermelho de Natal com neve caindo. Animada.', unlock: { type: 'shop', price: 900 }, badge: 'Você', bg: 'linear-gradient(135deg,#166534,#dc2626)', animClass: 'avatar-frame-natal' },
     ],
   },
   {
@@ -104,6 +113,10 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'bubble-green', name: 'Bolha verde', desc: 'Verde suave no chat.', unlock: { type: 'level', level: 2 }, badge: 'Oi, tudo bem?', bg: '#166534' },
       { id: 'bubble-purple', name: 'Bolha roxa', desc: 'Roxo profundo no chat.', unlock: { type: 'level', level: 5 }, badge: 'Oi, tudo bem?', bg: '#6d28d9' },
       { id: 'bubble-pink', name: 'Bolha rosa', desc: 'Rosa na loja.', unlock: { type: 'shop', price: 200 }, badge: 'Oi, tudo bem?', bg: '#be185d' },
+      { id: 'bubble-fofo', name: 'Bolha fofa', desc: 'Rosa com corações flutuando. Animada.', unlock: { type: 'shop', price: 300 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fbcfe8,#f472b6)', fg: '#831843', animClass: 'chat-bubble-fofo' },
+      { id: 'bubble-ouro', name: 'Bolha dourada', desc: 'Dourado chamativo com brilho passando. Animada.', unlock: { type: 'shop', price: 600 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'chat-bubble-ouro' },
+      { id: 'bubble-neon', name: 'Bolha neon', desc: 'Neon pulsante, não passa despercebida. Animada.', unlock: { type: 'shop', price: 800 }, badge: 'Oi, tudo bem?', bg: '#0f172a', animClass: 'chat-bubble-neon' },
+      { id: 'bubble-natal', name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada.', unlock: { type: 'shop', price: 900 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
     ],
   },
 ];
@@ -153,4 +166,45 @@ export function unlockLabel(item: AccessoryItem): string {
     case 'shop':
       return `${item.unlock.price} moedas`;
   }
+}
+
+/** Acha um item do catálogo pela categoria e id. */
+export function findAccessory(category: string, id: string): AccessoryItem | null {
+  return ACCESSORY_CATEGORIES.find((c) => c.id === category)?.items.find((i) => i.id === id) ?? null;
+}
+
+/**
+ * Classe CSS do balão de chat vestido (id do catálogo). Balões novos
+ * (fofo/ouro/neon/natal) são animados; balões antigos de cor sólida usam
+ * só o fundo (bubbleStyleFor). Sem balão = '' (visual padrão do chat).
+ */
+export function bubbleClassFor(bubbleId?: string | null): string {
+  if (!bubbleId) return '';
+  return findAccessory('bubble', bubbleId)?.animClass ?? '';
+}
+
+/** Fundo inline do balão (para os antigos de cor sólida, sem animação). */
+export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefined {
+  if (!bubbleId) return undefined;
+  const item = findAccessory('bubble', bubbleId);
+  if (!item || item.animClass) return undefined;
+  return { background: item.bg, color: item.fg ?? '#eef1f6' };
+}
+
+/**
+ * Classe CSS da moldura de avatar vestida (id do catálogo). Molduras
+ * novas (fofa/dourada/neon-viva/natal) são animadas; molduras antigas
+ * ganham um anel estático na cor do item. Sem moldura = ''.
+ */
+export function frameClassFor(frameId?: string | null): string {
+  if (!frameId) return '';
+  return findAccessory('frame', frameId)?.animClass ?? 'avatar-frame-static';
+}
+
+/** Cor do anel estático (molduras antigas sem animação). */
+export function frameColorFor(frameId?: string | null): string | undefined {
+  if (!frameId) return undefined;
+  const item = findAccessory('frame', frameId);
+  if (!item || item.animClass) return undefined;
+  return item.bg;
 }

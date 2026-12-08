@@ -11,7 +11,8 @@ import {
   type AccessoriesState,
 } from '../lib/social';
 import { levelFromXp } from '../lib/level';
-import { Icon } from './icons';
+import { syncEquippedLook } from '../lib/db';
+import { AvatarBadge, Icon } from './icons';
 
 /**
  * Meus acessórios: inventário com 6 abas (Luz traseira, Molduras, Efeitos
@@ -82,6 +83,8 @@ export default function AccessoriesPanel({
     }
     const next = toggleEquip(tab, item.id);
     setState(next);
+    // Nuvem (migração 015): o visual vestido aparece nos outros aparelhos.
+    void syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']);
     showToast(
       next.equipped[tab] === item.id ? `${item.name} vestido.` : `${item.name} removido.`,
     );
@@ -162,17 +165,32 @@ export default function AccessoriesPanel({
                   equipped ? 'ring-brand' : 'ring-paper/10'
                 } ${locked ? 'opacity-70' : ''}`}
               >
-                <span
-                  className="flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold"
-                  style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
-                >
-                  {item.badge}
-                  {locked && (
-                    <span className="ml-2 flex h-6 w-6 items-center justify-center rounded-full bg-ink/60">
-                      <Icon name="lock" size={12} />
-                    </span>
-                  )}
-                </span>
+                {/* Prévia animada: moldura mostra o anel no avatar de verdade;
+                    balão mostra o texto dentro do balão; o resto usa o fundo. */}
+                {tab === 'frame' ? (
+                  <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
+                    <AvatarBadge
+                      name={profile.name}
+                      color={profile.color}
+                      size={52}
+                      fontSize={22}
+                      imageUrl={profile.avatarUrl}
+                      frameId={item.id}
+                    />
+                  </span>
+                ) : (
+                  <span
+                    className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
+                    style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
+                  >
+                    {item.badge}
+                    {locked && (
+                      <span className="ml-2 flex h-6 w-6 items-center justify-center rounded-full bg-ink/60">
+                        <Icon name="lock" size={12} />
+                      </span>
+                    )}
+                  </span>
+                )}
                 <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
                 <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
                 <span

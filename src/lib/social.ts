@@ -40,6 +40,10 @@ export interface Contact {
   tags?: string[];
   /** Administrador (UID 1–50). */
   isAdmin?: boolean;
+  /** Moldura de avatar vestida (migração 015 — vem da nuvem). */
+  frameId?: string;
+  /** Balão de chat vestido (migração 015 — vem da nuvem). */
+  bubbleId?: string;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;
@@ -814,6 +818,48 @@ export function loadDmThread(uid: string): DmMessage[] {
   return all[uid] ?? [];
 }
 
+/** Troca o id local de uma DM pelo id da nuvem (quando o espelho confirma). */
+function replaceLocalDmId(uid: string, localId: string, cloudId: string): void {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const list = all[uid] ?? [];
+  const msg = list.find((m) => m.id === localId);
+  if (!msg) return;
+  msg.id = cloudId;
+  store.setJson(KEYS.dmThreads, all);
+}
+
+/**
+ * Junta o histórico local com o da nuvem, sem duplicar: primeiro pelo id
+ * (a DM enviada já espelhada ganha o id da nuvem), depois por conteúdo
+ * (mesmo autor + mesmo texto/áudio + horário próximo).
+ */
+export function mergeDmThreads(local: DmMessage[], cloud: DmMessage[]): DmMessage[] {
+  const out: DmMessage[] = [...local];
+  const sameContent = (a: DmMessage, b: DmMessage) =>
+    a.fromUid === b.fromUid &&
+    a.text === b.text &&
+    (a.audioUrl ?? '') === (b.audioUrl ?? '') &&
+    Math.abs(a.at - b.at) < 15000;
+  for (const m of cloud) {
+    if (out.some((x) => x.id === m.id || sameContent(x, m))) continue;
+    out.push(m);
+  }
+  out.sort((a, b) => a.at - b.at);
+  return out.slice(-200);
+}
+
+/** DM que chegou da nuvem (Realtime): guarda no espelho local e avisa a tela. */
+export function receiveDm(uid: string, msg: DmMessage): void {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const list = all[uid] ?? [];
+  if (list.some((m) => m.id === msg.id)) return;
+  all[uid] = [...list, msg].slice(-200);
+  store.setJson(KEYS.dmThreads, all);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
+  }
+}
+
 /* ---------------- abrir DM pelo perfil (Mandar mensagem) ---------------- */
 
 /** Handler registrado pelo App: abre a aba Mensagem na conversa com o contato. */
@@ -834,6 +880,11 @@ export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
+  // Nuvem (migração 015): espelha a DM para chegar no outro aparelho.
+  // Sem nuvem, a DM continua só local — o app nunca quebra por isso.
+  void db.sendDirectMessage(myUid, uid, msg.text).then((cloud) => {
+    if (cloud) replaceLocalDmId(uid, msg.id, cloud.id);
+  });
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
   void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, text.slice(0, 100), '/');
@@ -853,6 +904,10 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
   };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
+  // Nuvem (migração 015): espelha a DM de voz para o outro aparelho.
+  void db.sendDirectMessage(myUid, uid, '', { url: audioUrl, duration }).then((cloud) => {
+    if (cloud) replaceLocalDmId(uid, msg.id, cloud.id);
+  });
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
   void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, 'Mensagem de voz', '/');

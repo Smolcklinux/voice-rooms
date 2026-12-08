@@ -13,6 +13,7 @@ import {
   isFollowing,
   isFriend,
   listMoments,
+  loadAccessories,
   loadFollows,
   loadReceivedGifts,
   loadWallet,
@@ -409,6 +410,7 @@ export default function UserProfile({
               size={96}
               fontSize={40}
               imageUrl={person.avatarUrl}
+              frameId={isMe ? loadAccessories().equipped['frame'] : person.frameId}
             />
           </button>
 

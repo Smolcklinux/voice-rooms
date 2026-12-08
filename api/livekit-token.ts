@@ -31,6 +31,8 @@ interface TokenBody {
   name?: unknown;
   avatarUrl?: unknown;
   color?: unknown;
+  /** Moldura de avatar vestida (loja, migração 015). */
+  frame?: unknown;
   accessToken?: unknown;
 }
 
@@ -69,6 +71,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const name = typeof body.name === 'string' ? body.name.trim().slice(0, 20) : 'Usuário';
   const avatarUrl = typeof body.avatarUrl === 'string' ? body.avatarUrl.slice(0, 300) : undefined;
   const color = typeof body.color === 'string' ? body.color.slice(0, 16) : undefined;
+  const frame = typeof body.frame === 'string' ? body.frame.slice(0, 40) : undefined;
   const accessToken = typeof body.accessToken === 'string' ? body.accessToken : undefined;
 
   if (!ROOM_CODE_RE.test(roomCode) || !UID_RE.test(uid)) {
@@ -137,7 +140,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       identity: `fallou-${uid}`,
       name: name || 'Usuário',
       ttl: '1h',
-      metadata: JSON.stringify({ uid, avatarUrl: avatarUrl ?? null, color: color ?? null }),
+      metadata: JSON.stringify({ uid, avatarUrl: avatarUrl ?? null, color: color ?? null, frame: frame ?? null }),
     });
     at.addGrant({
       roomJoin: true,

@@ -190,6 +190,8 @@ export class VoiceEngine {
       camOn: false, // sala só de voz: nunca há câmera
       // Efeito de entrada equipado (item 9) — viaja no hello/roster p/ todos.
       entryEffect: loadAccessories().equipped['entry'],
+      // Moldura de avatar vestida (loja, migração 015) — viaja junto.
+      frame: loadAccessories().equipped['frame'],
     };
   }
 
@@ -512,6 +514,8 @@ export class VoiceEngine {
       uid: this.profile.uid,
       // Nível de quem fala (exibido no chat da sala).
       level: levelFromXp(this.profile.xp ?? 0).level,
+      // Balão de chat vestido (loja, migração 015) — viaja no wire.
+      bubble: loadAccessories().equipped['bubble'],
     };
     this.chat.push(msg);
     this.broadcast({ type: 'chat', msg });
@@ -531,6 +535,8 @@ export class VoiceEngine {
       at: Date.now(),
       uid: this.profile.uid,
       level: levelFromXp(this.profile.xp ?? 0).level,
+      // Balão de chat vestido (loja, migração 015) — viaja no wire.
+      bubble: loadAccessories().equipped['bubble'],
     };
     this.chat.push(msg);
     this.broadcast({ type: 'chat', msg });

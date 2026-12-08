@@ -3,7 +3,7 @@ import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db';
-import { loadBlockedUids } from '../lib/social';
+import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
@@ -262,7 +262,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             className="rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
-            <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} />
+            <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
           </button>
         </div>
       </header>
@@ -549,7 +549,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-bold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
-              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} />
+              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
               <div>
                 <p className="text-sm text-faint/70">
                   {profile.avatarUrl

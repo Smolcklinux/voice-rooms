@@ -46,6 +46,8 @@ interface LiveKitMeta {
   uid?: string;
   avatarUrl?: string | null;
   color?: string | null;
+  /** Moldura de avatar vestida (loja, migração 015) — vai no token. */
+  frame?: string | null;
 }
 
 export interface LiveKitEngineOptions {
@@ -239,6 +241,8 @@ export class LiveKitEngine implements MediaEngine {
       at: Date.now(),
       uid: this.profile.uid,
       level: levelFromXp(this.profile.xp ?? 0).level,
+      // Balão de chat vestido (loja, migração 015) — viaja no wire.
+      bubble: loadAccessories().equipped['bubble'],
     };
     this.chat.push(msg);
     if (this.chat.length > 200) this.chat = this.chat.slice(-200);
@@ -258,6 +262,8 @@ export class LiveKitEngine implements MediaEngine {
       at: Date.now(),
       uid: this.profile.uid,
       level: levelFromXp(this.profile.xp ?? 0).level,
+      // Balão de chat vestido (loja, migração 015) — viaja no wire.
+      bubble: loadAccessories().equipped['bubble'],
     };
     this.chat.push(msg);
     if (this.chat.length > 200) this.chat = this.chat.slice(-200);
@@ -488,6 +494,7 @@ export class LiveKitEngine implements MediaEngine {
     micOn: boolean;
     camOn: boolean;
     entryEffect?: string;
+    frame?: string;
   } {
     const meta = this.parseMeta(p);
     const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
@@ -510,6 +517,13 @@ export class LiveKitEngine implements MediaEngine {
       camOn: camPub !== undefined && !camPub.isMuted,
       entryEffect:
         p.identity === this.selfIdentity ? loadAccessories().equipped['entry'] : undefined,
+      // Moldura de avatar vestida (loja, migração 015): a minha é lida na
+      // hora (vale até trocar no meio da sessão); a dos outros vem nos
+      // metadados do token LiveKit (vale a partir da próxima entrada).
+      frame:
+        p.identity === this.selfIdentity
+          ? loadAccessories().equipped['frame']
+          : (meta.frame ?? undefined),
     };
   }
 

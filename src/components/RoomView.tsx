@@ -9,6 +9,7 @@ import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
 import { reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
 import {
+  loadAccessories,
   loadBlockedUids,
   recordContact,
   recordGiftReceived,
@@ -20,6 +21,7 @@ import {
   recordStageSeconds,
   type Contact,
 } from '../lib/social';
+import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
@@ -132,7 +134,7 @@ function VideoTile({
         } ${selected ? 'ring-brand' : ''}`}
         style={{ background: peer.meta.color + '33' }}
       >
-        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={48} fontSize={20} imageUrl={peer.meta.avatarUrl} />
+        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={48} fontSize={20} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} />
         {!isSelf && (
           <audio
             ref={(el) => {
@@ -787,7 +789,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     recordMessageSent();
     if (sbChat !== null && room.dbId) {
       // Chat compartilhado: salva no Supabase (o Realtime devolve para todos).
-      void db.sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200)).then((msg) => {
+      void db
+        .sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200), undefined, {
+          bubble: loadAccessories().equipped['bubble'],
+        })
+        .then((msg) => {
         if (msg) {
           setSbChat((cur) => {
             if (!cur) return [msg];
@@ -972,7 +978,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             {hostPeer ? (
               <>
                 <div className="relative">
-                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} imageUrl={hostPeer.meta.avatarUrl} />
+                  <AvatarBadge name={hostPeer.meta.name} color={hostPeer.meta.color} size={72} fontSize={30} imageUrl={hostPeer.meta.avatarUrl} frameId={hostPeer.meta.frame} />
                   <span className="absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-paper text-ink">
                     <Icon name="crown" size={13} />
                   </span>
@@ -1087,6 +1093,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                   size={26}
                   fontSize={11}
                   imageUrl={p.meta.avatarUrl}
+                  frameId={p.meta.frame}
                 />
               ))}
               {audienceShown.length === 0 && (
@@ -1243,7 +1250,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               return (
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} imageUrl={p.meta.avatarUrl} />
+                    <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
                     <div className="min-w-0 flex-1">
                       <p className="flex items-center gap-1.5 truncate font-bold text-paper">
                         {displayName(p.meta.uid, p.meta.name)}
@@ -1513,6 +1520,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                         <span className="mt-0.5 block">
                           <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
                         </span>
+                      ) : bubbleClassFor(m.bubble) || bubbleStyleFor(m.bubble) ? (
+                        <span
+                          className={`inline-block rounded-xl px-2.5 py-1 ${bubbleClassFor(m.bubble)}`}
+                          style={bubbleStyleFor(m.bubble)}
+                        >
+                          {m.text}
+                        </span>
                       ) : (
                         <span className="text-paper">{m.text}</span>
                       )}
@@ -1533,7 +1547,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                 Presente para:
                 {targetPeer && (
                   <span className="flex items-center gap-2 font-bold text-paper">
-                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} imageUrl={targetPeer.meta.avatarUrl} />
+                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} imageUrl={targetPeer.meta.avatarUrl} frameId={targetPeer.meta.frame} />
                     {targetPeer.meta.name}
                   </span>
                 )}
@@ -2157,7 +2171,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                             : 'bg-panel ring-paper/10'
                         }`}
                       >
-                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} />
+                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
                         <span className="flex-1 truncate font-bold text-paper">{p.meta.name}</span>
                         {p.meta.isHost && <span className="text-xs font-bold text-mist">Host</span>}
                       </button>
@@ -2218,6 +2232,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                       size={36}
                       fontSize={15}
                       imageUrl={p.meta.avatarUrl}
+                      frameId={p.meta.frame}
                     />
                     <span className="flex flex-1 items-center gap-1.5 truncate font-bold text-paper">
                       <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>

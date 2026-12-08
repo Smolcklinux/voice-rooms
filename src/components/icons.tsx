@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactElement } from 'react';
+import { frameClassFor, frameColorFor } from '../lib/accessories';
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
 export type IconName =
@@ -444,23 +445,45 @@ export function Icon({
   );
 }
 
-/** Avatar com a inicial do nome dentro de um círculo colorido (ou a foto enviada). */
+/** Avatar com a inicial do nome dentro de um círculo colorido (ou a foto enviada).
+ * `frameId` (opcional): moldura de avatar vestida (id do catálogo) — anel
+ * animado em volta da foto (loja, migração 015). Sem ele, o avatar é o de sempre. */
 export function AvatarBadge({
   name,
   color,
   size = 40,
   fontSize,
   imageUrl,
+  frameId,
 }: {
   name: string;
   color: string;
   size?: number;
   fontSize?: number;
   imageUrl?: string;
+  frameId?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
-  if (imageUrl) {
+  // Moldura: envolve o círculo num anel (animado nas molduras novas).
+  const wrapWithFrame = (badge: ReactElement) => {
+    const frameCls = frameClassFor(frameId);
+    if (!frameCls) return badge;
+    const frameColor = frameColorFor(frameId);
     return (
+      <span
+        className={`avatar-frame ${frameCls}`}
+        style={
+          frameColor
+            ? ({ '--frame-color': frameColor } as CSSProperties)
+            : undefined
+        }
+      >
+        {badge}
+      </span>
+    );
+  };
+  if (imageUrl) {
+    return wrapWithFrame(
       <span
         className="relative shrink-0 overflow-hidden rounded-full"
         style={{ width: size, height: size }}
@@ -475,7 +498,7 @@ export function AvatarBadge({
       </span>
     );
   }
-  return (
+  return wrapWithFrame(
     <span
       className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-paper"
       style={{ background: color, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}

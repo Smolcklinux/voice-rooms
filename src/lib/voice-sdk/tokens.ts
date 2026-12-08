@@ -1,5 +1,6 @@
 import { getSupabase } from '../supabase';
 import type { Profile } from '../types';
+import { loadAccessories } from '../social';
 
 /**
  * Token do LiveKit — o app nunca gera token no navegador.
@@ -71,6 +72,9 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
         name: profile.name,
         avatarUrl: profile.avatarUrl ?? undefined,
         color: profile.color,
+        // Moldura de avatar vestida (loja, migração 015) — vai nos
+        // metadados do token para os outros participantes verem na sala.
+        frame: loadAccessories().equipped['frame'] ?? undefined,
         accessToken: await supabaseAccessToken(),
       }),
     });

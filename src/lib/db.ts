@@ -55,6 +55,10 @@ interface DbProfileRow {
   /** Tags do perfil — migração 010. */
   tags?: string[] | null;
   is_admin?: boolean | null;
+  /** Moldura de avatar vestida — migração 015. */
+  equipped_frame?: string | null;
+  /** Balão de chat vestido — migração 015. */
+  equipped_bubble?: string | null;
 }
 
 interface DbMessageRow {
@@ -65,7 +69,21 @@ interface DbMessageRow {
   body: string;
   audio_url?: string | null;
   audio_duration?: number | null;
+  /** Balão de chat vestido de quem escreveu — migração 015. */
+  bubble_id?: string | null;
   created_at: string;
+}
+
+/** Linha da tabela direct_messages (DMs na nuvem, migração 015). */
+interface DbDmRow {
+  id: string;
+  from_uid: number;
+  to_uid: number;
+  text: string;
+  audio_url?: string | null;
+  audio_duration?: number | null;
+  created_at: string;
+  read_at?: string | null;
 }
 
 /* ---------------- conversão ---------------- */
@@ -124,6 +142,29 @@ export function toChatMessage(row: DbMessageRow): ChatMessage {
     audioDuration: row.audio_duration ?? undefined,
     at: Date.parse(row.created_at) || Date.now(),
     uid: String(row.uid),
+    bubble: row.bubble_id ?? undefined,
+  };
+}
+
+/** Mensagem direta vinda da nuvem — mesmo formato de DmMessage (social.ts). */
+export interface CloudDmMessage {
+  id: string;
+  fromUid: string;
+  text: string;
+  audioUrl?: string;
+  audioDuration?: number;
+  at: number;
+}
+
+/** Linha de DM da nuvem → mensagem direta local (mesmo formato). */
+export function toDmMessage(row: DbDmRow): CloudDmMessage {
+  return {
+    id: row.id,
+    fromUid: String(row.from_uid),
+    text: row.text ?? '',
+    audioUrl: row.audio_url ?? undefined,
+    audioDuration: row.audio_duration != null ? Number(row.audio_duration) : undefined,
+    at: Date.parse(row.created_at) || Date.now(),
   };
 }
 
@@ -454,13 +495,16 @@ export async function listMessages(roomId: string, limit = 100): Promise<ChatMes
   }
 }
 
-/** Envia a mensagem e devolve a linha salva (para exibir sem esperar o Realtime). */
+/** Envia a mensagem e devolve a linha salva (para exibir sem esperar o Realtime).
+ * `opts.bubble`: balão de chat vestido de quem escreveu (migração 015) —
+ * sem a coluna no banco, a inserção cai sem ela (best-effort). */
 export async function sendMessage(
   roomId: string,
   uid: string,
   displayName: string,
   body: string,
   audio?: { url: string; duration: number },
+  opts?: { bubble?: string },
 ): Promise<ChatMessage | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -474,6 +518,7 @@ export async function sendMessage(
         body,
         audio_url: audio?.url ?? null,
         audio_duration: audio?.duration ?? null,
+        ...(opts?.bubble ? { bubble_id: opts.bubble } : {}),
       })
       .select('*')
       .single();
@@ -481,6 +526,128 @@ export async function sendMessage(
     return toChatMessage(data as DbMessageRow);
   } catch {
     return null;
+  }
+}
+
+/* ---------------- mensagens diretas (DMs na nuvem, migração 015) ---------------- */
+
+/**
+ * Envia uma DM para a nuvem e devolve a linha salva. Sem Supabase ou sem
+ * a tabela, devolve null — o app segue com a DM local (social.ts).
+ */
+export async function sendDirectMessage(
+  fromUid: string,
+  toUid: string,
+  text: string,
+  audio?: { url: string; duration: number },
+): Promise<CloudDmMessage | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('direct_messages')
+      .insert({
+        from_uid: Number(fromUid),
+        to_uid: Number(toUid),
+        text: text.slice(0, 500),
+        audio_url: audio?.url ?? null,
+        audio_duration: audio?.duration ?? null,
+      })
+      .select('*')
+      .single();
+    if (error || !data) return null;
+    return toDmMessage(data as DbDmRow);
+  } catch {
+    return null;
+  }
+}
+
+/** Histórico da conversa entre dois usuários (ordem cronológica). */
+export async function listDirectMessages(
+  uidA: string,
+  uidB: string,
+  limit = 200,
+): Promise<CloudDmMessage[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const a = Number(uidA);
+    const b = Number(uidB);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const { data, error } = await sb
+      .from('direct_messages')
+      .select('*')
+      .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
+      .order('created_at', { ascending: true })
+      .limit(limit);
+    if (error || !data) return null;
+    return (data as DbDmRow[]).map(toDmMessage);
+  } catch {
+    return null;
+  }
+}
+
+/** Última DM da conversa (para a lista de conversas). */
+export async function getLastDirectMessage(uidA: string, uidB: string): Promise<CloudDmMessage | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const a = Number(uidA);
+    const b = Number(uidB);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const { data, error } = await sb
+      .from('direct_messages')
+      .select('*')
+      .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
+      .order('created_at', { ascending: false })
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    return toDmMessage(data[0] as DbDmRow);
+  } catch {
+    return null;
+  }
+}
+
+/** Assina as DMs que chegam para mim (ao vivo, no aparelho do destinatário). */
+export function subscribeDirectMessages(
+  myUid: string,
+  onInsert: (msg: CloudDmMessage) => void,
+  onSubscribed?: (ok: boolean) => void,
+): () => void {
+  const sb = getSupabase();
+  if (!sb) {
+    onSubscribed?.(false);
+    return () => undefined;
+  }
+  const channel = sb
+    .channel(`fallou-dm-${myUid}`)
+    .on(
+      'postgres_changes',
+      { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `to_uid=eq.${Number(myUid)}` },
+      (payload) => onInsert(toDmMessage(payload.new as DbDmRow)),
+    )
+    .subscribe((status) => {
+      if (status === 'SUBSCRIBED') onSubscribed?.(true);
+      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
+    });
+  return () => {
+    void sb.removeChannel(channel);
+  };
+}
+
+/** Marca como lidas as DMs que um usuário me enviou. */
+export async function markDirectMessagesRead(fromUid: string, toUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('direct_messages')
+      .update({ read_at: new Date().toISOString() })
+      .eq('from_uid', Number(fromUid))
+      .eq('to_uid', Number(toUid))
+      .is('read_at', null);
+  } catch {
+    // ignora
   }
 }
 
@@ -687,6 +854,22 @@ export async function syncCoinsXp(
   }
 }
 
+/** Sincroniza o visual vestido (moldura + balão) na nuvem — chamado ao
+ * vestir/remover na mochila. Best-effort: sem as colunas (migração 015
+ * ainda não aplicada), nada quebra; o visual local continua valendo. */
+export async function syncEquippedLook(uid: string, frameId?: string, bubbleId?: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('profiles')
+      .update({ equipped_frame: frameId ?? null, equipped_bubble: bubbleId ?? null })
+      .eq('uid', Number(uid));
+  } catch {
+    // ignora — o visual local continua valendo
+  }
+}
+
 /** Sincroniza nome/cor/foto/dados do perfil editado (chamado ao salvar o perfil). */
 export async function syncProfileFields(profile: Profile): Promise<void> {
   const sb = getSupabase();
@@ -736,6 +919,8 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
     } catch {
       // ignora
     }
+    // Visual vestido separado e best-effort (migração 015).
+    await syncEquippedLook(profile.uid, profile.frameId, profile.bubbleId);
   } catch {
     // ignora — o perfil local continua valendo
   }
@@ -850,6 +1035,10 @@ export interface CloudContact {
   tags?: string[];
   /** Administrador (UID 1–50). */
   isAdmin?: boolean;
+  /** Moldura de avatar vestida (migração 015). */
+  frameId?: string;
+  /** Balão de chat vestido (migração 015). */
+  bubbleId?: string;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -873,6 +1062,8 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     bio: row.bio ?? undefined,
     tags: Array.isArray(row.tags) ? row.tags : undefined,
     isAdmin: row.is_admin === true ? true : undefined,
+    frameId: row.equipped_frame ?? undefined,
+    bubbleId: row.equipped_bubble ?? undefined,
   };
 }
 

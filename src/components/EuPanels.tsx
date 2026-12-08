@@ -5,6 +5,7 @@ import {
   createFamily,
   familyRank,
   isFriend,
+  isOwned,
   loadDayProgress,
   loadFamily,
   loadFollows,
@@ -275,14 +276,22 @@ export function ShopPanel({
   onCoinsChange: (n: number) => void;
   onClose: () => void;
 }) {
-  const [bought, setBought] = useState<string[]>([]);
-  const [toast, setToast] = useState('');
   const items = ACCESSORY_CATEGORIES.flatMap((c) =>
     c.items.filter((i) => i.unlock.type === 'shop').map((i) => ({ ...i, category: c.id, categoryLabel: c.label })),
   );
+  // Já comprados (desta sessão ou de antes) — não dá para comprar duas vezes.
+  const [bought, setBought] = useState<string[]>(() =>
+    items.filter((i) => isOwned(i.category, i.id)).map((i) => i.id),
+  );
+  const [toast, setToast] = useState('');
 
   const buy = (item: (typeof items)[number]) => {
     if (item.unlock.type !== 'shop') return;
+    if (isOwned(item.category, item.id) || bought.includes(item.id)) {
+      setToast('Você já tem este item — vista em Meus acessórios.');
+      window.setTimeout(() => setToast(''), 2600);
+      return;
+    }
     if (coins < item.unlock.price) {
       setToast('Moedas insuficientes.');
       window.setTimeout(() => setToast(''), 2600);
@@ -307,7 +316,9 @@ export function ShopPanel({
         {items.map((item) => (
           <div key={item.id} className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10">
             <span
-              className="flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold"
+              className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${
+                item.category === 'bubble' ? (item.animClass ?? '') : ''
+              }`}
               style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
             >
               {item.badge}

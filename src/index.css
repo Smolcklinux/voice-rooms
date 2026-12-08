@@ -720,3 +720,179 @@ body {
     display: none;
   }
 }
+
+/* ============ Loja — balões de chat animados (migração 015) ============
+   Balões vestidos na mochila mudam a mensagem do usuário no chat da sala
+   e na DM. Todos com animação (desligada com "reduzir movimento"). */
+
+@keyframes bubble-shine {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+@keyframes bubble-neon-pulse {
+  0%, 100% { box-shadow: 0 0 6px #22d3ee, 0 0 18px #22d3ee66, inset 0 0 8px #22d3ee33; }
+  50% { box-shadow: 0 0 14px #f472b6, 0 0 30px #f472b666, inset 0 0 14px #f472b633; }
+}
+
+@keyframes bubble-snow-fall {
+  0% { background-position: 0 -40px, 24px -80px, 48px -20px; }
+  100% { background-position: 0 120px, 24px 90px, 48px 140px; }
+}
+
+@keyframes bubble-heart-beat {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.03); }
+  45% { transform: scale(0.99); }
+  60% { transform: scale(1.02); }
+}
+
+/* Balão fofo: rosa, pulsa de leve como coração. */
+.chat-bubble-fofo {
+  background: linear-gradient(135deg, #fbcfe8, #f472b6) !important;
+  color: #831843 !important;
+  animation: bubble-heart-beat 1.6s ease-in-out infinite;
+}
+
+/* Balão chamativo: dourado com brilho passando. */
+.chat-bubble-ouro {
+  background: linear-gradient(110deg, #fde68a 20%, #fbbf24 40%, #fef3c7 50%, #d97706 65%, #fde68a 85%) !important;
+  background-size: 200% 100% !important;
+  color: #1e1710 !important;
+  animation: bubble-shine 2.8s linear infinite;
+}
+
+/* Balão neon: brilho neon pulsante (ciano/rosa). */
+.chat-bubble-neon {
+  background: #0f172a !important;
+  color: #a5f3fc !important;
+  border: 1px solid #22d3ee;
+  animation: bubble-neon-pulse 1.8s ease-in-out infinite;
+}
+
+/* Balão de Natal: verde/vermelho com neve caindo (pontos brancos). */
+.chat-bubble-natal {
+  background:
+    radial-gradient(circle 2px at 12px 10px, #ffffffcc 98%, transparent),
+    radial-gradient(circle 2px at 30px 26px, #ffffff99 98%, transparent),
+    radial-gradient(circle 1.5px at 48px 8px, #ffffffcc 98%, transparent),
+    linear-gradient(135deg, #166534, #b91c1c) !important;
+  background-size: 60px 60px, 60px 60px, 60px 60px, 100% 100% !important;
+  color: #fef3c7 !important;
+  animation: bubble-snow-fall 5s linear infinite;
+}
+
+/* ============ Loja — molduras de avatar animadas (migração 015) ============
+   O anel fica em volta da foto (AvatarBadge). O ::before gira o gradiente;
+   a foto fica por cima (z-index) e não gira junto. */
+
+.avatar-frame {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9999px;
+  padding: 3px;
+}
+
+.avatar-frame > * {
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes frame-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes frame-glow-pulse {
+  0%, 100% { box-shadow: 0 0 4px #22d3ee, 0 0 10px #22d3ee88; }
+  50% { box-shadow: 0 0 12px #f472b6, 0 0 26px #f472b688; }
+}
+
+@keyframes frame-snow-fall {
+  0% { background-position: 0 -30px, 20px -60px; }
+  100% { background-position: 0 90px, 20px 70px; }
+}
+
+/* Moldura estática (molduras antigas sem animação): anel na cor do item. */
+.avatar-frame-static {
+  box-shadow: 0 0 0 3px var(--frame-color, #a855f7);
+}
+
+/* Moldura fofa: rosa, pulsa como coração. */
+.avatar-frame-fofo::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #f9a8d4, #ec4899, #fbcfe8, #db2777, #f9a8d4);
+  animation: frame-spin 4s linear infinite;
+}
+.avatar-frame-fofo {
+  animation: bubble-heart-beat 1.6s ease-in-out infinite;
+}
+
+/* Moldura dourada: gradiente dourado girando. */
+.avatar-frame-ouro::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #fde68a, #d97706, #fef3c7, #b45309, #fde68a);
+  animation: frame-spin 2.5s linear infinite;
+}
+
+/* Moldura neon viva: brilho neon pulsante. */
+.avatar-frame-neon {
+  animation: frame-glow-pulse 1.8s ease-in-out infinite;
+}
+.avatar-frame-neon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #22d3ee, #f472b6, #a78bfa, #22d3ee);
+  animation: frame-spin 3s linear infinite;
+}
+
+/* Moldura de Natal: verde/vermelho girando + neve caindo. */
+.avatar-frame-natal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #166534, #dc2626, #22c55e, #ef4444, #166534);
+  animation: frame-spin 4s linear infinite;
+}
+.avatar-frame-natal::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 9999px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle 1.5px at 8px 6px, #ffffff 98%, transparent),
+    radial-gradient(circle 1.5px at 18px 14px, #ffffffcc 98%, transparent);
+  background-size: 26px 26px, 26px 26px;
+  animation: frame-snow-fall 3.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-bubble-fofo,
+  .chat-bubble-ouro,
+  .chat-bubble-neon,
+  .chat-bubble-natal,
+  .avatar-frame-fofo,
+  .avatar-frame-ouro,
+  .avatar-frame-neon,
+  .avatar-frame-natal,
+  .avatar-frame-fofo::before,
+  .avatar-frame-ouro::before,
+  .avatar-frame-neon::before,
+  .avatar-frame-natal::before,
+  .avatar-frame-natal::after {
+    animation: none !important;
+  }
+}
