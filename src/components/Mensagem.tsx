@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
+  deleteAllMyDMs,
   getContact,
   getUserProfile,
   listKnownContacts,
@@ -82,6 +83,9 @@ export default function Mensagem({
   const [open, setOpen] = useState<Thread | null>(null);
   const [selected, setSelected] = useState<Contact | null>(null);
   const [unread, setUnreadState] = useState<Record<string, number>>(() => loadUnread());
+  // Excluir todas as conversas (DMs): confirmação antes de apagar.
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   // Seguir/deixar de seguir dentro do perfil aberto daqui precisa
   // atualizar as listas (antes elas só recarregavam ao trocar de aba).
   const [followTick, setFollowTick] = useState(0);
@@ -184,6 +188,18 @@ export default function Mensagem({
     }
   };
 
+  /** Excluir todas as conversas (DMs): apaga na nuvem e no aparelho. */
+  const confirmDeleteAllDMs = async () => {
+    if (deleting) return;
+    setDeleting(true);
+    await deleteAllMyDMs(profile.uid);
+    setOpen(null);
+    setShowDeleteConfirm(false);
+    setDeleting(false);
+    // Recarrega a lista: as DMs somem; salas e avisos ficam.
+    setFollowTick((t) => t + 1);
+  };
+
   // DM pedida pelo botão "Mandar mensagem" do perfil: abre a conversa com
   // a pessoa (cria a thread na hora quando ainda não há mensagens).
   useEffect(() => {
@@ -241,9 +257,19 @@ export default function Mensagem({
   return (
     <div className="min-h-full bg-ink pb-24">
       <header className="border-b border-paper/10 bg-ink/90">
-        <div className="mx-auto max-w-3xl px-4 py-3">
-          <h1 className="text-xl font-bold leading-tight text-paper">Mensagem</h1>
-          <p className="text-xs text-faint/60">Suas conversas e avisos do app</p>
+        <div className="mx-auto flex max-w-3xl items-start justify-between gap-3 px-4 py-3">
+          <div className="min-w-0">
+            <h1 className="text-xl font-bold leading-tight text-paper">Mensagem</h1>
+            <p className="text-xs text-faint/60">Suas conversas e avisos do app</p>
+          </div>
+          <button
+            onClick={() => setShowDeleteConfirm(true)}
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
+            aria-label="Excluir conversas"
+            title="Excluir conversas"
+          >
+            <Icon name="trash" size={20} />
+          </button>
         </div>
         <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-3">
           {(
@@ -266,6 +292,35 @@ export default function Mensagem({
           ))}
         </div>
       </header>
+
+      {showDeleteConfirm && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteConfirm(false)}>
+          <div
+            className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-base font-bold text-paper">Excluir todas as conversas?</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/80">
+              Isso apaga as mensagens para você e para a outra pessoa. Não dá para desfazer.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button
+                onClick={() => setShowDeleteConfirm(false)}
+                className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              >
+                Cancelar
+              </button>
+              <button
+                onClick={() => void confirmDeleteAllDMs()}
+                disabled={deleting}
+                className="flex-1 rounded-full bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-50"
+              >
+                {deleting ? 'Excluindo...' : 'Excluir todas'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
         {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando conversas...</p>}

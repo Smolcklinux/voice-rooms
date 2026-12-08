@@ -661,6 +661,23 @@ export async function markDirectMessagesRead(fromUid: string, toUid: string): Pr
   }
 }
 
+/**
+ * Apaga TODAS as DMs de um usuário na nuvem (enviadas e recebidas).
+ * Só toca na tabela direct_messages — nada de sala, presentes ou Momentos.
+ * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
+ */
+export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  const uid = Number(myUid);
+  if (!Number.isFinite(uid)) return;
+  try {
+    await sb.from('direct_messages').delete().or(`from_uid.eq.${uid},to_uid.eq.${uid}`);
+  } catch {
+    // ignora — a limpeza local já aconteceu; a nuvem é best-effort
+  }
+}
+
 /* ---------------- presentes ---------------- */
 
 export async function logGift(

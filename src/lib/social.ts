@@ -950,6 +950,33 @@ export function recordCallNote(uid: string, text: string, fromUid: string): DmMe
   return msg;
 }
 
+/**
+ * Apaga TODAS as conversas diretas (DMs) do usuário: na nuvem
+ * (tabela direct_messages, enviadas e recebidas) e no aparelho
+ * (todas as threads locais + contadores de não lidas das DMs).
+ * As notas de chamada vivem dentro das threads de DM e vão junto.
+ * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
+ * ou carteira — só DMs.
+ */
+export async function deleteAllMyDMs(uid: string): Promise<void> {
+  // Local: threads de DM zeradas + não lidas de DM zeradas.
+  store.setJson(KEYS.dmThreads, {});
+  const unread = loadUnread();
+  let changed = false;
+  for (const key of Object.keys(unread)) {
+    if (key.startsWith('dm:')) {
+      delete unread[key];
+      changed = true;
+    }
+  }
+  if (changed) store.setJson(KEYS.unread, unread);
+  // Nuvem (migração 015): apaga enviadas e recebidas — best-effort.
+  await db.deleteAllDirectMessagesOnCloud(uid);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: 'all' } }));
+  }
+}
+
 /* ---------------- não lidas / salas participadas ---------------- */
 
 export function loadUnread(): Record<string, number> {
