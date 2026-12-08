@@ -617,3 +617,53 @@ body {
     opacity: 1;
   }
 }
+
+/* --- Fatia 4: presente voando de uma cadeira para outra --- */
+/* O elemento fica na cadeira de quem enviou (left/top) e voa até a cadeira
+   de quem recebeu (--dx/--dy), em arco, com um "pop" ao chegar. */
+.fx-gift-fly {
+  animation: fx-gift-fly-flight 1.15s cubic-bezier(0.45, 0.05, 0.35, 1) forwards;
+  will-change: transform, opacity;
+}
+
+.fx-gift-fly-inner {
+  animation: fx-gift-fly-bob 0.28s ease-in-out infinite alternate;
+}
+
+@keyframes fx-gift-fly-flight {
+  0% {
+    transform: translate(-50%, -50%) scale(0.55) rotate(-8deg);
+    opacity: 0;
+  }
+  12% {
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+    opacity: 1;
+  }
+  55% {
+    transform: translate(calc(-50% + var(--dx) * 0.5), calc(-50% + var(--dy) * 0.5 - 72px)) scale(1.05) rotate(6deg);
+    opacity: 1;
+  }
+  88% {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.2) rotate(0deg);
+    opacity: 1;
+  }
+  100% {
+    transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(1.45);
+    opacity: 0;
+  }
+}
+
+@keyframes fx-gift-fly-bob {
+  from {
+    transform: translateY(-3px) rotate(-4deg);
+  }
+  to {
+    transform: translateY(3px) rotate(4deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-gift-fly {
+    display: none;
+  }
+}

@@ -125,6 +125,8 @@ export interface GiftEvent {
   price: number;
   fromName: string;
   fromAvatar: string; // inicial do nome (1 letra)
+  /** peerId de quem enviou (Fatia 4: animação do presente voando de uma cadeira para outra). */
+  fromPeerId?: string;
   toName: string;
   toPeerId: string;
   at: number;

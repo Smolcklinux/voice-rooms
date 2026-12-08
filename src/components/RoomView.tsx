@@ -27,6 +27,7 @@ import { uploadAudio } from '../lib/cloudinary';
 import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
 import { notifyUser } from '../lib/push';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
+import GiftFly, { type GiftFlyItem } from './GiftFly';
 import { GiftAnimation } from './GiftAnimation';
 import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
@@ -181,6 +182,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
   const [bigGift, setBigGift] = useState<BigGift | null>(null);
   const [entryFx, setEntryFx] = useState<EntryFx | null>(null);
+  // Fatia 4 — presente voando de uma cadeira para outra (além da animação
+  // grande em tela cheia, que continua). Elementos das cadeiras do palco
+  // (para medir a posição) e participantes atuais (o onGift fecha sobre o
+  // primeiro render, por isso o ref).
+  const [giftFlies, setGiftFlies] = useState<GiftFlyItem[]>([]);
+  const seatElsRef = useRef<Record<number, HTMLDivElement | null>>({});
+  const peersRef = useRef<PeerState[]>([]);
   const [showFxSettings, setShowFxSettings] = useState(false);
   // Combo: mesmo presente, do mesmo remetente p/ o mesmo destino, em até 5 s.
   const comboRef = useRef({ key: '', count: 0, at: 0 });
@@ -339,6 +347,33 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         c.at = now;
         setBigGift({ event, combo: c.count, key: now });
         playGiftSound(event.giftId);
+        // Fatia 4 — o presente voa da cadeira de quem enviou até a de quem
+        // recebeu. Só quando os dois estão no palco; na plateia não há
+        // cadeira para medir, aí fica só a animação grande.
+        const all = peersRef.current;
+        const from = event.fromPeerId
+          ? all.find((p) => p.meta.peerId === event.fromPeerId)
+          : all.find((p) => p.meta.name === event.fromName);
+        const to = all.find((p) => p.meta.peerId === event.toPeerId);
+        const fromSeat = from && from.meta.seat >= 0 && from.meta.seat < 8 ? from.meta.seat : null;
+        const toSeat = to && to.meta.seat >= 0 && to.meta.seat < 8 ? to.meta.seat : null;
+        if (fromSeat !== null && toSeat !== null && fromSeat !== toSeat) {
+          const fromEl = seatElsRef.current[fromSeat];
+          const toEl = seatElsRef.current[toSeat];
+          if (fromEl && toEl) {
+            const fr = fromEl.getBoundingClientRect();
+            const tr = toEl.getBoundingClientRect();
+            const fly: GiftFlyItem = {
+              id: Date.now() + Math.random(),
+              giftId: event.giftId,
+              fromX: fr.left + fr.width / 2,
+              fromY: fr.top + fr.height * 0.35,
+              toX: tr.left + tr.width / 2,
+              toY: tr.top + tr.height * 0.35,
+            };
+            setGiftFlies((cur) => [...cur.slice(-2), fly]);
+          }
+        }
       },
       onNotice: (msg) => {
         showToast(msg);
@@ -378,6 +413,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const chat = chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid));
   const peersRaw = snap?.peers ?? [];
   const peers = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
+  // Fatia 4: o onGift (criado uma vez) lê os participantes por este ref.
+  useEffect(() => {
+    peersRef.current = peers;
+  });
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -667,6 +706,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       price: gift.price,
       fromName: profile.name,
       fromAvatar: profile.avatar,
+      fromPeerId: engine.myPeerId,
       toName: targetPeer.meta.name,
       toPeerId: targetPeer.meta.peerId,
       at: Date.now(),
@@ -832,7 +872,13 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             if (p) {
               const setting = audioFor(p.meta.peerId);
               return (
-                <div key={seat} className="flex flex-col items-center">
+                <div
+                  key={seat}
+                  className="flex flex-col items-center"
+                  ref={(el) => {
+                    seatElsRef.current[seat] = el;
+                  }}
+                >
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -1448,6 +1494,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
       {/* item 9 — animação grande do presente + efeito de entrada */}
       {bigGift && <GiftOverlay gift={bigGift} onClose={() => setBigGift(null)} />}
+      {giftFlies.map((fly) => (
+        <GiftFly key={fly.id} fly={fly} onDone={(id) => setGiftFlies((cur) => cur.filter((f) => f.id !== id))} />
+      ))}
       {entryFx && <EntryOverlay entry={entryFx} onClose={() => setEntryFx(null)} />}
 
       {/* item 9 — configurações de efeitos da sala */}
