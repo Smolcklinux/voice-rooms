@@ -438,25 +438,24 @@ export function AvatarBadge({
   size = 40,
   fontSize,
   imageUrl,
-  objectPosition = 'center',
 }: {
   name: string;
   color: string;
   size?: number;
   fontSize?: number;
   imageUrl?: string;
-  /** Âncora do corte da foto (o círculo sempre corta — o padrão é o centro; para selfies em retrato, "center 28%" enquadra o rosto sem cortar a testa). */
-  objectPosition?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
   if (imageUrl) {
     return (
-      <img
-        src={imageUrl}
-        alt={name}
-        className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size, objectPosition }}
-      />
+      <span
+        className="relative shrink-0 overflow-hidden rounded-full"
+        style={{ width: size, height: size }}
+      >
+        {/* A própria foto desfocada preenche o círculo; a foto inteira aparece por cima sem cortar o rosto. Fotos em retrato (como a do Google) perdiam a testa e o queixo com object-cover — agora o rosto aparece inteiro, qualquer que seja o formato da foto. */}
+        <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
+        <img src={imageUrl} alt={name} className="absolute inset-0 h-full w-full object-contain" />
+      </span>
     );
   }
   return (

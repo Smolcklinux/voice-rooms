@@ -21,6 +21,7 @@ import { KEYS, store } from '../lib/store';
 import { requestCall } from '../lib/call';
 import { ACCESSORY_CATEGORIES } from '../lib/accessories';
 import { AvatarBadge, Icon } from './icons';
+import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
 import RoomEdit from './RoomEdit';
 import FollowList from './FollowList';
@@ -385,16 +386,12 @@ export default function EuTab({
         {/* minha sala */}
         {myRoom && (
           <div className="mt-3 overflow-hidden rounded-2xl bg-panel ring-1 ring-paper/10">
-            {myRoom.coverUrl ? (
-              <img src={myRoom.coverUrl} alt="" className="h-28 w-full object-cover" />
-            ) : (
-              <div
-                className="flex h-28 w-full items-center justify-center text-3xl font-bold text-white"
-                style={{ background: `linear-gradient(135deg, ${myRoom.cover ?? myRoom.color}, #141a24)` }}
-              >
-                {(myRoom.name.trim().charAt(0) || 'F').toUpperCase()}
-              </div>
-            )}
+            <RoomCover
+              coverUrl={myRoom.coverUrl}
+              name={myRoom.name}
+              color={myRoom.cover ?? myRoom.color}
+              className="h-28 w-full text-3xl"
+            />
             <div className="p-4">
               <p className="flex items-center gap-2 font-bold text-paper">
                 <Icon name="music" size={18} />

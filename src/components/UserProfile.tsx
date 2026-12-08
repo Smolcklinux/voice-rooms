@@ -27,6 +27,7 @@ import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
+import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
 import ProfileMenu from './ProfileMenu';
 import AvatarPicker from './AvatarPicker';
@@ -408,7 +409,6 @@ export default function UserProfile({
               size={96}
               fontSize={40}
               imageUrl={person.avatarUrl}
-              objectPosition="center 28%"
             />
           </button>
 
@@ -727,16 +727,12 @@ export default function UserProfile({
                 disabled={!onJoinRoom}
                 className="mt-2 flex w-full items-center gap-3 overflow-hidden rounded-2xl bg-panel text-left ring-1 ring-paper/10 active:scale-[0.99] disabled:opacity-100"
               >
-                {room.coverUrl ? (
-                  <img src={room.coverUrl} alt="" className="h-16 w-16 shrink-0 object-cover" />
-                ) : (
-                  <span
-                    className="flex h-16 w-16 shrink-0 items-center justify-center text-xl font-bold text-white"
-                    style={{ background: `linear-gradient(135deg, ${room.color}, #141a24)` }}
-                  >
-                    {(room.name.trim().charAt(0) || 'F').toUpperCase()}
-                  </span>
-                )}
+                <RoomCover
+                  coverUrl={room.coverUrl}
+                  name={room.name}
+                  color={room.color}
+                  className="h-16 w-16 shrink-0 text-xl"
+                />
                 <span className="min-w-0 flex-1 py-3 pr-3">
                   <span className="block truncate font-bold text-paper">{room.name}</span>
                   <span className="block text-xs text-faint/70">
