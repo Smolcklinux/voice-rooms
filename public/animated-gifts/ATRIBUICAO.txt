@@ -1,0 +1,59 @@
+Presentes animados do Fallou Chat Voice — LottieFiles
+====================================================
+
+Os arquivos JSON desta pasta são animações gratuitas do LottieFiles
+(https://lottiefiles.com/free-animations/gifts), baixadas e guardadas
+no repositório — o app nunca faz hotlink para o site.
+
+Licença de todas: Lottie Simple License
+(https://lottiefiles.com/page/license, Copyright © 2021 Design Barn Inc.)
+Uso gratuito, inclusive comercial. A atribuição não é obrigatória por
+essa licença, mas é fortemente recomendada — por isso este arquivo
+existe e a loja de presentes do app dá crédito ao LottieFiles.
+
+Presente -> animação (título — autor — página no LottieFiles — tamanho)
+------------------------------------------------------------------------
+Rosa (rose.json, 21.705 bytes)
+  "Rose Flower Sparks" — Mayank k Sahu
+  https://lottiefiles.com/free-animation/rose-flower-sparks-v4Qr8yEZRa
+
+Coração (heart.json, 6.737 bytes)
+  "Beating Heart" — Marina Pacheco
+  https://lottiefiles.com/free-animation/beating-heart-1BMesWetGl
+
+Beijo (kiss.json, 21.287 bytes)
+  "Kiss" — Bruce
+  https://lottiefiles.com/free-animation/kiss-F1yeLDBPoV
+
+Cerveja (beer.json, 9.633 bytes)
+  "Beer Mug" — LottieFiles
+  https://lottiefiles.com/free-animation/beer-mug-oj5eXVrhLi
+
+Bolo (cake.json, 20.383 bytes)
+  "birthday cake" — Steve Davis
+  https://lottiefiles.com/free-animation/birthday-cake-gqqzyiIG8N
+
+Coroa (crown.json, 18.028 bytes)
+  "King gold crown" — Matheus Mesquita
+  https://lottiefiles.com/free-animation/king-gold-crown-GctFI67tx5
+
+Carro (car.json, 19.465 bytes)
+  "Moving car" — CREATIVES
+  https://lottiefiles.com/free-animation/animated-car-animtion-7IeKhFpAUy
+
+Foguete (rocket.json, 32.061 bytes)
+  "Rocket launch" — Artemiy
+  https://lottiefiles.com/free-animation/rocket-launch-ISCDGkf0Bc
+
+Diamante (diamond.json, 20.876 bytes)
+  "Gradient Diamond" — Duy Ngô Đức
+  https://lottiefiles.com/free-animation/gradient-diamond-8A7LJxsUW9
+
+Castelo (castle.json, 24.259 bytes)
+  "Castle Gate" — Volkan Kasap
+  https://lottiefiles.com/free-animation/castle-gate-Mhck7RbUoq
+
+Total: 194.434 bytes (~190 KB). Os arquivos são carregados sob demanda
+(só quando o presente aparece), não entram no pacote JavaScript do app.
+Se um JSON falhar ou não carregar, o app usa a animação original em
+CSS/SVG que já existia.

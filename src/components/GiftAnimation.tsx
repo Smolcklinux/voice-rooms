@@ -1,12 +1,23 @@
 /**
- * Item 9 — Animação de cada presente, em CSS/SVG puro (sem arquivos).
+ * Item 9 — Animação de cada presente.
  *
- * Cada presente do catálogo tem a SUA cena: pétalas caindo (rosa), corações
- * subindo (coração), carro atravessando a tela (carro), coroa brilhando com
- * raios (coroa), foguete decolando, etc. A mesma cena aparece em tamanho
- * grande na sobreposição da sala e em miniatura (prévia) na loja de presentes.
+ * A cena grande de cada presente é uma animação Lottie gratuita do
+ * LottieFiles (https://lottiefiles.com/free-animations/gifts), baixada e
+ * guardada em `public/animated-gifts/` — nunca hotlink. Autores, páginas
+ * e licença em `public/animated-gifts/ATRIBUICAO.txt`; a licença de todas
+ * é a Lottie Simple License (uso gratuito, inclusive comercial;
+ * atribuição não obrigatória, mas recomendada — por isso o crédito na
+ * loja de presentes). O player é o `lottie-web` light, o mesmo dos
+ * emojis animados.
+ *
+ * A mesma cena aparece em tamanho grande na sobreposição da sala e em
+ * miniatura (prévia) na loja de presentes. Se o JSON falhar ou não
+ * carregar, cai para a cena original em CSS/SVG puro que já existia
+ * (pétalas, corações subindo, carro atravessando a tela, etc.).
  * Com "reduzir movimento" ativado, mostra só o ícone parado.
  */
+import { useEffect, useRef, useState } from 'react';
+import lottie from 'lottie-web/build/player/lottie_light';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftIcon } from './icons';
 
@@ -227,6 +238,14 @@ function centerClass(giftId: string): string {
 
 export function GiftAnimation({ giftId, preview = false }: { giftId: string; preview?: boolean }) {
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
+  const [lottieFailed, setLottieFailed] = useState(false);
+  const [lottieLoaded, setLottieLoaded] = useState(false);
+  // Se a mesma instância passar a mostrar outro presente, recomeça a
+  // tentativa do Lottie em vez de herdar o estado do presente anterior.
+  useEffect(() => {
+    setLottieFailed(false);
+    setLottieLoaded(false);
+  }, [giftId]);
   if (!def) return null;
   const size = preview ? 52 : 132;
   if (reducedMotion()) {
@@ -238,14 +257,110 @@ export function GiftAnimation({ giftId, preview = false }: { giftId: string; pre
       </div>
     );
   }
+  // Sem arquivo Lottie para este presente, ou o JSON falhou: cena
+  // original em CSS/SVG (o fallback que já existia).
+  if (!(giftId in GIFT_LOTTIE_FILES) || lottieFailed) {
+    return (
+      <div className={`fx-scene${preview ? ' fx-preview' : ''}`} aria-hidden>
+        <Scene giftId={giftId} color={def.color} preview={preview} />
+        <div className={centerClass(giftId)}>
+          <GiftIcon icon={def.icon} color={def.color} size={size} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={`fx-scene${preview ? ' fx-preview' : ''}`} aria-hidden>
-      <Scene giftId={giftId} color={def.color} preview={preview} />
-      <div className={centerClass(giftId)}>
-        <GiftIcon icon={def.icon} color={def.color} size={size} />
-      </div>
+      {!lottieLoaded && (
+        <div className="fx-center">
+          <GiftIcon icon={def.icon} color={def.color} size={size} />
+        </div>
+      )}
+      <LottieGiftScene
+        giftId={giftId}
+        onLoaded={() => setLottieLoaded(true)}
+        onFailed={() => setLottieFailed(true)}
+      />
     </div>
   );
+}
+
+/* ---------------- animação Lottie (LottieFiles) ---------------- */
+
+/** Arquivo Lottie (em public/animated-gifts/) de cada presente. */
+const GIFT_LOTTIE_FILES: Record<string, string> = {
+  rose: 'rose.json',
+  heart: 'heart.json',
+  kiss: 'kiss.json',
+  beer: 'beer.json',
+  cake: 'cake.json',
+  crown: 'crown.json',
+  car: 'car.json',
+  rocket: 'rocket.json',
+  diamond: 'diamond.json',
+  castle: 'castle.json',
+};
+
+/** Cache dos JSONs Lottie já buscados (um por presente). */
+const giftLottieCache = new Map<string, Promise<unknown>>();
+
+function loadGiftLottie(giftId: string): Promise<unknown> {
+  const cached = giftLottieCache.get(giftId);
+  if (cached) return cached;
+  const file = GIFT_LOTTIE_FILES[giftId];
+  const p = fetch(`/animated-gifts/${file}`).then((r) => {
+    if (!r.ok) throw new Error(`presente animado ${giftId} não encontrado`);
+    return r.json() as Promise<unknown>;
+  });
+  // Falha não fica cacheada: sem isso, um download que falhou uma vez
+  // (rede fora do ar) deixava o presente em fallback para sempre, até
+  // recarregar o app.
+  p.catch(() => {
+    if (giftLottieCache.get(giftId) === p) giftLottieCache.delete(giftId);
+  });
+  giftLottieCache.set(giftId, p);
+  return p;
+}
+
+/** Cena Lottie de um presente. Avisa quando carregou ou quando falhou. */
+function LottieGiftScene({
+  giftId,
+  onLoaded,
+  onFailed,
+}: {
+  giftId: string;
+  onLoaded: () => void;
+  onFailed: () => void;
+}) {
+  const hostRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!hostRef.current) return;
+    let alive = true;
+    let anim: ReturnType<typeof lottie.loadAnimation> | null = null;
+    loadGiftLottie(giftId)
+      .then((data) => {
+        if (!alive || !hostRef.current) return;
+        anim = lottie.loadAnimation({
+          container: hostRef.current,
+          renderer: 'svg',
+          loop: true,
+          autoplay: true,
+          animationData: data as object,
+        });
+        onLoaded();
+      })
+      .catch(() => {
+        if (alive) onFailed();
+      });
+    return () => {
+      alive = false;
+      anim?.destroy();
+    };
+    // onLoaded/onFailed são estáveis por instância do pai; recarregar
+    // aqui a cada render do pai reiniciaria a animação sem necessidade.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [giftId]);
+  return <div ref={hostRef} className="absolute inset-0" aria-hidden />;
 }
 
 /* ---------------- efeito de entrada ---------------- */

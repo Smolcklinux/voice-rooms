@@ -107,6 +107,9 @@ export default function GiftShopSheet({
           Cada presente tem sua própria animação e som — a prévia aparece no cartão.
           Ao enviar, a animação toca em tela cheia para todo mundo na sala.
         </p>
+        <p className="mt-1 text-[11px] leading-relaxed text-faint/40">
+          Animações por artistas do LottieFiles, licença gratuita.
+        </p>
 
         {/* saldo + quantidade + enviar */}
         <div className="mt-4 flex items-center gap-2 border-t border-paper/10 pt-4">
