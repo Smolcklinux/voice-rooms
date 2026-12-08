@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
-import { frameClassFor, frameColorFor } from '../lib/accessories';
+import { frameClassFor, frameColorFor, frameLottieFor } from '../lib/accessories';
+import { FrameLottieOverlay } from './FrameLottie';
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
 export type IconName =
@@ -506,7 +507,18 @@ export function AvatarBadge({
   }, [imageUrl]);
   const showPhoto = !!imageUrl && !imgFailed;
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
+  // Moldura Lottie (loja): a animação fica por cima da foto, em loop;
+  // sem ela, vale o anel CSS de sempre (ou o anel estático das antigas).
   const wrapWithFrame = (badge: ReactElement) => {
+    const lottieFile = frameLottieFor(frameId);
+    if (lottieFile) {
+      return (
+        <span className="avatar-frame avatar-frame-lottie">
+          {badge}
+          <FrameLottieOverlay file={lottieFile} />
+        </span>
+      );
+    }
     const frameCls = frameClassFor(frameId);
     if (!frameCls) return badge;
     const frameColor = frameColorFor(frameId);

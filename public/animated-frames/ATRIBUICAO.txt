@@ -1,0 +1,33 @@
+Molduras animadas do Fallou Chat Voice — LottieFiles
+=====================================================
+
+Os arquivos JSON desta pasta são animações gratuitas do LottieFiles,
+baixadas e guardadas no repositório — o app nunca faz hotlink para o
+site. As imagens PNG de cada animação foram embutidas no próprio JSON
+(como data URI base64), por isso cada arquivo é autocontido e funciona
+sem nenhum outro arquivo.
+
+Licença de todas: Lottie Simple License
+(https://lottiefiles.com/page/license, Copyright © 2021 Design Barn Inc.)
+Uso gratuito, inclusive comercial. A atribuição não é obrigatória por
+essa licença, mas é fortemente recomendada — por isso este arquivo
+existe e a aba de molduras do app dá crédito ao LottieFiles.
+
+Só entraram molduras circulares de verdade: canvas quadrado, anel em
+volta da foto e centro transparente, sem avatar desenhado dentro.
+A animação "Game Profile Frame" (cartão retangular de jogo, com
+números) foi descartada por não servir como moldura de foto redonda.
+
+Moldura -> animação (título — autor — página no LottieFiles — tamanho)
+------------------------------------------------------------------------
+Moldura alada dourada (asas.json, 297.717 bytes)
+  "Avatar Frame" — Revel
+  https://lottiefiles.com/free-animation/avatar-frame-Urhladb7SL
+
+Moldura de estrelas douradas (estrelas.json, 49.919 bytes)
+  "Profile Frame" — DADEVAL
+  https://lottiefiles.com/free-animation/profile-frame-Q7wmU5ulqh
+
+Moldura real dourada (real.json, 48.928 bytes)
+  "Profile" — DADEVAL
+  https://lottiefiles.com/free-animation/profile-W7EH0xndtl

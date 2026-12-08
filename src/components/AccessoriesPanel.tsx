@@ -211,6 +211,11 @@ export default function AccessoriesPanel({
         <p className="mt-4 text-center text-xs text-faint/50">
           Seu nível: {level} • Moedas: {coins.toLocaleString('pt-BR')}
         </p>
+        {tab === 'frame' && (
+          <p className="mt-2 text-center text-xs text-faint/50">
+            Molduras animadas por artistas do LottieFiles, licença gratuita.
+          </p>
+        )}
       </main>
 
       {toast && (

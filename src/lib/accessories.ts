@@ -32,6 +32,10 @@ export interface AccessoryItem {
   /** Classe CSS de animação (balões e molduras novos, loja) — aplicada na
    * prévia da mochila/loja e no uso real (chat e avatar). */
   animClass?: string;
+  /** Arquivo Lottie (em public/animated-frames/) da moldura — animação
+   * gratuita do LottieFiles, renderizada por cima da foto no AvatarBadge.
+   * Só para molduras; sem ele a moldura usa o anel CSS de sempre. */
+  lottie?: string;
 }
 
 export interface AccessoryCategory {
@@ -69,6 +73,9 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-ouro', name: 'Moldura dourada', desc: 'Dourado girando, para chamar atenção. Animada.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'avatar-frame-ouro' },
       { id: 'frame-neon-vivo', name: 'Moldura neon viva', desc: 'Neon pulsante em volta da foto. Animada.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: '#0ea5e9', animClass: 'avatar-frame-neon' },
       { id: 'frame-natal', name: 'Moldura de Natal', desc: 'Verde e vermelho de Natal com neve caindo. Animada.', unlock: { type: 'shop', price: 900 }, badge: 'Você', bg: 'linear-gradient(135deg,#166534,#dc2626)', animClass: 'avatar-frame-natal' },
+      { id: 'frame-lottie-asas', name: 'Moldura alada dourada', desc: 'Anel dourado com asas e estrela, animado. Arte do LottieFiles.', unlock: { type: 'shop', price: 600 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#b45309)', fg: '#1e1710', lottie: 'asas.json' },
+      { id: 'frame-lottie-estrelas', name: 'Moldura de estrelas douradas', desc: 'Anel dourado com estrelas cintilando. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#92400e)', fg: '#1e1710', lottie: 'estrelas.json' },
+      { id: 'frame-lottie-real', name: 'Moldura real dourada', desc: 'Anel dourado com espirais e estrelas. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', lottie: 'real.json' },
     ],
   },
   {
@@ -207,4 +214,15 @@ export function frameColorFor(frameId?: string | null): string | undefined {
   const item = findAccessory('frame', frameId);
   if (!item || item.animClass) return undefined;
   return item.bg;
+}
+
+/**
+ * Arquivo Lottie (em public/animated-frames/) da moldura vestida — só
+ * para as molduras novas do LottieFiles. Sem ele, a moldura usa o anel
+ * CSS de sempre. O arquivo é buscado sob demanda, nunca entra no pacote
+ * JavaScript do app.
+ */
+export function frameLottieFor(frameId?: string | null): string | undefined {
+  if (!frameId) return undefined;
+  return findAccessory('frame', frameId)?.lottie;
 }
