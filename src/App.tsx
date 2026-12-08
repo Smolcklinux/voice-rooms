@@ -22,6 +22,8 @@ import {
 import type { CallTarget, MediaConnection } from './lib/call';
 import { formatVoiceDuration } from './components/VoicePlayer';
 import CallOverlay from './components/CallOverlay';
+import RoomInviteModal from './components/RoomInviteModal';
+import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import AuthScreen from './components/AuthScreen';
@@ -55,6 +57,8 @@ export default function App() {
   /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
   const [festaAutoCreate, setFestaAutoCreate] = useState(false);
   const [joinNotice, setJoinNotice] = useState('');
+  /** Fatia 5 — convites de sala recebidos (mais recente primeiro). */
+  const [roomInvites, setRoomInvites] = useState<RoomInvite[]>([]);
   /** DM pedida pelo botão "Mandar mensagem" do perfil (abre na aba Mensagem). */
   const [pendingDmUid, setPendingDmUid] = useState<string | null>(null);
   const [legacyName] = useState<string | null>(() => getLegacyGuestName());
@@ -143,6 +147,28 @@ export default function App() {
     });
   }, [profile]);
 
+  // Fatia 5 — convites de sala recebidos: busca os pendentes ao entrar e
+  // assina os novos ao vivo. O modal aparece no lobby; dentro de uma sala,
+  // o convite espera na fila até eu sair. Quem eu bloqueei não convida.
+  useEffect(() => {
+    if (!profile) return;
+    let alive = true;
+    void listPendingRoomInvites(profile.uid).then((list) => {
+      if (!alive) return;
+      setRoomInvites(list.filter((inv) => !isBlocked(inv.fromUid)));
+    });
+    const off = subscribeRoomInvites(profile.uid, (inv) => {
+      if (isBlocked(inv.fromUid)) return;
+      setRoomInvites((cur) => (cur.some((x) => x.id === inv.id) ? cur : [inv, ...cur]));
+    });
+    return () => {
+      alive = false;
+      off();
+    };
+    // só ao entrar/trocar de conta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
   const updateProfile = (p: Profile) => {
     setProfile(p);
     saveProfile(p);
@@ -204,6 +230,29 @@ export default function App() {
       }
       setView({ kind: 'room', room, isHost });
     });
+  };
+
+  /** Fatia 5 — aceitar um convite de sala: entra direto, sem digitar código. */
+  const currentRoomInvite = roomInvites[0] ?? null;
+  const acceptRoomInvite = () => {
+    const inv = roomInvites[0];
+    if (!inv) return;
+    setRoomInvites((cur) => cur.slice(1));
+    void respondRoomInvite(inv.id, true);
+    void fetchRoomByCode(inv.roomCode).then((room) => {
+      if (!room) {
+        setJoinNotice('Sala do convite não encontrada. Confira o código e tente de novo.');
+        window.setTimeout(() => setJoinNotice(''), 3000);
+        return;
+      }
+      joinRoom(room, room.hostUid === profile?.uid);
+    });
+  };
+  const declineRoomInvite = () => {
+    const inv = roomInvites[0];
+    if (!inv) return;
+    setRoomInvites((cur) => cur.slice(1));
+    void respondRoomInvite(inv.id, false);
   };
 
   /** Troca de aba pela navegação inferior (Festa sempre abre em Popularidade). */
@@ -633,6 +682,13 @@ export default function App() {
         />
       )}
       <BottomNav tab={tab} onTab={goTab} />
+      {currentRoomInvite && (
+        <RoomInviteModal
+          invite={currentRoomInvite}
+          onAccept={acceptRoomInvite}
+          onDecline={declineRoomInvite}
+        />
+      )}
       <CallOverlay
         call={callUi}
         audioRef={remoteAudioRef}

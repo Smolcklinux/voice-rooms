@@ -28,6 +28,7 @@ import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, t
 import { notifyUser } from '../lib/push';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
 import GiftFly, { type GiftFlyItem } from './GiftFly';
+import RoomInviteSheet from './RoomInviteSheet';
 import { GiftAnimation } from './GiftAnimation';
 import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
@@ -479,15 +480,9 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     showToast('Todos os assentos foram destrancados');
   };
 
-  const invite = async () => {
-    const link = `${window.location.origin}/?sala=${roomState.code}`;
-    try {
-      await navigator.clipboard.writeText(`Entre na sala ${roomState.name} no Fallou Chat Voice! Código: ${roomState.code} — ${link}`);
-      showToast('Convite copiado — cole onde quiser');
-    } catch {
-      showToast(`Código da sala: ${roomState.code}`);
-    }
-  };
+  // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
+  // dentro da folha).
+  const [showInviteFriends, setShowInviteFriends] = useState(false);
 
   const sendReaction = (giftId: string) => {
     const def = GIFT_CATALOG.find((g) => g.id === giftId);
@@ -1497,6 +1492,14 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {giftFlies.map((fly) => (
         <GiftFly key={fly.id} fly={fly} onDone={(id) => setGiftFlies((cur) => cur.filter((f) => f.id !== id))} />
       ))}
+      {showInviteFriends && (
+        <RoomInviteSheet
+          roomName={roomState.name}
+          roomCode={roomState.code}
+          profile={profile}
+          onClose={() => setShowInviteFriends(false)}
+        />
+      )}
       {entryFx && <EntryOverlay entry={entryFx} onClose={() => setEntryFx(null)} />}
 
       {/* item 9 — configurações de efeitos da sala */}
@@ -1600,7 +1603,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             </button>
           )}
           <button
-            onClick={() => void invite()}
+            onClick={() => setShowInviteFriends(true)}
             className="flex h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-paper/10 px-3 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
             aria-label="Convidar para a sala"
           >
