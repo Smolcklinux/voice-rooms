@@ -22,6 +22,7 @@ import {
   type Contact,
 } from '../lib/social';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
+import { chatTagFor } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
@@ -172,6 +173,20 @@ type Tab = 'chat' | 'gifts';
 
 /** Reações com emoji (pedido do Gabriel): tocam e voam na tela de todo mundo. */
 const REACTION_EMOJIS = ['❤️', '😂', '👏', '🔥', '😮', '🎉', '😍', '👍'];
+
+/** TAG da hierarquia da staff no chat da sala (medalha + texto), antes do nome. */
+function StaffChatTag({ uid, roomOwnerUid }: { uid?: string; roomOwnerUid?: string }) {
+  const tag = chatTagFor(uid, roomOwnerUid);
+  if (!tag) return null;
+  return (
+    <span
+      className={`${tag.tagClass} mr-1.5 inline-flex items-center rounded-full px-1.5 py-px align-middle text-[10px] font-black uppercase tracking-wide text-white`}
+    >
+      <Icon name={tag.medal} size={10} className="mr-0.5 shrink-0" />
+      {tag.label}
+    </span>
+  );
+}
 
 export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
   const engineRef = useRef<VoiceSdk | null>(null);
@@ -1559,6 +1574,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     </p>
                   ) : (
                     <div key={m.id} className="py-1 text-sm leading-snug">
+                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} />
                       <span style={{ color: m.color }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
                         {m.level ? ` • Nv.${m.level}` : ''}:

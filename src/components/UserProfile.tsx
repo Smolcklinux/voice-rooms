@@ -26,6 +26,7 @@ import { getRemark } from '../lib/remarks';
 import { requestCall } from '../lib/call';
 import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
+import { profileTagFor } from '../lib/staff';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { RoomCover } from './RoomCover';
@@ -435,6 +436,17 @@ export default function UserProfile({
               {(getRemark(contact.uid) ?? person.name).trim() || 'Usuário'}
             </p>
             <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
+            {(() => {
+              const staffTag = profileTagFor(person.uid);
+              return staffTag ? (
+                <span
+                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-black uppercase tracking-wide text-white`}
+                >
+                  <Icon name={staffTag.medal} size={11} className="mr-1 shrink-0" />
+                  {staffTag.label}
+                </span>
+              ) : null;
+            })()}
             {isMe && (
               <button
                 onClick={() => {

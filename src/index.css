@@ -889,7 +889,49 @@ body {
   animation: frame-snow-fall 3.5s linear infinite;
 }
 
+/* TAG animada do chat da sala (UIDs 1, 2 e 3): gradiente que muda de cor
+   + brilho pulsando. Texto "Dono" (dono da sala) ou "Super Admin". */
+.chat-tag {
+  background: linear-gradient(90deg, #f59e0b, #ec4899, #8b5cf6, #06b6d4, #f59e0b);
+  background-size: 200% 100%;
+  animation: chat-tag-shift 3s linear infinite, chat-tag-glow 1.6s ease-in-out infinite;
+}
+@keyframes chat-tag-shift {
+  to { background-position: 200% 0; }
+}
+@keyframes chat-tag-glow {
+  0%, 100% { box-shadow: 0 0 5px rgba(236, 72, 153, 0.55); }
+  50% { box-shadow: 0 0 14px rgba(139, 92, 246, 0.9); }
+}
+
+/* TAG do Dono: dourado fixo + brilho suave pulsando. */
+.chat-tag-dono {
+  background: linear-gradient(90deg, #b45309, #f59e0b, #fbbf24);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
+  animation: chat-tag-glow-soft 2.4s ease-in-out infinite;
+}
+@keyframes chat-tag-glow-soft {
+  0%, 100% { box-shadow: 0 0 5px rgba(245, 158, 11, 0.45); }
+  50% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.85); }
+}
+
+/* TAG de Admin: azul fixo + brilho simples. */
+.chat-tag-admin {
+  background: linear-gradient(90deg, #1d4ed8, #3b82f6);
+  box-shadow: 0 0 6px rgba(59, 130, 246, 0.55);
+}
+
+/* TAG de Moderador: verde fixo + brilho simples. */
+.chat-tag-moderador {
+  background: linear-gradient(90deg, #047857, #10b981);
+  box-shadow: 0 0 6px rgba(16, 185, 129, 0.5);
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .chat-tag,
+  .chat-tag-dono,
+  .chat-tag-admin,
+  .chat-tag-moderador,
   .chat-bubble-fofo,
   .chat-bubble-ouro,
   .chat-bubble-neon,
