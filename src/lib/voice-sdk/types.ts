@@ -42,6 +42,13 @@ export interface SeatInvite {
   at: number;
 }
 
+/** Reação com emoji — viaja pelo canal de dados do motor para todo mundo na sala. */
+export interface ReactionEvent {
+  emoji: string;
+  fromName: string;
+  fromPeerId: string;
+}
+
 /**
  * Snapshot da sala para a tela: o mesmo RoomSnapshot do motor PeerJS
  * (peers com stream, chat, presentes, ranking) + o estado do SDK
@@ -65,6 +72,8 @@ export interface SdkCallbacks {
   onError: (msg: string) => void;
   onKicked: () => void;
   onGift: (event: GiftEvent) => void;
+  /** Reação com emoji recebida de alguém na sala (inclusive eu mesmo). */
+  onReaction?: (event: ReactionEvent) => void;
   /** O host negou minha subida ao palco. */
   onStageDenied: () => void;
   /** Aviso leve (toast) — ex.: caiu para o modo compatível. */
@@ -90,8 +99,11 @@ export interface VoiceSdk {
   approveSeat(uid: string): Promise<void>;
   /** O host recusa o pedido. */
   rejectSeat(uid: string): Promise<void>;
-  /** O host convida alguém da plateia para uma cadeira (o convidado decide). */
-  inviteToSeat(target: { uid: string; name: string; avatarUrl?: string; color: string }): Promise<void>;
+  /** O host convida alguém da plateia para uma cadeira (o convidado decide). `seat` = cadeira oferecida (null = primeira livre). */
+  inviteToSeat(
+    target: { uid: string; name: string; avatarUrl?: string; color: string },
+    seat?: number,
+  ): Promise<void>;
   /** Aceito o convite do host para a cadeira (false = palco cheio). */
   acceptSeatInvite(id: string): Promise<boolean>;
   /** Recuso o convite do host para a cadeira. */
@@ -116,6 +128,8 @@ export interface VoiceSdk {
   sendChat(text: string): void;
   sendVoiceMessage(audioUrl: string, duration: number): void;
   sendGift(event: GiftEvent): void;
+  /** Envia uma reação com emoji para todo mundo na sala. */
+  sendReaction(emoji: string): void;
 
   /** Gesto do usuário: desbloqueia a saída de áudio do aparelho. */
   unlockAudio(): void;
@@ -150,6 +164,8 @@ export interface MediaEngineCallbacks {
   onError: (msg: string) => void;
   onKicked: () => void;
   onGift: (event: GiftEvent) => void;
+  /** Reação com emoji recebida de alguém na sala. */
+  onReaction?: (event: ReactionEvent) => void;
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
   onRemovedFromStage?: () => void;
@@ -175,6 +191,8 @@ export interface MediaEngine {
   sendChat(text: string): void;
   sendVoiceMessage(audioUrl: string, duration: number): void;
   sendGift(event: GiftEvent): void;
+  /** Reação com emoji (canal de dados do motor, para todo mundo na sala). */
+  sendReaction(emoji: string): void;
   /** Host: sobe no palco na hora. Ouvinte: comportamento do motor (o SDK usa requestSeat). */
   goOnStage(): Promise<boolean>;
   /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */

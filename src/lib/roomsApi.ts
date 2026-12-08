@@ -1,6 +1,6 @@
 import type { Profile, RoomInfo } from './types';
 import { KEYS, store } from './store';
-import { loadMyRoom } from './profile';
+import { loadMyRoom, saveMyRoom } from './profile';
 import * as db from './db';
 import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
 
@@ -72,7 +72,21 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
 export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
   if (db.isSupabaseConfigured()) {
     const mine = await db.getMyRoom(uid);
-    if (mine) return mine;
+    if (mine) {
+      // A sala da nuvem manda: se o aparelho ainda aponta para outro
+      // código (ex.: a "Pudim" 49HBYS, sala fantasma só-local que nunca
+      // chegou ao banco), o registro local velho é descartado e a sala
+      // fantasma some da lista — sem isso, o celular continuava entrando
+      // na sala só-local em vez da sala da nuvem.
+      const localCode = store.getString(KEYS.myRoom);
+      if (localCode && localCode !== mine.code) {
+        deleteLocalRoom(localCode);
+        saveMyRoom(mine.code);
+      } else if (!localCode) {
+        saveMyRoom(mine.code);
+      }
+      return mine;
+    }
   }
   const code = store.getString(KEYS.myRoom);
   if (!code) return null;

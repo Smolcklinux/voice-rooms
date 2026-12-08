@@ -271,6 +271,13 @@ export class LiveKitEngine implements MediaEngine {
     this.cb.onGift(event);
   }
 
+  /** Reação com emoji: voa na tela de todo mundo na sala (inclusive na minha). */
+  sendReaction(emoji: string): void {
+    const event = { emoji, fromName: this.profile.name, fromPeerId: this.selfIdentity };
+    void this.publishWire({ type: 'reaction', ...event });
+    this.cb.onReaction?.(event);
+  }
+
   private applyGift(event: GiftEvent): void {
     this.giftFeed.push(event);
     if (this.giftFeed.length > 50) this.giftFeed = this.giftFeed.slice(-50);
@@ -372,6 +379,10 @@ export class LiveKitEngine implements MediaEngine {
       case 'gift': {
         this.applyGift(msg.event);
         this.cb.onGift(msg.event);
+        break;
+      }
+      case 'reaction': {
+        this.cb.onReaction?.({ emoji: msg.emoji, fromName: msg.fromName, fromPeerId: msg.fromPeerId });
         break;
       }
       case 'mute': {

@@ -35,6 +35,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [topic, setTopic] = useState(room.topic);
   const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
   const [announcement, setAnnouncement] = useState(extras.announcement ?? room.announcement ?? '');
+  const [welcomeMessage, setWelcomeMessage] = useState(room.welcomeMessage ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const cloudConfigured = isCloudinaryConfigured();
@@ -70,6 +71,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
       cover,
       coverUrl,
       announcement: announcement.trim(),
+      welcomeMessage: welcomeMessage.trim(),
       tags,
     };
     const result = await updateRoomInfo(updated, profile.uid, {
@@ -245,6 +247,25 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         </div>
 
         <label className="mt-4 flex items-center justify-between text-xs font-bold text-faint/70">
+          <span>Mensagem automática de boas-vindas</span>
+          <span className={welcomeMessage.length >= 200 ? 'text-paper' : ''}>
+            {welcomeMessage.length}/200
+          </span>
+        </label>
+        <p className="mt-1 text-xs leading-relaxed text-faint/60">
+          Quando alguém entrar na sala, esta mensagem aparece no chat como mensagem sua, do dono.
+          Deixe vazia para não enviar nada.
+        </p>
+        <textarea
+          value={welcomeMessage}
+          onChange={(e) => setWelcomeMessage(e.target.value.slice(0, 200))}
+          maxLength={200}
+          rows={3}
+          placeholder="Ex.: Seja bem-vindo à minha sala! Sinta-se em casa e participe."
+          className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+        />
+
+        <label className="mt-4 flex items-center justify-between text-xs font-bold text-faint/70">
           <span>Anúncio da sala</span>
           <span className={announcement.length >= 100 ? 'text-paper' : ''}>
             {announcement.length}/100
@@ -267,9 +288,9 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           {saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
         </button>
         <p className="mt-2 text-center text-xs text-faint/50">
-          Título, tema, capa e papel de parede salvam na nuvem quando o Supabase está configurado;
-          anúncio e etiquetas ficam salvos neste aparelho. A foto da capa vai para o Cloudinary e só a
-          URL é guardada.
+          Título, tema, capa, papel de parede e mensagem de boas-vindas salvam na nuvem quando o
+          Supabase está configurado; anúncio e etiquetas ficam salvos neste aparelho. A foto da
+          capa vai para o Cloudinary e só a URL é guardada.
         </p>
       </div>
     </div>

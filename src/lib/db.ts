@@ -31,6 +31,8 @@ interface DbRoomRow {
   is_public: boolean;
   created_at: string;
   cover_url?: string | null;
+  /** Mensagem automática de boas-vindas do dono (migração 013). */
+  welcome_message?: string | null;
 }
 
 interface DbProfileRow {
@@ -107,6 +109,7 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     vibe: row.vibe || 'Descontraída',
     dbId: row.id,
     coverUrl: row.cover_url ?? undefined,
+    welcomeMessage: row.welcome_message ?? undefined,
   };
 }
 
@@ -285,19 +288,33 @@ export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> 
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    const payload = {
+      title: room.name.slice(0, 60),
+      theme: room.topic,
+      language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
+      vibe: room.vibe ?? 'Descontraída',
+      is_public: !room.isPrivate,
+      cover_url: room.coverUrl ?? null,
+      welcome_message: room.welcomeMessage?.trim() ? room.welcomeMessage.trim().slice(0, 200) : null,
+    };
     const { error } = await sb
       .from('rooms')
-      .update({
-        title: room.name.slice(0, 60),
-        theme: room.topic,
-        language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
-        vibe: room.vibe ?? 'Descontraída',
-        is_public: !room.isPrivate,
-        cover_url: room.coverUrl ?? null,
-      })
+      .update(payload)
       .eq('code', room.code.trim().toUpperCase())
       .eq('owner_uid', Number(uid));
-    return !error;
+    if (error) {
+      // A coluna welcome_message só existe depois da migração 013: sem
+      // ela, salva o resto sem a mensagem em vez de falhar tudo.
+      if (!/welcome_message/i.test(error.message ?? '')) return false;
+      const { welcome_message: _omit, ...legacy } = payload;
+      const retry = await sb
+        .from('rooms')
+        .update(legacy)
+        .eq('code', room.code.trim().toUpperCase())
+        .eq('owner_uid', Number(uid));
+      return !retry.error;
+    }
+    return true;
   } catch {
     return false;
   }

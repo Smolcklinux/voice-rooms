@@ -137,8 +137,14 @@ export class SeatStore {
       // (assento velho fazia o usuário aparecer no palco sem microfone e
       // travava o pedido de subida — o assento "já ocupado" bloqueava o
       // requestSeat em silêncio). Os outros mantêm os assentos deles.
+      // Se a minha linha no banco tem assento velho, apago na origem:
+      // sem isso, o Realtime devolve a linha depois e o assento volta.
+      const myRow = (members ?? []).find((m) => String(m.uid) === this.opts.profile.uid);
       this.mySeat = null;
       this.seatByUid.set(this.opts.profile.uid, null);
+      if (myRow && myRow.seat !== null) {
+        void this.clearMySeatRow();
+      }
       this.opts.onChange();
 
       this.channel = sb
@@ -174,6 +180,24 @@ export class SeatStore {
       // ignora
     }
     this.channel = null;
+  }
+
+  /** Apaga meu assento velho na origem (room_members): sem isso, o
+   * Realtime devolve a linha e o assento ressuscita a cada entrada. */
+  private async clearMySeatRow(): Promise<void> {
+    if (!this.useSupabase) return;
+    const sb = getSupabase();
+    const roomId = this.opts.roomDbId;
+    if (!sb || !roomId) return;
+    try {
+      await sb
+        .from('room_members')
+        .update({ seat: null, is_speaker: false })
+        .eq('room_id', roomId)
+        .eq('uid', Number(this.opts.profile.uid));
+    } catch {
+      // presença é secundária
+    }
   }
 
   seatFor(uid: string): number | null {
@@ -649,12 +673,25 @@ export class SeatStore {
       if (prev !== row.seat) this.opts.onChange();
       return;
     }
+    // Assento chegou para mim sem eu ter pedido para subir: é assento
+    // velho de sessão anterior (o app fechado sem sair limpo deixa a
+    // linha com seat no banco). Nunca me puxa para o palco sozinho —
+    // apago na origem e continuo na plateia. Só vira subida de verdade
+    // quando eu pedi (myPending) ou aceitei um convite (que já chama
+    // onGranted pelo próprio caminho do convite/aprovação).
+    const wasPending = this.myPending;
+    if (row.seat !== null && !wasPending && this.mySeat === null) {
+      this.seatByUid.set(uid, null);
+      void this.clearMySeatRow();
+      if (prev !== null) this.opts.onChange();
+      return;
+    }
     this.mySeat = row.seat;
     if (row.seat !== null) this.myPending = false;
     if (prev !== row.seat) this.opts.onChange();
     // Assento chegou: subo no palco (com microfone) — mesmo que o pedido
     // já tenha sido dado como negado por uma entrega fora de ordem do
     // Realtime, ou que a aprovação tenha vindo de outro caminho.
-    if (row.seat !== null && prev !== row.seat) this.opts.onGranted(row.seat);
+    if (row.seat !== null && prev !== row.seat && wasPending) this.opts.onGranted(row.seat);
   }
 }

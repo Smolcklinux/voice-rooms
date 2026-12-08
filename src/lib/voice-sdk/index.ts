@@ -259,10 +259,14 @@ class FallouVoiceSdk implements VoiceSdk {
   /**
    * O host convida alguém da plateia para uma cadeira. O convidado
    * decide aceitar ou recusar (o convite chega pelo Supabase e/ou pelo
-   * canal de dados do motor).
+   * canal de dados do motor). `seat` = cadeira oferecida (null = primeira
+   * livre na hora de aceitar — vale também para a cadeira Nº1, do host).
    */
-  inviteToSeat(target: { uid: string; name: string; avatarUrl?: string; color: string }): Promise<void> {
-    return this.seats.invite(target);
+  inviteToSeat(
+    target: { uid: string; name: string; avatarUrl?: string; color: string },
+    seat?: number,
+  ): Promise<void> {
+    return this.seats.invite(target, seat);
   }
 
   /** Aceito o convite do host (false = palco cheio, não deu para subir). */
@@ -337,6 +341,10 @@ class FallouVoiceSdk implements VoiceSdk {
     this.media?.sendGift(event);
   }
 
+  sendReaction(emoji: string): void {
+    this.media?.sendReaction(emoji);
+  }
+
   unlockAudio(): void {
     if (this.media) this.media.unlockAudio();
     else unlockAudioContext();
@@ -359,6 +367,7 @@ class FallouVoiceSdk implements VoiceSdk {
       onError: (msg) => this.opts.cb.onError(msg),
       onKicked: () => this.opts.cb.onKicked(),
       onGift: (event) => this.opts.cb.onGift(event),
+      onReaction: (event) => this.opts.cb.onReaction?.(event),
       onStageDenied: () => this.opts.cb.onStageDenied(),
       onRemovedFromStage: () => {
         void this.seats.setMySeat(null);

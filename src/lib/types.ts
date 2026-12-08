@@ -69,6 +69,9 @@ export interface RoomInfo {
   coverUrl?: string;
   /** Anúncio da sala, até 100 caracteres (texto do host). */
   announcement?: string;
+  /** Mensagem automática de boas-vindas do dono (migração 013) — quando
+   * alguém entra na sala, o dono envia este texto no chat. Vazia = nada. */
+  welcomeMessage?: string;
   /** Etiquetas da sala (temas), no máximo 3. */
   tags?: string[];
 }
@@ -140,6 +143,8 @@ export type WireMessage =
   | { type: 'peer-state'; peerId: string; micOn: boolean; camOn: boolean; onStage?: boolean }
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'gift'; event: GiftEvent }
+  /** Reação com emoji — aparece voando na tela de todo mundo na sala. */
+  | { type: 'reaction'; emoji: string; fromName: string; fromPeerId: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */
