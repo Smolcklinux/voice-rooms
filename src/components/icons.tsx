@@ -438,12 +438,15 @@ export function AvatarBadge({
   size = 40,
   fontSize,
   imageUrl,
+  objectPosition = 'center',
 }: {
   name: string;
   color: string;
   size?: number;
   fontSize?: number;
   imageUrl?: string;
+  /** Âncora do corte da foto (o círculo sempre corta — o padrão é o centro; para selfies em retrato, "center 28%" enquadra o rosto sem cortar a testa). */
+  objectPosition?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
   if (imageUrl) {
@@ -452,7 +455,7 @@ export function AvatarBadge({
         src={imageUrl}
         alt={name}
         className="shrink-0 rounded-full object-cover"
-        style={{ width: size, height: size }}
+        style={{ width: size, height: size, objectPosition }}
       />
     );
   }

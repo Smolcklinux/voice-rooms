@@ -593,9 +593,12 @@ export async function ensureProfile(
       language: LANG_TO_LABEL[input.language ?? 'pt-BR'],
       vibe: input.vibe ?? 'Descontraída',
       avatar_color: input.avatarColor,
-      avatar_url: input.avatarUrl ?? null,
       is_admin: input.isAdmin ?? false,
       provider: input.provider,
+      // Foto: só sobrescreve quando o chamador trouxe uma. Sem foto no
+      // perfil local, a foto que já estiver na nuvem é preservada — antes
+      // o boot apagava avatar_url com null e a foto sumia de todo o app.
+      ...(input.avatarUrl !== undefined ? { avatar_url: input.avatarUrl } : {}),
     };
     if (row) {
       await sb.from('profiles').update(fields).eq('uid', uidNum);
@@ -605,6 +608,7 @@ export async function ensureProfile(
         coins: 1000,
         xp: 0,
         level: 1,
+        avatar_url: input.avatarUrl ?? null,
         ...fields,
       });
     }
@@ -648,18 +652,18 @@ export async function ensureProfile(
 /** Perfil na nuvem pelo e-mail (para o login Google reutilizar o UID existente). */
 export async function getProfileByEmail(
   email: string,
-): Promise<{ uid: string; name: string } | null> {
+): Promise<{ uid: string; name: string; avatarUrl?: string } | null> {
   const sb = getSupabase();
   if (!sb || !email) return null;
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('uid,display_name')
+      .select('uid,display_name,avatar_url')
       .eq('email', email.trim().toLowerCase())
       .maybeSingle();
     if (error || !data) return null;
     const row = data as DbProfileRow;
-    return { uid: String(row.uid), name: row.display_name };
+    return { uid: String(row.uid), name: row.display_name, avatarUrl: row.avatar_url ?? undefined };
   } catch {
     return null;
   }

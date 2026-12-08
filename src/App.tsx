@@ -5,6 +5,7 @@ import {
   getLegacyGuestName,
   loadGoogleSessionProfile,
   loadSessionProfile,
+  refreshGoogleProfilePhoto,
   signOutFromCloud,
   syncSessionProfileToCloud,
 } from './lib/auth';
@@ -145,6 +146,14 @@ export default function App() {
     void syncSessionProfileToCloud(profile).then((next) => {
       if (next) setProfile(next);
     });
+    // Foto do Google: quem já tinha conta local (criada antes do OAuth
+    // real) nunca teve a foto buscada, porque loadGoogleSessionProfile só
+    // roda sem sessão local — busca de novo a cada abertura (só Google).
+    if (profile.provider === 'google') {
+      void refreshGoogleProfilePhoto(profile).then((next) => {
+        if (next) setProfile(next);
+      });
+    }
   }, [profile]);
 
   // Fatia 5 — convites de sala recebidos: busca os pendentes ao entrar e
@@ -628,8 +637,6 @@ export default function App() {
       {tab === 'planeta' && (
         <Planet
           profile={profile}
-          coins={coins}
-          onCoinsChange={updateCoins}
           onJoin={joinRoom}
           onGoFesta={() => {
             setFestaTab('popularidade');
@@ -648,9 +655,7 @@ export default function App() {
           autoCreate={festaAutoCreate}
           onAutoCreateConsumed={() => setFestaAutoCreate(false)}
           profile={profile}
-          coins={coins}
           onProfileChange={updateProfile}
-          onCoinsChange={updateCoins}
           onJoin={joinRoom}
           onLogout={logout}
         />

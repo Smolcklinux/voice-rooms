@@ -237,13 +237,6 @@ export default function EuTab({
             <h1 className="text-xl font-bold leading-tight text-paper">Eu</h1>
           </div>
           <button
-            onClick={() => setPanel('wallet')}
-            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
-          >
-            <Icon name="coins" size={16} />
-            {coins.toLocaleString('pt-BR')}
-          </button>
-          <button
             onClick={() => setPanel('settings')}
             data-testid="eu-settings-btn"
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"

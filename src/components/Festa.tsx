@@ -7,15 +7,12 @@ import { loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
-import Mascot from './Mascot';
-import RechargeModal from './RechargeModal';
+import Pet from './Pet';
 import Ludo from './Ludo';
 
 interface FestaProps {
   profile: Profile;
-  coins: number;
   onProfileChange: (p: Profile) => void;
-  onCoinsChange: (n: number) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
   /** Aba inicial (o Planeta abre direto nos Jogos pelo cartão Games). */
@@ -25,7 +22,7 @@ interface FestaProps {
   onAutoCreateConsumed?: () => void;
 }
 
-export default function Festa({ profile, coins, onProfileChange, onCoinsChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
+export default function Festa({ profile, onProfileChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
@@ -39,7 +36,6 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
   const [joinError, setJoinError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
-  const [showRecharge, setShowRecharge] = useState(false);
   const [showMyRoom, setShowMyRoom] = useState<RoomInfo | null>(null);
   const [toast, setToast] = useState('');
 
@@ -221,12 +217,6 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
     onJoin(found, found.hostUid === profile.uid);
   };
 
-  const recharge = (amount: number) => {
-    onCoinsChange(coins + amount);
-    setShowRecharge(false);
-    showToast(`+${amount} moedas adicionadas (recarga simulada)`);
-  };
-
   const level = levelFromXp(profile.xp ?? 0);
 
   const filtered = rooms
@@ -261,26 +251,18 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
       {/* topo */}
       <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Mascot size={40} />
+          <Pet size={40} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-xl font-bold leading-tight text-paper">Festa</h1>
             <p className="text-xs text-faint/60">Salas ao vivo, jogos e gente nova</p>
           </div>
-          <button
-            data-testid="btn-coins"
-            onClick={() => setShowRecharge(true)}
-            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
-          >
-            <Icon name="coins" size={16} />
-            {coins.toLocaleString('pt-BR')}
-          </button>
           <button
             data-testid="btn-profile"
             onClick={() => setShowProfile(true)}
             className="rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
-            <AvatarBadge name={profile.name} color={profile.color} size={40} />
+            <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} />
           </button>
         </div>
       </header>
@@ -410,7 +392,7 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
             ) : filtered.length === 0 ? (
               <div className="mt-4 py-6 text-center">
                 <div className="mx-auto flex justify-center">
-                  <Mascot size={88} />
+                  <Pet size={88} />
                 </div>
                 <p className="mt-3 font-bold text-paper">Nenhuma sala por aqui ainda</p>
                 <p className="mt-1 text-sm text-faint/60">
@@ -567,10 +549,12 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-bold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
-              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} />
+              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} />
               <div>
                 <p className="text-sm text-faint/70">
-                  Seu avatar é a inicial do seu nome, na cor escolhida abaixo.
+                  {profile.avatarUrl
+                    ? 'Sua foto de perfil aparece em todo o app — troque na aba Eu.'
+                    : 'Seu avatar é a inicial do seu nome, na cor escolhida abaixo.'}
                 </p>
                 <p className="mt-1 text-sm text-faint/70">
                   UID: <span className="font-bold text-paper">{profile.uid}</span>
@@ -683,11 +667,6 @@ export default function Festa({ profile, coins, onProfileChange, onCoinsChange, 
             </div>
           </div>
         </div>
-      )}
-
-      {/* modal recarga (tema próprio dourado) */}
-      {showRecharge && (
-        <RechargeModal coins={coins} onRecharge={recharge} onClose={() => setShowRecharge(false)} />
       )}
 
       {toast && (

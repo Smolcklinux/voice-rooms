@@ -33,6 +33,8 @@ export const KEYS = {
   usedUids: 'fallou.auth.usedUids.v1',
   /** Perfil local antigo (pré-cadastro), só p/ migração do nome. */
   legacyProfile: 'fallou.profile.v1',
+  /** Avatares anteriores deste aparelho (URLs, mais recente primeiro) — p/ "Carregar foto existente". */
+  avatarHistory: 'fallou.profile.avatarHistory.v1',
   /** Saldo de moedas do usuário. */
   coins: 'fallou.coins.v1',
   /** Código da única sala que o usuário pode ter. */

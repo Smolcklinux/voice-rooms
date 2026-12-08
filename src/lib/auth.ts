@@ -356,6 +356,58 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
   }
 }
 
+/**
+ * Atualiza a foto do perfil de uma conta Google já logada (roda a cada
+ * abertura do app, quando há sessão local).
+ *
+ * Causa raiz da foto sumida: `loadGoogleSessionProfile` só roda quando não
+ * há sessão local — quem já tinha conta local (criada antes do OAuth real)
+ * nunca teve a foto do Google buscada. E o `ensureProfile` do boot
+ * sobrescrevia `avatar_url` na nuvem com null quando o perfil local não
+ * tinha foto (agora preservado em db.ts).
+ *
+ * - Foto no Google (user_metadata.avatar_url/picture) → vira o avatar
+ *   local e da nuvem (só quando mudou).
+ * - Sem foto no Google, mas com foto na nuvem → adota a da nuvem.
+ * - Sem foto em lugar nenhum → null (o usuário pode enviar uma foto pelo
+ *   AvatarPicker, na aba Eu).
+ */
+export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profile | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const account = listAccounts().find((a) => a.uid === profile.uid);
+    if (!account || account.provider !== 'google') return null;
+    let photo: string | undefined;
+    const { data } = await sb.auth.getSession();
+    const user = data.session?.user;
+    if (user) {
+      const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
+      photo = String(meta.avatar_url ?? meta.picture ?? '').trim() || undefined;
+    }
+    if (!photo) {
+      // Sem foto no Google: adota a foto que já estiver na nuvem.
+      const cloud = await getProfileByEmail(account.email);
+      photo = cloud?.avatarUrl ?? undefined;
+    }
+    if (!photo || photo === account.profile.avatarUrl) return null;
+    const next: LocalAccount = {
+      ...account,
+      profile: { ...account.profile, avatarUrl: photo },
+    };
+    const accounts = listAccounts();
+    const idx = accounts.findIndex((a) => a.uid === account.uid);
+    if (idx >= 0) {
+      accounts[idx] = next;
+      saveAccounts(accounts);
+    }
+    const synced = await syncAccountToCloud(next);
+    return synced.profile;
+  } catch {
+    return null;
+  }
+}
+
 /** Encerra a sessão do Supabase (logout do Google) — best-effort. */
 export async function signOutFromCloud(): Promise<void> {
   const sb = getSupabase();

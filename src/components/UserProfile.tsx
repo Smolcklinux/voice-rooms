@@ -30,6 +30,7 @@ import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
 import ProfileMenu from './ProfileMenu';
 import AvatarPicker from './AvatarPicker';
+import PhotoSourceSheet from './PhotoSourceSheet';
 
 function timeAgo(at: number): string {
   const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
@@ -95,6 +96,7 @@ export default function UserProfile({
   const [bioDraft, setBioDraft] = useState('');
   const [newTag, setNewTag] = useState('');
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [showPhotoSource, setShowPhotoSource] = useState(false);
   const [toast, setToast] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const isMe = contact.uid === me.uid;
@@ -295,10 +297,20 @@ export default function UserProfile({
         </div>
       </header>
 
-      {/* capa com até 3 fotos (carrossel) */}
-      <div className="relative h-52 w-full overflow-hidden bg-panel">
+      {/* capa com até 3 fotos (carrossel) — a foto aparece inteira: o fundo
+          é a mesma foto desfocada e a foto em si vai com object-contain,
+          então retrato não é mais cortado em cima/embaixo. */}
+      <div className="relative h-64 w-full overflow-hidden bg-panel">
         {cover ? (
-          <img src={cover} alt="" className="h-full w-full object-cover" />
+          <>
+            <img
+              src={cover}
+              alt=""
+              aria-hidden
+              className="absolute inset-0 h-full w-full scale-110 object-cover blur-2xl brightness-[0.55]"
+            />
+            <img src={cover} alt="" className="relative h-full w-full object-contain" />
+          </>
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#3b0764] via-[#1e1b4b] to-[#0f172a]">
             <span className="text-4xl font-bold text-white/30">
@@ -385,12 +397,19 @@ export default function UserProfile({
       <main className="mx-auto -mt-10 max-w-3xl px-4">
         <div className="flex flex-col items-center text-center">
           <button
-            onClick={() => isMe && setShowAvatarPicker(true)}
+            onClick={() => isMe && setShowPhotoSource(true)}
             disabled={!isMe}
             className="rounded-full ring-4 ring-ink active:scale-95 disabled:opacity-100"
             aria-label={isMe ? 'Trocar foto do perfil' : undefined}
           >
-            <AvatarBadge name={person.name} color={person.color} size={96} fontSize={40} imageUrl={person.avatarUrl} />
+            <AvatarBadge
+              name={person.name}
+              color={person.color}
+              size={96}
+              fontSize={40}
+              imageUrl={person.avatarUrl}
+              objectPosition="center 28%"
+            />
           </button>
 
           {/* nome + lápis + selos */}
@@ -864,6 +883,22 @@ export default function UserProfile({
             setShowAvatarPicker(false);
           }}
           onClose={() => setShowAvatarPicker(false)}
+        />
+      )}
+
+      {showPhotoSource && isMe && (
+        <PhotoSourceSheet
+          profile={person}
+          onPickExisting={(url) => {
+            saveMyProfile({ ...me, avatarUrl: url });
+            setShowPhotoSource(false);
+            showToast('Foto de perfil atualizada');
+          }}
+          onPickGallery={() => {
+            setShowPhotoSource(false);
+            setShowAvatarPicker(true);
+          }}
+          onClose={() => setShowPhotoSource(false)}
         />
       )}
     </div>

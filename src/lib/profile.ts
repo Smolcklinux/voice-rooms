@@ -1,11 +1,28 @@
 import type { Profile } from './types';
 import { STARTING_COINS } from './gifts';
-import { updateAccountProfile } from './auth';
+import { loadSessionProfile, updateAccountProfile } from './auth';
 import { KEYS, store } from './store';
 
 /** Salva o perfil editado (nome/cor) na conta da sessão. */
 export function saveProfile(p: Profile): void {
+  // Histórico de avatares: a foto antiga entra na lista de "fotos
+  // existentes" para o usuário poder voltar a ela depois.
+  const old = loadSessionProfile();
+  if (old && old.uid === p.uid && old.avatarUrl && old.avatarUrl !== p.avatarUrl) {
+    recordAvatarHistory(old.avatarUrl);
+  }
   updateAccountProfile(p.uid, p);
+}
+
+/** Avatares anteriores deste aparelho (mais recente primeiro, no máximo 12). */
+export function loadAvatarHistory(): string[] {
+  return store.getJson<string[]>(KEYS.avatarHistory, []);
+}
+
+export function recordAvatarHistory(url: string): void {
+  if (!url) return;
+  const next = [url, ...loadAvatarHistory().filter((u) => u !== url)].slice(0, 12);
+  store.setJson(KEYS.avatarHistory, next);
 }
 
 /**

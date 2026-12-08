@@ -6,8 +6,7 @@ import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
-import Mascot from './Mascot';
-import RechargeModal from './RechargeModal';
+import Pet from './Pet';
 import UserProfile from './UserProfile';
 
 /**
@@ -43,8 +42,6 @@ import UserProfile from './UserProfile';
 
 interface PlanetProps {
   profile: Profile;
-  coins: number;
-  onCoinsChange: (n: number) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
   onGoFesta: () => void;
   onGoGames: () => void;
@@ -124,8 +121,6 @@ export function compatFor(room: RoomInfo, profile: Profile): number {
 
 export default function Planet({
   profile,
-  coins,
-  onCoinsChange,
   onJoin,
   onGoFesta,
   onGoGames,
@@ -147,7 +142,6 @@ export default function Planet({
     store.getJson<{ lat: number; lng: number } | null>(KEYS.myRegion, null) ? 'granted' : 'unknown',
   );
   const [selected, setSelected] = useState<Contact | null>(null);
-  const [showRecharge, setShowRecharge] = useState(false);
   const [notice, setNotice] = useState('');
   const [toast, setToast] = useState('');
   const [blockedTick, setBlockedTick] = useState(0);
@@ -253,12 +247,6 @@ export default function Planet({
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(''), 2600);
-  };
-
-  const recharge = (amount: number) => {
-    onCoinsChange(coins + amount);
-    setShowRecharge(false);
-    showToast(`+${amount} moedas adicionadas (recarga simulada)`);
   };
 
   /** Salas públicas abertas (matchmaking nunca entra em sala privada nem em sala de quem eu bloqueei). */
@@ -394,7 +382,7 @@ export default function Planet({
       {/* topo */}
       <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Mascot size={40} />
+          <Pet size={40} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-xl font-bold leading-tight text-paper">Fallou Chat Voice</h1>
             <p className="text-xs text-faint/60">Encontre sua turma ao vivo</p>
@@ -406,14 +394,6 @@ export default function Planet({
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
           >
             <Icon name="search" size={18} />
-          </button>
-          <button
-            data-testid="btn-coins"
-            onClick={() => setShowRecharge(true)}
-            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-3 py-1.5 text-sm font-bold text-mist ring-1 ring-paper/20 active:scale-95"
-          >
-            <Icon name="coins" size={16} />
-            {coins.toLocaleString('pt-BR')}
           </button>
         </div>
         {showSearch && (
@@ -518,7 +498,7 @@ export default function Planet({
             </p>
           ) : totallyEmpty ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-              <Mascot size={72} />
+              <Pet size={72} />
               <p className="mt-3 font-bold text-paper">Ninguém por aqui ainda</p>
               <p className="mt-1 text-sm text-faint/60">
                 Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a
@@ -533,7 +513,7 @@ export default function Planet({
             </div>
           ) : filteredEmpty ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-              <Mascot size={72} />
+              <Pet size={72} />
               <p className="mt-3 font-bold text-paper">Você está em um planeta árido</p>
               <p className="mt-1 text-sm leading-relaxed text-faint/60">
                 {filter.type === 'nearby'
@@ -627,20 +607,6 @@ export default function Planet({
             ? 'Novatos são as contas mais recentes do app.'
             : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses e vibe — não é um dado do outro usuário.'}
         </p>
-
-        {/* brinde de 1ª recarga */}
-        <button
-          onClick={() => setShowRecharge(true)}
-          className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-brand px-5 py-4 text-left ring-1 ring-paper/20 active:scale-[0.99]"
-        >
-          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-paper/15 text-paper">
-            <Icon name="gift" size={24} />
-          </span>
-          <span className="flex-1">
-            <span className="block text-base font-bold text-paper">Brinde de 1ª recarga</span>
-            <span className="block text-xs text-paper/80">Recarregue e ganhe moedas para presentear</span>
-          </span>
-        </button>
 
         {/* cartões de matchmaking */}
         <div className="mt-4 grid grid-cols-2 gap-3">
@@ -865,10 +831,6 @@ export default function Planet({
           onBlockChange={() => setBlockedTick((t) => t + 1)}
           onJoinRoom={(room) => onJoin(room, room.hostUid === profile.uid)}
         />
-      )}
-
-      {showRecharge && (
-        <RechargeModal coins={coins} onRecharge={recharge} onClose={() => setShowRecharge(false)} />
       )}
 
       {toast && (
