@@ -47,6 +47,8 @@ export interface ReactionEvent {
   emoji: string;
   fromName: string;
   fromPeerId: string;
+  /** Emoji animado (id em ANIMATED_EMOJIS) — sem ele, é reação de texto. */
+  animId?: string;
 }
 
 /**
@@ -129,7 +131,7 @@ export interface VoiceSdk {
   sendVoiceMessage(audioUrl: string, duration: number): void;
   sendGift(event: GiftEvent): void;
   /** Envia uma reação com emoji para todo mundo na sala. */
-  sendReaction(emoji: string): void;
+  sendReaction(emoji: string, animId?: string): void;
 
   /** Gesto do usuário: desbloqueia a saída de áudio do aparelho. */
   unlockAudio(): void;
@@ -192,7 +194,7 @@ export interface MediaEngine {
   sendVoiceMessage(audioUrl: string, duration: number): void;
   sendGift(event: GiftEvent): void;
   /** Reação com emoji (canal de dados do motor, para todo mundo na sala). */
-  sendReaction(emoji: string): void;
+  sendReaction(emoji: string, animId?: string): void;
   /** Host: sobe no palco na hora. Ouvinte: comportamento do motor (o SDK usa requestSeat). */
   goOnStage(): Promise<boolean>;
   /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */

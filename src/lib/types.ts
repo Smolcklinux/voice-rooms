@@ -144,7 +144,7 @@ export type WireMessage =
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'gift'; event: GiftEvent }
   /** Reação com emoji — aparece voando na tela de todo mundo na sala. */
-  | { type: 'reaction'; emoji: string; fromName: string; fromPeerId: string }
+  | { type: 'reaction'; emoji: string; fromName: string; fromPeerId: string; animId?: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */

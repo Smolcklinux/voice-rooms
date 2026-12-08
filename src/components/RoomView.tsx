@@ -41,6 +41,7 @@ import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
 import PetEmojiCard, { type PetReactionDef } from './PetEmojis';
+import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedEmojiDef } from './AnimatedEmoji';
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
@@ -228,7 +229,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const [showAudience, setShowAudience] = useState(false);
   // Reações com emoji — voam na tela de todo mundo na sala (canal de dados do motor).
   const [showReactions, setShowReactions] = useState(false);
-  const [emojiFloats, setEmojiFloats] = useState<{ id: string; emoji: string; left: number }[]>([]);
+  const [emojiFloats, setEmojiFloats] = useState<{ id: string; emoji: string; animId?: string; left: number }[]>([]);
   // Folha de ações da cadeira (abre ao tocar numa cadeira): Subir, Convidar,
   // Silenciar, Trancar/Destrancar o assento e Silenciar todos (dono).
   const [seatSheet, setSeatSheet] = useState<{ seat: number; peerId: string | null } | null>(null);
@@ -363,7 +364,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         setReactionCount((c) => c + 1);
         setEmojiFloats((cur) => [
           ...cur.slice(-5),
-          { id: `${Date.now()}-${Math.random()}`, emoji: event.emoji, left: 15 + Math.random() * 70 },
+          { id: `${Date.now()}-${Math.random()}`, emoji: event.emoji, animId: event.animId, left: 15 + Math.random() * 70 },
         ]);
         window.setTimeout(() => setEmojiFloats((cur) => cur.slice(1)), 2900);
       },
@@ -535,6 +536,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const sendReaction = (emoji: string) => {
     engineRef.current?.sendReaction(emoji);
     setShowReactions(false);
+  };
+
+  /** Reação com emoji animado (Noto): voa na tela de todo mundo na sala. */
+  const sendAnimatedReaction = (def: AnimatedEmojiDef) => {
+    engineRef.current?.sendReaction(def.emoji, def.id);
+    setShowEmojiSheet(false);
   };
 
   /** Reação com emoji do pet: o emoji voa para todo mundo e o pet sobe na
@@ -1671,7 +1678,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       <div className="pointer-events-none fixed inset-0 z-40 overflow-hidden">
         {emojiFloats.map((f) => (
           <span key={f.id} className="gift-float absolute bottom-24 text-5xl" style={{ left: `${f.left}%` }}>
-            {f.emoji}
+            {f.animId ? <AnimatedEmojiView animId={f.animId} size={64} /> : f.emoji}
           </span>
         ))}
         {petFloats.map((f) => (
@@ -1792,6 +1799,17 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             <div className="mt-2">
               <PetEmojiCard onTap={sendPetReaction} />
             </div>
+            <p className="mt-4 text-xs font-bold text-faint/70">
+              Emojis animados — toque para soltar na sala, todo mundo vê:
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {ANIMATED_EMOJIS.map((def) => (
+                <AnimatedEmojiButton key={def.id} def={def} onTap={sendAnimatedReaction} />
+              ))}
+            </div>
+            <p className="mt-2 text-[10px] text-faint/50">
+              Emojis animados: Animated Noto Emoji © Google, licenciado CC BY 4.0.
+            </p>
             <p className="mt-4 text-xs font-bold text-faint/70">Reações — todo mundo na sala vê:</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {REACTION_EMOJIS.map((emoji) => (

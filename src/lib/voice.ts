@@ -38,7 +38,7 @@ interface EngineCallbacks {
   onKicked: () => void;
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala. */
-  onReaction?: (event: { emoji: string; fromName: string; fromPeerId: string }) => void;
+  onReaction?: (event: { emoji: string; fromName: string; fromPeerId: string; animId?: string }) => void;
   /** O host negou a subida ao palco (palco cheio). */
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
@@ -389,7 +389,7 @@ export class VoiceEngine {
         break;
       }
       case 'reaction': {
-        this.cb.onReaction?.({ emoji: msg.emoji, fromName: msg.fromName, fromPeerId: msg.fromPeerId });
+        this.cb.onReaction?.({ emoji: msg.emoji, fromName: msg.fromName, fromPeerId: msg.fromPeerId, animId: msg.animId });
         break;
       }
       case 'mute': {
@@ -544,8 +544,8 @@ export class VoiceEngine {
   }
 
   /** Reação com emoji: voa na tela de todo mundo na sala (inclusive na minha). */
-  sendReaction(emoji: string): void {
-    const event = { emoji, fromName: this.profile.name, fromPeerId: this.selfId };
+  sendReaction(emoji: string, animId?: string): void {
+    const event = { emoji, fromName: this.profile.name, fromPeerId: this.selfId, animId };
     this.broadcast({ type: 'reaction', ...event });
     this.cb.onReaction?.(event);
   }

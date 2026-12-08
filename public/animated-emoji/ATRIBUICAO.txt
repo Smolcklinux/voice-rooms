@@ -1,0 +1,11 @@
+Emojis animados da sala — Animated Noto Emoji © Google, licenciado CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/).
+Origem: arquivos Lottie JSON oficiais do projeto Animated Noto Emoji
+(https://googlefonts.github.io/noto-emoji-animation/), baixados do CDN
+público do Google Fonts (fonts.gstatic.com).
+
+Os emojis animados da Meta (Facebook/Messenger/Instagram) NÃO foram usados:
+não há fonte oficial gratuita nem licença clara para eles — o README do
+emoji-datasource diz que as imagens do Facebook "não têm licenciamento
+claro" (© Meta, Inc.). O Noto animado é o conjunto animado mais próximo
+com licença livre verificada.
