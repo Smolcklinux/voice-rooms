@@ -398,12 +398,17 @@ export default function UserProfile({
         />
       </div>
 
-      <main className="mx-auto -mt-10 max-w-3xl px-4">
+      {/* Bloco de identidade NA FRENTE DA CAPA: a FOTO DE PERFIL (avatar)
+          sobreposta na borda de baixo da capa, com o nome e o lápis.
+          `relative z-10`: a capa é `relative` e pintava por cima do
+          `<main>` estático onde eles se sobrepõem — o topo do avatar
+          ficava escondido atrás da borda da capa. */}
+      <main className="relative z-10 mx-auto -mt-10 max-w-3xl px-4">
         <div className="flex flex-col items-center text-center">
           <button
             onClick={() => isMe && setShowPhotoSource(true)}
             disabled={!isMe}
-            className="rounded-full ring-4 ring-ink active:scale-95 disabled:opacity-100"
+            className="relative shrink-0 rounded-full ring-4 ring-ink active:scale-95 disabled:opacity-100"
             aria-label={isMe ? 'Trocar foto do perfil' : undefined}
           >
             <AvatarBadge
@@ -414,12 +419,20 @@ export default function UserProfile({
               imageUrl={person.avatarUrl}
               frameId={isMe ? loadAccessories().equipped['frame'] : person.frameId}
             />
+            {isMe && (
+              <span
+                aria-hidden
+                className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink"
+              >
+                <Icon name="camera" size={14} />
+              </span>
+            )}
           </button>
 
           {/* nome + lápis + selos */}
           <div key={remarkTick} className="mt-3 flex max-w-full items-center gap-1.5">
             <p className="truncate text-xl font-bold text-paper">
-              {getRemark(contact.uid) ?? person.name}
+              {(getRemark(contact.uid) ?? person.name).trim() || 'Usuário'}
             </p>
             <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
             {isMe && (

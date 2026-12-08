@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { frameClassFor, frameColorFor } from '../lib/accessories';
 
@@ -464,6 +465,10 @@ export function AvatarBadge({
   frameId?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
+  // Se a foto não carregar (URL expirada, sem rede), cai para o círculo
+  // com a inicial — nunca um círculo transparente invisível: antes, o
+  // ramo com foto não tinha fundo nenhum, então foto quebrada sumia.
+  const [imgFailed, setImgFailed] = useState(false);
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
   const wrapWithFrame = (badge: ReactElement) => {
     const frameCls = frameClassFor(frameId);
@@ -482,11 +487,11 @@ export function AvatarBadge({
       </span>
     );
   };
-  if (imageUrl) {
+  if (imageUrl && !imgFailed) {
     return wrapWithFrame(
       <span
         className="relative shrink-0 overflow-hidden rounded-full"
-        style={{ width: size, height: size }}
+        style={{ width: size, height: size, background: color }}
       >
         {/* A foto de trás é SÓ fundo: desfocada e escurecida, atrás da foto
             da frente. A foto da frente aparece inteira (object-contain) sem
@@ -494,7 +499,12 @@ export function AvatarBadge({
             testa e o queixo com object-cover. */}
         <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
         <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
-        <img src={imageUrl} alt={name} className="absolute inset-0 h-full w-full object-contain" />
+        <img
+          src={imageUrl}
+          alt={name}
+          onError={() => setImgFailed(true)}
+          className="absolute inset-0 h-full w-full object-contain"
+        />
       </span>
     );
   }
