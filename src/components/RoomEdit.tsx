@@ -39,6 +39,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [welcomeMessage, setWelcomeMessage] = useState(room.welcomeMessage ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState('');
   const cloudConfigured = isCloudinaryConfigured();
 
   const pickCover = async (f: File | null) => {
@@ -80,7 +81,12 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   };
 
   const save = async () => {
+    // Não salva enquanto a foto da capa ainda está subindo: antes, salvar
+    // nesse intervalo gravava a capa ANTIGA e mostrava "Salvo!" — a foto
+    // nova aparecia na prévia mas nunca era persistida.
+    if (uploadingCover) return;
     setSaving(true);
+    setSaveError('');
     const updated: RoomInfo = {
       ...room,
       name: title.trim() || room.name,
@@ -92,15 +98,20 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
       welcomeMessage: welcomeMessage.trim(),
       tags,
     };
-    const result = await updateRoomInfo(updated, profile.uid, {
+    const { room: savedRoom, cloudSaved } = await updateRoomInfo(updated, profile.uid, {
       cover,
       coverUrl,
       announcement: announcement.trim(),
       tags,
     });
     setSaving(false);
+    if (!cloudSaved) {
+      // A nuvem recusou: não finge que salvou nem fecha a folha.
+      setSaveError('Não consegui salvar na nuvem. Confira a conexão e toque em Salvar de novo.');
+      return;
+    }
     setSaved(true);
-    onSaved(result);
+    onSaved(savedRoom);
     window.setTimeout(onClose, 900);
   };
 
@@ -305,11 +316,16 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
 
         <button
           onClick={() => void save()}
-          disabled={saving}
+          disabled={saving || uploadingCover}
           className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
         >
-          {saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
+          {uploadingCover ? 'Enviando foto...' : saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
         </button>
+        {saveError && (
+          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-bold leading-relaxed text-red-300 ring-1 ring-red-500/30">
+            {saveError}
+          </p>
+        )}
         <p className="mt-2 text-center text-xs text-faint/50">
           Título, tema, capa, papel de parede e mensagem de boas-vindas salvam na nuvem quando o
           Supabase está configurado; anúncio e etiquetas ficam salvos neste aparelho. A foto da

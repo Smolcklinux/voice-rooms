@@ -197,25 +197,27 @@ export async function syncProfile(profile: Profile): Promise<void> {
 
 /**
  * Salva as informações da sala editada pelo host.
- * Título/tema/idioma/vibe/privacidade vão para o Supabase quando configurado;
- * capa, anúncio e etiquetas ficam no aparelho (sem coluna no banco).
- * Devolve a sala atualizada (com extras aplicados).
+ * Título/tema/idioma/vibe/privacidade e capa vão para o Supabase quando
+ * configurado; anúncio e etiquetas ficam no aparelho (sem coluna no banco).
+ * Devolve a sala atualizada (com extras aplicados) e se a nuvem aceitou:
+ * antes o retorno era ignorado e a tela mostrava "Salvo!" mesmo quando a
+ * gravação na nuvem falhava — a capa "não atualizava" para ninguém.
  */
 export async function updateRoomInfo(
   room: RoomInfo,
   uid: string,
   extras: RoomExtras,
-): Promise<RoomInfo> {
+): Promise<{ room: RoomInfo; cloudSaved: boolean }> {
   saveRoomExtras(room.code, extras);
   if (db.isSupabaseConfigured()) {
-    await db.updateRoom(room, uid);
-  } else {
-    // Modo local: atualiza o registro local da sala.
-    const local = store.getJson<RoomInfo[]>(KEYS.localRooms, []);
-    store.setJson(
-      KEYS.localRooms,
-      local.map((r) => (r.code === room.code ? { ...r, ...room } : r)),
-    );
+    const ok = await db.updateRoom(room, uid);
+    return { room: normalizeRoom(room), cloudSaved: ok };
   }
-  return normalizeRoom(room);
+  // Modo local: atualiza o registro local da sala.
+  const local = store.getJson<RoomInfo[]>(KEYS.localRooms, []);
+  store.setJson(
+    KEYS.localRooms,
+    local.map((r) => (r.code === room.code ? { ...r, ...room } : r)),
+  );
+  return { room: normalizeRoom(room), cloudSaved: true };
 }

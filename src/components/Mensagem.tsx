@@ -213,8 +213,16 @@ export default function Mensagem({
     }
     let alive = true;
     void (async () => {
-      const c = getContact(openDmUid) ?? (await getUserProfile(openDmUid));
-      if (!alive || !c) {
+      const c =
+        getContact(openDmUid) ??
+        (await getUserProfile(openDmUid)) ?? {
+          // Contato desconhecido (ex.: perfil apagado da nuvem): abre a
+          // conversa mesmo assim com o UID, em vez de falhar em silêncio.
+          uid: openDmUid,
+          name: `Usuário ${openDmUid}`,
+          color: '#a855f7',
+        };
+      if (!alive) {
         onDmOpened?.();
         return;
       }

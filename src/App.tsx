@@ -69,6 +69,10 @@ export default function App() {
     setDmRequestHandler((c) => {
       recordContact(c);
       setPendingDmUid(c.uid);
+      // Sair da sala antes de trocar de aba: quando o perfil foi aberto
+      // DENTRO da sala, só trocar a aba não bastava — a sala ocupa a tela
+      // toda e a aba Mensagem nunca montava, então a DM não abria.
+      setView({ kind: 'lobby' });
       setTab('mensagem');
     });
     return () => setDmRequestHandler(null);

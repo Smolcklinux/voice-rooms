@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { frameClassFor, frameColorFor } from '../lib/accessories';
 
@@ -465,10 +465,19 @@ export function AvatarBadge({
   frameId?: string;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
-  // Se a foto não carregar (URL expirada, sem rede), cai para o círculo
-  // com a inicial — nunca um círculo transparente invisível: antes, o
-  // ramo com foto não tinha fundo nenhum, então foto quebrada sumia.
+  // Cor sempre válida: sem ela o círculo ficava transparente e sumia.
+  const bg = color || '#a855f7';
+  // Se a foto não carregar (URL expirada, sem rede), a foto some e fica o
+  // círculo colorido com a inicial — nunca um círculo invisível. Antes, o
+  // ramo com foto não tinha a inicial por baixo: foto quebrada + cor vazia
+  // = avatar invisível ocupando espaço (o caso do Eu/perfil do Gabriel).
   const [imgFailed, setImgFailed] = useState(false);
+  // URL trocou (trocou a foto): tenta carregar de novo em vez de ficar
+  // preso no fallback da URL antiga.
+  useEffect(() => {
+    setImgFailed(false);
+  }, [imageUrl]);
+  const showPhoto = !!imageUrl && !imgFailed;
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
   const wrapWithFrame = (badge: ReactElement) => {
     const frameCls = frameClassFor(frameId);
@@ -487,33 +496,28 @@ export function AvatarBadge({
       </span>
     );
   };
-  if (imageUrl && !imgFailed) {
-    return wrapWithFrame(
-      <span
-        className="relative shrink-0 overflow-hidden rounded-full"
-        style={{ width: size, height: size, background: color }}
-      >
-        {/* A foto de trás é SÓ fundo: desfocada e escurecida, atrás da foto
-            da frente. A foto da frente aparece inteira (object-contain) sem
-            cortar o rosto — fotos em retrato (como a do Google) perdiam a
-            testa e o queixo com object-cover. */}
-        <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
-        <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
-        <img
-          src={imageUrl}
-          alt={name}
-          onError={() => setImgFailed(true)}
-          className="absolute inset-0 h-full w-full object-contain"
-        />
-      </span>
-    );
-  }
   return wrapWithFrame(
     <span
-      className="flex shrink-0 select-none items-center justify-center rounded-full font-bold text-paper"
-      style={{ background: color, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}
+      className="relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-bold text-paper"
+      style={{ background: bg, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}
     >
-      {initial}
+      <span aria-hidden="true">{initial}</span>
+      {showPhoto && (
+        <>
+          {/* A foto de trás é SÓ fundo: desfocada e escurecida, atrás da foto
+              da frente. A foto da frente aparece inteira (object-contain) sem
+              cortar o rosto — fotos em retrato (como a do Google) perdiam a
+              testa e o queixo com object-cover. */}
+          <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
+          <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
+          <img
+            src={imageUrl}
+            alt={name}
+            onError={() => setImgFailed(true)}
+            className="absolute inset-0 h-full w-full object-contain"
+          />
+        </>
+      )}
     </span>
   );
 }

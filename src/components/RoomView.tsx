@@ -6,7 +6,7 @@ import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
 import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
-import { reportGift } from '../lib/roomsApi';
+import { fetchRoomByCode, reportGift } from '../lib/roomsApi';
 import * as db from '../lib/db';
 import {
   loadAccessories,
@@ -214,6 +214,46 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Sala exibida (com extras locais: capa, anúncio, etiquetas).
   const [roomState, setRoomState] = useState<RoomInfo>(() => applyExtras(room));
+  // Capa da sala ao vivo: antes a sala só conhecia a capa de quando entrou
+  // — se o dono trocasse a foto com a sala aberta, ninguém via (nem ele).
+  // Rebusca a sala na nuvem de tempos em tempos e ao voltar para a aba.
+  useEffect(() => {
+    let alive = true;
+    const refresh = async () => {
+      if (document.hidden) return;
+      const fresh = await fetchRoomByCode(room.code);
+      if (!alive || !fresh) return;
+      setRoomState((cur) => {
+        if (
+          fresh.coverUrl === cur.coverUrl &&
+          fresh.name === cur.name &&
+          (fresh.welcomeMessage ?? '') === (cur.welcomeMessage ?? '') &&
+          (fresh.announcement ?? '') === (cur.announcement ?? '')
+        ) {
+          return cur;
+        }
+        return {
+          ...cur,
+          coverUrl: fresh.coverUrl ?? cur.coverUrl,
+          name: fresh.name,
+          welcomeMessage: fresh.welcomeMessage ?? cur.welcomeMessage,
+          announcement: fresh.announcement ?? cur.announcement,
+        };
+      });
+    };
+    const timer = window.setInterval(() => void refresh(), 10000);
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // só ao entrar na sala
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.code]);
   const [showInfo, setShowInfo] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showGames, setShowGames] = useState(false);
