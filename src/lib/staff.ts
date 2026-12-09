@@ -1,9 +1,23 @@
 /** Hierarquia visual da staff — TAG + medalha por cargo (só visual: não muda
  *  quem tem acesso ao painel de Moderação, que continua só para admin UID 1–50).
- *  Admin = UID 1–50. O Gabriel é UID 1 = Dono. */
+ *  Admin = UID 1–50. O Gabriel é UID 1 = Oficial (TAG própria, diferente da
+ *  TAG "Dono" de quem é dono da sala, para não confundir). */
 
 /** Cargos da staff, por UID. */
-export type StaffRole = 'dono' | 'superadmin' | 'admin' | 'moderador';
+export type StaffRole = 'oficial' | 'dono' | 'superadmin' | 'admin' | 'moderador' | 'staff';
+
+/** TAG que o UID 1 escolhe exibir (só ele tem o seletor): 'none' esconde a TAG. */
+export type DisplayTagId = 'oficial' | 'admin' | 'staff' | 'moderador' | 'none';
+
+/** Opções do seletor de TAG do UID 1 (no próprio perfil, tocando na TAG/medalha). */
+export const DISPLAY_TAG_OPTIONS: { id: DisplayTagId | 'auto'; label: string }[] = [
+  { id: 'auto', label: 'Automática' },
+  { id: 'oficial', label: 'Oficial' },
+  { id: 'admin', label: 'Admin' },
+  { id: 'staff', label: 'Staff' },
+  { id: 'moderador', label: 'Moderador' },
+  { id: 'none', label: 'Nenhuma' },
+];
 
 export interface StaffRoleInfo {
   role: StaffRole;
@@ -16,30 +30,38 @@ export interface StaffRoleInfo {
 }
 
 const ROLES: Record<StaffRole, StaffRoleInfo> = {
+  oficial: { role: 'oficial', label: 'Oficial', tagClass: 'chat-tag-dono', medal: 'crown' },
   dono: { role: 'dono', label: 'Dono', tagClass: 'chat-tag-dono', medal: 'crown' },
   superadmin: { role: 'superadmin', label: 'Super Admin', tagClass: 'chat-tag', medal: 'star' },
   admin: { role: 'admin', label: 'Admin', tagClass: 'chat-tag-admin', medal: 'shield' },
   moderador: { role: 'moderador', label: 'Moderador', tagClass: 'chat-tag-moderador', medal: 'medal' },
+  staff: { role: 'staff', label: 'Staff', tagClass: 'chat-tag', medal: 'star' },
 };
 
-/** Cargo pelo UID: 1 = Dono, 2–3 = Super Admin, 4–10 = Admin, 11–50 = Moderador. */
+/** Cargo pelo UID: 1 = Oficial, 2–3 = Super Admin, 4–10 = Admin, 11–50 = Moderador. */
 export function roleForUid(uid: string | number | undefined | null): StaffRole | null {
   const n = typeof uid === 'string' ? parseInt(uid, 10) : uid;
   if (n === undefined || n === null || Number.isNaN(n)) return null;
-  if (n === 1) return 'dono';
+  if (n === 1) return 'oficial';
   if (n >= 2 && n <= 3) return 'superadmin';
   if (n >= 4 && n <= 10) return 'admin';
   if (n >= 11 && n <= 50) return 'moderador';
   return null;
 }
 
-/** TAG do chat da sala, por precedência: Dono (UID 1) > Super Admin (2–3) >
+/** TAG do chat da sala, por precedência: Oficial (UID 1) > Super Admin (2–3) >
  *  Admin (4–10) > Moderador (11–50) > dono daquela sala (só naquela sala).
- *  Quem não é staff nem dono da sala não tem TAG. */
+ *  Quem não é staff nem dono da sala não tem TAG.
+ *  `displayTag` é a TAG que o usuário escolheu exibir (só o UID 1 escolhe):
+ *  'none' esconde a TAG (para se passar por usuário comum); qualquer outro
+ *  valor mostra aquela TAG; ausente usa o cargo automático. */
 export function chatTagFor(
   uid: string | number | undefined | null,
   roomOwnerUid: string | number | undefined | null,
+  displayTag?: string | null,
 ): StaffRoleInfo | null {
+  if (displayTag === 'none') return null;
+  if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
   const role = roleForUid(uid);
   if (role) return ROLES[role];
   const u = uid === undefined || uid === null ? null : String(uid);
@@ -48,8 +70,13 @@ export function chatTagFor(
   return null;
 }
 
-/** TAG da página de perfil: só pelo UID (sem dono de sala). */
-export function profileTagFor(uid: string | number | undefined | null): StaffRoleInfo | null {
+/** TAG da página de perfil: só pelo UID (sem dono de sala). Respeita a TAG escolhida. */
+export function profileTagFor(
+  uid: string | number | undefined | null,
+  displayTag?: string | null,
+): StaffRoleInfo | null {
+  if (displayTag === 'none') return null;
+  if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
   const role = roleForUid(uid);
   return role ? ROLES[role] : null;
 }

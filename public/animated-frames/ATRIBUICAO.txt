@@ -31,3 +31,36 @@ Moldura de estrelas douradas (estrelas.json, 49.919 bytes)
 Moldura real dourada (real.json, 48.928 bytes)
   "Profile" — DADEVAL
   https://lottiefiles.com/free-animation/profile-W7EH0xndtl
+
+Moldura neon rosa (anel-neon-rosa.json)
+  Criada pela Nemotron 3 Ultra (NVIDIA) baseada em "Circle Animation" de Jitu Chauhan
+  https://lottiefiles.com/free-animation/circle-animation-BlnBZS8Ato
+
+Moldura pôr do sol (anel-por-do-sol.json)
+  Criada pela Nemotron 3 Ultra (NVIDIA) baseada em "Gradient Ring Spinner Loader" de Tiana
+  https://lottiefiles.com/free-animation/gradient-ring-spinner-loader-aruzcTyGAZ
+
+Moldura anel duplo (anel-duplo.json)
+  Criada pela Nemotron 3 Ultra (NVIDIA) baseada em "Circle Animation" de Jitu Chauhan e "Gradient Ring Spinner Loader" de Tiana
+  https://lottiefiles.com/free-animation/circle-animation-BlnBZS8Ato
+  https://lottiefiles.com/free-animation/gradient-ring-spinner-loader-aruzcTyGAZ
+
+Moldura Fallou Oficial (oficial.json)
+  Criada pela Nemotron 3 Ultra (NVIDIA) baseada na "Moldura alada dourada" (Revel).
+  Exclusiva do UID 1, não está à venda. O texto "Fallou Oficial" é uma
+  imagem embutida no JSON (o player de animações do app não suporta
+  camada de texto).
+
+Correção de tamanho (2026-12-09)
+  Os anéis das molduras desta pasta eram desenhados pequenos dentro do
+  canvas, então ficavam menores que a foto. O tamanho de cada anel foi
+  ajustado para abraçar a foto como as molduras de CSS. As três molduras
+  criadas pela IA também foram corrigidas para renderizar de verdade
+  (gradiente sem início/fim e grupo sem transformação não apareciam).
+
+oficial-led.json — Moldura Fallou Oficial em LED (só UID 1, fora da loja):
+criada pelo mini pudim a partir de oficial.json. Anel grosso que troca de
+cor, asas maiores, estrelas, placa escura e o texto "Fallou Oficial" em
+estilo LED mudando de cor (violeta, dourado, ciano, rosa) — o texto é uma
+imagem PNG embutida (fonte DejaVu Sans Bold, licença livre) porque o
+player lottie_light não suporta camada de texto.

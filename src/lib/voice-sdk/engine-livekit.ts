@@ -77,10 +77,12 @@ export class LiveKitEngine implements MediaEngine {
    * mensagem 'look' do canal de dados e vale mais que o meta do token
    * (que fica em cache ~55 min). Sem ele, a troca de moldura/balão no
    * meio da sessão só aparecia na próxima entrada. */
-  private lookByPeerId = new Map<string, { frame?: string; bubble?: string }>();
+  private lookByPeerId = new Map<string, { frame?: string; bubble?: string; displayTag?: string }>();
   /** MediaStream combinado (áudio + vídeo) por participante — estável, só troca as trilhas. */
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
+  private levelTimer: ReturnType<typeof setInterval> | null = null;
+  private lastLevelKey = '';
 
   constructor(
     roomCode: string,
@@ -126,10 +128,37 @@ export class LiveKitEngine implements MediaEngine {
     // publicava o microfone na hora e aparecia no destaque E na cadeira
     // Nº1). Quem quiser falar sobe pelo botão ou tocando numa cadeira.
     this.emit();
+    this.startLevelPolling();
+  }
+
+  /**
+   * Onda sonora sincronizada com a voz: o LiveKit só avisa quando falar
+   * começa/termina (IsSpeakingChanged), mas o nível de áudio muda o tempo
+   * todo. A cada 150 ms, se o nível (em degraus de 0.25) de alguém mudou,
+   * reemite — a onda na cadeira cresce e diminui junto com a voz.
+   */
+  private startLevelPolling(): void {
+    if (this.levelTimer !== null) return;
+    this.levelTimer = setInterval(() => {
+      const room = this.room;
+      if (!room || this.destroyed) return;
+      const all: Participant[] = [room.localParticipant, ...room.remoteParticipants.values()];
+      const key = all
+        .map((p) => `${p.identity}:${p.isSpeaking ? Math.round((p.audioLevel ?? 0) * 4) / 4 : 0}`)
+        .join('|');
+      if (key !== this.lastLevelKey) {
+        this.lastLevelKey = key;
+        this.emit();
+      }
+    }, 150);
   }
 
   leave(): void {
     this.destroyed = true;
+    if (this.levelTimer !== null) {
+      clearInterval(this.levelTimer);
+      this.levelTimer = null;
+    }
     const room = this.room;
     this.room = null;
     if (room) {
@@ -313,6 +342,7 @@ export class LiveKitEngine implements MediaEngine {
       peerId: this.selfIdentity,
       frame: equipped['frame'],
       bubble: equipped['bubble'],
+      displayTag: this.profile.displayTag ?? undefined,
     });
   }
 
@@ -423,7 +453,7 @@ export class LiveKitEngine implements MediaEngine {
         // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
         // o participante na hora, sem reentrar na sala.
         if (msg.peerId === this.selfIdentity) break;
-        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble });
+        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag });
         this.emit();
         break;
       }
@@ -541,6 +571,7 @@ export class LiveKitEngine implements MediaEngine {
     entryEffect?: string;
     frame?: string;
     bubble?: string;
+    displayTag?: string;
   } {
     const meta = this.parseMeta(p);
     const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
@@ -582,6 +613,12 @@ export class LiveKitEngine implements MediaEngine {
         p.identity === this.selfIdentity
           ? loadAccessories().equipped['bubble']
           : liveLook?.bubble,
+      // TAG escolhida (só o UID 1 escolhe): a minha é lida na hora; a dos
+      // outros vem do 'look' ao vivo (vale na hora, sem reentrar).
+      displayTag:
+        p.identity === this.selfIdentity
+          ? (this.profile.displayTag ?? undefined)
+          : liveLook?.displayTag,
     };
   }
 
@@ -711,6 +748,9 @@ export class LiveKitEngine implements MediaEngine {
         meta: this.metaFromParticipant(p),
         stream: this.streams.get(p.identity) ?? null,
         speaking: p.isSpeaking,
+        // Nível de áudio em degraus de 0.25: a onda segue a voz sem
+        // redesenhar a tela a cada tick do analisador.
+        audioLevel: p.isSpeaking ? Math.round((p.audioLevel ?? 0) * 4) / 4 : 0,
       };
     });
     // Assentos de palco: quem tem assento atribuído usa ele; quem está no

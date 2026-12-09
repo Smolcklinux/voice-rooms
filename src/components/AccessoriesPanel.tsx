@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
-import { ACCESSORY_CATEGORIES, refreshUnlockedAccessories, unlockLabel, type AccessoryItem } from '../lib/accessories';
+import { ACCESSORY_CATEGORIES, refreshUnlockedAccessories, type AccessoryItem } from '../lib/accessories';
 import {
   isOwned,
   loadAccessories,
   loadDayProgress,
-  ownAccessory,
   saveAccessories,
   toggleEquip,
   type AccessoriesState,
@@ -15,22 +14,17 @@ import { syncEquippedLook } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 
 /**
- * Meus acessórios: inventário com 6 abas (Luz traseira, Molduras, Efeitos
- * de Entrada, Assento de Mic, Cartões de Sala, Janela de bate-papo).
- * Arte original em CSS — nada copiado do SoulChill. Regras: um acessório
- * por categoria por vez; tocar veste, tocar de novo remove. Acessórios
- * ganhos subindo de nível, completando o ciclo de tarefas ou na loja
- * (simulada, com moedas — sem pagamento real). FAQ dentro da tela.
+ * Meus acessórios: a mochila do usuário. Mostra SÓ os acessórios que ele
+ * já tem (ganhos subindo de nível, completando o ciclo de tarefas ou
+ * comprados na Loja) para vestir ou remover. Nada à venda aqui: comprar
+ * é só na Loja (ShopPanel). Regras: um acessório por categoria por vez;
+ * tocar veste, tocar de novo remove.
  */
 export default function AccessoriesPanel({
   profile,
-  coins,
-  onCoinsChange,
   onClose,
 }: {
   profile: Profile;
-  coins: number;
-  onCoinsChange: (n: number) => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState(ACCESSORY_CATEGORIES[0].id);
@@ -43,7 +37,7 @@ export default function AccessoriesPanel({
     const day = loadDayProgress();
     const cycleDone = day.rewardsGranted || day.hearts >= 60;
     const current = loadAccessories();
-    const next = refreshUnlockedAccessories(level, cycleDone, current);
+    const next = refreshUnlockedAccessories(level, cycleDone, current, profile.uid);
     if (next !== current) {
       saveAccessories(next);
       setState(next);
@@ -58,29 +52,10 @@ export default function AccessoriesPanel({
 
   const category = ACCESSORY_CATEGORIES.find((c) => c.id === tab) ?? ACCESSORY_CATEGORIES[0];
 
+  // Mochila: só o que o usuário já tem. O que ele não tem fica na Loja.
+  const ownedItems = category.items.filter((item) => isOwned(tab, item.id));
+
   const tap = (item: AccessoryItem) => {
-    if (!isOwned(tab, item.id)) {
-      if (item.unlock.type === 'shop') {
-        if (coins < item.unlock.price) {
-          showToast('Moedas insuficientes para comprar este acessório.');
-          return;
-        }
-        onCoinsChange(coins - item.unlock.price);
-        ownAccessory(tab, item.id);
-        setState(loadAccessories());
-        showToast(`${item.name} comprado na loja (simulada).`);
-        return;
-      }
-      if (item.unlock.type === 'level') {
-        showToast(`Chegue ao nível ${item.unlock.level} para ganhar este acessório.`);
-        return;
-      }
-      if (item.unlock.type === 'cycle') {
-        showToast('Complete o ciclo de tarefas (60 corações em 3 dias) para ganhar este acessório.');
-        return;
-      }
-      return;
-    }
     const next = toggleEquip(tab, item.id);
     setState(next);
     // Nuvem (migração 015): o visual vestido aparece nos outros aparelhos.
@@ -151,66 +126,62 @@ export default function AccessoriesPanel({
         )}
 
         <p className="text-sm text-faint/70">{category.hint}</p>
-        <div className="mt-3 grid grid-cols-2 gap-3">
-          {category.items.map((item) => {
-            const owned = isOwned(tab, item.id);
-            const equipped = state.equipped[tab] === item.id;
-            const locked = !owned;
-            return (
-              <button
-                key={item.id}
-                onClick={() => tap(item)}
-                data-testid={`accessory-${item.id}`}
-                className={`flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 active:scale-95 ${
-                  equipped ? 'ring-brand' : 'ring-paper/10'
-                } ${locked ? 'opacity-70' : ''}`}
-              >
-                {/* Prévia animada: moldura mostra o anel no avatar de verdade;
-                    balão mostra o texto dentro do balão; o resto usa o fundo. */}
-                {tab === 'frame' ? (
-                  <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
-                    <AvatarBadge
-                      name={profile.name}
-                      color={profile.color}
-                      size={52}
-                      fontSize={22}
-                      imageUrl={profile.avatarUrl}
-                      frameId={item.id}
-                    />
-                  </span>
-                ) : (
-                  <span
-                    className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
-                    style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
-                  >
-                    {item.badge}
-                    {locked && (
-                      <span className="ml-2 flex h-6 w-6 items-center justify-center rounded-full bg-ink/60">
-                        <Icon name="lock" size={12} />
-                      </span>
-                    )}
-                  </span>
-                )}
-                <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
-                <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
-                <span
-                  className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
-                    equipped
-                      ? 'bg-brand text-paper'
-                      : owned
-                        ? 'bg-paper/10 text-paper ring-1 ring-paper/20'
-                        : 'bg-paper/5 text-faint ring-1 ring-paper/10'
+        {ownedItems.length === 0 ? (
+          <div className="mt-6 rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
+            <p className="font-bold text-paper">Você ainda não tem nada aqui.</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/70">
+              Ganhe acessórios subindo de nível, completando o ciclo de tarefas ou comprando na Loja.
+            </p>
+          </div>
+        ) : (
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            {ownedItems.map((item) => {
+              const equipped = state.equipped[tab] === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => tap(item)}
+                  data-testid={`accessory-${item.id}`}
+                  className={`flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 active:scale-95 ${
+                    equipped ? 'ring-brand' : 'ring-paper/10'
                   }`}
                 >
-                  {equipped ? 'Vestido — toque para remover' : owned ? 'Vestir' : unlockLabel(item)}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-        <p className="mt-4 text-center text-xs text-faint/50">
-          Seu nível: {level} • Moedas: {coins.toLocaleString('pt-BR')}
-        </p>
+                  {/* Prévia animada: moldura mostra o anel no avatar de verdade;
+                      balão mostra o texto dentro do balão; o resto usa o fundo. */}
+                  {tab === 'frame' ? (
+                    <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
+                      <AvatarBadge
+                        name={profile.name}
+                        color={profile.color}
+                        size={52}
+                        fontSize={22}
+                        imageUrl={profile.avatarUrl}
+                        frameId={item.id}
+                      />
+                    </span>
+                  ) : (
+                    <span
+                      className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
+                      style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                  <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
+                  <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
+                  <span
+                    className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
+                      equipped ? 'bg-brand text-paper' : 'bg-paper/10 text-paper ring-1 ring-paper/20'
+                    }`}
+                  >
+                    {equipped ? 'Vestido — toque para remover' : 'Vestir'}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        <p className="mt-4 text-center text-xs text-faint/50">Seu nível: {level}</p>
         {tab === 'frame' && (
           <p className="mt-2 text-center text-xs text-faint/50">
             Molduras animadas por artistas do LottieFiles, licença gratuita.

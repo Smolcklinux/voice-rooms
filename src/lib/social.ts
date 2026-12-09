@@ -44,6 +44,8 @@ export interface Contact {
   frameId?: string;
   /** Balão de chat vestido (migração 015 — vem da nuvem). */
   bubbleId?: string;
+  /** TAG escolhida para exibir (migração 016 — vem da nuvem). null = automática. */
+  displayTag?: string | null;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;
@@ -1014,6 +1016,18 @@ export function setUnread(key: string, n: number): void {
   if (n <= 0) delete all[key];
   else all[key] = n;
   store.setJson(KEYS.unread, all);
+}
+
+/** Soma 1 nas não lidas de uma chave (ex.: `dm:<uid>`). */
+export function bumpUnread(key: string): void {
+  const all = loadUnread();
+  all[key] = (all[key] ?? 0) + 1;
+  store.setJson(KEYS.unread, all);
+}
+
+/** Total de mensagens não lidas (todas as chaves). */
+export function totalUnread(): number {
+  return Object.values(loadUnread()).reduce((a, b) => a + b, 0);
 }
 
 export function recordJoinedRoom(code: string): void {

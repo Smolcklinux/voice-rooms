@@ -17,7 +17,8 @@ export type Unlock =
   | { type: 'free' }
   | { type: 'level'; level: number }
   | { type: 'cycle' }
-  | { type: 'shop'; price: number };
+  | { type: 'shop'; price: number }
+  | { type: 'exclusive'; uid: string };
 
 export interface AccessoryItem {
   id: string;
@@ -76,6 +77,10 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-lottie-asas', name: 'Moldura alada dourada', desc: 'Anel dourado com asas e estrela, animado. Arte do LottieFiles.', unlock: { type: 'shop', price: 600 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#b45309)', fg: '#1e1710', lottie: 'asas.json' },
       { id: 'frame-lottie-estrelas', name: 'Moldura de estrelas douradas', desc: 'Anel dourado com estrelas cintilando. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#92400e)', fg: '#1e1710', lottie: 'estrelas.json' },
       { id: 'frame-lottie-real', name: 'Moldura real dourada', desc: 'Anel dourado com espirais e estrelas. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', lottie: 'real.json' },
+      { id: 'frame-lottie-neon-rosa', name: 'Moldura neon rosa', desc: 'Anel neon rosa, ciano e branco girando. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 650 }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#22d3ee)', lottie: 'anel-neon-rosa.json' },
+      { id: 'frame-lottie-por-do-sol', name: 'Moldura pôr do sol', desc: 'Anel em gradiente de pôr do sol se desenhando. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 750 }, badge: 'Você', bg: 'linear-gradient(135deg,#f97316,#a855f7)', lottie: 'anel-por-do-sol.json' },
+      { id: 'frame-lottie-anel-duplo', name: 'Moldura anel duplo', desc: 'Dois anéis girando em sentidos opostos. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 850 }, badge: 'Você', bg: 'linear-gradient(135deg,#8b5cf6,#ec4899)', lottie: 'anel-duplo.json' },
+      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Só para o dono do Fallou. Anel que troca de cor, asas e o selo Fallou Oficial em LED mudando de cor. Exclusiva, não está à venda.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', lottie: 'oficial-led.json' },
     ],
   },
   {
@@ -137,11 +142,12 @@ export function defaultOwned(): Record<string, string[]> {
   return out;
 }
 
-/** Concede automaticamente os acessórios desbloqueados por nível ou ciclo. */
+/** Concede automaticamente os acessórios desbloqueados por nível, ciclo ou exclusividade (só o UID certo). */
 export function refreshUnlockedAccessories(
   level: number,
   cycleDone: boolean,
   state: { owned: Record<string, string[]>; equipped: Record<string, string> },
+  uid?: string,
 ): { owned: Record<string, string[]>; equipped: Record<string, string> } {
   const next: Record<string, string[]> = { ...state.owned };
   let changed = false;
@@ -152,7 +158,8 @@ export function refreshUnlockedAccessories(
       const ok =
         item.unlock.type === 'free' ||
         (item.unlock.type === 'level' && level >= item.unlock.level) ||
-        (item.unlock.type === 'cycle' && cycleDone);
+        (item.unlock.type === 'cycle' && cycleDone) ||
+        (item.unlock.type === 'exclusive' && uid !== undefined && item.unlock.uid === uid);
       if (ok) {
         next[cat.id] = [...list, item.id];
         changed = true;
@@ -172,6 +179,8 @@ export function unlockLabel(item: AccessoryItem): string {
       return 'Ciclo de tarefas';
     case 'shop':
       return `${item.unlock.price} moedas`;
+    case 'exclusive':
+      return 'Exclusivo';
   }
 }
 

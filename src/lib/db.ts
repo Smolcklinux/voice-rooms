@@ -60,6 +60,8 @@ interface DbProfileRow {
   equipped_frame?: string | null;
   /** Balão de chat vestido — migração 015. */
   equipped_bubble?: string | null;
+  /** TAG escolhida para exibir — migração 016. */
+  display_tag?: string | null;
 }
 
 interface DbMessageRow {
@@ -496,6 +498,22 @@ export async function listMessages(roomId: string, limit = 100): Promise<ChatMes
   }
 }
 
+/**
+ * Apaga as mensagens da sala mais antigas que `minutes` (padrão 15).
+ * O chat da sala é limpo sozinho para não sobrecarregar o servidor —
+ * quem está na sala roda a limpeza de tempos em tempos (best-effort).
+ */
+export async function deleteOldRoomMessages(roomId: string, minutes = 15): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    const cutoff = new Date(Date.now() - minutes * 60 * 1000).toISOString();
+    await sb.from('messages').delete().eq('room_id', roomId).lt('created_at', cutoff);
+  } catch {
+    // ignora — a limpeza tenta de novo na próxima vez
+  }
+}
+
 /** Envia a mensagem e devolve a linha salva (para exibir sem esperar o Realtime).
  * `opts.bubble`: balão de chat vestido de quem escreveu (migração 015) —
  * sem a coluna no banco, a inserção cai sem ela (best-effort). */
@@ -888,6 +906,22 @@ export async function getProfileByEmail(
   }
 }
 
+/**
+ * Todos os UIDs cadastrados (para a transmissão oficial: o que o UID 1
+ * manda no canal oficial chega na DM de cada conta).
+ */
+export async function listAllUids(): Promise<string[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  try {
+    const { data, error } = await sb.from('profiles').select('uid');
+    if (error || !data) return [];
+    return (data as { uid: number }[]).map((p) => String(p.uid));
+  } catch {
+    return [];
+  }
+}
+
 /** Sincroniza moedas/XP/nível do perfil (chamado quando mudam no app). */
 export async function syncCoinsXp(
   uid: string,
@@ -954,6 +988,18 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
     if (profile.age != null) {
       try {
         await sb.from('profiles').update({ age: profile.age }).eq('uid', Number(profile.uid));
+      } catch {
+        // ignora
+      }
+    }
+    // TAG escolhida separada e best-effort (coluna display_tag, migração 016).
+    // Sem a coluna, a TAG escolhida só vale neste aparelho até a migração.
+    if (profile.displayTag !== undefined) {
+      try {
+        await sb
+          .from('profiles')
+          .update({ display_tag: profile.displayTag ?? null })
+          .eq('uid', Number(profile.uid));
       } catch {
         // ignora
       }
@@ -1093,6 +1139,8 @@ export interface CloudContact {
   frameId?: string;
   /** Balão de chat vestido (migração 015). */
   bubbleId?: string;
+  /** TAG escolhida para exibir (migração 016). null = automática. */
+  displayTag?: string | null;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -1118,6 +1166,7 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     isAdmin: row.is_admin === true ? true : undefined,
     frameId: row.equipped_frame ?? undefined,
     bubbleId: row.equipped_bubble ?? undefined,
+    displayTag: row.display_tag ?? undefined,
   };
 }
 

@@ -11,8 +11,8 @@ import {
 } from './lib/auth';
 import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, syncCoinsXp } from './lib/db';
-import { isBlocked, markAppOpen, recordCallNote, recordContact, refreshBlockedFromCloud, setDmRequestHandler, setTasksOwner } from './lib/social';
+import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncCoinsXp } from './lib/db';
+import { bumpUnread, getContact, isBlocked, markAppOpen, recordCallNote, recordContact, refreshBlockedFromCloud, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
   callPeerId,
@@ -160,6 +160,37 @@ export default function App() {
     }
   }, [profile]);
 
+  /* ---------------- notificações de DM (item 13): assinatura global ----------------
+   * Antes, a DM só chegava ao vivo com a conversa aberta — sem contador e
+   * sem aviso. Agora o app assina as DMs na abertura: cada mensagem nova
+   * soma 1 nas não lidas (bolinha vermelha na aba Mensagem) e mostra um
+   * aviso "fulano te mandou uma mensagem" no topo da tela. A conversa
+   * aberta limpa o contador na hora (DmSheet). Quem eu bloqueei não avisa. */
+  const [dmToast, setDmToast] = useState<{ fromUid: string; name: string; text: string } | null>(null);
+  const [dmUnreadTotal, setDmUnreadTotal] = useState<number>(() => totalUnread());
+  useEffect(() => {
+    if (!profile) return;
+    setDmUnreadTotal(totalUnread());
+    const off = subscribeDirectMessages(profile.uid, (msg) => {
+      if (isBlocked(msg.fromUid)) return;
+      bumpUnread(`dm:${msg.fromUid}`);
+      setDmUnreadTotal(totalUnread());
+      window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));
+      const name = getContact(msg.fromUid)?.name ?? `UID ${msg.fromUid}`;
+      setDmToast({ fromUid: msg.fromUid, name, text: msg.text });
+      window.setTimeout(() => {
+        setDmToast((cur) => (cur && cur.fromUid === msg.fromUid ? null : cur));
+      }, 6000);
+    });
+    const refresh = () => setDmUnreadTotal(totalUnread());
+    window.addEventListener('fallou:dm-updated', refresh);
+    return () => {
+      off();
+      window.removeEventListener('fallou:dm-updated', refresh);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
   // Fatia 5 — convites de sala recebidos: busca os pendentes ao entrar e
   // assina os novos ao vivo. O modal aparece no lobby; dentro de uma sala,
   // o convite espera na fila até eu sair. Quem eu bloqueei não convida.
@@ -272,6 +303,7 @@ export default function App() {
   const goTab = (t: TabId) => {
     if (t === 'festa') setFestaTab('popularidade');
     setTab(t);
+    setDmUnreadTotal(totalUnread());
   };
 
   /* ---------------- chamada de voz 1 a 1 (item 8) ---------------- */
@@ -691,7 +723,22 @@ export default function App() {
           }}
         />
       )}
-      <BottomNav tab={tab} onTab={goTab} />
+      {dmToast && (
+        <button
+          onClick={() => {
+            setDmToast(null);
+            setTab('mensagem');
+            setDmUnreadTotal(totalUnread());
+          }}
+          className="fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98]"
+        >
+          <span className="block text-xs font-bold opacity-60">Nova mensagem</span>
+          <span className="block truncate text-sm">
+            <b>{dmToast.name}</b> te mandou uma mensagem{dmToast.text ? `: ${dmToast.text}` : ' de voz'}
+          </span>
+        </button>
+      )}
+      <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (
         <RoomInviteModal
           invite={currentRoomInvite}

@@ -408,6 +408,14 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
       photo = cloud?.avatarUrl ? normalizeGooglePhotoUrl(cloud.avatarUrl) : undefined;
     }
     if (!photo || photo === account.profile.avatarUrl) return null;
+    // Foto personalizada (ex.: enviada pelo AvatarPicker para o
+    // Cloudinary) nunca é sobrescrita pela foto do Google — era isso
+    // que fazia a foto do usuário "voltar" a cada abertura do app: o
+    // boot buscava a foto do Google e ela era diferente da personalizada.
+    // Só adota a foto do Google quando ainda não há foto ou quando a
+    // foto atual já é a do Google.
+    const current = account.profile.avatarUrl ?? '';
+    if (current && !current.includes('googleusercontent.com')) return null;
     const next: LocalAccount = {
       ...account,
       profile: { ...account.profile, avatarUrl: photo },

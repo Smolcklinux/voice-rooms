@@ -9,6 +9,8 @@ export interface PeerState {
   meta: PeerMeta;
   stream: MediaStream | null;
   speaking: boolean;
+  /** Nível de áudio ao vivo (0–1): a onda sonora segue a voz. */
+  audioLevel: number;
 }
 
 export interface LeaderboardEntry {
@@ -129,7 +131,7 @@ export class VoiceEngine {
     this.hostId = hostPeerId(this.roomCode);
 
     const selfMeta = this.makeMeta(8, false);
-    this.peers.set(this.selfId, { meta: selfMeta, stream: null, speaking: false });
+    this.peers.set(this.selfId, { meta: selfMeta, stream: null, speaking: false, audioLevel: 0 });
 
     // Servidor de sinalização: nuvem pública do PeerJS por padrão.
     // Para testes locais ou auto-hospedagem, dá para apontar outro
@@ -194,6 +196,8 @@ export class VoiceEngine {
       frame: loadAccessories().equipped['frame'],
       // Balão de chat vestido (loja, migração 015) — viaja junto.
       bubble: loadAccessories().equipped['bubble'],
+      // TAG escolhida para exibir (só o UID 1 escolhe) — viaja junto.
+      displayTag: this.profile.displayTag ?? undefined,
     };
   }
 
@@ -316,12 +320,12 @@ export class VoiceEngine {
         if (!this.peers.has(fromId)) {
           if (this.isHost) {
             meta.seat = this.assignSeat(meta.onStage);
-            this.peers.set(fromId, { meta, stream: null, speaking: false });
+            this.peers.set(fromId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.pushSystem(`${meta.name} entrou na sala`);
             this.broadcast({ type: 'peer-joined', meta });
             this.broadcastRoster();
           } else {
-            this.peers.set(fromId, { meta, stream: null, speaking: false });
+            this.peers.set(fromId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.emit();
           }
         }
@@ -348,7 +352,7 @@ export class VoiceEngine {
             // atualiza os dados (assento, palco/plateia, mic, câmera)
             existing.meta = { ...existing.meta, ...meta };
           } else {
-            this.peers.set(meta.peerId, { meta, stream: null, speaking: false });
+            this.peers.set(meta.peerId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.connectTo(meta.peerId);
             this.callPeer(meta.peerId);
           }
@@ -359,7 +363,7 @@ export class VoiceEngine {
       case 'peer-joined': {
         if (msg.meta.peerId === this.selfId) break;
         if (!this.peers.has(msg.meta.peerId)) {
-          this.peers.set(msg.meta.peerId, { meta: msg.meta, stream: null, speaking: false });
+          this.peers.set(msg.meta.peerId, { meta: msg.meta, stream: null, speaking: false, audioLevel: 0 });
           this.pushSystem(`${msg.meta.name} entrou na sala`);
           this.connectTo(msg.meta.peerId);
           this.callPeer(msg.meta.peerId);
@@ -400,6 +404,7 @@ export class VoiceEngine {
         if (p) {
           p.meta.frame = msg.frame;
           p.meta.bubble = msg.bubble;
+          p.meta.displayTag = msg.displayTag;
           this.emit();
         }
         break;
@@ -578,7 +583,8 @@ export class VoiceEngine {
   /**
    * Visual equipado ao vivo: lê moldura + balão na hora e transmite para
    * todo mundo na sala (mensagem 'look'). Quem recebe atualiza o avatar
-   * (moldura) e o balão das mensagens sem reentrar.
+   * (moldura) e o balão das mensagens sem reentrar. A TAG escolhida viaja
+   * junto no 'look' (só o UID 1 escolhe).
    */
   broadcastLook(): void {
     const self = this.peers.get(this.selfId);
@@ -586,9 +592,10 @@ export class VoiceEngine {
       const equipped = loadAccessories().equipped;
       self.meta.frame = equipped['frame'];
       self.meta.bubble = equipped['bubble'];
+      self.meta.displayTag = this.profile.displayTag ?? undefined;
     }
     const equipped = loadAccessories().equipped;
-    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'] });
+    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'], displayTag: this.profile.displayTag ?? undefined });
     this.emit();
   }
 
@@ -901,6 +908,7 @@ export class VoiceEngine {
         const state = this.peers.get(id);
         if (!state) return;
         let speaking = false;
+        let level = 0;
         if (stream && state.meta.micOn) {
           if (!this.analysers.has(id)) this.attachAnalyser(id, stream);
           const analyser = this.analysers.get(id);
@@ -910,11 +918,17 @@ export class VoiceEngine {
             for (let i = 0; i < this.analyserData.length; i++) {
               sum += Math.abs(this.analyserData[i] - 128);
             }
-            speaking = sum / this.analyserData.length > 4;
+            const avg = sum / this.analyserData.length;
+            speaking = avg > 4;
+            // Nível 0–1 para a onda seguir a voz (em degraus de 0.25 para
+            // não redesenhar a tela a cada 150 ms sem necessidade).
+            level = speaking ? Math.min(1, avg / 24) : 0;
           }
         }
-        if (state.speaking !== speaking) {
+        const bucket = Math.round(level * 4) / 4;
+        if (state.speaking !== speaking || state.audioLevel !== bucket) {
           state.speaking = speaking;
+          state.audioLevel = bucket;
           changed = true;
         }
       };

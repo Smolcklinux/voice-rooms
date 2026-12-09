@@ -40,6 +40,11 @@ export interface Profile {
   /** Balão de chat vestido (id do catálogo de acessórios) — viaja na nuvem
    * (profiles.equipped_bubble, migração 015). */
   bubbleId?: string;
+  /** TAG escolhida para exibir (só o UID 1 escolhe, no próprio perfil):
+   * 'oficial' | 'admin' | 'staff' | 'moderador' | 'none' (esconde a TAG).
+   * null/ausente = TAG automática do cargo. Viaja na nuvem
+   * (profiles.display_tag, migração 016) e no 'look' da sala. */
+  displayTag?: string | null;
   /** Fotos de capa do perfil (até 3, URLs do Cloudinary) — carrossel na página de perfil. */
   coverPhotos?: string[];
   /** Assinatura do perfil (texto livre, até 140 caracteres). */
@@ -107,6 +112,9 @@ export interface PeerMeta {
    * vivo da mensagem 'look' do wire; mensagens sem balão próprio usam
    * este como fallback. */
   bubble?: string;
+  /** TAG escolhida pelo usuário para exibir (só o UID 1 escolhe) — viaja no
+   * hello/roster e no 'look' do wire, como a moldura e o balão. */
+  displayTag?: string;
 }
 
 export interface ChatMessage {
@@ -168,7 +176,7 @@ export type WireMessage =
    * o participante (avatar com moldura e balão das mensagens). Também é
    * enviado ao entrar na sala e quando alguém novo entra, para não
    * depender do meta do token LiveKit (que fica em cache ~55 min). */
-  | { type: 'look'; peerId: string; frame?: string; bubble?: string }
+  | { type: 'look'; peerId: string; frame?: string; bubble?: string; displayTag?: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */

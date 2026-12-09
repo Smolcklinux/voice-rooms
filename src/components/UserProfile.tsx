@@ -26,7 +26,7 @@ import { getRemark } from '../lib/remarks';
 import { requestCall } from '../lib/call';
 import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
-import { profileTagFor } from '../lib/staff';
+import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { RoomCover } from './RoomCover';
@@ -99,6 +99,7 @@ export default function UserProfile({
   const [bioDraft, setBioDraft] = useState('');
   const [newTag, setNewTag] = useState('');
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [showTagPicker, setShowTagPicker] = useState(false);
   const [showPhotoSource, setShowPhotoSource] = useState(false);
   const [toast, setToast] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -437,15 +438,39 @@ export default function UserProfile({
             </p>
             <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
             {(() => {
-              const staffTag = profileTagFor(person.uid);
-              return staffTag ? (
+              const staffTag = profileTagFor(person.uid, person.displayTag);
+              // Só o UID 1 escolhe a TAG: tocar na TAG/medalha abre o seletor.
+              const canPickTag = isMe && person.uid === '1';
+              if (!staffTag) {
+                return canPickTag ? (
+                  <button
+                    onClick={() => setShowTagPicker(true)}
+                    className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-faint/60 ring-1 ring-paper/20 active:scale-95"
+                  >
+                    Escolher TAG
+                  </button>
+                ) : null;
+              }
+              const inner = (
+                <>
+                  <Icon name={staffTag.medal} size={11} className="mr-1 shrink-0" />
+                  {staffTag.label}
+                </>
+              );
+              return canPickTag ? (
+                <button
+                  onClick={() => setShowTagPicker(true)}
+                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-black uppercase tracking-wide text-white active:scale-95`}
+                >
+                  {inner}
+                </button>
+              ) : (
                 <span
                   className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-black uppercase tracking-wide text-white`}
                 >
-                  <Icon name={staffTag.medal} size={11} className="mr-1 shrink-0" />
-                  {staffTag.label}
+                  {inner}
                 </span>
-              ) : null;
+              );
             })()}
             {isMe && (
               <button
@@ -925,6 +950,51 @@ export default function UserProfile({
           }}
           onClose={() => setShowPhotoSource(false)}
         />
+      )}
+
+      {/* Seletor de TAG (só o UID 1, no próprio perfil): a TAG escolhida
+          aparece para todo mundo — no perfil e no chat da sala. */}
+      {showTagPicker && isMe && person.uid === '1' && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowTagPicker(false)}>
+          <div
+            className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-base font-bold text-paper">Qual TAG mostrar?</p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/70">
+              Todo mundo vê a TAG que você escolher — no seu perfil e no chat da sala.
+            </p>
+            <div className="mt-4 space-y-2">
+              {DISPLAY_TAG_OPTIONS.map((opt) => {
+                const current = person.displayTag ?? 'auto';
+                const active = current === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    onClick={() => {
+                      const displayTag = opt.id === 'auto' ? null : (opt.id as DisplayTagId);
+                      saveMyProfile({ ...me, displayTag });
+                      setShowTagPicker(false);
+                      showToast(
+                        opt.id === 'none'
+                          ? 'TAG escondida — você aparece como usuário comum.'
+                          : opt.id === 'auto'
+                            ? 'TAG automática.'
+                            : `TAG "${opt.label}" ativada para todo mundo.`,
+                      );
+                    }}
+                    className={`w-full rounded-xl px-4 py-3 text-left text-sm font-bold active:scale-[0.98] ${
+                      active ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/15'
+                    }`}
+                  >
+                    {opt.label}
+                    {active ? ' (atual)' : ''}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

@@ -484,6 +484,7 @@ export function AvatarBadge({
   fontSize,
   imageUrl,
   frameId,
+  fill,
 }: {
   name: string;
   color: string;
@@ -491,6 +492,8 @@ export function AvatarBadge({
   fontSize?: number;
   imageUrl?: string;
   frameId?: string;
+  /** Preenche o pai (ex.: a cadeira do palco) em vez de ter tamanho fixo. */
+  fill?: boolean;
 }) {
   const initial = (name.trim().charAt(0) || 'F').toUpperCase();
   // Cor sempre válida: sem ela o círculo ficava transparente e sumia.
@@ -513,7 +516,7 @@ export function AvatarBadge({
     const lottieFile = frameLottieFor(frameId);
     if (lottieFile) {
       return (
-        <span className="avatar-frame avatar-frame-lottie">
+        <span className={`avatar-frame avatar-frame-lottie ${fill ? 'h-full w-full' : ''}`}>
           {badge}
           <FrameLottieOverlay file={lottieFile} />
         </span>
@@ -524,7 +527,7 @@ export function AvatarBadge({
     const frameColor = frameColorFor(frameId);
     return (
       <span
-        className={`avatar-frame ${frameCls}`}
+        className={`avatar-frame ${frameCls} ${fill ? 'h-full w-full' : ''}`}
         style={
           frameColor
             ? ({ '--frame-color': frameColor } as CSSProperties)
@@ -538,7 +541,11 @@ export function AvatarBadge({
   return wrapWithFrame(
     <span
       className="relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-bold text-paper"
-      style={{ background: bg, width: size, height: size, fontSize: fontSize ?? size * 0.45 }}
+      style={
+        fill
+          ? { background: bg, width: '100%', height: '100%', fontSize: fontSize ?? '2rem' }
+          : { background: bg, width: size, height: size, fontSize: fontSize ?? size * 0.45 }
+      }
     >
       <span aria-hidden="true">{initial}</span>
       {showPhoto && (

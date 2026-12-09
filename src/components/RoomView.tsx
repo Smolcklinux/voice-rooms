@@ -122,13 +122,13 @@ function VideoTile({
   return (
     <div className="relative w-full">
       {peer.speaking && (
-        <>
-          <span className="speaking-wave pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist" />
-          <span
-            className="speaking-wave pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist"
-            style={{ animationDelay: '0.35s' }}
-          />
-        </>
+        <span
+          className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist transition-all duration-150 ease-linear"
+          style={{
+            transform: `scale(${1 + (peer.audioLevel ?? 0) * 0.18})`,
+            opacity: 0.45 + (peer.audioLevel ?? 0) * 0.55,
+          }}
+        />
       )}
       <button
         onClick={onSelect}
@@ -138,7 +138,9 @@ function VideoTile({
         } ${selected ? 'ring-brand' : ''}`}
         style={{ background: peer.meta.color + '33' }}
       >
-        <AvatarBadge name={peer.meta.name} color={peer.meta.color} size={48} fontSize={20} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} />
+        <span className="absolute inset-0">
+          <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill />
+        </span>
         {!isSelf && (
           <audio
             ref={(el) => {
@@ -175,8 +177,8 @@ type Tab = 'chat' | 'gifts';
 const REACTION_EMOJIS = ['❤️', '😂', '👏', '🔥', '😮', '🎉', '😍', '👍'];
 
 /** TAG da hierarquia da staff no chat da sala (medalha + texto), antes do nome. */
-function StaffChatTag({ uid, roomOwnerUid }: { uid?: string; roomOwnerUid?: string }) {
-  const tag = chatTagFor(uid, roomOwnerUid);
+function StaffChatTag({ uid, roomOwnerUid, displayTag }: { uid?: string; roomOwnerUid?: string; displayTag?: string | null }) {
+  const tag = chatTagFor(uid, roomOwnerUid, displayTag);
   if (!tag) return null;
   return (
     <span
@@ -553,7 +555,20 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   // Chat exibido: do Supabase quando a sala está no banco, senão via PeerJS.
   // Mensagens e participantes de quem eu bloqueei não aparecem.
   const chatRaw = sbChat ?? snap?.chat ?? [];
-  const chat = chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid));
+  // Aviso do Fallou Oficial no topo do chat da sala (só no chat da nuvem):
+  // as mensagens são apagadas sozinhas a cada 15 minutos.
+  const chatNotice: ChatMessage | null = sbChat
+    ? {
+        id: 'chat-cleanup-notice',
+        from: 'Fallou Oficial',
+        avatar: 'F',
+        color: '#f59e0b',
+        text: 'Aviso do Fallou Oficial: as mensagens desta sala são apagadas automaticamente a cada 15 minutos, para não sobrecarregar o servidor.',
+        at: 0,
+        system: true,
+      }
+    : null;
+  const chat = [...(chatNotice ? [chatNotice] : []), ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid))];
   const peersRaw = snap?.peers ?? [];
   const peers = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
   // Fatia 4: o onGift (criado uma vez) lê os participantes por este ref.
@@ -760,18 +775,26 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
   // a ser compartilhado entre aparelhos, com Realtime e polling de fallback.
   // Sem Supabase (ou sala só local), o chat continua via PeerJS. Voz/vídeo
   // não mudam: continuam P2P pelo engine.
+  // Chat da sala apaga sozinho a cada 15 minutos (para não sobrecarregar
+  // o servidor): só mostra mensagens recentes e limpa as antigas no banco.
+  const CHAT_TTL_MS = 15 * 60 * 1000;
+  const freshOnly = (msgs: ChatMessage[]) => msgs.filter((m) => Date.now() - m.at < CHAT_TTL_MS);
   useEffect(() => {
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     const roomId = room.dbId;
     void db.joinRoom(roomId, profile.uid, profile.name, isHost);
+    void db.deleteOldRoomMessages(roomId);
     void db.listMessages(roomId).then((msgs) => {
-      if (msgs) setSbChat(msgs);
+      if (msgs) setSbChat(freshOnly(msgs));
     });
+    const cleanupId = window.setInterval(() => {
+      void db.deleteOldRoomMessages(roomId);
+    }, 60000);
     let pollId: number | undefined;
     const fallbackTimer = window.setTimeout(() => {
       pollId = window.setInterval(() => {
         void db.listMessages(roomId).then((msgs) => {
-          if (msgs) setSbChat(msgs);
+          if (msgs) setSbChat(freshOnly(msgs));
         });
       }, 5000);
     }, 3000);
@@ -793,6 +816,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     );
     return () => {
       window.clearTimeout(fallbackTimer);
+      window.clearInterval(cleanupId);
       if (pollId !== undefined) window.clearInterval(pollId);
       unsubscribe();
       void db.leaveRoom(roomId, profile.uid);
@@ -1567,14 +1591,23 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                     Ninguém falou nada ainda. Diga oi!
                   </p>
                 )}
-                {chat.map((m) =>
-                  m.system ? (
-                    <p key={m.id} className="py-1 text-center text-xs text-mist/70">
-                      {m.text}
-                    </p>
-                  ) : (
+                {chat.map((m) => {
+                  if (m.system) {
+                    return (
+                      <p key={m.id} className="py-1 text-center text-xs text-mist/70">
+                        {m.text}
+                      </p>
+                    );
+                  }
+                  // Balão ao vivo de quem falou: mensagem sem balão próprio
+                  // (enviada antes de vestir, ou por um caminho que não levou
+                  // o balão) usa o balão que a pessoa está vestindo agora —
+                  // o mesmo que o wire já faz ao receber.
+                  const bubble =
+                    m.bubble ?? peers.find((p) => p.meta.uid === m.uid)?.meta.bubble;
+                  return (
                     <div key={m.id} className="py-1 text-sm leading-snug">
-                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} />
+                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={peers.find((p) => p.meta.uid === m.uid)?.meta.displayTag} />
                       <span style={{ color: m.color }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
                         {m.level ? ` • Nv.${m.level}` : ''}:
@@ -1583,10 +1616,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                         <span className="mt-0.5 block">
                           <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
                         </span>
-                      ) : bubbleClassFor(m.bubble) || bubbleStyleFor(m.bubble) ? (
+                      ) : bubbleClassFor(bubble) || bubbleStyleFor(bubble) ? (
                         <span
-                          className={`inline-block rounded-xl px-2.5 py-1 ${bubbleClassFor(m.bubble)}`}
-                          style={bubbleStyleFor(m.bubble)}
+                          className={`inline-block rounded-xl px-2.5 py-1 ${bubbleClassFor(bubble)}`}
+                          style={bubbleStyleFor(bubble)}
                         >
                           {m.text}
                         </span>
@@ -1594,8 +1627,8 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
                         <span className="text-paper">{m.text}</span>
                       )}
                     </div>
-                  ),
-                )}
+                  );
+                })}
                 <div ref={chatEndRef} />
               </div>
               <p className="border-t border-paper/10 py-2 text-center text-xs text-faint/50">
@@ -2058,7 +2091,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         <ShopPanel coins={coins} onCoinsChange={onCoinsChange} onClose={() => setFunPanel('none')} />
       )}
       {funPanel === 'accessories' && (
-        <AccessoriesPanel profile={profile} coins={coins} onCoinsChange={onCoinsChange} onClose={() => setFunPanel('none')} />
+        <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} />
       )}
       {funPanel === 'tasks' && (
         <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setFunPanel('none')} />

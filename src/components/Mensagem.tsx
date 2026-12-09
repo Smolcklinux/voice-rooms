@@ -25,10 +25,12 @@ import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { displayName, getRemark } from '../lib/remarks';
 import {
   getLastRoomMessageOnCloud,
+  listAllUids,
   listDirectMessages,
   listJoinedRoomsOnCloud,
   listMessages,
   markDirectMessagesRead,
+  sendDirectMessage,
   subscribeDirectMessages,
 } from '../lib/db';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
@@ -57,6 +59,27 @@ interface Thread {
 
 const OFFICIAL_WELCOME =
   'Bem-vindo ao Fallou Chat Voice! Aqui você recebe avisos do app. As conversas com pessoas aparecem quando você conhece alguém nas salas ou no Momento.';
+
+/** Transmissões oficiais já enviadas pelo UID 1 (guardadas neste aparelho). */
+const OFFICIAL_SENT_KEY = 'fallou.official.sent.v1';
+function loadOfficialSent(): { id: string; text: string; at: number }[] {
+  try {
+    const raw = localStorage.getItem(OFFICIAL_SENT_KEY);
+    const list = raw ? JSON.parse(raw) : [];
+    return Array.isArray(list) ? list.filter((x) => x && typeof x.text === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+function saveOfficialSent(text: string): { id: string; text: string; at: number } {
+  const item = { id: `official-${Date.now()}`, text, at: Date.now() };
+  try {
+    localStorage.setItem(OFFICIAL_SENT_KEY, JSON.stringify([...loadOfficialSent(), item].slice(-50)));
+  } catch {
+    // ignora — a transmissão segue para as DMs mesmo assim
+  }
+  return item;
+}
 
 /**
  * Aba Mensagem: conversas REAIS — nada inventado.
@@ -186,6 +209,7 @@ export default function Mensagem({
     if ((unread[t.key] ?? 0) > 0) {
       setUnread(t.key, 0);
       setUnreadState(loadUnread());
+      window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: t.contact?.uid } }));
     }
   };
 
@@ -485,6 +509,7 @@ function ThreadView({
   const [messages, setMessages] = useState<ThreadMsg[]>([]);
   const [loading, setLoading] = useState(thread.kind === 'room');
   const [text, setText] = useState('');
+  const [sendingOfficial, setSendingOfficial] = useState(false);
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
@@ -505,7 +530,13 @@ function ThreadView({
 
   useEffect(() => {
     if (thread.kind === 'official') {
-      setMessages([{ id: 'official-1', from: 'Fallou', text: OFFICIAL_WELCOME, at: Date.now() }]);
+      // Aviso de boas-vindas + transmissões oficiais que o UID 1 já enviou
+      // (guardadas neste aparelho — a transmissão chega na DM de cada conta).
+      const sent = loadOfficialSent();
+      setMessages([
+        { id: 'official-1', from: 'Fallou', text: OFFICIAL_WELCOME, at: Date.now() },
+        ...sent.map((s) => ({ id: s.id, fromUid: profile.uid, from: 'Fallou Oficial', text: s.text, at: s.at })),
+      ]);
       return;
     }
     if (thread.kind === 'dm' && thread.contact) {
@@ -547,6 +578,10 @@ function ThreadView({
           ];
         });
         void markDirectMessagesRead(c.uid, profile.uid);
+        // A conversa está aberta: zera o contador de não lidas na hora
+        // (a assinatura global do App já somou 1 — este limpa depois dela).
+        setUnread(`dm:${c.uid}`, 0);
+        window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: c.uid } }));
       });
     }
     if (thread.kind === 'room' && thread.room?.dbId) {
@@ -593,6 +628,28 @@ function ThreadView({
   }, [thread.kind, thread.contact?.uid]);
 
   const send = () => {
+    // Transmissão oficial (só o UID 1): o que eu mando aqui vai para a
+    // DM privada de todas as outras contas.
+    if (thread.kind === 'official') {
+      if (profile.uid !== '1') return;
+      const body = text.trim();
+      if (!body || sendingOfficial) return;
+      setSendingOfficial(true);
+      const item = saveOfficialSent(body);
+      setMessages((cur) => [
+        ...cur,
+        { id: item.id, fromUid: profile.uid, from: 'Fallou Oficial', text: body, at: item.at },
+      ]);
+      setText('');
+      void (async () => {
+        const uids = await listAllUids();
+        await Promise.all(
+          uids.filter((u) => u !== profile.uid).map((u) => sendDirectMessage(profile.uid, u, body)),
+        );
+        setSendingOfficial(false);
+      })();
+      return;
+    }
     if (thread.kind !== 'dm' || !thread.contact) return;
     const body = text.trim();
     if (!body) return;
@@ -774,6 +831,26 @@ function ThreadView({
             >
               Entrar na sala para conversar
             </button>
+          ) : thread.kind === 'official' && profile.uid === '1' ? (
+            <>
+              <input
+                value={text}
+                onChange={(e) => setText(e.target.value.slice(0, 500))}
+                placeholder="Transmitir para todos os usuários..."
+                className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') send();
+                }}
+              />
+              <button
+                onClick={send}
+                disabled={sendingOfficial}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-60"
+                aria-label="Transmitir"
+              >
+                <Icon name="send" size={18} />
+              </button>
+            </>
           ) : (
             <p className="w-full py-2 text-center text-xs text-faint/60">
               Este é o canal oficial do app — não recebe respostas.

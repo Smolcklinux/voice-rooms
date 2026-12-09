@@ -781,6 +781,7 @@ export default function EuTab({
             bio: profile.bio,
             tags: profile.tags,
             isAdmin: profile.isAdmin,
+            displayTag: profile.displayTag ?? undefined,
           }}
           me={profile}
           onBack={() => {
@@ -827,12 +828,7 @@ export default function EuTab({
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={() => setPanel('none')} />}
       {panel === 'accessories' && (
-        <AccessoriesPanel
-          profile={profile}
-          coins={coins}
-          onCoinsChange={onCoinsChange}
-          onClose={() => setPanel('none')}
-        />
+        <AccessoriesPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'avatar' && (
         <AvatarPicker profile={profile} onProfileChange={onProfileChange} onClose={() => setPanel('none')} />
