@@ -77,7 +77,7 @@ export class LiveKitEngine implements MediaEngine {
    * mensagem 'look' do canal de dados e vale mais que o meta do token
    * (que fica em cache ~55 min). Sem ele, a troca de moldura/balão no
    * meio da sessão só aparecia na próxima entrada. */
-  private lookByPeerId = new Map<string, { frame?: string; bubble?: string; displayTag?: string }>();
+  private lookByPeerId = new Map<string, { frame?: string; bubble?: string; displayTag?: string; wave?: string }>();
   /** MediaStream combinado (áudio + vídeo) por participante — estável, só troca as trilhas. */
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
@@ -342,6 +342,7 @@ export class LiveKitEngine implements MediaEngine {
       peerId: this.selfIdentity,
       frame: equipped['frame'],
       bubble: equipped['bubble'],
+      wave: equipped['wave'],
       displayTag: this.profile.displayTag ?? undefined,
     });
   }
@@ -453,7 +454,7 @@ export class LiveKitEngine implements MediaEngine {
         // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
         // o participante na hora, sem reentrar na sala.
         if (msg.peerId === this.selfIdentity) break;
-        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag });
+        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag, wave: msg.wave });
         this.emit();
         break;
       }
@@ -572,6 +573,7 @@ export class LiveKitEngine implements MediaEngine {
     frame?: string;
     bubble?: string;
     displayTag?: string;
+    wave?: string;
   } {
     const meta = this.parseMeta(p);
     const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
@@ -619,6 +621,12 @@ export class LiveKitEngine implements MediaEngine {
         p.identity === this.selfIdentity
           ? (this.profile.displayTag ?? undefined)
           : liveLook?.displayTag,
+      // Onda sonora vestida: a minha é lida na hora; a dos outros vem do
+      // 'look' ao vivo, como a moldura e o balão.
+      wave:
+        p.identity === this.selfIdentity
+          ? loadAccessories().equipped['wave']
+          : liveLook?.wave,
     };
   }
 

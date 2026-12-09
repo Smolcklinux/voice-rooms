@@ -1,33 +1,24 @@
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
-import {
-  loadWallet,
-  recordCrystalsSpentToday,
-  saveWallet,
-  spendCrystals,
-  type WalletState,
-} from '../lib/social';
+import { loadWallet, saveWallet, type WalletState } from '../lib/social';
 import { Icon } from './icons';
 
-type Currency = 'crystals' | 'gold' | 'coins';
+type Currency = 'crystals' | 'gold';
 
 const CRYSTAL_PACKS = [100, 500, 1000, 5000];
 const PAY_METHODS = ['PIX', 'Boleto', 'Google Pay'];
 
 /**
- * Minha carteira: abas cristal / ouros / moedas de jogo, saldo, bônus de
- * primeira recarga e opções de recarga (Boleto, PIX, Google Pay).
+ * Minha carteira: só CRISTAL e OURO. Cristal é a moeda da loja (recarga
+ * simulada); ouro é a moeda do jogo (presentes, tarefas e metas da sala).
+ * A moeda de jogo antiga foi removida — o saldo virou ouro na migração.
  * A recarga continua SIMULADA e rotulada como tal — nenhum pagamento real.
  */
 export default function WalletPanel({
   profile,
-  coins,
-  onCoinsChange,
   onClose,
 }: {
   profile: Profile;
-  coins: number;
-  onCoinsChange: (n: number) => void;
   onClose: () => void;
 }) {
   const [tab, setTab] = useState<Currency>('crystals');
@@ -62,33 +53,8 @@ export default function WalletPanel({
     );
   };
 
-  /** Troca moedas por ouros (100 moedas = 10 ouros), simulada. */
-  const exchangeCoins = () => {
-    if (coins < 100) {
-      showToast('Você precisa de pelo menos 100 moedas para trocar.');
-      return;
-    }
-    onCoinsChange(coins - 100);
-    update({ ...wallet, gold: wallet.gold + 10 });
-    showToast('Troca simulada: 100 moedas viraram 10 ouros.');
-  };
-
-  /** Troca cristais por moedas (1 cristal = 10 moedas). Conta para o exp diário. */
-  const exchangeCrystals = () => {
-    if (wallet.crystals < 10) {
-      showToast('Você precisa de pelo menos 10 cristais para trocar.');
-      return;
-    }
-    if (!spendCrystals(10)) return;
-    recordCrystalsSpentToday(10);
-    onCoinsChange(coins + 100);
-    setWallet(loadWallet());
-    showToast('Troca simulada: 10 cristais viraram 100 moedas.');
-  };
-
-  const balance =
-    tab === 'crystals' ? wallet.crystals : tab === 'gold' ? wallet.gold : coins;
-  const label = tab === 'crystals' ? 'cristais' : tab === 'gold' ? 'ouros' : 'moedas de jogo';
+  const balance = tab === 'crystals' ? wallet.crystals : wallet.gold;
+  const label = tab === 'crystals' ? 'cristais' : 'ouros';
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
@@ -109,7 +75,6 @@ export default function WalletPanel({
             [
               { id: 'crystals', label: 'Cristal' },
               { id: 'gold', label: 'Ouros' },
-              { id: 'coins', label: 'Moedas de jogo' },
             ] as { id: Currency; label: string }[]
           ).map((t) => (
             <button
@@ -185,42 +150,19 @@ export default function WalletPanel({
               Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece,
               qualquer que seja a forma escolhida ({method}).
             </p>
-            <button
-              onClick={exchangeCrystals}
-              className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
-            >
-              Trocar 10 cristais por 100 moedas
-            </button>
           </div>
         )}
 
         {tab === 'gold' && (
           <div className="mt-4">
             <p className="text-sm leading-relaxed text-faint/70">
-              Ouros são a moeda de troca do app: você consegue trocando moedas de jogo.
-            </p>
-            <button
-              onClick={exchangeCoins}
-              className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
-            >
-              Trocar 100 moedas por 10 ouros
-            </button>
-            <p className="mt-2 text-center text-xs text-faint/50">
-              Seu saldo de moedas: {coins.toLocaleString('pt-BR')}
-            </p>
-          </div>
-        )}
-
-        {tab === 'coins' && (
-          <div className="mt-4">
-            <p className="text-sm leading-relaxed text-faint/70">
-              Moedas de jogo: você ganha 1.000 ao criar a conta, em presentes e nas tarefas. Use para enviar
-              presentes nas salas e comprar acessórios na loja.
+              Ouros são a moeda do jogo: você ganha nas tarefas diárias, nas metas da sala e recebendo
+              presentes. Use para enviar presentes nas salas.
             </p>
             <p className="mt-3 text-sm text-mist">
               Total já gasto em presentes:{' '}
               <span className="font-bold text-paper">
-                {wallet.totalGiftSpent.toLocaleString('pt-BR')} moedas
+                {wallet.totalGiftSpent.toLocaleString('pt-BR')} ouros
               </span>
             </p>
           </div>

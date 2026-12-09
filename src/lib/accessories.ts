@@ -1,16 +1,26 @@
 import type { CSSProperties } from 'react';
+import { svgFrameFor as svgFrameByKey } from './svgFrames';
 
 /**
  * Catálogo de acessórios (Parte 3) — arte original em CSS/SVG, nada copiado
  * do SoulChill. Cada acessório é desenhado com gradientes e texto próprios.
  *
- * Categorias: Luz traseira, Molduras, Efeitos de Entrada, Assento de Mic,
- * Cartões de Sala e Janela de bate-papo. Um acessório por categoria por vez;
- * tocar veste, tocar de novo remove.
+ * Categorias: Luz traseira, Molduras, Ondas sonoras, Efeitos de Entrada,
+ * Assento de Mic, Cartões de Sala e Janela de bate-papo. Um acessório por
+ * categoria por vez; tocar veste, tocar de novo remove.
  *
- * Como se consegue: subindo de nível, completando o ciclo de tarefas
- * (60 corações em 3 dias) ou na loja (simulada, com moedas — sem pagamento
- * real). Os gratuitos já vêm com a conta.
+ * Como se consegue: coletando na aba de Nível (itens de nível), completando
+ * o ciclo de tarefas (60 corações em 3 dias) ou na loja (simulada, com
+ * CRISTAIS — sem pagamento real). Os gratuitos já vêm com a conta.
+ *
+ * Molduras: nenhuma é permanente, exceto a Moldura Fallou Oficial (só o
+ * UID 1). Toda moldura tem prazo de validade — na loja, quem compra escolhe
+ * 1, 3, 7 ou 31 dias; a de nível coletada vale 7 dias. Quando expira, some
+ * da mochila (e sai da foto se estiver vestida).
+ *
+ * Molduras SVG (campo `svg`): arquivos enviados por Gabriel em 2026-12-09
+ * (zip com 10 molduras + css/molduras-animadas.css). Renderizadas INLINE
+ * no AvatarBadge com as animações do CSS — nunca em <img>.
  */
 
 export type Unlock =
@@ -37,6 +47,10 @@ export interface AccessoryItem {
    * gratuita do LottieFiles, renderizada por cima da foto no AvatarBadge.
    * Só para molduras; sem ele a moldura usa o anel CSS de sempre. */
   lottie?: string;
+  /** Chave do SVG animado (em src/lib/svgFrames.ts) da moldura — SVG
+   * enviado por Gabriel, renderizado INLINE no AvatarBadge (nunca em
+   * <img>, que bloqueia as animações CSS). Só para molduras. */
+  svg?: string;
 }
 
 export interface AccessoryCategory {
@@ -62,25 +76,37 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
   {
     id: 'frame',
     label: 'Molduras',
-    hint: 'Moldura ao redor do seu avatar.',
+    hint: 'Moldura ao redor do seu avatar. Toda moldura tem prazo — nenhuma é permanente, exceto a Oficial do ID 1.',
     items: [
-      { id: 'frame-simple', name: 'Moldura simples', desc: 'Uma borda limpa no seu avatar.', unlock: { type: 'free' }, badge: 'Você', bg: '#1c2534' },
       { id: 'frame-purple', name: 'Moldura roxa', desc: 'Roxo profundo, a cor do app.', unlock: { type: 'level', level: 2 }, badge: 'Você', bg: '#7c3aed' },
       { id: 'frame-gold', name: 'Moldura dourada', desc: 'Dourada, para quem subiu de nível.', unlock: { type: 'level', level: 5 }, badge: 'Você', bg: '#e0a93e', fg: '#1e1710' },
       { id: 'frame-hearts', name: 'Moldura de corações', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Você', bg: '#ec4899' },
       { id: 'frame-rainbow', name: 'Moldura arco-íris', desc: 'Todas as cores, para os mais dedicados.', unlock: { type: 'level', level: 10 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7)', animClass: 'avatar-frame-rainbow' },
-      { id: 'frame-neon', name: 'Moldura neon', desc: 'Brilho neon na loja.', unlock: { type: 'shop', price: 500 }, badge: 'Você', bg: '#0ea5e9' },
-      { id: 'frame-fofo', name: 'Moldura fofa', desc: 'Rosa com corações, pulsa de carinho. Animada.', unlock: { type: 'shop', price: 400 }, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#ec4899)', animClass: 'avatar-frame-fofo' },
-      { id: 'frame-ouro', name: 'Moldura dourada', desc: 'Dourado girando, para chamar atenção. Animada.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'avatar-frame-ouro' },
-      { id: 'frame-neon-vivo', name: 'Moldura neon viva', desc: 'Neon pulsante em volta da foto. Animada.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: '#0ea5e9', animClass: 'avatar-frame-neon' },
-      { id: 'frame-natal', name: 'Moldura de Natal', desc: 'Verde e vermelho de Natal com neve caindo. Animada.', unlock: { type: 'shop', price: 900 }, badge: 'Você', bg: 'linear-gradient(135deg,#166534,#dc2626)', animClass: 'avatar-frame-natal' },
-      { id: 'frame-lottie-asas', name: 'Moldura alada dourada', desc: 'Anel dourado com asas e estrela, animado. Arte do LottieFiles.', unlock: { type: 'shop', price: 600 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#b45309)', fg: '#1e1710', lottie: 'asas.json' },
-      { id: 'frame-lottie-estrelas', name: 'Moldura de estrelas douradas', desc: 'Anel dourado com estrelas cintilando. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 700 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#92400e)', fg: '#1e1710', lottie: 'estrelas.json' },
-      { id: 'frame-lottie-real', name: 'Moldura real dourada', desc: 'Anel dourado com espirais e estrelas. Animada. Arte do LottieFiles.', unlock: { type: 'shop', price: 800 }, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', lottie: 'real.json' },
-      { id: 'frame-lottie-neon-rosa', name: 'Moldura neon rosa', desc: 'Anel neon rosa, ciano e branco girando. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 650 }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#22d3ee)', lottie: 'anel-neon-rosa.json' },
-      { id: 'frame-lottie-por-do-sol', name: 'Moldura pôr do sol', desc: 'Anel em gradiente de pôr do sol se desenhando. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 750 }, badge: 'Você', bg: 'linear-gradient(135deg,#f97316,#a855f7)', lottie: 'anel-por-do-sol.json' },
-      { id: 'frame-lottie-anel-duplo', name: 'Moldura anel duplo', desc: 'Dois anéis girando em sentidos opostos. Animada. Criada pela IA Nemotron 3 Ultra.', unlock: { type: 'shop', price: 850 }, badge: 'Você', bg: 'linear-gradient(135deg,#8b5cf6,#ec4899)', lottie: 'anel-duplo.json' },
-      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Só para o dono do Fallou. Anel que troca de cor, asas e o selo Fallou Oficial em LED mudando de cor. Exclusiva, não está à venda.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', lottie: 'oficial-led.json' },
+      { id: 'frame-fofo', name: 'Moldura fofa', desc: 'Rosa com corações, pulsa de carinho. Animada.', unlock: { type: 'shop', price: 40 }, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#ec4899)', animClass: 'avatar-frame-fofo' },
+      { id: 'frame-neon-vivo', name: 'Moldura neon viva', desc: 'Neon pulsante em volta da foto. Animada.', unlock: { type: 'shop', price: 80 }, badge: 'Você', bg: '#0ea5e9', animClass: 'avatar-frame-neon' },
+      { id: 'frame-natal', name: 'Moldura de Natal', desc: 'Verde e vermelho de Natal com neve caindo. Animada.', unlock: { type: 'shop', price: 90 }, badge: 'Você', bg: 'linear-gradient(135deg,#166534,#dc2626)', animClass: 'avatar-frame-natal' },
+      { id: 'frame-svg-celestial', name: 'Coroa Celestial', desc: 'Coroa dourada com asas, VIP Lendário. Animada em SVG.', unlock: { type: 'shop', price: 90 }, badge: 'Você', bg: 'linear-gradient(135deg,#fde68a,#b45309)', fg: '#1e1710', svg: 'celestial' },
+      { id: 'frame-svg-cyber', name: 'Cyber-Neon Pulse', desc: 'Anel holográfico neon, Holo-Tech. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#22d3ee,#e879f9)', svg: 'cyber' },
+      { id: 'frame-svg-phoenix', name: 'Chama Abissal', desc: 'Chamas carmesim girando, Mítico. Animada em SVG.', unlock: { type: 'shop', price: 80 }, badge: 'Você', bg: 'linear-gradient(135deg,#991b1b,#f59e0b)', svg: 'phoenix' },
+      { id: 'frame-svg-reaper', name: 'Ceifador Sombrio', desc: 'Terror Épico, coroa sombria e sangue. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#475569,#0f172a)', svg: 'reaper' },
+      { id: 'frame-svg-abyss', name: 'Olho do Abismo', desc: 'Terror Místico, olho que pisca no escuro. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#059669,#581c87)', svg: 'abyss' },
+      { id: 'frame-svg-bloodmoon', name: 'Lua Sangrenta', desc: 'Terror Noturno, lua vermelha e morcegos. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#dc2626,#7f1d1d)', svg: 'bloodmoon' },
+      { id: 'frame-svg-wreath', name: 'Guirlanda Real', desc: 'Guirlanda de Natal com laço, Clássico. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#4ade80,#15803d)', svg: 'natal-wreath' },
+      { id: 'frame-svg-santa', name: 'Magia do Noel', desc: 'Gorro do Papai Noel e estrela, Festivo. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f8fafc)', svg: 'natal-santa' },
+      { id: 'frame-svg-frost', name: 'Cristal Polar', desc: 'Gelo azul cristalino, Glacial. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0284c7)', svg: 'natal-frost' },
+      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Só para o dono do Fallou. Anéis dourados girando, pet com fone no topo e placa Fallou Oficial embaixo. Exclusiva, não está à venda — e é a única moldura permanente do app.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', svg: 'oficial' },
+    ],
+  },
+  {
+    id: 'wave',
+    label: 'Ondas sonoras',
+    hint: 'O anel que pulsa ao redor da sua foto quando você fala no palco.',
+    items: [
+      { id: 'wave-neon', name: 'Onda neon', desc: 'Anel duplo ciano com brilho neon que respira com a sua voz.', unlock: { type: 'shop', price: 40 }, badge: 'Falando...', bg: 'linear-gradient(135deg,#22d3ee,#0ea5e9)', animClass: 'wave-ring-neon' },
+      { id: 'wave-ouro', name: 'Onda dourada', desc: 'Anel duplo dourado, quente e imponente, que cresce com a voz.', unlock: { type: 'shop', price: 50 }, badge: 'Falando...', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'wave-ring-ouro' },
+      { id: 'wave-arco-iris', name: 'Onda arco-íris', desc: 'Anel em arco-íris girando sem parar, com brilho que segue a voz.', unlock: { type: 'shop', price: 60 }, badge: 'Falando...', bg: 'linear-gradient(135deg,#ef4444,#f59e0b,#10b981,#3b82f6,#a855f7)', animClass: 'wave-ring-arco-iris' },
+      { id: 'wave-fogo', name: 'Onda de fogo', desc: 'Chamas laranja e vermelhas pulsando forte a cada palavra.', unlock: { type: 'shop', price: 50 }, badge: 'Falando...', bg: 'linear-gradient(135deg,#ef4444,#f97316)', animClass: 'wave-ring-fogo' },
+      { id: 'wave-gelo', name: 'Onda de gelo', desc: 'Anel duplo azul-gelo, frio e preciso, que vibra com a voz.', unlock: { type: 'shop', price: 40 }, badge: 'Falando...', bg: 'linear-gradient(135deg,#7dd3fc,#2563eb)', animClass: 'wave-ring-gelo' },
     ],
   },
   {
@@ -91,7 +117,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'entry-glow', name: 'Brilho dourado', desc: 'Um brilho dourado ao entrar.', unlock: { type: 'level', level: 3 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710' },
       { id: 'entry-stars', name: 'Chuva de estrelas', desc: 'Estrelas caindo na sua entrada.', unlock: { type: 'level', level: 8 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#312e81,#7c3aed)' },
       { id: 'entry-confetti', name: 'Confete', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#ec4899,#f59e0b)' },
-      { id: 'entry-wave', name: 'Onda', desc: 'Uma onda suave na loja.', unlock: { type: 'shop', price: 300 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#0ea5e9,#14b8a6)' },
+      { id: 'entry-wave', name: 'Onda', desc: 'Uma onda suave na loja.', unlock: { type: 'shop', price: 30 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#0ea5e9,#14b8a6)' },
     ],
   },
   {
@@ -101,7 +127,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
     items: [
       { id: 'seat-classic', name: 'Assento clássico', desc: 'O assento padrão do palco.', unlock: { type: 'free' }, badge: 'Nº 1', bg: '#1c2534' },
       { id: 'seat-neon', name: 'Assento neon', desc: 'Neon roxo no palco.', unlock: { type: 'level', level: 5 }, badge: 'Nº 1', bg: '#7c3aed' },
-      { id: 'seat-flames', name: 'Assento em chamas', desc: 'Chamas na loja.', unlock: { type: 'shop', price: 800 }, badge: 'Nº 1', bg: 'linear-gradient(135deg,#ef4444,#f59e0b)' },
+      { id: 'seat-flames', name: 'Assento em chamas', desc: 'Chamas na loja.', unlock: { type: 'shop', price: 80 }, badge: 'Nº 1', bg: 'linear-gradient(135deg,#ef4444,#f59e0b)' },
       { id: 'seat-throne', name: 'Trono dourado', desc: 'Um trono para quem chegou longe.', unlock: { type: 'level', level: 10 }, badge: 'Nº 1', bg: 'linear-gradient(135deg,#fbbf24,#b45309)', fg: '#1e1710' },
     ],
   },
@@ -113,7 +139,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'card-forest', name: 'Floresta', desc: 'Verde calmo para a sua sala.', unlock: { type: 'free' }, badge: 'Minha sala', bg: 'linear-gradient(135deg,#166534,#10b981)' },
       { id: 'card-stars', name: 'Noite estrelada', desc: 'O céu da noite na sua sala.', unlock: { type: 'level', level: 2 }, badge: 'Minha sala', bg: 'linear-gradient(135deg,#0b0f16,#312e81)' },
       { id: 'card-sunset', name: 'Pôr do sol', desc: 'O pôr do sol na sua sala.', unlock: { type: 'level', level: 5 }, badge: 'Minha sala', bg: 'linear-gradient(135deg,#f97316,#ec4899)' },
-      { id: 'card-ocean', name: 'Oceano', desc: 'O azul do mar na loja.', unlock: { type: 'shop', price: 400 }, badge: 'Minha sala', bg: 'linear-gradient(135deg,#0369a1,#38bdf8)' },
+      { id: 'card-ocean', name: 'Oceano', desc: 'O azul do mar na loja.', unlock: { type: 'shop', price: 40 }, badge: 'Minha sala', bg: 'linear-gradient(135deg,#0369a1,#38bdf8)' },
     ],
   },
   {
@@ -124,11 +150,11 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'bubble-default', name: 'Bolha padrão', desc: 'A bolha normal do chat.', unlock: { type: 'free' }, badge: 'Oi, tudo bem?', bg: '#232f42' },
       { id: 'bubble-green', name: 'Bolha verde', desc: 'Verde suave no chat.', unlock: { type: 'level', level: 2 }, badge: 'Oi, tudo bem?', bg: '#166534' },
       { id: 'bubble-purple', name: 'Bolha roxa', desc: 'Roxo profundo no chat.', unlock: { type: 'level', level: 5 }, badge: 'Oi, tudo bem?', bg: '#6d28d9' },
-      { id: 'bubble-pink', name: 'Bolha rosa', desc: 'Rosa na loja.', unlock: { type: 'shop', price: 200 }, badge: 'Oi, tudo bem?', bg: '#be185d' },
-      { id: 'bubble-fofo', name: 'Bolha fofa', desc: 'Rosa com corações flutuando. Animada.', unlock: { type: 'shop', price: 300 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fbcfe8,#f472b6)', fg: '#831843', animClass: 'chat-bubble-fofo' },
-      { id: 'bubble-ouro', name: 'Bolha dourada', desc: 'Dourado chamativo com brilho passando. Animada.', unlock: { type: 'shop', price: 600 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'chat-bubble-ouro' },
-      { id: 'bubble-neon', name: 'Bolha neon', desc: 'Neon pulsante, não passa despercebida. Animada.', unlock: { type: 'shop', price: 800 }, badge: 'Oi, tudo bem?', bg: '#0f172a', animClass: 'chat-bubble-neon' },
-      { id: 'bubble-natal', name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada.', unlock: { type: 'shop', price: 900 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
+      { id: 'bubble-pink', name: 'Bolha rosa', desc: 'Rosa na loja.', unlock: { type: 'shop', price: 20 }, badge: 'Oi, tudo bem?', bg: '#be185d' },
+      { id: 'bubble-fofo', name: 'Bolha fofa', desc: 'Rosa com corações flutuando. Animada.', unlock: { type: 'shop', price: 30 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fbcfe8,#f472b6)', fg: '#831843', animClass: 'chat-bubble-fofo' },
+      { id: 'bubble-ouro', name: 'Bolha dourada', desc: 'Dourado chamativo com brilho passando. Animada.', unlock: { type: 'shop', price: 60 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'chat-bubble-ouro' },
+      { id: 'bubble-neon', name: 'Bolha neon', desc: 'Neon pulsante, não passa despercebida. Animada.', unlock: { type: 'shop', price: 80 }, badge: 'Oi, tudo bem?', bg: '#0f172a', animClass: 'chat-bubble-neon' },
+      { id: 'bubble-natal', name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada.', unlock: { type: 'shop', price: 90 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
     ],
   },
 ];
@@ -142,9 +168,11 @@ export function defaultOwned(): Record<string, string[]> {
   return out;
 }
 
-/** Concede automaticamente os acessórios desbloqueados por nível, ciclo ou exclusividade (só o UID certo). */
+/** Concede automaticamente os acessórios gratuitos, de ciclo ou de
+ * exclusividade (só o UID certo). Itens de NÍVEL não entram aqui: eles
+ * precisam ser COLETADOS na aba de Nível (WealthLevel) e só depois vão
+ * para a mochila. */
 export function refreshUnlockedAccessories(
-  level: number,
   cycleDone: boolean,
   state: { owned: Record<string, string[]>; equipped: Record<string, string> },
   uid?: string,
@@ -157,7 +185,6 @@ export function refreshUnlockedAccessories(
       if (list.includes(item.id)) continue;
       const ok =
         item.unlock.type === 'free' ||
-        (item.unlock.type === 'level' && level >= item.unlock.level) ||
         (item.unlock.type === 'cycle' && cycleDone) ||
         (item.unlock.type === 'exclusive' && uid !== undefined && item.unlock.uid === uid);
       if (ok) {
@@ -169,6 +196,24 @@ export function refreshUnlockedAccessories(
   return changed ? { owned: next, equipped: state.equipped } : state;
 }
 
+/** Durações de compra das molduras (dias) e o multiplicador do preço base. */
+export const FRAME_DURATIONS: { days: number; mult: number }[] = [
+  { days: 1, mult: 1 },
+  { days: 3, mult: 2 },
+  { days: 7, mult: 4 },
+  { days: 31, mult: 10 },
+];
+
+/** Dias de validade de uma moldura de nível coletada na aba de Nível. */
+export const LEVEL_FRAME_DAYS = 7;
+
+/** Preço em cristais de uma moldura para a duração escolhida. */
+export function framePriceFor(item: AccessoryItem, days: number): number {
+  if (item.unlock.type !== 'shop') return 0;
+  const d = FRAME_DURATIONS.find((f) => f.days === days) ?? FRAME_DURATIONS[0];
+  return item.unlock.price * d.mult;
+}
+
 export function unlockLabel(item: AccessoryItem): string {
   switch (item.unlock.type) {
     case 'free':
@@ -178,7 +223,7 @@ export function unlockLabel(item: AccessoryItem): string {
     case 'cycle':
       return 'Ciclo de tarefas';
     case 'shop':
-      return `${item.unlock.price} moedas`;
+      return `${item.unlock.price} cristais`;
     case 'exclusive':
       return 'Exclusivo';
   }
@@ -210,19 +255,31 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 /**
  * Classe CSS da moldura de avatar vestida (id do catálogo). Molduras
  * novas (fofa/dourada/neon-viva/natal) são animadas; molduras antigas
- * ganham um anel estático na cor do item. Sem moldura = ''.
+ * ganham um anel estático na cor do item. Molduras SVG não usam anel CSS
+ * (o desenho do SVG já é o anel). Sem moldura = ''.
  */
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
-  return findAccessory('frame', frameId)?.animClass ?? 'avatar-frame-static';
+  const item = findAccessory('frame', frameId);
+  if (!item || item.svg) return '';
+  return item.animClass ?? 'avatar-frame-static';
 }
 
 /** Cor do anel estático (molduras antigas sem animação). */
 export function frameColorFor(frameId?: string | null): string | undefined {
   if (!frameId) return undefined;
   const item = findAccessory('frame', frameId);
-  if (!item || item.animClass) return undefined;
+  if (!item || item.animClass || item.svg) return undefined;
   return item.bg;
+}
+
+/**
+ * Texto do SVG animado da moldura vestida — só para as molduras SVG
+ * enviadas por Gabriel. O SVG é renderizado inline no AvatarBadge.
+ */
+export function frameSvgFor(frameId?: string | null): string | undefined {
+  if (!frameId) return undefined;
+  return svgFrameByKey(findAccessory('frame', frameId)?.svg);
 }
 
 /**
@@ -234,4 +291,21 @@ export function frameColorFor(frameId?: string | null): string | undefined {
 export function frameLottieFor(frameId?: string | null): string | undefined {
   if (!frameId) return undefined;
   return findAccessory('frame', frameId)?.lottie;
+}
+
+/** Classe CSS do anel da onda sonora vestida (id do catálogo). */
+export function waveClassFor(waveId?: string | null): string {
+  if (!waveId) return '';
+  return findAccessory('wave', waveId)?.animClass ?? '';
+}
+
+/** Texto curto do tempo restante de um item com prazo. */
+export function remainingLabel(expiresAt: number, now = Date.now()): string {
+  const ms = expiresAt - now;
+  if (ms <= 0) return 'expirado';
+  const days = Math.floor(ms / 86_400_000);
+  if (days >= 1) return days === 1 ? 'expira em 1 dia' : `expira em ${days} dias`;
+  const hours = Math.floor(ms / 3_600_000);
+  if (hours >= 1) return hours === 1 ? 'expira em 1 hora' : `expira em ${hours} horas`;
+  return 'expira em menos de 1 hora';
 }

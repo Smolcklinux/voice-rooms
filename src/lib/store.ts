@@ -35,7 +35,8 @@ export const KEYS = {
   legacyProfile: 'fallou.profile.v1',
   /** Avatares anteriores deste aparelho (URLs, mais recente primeiro) — p/ "Carregar foto existente". */
   avatarHistory: 'fallou.profile.avatarHistory.v1',
-  /** Saldo de moedas do usuário. */
+  /** Saldo antigo de moedas (removido do app) — só lido uma vez na
+   * migração para ouro (migrateCoinsToGold, em profile.ts). */
   coins: 'fallou.coins.v1',
   /** Código da única sala que o usuário pode ter. */
   myRoom: 'fallou.myroom.v1',

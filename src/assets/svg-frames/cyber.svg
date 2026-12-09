@@ -1,0 +1,62 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="cyberGrad_cyber" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#22d3ee"/>
+                <stop offset="50%" stop-color="#818cf8"/>
+                <stop offset="100%" stop-color="#e879f9"/>
+              </linearGradient>
+              <linearGradient id="scanGrad_cyber" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#22d3ee" stop-opacity="0"/>
+                <stop offset="50%" stop-color="#22d3ee" stop-opacity="0.85"/>
+                <stop offset="100%" stop-color="#e879f9" stop-opacity="0"/>
+              </linearGradient>
+              <filter id="neonGlow_cyber" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="2.8" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Rotating Hexagonal Tech Frame -->
+            <g class="cyber-hex-ring" opacity="0.45">
+              <polygon points="120,22 205,71 205,169 120,218 35,169 35,71" fill="none" stroke="url(#cyberGrad_cyber)" stroke-width="1.2" stroke-dasharray="12 6"/>
+            </g>
+
+            <!-- Outer Segmented HUD Arcs -->
+            <g class="cyber-arc-outer" filter="url(#neonGlow_cyber)">
+              <circle cx="120" cy="120" r="90" fill="none" stroke="#22d3ee" stroke-width="3" stroke-dasharray="48 22 14 22" stroke-linecap="round"/>
+              <circle cx="120" cy="120" r="96" fill="none" stroke="#e879f9" stroke-width="1.4" stroke-dasharray="18 36" stroke-linecap="round"/>
+            </g>
+
+            <!-- Mid Counter-Rotating Data Ring -->
+            <g class="cyber-arc-mid" filter="url(#neonGlow_cyber)">
+              <circle cx="120" cy="120" r="78" fill="none" stroke="url(#cyberGrad_cyber)" stroke-width="2.6" stroke-dasharray="30 12 8 12"/>
+              <circle cx="120" cy="120" r="72" fill="none" stroke="#38bdf8" stroke-width="1" stroke-dasharray="2 6"/>
+            </g>
+
+            <!-- Sweeping Holo Scanner Arc -->
+            <g class="cyber-scan">
+              <path d="M120,36 A84,84 0 0,1 198,90" fill="none" stroke="url(#scanGrad_cyber)" stroke-width="4" stroke-linecap="round"/>
+            </g>
+
+            <!-- Audio Equalizer Bars -->
+            <g filter="url(#neonGlow_cyber)">
+              <rect class="cyber-eq-bar" x="59.1" y="170.4" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.00s; transform-origin:60.6px 179.4px;" transform="rotate(225.0 60.6 179.4)"/><rect class="cyber-eq-bar" x="50.5" y="160.4" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.08s; transform-origin:52.0px 169.4px;" transform="rotate(234.0 52.0 169.4)"/><rect class="cyber-eq-bar" x="43.7" y="149.1" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.16s; transform-origin:45.2px 158.1px;" transform="rotate(243.0 45.2 158.1)"/><rect class="cyber-eq-bar" x="38.6" y="137.0" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.24s; transform-origin:40.1px 146.0px;" transform="rotate(252.0 40.1 146.0)"/><rect class="cyber-eq-bar" x="35.5" y="124.1" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.32s; transform-origin:37.0px 133.1px;" transform="rotate(261.0 37.0 133.1)"/><rect class="cyber-eq-bar" x="34.5" y="111.0" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.40s; transform-origin:36.0px 120.0px;" transform="rotate(270.0 36.0 120.0)"/><rect class="cyber-eq-bar" x="35.5" y="97.9" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.48s; transform-origin:37.0px 106.9px;" transform="rotate(279.0 37.0 106.9)"/><rect class="cyber-eq-bar" x="38.6" y="85.0" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.56s; transform-origin:40.1px 94.0px;" transform="rotate(288.0 40.1 94.0)"/><rect class="cyber-eq-bar" x="43.7" y="72.9" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.64s; transform-origin:45.2px 81.9px;" transform="rotate(297.0 45.2 81.9)"/><rect class="cyber-eq-bar" x="50.5" y="61.6" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.72s; transform-origin:52.0px 70.6px;" transform="rotate(306.0 52.0 70.6)"/><rect class="cyber-eq-bar" x="59.1" y="51.6" width="3" height="10" rx="1.5" fill="#22d3ee" style="animation-delay:0.80s; transform-origin:60.6px 60.6px;" transform="rotate(315.0 60.6 60.6)"/><rect class="cyber-eq-bar" x="69.1" y="43.0" width="3" height="10" rx="1.5" fill="#e879f9" style="animation-delay:0.88s; transform-origin:70.6px 52.0px;" transform="rotate(324.0 70.6 52.0)"/>
+            </g>
+
+            <!-- Top Cyber Visor Crest -->
+            <g class="cyber-visor" filter="url(#neonGlow_cyber)">
+              <path d="M84,36 L94,24 L146,24 L156,36 L142,40 L98,40 Z" fill="#0f172a" stroke="#22d3ee" stroke-width="1.6"/>
+              <line x1="102" y1="32" x2="138" y2="32" stroke="#e879f9" stroke-width="2.5" stroke-linecap="round"/>
+              <circle cx="93" cy="32" r="2" fill="#22d3ee"/>
+              <circle cx="147" cy="32" r="2" fill="#22d3ee"/>
+            </g>
+
+            <!-- Side Tech Brackets -->
+            <g filter="url(#neonGlow_cyber)">
+              <path d="M30,104 L20,112 L20,128 L30,136" fill="none" stroke="#22d3ee" stroke-width="2.4" stroke-linecap="round"/>
+              <path d="M210,104 L220,112 L220,128 L210,136" fill="none" stroke="#e879f9" stroke-width="2.4" stroke-linecap="round"/>
+            </g>
+          </svg>

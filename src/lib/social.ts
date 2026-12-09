@@ -1,5 +1,6 @@
 import { KEYS, store } from './store';
 import { randomUid, type Gender, type Language } from './types';
+import { findAccessory, LEVEL_FRAME_DAYS } from './accessories';
 import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
@@ -562,6 +563,8 @@ export interface WalletState {
   firstRechargeDone: boolean;
   /** Vales de Match de Voz ganhos nas tarefas. */
   voiceMatchVouchers: number;
+  /** Ouros iniciais já concedidos (uma vez por conta). */
+  goldStarted?: boolean;
 }
 
 export function loadWallet(): WalletState {
@@ -580,6 +583,7 @@ export function loadWallet(): WalletState {
     totalCrystalsSpent: raw.totalCrystalsSpent ?? 0,
     firstRechargeDone: raw.firstRechargeDone ?? false,
     voiceMatchVouchers: raw.voiceMatchVouchers ?? 0,
+    goldStarted: raw.goldStarted ?? false,
   };
 }
 
@@ -600,6 +604,22 @@ export function spendCrystals(n: number): boolean {
   if (w.crystals < n) return false;
   w.crystals -= n;
   w.totalCrystalsSpent += n;
+  saveWallet(w);
+  return true;
+}
+
+/** Soma ouros (moeda do jogo: presentes, tarefas e recompensas). */
+export function addGold(n: number): void {
+  const w = loadWallet();
+  w.gold = Math.max(0, w.gold + Math.floor(n));
+  saveWallet(w);
+}
+
+/** Gasta ouros (presentes). Retorna false quando não tem o bastante. */
+export function spendGold(n: number): boolean {
+  const w = loadWallet();
+  if (w.gold < n) return false;
+  w.gold -= n;
   saveWallet(w);
   return true;
 }
@@ -744,11 +764,60 @@ export function claimTask(id: string): boolean {
 export interface AccessoriesState {
   owned: Record<string, string[]>;
   equipped: Record<string, string>;
+  /** Validade por item (`categoria:id` -> época em ms). Sem entrada = permanente.
+   * Molduras sempre têm validade, exceto a Fallou Oficial do UID 1. */
+  expires?: Record<string, number>;
+}
+
+export const FRAME_WIPE_FLAG = 'fallou.frames.wipe.v1';
+
+/** Chave da validade de um item (`categoria:id`). */
+export function expiryKey(category: string, id: string): string {
+  return `${category}:${id}`;
+}
+
+/** Remove itens vencidos (e desequipa se estiver vestido). */
+export function pruneAccessories(s: AccessoriesState, now = Date.now()): AccessoriesState {
+  const expires = s.expires ?? {};
+  let changed = false;
+  const owned: Record<string, string[]> = { ...s.owned };
+  const nextExpires: Record<string, number> = { ...expires };
+  const equipped: Record<string, string> = { ...s.equipped };
+  for (const key of Object.keys(expires)) {
+    if (expires[key] > now) continue;
+    const [category, id] = key.split(':');
+    if (!category || !id) continue;
+    const list = owned[category] ?? [];
+    if (list.includes(id)) {
+      owned[category] = list.filter((x) => x !== id);
+      changed = true;
+    }
+    if (equipped[category] === id) {
+      delete equipped[category];
+      changed = true;
+      // A moldura expirada some também para os outros: a nuvem guarda a
+      // moldura vestida (profiles.equipped_frame), e o App limpa lá na
+      // próxima abertura quando vê esta marca.
+      if (category === 'frame') {
+        try {
+          localStorage.setItem('fallou.frames.prunedEquipped.v1', '1');
+        } catch {
+          // ignora
+        }
+      }
+    }
+    delete nextExpires[key];
+    changed = true;
+  }
+  return changed ? { owned, equipped, expires: nextExpires } : s;
 }
 
 export function loadAccessories(): AccessoriesState {
   const raw = store.getJson<AccessoriesState>(KEYS.accessories, { owned: {}, equipped: {} });
-  return { owned: raw.owned ?? {}, equipped: raw.equipped ?? {} };
+  const s: AccessoriesState = { owned: raw.owned ?? {}, equipped: raw.equipped ?? {}, expires: raw.expires ?? {} };
+  const pruned = pruneAccessories(s);
+  if (pruned !== s) saveAccessories(pruned);
+  return pruned;
 }
 
 export function saveAccessories(s: AccessoriesState): void {
@@ -764,13 +833,65 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
   return s;
 }
 
-export function ownAccessory(category: string, id: string): void {
+export function ownAccessory(category: string, id: string, expiresAt?: number): void {
   const s = loadAccessories();
   const list = s.owned[category] ?? [];
   if (!list.includes(id)) {
     s.owned[category] = [...list, id];
-    saveAccessories(s);
   }
+  const expires = { ...(s.expires ?? {}) };
+  if (expiresAt !== undefined) expires[expiryKey(category, id)] = expiresAt;
+  else delete expires[expiryKey(category, id)];
+  saveAccessories({ ...s, expires });
+}
+
+/** Coleta um item de nível na aba de Nível (só quando o nível permite e
+ * ainda não tem). Moldura coletada vale LEVEL_FRAME_DAYS dias; o resto é
+ * permanente. Retorna false quando não pode coletar. */
+export function collectLevelItem(category: string, id: string, level: number): boolean {
+  const item = findAccessory(category, id);
+  if (!item || item.unlock.type !== 'level') return false;
+  if (level < item.unlock.level) return false;
+  if (isOwned(category, id)) return false;
+  const expiresAt =
+    category === 'frame' ? Date.now() + LEVEL_FRAME_DAYS * 86_400_000 : undefined;
+  ownAccessory(category, id, expiresAt);
+  return true;
+}
+
+/** Migração única: remove TODAS as molduras de todo mundo, exceto a
+ * Moldura Fallou Oficial do UID 1 (a única permanente do app). Roda uma
+ * vez por aparelho na abertura do app — a posse é local, então cada
+ * aparelho limpa a sua na primeira abertura da nova versão. */
+export function migrateFramesWipe(uid: string): boolean {
+  try {
+    if (localStorage.getItem(FRAME_WIPE_FLAG)) return false;
+  } catch {
+    return false;
+  }
+  const s = loadAccessories();
+  const keepOficial = String(uid) === '1';
+  const ownedFrame = (s.owned['frame'] ?? []).filter((id) => keepOficial && id === 'frame-oficial');
+  const next: AccessoriesState = {
+    owned: { ...s.owned, frame: ownedFrame },
+    equipped: { ...s.equipped },
+    expires: { ...(s.expires ?? {}) },
+  };
+  if (next.equipped['frame'] && !(keepOficial && next.equipped['frame'] === 'frame-oficial')) {
+    delete next.equipped['frame'];
+  }
+  for (const key of Object.keys(next.expires ?? {})) {
+    if (key.startsWith('frame:') && !(keepOficial && key === 'frame:frame-oficial')) {
+      delete next.expires![key];
+    }
+  }
+  saveAccessories(next);
+  try {
+    localStorage.setItem(FRAME_WIPE_FLAG, '1');
+  } catch {
+    // ignora
+  }
+  return true;
 }
 
 export function isOwned(category: string, id: string): boolean {

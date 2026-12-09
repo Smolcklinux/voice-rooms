@@ -1,0 +1,42 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="pineGrad_wreath" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#4ade80"/>
+                <stop offset="50%" stop-color="#15803d"/>
+                <stop offset="100%" stop-color="#052e16"/>
+              </linearGradient>
+              <linearGradient id="xmasGold_wreath" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#fef08a"/>
+                <stop offset="60%" stop-color="#f59e0b"/>
+                <stop offset="100%" stop-color="#b45309"/>
+              </linearGradient>
+              <filter id="xmasGlow_wreath" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="2.4" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <!-- Pine Wreath Rings -->
+            <circle cx="120" cy="120" r="82" fill="none" stroke="url(#pineGrad_wreath)" stroke-width="12"/>
+            <circle cx="120" cy="120" r="82" fill="none" stroke="#86efac" stroke-width="2" stroke-dasharray="10 8" opacity="0.55"/>
+            <circle cx="120" cy="120" r="74" fill="none" stroke="url(#xmasGold_wreath)" stroke-width="2"/>
+            <!-- Twinkling Fairy Lights -->
+            <g filter="url(#xmasGlow_wreath)">
+              <circle class="anim-twinkle-a" cx="120" cy="36" r="4" fill="#fef08a"/>
+              <circle class="anim-twinkle-b" cx="179" cy="61" r="4" fill="#ef4444"/>
+              <circle class="anim-twinkle-a" cx="204" cy="120" r="4" fill="#38bdf8"/>
+              <circle class="anim-twinkle-b" cx="179" cy="179" r="4" fill="#fef08a"/>
+              <circle class="anim-twinkle-a" cx="120" cy="204" r="4" fill="#ef4444"/>
+              <circle class="anim-twinkle-b" cx="61" cy="179" r="4" fill="#38bdf8"/>
+              <circle class="anim-twinkle-a" cx="36" cy="120" r="4" fill="#fef08a"/>
+              <circle class="anim-twinkle-b" cx="61" cy="61" r="4" fill="#ef4444"/>
+            </g>
+            <!-- Top Red Bow & Golden Bells -->
+            <g class="anim-sway" filter="url(#xmasGlow_wreath)">
+              <path d="M120,36 C100,20 84,26 92,40 C100,46 114,42 120,36 Z" fill="#dc2626" stroke="#fca5a5" stroke-width="1"/>
+              <path d="M120,36 C140,20 156,26 148,40 C140,46 126,42 120,36 Z" fill="#dc2626" stroke="#fca5a5" stroke-width="1"/>
+              <circle cx="120" cy="36" r="5" fill="#b91c1c" stroke="#fef08a" stroke-width="1"/>
+              <!-- Bells -->
+              <path d="M107,43 C103,52 100,56 115,58 C117,52 114,45 107,43 Z" fill="url(#xmasGold_wreath)"/>
+              <path d="M133,43 C137,52 140,56 125,58 C123,52 126,45 133,43 Z" fill="url(#xmasGold_wreath)"/>
+            </g>
+          </svg>

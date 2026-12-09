@@ -44,9 +44,7 @@ import {
 
 interface EuTabProps {
   profile: Profile;
-  coins: number;
   onProfileChange: (p: Profile) => void;
-  onCoinsChange: (n: number) => void;
   onAwardXp: (n: number) => void;
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
@@ -111,9 +109,7 @@ function loadFeedback(): FeedbackItem[] {
  */
 export default function EuTab({
   profile,
-  coins,
   onProfileChange,
-  onCoinsChange,
   onAwardXp,
   onJoinRoom,
   onLogout,
@@ -816,7 +812,7 @@ export default function EuTab({
         <WealthLevel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'wallet' && (
-        <WalletPanel profile={profile} coins={coins} onCoinsChange={onCoinsChange} onClose={() => setPanel('none')} />
+        <WalletPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'svip' && <SvipPanel profile={profile} onClose={() => setPanel('none')} />}
       {panel === 'aristocracy' && (
@@ -824,7 +820,7 @@ export default function EuTab({
       )}
       {panel === 'family' && <FamilyPanel profile={profile} onClose={() => setPanel('none')} />}
       {panel === 'shop' && (
-        <ShopPanel coins={coins} onCoinsChange={onCoinsChange} onClose={() => setPanel('none')} />
+        <ShopPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={() => setPanel('none')} />}
       {panel === 'accessories' && (

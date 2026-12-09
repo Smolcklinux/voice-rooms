@@ -9,10 +9,11 @@ import {
   signOutFromCloud,
   syncSessionProfileToCloud,
 } from './lib/auth';
-import { loadCoins, migrateLegacyMyRooms, saveCoins, saveProfile } from './lib/profile';
+import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncCoinsXp } from './lib/db';
-import { bumpUnread, getContact, isBlocked, markAppOpen, recordCallNote, recordContact, refreshBlockedFromCloud, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
+import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp } from './lib/db';
+import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
+import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
   callPeerId,
@@ -51,7 +52,41 @@ export default function App() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
-  const [coins, setCoins] = useState<number>(() => loadCoins());
+  // OUROS (moeda do jogo): saldo vive na carteira. Na primeira abertura
+  // desta versão, as moedas antigas viram ouro (100 moedas = 10 ouros) e
+  // conta realmente nova começa com STARTING_GOLD.
+  const [gold, setGold] = useState<number>(() => {
+    migrateCoinsToGold();
+    const w = loadWallet();
+    if (!w.goldStarted) {
+      const fresh =
+        w.gold === 0 && w.crystals === 0 && w.totalGiftSpent === 0 && w.totalCrystalsSpent === 0 && !w.firstRechargeDone;
+      const next = { ...w, gold: w.gold + (fresh ? STARTING_GOLD : 0), goldStarted: true };
+      saveWallet(next);
+      return next.gold;
+    }
+    return w.gold;
+  });
+  // Migração única das molduras: remove todas, exceto a Oficial do UID 1.
+  useEffect(() => {
+    if (!profile) return;
+    if (migrateFramesWipe(profile.uid)) {
+      const acc = loadAccessories();
+      void syncEquippedLook(profile.uid, acc.equipped['frame'], acc.equipped['bubble']);
+    }
+    // Moldura que expirou vestida: limpa a cópia na nuvem para os outros
+    // também pararem de ver a moldura no perfil.
+    try {
+      if (localStorage.getItem('fallou.frames.prunedEquipped.v1')) {
+        localStorage.removeItem('fallou.frames.prunedEquipped.v1');
+        const acc = loadAccessories();
+        void syncEquippedLook(profile.uid, acc.equipped['frame'], acc.equipped['bubble']);
+      }
+    } catch {
+      // ignora
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
   const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
@@ -218,10 +253,11 @@ export default function App() {
     saveProfile(p);
   };
 
-  const updateCoins = (n: number) => {
-    setCoins(n);
-    saveCoins(n);
-    if (profile) void syncCoinsXp(profile.uid, n, profile.xp ?? 0);
+  const updateGold = (n: number) => {
+    setGold(n);
+    const w = loadWallet();
+    saveWallet({ ...w, gold: Math.max(0, Math.floor(n)) });
+    if (profile) void syncGoldXp(profile.uid, n, profile.xp ?? 0);
   };
 
   /** Soma XP ao perfil logado (nível/progresso, 100% local). */
@@ -230,7 +266,7 @@ export default function App() {
     const next = { ...profile, xp: (profile.xp ?? 0) + n };
     setProfile(next);
     saveProfile(next);
-    void syncCoinsXp(next.uid, coins, next.xp ?? 0);
+    void syncGoldXp(next.uid, gold, next.xp ?? 0);
   };
 
   const logout = () => {
@@ -644,9 +680,9 @@ export default function App() {
           key={view.room.code + (view.isHost ? '-host' : '')}
           room={view.room}
           profile={profile}
-          coins={coins}
+          gold={gold}
           isHost={view.isHost}
-          onCoinsChange={updateCoins}
+          onGoldChange={updateGold}
           onAwardXp={awardXp}
           onLeave={() => setView({ kind: 'lobby' })}
           onJoinRoom={joinRoom}
@@ -709,9 +745,7 @@ export default function App() {
       {tab === 'eu' && (
         <EuTab
           profile={profile}
-          coins={coins}
           onProfileChange={updateProfile}
-          onCoinsChange={updateCoins}
           onAwardXp={awardXp}
           onJoinRoom={joinRoom}
           onLogout={logout}

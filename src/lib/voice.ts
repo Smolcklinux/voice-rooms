@@ -196,6 +196,8 @@ export class VoiceEngine {
       frame: loadAccessories().equipped['frame'],
       // Balão de chat vestido (loja, migração 015) — viaja junto.
       bubble: loadAccessories().equipped['bubble'],
+      // Onda sonora vestida (loja) — viaja junto.
+      wave: loadAccessories().equipped['wave'],
       // TAG escolhida para exibir (só o UID 1 escolhe) — viaja junto.
       displayTag: this.profile.displayTag ?? undefined,
     };
@@ -405,6 +407,7 @@ export class VoiceEngine {
           p.meta.frame = msg.frame;
           p.meta.bubble = msg.bubble;
           p.meta.displayTag = msg.displayTag;
+          p.meta.wave = msg.wave;
           this.emit();
         }
         break;
@@ -592,10 +595,11 @@ export class VoiceEngine {
       const equipped = loadAccessories().equipped;
       self.meta.frame = equipped['frame'];
       self.meta.bubble = equipped['bubble'];
+      self.meta.wave = equipped['wave'];
       self.meta.displayTag = this.profile.displayTag ?? undefined;
     }
     const equipped = loadAccessories().equipped;
-    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'], displayTag: this.profile.displayTag ?? undefined });
+    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'], wave: equipped['wave'], displayTag: this.profile.displayTag ?? undefined });
     this.emit();
   }
 

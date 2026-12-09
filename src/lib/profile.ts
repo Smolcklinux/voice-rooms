@@ -1,5 +1,4 @@
 import type { Profile } from './types';
-import { STARTING_COINS } from './gifts';
 import { loadSessionProfile, updateAccountProfile } from './auth';
 import { KEYS, store } from './store';
 
@@ -38,18 +37,24 @@ export function isProfileIncomplete(p: Profile): boolean {
   return false;
 }
 
-export function loadCoins(): number {
+/**
+ * Migração única das moedas de jogo (removidas do app): o saldo antigo em
+ * moedas vira ouro na taxa que já existia na carteira (100 moedas = 10
+ * ouros). Roda uma vez; depois a chave some e o ouro vive na carteira
+ * (fallou.social.wallet.v1, campo gold). Feito com acesso direto ao store
+ * para não criar ciclo de import com social.ts.
+ */
+export function migrateCoinsToGold(): number {
   const raw = store.getString(KEYS.coins);
-  if (raw === null) {
-    store.setString(KEYS.coins, String(STARTING_COINS));
-    return STARTING_COINS;
+  if (raw === null) return 0;
+  const coins = Number(raw);
+  const gold = Number.isFinite(coins) && coins > 0 ? Math.floor(coins / 10) : 0;
+  store.remove(KEYS.coins);
+  if (gold > 0) {
+    const wallet = store.getJson<{ gold?: number }>(KEYS.wallet, {});
+    store.setJson(KEYS.wallet, { ...wallet, gold: (wallet.gold ?? 0) + gold });
   }
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : STARTING_COINS;
-}
-
-export function saveCoins(n: number): void {
-  store.setString(KEYS.coins, String(Math.max(0, Math.floor(n))));
+  return gold;
 }
 
 /* ---------------- limite de 1 sala por usuário ---------------- */

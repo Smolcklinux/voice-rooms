@@ -17,7 +17,7 @@ export interface GiftTarget {
 }
 
 interface GiftShopSheetProps {
-  coins: number;
+  gold: number;
   target: GiftTarget | null;
   stagePeers: GiftTarget[];
   onSelectTarget: (peerId: string) => void;
@@ -29,7 +29,7 @@ interface GiftShopSheetProps {
 const QUANTITIES = [1, 3, 5];
 
 export default function GiftShopSheet({
-  coins,
+  gold,
   target,
   stagePeers,
   onSelectTarget,
@@ -115,7 +115,7 @@ export default function GiftShopSheet({
         <div className="mt-4 flex items-center gap-2 border-t border-paper/10 pt-4">
           <span className="flex items-center gap-1.5 text-sm font-bold text-paper">
             <Icon name="coins" size={16} className="text-mist" />
-            {coins.toLocaleString('pt-BR')}
+            {gold.toLocaleString('pt-BR')}
           </span>
           <button
             onClick={onRecharge}
@@ -141,15 +141,15 @@ export default function GiftShopSheet({
             onClick={() => {
               if (gift) onSend(gift.id, qty);
             }}
-            disabled={!gift || !target || coins < total}
+            disabled={!gift || !target || gold < total}
             className="rounded-full bg-brand px-6 py-2.5 text-sm font-bold text-paper disabled:opacity-40 active:scale-95"
           >
             Enviar{total > 0 ? ` • ${total.toLocaleString('pt-BR')}` : ''}
           </button>
         </div>
-        {gift && coins < total && (
+        {gift && gold < total && (
           <p className="mt-2 text-center text-xs font-bold text-red-300">
-            Moedas insuficientes — recarregue para mandar {qty > 1 ? `${qty}× ${gift.name}` : gift.name}.
+            Ouros insuficientes — recarregue para mandar {qty > 1 ? `${qty}× ${gift.name}` : gift.name}.
           </p>
         )}
       </div>

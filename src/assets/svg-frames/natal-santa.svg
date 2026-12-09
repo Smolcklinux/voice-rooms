@@ -1,0 +1,24 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <filter id="santaGlow_santa" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="2.4" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <!-- Candy Cane Striped Rotating Ring -->
+            <g class="anim-spin-slow">
+              <circle cx="120" cy="120" r="81" fill="none" stroke="#ffffff" stroke-width="7"/>
+              <circle cx="120" cy="120" r="81" fill="none" stroke="#dc2626" stroke-width="7" stroke-dasharray="14 14"/>
+              <circle cx="120" cy="120" r="87" fill="none" stroke="#fde047" stroke-width="1.5" stroke-dasharray="6 10"/>
+            </g>
+            <!-- Santa Hat on Top -->
+            <g class="anim-sway" filter="url(#santaGlow_santa)">
+              <path d="M88,44 C94,16 124,10 152,24 C144,28 140,36 142,44 Z" fill="#dc2626" stroke="#fca5a5" stroke-width="1.2"/>
+              <rect x="84" y="39" width="64" height="12" rx="6" fill="#f8fafc" stroke="#e2e8f0" stroke-width="1"/>
+              <circle cx="154" cy="26" r="7" fill="#ffffff" stroke="#e2e8f0" stroke-width="1"/>
+            </g>
+            <!-- Golden Star Crest at Bottom -->
+            <g class="anim-pulse" filter="url(#santaGlow_santa)">
+              <polygon points="120,186 125,197 137,198 128,206 131,218 120,211 109,218 112,206 103,198 115,197" fill="#fef08a" stroke="#f59e0b" stroke-width="1.2"/>
+            </g>
+          </svg>

@@ -115,6 +115,9 @@ export interface PeerMeta {
   /** TAG escolhida pelo usuário para exibir (só o UID 1 escolhe) — viaja no
    * hello/roster e no 'look' do wire, como a moldura e o balão. */
   displayTag?: string;
+  /** Onda sonora vestida (acessório "Ondas sonoras") — viaja no
+   * hello/roster e no 'look' do wire, como a moldura e o balão. */
+  wave?: string;
 }
 
 export interface ChatMessage {
@@ -176,7 +179,7 @@ export type WireMessage =
    * o participante (avatar com moldura e balão das mensagens). Também é
    * enviado ao entrar na sala e quando alguém novo entra, para não
    * depender do meta do token LiveKit (que fica em cache ~55 min). */
-  | { type: 'look'; peerId: string; frame?: string; bubble?: string; displayTag?: string }
+  | { type: 'look'; peerId: string; frame?: string; bubble?: string; displayTag?: string; wave?: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */

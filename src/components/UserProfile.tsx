@@ -436,7 +436,6 @@ export default function UserProfile({
             <p className="truncate text-xl font-bold text-paper">
               {(getRemark(contact.uid) ?? person.name).trim() || 'Usuário'}
             </p>
-            <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
             {(() => {
               const staffTag = profileTagFor(person.uid, person.displayTag);
               // Só o UID 1 escolhe a TAG: tocar na TAG/medalha abre o seletor.
@@ -472,6 +471,8 @@ export default function UserProfile({
                 </span>
               );
             })()}
+            {/* Verificado depois da TAG, não antes. */}
+            <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
             {isMe && (
               <button
                 onClick={() => {

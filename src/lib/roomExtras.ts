@@ -101,8 +101,8 @@ export function saveLockedSeats(code: string, seats: number[]): void {
 /* ---------------- nível da sala ---------------- */
 
 /**
- * Nível da sala a partir de presentes reais (valor total em moedas) e
- * membros presentes. Cada 500 moedas em presentes = 1 nível.
+ * Nível da sala a partir de presentes reais (valor total em ouros) e
+ * membros presentes. Cada 500 ouros em presentes = 1 nível.
  * Sem presentes, a sala é Lv.1 com progresso 0.
  */
 export function roomLevelFromTotals(totalGiftValue: number): {
@@ -116,9 +116,9 @@ export function roomLevelFromTotals(totalGiftValue: number): {
   return { level, pct: Math.min(100, Math.round((into / 500) * 100)), into, needed: 500 };
 }
 
-/** Meta diária da sala: 100 moedas em presentes. Recompensa: +100 moedas. */
+/** Meta diária da sala: 100 ouros em presentes. Recompensa: +100 ouros. */
 export const DAILY_GIFT_GOAL = 100;
-export const DAILY_REWARD_COINS = 100;
+export const DAILY_REWARD_GOLD = 100;
 
 export function dailyRewardClaimed(code: string): boolean {
   const all = store.getJson<Record<string, string>>(KEYS.dailyReward, {});

@@ -1,0 +1,35 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="abyssGrad_abyss" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#34d399"/>
+                <stop offset="55%" stop-color="#059669"/>
+                <stop offset="100%" stop-color="#581c87"/>
+              </linearGradient>
+              <filter id="abyssGlow_abyss" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="2.8" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <g class="anim-spin-slow" filter="url(#abyssGlow_abyss)">
+              <circle cx="120" cy="120" r="89" fill="none" stroke="url(#abyssGrad_abyss)" stroke-width="2" stroke-dasharray="10 6"/>
+              <circle cx="120" cy="120" r="95" fill="none" stroke="#a855f7" stroke-width="1.2" stroke-dasharray="4 10" opacity="0.7"/>
+            </g>
+            <g class="anim-spin-rev">
+              <circle cx="120" cy="120" r="78" fill="none" stroke="#1e1b4b" stroke-width="5"/>
+              <circle cx="120" cy="120" r="78" fill="none" stroke="#34d399" stroke-width="1.6" stroke-dasharray="6 10"/>
+            </g>
+            <!-- Tentacles -->
+            <g class="anim-pulse" filter="url(#abyssGlow_abyss)">
+              <path d="M40,144 C20,136 18,108 32,96 C26,112 30,124 44,128" fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round"/>
+              <path d="M200,144 C220,136 222,108 208,96 C214,112 210,124 196,128" fill="none" stroke="#10b981" stroke-width="3.5" stroke-linecap="round"/>
+              <path d="M52,174 C36,184 42,206 58,208 C48,196 50,186 62,182" fill="none" stroke="#a855f7" stroke-width="3" stroke-linecap="round"/>
+              <path d="M188,174 C204,184 198,206 182,208 C192,196 190,186 178,182" fill="none" stroke="#a855f7" stroke-width="3" stroke-linecap="round"/>
+            </g>
+            <!-- Blinking Eldritch Eye -->
+            <g class="anim-eye" filter="url(#abyssGlow_abyss)">
+              <path d="M90,36 Q120,14 150,36 Q120,58 90,36 Z" fill="#022c22" stroke="#34d399" stroke-width="2"/>
+              <circle cx="120" cy="36" r="9" fill="#10b981"/>
+              <ellipse cx="120" cy="36" rx="2.5" ry="7" fill="#020617"/>
+              <circle cx="117" cy="33" r="1.8" fill="#ecfdf5"/>
+            </g>
+          </svg>

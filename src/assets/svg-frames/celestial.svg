@@ -1,0 +1,72 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="goldGrad_celestial" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#fef08a"/>
+                <stop offset="35%" stop-color="#f59e0b"/>
+                <stop offset="70%" stop-color="#fde047"/>
+                <stop offset="100%" stop-color="#b45309"/>
+              </linearGradient>
+              <linearGradient id="wingGrad_celestial" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#fef9c3" stop-opacity="0.95"/>
+                <stop offset="60%" stop-color="#f59e0b" stop-opacity="0.85"/>
+                <stop offset="100%" stop-color="#78350f" stop-opacity="0.7"/>
+              </linearGradient>
+              <radialGradient id="sapphire_celestial" cx="35%" cy="30%" r="70%">
+                <stop offset="0%" stop-color="#e0f2fe"/>
+                <stop offset="40%" stop-color="#38bdf8"/>
+                <stop offset="100%" stop-color="#0369a1"/>
+              </radialGradient>
+              <filter id="goldGlow_celestial" x="-20%" y="-20%" width="140%" height="140%">
+                <feGaussianBlur stdDeviation="2.5" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Outer rotating astrolabe rune ring -->
+            <g class="celestial-ring-outer" filter="url(#goldGlow_celestial)">
+              <circle cx="120" cy="120" r="88" fill="none" stroke="url(#goldGrad_celestial)" stroke-width="1.6" stroke-dasharray="10 6 2 6" opacity="0.85"/>
+              <circle cx="120" cy="120" r="95" fill="none" stroke="#fde047" stroke-width="0.9" stroke-dasharray="2 8" opacity="0.6"/>
+              <!-- Cardinal stars on outer ring -->
+              <polygon points="120,21 123,29 131,32 123,35 120,43 117,35 109,32 117,29" fill="#fef08a"/>
+              <polygon points="120,197 123,205 131,208 123,211 120,219 117,211 109,208 117,205" fill="#fef08a"/>
+              <polygon points="21,120 29,117 32,109 35,117 43,120 35,123 32,131 29,123" fill="#fde047" opacity="0.85"/>
+              <polygon points="197,120 205,117 208,109 211,117 219,120 211,123 208,131 205,123" fill="#fde047" opacity="0.85"/>
+            </g>
+
+            <!-- Inner counter-rotating filigree ring -->
+            <g class="celestial-ring-inner">
+              <circle cx="120" cy="120" r="78" fill="none" stroke="url(#goldGrad_celestial)" stroke-width="3.2"/>
+              <circle cx="120" cy="120" r="73" fill="none" stroke="#fef08a" stroke-width="1" stroke-dasharray="14 5"/>
+              <circle cx="120" cy="120" r="82" fill="none" stroke="#f59e0b" stroke-width="1" stroke-dasharray="4 10"/>
+            </g>
+
+            <!-- Left Ethereal Wing -->
+            <g class="celestial-wing-l" filter="url(#goldGlow_celestial)">
+              <path d="M44,120 C24,108 12,86 18,64 C27,76 37,84 48,88 C32,76 26,60 32,46 C42,60 50,74 56,82" fill="url(#wingGrad_celestial)" stroke="#fef08a" stroke-width="1"/>
+              <path d="M44,120 C24,132 15,152 24,170 C31,156 39,147 48,142" fill="url(#wingGrad_celestial)" stroke="#fde047" stroke-width="0.9"/>
+            </g>
+
+            <!-- Right Ethereal Wing -->
+            <g class="celestial-wing-r" filter="url(#goldGlow_celestial)">
+              <path d="M196,120 C216,108 228,86 222,64 C213,76 203,84 192,88 C208,76 214,60 208,46 C198,60 190,74 184,82" fill="url(#wingGrad_celestial)" stroke="#fef08a" stroke-width="1"/>
+              <path d="M196,120 C216,132 225,152 216,170 C209,156 201,147 192,142" fill="url(#wingGrad_celestial)" stroke="#fde047" stroke-width="0.9"/>
+            </g>
+
+            <!-- Top Floating Celestial Crown -->
+            <g class="celestial-crown" filter="url(#goldGlow_celestial)">
+              <path d="M88,46 L94,25 L108,36 L120,16 L132,36 L146,25 L152,46 C134,41 106,41 88,46 Z" fill="url(#goldGrad_celestial)" stroke="#fef9c3" stroke-width="1.2" stroke-linejoin="round"/>
+              <!-- Center Sapphire -->
+              <polygon class="celestial-gem" points="120,25 126,34 120,42 114,34" fill="url(#sapphire_celestial)" stroke="#e0f2fe" stroke-width="0.8"/>
+              <circle class="celestial-gem" cx="96" cy="36" r="2.8" fill="url(#sapphire_celestial)"/>
+              <circle class="celestial-gem" cx="144" cy="36" r="2.8" fill="url(#sapphire_celestial)"/>
+            </g>
+
+            <!-- Bottom Crescent & Gem Crest -->
+            <g filter="url(#goldGlow_celestial)">
+              <path d="M92,192 Q120,212 148,192 Q120,202 92,192 Z" fill="url(#goldGrad_celestial)" stroke="#fef08a" stroke-width="1"/>
+              <polygon class="celestial-gem" points="120,191 127,200 120,209 113,200" fill="url(#sapphire_celestial)" stroke="#e0f2fe" stroke-width="0.9"/>
+            </g>
+          </svg>

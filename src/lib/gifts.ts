@@ -1,5 +1,6 @@
 import type { GiftDef } from './types';
 
+/** Preços dos presentes em OUROS (a moeda do jogo). A loja usa cristais. */
 export const GIFT_CATALOG: GiftDef[] = [
   { id: 'rose', name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
   { id: 'heart', name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
@@ -13,6 +14,7 @@ export const GIFT_CATALOG: GiftDef[] = [
   { id: 'castle', name: 'Castelo', icon: 'castle', price: 1999, color: '#a855f7' },
 ];
 
-export const STARTING_COINS = 1000;
+/** Ouros iniciais de uma conta nova. */
+export const STARTING_GOLD = 1000;
 
 export const RECHARGE_OPTIONS = [100, 500, 1000, 5000];

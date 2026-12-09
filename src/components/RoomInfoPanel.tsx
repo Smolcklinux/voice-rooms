@@ -4,7 +4,7 @@ import type { PeerState } from '../lib/voice';
 import { isSupabaseConfigured, listRoomTopSupporters, roomGiftTotals, type RoomSupporter } from '../lib/db';
 import {
   DAILY_GIFT_GOAL,
-  DAILY_REWARD_COINS,
+  DAILY_REWARD_GOLD,
   claimDailyReward,
   dailyRewardClaimed,
   favoriteCount,
@@ -23,13 +23,13 @@ interface LeaderboardEntry {
 
 interface RoomInfoPanelProps {
   room: RoomInfo;
-  coins: number;
+  gold: number;
   peers: PeerState[];
   leaderboard: LeaderboardEntry[];
   isHost: boolean;
   onClose: () => void;
   onEdit: () => void;
-  onCoinsChange: (n: number) => void;
+  onGoldChange: (n: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -40,13 +40,13 @@ interface RoomInfoPanelProps {
  */
 export default function RoomInfoPanel({
   room,
-  coins,
+  gold,
   peers,
   leaderboard,
   isHost,
   onClose,
   onEdit,
-  onCoinsChange,
+  onGoldChange,
   onToast,
 }: RoomInfoPanelProps) {
   const [fav, setFav] = useState(() => isFavorite(room.code));
@@ -84,8 +84,8 @@ export default function RoomInfoPanel({
     if (!dailyDone || claimed) return;
     claimDailyReward(room.code);
     setClaimed(true);
-    onCoinsChange(coins + DAILY_REWARD_COINS);
-    onToast(`+${DAILY_REWARD_COINS} moedas pela tarefa diária da sala!`);
+    onGoldChange(gold + DAILY_REWARD_GOLD);
+    onToast(`+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`);
   };
 
   return (
@@ -147,7 +147,7 @@ export default function RoomInfoPanel({
               <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
             </div>
             <span className="mt-1 block text-xs text-faint/60">
-              {level.into} / {level.needed} moedas em presentes
+              {level.into} / {level.needed} ouros em presentes
             </span>
           </div>
         </div>
@@ -164,7 +164,7 @@ export default function RoomInfoPanel({
             </span>
           </div>
           <p className="mt-2 text-sm text-mist/80">
-            Receba {DAILY_GIFT_GOAL} moedas em presentes na sala hoje
+            Receba {DAILY_GIFT_GOAL} ouros em presentes na sala hoje
           </p>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-paper/10">
             <div
@@ -174,7 +174,7 @@ export default function RoomInfoPanel({
           </div>
           <div className="mt-2 flex items-center justify-between">
             <span className="text-xs text-faint/60">
-              {dailyProgress} / {DAILY_GIFT_GOAL} moedas • Recompensa: +{DAILY_REWARD_COINS} moedas
+              {dailyProgress} / {DAILY_GIFT_GOAL} ouros • Recompensa: +{DAILY_REWARD_GOLD} ouros
             </span>
             <button
               onClick={claimReward}

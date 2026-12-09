@@ -17,6 +17,10 @@ export function AdminBadges({
 }) {
   const admin = isAdmin === true || (isAdmin === undefined && isAdminUid(uid));
   if (!admin) return null;
+  // UID 1 já tem o check de verificado + a TAG Oficial: o selo azul "Admin"
+  // é redundante, então para ele só aparece o check. Os outros admins
+  // (UID 2–50) continuam com check + selo "Admin".
+  const showAdminPill = String(uid) !== '1';
   return (
     <span className="inline-flex shrink-0 items-center gap-1 align-middle" aria-label="Administrador verificado">
       <svg
@@ -40,9 +44,11 @@ export function AdminBadges({
           fill="none"
         />
       </svg>
-      <span className="rounded-full bg-[#3b82f6]/20 px-2 py-0.5 text-[10px] font-bold leading-none text-[#7cb3ff] ring-1 ring-[#3b82f6]/40">
-        Admin
-      </span>
+      {showAdminPill && (
+        <span className="rounded-full bg-[#3b82f6]/20 px-2 py-0.5 text-[10px] font-bold leading-none text-[#7cb3ff] ring-1 ring-[#3b82f6]/40">
+          Admin
+        </span>
+      )}
     </span>
   );
 }

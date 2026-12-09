@@ -1,0 +1,140 @@
+/* ==========================================================================
+   MOLDURAS ANIMADAS — FALLOU VOICE ROOM
+   Importe este arquivo CSS no seu projeto (ex: import './molduras-animadas.css')
+   ========================================================================== */
+
+:root {
+  --moldura-velocidade: 1;
+}
+
+.moldura-container {
+  position: relative;
+  width: 240px;
+  height: 240px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  user-select: none;
+}
+
+.moldura-container.compacta {
+  width: 120px;
+  height: 120px;
+}
+
+.moldura-avatar {
+  position: relative;
+  width: 58%;
+  height: 58%;
+  border-radius: 9999px;
+  overflow: hidden;
+  z-index: 2;
+  background: #121524;
+}
+
+.moldura-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.frame-svg-overlay,
+.fallou-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 4;
+  pointer-events: none;
+  overflow: visible;
+}
+
+.moldura-onda {
+  position: absolute;
+  width: 60%;
+  height: 60%;
+  border-radius: 9999px;
+  border: 2px solid rgba(168, 85, 247, 0.7);
+  z-index: 1;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.moldura-container.falando .moldura-onda {
+  opacity: 1;
+  animation: molduraPulsoVoz calc(1.35s / var(--moldura-velocidade)) cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes molduraPulsoVoz {
+  0% { transform: scale(0.95); opacity: 0.85; }
+  100% { transform: scale(1.48); opacity: 0; }
+}
+
+@keyframes spinSlow { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes spinReverse { from { transform: rotate(360deg); } to { transform: rotate(0deg); } }
+@keyframes floatGentle { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-3.5px); } }
+@keyframes wingFlapLeft { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(-4deg) scale(1.03); } }
+@keyframes wingFlapRight { 0%, 100% { transform: rotate(0deg) scale(1); } 50% { transform: rotate(4deg) scale(1.03); } }
+@keyframes gemShimmer { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.45); } }
+@keyframes hudSpin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+@keyframes scanSweep { 0% { transform: rotate(0deg); opacity: 0.85; } 50% { opacity: 0.4; } 100% { transform: rotate(360deg); opacity: 0.85; } }
+@keyframes eqBounce { 0%, 100% { transform: scaleY(0.35); } 50% { transform: scaleY(1.15); } }
+@keyframes neonFlicker { 0%, 19%, 21%, 23%, 25%, 54%, 56%, 100% { opacity: 1; } 20%, 24%, 55% { opacity: 0.72; } }
+@keyframes flameSwayA { 0%, 100% { transform: scale(1) rotate(0deg); } 50% { transform: scale(1.04, 1.07) rotate(1deg); } }
+@keyframes flameSwayB { 0%, 100% { transform: scale(1) rotate(0deg); } 50% { transform: scale(1.06, 0.97) rotate(-2deg); } }
+@keyframes magmaPulse { 0%, 100% { opacity: 0.9; } 50% { opacity: 1; } }
+
+@keyframes petBob { 0%, 100% { transform: translateY(0px) rotate(0deg); } 50% { transform: translateY(-4px) rotate(1.5deg); } }
+@keyframes bubbleFloatA { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-3px, -5px) scale(1.06); } }
+@keyframes bubbleFloatB { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(3px, -6px) scale(1.07); } }
+@keyframes noteDance { 0%, 100% { transform: translateY(0) rotate(-6deg); } 50% { transform: translateY(-5px) rotate(7deg); } }
+@keyframes gemTwinkle { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.45); } }
+@keyframes bannerShimmer { 0% { transform: translateX(-110px); opacity: 0; } 30%, 60% { opacity: 0.7; } 100% { transform: translateX(140px); opacity: 0; } }
+
+.f-ring-outer { transform-origin: 140px 140px; animation: spinSlow calc(22s / var(--moldura-velocidade)) linear infinite; }
+.f-ring-inner { transform-origin: 140px 140px; animation: spinReverse calc(15s / var(--moldura-velocidade)) linear infinite; }
+.f-pet-mascot { transform-origin: 140px 42px; animation: petBob calc(2.8s / var(--moldura-velocidade)) ease-in-out infinite; }
+.f-bubble-l { transform-origin: 40px 92px; animation: bubbleFloatA calc(3.1s / var(--moldura-velocidade)) ease-in-out infinite; }
+.f-bubble-r { transform-origin: 240px 95px; animation: bubbleFloatB calc(3.5s / var(--moldura-velocidade)) ease-in-out infinite; }
+.f-note-1 { transform-origin: 48px 180px; animation: noteDance calc(2.3s / var(--moldura-velocidade)) ease-in-out infinite; }
+.f-note-2 { transform-origin: 232px 178px; animation: noteDance calc(2.6s / var(--moldura-velocidade)) ease-in-out infinite reverse; }
+.f-gem { animation: gemTwinkle calc(2.2s / var(--moldura-velocidade)) ease-in-out infinite; }
+.f-shimmer { animation: bannerShimmer calc(3.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+
+.celestial-ring-outer { transform-origin: 120px 120px; animation: spinSlow calc(24s / var(--moldura-velocidade)) linear infinite; }
+.celestial-ring-inner { transform-origin: 120px 120px; animation: spinReverse calc(16s / var(--moldura-velocidade)) linear infinite; }
+.celestial-crown { transform-origin: 120px 36px; animation: floatGentle calc(3.2s / var(--moldura-velocidade)) ease-in-out infinite; }
+.celestial-wing-l { transform-origin: 48px 120px; animation: wingFlapLeft calc(3.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+.celestial-wing-r { transform-origin: 192px 120px; animation: wingFlapRight calc(3.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+.celestial-gem { animation: gemShimmer calc(2.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+.cyber-arc-outer { transform-origin: 120px 120px; animation: hudSpin calc(10s / var(--moldura-velocidade)) linear infinite; }
+.cyber-arc-mid { transform-origin: 120px 120px; animation: spinReverse calc(7s / var(--moldura-velocidade)) linear infinite; }
+.cyber-hex-ring { transform-origin: 120px 120px; animation: hudSpin calc(22s / var(--moldura-velocidade)) linear infinite; }
+.cyber-scan { transform-origin: 120px 120px; animation: scanSweep calc(3.6s / var(--moldura-velocidade)) linear infinite; }
+.cyber-visor { animation: neonFlicker calc(4.5s / var(--moldura-velocidade)) infinite; }
+.cyber-eq-bar { transform-box: fill-box; transform-origin: center bottom; animation: eqBounce calc(0.75s / var(--moldura-velocidade)) ease-in-out infinite; }
+.phoenix-flames-outer { transform-origin: 120px 120px; animation: flameSwayA calc(2.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+.phoenix-flames-inner { transform-origin: 120px 120px; animation: flameSwayB calc(1.8s / var(--moldura-velocidade)) ease-in-out infinite; }
+.phoenix-rune-ring { transform-origin: 120px 120px; animation: spinSlow calc(20s / var(--moldura-velocidade)) linear infinite; }
+.phoenix-core { animation: magmaPulse calc(2.1s / var(--moldura-velocidade)) ease-in-out infinite; }
+
+@keyframes bobGentle { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-4px); } }
+@keyframes swayGentle { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+@keyframes pulseScale { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
+@keyframes eyeBlink { 0%, 44%, 52%, 100% { transform: scaleY(1); } 48% { transform: scaleY(0.15); } }
+@keyframes batFlyL { 0%, 100% { transform: translate(0, 0) rotate(-6deg); } 50% { transform: translate(-4px, -6px) rotate(6deg); } }
+@keyframes batFlyR { 0%, 100% { transform: translate(0, 0) rotate(6deg); } 50% { transform: translate(4px, -6px) rotate(-6deg); } }
+@keyframes lightTwinkleA { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+@keyframes lightTwinkleB { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+
+.anim-spin-slow { transform-origin: 120px 120px; animation: spinSlow calc(20s / var(--moldura-velocidade)) linear infinite; }
+.anim-spin-rev { transform-origin: 120px 120px; animation: spinReverse calc(14s / var(--moldura-velocidade)) linear infinite; }
+.anim-bob { transform-origin: 120px 42px; animation: bobGentle calc(2.8s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-sway { transform-origin: 120px 30px; animation: swayGentle calc(2.6s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-pulse { transform-origin: 120px 120px; animation: pulseScale calc(2.5s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-eye { transform-origin: 120px 36px; animation: eyeBlink calc(4.2s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-bat-l { transform-origin: 42px 66px; animation: batFlyL calc(2.2s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-bat-r { transform-origin: 198px 66px; animation: batFlyR calc(2.2s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-twinkle-a { animation: lightTwinkleA calc(1.4s / var(--moldura-velocidade)) ease-in-out infinite; }
+.anim-twinkle-b { animation: lightTwinkleB calc(1.4s / var(--moldura-velocidade)) ease-in-out infinite; }

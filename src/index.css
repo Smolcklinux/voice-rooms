@@ -76,6 +76,53 @@ body {
   animation: speaking-waves 1.1s ease-out infinite;
 }
 
+/* Ondas sonoras da loja: anéis que pulsam com a voz ao redor da foto de
+ * quem está falando. Cada estilo tem sua cor e seu brilho; o tamanho e a
+ * opacidade seguem o volume (audioLevel) no VideoTile. Sem onda vestida,
+ * o anel padrão (dourado claro) continua valendo. */
+.wave-ring-neon {
+  border: 3px solid #22d3ee;
+  box-shadow: 0 0 16px rgba(34, 211, 238, 0.85), inset 0 0 10px rgba(34, 211, 238, 0.45);
+}
+.wave-ring-ouro {
+  border: 3px solid #f59e0b;
+  box-shadow: 0 0 18px rgba(245, 158, 11, 0.9), inset 0 0 10px rgba(245, 158, 11, 0.5);
+}
+.wave-ring-gelo {
+  border: 3px solid #7dd3fc;
+  box-shadow: 0 0 16px rgba(125, 211, 252, 0.85), inset 0 0 10px rgba(37, 99, 235, 0.5);
+}
+.wave-ring-fogo {
+  border: 3px solid #f97316;
+  box-shadow: 0 0 20px rgba(249, 115, 22, 0.95), inset 0 0 12px rgba(239, 68, 68, 0.55);
+  animation: wave-flicker 0.5s ease-in-out infinite alternate;
+}
+@keyframes wave-flicker {
+  from { box-shadow: 0 0 12px rgba(249, 115, 22, 0.7), inset 0 0 8px rgba(239, 68, 68, 0.4); }
+  to { box-shadow: 0 0 24px rgba(249, 115, 22, 1), inset 0 0 14px rgba(239, 68, 68, 0.65); }
+}
+.wave-ring-arco-iris {
+  border: 3px solid transparent;
+  background: conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #a855f7, #ef4444) border-box;
+  -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  box-shadow: 0 0 16px rgba(168, 85, 247, 0.7);
+  animation: wave-spin 3s linear infinite;
+}
+@keyframes wave-spin {
+  to { transform: rotate(360deg); }
+}
+/* Prévia da onda na loja/mochila: pulso suave para mostrar o anel. */
+.wave-preview {
+  animation: wave-preview-pulse 1.6s ease-in-out infinite;
+}
+@keyframes wave-preview-pulse {
+  0%, 100% { transform: scale(1); opacity: 0.75; }
+  50% { transform: scale(1.12); opacity: 1; }
+}
+
 @keyframes coin-pop {
   0% {
     transform: scale(1);
@@ -182,6 +229,9 @@ body {
   .tile-enter,
   .speaking,
   .speaking-wave,
+  .wave-preview,
+  .wave-ring-fogo,
+  .wave-ring-arco-iris,
   .fx-scene * {
     animation: none !important;
   }
@@ -905,6 +955,23 @@ body {
   display: block;
 }
 
+/* Moldura animada em SVG (enviada por Gabriel): mesma geometria da
+   Lottie — um pouco maior que o avatar, para o anel abraçar a foto e o
+   pet/placa do topo e de baixo passarem por fora dela. O SVG já traz
+   overflow: visible e as animações no molduras-animadas.css. */
+.avatar-frame > .avatar-frame-svg-anim {
+  position: absolute;
+  inset: -12%;
+  z-index: 2;
+  pointer-events: none;
+}
+.avatar-frame-svg-anim svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  overflow: visible;
+}
+
 /* TAG animada do chat da sala (UIDs 1, 2 e 3): gradiente que muda de cor
    + brilho pulsando. Texto "Dono" (dono da sala) ou "Super Admin". */
 .chat-tag {
@@ -920,15 +987,16 @@ body {
   50% { box-shadow: 0 0 14px rgba(139, 92, 246, 0.9); }
 }
 
-/* TAG do Dono: dourado fixo + brilho suave pulsando. */
+/* TAG do Oficial/Dono: gradiente dourado + cores do app, mudando de cor
+   + brilho forte pulsando — a TAG mais chamativa da sala. */
 .chat-tag-dono {
-  background: linear-gradient(90deg, #b45309, #f59e0b, #fbbf24);
-  box-shadow: 0 0 8px rgba(245, 158, 11, 0.65);
-  animation: chat-tag-glow-soft 2.4s ease-in-out infinite;
+  background: linear-gradient(90deg, #f59e0b, #a855f7, #ec4899, #22d3ee, #f59e0b);
+  background-size: 200% 100%;
+  animation: chat-tag-shift 2.5s linear infinite, chat-tag-glow-strong 1.6s ease-in-out infinite;
 }
-@keyframes chat-tag-glow-soft {
-  0%, 100% { box-shadow: 0 0 5px rgba(245, 158, 11, 0.45); }
-  50% { box-shadow: 0 0 12px rgba(245, 158, 11, 0.85); }
+@keyframes chat-tag-glow-strong {
+  0%, 100% { box-shadow: 0 0 6px rgba(245, 158, 11, 0.6); }
+  50% { box-shadow: 0 0 16px rgba(245, 158, 11, 0.95), 0 0 8px rgba(168, 85, 247, 0.8); }
 }
 
 /* TAG de Admin: azul fixo + brilho simples. */
@@ -962,7 +1030,9 @@ body {
   .avatar-frame-neon::before,
   .avatar-frame-natal::before,
   .avatar-frame-rainbow::before,
-  .avatar-frame-natal::after {
+  .avatar-frame-natal::after,
+  .avatar-frame-svg-anim,
+  .avatar-frame-svg-anim * {
     animation: none !important;
   }
 }

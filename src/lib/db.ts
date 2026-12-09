@@ -922,10 +922,12 @@ export async function listAllUids(): Promise<string[]> {
   }
 }
 
-/** Sincroniza moedas/XP/nível do perfil (chamado quando mudam no app). */
-export async function syncCoinsXp(
+/** Sincroniza ouros/XP/nível do perfil (chamado quando mudam no app).
+ * A coluna na nuvem ainda se chama `coins` (sem migração de coluna), mas
+ * o valor guardado nela agora é o saldo de OUROS. */
+export async function syncGoldXp(
   uid: string,
-  coins: number,
+  gold: number,
   xp: number,
 ): Promise<void> {
   const sb = getSupabase();
@@ -933,7 +935,7 @@ export async function syncCoinsXp(
   try {
     await sb
       .from('profiles')
-      .update({ coins, xp, level: levelFromXp(xp).level })
+      .update({ coins: gold, xp, level: levelFromXp(xp).level })
       .eq('uid', Number(uid));
   } catch {
     // o valor local continua valendo — sincroniza na próxima mudança

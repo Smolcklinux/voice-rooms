@@ -21,7 +21,7 @@ import {
   recordStageSeconds,
   type Contact,
 } from '../lib/social';
-import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
+import { bubbleClassFor, bubbleStyleFor, waveClassFor } from '../lib/accessories';
 import { chatTagFor } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
@@ -62,9 +62,9 @@ import AccessoriesPanel from './AccessoriesPanel';
 interface RoomViewProps {
   room: RoomInfo;
   profile: Profile;
-  coins: number;
+  gold: number;
   isHost: boolean;
-  onCoinsChange: (n: number) => void;
+  onGoldChange: (n: number) => void;
   onAwardXp: (n: number) => void;
   onLeave: () => void;
   /** Entrar noutra sala a partir da folha de mensagens privadas. */
@@ -123,12 +123,18 @@ function VideoTile({
     <div className="relative w-full">
       {peer.speaking && (
         <span
-          className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-goldmist transition-all duration-150 ease-linear"
+          className="pointer-events-none absolute inset-0 transition-all duration-150 ease-linear"
           style={{
             transform: `scale(${1 + (peer.audioLevel ?? 0) * 0.18})`,
             opacity: 0.45 + (peer.audioLevel ?? 0) * 0.55,
           }}
-        />
+        >
+          <span className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-2 ring-goldmist'}`} />
+          <span
+            className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-2 ring-goldmist'}`}
+            style={{ transform: 'scale(1.18)', opacity: 0.45 }}
+          />
+        </span>
       )}
       <button
         onClick={onSelect}
@@ -190,7 +196,7 @@ function StaffChatTag({ uid, roomOwnerUid, displayTag }: { uid?: string; roomOwn
   );
 }
 
-export default function RoomView({ room, profile, coins, isHost, onCoinsChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
+export default function RoomView({ room, profile, gold, isHost, onGoldChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
   const engineRef = useRef<VoiceSdk | null>(null);
   const startedRef = useRef(false);
   const awardedJoinRef = useRef(false);
@@ -530,7 +536,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Visual equipado (moldura + balão) ao vivo: se o usuário vestir/trocar
+  // Visual equipado (moldura + balão + onda) ao vivo: se o usuário vestir/trocar
   // um acessório com a sala aberta, o novo visual viaja pelo canal de
   // dados na hora para todo mundo (broadcastLook), sem reentrar na sala.
   // A mochila fica fora da sala, então a troca é detectada aqui por
@@ -539,9 +545,10 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     const last = { ...loadAccessories().equipped };
     const timer = window.setInterval(() => {
       const equipped = loadAccessories().equipped;
-      if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble']) {
+      if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble'] || equipped['wave'] !== last['wave']) {
         last['frame'] = equipped['frame'];
         last['bubble'] = equipped['bubble'];
+        last['wave'] = equipped['wave'];
         engineRef.current?.broadcastLook();
       }
     }, 2000);
@@ -619,7 +626,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
         showToast(
           winner === 'Empate!'
             ? 'PK terminou em empate!'
-            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} moedas)`,
+            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} ouros)`,
         );
       }
     }, 500);
@@ -942,12 +949,12 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
     if (!gift || !engine || !targetPeer) return;
     const count = Math.max(1, Math.min(5, Math.floor(qty) || 1));
     const total = gift.price * count;
-    if (coins < total) {
-      showToast('Moedas insuficientes — recarregue para mandar esse presente');
+    if (gold < total) {
+      showToast('Ouros insuficientes — recarregue para mandar esse presente');
       setShowRecharge(true);
       return;
     }
-    onCoinsChange(coins - total);
+    onGoldChange(gold - total);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
     for (let i = 0; i < count; i++) {
@@ -1310,7 +1317,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               </span>
             </div>
             <p className="mt-1 text-xs text-faint/60">
-              Vale quem receber mais moedas em presentes até o fim do tempo.
+              Vale quem receber mais ouros em presentes até o fim do tempo.
             </p>
           </div>
         )}
@@ -1671,7 +1678,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               <p className="mt-3 text-xs leading-relaxed text-faint/50">
                 Cada presente tem sua própria animação e som — a prévia aparece no cartão.
                 Ao enviar, a animação toca em tela cheia para todo mundo na sala e conta no
-                ranking. Suas moedas ficam salvas neste aparelho.
+                ranking. Suas ouros ficam salvas neste aparelho.
               </p>
             </div>
           )}
@@ -1837,7 +1844,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {/* caixa de presentes (loja como folha, com saldo, quantidade e Enviar) */}
       {showGiftShop && (
         <GiftShopSheet
-          coins={coins}
+          gold={gold}
           target={
             targetPeer
               ? {
@@ -2088,7 +2095,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
 
       {/* telas do Centro de Diversão (as mesmas da aba Eu) */}
       {funPanel === 'shop' && (
-        <ShopPanel coins={coins} onCoinsChange={onCoinsChange} onClose={() => setFunPanel('none')} />
+        <ShopPanel profile={profile} onClose={() => setFunPanel('none')} />
       )}
       {funPanel === 'accessories' && (
         <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} />
@@ -2301,11 +2308,11 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {/* modal recarga (tema próprio dourado) */}
       {showRecharge && (
         <RechargeModal
-          coins={coins}
+          gold={gold}
           onRecharge={(amount) => {
-            onCoinsChange(coins + amount);
+            onGoldChange(gold + amount);
             setShowRecharge(false);
-            showToast(`+${amount} moedas adicionadas (recarga simulada)`);
+            showToast(`+${amount} ouros adicionados (recarga simulada)`);
           }}
           onClose={() => setShowRecharge(false)}
         />
@@ -2321,7 +2328,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
       {showInfo && (
         <RoomInfoPanel
           room={roomState}
-          coins={coins}
+          gold={gold}
           peers={peers}
           leaderboard={leaderboard}
           isHost={isHost}
@@ -2330,7 +2337,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
             setShowInfo(false);
             setShowEdit(true);
           }}
-          onCoinsChange={onCoinsChange}
+          onGoldChange={onGoldChange}
           onToast={showToast}
         />
       )}
@@ -2426,7 +2433,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               <p className="mt-3 text-sm text-mist">
                 PK em andamento: {pk.aName} x {pk.bName} — termina em{' '}
                 {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}. Vale quem
-                receber mais moedas em presentes.
+                receber mais ouros em presentes.
               </p>
             ) : stage.filter((p) => p.meta.peerId !== snap?.selfId).length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">
@@ -2437,7 +2444,7 @@ export default function RoomView({ room, profile, coins, isHost, onCoinsChange, 
               <>
                 <p className="mt-3 text-sm leading-relaxed text-mist">
                   Escolha quem desafiar no palco. Durante 3 minutos, vale quem receber mais
-                  moedas em presentes — o placar usa os presentes reais da sala.
+                  ouros em presentes — o placar usa os presentes reais da sala.
                 </p>
                 <div className="mt-3 space-y-2">
                   {stage

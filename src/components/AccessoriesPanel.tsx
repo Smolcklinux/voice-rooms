@@ -1,7 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
-import { ACCESSORY_CATEGORIES, refreshUnlockedAccessories, type AccessoryItem } from '../lib/accessories';
 import {
+  ACCESSORY_CATEGORIES,
+  refreshUnlockedAccessories,
+  remainingLabel,
+  type AccessoryItem,
+} from '../lib/accessories';
+import {
+  expiryKey,
   isOwned,
   loadAccessories,
   loadDayProgress,
@@ -37,7 +43,7 @@ export default function AccessoriesPanel({
     const day = loadDayProgress();
     const cycleDone = day.rewardsGranted || day.hearts >= 60;
     const current = loadAccessories();
-    const next = refreshUnlockedAccessories(level, cycleDone, current, profile.uid);
+    const next = refreshUnlockedAccessories(cycleDone, current, profile.uid);
     if (next !== current) {
       saveAccessories(next);
       setState(next);
@@ -114,8 +120,9 @@ export default function AccessoriesPanel({
             </p>
             <h2 className="mt-4 font-bold text-paper">Onde consigo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
-              Subindo de nível, completando o ciclo de tarefas (60 corações em 3 dias) ou comprando na loja
-              com moedas de jogo. A loja é simulada: nenhum pagamento real acontece.
+              Itens de nível se coletam na aba de Nível; completando o ciclo de tarefas (60 corações em 3
+              dias) ou comprando na loja com cristais. A loja é simulada: nenhum pagamento real acontece.
+              Molduras têm prazo — quando expira, somem da mochila.
             </p>
             <h2 className="mt-4 font-bold text-paper">Como visto e removo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
@@ -130,7 +137,7 @@ export default function AccessoriesPanel({
           <div className="mt-6 rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
             <p className="font-bold text-paper">Você ainda não tem nada aqui.</p>
             <p className="mt-2 text-sm leading-relaxed text-faint/70">
-              Ganhe acessórios subindo de nível, completando o ciclo de tarefas ou comprando na Loja.
+              Colete itens de nível na aba de Nível, complete o ciclo de tarefas ou compre na Loja.
             </p>
           </div>
         ) : (
@@ -147,7 +154,8 @@ export default function AccessoriesPanel({
                   }`}
                 >
                   {/* Prévia animada: moldura mostra o anel no avatar de verdade;
-                      balão mostra o texto dentro do balão; o resto usa o fundo. */}
+                      onda mostra o anel pulsando; balão mostra o texto dentro
+                      do balão; o resto usa o fundo. */}
                   {tab === 'frame' ? (
                     <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
                       <AvatarBadge
@@ -159,6 +167,13 @@ export default function AccessoriesPanel({
                         frameId={item.id}
                       />
                     </span>
+                  ) : tab === 'wave' ? (
+                    <span className="relative flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-bold text-paper">
+                        Você
+                      </span>
+                      <span className={`wave-preview pointer-events-none absolute h-14 w-14 rounded-full ${item.animClass ?? ''}`} />
+                    </span>
                   ) : (
                     <span
                       className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
@@ -169,6 +184,14 @@ export default function AccessoriesPanel({
                   )}
                   <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
                   <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
+                  {tab === 'frame' && state.expires?.[expiryKey('frame', item.id)] !== undefined && (
+                    <span className="mt-1 text-xs font-bold text-mist">
+                      {remainingLabel(state.expires[expiryKey('frame', item.id)])}
+                    </span>
+                  )}
+                  {tab === 'frame' && item.id === 'frame-oficial' && (
+                    <span className="mt-1 text-xs font-bold text-mist">Permanente</span>
+                  )}
                   <span
                     className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
                       equipped ? 'bg-brand text-paper' : 'bg-paper/10 text-paper ring-1 ring-paper/20'

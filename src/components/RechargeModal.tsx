@@ -2,17 +2,17 @@ import { RECHARGE_OPTIONS } from '../lib/gifts';
 import { Icon } from './icons';
 
 /**
- * Tela de recarga de moedas — TEMA PRÓPRIO, diferente do resto do app:
+ * Tela de recarga de ouros — TEMA PRÓPRIO, diferente do resto do app:
  * tons quentes/dourados escuros (fundo #1e1710, painéis #2b2113, dourado
  * #e0a93e), em vez do tema principal cinza-azulado com roxo.
  * A recarga continua simulada: nenhum pagamento real é feito.
  */
 export default function RechargeModal({
-  coins,
+  gold,
   onRecharge,
   onClose,
 }: {
-  coins: number;
+  gold: number;
   onRecharge: (amount: number) => void;
   onClose: () => void;
 }) {
@@ -21,14 +21,14 @@ export default function RechargeModal({
       <div className="w-full max-w-md animate-pop-in rounded-2xl bg-goldbg p-5 ring-1 ring-gold/30">
         <h3 className="flex items-center gap-2 text-lg font-bold text-goldtext">
           <Icon name="coins" size={20} className="text-gold" />
-          Recarregar moedas
+          Recarregar ouros
         </h3>
         <p className="mt-1 text-sm text-goldmist">
           Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece.
         </p>
         <p className="mt-3 text-sm text-goldmist">
           Seu saldo atual:{' '}
-          <span className="font-bold text-goldsoft">{coins.toLocaleString('pt-BR')} moedas</span>
+          <span className="font-bold text-goldsoft">{gold.toLocaleString('pt-BR')} ouros</span>
         </p>
         <div className="mt-4 grid grid-cols-2 gap-2">
           {RECHARGE_OPTIONS.map((amount) => (
@@ -41,7 +41,7 @@ export default function RechargeModal({
                 <Icon name="coins" size={16} />
                 {amount.toLocaleString('pt-BR')}
               </span>
-              <span className="block text-xs font-normal opacity-70">moedas</span>
+              <span className="block text-xs font-normal opacity-70">ouros</span>
             </button>
           ))}
         </div>

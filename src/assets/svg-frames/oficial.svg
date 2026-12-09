@@ -1,0 +1,123 @@
+<svg class="fallou-svg" viewBox="0 0 280 280" xmlns="http://www.w3.org/2000/svg">
+          <defs>
+            <linearGradient id="fGold_fallou" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fef9c3"/>
+              <stop offset="35%" stop-color="#fbbf24"/>
+              <stop offset="70%" stop-color="#f59e0b"/>
+              <stop offset="100%" stop-color="#b45309"/>
+            </linearGradient>
+            <linearGradient id="fPurple_fallou" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#e9d5ff"/>
+              <stop offset="45%" stop-color="#a855f7"/>
+              <stop offset="100%" stop-color="#5b21b6"/>
+            </linearGradient>
+            <linearGradient id="fWing_fallou" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#fef08a" stop-opacity="0.95"/>
+              <stop offset="50%" stop-color="#c084fc" stop-opacity="0.9"/>
+              <stop offset="100%" stop-color="#6d28d9" stop-opacity="0.75"/>
+            </linearGradient>
+            <linearGradient id="fBanner_fallou" x1="0%" y1="0%" x2="100%" y2="0%">
+              <stop offset="0%" stop-color="#4c1d95"/>
+              <stop offset="50%" stop-color="#7c3aed"/>
+              <stop offset="100%" stop-color="#4c1d95"/>
+            </linearGradient>
+            <radialGradient id="fPetFur_fallou" cx="40%" cy="35%" r="65%">
+              <stop offset="0%" stop-color="#f3e8ff"/>
+              <stop offset="55%" stop-color="#c084fc"/>
+              <stop offset="100%" stop-color="#7e22ce"/>
+            </radialGradient>
+            <clipPath id="fBannerClip_fallou">
+              <path d="M58,214 L222,214 L232,231 L222,248 L58,248 L48,231 Z"/>
+            </clipPath>
+            <filter id="fGlow_fallou" x="-25%" y="-25%" width="150%" height="150%">
+              <feGaussianBlur stdDeviation="2.8" result="blur"/>
+              <feMerge>
+                <feMergeNode in="blur"/>
+                <feMergeNode in="SourceGraphic"/>
+              </feMerge>
+            </filter>
+          </defs>
+
+          <!-- Outer Rotating Golden-Violet Astral Ring -->
+          <g class="f-ring-outer" filter="url(#fGlow_fallou)">
+            <circle cx="140" cy="140" r="102" fill="none" stroke="url(#fGold_fallou)" stroke-width="2" stroke-dasharray="16 8 4 8" opacity="0.9"/>
+            <circle cx="140" cy="140" r="109" fill="none" stroke="#c084fc" stroke-width="1" stroke-dasharray="3 9" opacity="0.7"/>
+            <polygon points="35,140 43,137 46,129 49,137 57,140 49,143 46,151 43,143" fill="#fef08a"/>
+            <polygon points="223,140 231,137 234,129 237,137 245,140 237,143 234,151 231,143" fill="#fef08a"/>
+          </g>
+
+          <!-- Inner Counter-Rotating Bezel -->
+          <g class="f-ring-inner">
+            <circle cx="140" cy="140" r="90" fill="none" stroke="url(#fGold_fallou)" stroke-width="4"/>
+            <circle cx="140" cy="140" r="85" fill="none" stroke="url(#fPurple_fallou)" stroke-width="2" stroke-dasharray="20 6"/>
+            <circle cx="140" cy="140" r="95" fill="none" stroke="#fef08a" stroke-width="1" stroke-dasharray="6 12" opacity="0.75"/>
+          </g>
+
+          <!-- Floating Speech Bubbles (nod to pet art) -->
+          <g class="f-bubble-l" filter="url(#fGlow_fallou)">
+            <path d="M24,80 C24,70 34,64 46,64 C58,64 66,70 66,80 C66,89 58,95 47,95 L41,102 L40,95 C30,94 24,88 24,80 Z" fill="#fef3c7" stroke="#c084fc" stroke-width="1.6"/>
+            <circle cx="38" cy="80" r="2.2" fill="#7c3aed"/>
+            <circle cx="46" cy="80" r="2.2" fill="#7c3aed"/>
+            <circle cx="54" cy="80" r="2.2" fill="#7c3aed"/>
+          </g>
+
+          <g class="f-bubble-r" filter="url(#fGlow_fallou)">
+            <path d="M214,82 C214,72 224,66 236,66 C248,66 256,72 256,82 C256,91 248,97 239,97 L240,104 L232,97 C221,96 214,90 214,82 Z" fill="#f3e8ff" stroke="#fbbf24" stroke-width="1.6"/>
+            <path d="M229,82 L234,86 L243,77" fill="none" stroke="#7c3aed" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </g>
+
+          <!-- Dancing Musical Notes -->
+          <g class="f-note-1" filter="url(#fGlow_fallou)">
+            <path d="M44,192 L44,171 L58,167 L58,187" fill="none" stroke="#fef08a" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <ellipse cx="40" cy="193" rx="5" ry="3.8" fill="#fef08a"/>
+            <ellipse cx="54" cy="189" rx="5" ry="3.8" fill="#fef08a"/>
+          </g>
+
+          <g class="f-note-2" filter="url(#fGlow_fallou)">
+            <path d="M228,190 L228,168 L238,172" fill="none" stroke="#e9d5ff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+            <ellipse cx="224" cy="191" rx="5" ry="3.8" fill="#e9d5ff"/>
+          </g>
+
+          <!-- Cute Fallou Fluffy Pet Mascot with Headset at Top -->
+          <g class="f-pet-mascot" filter="url(#fGlow_fallou)">
+            <!-- Fluffy cloud body/head -->
+            <path d="M117,46 C113,38 118,28 126,27 C130,19 140,16 146,23 C155,21 164,28 163,38 C169,44 166,55 157,58 C151,64 130,64 123,58 C115,56 113,50 117,46 Z" fill="url(#fPetFur_fallou)" stroke="#f3e8ff" stroke-width="1.2"/>
+            <!-- Headset band -->
+            <path d="M117,43 C117,24 163,24 163,43" fill="none" stroke="#fef3c7" stroke-width="3.6" stroke-linecap="round"/>
+            <!-- Headset earcup & mic -->
+            <rect x="158" y="37" width="8" height="14" rx="4" fill="#fef3c7" stroke="#f59e0b" stroke-width="1"/>
+            <path d="M161,49 Q156,57 146,56" fill="none" stroke="#fef3c7" stroke-width="2.2" stroke-linecap="round"/>
+            <ellipse cx="145" cy="56" rx="3.4" ry="2.4" fill="#fef08a"/>
+            <!-- Starry purple eyes -->
+            <circle cx="131" cy="43" r="6" fill="#2e1065" stroke="#ffffff" stroke-width="1.2"/>
+            <circle cx="149" cy="43" r="6" fill="#2e1065" stroke="#ffffff" stroke-width="1.2"/>
+            <circle cx="130" cy="41.5" r="2" fill="#ffffff"/>
+            <circle cx="148" cy="41.5" r="2" fill="#ffffff"/>
+            <circle cx="133" cy="45" r="1" fill="#fde047"/>
+            <circle cx="151" cy="45" r="1" fill="#fde047"/>
+            <!-- Cute smile -->
+            <path d="M137,50 Q140,53.5 143,50" fill="none" stroke="#4c1d95" stroke-width="1.6" stroke-linecap="round"/>
+          </g>
+
+          <!-- Luxury "Fallou Oficial" Ribbon Plaque at Bottom -->
+          <g filter="url(#fGlow_fallou)">
+            <!-- Ribbon tails -->
+            <polygon points="56,220 34,225 46,235 34,244 58,243" fill="#4c1d95" stroke="#fbbf24" stroke-width="1.2"/>
+            <polygon points="224,220 246,225 234,235 246,244 222,243" fill="#4c1d95" stroke="#fbbf24" stroke-width="1.2"/>
+
+            <!-- Main Plaque -->
+            <path d="M58,214 L222,214 L232,231 L222,248 L58,248 L48,231 Z" fill="url(#fBanner_fallou)" stroke="url(#fGold_fallou)" stroke-width="2.4" stroke-linejoin="round"/>
+
+            <!-- Animated Shimmer Sweep -->
+            <g clip-path="url(#fBannerClip_fallou)">
+              <rect class="f-shimmer" x="110" y="208" width="28" height="46" fill="#fef9c3" opacity="0.45" transform="skewX(-22)"/>
+            </g>
+
+            <!-- Side Gems on Plaque -->
+            <polygon class="f-gem" points="62,226 67,231 62,236 57,231" fill="#fef08a"/>
+            <polygon class="f-gem" points="218,226 223,231 218,236 213,231" fill="#fef08a"/>
+
+            <!-- Plaque Text -->
+            <text x="140" y="236" text-anchor="middle" font-family="Inter, sans-serif" font-weight="800" font-size="16" letter-spacing="0.4" fill="#fef9c3" stroke="#3b0764" stroke-width="0.6">Fallou Oficial</text>
+          </g>
+        </svg>

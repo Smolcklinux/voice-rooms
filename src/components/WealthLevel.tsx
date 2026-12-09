@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
-import { loadWallet } from '../lib/social';
+import { collectLevelItem, isOwned, loadWallet } from '../lib/social';
+import { ACCESSORY_CATEGORIES, LEVEL_FRAME_DAYS } from '../lib/accessories';
 import { levelFromXp } from '../lib/level';
 import { Icon } from './icons';
 
@@ -30,9 +31,15 @@ const PRIVILEGES: Privilege[] = [
  */
 export default function WealthLevel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   const [wallet] = useState(() => loadWallet());
-  void profile;
+  const [toast, setToast] = useState('');
+  const [, setTick] = useState(0);
   const info = levelFromXp(wallet.totalGiftSpent);
   const remaining = info.xpNeeded - info.xpInto;
+  // Itens de nível usam o nível de atividade (XP do perfil), não o de riqueza.
+  const xpLevel = levelFromXp(profile.xp ?? 0).level;
+  const levelItems = ACCESSORY_CATEGORIES.flatMap((c) =>
+    c.items.filter((i) => i.unlock.type === 'level').map((i) => ({ ...i, category: c.id, categoryLabel: c.label })),
+  );
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
@@ -97,7 +104,59 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
           Os privilégios são cosméticos e de progressão por atividade — não há cobrança real nem benefícios pagos
           nesta versão.
         </p>
+
+        <h2 className="mt-6 text-base font-bold text-paper">Itens de nível</h2>
+        <p className="mt-1 text-xs leading-relaxed text-faint/70">
+          Seu nível de atividade: {xpLevel}. Colete aqui — depois de coletar, o item vai para a mochila.
+          Moldura coletada vale {LEVEL_FRAME_DAYS} dias.
+        </p>
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {levelItems.map((item) => {
+            const owned = isOwned(item.category, item.id);
+            const canCollect = !owned && xpLevel >= (item.unlock.type === 'level' ? item.unlock.level : 99);
+            return (
+              <div
+                key={item.id}
+                className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10"
+              >
+                <span
+                  className="flex h-14 w-full items-center justify-center rounded-xl text-sm font-bold"
+                  style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
+                >
+                  {item.badge}
+                </span>
+                <p className="mt-2 text-sm font-bold text-paper">{item.name}</p>
+                <p className="text-xs text-faint/70">
+                  {item.categoryLabel} • Nível {item.unlock.type === 'level' ? item.unlock.level : '?'}
+                </p>
+                <button
+                  onClick={() => {
+                    if (collectLevelItem(item.category, item.id, xpLevel)) {
+                      setTick((t) => t + 1);
+                      setToast(
+                        item.category === 'frame'
+                          ? `${item.name} coletada — vale ${LEVEL_FRAME_DAYS} dias. Veja na mochila.`
+                          : `${item.name} coletado — veja na mochila.`,
+                      );
+                      window.setTimeout(() => setToast(''), 3000);
+                    }
+                  }}
+                  disabled={!canCollect}
+                  className="mt-3 w-full rounded-full bg-brand py-2 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                >
+                  {owned ? 'Coletado' : canCollect ? 'Coletar' : `Bloqueado — Nível ${item.unlock.type === 'level' ? item.unlock.level : '?'}`}
+                </button>
+              </div>
+            );
+          })}
+        </div>
       </main>
+
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
     </div>
   );
 }

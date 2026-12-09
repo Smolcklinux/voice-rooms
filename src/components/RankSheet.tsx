@@ -3,7 +3,7 @@ import { AvatarBadge, Icon } from './icons';
 
 /**
  * Folha do rank da sala — abre ao tocar no indicador de calor no topo.
- * Dois ranks: "Riqueza por hora" (presentes/moedas recebidos na última hora,
+ * Dois ranks: "Riqueza por hora" (presentes/ouros recebidos na última hora,
  * desta sessão) e "HOT" (de acordo com a quantidade de pessoas online
  * assistindo a live). Abaixo, os membros da sala (quem segue a sala).
  */

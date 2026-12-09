@@ -1,0 +1,56 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="flameOuter_phoenix" x1="0%" y1="100%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#991b1b"/>
+                <stop offset="45%" stop-color="#ea580c"/>
+                <stop offset="85%" stop-color="#f59e0b"/>
+                <stop offset="100%" stop-color="#fef08a"/>
+              </linearGradient>
+              <linearGradient id="flameInner_phoenix" x1="50%" y1="100%" x2="50%" y2="0%">
+                <stop offset="0%" stop-color="#dc2626"/>
+                <stop offset="55%" stop-color="#fb923c"/>
+                <stop offset="100%" stop-color="#fef9c3"/>
+              </linearGradient>
+              <linearGradient id="obsidian_phoenix" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#27272a"/>
+                <stop offset="50%" stop-color="#09090b"/>
+                <stop offset="100%" stop-color="#3f3f46"/>
+              </linearGradient>
+              <filter id="fireGlow_phoenix" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="3" result="blur"/>
+                <feMerge>
+                  <feMergeNode in="blur"/>
+                  <feMergeNode in="SourceGraphic"/>
+                </feMerge>
+              </filter>
+            </defs>
+
+            <!-- Outer Undulating Flame Plumes -->
+            <g class="phoenix-flames-outer" filter="url(#fireGlow_phoenix)">
+              <path d="M120,16 C132,32 142,24 148,40 C166,34 172,50 184,58 C196,68 198,86 206,102 C214,118 206,138 202,154 C194,174 176,188 158,198 C142,208 128,214 120,218 C112,214 98,208 82,198 C64,188 46,174 38,154 C34,138 26,118 34,102 C42,86 44,68 56,58 C68,50 74,34 92,40 C98,24 108,32 120,16 Z"
+                    fill="none" stroke="url(#flameOuter_phoenix)" stroke-width="5" stroke-linejoin="round" opacity="0.88"/>
+              <!-- Top Phoenix Plume -->
+              <path d="M120,12 C127,28 138,34 132,48 C126,42 122,40 120,40 C118,40 114,42 108,48 C102,34 113,28 120,12 Z" fill="url(#flameInner_phoenix)"/>
+              <!-- Left & Right Flame Tongues -->
+              <path d="M22,112 C34,98 38,84 52,88 C44,100 44,112 50,122 C36,120 30,118 22,112 Z" fill="url(#flameOuter_phoenix)"/>
+              <path d="M218,112 C206,98 202,84 188,88 C196,100 196,112 190,122 C204,120 210,118 218,112 Z" fill="url(#flameOuter_phoenix)"/>
+            </g>
+
+            <!-- Inner Flame Corona -->
+            <g class="phoenix-flames-inner" filter="url(#fireGlow_phoenix)">
+              <circle cx="120" cy="120" r="85" fill="none" stroke="url(#flameInner_phoenix)" stroke-width="2.5" stroke-dasharray="16 8 6 8"/>
+            </g>
+
+            <!-- Rotating Obsidian & Magma Rune Ring -->
+            <g class="phoenix-rune-ring">
+              <circle cx="120" cy="120" r="76" fill="none" stroke="url(#obsidian_phoenix)" stroke-width="6"/>
+              <circle cx="120" cy="120" r="76" fill="none" stroke="#f97316" stroke-width="1.5" stroke-dasharray="8 14"/>
+              <circle cx="120" cy="120" r="72" fill="none" stroke="#fbbf24" stroke-width="1" opacity="0.75"/>
+            </g>
+
+            <!-- Bottom Magma Crest -->
+            <g class="phoenix-core">
+              <path d="M96,188 L120,212 L144,188 L120,196 Z" fill="url(#flameInner_phoenix)" stroke="#fef08a" stroke-width="1"/>
+              <circle cx="120" cy="197" r="4" fill="#fef08a"/>
+            </g>
+          </svg>

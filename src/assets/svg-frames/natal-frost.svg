@@ -1,0 +1,34 @@
+<svg class="frame-svg-overlay" viewBox="0 0 240 240" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="iceGrad_frost" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#f0f9ff"/>
+                <stop offset="50%" stop-color="#38bdf8"/>
+                <stop offset="100%" stop-color="#0284c7"/>
+              </linearGradient>
+              <filter id="iceGlow_frost" x="-25%" y="-25%" width="150%" height="150%">
+                <feGaussianBlur stdDeviation="2.8" result="blur"/>
+                <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+              </filter>
+            </defs>
+            <g class="anim-spin-slow" filter="url(#iceGlow_frost)">
+              <circle cx="120" cy="120" r="89" fill="none" stroke="url(#iceGrad_frost)" stroke-width="2" stroke-dasharray="14 8"/>
+              <polygon points="120,24 124,33 133,34 124,37 120,46 116,37 107,34 116,33" fill="#e0f2fe"/>
+              <polygon points="120,194 124,203 133,204 124,207 120,216 116,207 107,204 116,203" fill="#e0f2fe"/>
+            </g>
+            <g class="anim-spin-rev" filter="url(#iceGlow_frost)">
+              <circle cx="120" cy="120" r="78" fill="none" stroke="url(#iceGrad_frost)" stroke-width="3.5"/>
+              <circle cx="120" cy="120" r="73" fill="none" stroke="#bae6fd" stroke-width="1" stroke-dasharray="4 8"/>
+            </g>
+            <!-- Ice Crystal Crown -->
+            <g class="anim-bob" filter="url(#iceGlow_frost)">
+              <polygon points="120,14 128,34 120,44 112,34" fill="url(#iceGrad_frost)" stroke="#ffffff" stroke-width="1"/>
+              <polygon points="98,24 108,36 102,44 92,36" fill="url(#iceGrad_frost)" stroke="#e0f2fe" stroke-width="0.9"/>
+              <polygon points="142,24 148,36 138,44 132,36" fill="url(#iceGrad_frost)" stroke="#e0f2fe" stroke-width="0.9"/>
+            </g>
+            <!-- Bottom Snowflake -->
+            <g class="anim-pulse" filter="url(#iceGlow_frost)">
+              <line x1="120" y1="188" x2="120" y2="212" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="108" y1="194" x2="132" y2="206" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round"/>
+              <line x1="132" y1="194" x2="108" y2="206" stroke="#e0f2fe" stroke-width="2.2" stroke-linecap="round"/>
+            </g>
+          </svg>

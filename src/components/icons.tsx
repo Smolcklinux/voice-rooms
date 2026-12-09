@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
-import { frameClassFor, frameColorFor, frameLottieFor } from '../lib/accessories';
+import { frameClassFor, frameColorFor, frameLottieFor, frameSvgFor } from '../lib/accessories';
 import { FrameLottieOverlay } from './FrameLottie';
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
@@ -510,9 +510,26 @@ export function AvatarBadge({
   }, [imageUrl]);
   const showPhoto = !!imageUrl && !imgFailed;
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
-  // Moldura Lottie (loja): a animação fica por cima da foto, em loop;
-  // sem ela, vale o anel CSS de sempre (ou o anel estático das antigas).
+  // Moldura SVG (enviada por Gabriel): o SVG vai INLINE no DOM — nunca
+  // em <img>, porque o navegador bloqueia as animações CSS dentro de
+  // <img>. Sem ela, vale a Lottie; sem ela, o anel CSS de sempre (ou o
+  // anel estático das antigas).
   const wrapWithFrame = (badge: ReactElement) => {
+    const svgMarkup = frameSvgFor(frameId);
+    if (svgMarkup) {
+      return (
+        <span className={`avatar-frame avatar-frame-svg ${fill ? 'h-full w-full' : ''}`}>
+          {badge}
+          {/* SVG confiável (arquivo do próprio app); as animações vêm do
+              molduras-animadas.css importado no main.tsx. */}
+          <span
+            className="avatar-frame-svg-anim"
+            aria-hidden="true"
+            dangerouslySetInnerHTML={{ __html: svgMarkup }}
+          />
+        </span>
+      );
+    }
     const lottieFile = frameLottieFor(frameId);
     if (lottieFile) {
       return (
