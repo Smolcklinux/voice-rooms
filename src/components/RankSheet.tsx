@@ -1,5 +1,6 @@
 import type { Contact } from '../lib/social';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 
 /**
  * Folha do rank da sala — abre ao tocar no indicador de calor no topo.
@@ -80,7 +81,10 @@ export default function RankSheet({
               <li key={e.uid} className="flex items-center gap-3 py-3">
                 <span className="w-7 text-center text-sm font-bold text-faint/80">{i + 1}º</span>
                 <AvatarBadge name={e.name} color={e.color} size={32} fontSize={14} imageUrl={e.avatarUrl} />
-                <span className="min-w-0 flex-1 truncate font-bold text-paper">{e.name}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-bold text-paper">
+                  <span className="min-w-0 truncate">{e.name}</span>
+                  <AdminBadges uid={e.uid} size={13} />
+                </span>
                 <span className="flex items-center gap-1 text-sm font-bold text-mist">
                   <Icon name="coins" size={14} />
                   {e.total.toLocaleString('pt-BR')}
@@ -136,7 +140,10 @@ export default function RankSheet({
             {members.map((m) => (
               <li key={m.uid} className="flex items-center gap-3 rounded-xl bg-panel px-3 py-2.5 ring-1 ring-paper/10">
                 <AvatarBadge name={m.name} color={m.color} size={36} fontSize={15} imageUrl={m.avatarUrl} />
-                <span className="min-w-0 flex-1 truncate font-bold text-paper">{m.name}</span>
+                <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-bold text-paper">
+                  <span className="min-w-0 truncate">{m.name}</span>
+                  <AdminBadges uid={m.uid} size={13} />
+                </span>
                 <span className="text-xs text-faint/60">UID {m.uid}</span>
               </li>
             ))}

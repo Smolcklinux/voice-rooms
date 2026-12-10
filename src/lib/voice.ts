@@ -408,6 +408,7 @@ export class VoiceEngine {
           p.meta.bubble = msg.bubble;
           p.meta.displayTag = msg.displayTag;
           p.meta.wave = msg.wave;
+          p.meta.entryEffect = msg.entryEffect;
           this.emit();
         }
         break;
@@ -597,9 +598,10 @@ export class VoiceEngine {
       self.meta.bubble = equipped['bubble'];
       self.meta.wave = equipped['wave'];
       self.meta.displayTag = this.profile.displayTag ?? undefined;
+      self.meta.entryEffect = equipped['entry'];
     }
     const equipped = loadAccessories().equipped;
-    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'], wave: equipped['wave'], displayTag: this.profile.displayTag ?? undefined });
+    this.broadcast({ type: 'look', peerId: this.selfId, frame: equipped['frame'], bubble: equipped['bubble'], wave: equipped['wave'], displayTag: this.profile.displayTag ?? undefined, entryEffect: equipped['entry'] });
     this.emit();
   }
 

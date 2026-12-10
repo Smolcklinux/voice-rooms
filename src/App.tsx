@@ -12,7 +12,7 @@ import {
 import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp } from './lib/db';
-import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
+import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
@@ -198,9 +198,10 @@ export default function App() {
   /* ---------------- notificações de DM (item 13): assinatura global ----------------
    * Antes, a DM só chegava ao vivo com a conversa aberta — sem contador e
    * sem aviso. Agora o app assina as DMs na abertura: cada mensagem nova
-   * soma 1 nas não lidas (bolinha vermelha na aba Mensagem) e mostra um
-   * aviso "fulano te mandou uma mensagem" no topo da tela. A conversa
-   * aberta limpa o contador na hora (DmSheet). Quem eu bloqueei não avisa. */
+   * é salva na thread local (receiveDm), soma 1 nas não lidas (bolinha
+   * vermelha na aba Mensagem) e mostra um aviso "fulano te mandou uma
+   * mensagem" no topo da tela. A conversa aberta limpa o contador na hora
+   * (DmSheet). Quem eu bloqueei não avisa. */
   const [dmToast, setDmToast] = useState<{ fromUid: string; name: string; text: string } | null>(null);
   const [dmUnreadTotal, setDmUnreadTotal] = useState<number>(() => totalUnread());
   useEffect(() => {
@@ -208,6 +209,11 @@ export default function App() {
     setDmUnreadTotal(totalUnread());
     const off = subscribeDirectMessages(profile.uid, (msg) => {
       if (isBlocked(msg.fromUid)) return;
+      // Salva na thread local na hora (antes só somava as não lidas): a
+      // DM aparece ao abrir a conversa sem precisar recarregar — mesmo
+      // quando a aba Mensagem não estava montada. receiveDm ignora
+      // duplicata (a assinatura da conversa aberta também chama ele).
+      receiveDm(msg.fromUid, msg);
       bumpUnread(`dm:${msg.fromUid}`);
       setDmUnreadTotal(totalUnread());
       window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));

@@ -31,13 +31,12 @@ import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
  * - O vídeo remoto é mudo e o som vem do mesmo MediaStream combinado
  *   (áudio + vídeo) que a sala já usa no VideoTile.
  *
- * Limites honestos desta implementação:
- * - O efeito de entrada (item 9) de outros participantes não viaja no
- *   LiveKit (no PeerJS ele ia no hello/roster); só o meu efeito aparece
- *   quando eu subo. O resto dos efeitos da sala continua igual.
- * - O token dura 1h; se a sala passar disso e a conexão cair, o SDK
- *   pede um token novo só na próxima entrada (o LiveKit renova a
- *   sessão sozinho enquanto estiver conectado).
+ * - O efeito de entrada (item 9) viaja na mensagem 'look' do canal de
+ *   dados (como moldura e balão): quem sobe no palco com efeito equipado
+ *   dispara a animação na tela de todo mundo (RoomView lê
+ *   meta.entryEffect). O token dura 1h; se a sala passar disso e a
+ *   conexão cair, o SDK pede um token novo só na próxima entrada (o
+ *   LiveKit renova a sessão sozinho enquanto estiver conectado).
  */
 
 const WIRE_TOPIC = 'fallou-wire';
@@ -76,8 +75,9 @@ export class LiveKitEngine implements MediaEngine {
   /** Visual equipado ao vivo (moldura + balão) por participante — vem da
    * mensagem 'look' do canal de dados e vale mais que o meta do token
    * (que fica em cache ~55 min). Sem ele, a troca de moldura/balão no
-   * meio da sessão só aparecia na próxima entrada. */
-  private lookByPeerId = new Map<string, { frame?: string; bubble?: string; displayTag?: string; wave?: string }>();
+   * meio da sessão só aparecia na próxima entrada. O efeito de entrada
+   * equipado viaja junto no 'look' (entryEffect). */
+  private lookByPeerId = new Map<string, { frame?: string; bubble?: string; displayTag?: string; wave?: string; entryEffect?: string }>();
   /** MediaStream combinado (áudio + vídeo) por participante — estável, só troca as trilhas. */
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
@@ -344,6 +344,9 @@ export class LiveKitEngine implements MediaEngine {
       bubble: equipped['bubble'],
       wave: equipped['wave'],
       displayTag: this.profile.displayTag ?? undefined,
+      // Efeito de entrada equipado: viaja junto para todo mundo ver a
+      // animação quando eu subir no palco (RoomView lê meta.entryEffect).
+      entryEffect: equipped['entry'],
     });
   }
 
@@ -454,7 +457,7 @@ export class LiveKitEngine implements MediaEngine {
         // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
         // o participante na hora, sem reentrar na sala.
         if (msg.peerId === this.selfIdentity) break;
-        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag, wave: msg.wave });
+        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag, wave: msg.wave, entryEffect: msg.entryEffect });
         this.emit();
         break;
       }
@@ -600,7 +603,9 @@ export class LiveKitEngine implements MediaEngine {
       micOn: micPub !== undefined && !micPub.isMuted,
       camOn: camPub !== undefined && !camPub.isMuted,
       entryEffect:
-        p.identity === this.selfIdentity ? loadAccessories().equipped['entry'] : undefined,
+        p.identity === this.selfIdentity
+          ? loadAccessories().equipped['entry']
+          : liveLook?.entryEffect,
       // Moldura/balão de avatar vestidos (loja, migração 015): o meu é lido
       // na hora; o dos outros vem do 'look' ao vivo (vale na hora, sem
       // reentrar) e só cai para o meta do token quando ainda não chegou

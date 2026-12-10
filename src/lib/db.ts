@@ -1759,6 +1759,16 @@ interface DbMomentRow {
   created_at: string;
 }
 
+/** Linha da tabela moment_comments (migração 017). */
+interface DbMomentCommentRow {
+  id: string;
+  post_id: string;
+  uid: number;
+  display_name: string;
+  body: string;
+  created_at: string;
+}
+
 /** Posts de Momentos da nuvem (mais recentes primeiro). Null = sem Supabase/falha. */
 export async function listMomentsOnCloud(): Promise<
   import('./social').MomentPost[] | null
@@ -1783,6 +1793,9 @@ export async function listMomentsOnCloud(): Promise<
         likeCounts.set(l.post_id, (likeCounts.get(l.post_id) ?? 0) + 1);
       }
     }
+    // Comentários da nuvem (migração 017): sem a tabela, o feed volta
+    // com comentários vazios e o app segue com os locais (best-effort).
+    const commentsByPost = await listMomentCommentsMap(rows.map((r) => r.id));
     return rows.map((r) => ({
       id: r.id,
       uid: String(r.uid),
@@ -1795,8 +1808,105 @@ export async function listMomentsOnCloud(): Promise<
       likes: likeCounts.get(r.id) ?? 0,
       likedByMe: false,
       views: 0,
-      comments: [],
+      comments: commentsByPost.get(r.id) ?? [],
     }));
+  } catch {
+    return null;
+  }
+}
+
+/** Comentários da nuvem para vários posts de uma vez (post_id → lista).
+ * Devolve mapa vazio quando sem Supabase, sem a tabela ou sem posts. */
+async function listMomentCommentsMap(
+  postIds: string[],
+): Promise<Map<string, import('./social').MomentComment[]>> {
+  const map = new Map<string, import('./social').MomentComment[]>();
+  const sb = getSupabase();
+  if (!sb || postIds.length === 0) return map;
+  try {
+    const { data, error } = await sb
+      .from('moment_comments')
+      .select('*')
+      .in('post_id', postIds)
+      .order('created_at', { ascending: true })
+      .limit(1000);
+    if (error || !data) return map;
+    for (const r of data as DbMomentCommentRow[]) {
+      const list = map.get(r.post_id) ?? [];
+      list.push({
+        id: r.id,
+        uid: String(r.uid),
+        name: r.display_name,
+        text: r.body,
+        at: Date.parse(r.created_at) || Date.now(),
+      });
+      map.set(r.post_id, list);
+    }
+  } catch {
+    // sem a tabela (migração 017 ainda não aplicada): comentários vazios
+  }
+  return map;
+}
+
+/** Comentários de um post na nuvem, mais antigos primeiro. Null = sem Supabase/falha. */
+export async function listMomentCommentsOnCloud(
+  postId: string,
+): Promise<import('./social').MomentComment[] | null> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return null;
+  try {
+    const { data, error } = await sb
+      .from('moment_comments')
+      .select('*')
+      .eq('post_id', postId)
+      .order('created_at', { ascending: true })
+      .limit(200);
+    if (error || !data) return null;
+    return (data as DbMomentCommentRow[]).map((r) => ({
+      id: r.id,
+      uid: String(r.uid),
+      name: r.display_name,
+      text: r.body,
+      at: Date.parse(r.created_at) || Date.now(),
+    }));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Grava um comentário na nuvem e devolve a linha salva (com o id da
+ * nuvem). Null = sem Supabase, sem a tabela (migração 017) ou post
+ * só-local — quem chama mantém o comentário só no aparelho.
+ */
+export async function addMomentCommentOnCloud(
+  postId: string,
+  uid: string,
+  displayName: string,
+  body: string,
+): Promise<import('./social').MomentComment | null> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return null;
+  try {
+    const { data, error } = await sb
+      .from('moment_comments')
+      .insert({
+        post_id: postId,
+        uid: Number(uid),
+        display_name: displayName,
+        body: body.slice(0, 200),
+      })
+      .select('*')
+      .single();
+    if (error || !data) return null;
+    const r = data as DbMomentCommentRow;
+    return {
+      id: r.id,
+      uid: String(r.uid),
+      name: r.display_name,
+      text: r.body,
+      at: Date.parse(r.created_at) || Date.now(),
+    };
   } catch {
     return null;
   }

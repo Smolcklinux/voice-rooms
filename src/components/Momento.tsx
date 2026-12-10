@@ -143,7 +143,8 @@ export function MomentCard({
           )}
           {comments.map((c) => (
             <p key={c.id} className="mt-2 text-sm leading-relaxed text-mist">
-              <span className="font-bold text-paper">{displayName(c.uid, c.name)}</span> {c.text}
+              <span className="font-bold text-paper">{displayName(c.uid, c.name)}</span>{' '}
+              <AdminBadges uid={c.uid} size={12} /> {c.text}
             </p>
           ))}
           <div className="mt-3 flex items-center gap-2">

@@ -8,6 +8,7 @@ import {
 } from '../lib/social';
 import { getRemark } from '../lib/remarks';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 
 /**
  * Usuários bloqueados (Parte 5).
@@ -67,8 +68,9 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           <div key={b.uid} className="flex items-center gap-3 border-b border-paper/5 py-3">
             <AvatarBadge name={b.name} color={b.color} size={52} imageUrl={b.avatarUrl} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate font-bold text-paper">
-                {getRemark(b.uid) ?? b.name}
+              <span className="flex items-center gap-1 truncate font-bold text-paper">
+                <span className="min-w-0 truncate">{getRemark(b.uid) ?? b.name}</span>
+                <AdminBadges uid={b.uid} size={13} />
               </span>
               <span className="block text-xs text-faint/70">
                 {getRemark(b.uid) ? `${b.name} • ` : ''}UID {b.uid}

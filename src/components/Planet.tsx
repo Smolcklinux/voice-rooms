@@ -6,6 +6,7 @@ import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
 import UserProfile from './UserProfile';
 
@@ -450,8 +451,9 @@ export default function Planet({
                     >
                       <AvatarBadge name={c.name} color={c.color} size={44} imageUrl={c.avatarUrl} />
                       <span className="min-w-0 flex-1">
-                        <span className="block truncate text-sm font-bold text-paper">
-                          {displayName(c.uid, c.name)}
+                        <span className="flex items-center gap-1 truncate text-sm font-bold text-paper">
+                          <span className="min-w-0 truncate">{displayName(c.uid, c.name)}</span>
+                          <AdminBadges uid={c.uid} size={13} />
                         </span>
                         <span className="block text-xs text-faint/60">UID {c.uid}</span>
                       </span>
@@ -555,8 +557,9 @@ export default function Planet({
                     size={orbit.size}
                     imageUrl={u.avatarUrl}
                   />
-                  <span className="max-w-[76px] truncate text-[11px] font-bold text-paper">
-                    {displayName(u.uid, u.name)}
+                  <span className="flex max-w-[96px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">
+                    <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
+                    <AdminBadges uid={u.uid} size={11} />
                   </span>
                   <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-paper">
                     {compat}%

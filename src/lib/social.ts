@@ -444,6 +444,22 @@ function likedIds(): Record<string, boolean> {
   return store.getJson<Record<string, boolean>>(KEYS.momentLikes, {});
 }
 
+/** Junta comentários da nuvem com os locais, sem duplicar: primeiro pelo
+ * id, depois por conteúdo (mesmo autor + mesmo texto + horário próximo —
+ * o comentário que eu acabei de enviar existe local com id aleatório e na
+ * nuvem com o id do banco). */
+export function mergeMomentComments(a: MomentComment[], b: MomentComment[]): MomentComment[] {
+  const out: MomentComment[] = [...a];
+  const sameContent = (x: MomentComment, y: MomentComment) =>
+    x.uid === y.uid && x.text === y.text && Math.abs(x.at - y.at) < 15000;
+  for (const c of b) {
+    if (out.some((x) => x.id === c.id || sameContent(x, c))) continue;
+    out.push(c);
+  }
+  out.sort((x, y) => x.at - y.at);
+  return out.slice(-50);
+}
+
 /** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. Posts de quem eu bloqueei não aparecem. */
 export async function listMoments(myUid: string): Promise<MomentPost[]> {
   const local = loadMomentsLocal();
@@ -458,6 +474,9 @@ export async function listMoments(myUid: string): Promise<MomentPost[]> {
       ...p,
       likedByMe: liked[p.id] ?? p.likedByMe ?? false,
       views: Math.max(prev?.views ?? 0, p.views ?? 0),
+      // Comentários: os da nuvem (de todo mundo) + os locais (que podem
+      // ainda não ter subido), sem duplicar o que já foi espelhado.
+      comments: mergeMomentComments(prev?.comments ?? [], p.comments ?? []),
     });
   }
   void myUid;
@@ -526,6 +545,12 @@ export function addMomentComment(
   if (!post) return null;
   const next = { ...post, comments: [...post.comments, comment].slice(-50) };
   saveMomentsLocal(list.map((p) => (p.id === postId ? next : p)));
+  // Nuvem (migração 017): espelha o comentário para todo mundo ver no
+  // feed. Post só-local continua só local — o comentário já foi salvo
+  // acima e o app nunca quebra por falta de nuvem/tabela.
+  if (!postId.startsWith('local-')) {
+    void db.addMomentCommentOnCloud(postId, comment.uid, comment.name, comment.text);
+  }
   return next;
 }
 

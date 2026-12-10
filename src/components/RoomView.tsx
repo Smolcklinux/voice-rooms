@@ -536,7 +536,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Visual equipado (moldura + balão + onda) ao vivo: se o usuário vestir/trocar
+  // Visual equipado (moldura + balão + onda + efeito de entrada) ao vivo: se o usuário vestir/trocar
   // um acessório com a sala aberta, o novo visual viaja pelo canal de
   // dados na hora para todo mundo (broadcastLook), sem reentrar na sala.
   // A mochila fica fora da sala, então a troca é detectada aqui por
@@ -545,10 +545,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const last = { ...loadAccessories().equipped };
     const timer = window.setInterval(() => {
       const equipped = loadAccessories().equipped;
-      if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble'] || equipped['wave'] !== last['wave']) {
+      if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble'] || equipped['wave'] !== last['wave'] || equipped['entry'] !== last['entry']) {
         last['frame'] = equipped['frame'];
         last['bubble'] = equipped['bubble'];
         last['wave'] = equipped['wave'];
+        last['entry'] = equipped['entry'];
         engineRef.current?.broadcastLook();
       }
     }, 2000);
@@ -1617,6 +1618,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={peers.find((p) => p.meta.uid === m.uid)?.meta.displayTag} />
                       <span style={{ color: m.color }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
+                        <AdminBadges uid={m.uid ?? ''} size={13} />
                         {m.level ? ` • Nv.${m.level}` : ''}:
                       </span>{' '}
                       {m.audioUrl ? (

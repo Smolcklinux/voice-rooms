@@ -7,6 +7,7 @@ import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
 import Ludo from './Ludo';
 
@@ -446,7 +447,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                         >
                           {room.topic}
                         </span>
-                        <span className="text-[11px] text-faint/60">Host: {room.hostName}</span>
+                        <span className="flex items-center gap-1 text-[11px] text-faint/60">
+                          Host: {room.hostName}
+                          <AdminBadges uid={room.hostUid ?? ''} size={12} />
+                        </span>
                       </p>
                       <p className="mt-1 text-[11px] text-faint/50">Código: {room.code}</p>
                     </div>

@@ -1,5 +1,6 @@
 import type { RefObject } from 'react';
 import { AvatarBadge, Icon } from './icons';
+import { AdminBadges } from './AdminBadge';
 import { formatVoiceDuration } from './VoicePlayer';
 
 /**
@@ -62,7 +63,10 @@ export default function CallOverlay({
           fontSize={44}
           imageUrl={call.peerAvatarUrl}
         />
-        <p className="mt-5 text-2xl font-bold text-paper">{call.peerName}</p>
+        <p className="mt-5 flex items-center gap-2 text-2xl font-bold text-paper">
+          {call.peerName}
+          <AdminBadges uid={call.peerUid} size={20} />
+        </p>
         <p className="mt-1 text-sm text-faint/70">UID {call.peerUid}</p>
         <p className="mt-3 text-base font-bold text-mist">{statusText}</p>
         {call.status === 'calling' && (

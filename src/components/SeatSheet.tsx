@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { PeerState } from '../lib/voice';
 import { AvatarBadge, Icon, type IconName } from './icons';
+import { AdminBadges } from './AdminBadge';
 
 /**
  * Folha de ações da cadeira — abre ao tocar numa cadeira (como o print do
@@ -129,7 +130,10 @@ export default function SeatSheet(props: SeatSheetProps) {
                       className="flex items-center gap-3 rounded-xl bg-panel px-3 py-2.5 ring-1 ring-paper/10"
                     >
                       <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} />
-                      <span className="min-w-0 flex-1 truncate font-bold text-paper">{p.meta.name}</span>
+                      <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-bold text-paper">
+                        <span className="min-w-0 truncate">{p.meta.name}</span>
+                        <AdminBadges uid={p.meta.uid} size={13} />
+                      </span>
                       {invited ? (
                         <button
                           onClick={() => props.onCancelInvite(p.meta.uid)}

@@ -178,8 +178,10 @@ export type WireMessage =
    * sala, sem reentrar: quem veste/troca transmite, quem recebe atualiza
    * o participante (avatar com moldura e balão das mensagens). Também é
    * enviado ao entrar na sala e quando alguém novo entra, para não
-   * depender do meta do token LiveKit (que fica em cache ~55 min). */
-  | { type: 'look'; peerId: string; frame?: string; bubble?: string; displayTag?: string; wave?: string }
+   * depender do meta do token LiveKit (que fica em cache ~55 min).
+   * O efeito de entrada equipado viaja junto: quem sobe no palco com
+   * efeito dispara a animação na tela de todo mundo (RoomView). */
+  | { type: 'look'; peerId: string; frame?: string; bubble?: string; displayTag?: string; wave?: string; entryEffect?: string }
   | { type: 'mute'; targetId: string }
   | { type: 'kick'; targetId: string }
   /** O host tira alguém do palco (volta para a plateia). */
