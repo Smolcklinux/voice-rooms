@@ -1,7 +1,12 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { frameClassFor, frameColorFor, frameLottieFor, frameSvgFor } from '../lib/accessories';
-import { FrameLottieOverlay } from './FrameLottie';
+// O overlay Lottie (lottie-web) só carrega quando um avatar veste uma
+// moldura Lottie legada — sem ela, o app inicial não paga esse peso
+// (otimização do bundle, fatia B). As molduras da loja hoje são SVG/CSS.
+const FrameLottieOverlay = lazy(() =>
+  import('./FrameLottie').then((m) => ({ default: m.FrameLottieOverlay })),
+);
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
 export type IconName =
@@ -535,7 +540,9 @@ export function AvatarBadge({
       return (
         <span className={`avatar-frame avatar-frame-lottie ${fill ? 'h-full w-full' : ''}`}>
           {badge}
-          <FrameLottieOverlay file={lottieFile} />
+          <Suspense fallback={null}>
+            <FrameLottieOverlay file={lottieFile} />
+          </Suspense>
         </span>
       );
     }

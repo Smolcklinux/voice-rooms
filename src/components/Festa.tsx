@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
@@ -9,7 +9,9 @@ import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
-import Ludo from './Ludo';
+// O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
+// paga esse peso (otimização do bundle, fatia B).
+const Ludo = lazy(() => import('./Ludo'));
 
 interface FestaProps {
   profile: Profile;
@@ -350,7 +352,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
         {partyTab === 'jogos' ? (
           <div className="mt-4">
-            <Ludo />
+            <Suspense
+              fallback={
+                <p className="py-8 text-center text-sm text-faint/60">Carregando jogos…</p>
+              }
+            >
+              <Ludo />
+            </Suspense>
             <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-paper/10 text-mist">
                 <Icon name="gamepad" size={22} />

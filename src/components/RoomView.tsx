@@ -22,6 +22,7 @@ import {
   type Contact,
 } from '../lib/social';
 import { bubbleClassFor, bubbleStyleFor, waveClassFor } from '../lib/accessories';
+import { KEYS } from '../lib/store';
 import { chatTagFor } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
@@ -243,6 +244,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Capa da sala ao vivo: antes a sala só conhecia a capa de quando entrou
   // — se o dono trocasse a foto com a sala aberta, ninguém via (nem ele).
   // Rebusca a sala na nuvem de tempos em tempos e ao voltar para a aba.
+  // 30 s (antes 10 s): a capa muda raramente e o refresh ao voltar para
+  // a aba cobre o caso comum — 3x menos consultas sem perder a novidade
+  // (otimização, fatia B).
   useEffect(() => {
     let alive = true;
     const refresh = async () => {
@@ -267,7 +271,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         };
       });
     };
-    const timer = window.setInterval(() => void refresh(), 10000);
+    const timer = window.setInterval(() => void refresh(), 30000);
     const onVisible = () => {
       if (!document.hidden) void refresh();
     };
@@ -539,11 +543,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Visual equipado (moldura + balão + onda + efeito de entrada) ao vivo: se o usuário vestir/trocar
   // um acessório com a sala aberta, o novo visual viaja pelo canal de
   // dados na hora para todo mundo (broadcastLook), sem reentrar na sala.
-  // A mochila fica fora da sala, então a troca é detectada aqui por
-  // leitura periódica do que está vestido (local, sem rede).
+  // Antes era um poll a cada 2 s lendo o localStorage; agora é por evento:
+  // `fallou:equipped-changed` (troca nesta aba, disparado por
+  // saveAccessories) + `storage` (troca em outra aba). Mais rápido que o
+  // poll (instantâneo em vez de até 2 s) e sem trabalho periódico.
   useEffect(() => {
     const last = { ...loadAccessories().equipped };
-    const timer = window.setInterval(() => {
+    const check = () => {
       const equipped = loadAccessories().equipped;
       if (equipped['frame'] !== last['frame'] || equipped['bubble'] !== last['bubble'] || equipped['wave'] !== last['wave'] || equipped['entry'] !== last['entry']) {
         last['frame'] = equipped['frame'];
@@ -552,8 +558,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         last['entry'] = equipped['entry'];
         engineRef.current?.broadcastLook();
       }
-    }, 2000);
-    return () => window.clearInterval(timer);
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEYS.accessories) check();
+    };
+    window.addEventListener('fallou:equipped-changed', check);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener('fallou:equipped-changed', check);
+      window.removeEventListener('storage', onStorage);
+    };
   }, []);
 
   useEffect(() => {

@@ -23,6 +23,8 @@ import {
   unfollowUser,
 } from '../lib/social';
 import { getRemark } from '../lib/remarks';
+import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
+import { PresenceLabel } from './Presence';
 import { requestCall } from '../lib/call';
 import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
@@ -104,6 +106,12 @@ export default function UserProfile({
   const [toast, setToast] = useState('');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const isMe = contact.uid === me.uid;
+
+  // Presença online no perfil: SÓ para amigos (seguem um ao outro).
+  // Quem não é amigo não vê nada — nem a consulta é feita.
+  const isFriendView = !isMe && following && follower;
+  const presence = useFriendPresence(contact.uid, isFriendView);
+  const presenceText = isFriendView ? formatLastSeen(presence.lastSeenAt, presence.now) : '';
 
   const showToast = (msg: string) => {
     setToast(msg);
@@ -505,6 +513,18 @@ export default function UserProfile({
               </span>
             )}
           </p>
+          {/* Presença online: só para amigos. Bolinha verde quando online. */}
+          {presenceText && (
+            <p className="mt-1.5 flex items-center justify-center gap-1.5 text-sm">
+              <span
+                className={`h-2.5 w-2.5 rounded-full ${
+                  isOnline(presence.lastSeenAt, presence.now) ? 'bg-green-500' : 'bg-faint/40'
+                }`}
+                aria-label={isOnline(presence.lastSeenAt, presence.now) ? 'Online' : 'Offline'}
+              />
+              <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />
+            </p>
+          )}
           <p className="mt-2 flex items-center gap-2 text-sm">
             <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
               Riqueza Lv.{wealth ? wealth.level : '—'}

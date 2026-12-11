@@ -847,6 +847,15 @@ export function loadAccessories(): AccessoriesState {
 
 export function saveAccessories(s: AccessoriesState): void {
   store.setJson(KEYS.accessories, s);
+  // Avisa quem está ouvindo (a sala aberta) que o visual vestido mudou,
+  // para o novo visual viajar na hora sem polling (otimização, fatia B).
+  // O evento `storage` do navegador só dispara em OUTRA aba — este cobre
+  // a troca feita nesta mesma aba.
+  try {
+    window.dispatchEvent(new CustomEvent('fallou:equipped-changed'));
+  } catch {
+    // ignora
+  }
 }
 
 /** Veste ou remove (tocar de novo remove) — um por categoria por vez. */

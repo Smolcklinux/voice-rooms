@@ -6,6 +6,7 @@ import {
   deleteDmWith,
   getContact,
   getUserProfile,
+  isFriend,
   listKnownContacts,
   loadAccessories,
   loadBlockedUids,
@@ -38,6 +39,8 @@ import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
+import { formatLastSeen, useFriendPresence } from '../lib/presence';
+import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import UserProfile from './UserProfile';
@@ -517,6 +520,13 @@ function ThreadView({
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
   const [deletingOne, setDeletingOne] = useState(false);
 
+  // Presença online no cabeçalho da DM: SÓ para amigos (follow mútuo).
+  // Quem não é amigo não vê nada — nem a consulta é feita. Sem registro
+  // (migração 018 ainda não aplicada), o subtítulo continua o UID.
+  const dmFriend = thread.kind === 'dm' && !!thread.contact && isFriend(thread.contact.uid);
+  const presence = useFriendPresence(thread.contact?.uid, dmFriend);
+  const presenceText = dmFriend ? formatLastSeen(presence.lastSeenAt, presence.now) : '';
+
   /** Excluir só esta conversa (DM): apaga na nuvem e no aparelho. */
   const confirmDeleteOneDm = async () => {
     if (deletingOne || thread.kind !== 'dm' || !thread.contact) return;
@@ -704,7 +714,10 @@ function ThreadView({
             onClick={() => thread.contact && onOpenUser(thread.contact)}
             className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
           >
-            <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact?.frameId} />
+            <span className="relative shrink-0">
+              <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact?.frameId} />
+              <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />
+            </span>
             <span className="min-w-0">
               <span className="flex items-center gap-1.5 font-bold text-paper">
                 <span className="block truncate">
@@ -716,9 +729,13 @@ function ThreadView({
                   <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={14} />
                 )}
               </span>
-              <span className="block text-xs text-faint/60">
-                {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
-              </span>
+              {presenceText ? (
+                <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />
+              ) : (
+                <span className="block text-xs text-faint/60">
+                  {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
+                </span>
+              )}
             </span>
           </button>
           {/* Ligação 1 a 1 (item 8): só na DM — na sala a voz é do palco. */}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from './lib/types';
 import {
   clearSession,
@@ -31,8 +31,12 @@ import { refreshRemarksFromCloud } from './lib/remarks';
 import AuthScreen from './components/AuthScreen';
 import CompleteProfile from './components/CompleteProfile';
 import { isProfileIncomplete } from './lib/profile';
+import { startPresenceHeartbeat } from './lib/presence';
 import Festa from './components/Festa';
-import RoomView from './components/RoomView';
+// A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
+// quando o usuário entra numa sala — fora dela, o app inicial não paga
+// esse peso (otimização do bundle, fatia B).
+const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
 import type { TabId } from './components/BottomNav';
 import Planet from './components/Planet';
@@ -111,6 +115,17 @@ export default function App() {
       setTab('mensagem');
     });
     return () => setDmRequestHandler(null);
+    // só ao entrar/sair da conta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
+  // Presença online (migração 018): com a conta logada, marca
+  // `profiles.last_seen_at` na abertura e 1x por minuto — é o que os
+  // amigos veem como "online" / "visto por último" na DM e no perfil.
+  // Sem Supabase ou sem a coluna, falha em silêncio (best-effort).
+  useEffect(() => {
+    if (!profile) return;
+    return startPresenceHeartbeat(profile.uid);
     // só ao entrar/sair da conta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
@@ -682,17 +697,26 @@ export default function App() {
   if (view.kind === 'room') {
     return (
       <>
-        <RoomView
-          key={view.room.code + (view.isHost ? '-host' : '')}
-          room={view.room}
-          profile={profile}
-          gold={gold}
-          isHost={view.isHost}
-          onGoldChange={updateGold}
-          onAwardXp={awardXp}
-          onLeave={() => setView({ kind: 'lobby' })}
-          onJoinRoom={joinRoom}
-        />
+        <Suspense
+          fallback={
+            <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-ink">
+              <p className="text-base font-bold text-paper">Entrando na sala…</p>
+              <p className="text-sm text-faint/60">Carregando a sala e a voz.</p>
+            </div>
+          }
+        >
+          <RoomView
+            key={view.room.code + (view.isHost ? '-host' : '')}
+            room={view.room}
+            profile={profile}
+            gold={gold}
+            isHost={view.isHost}
+            onGoldChange={updateGold}
+            onAwardXp={awardXp}
+            onLeave={() => setView({ kind: 'lobby' })}
+            onJoinRoom={joinRoom}
+          />
+        </Suspense>
         <CallOverlay
           call={callUi}
           audioRef={remoteAudioRef}

@@ -62,6 +62,8 @@ interface DbProfileRow {
   equipped_bubble?: string | null;
   /** TAG escolhida para exibir — migração 016. */
   display_tag?: string | null;
+  /** Última vez com o app aberto (heartbeat) — migração 018. */
+  last_seen_at?: string | null;
 }
 
 interface DbMessageRow {
@@ -1143,6 +1145,8 @@ export interface CloudContact {
   bubbleId?: string;
   /** TAG escolhida para exibir (migração 016). null = automática. */
   displayTag?: string | null;
+  /** Última vez com o app aberto (heartbeat) — migração 018. */
+  lastSeenAt?: number;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -1169,7 +1173,54 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     frameId: row.equipped_frame ?? undefined,
     bubbleId: row.equipped_bubble ?? undefined,
     displayTag: row.display_tag ?? undefined,
+    lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
   };
+}
+
+/* ---------------- presença online (migração 018) ---------------- */
+
+/**
+ * Heartbeat da presença: marca agora como a última vez que este usuário
+ * esteve com o app aberto. Best-effort, nunca trava nada — sem a coluna
+ * (migração 018 ainda não aplicada) o update falha em silêncio e a UI
+ * simplesmente não mostra presença. Chamado 1x por minuto pelo heartbeat
+ * do App (src/lib/presence.ts), não a cada interação.
+ */
+export async function touchPresenceOnCloud(uid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('profiles')
+      .update({ last_seen_at: new Date().toISOString() })
+      .eq('uid', Number(uid));
+  } catch {
+    // best-effort: sem a coluna, sem presença — o app segue normal
+  }
+}
+
+/**
+ * Última vez com o app aberto de vários usuários de uma vez (uid → epoch
+ * ms). Só o que existe volta no mapa — quem nunca abriu o app depois da
+ * migração 018 (ou sem Supabase) simplesmente não aparece. Uma consulta
+ * só, com `.in()`: nunca um select por usuário.
+ */
+export async function getPresenceOnCloud(uids: number[]): Promise<Map<number, number>> {
+  const map = new Map<number, number>();
+  const sb = getSupabase();
+  if (!sb || uids.length === 0) return map;
+  try {
+    const { data } = await sb.from('profiles').select('uid,last_seen_at').in('uid', uids);
+    for (const r of (data ?? []) as { uid: number; last_seen_at: string | null }[]) {
+      if (r.last_seen_at) {
+        const at = Date.parse(r.last_seen_at);
+        if (at) map.set(r.uid, at);
+      }
+    }
+  } catch {
+    // segue sem presença
+  }
+  return map;
 }
 
 /** Usuário online no globo: contato + a sala onde ele está (quando há uma). */
