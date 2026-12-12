@@ -34,3 +34,14 @@ assert.match(csp.value, /object-src 'none'/);
 assert.match(csp.value, /frame-ancestors 'none'/);
 
 console.log('security-containment: OK');
+
+// Fase 2 Fatia A: vínculo de identidade verificada
+const m028 = read('supabase/migrations/028_auth_link.sql');
+assert.ok(m028, 'migração 028 existe');
+assert.match(m028, /link_my_auth_id/);
+assert.match(m028, /falou_confirmed_auth_email/);
+assert.doesNotMatch(m028, /grant execute on function public\.link_my_auth_id\(bigint\) to anon/);
+const auth = read('src/lib/auth.ts');
+assert.match(auth, /signInWithPassword/);
+assert.match(auth, /link_my_auth_id/);
+console.log('fase2-fatia-a: OK');

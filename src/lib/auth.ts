@@ -194,6 +194,57 @@ export function findAccountByProvider(provider: AuthProvider): LocalAccount | un
   return listAccounts().find((a) => a.provider === provider);
 }
 
+/**
+ * Fase 2 Fatia A (auditoria 2026-12-12, P0): sessão verificada no
+ * Supabase Auth para contas de e-mail/senha + vínculo profiles.auth_id
+ * (migração 028). A conta local continua existindo (offline e contas
+ * antigas); a sessão verificada é o que o banco usa para saber quem é
+ * o dono de verdade (base do RLS por dono da Fatia B).
+ *
+ * - Cadastro novo: signUp no Auth (com confirmação de e-mail ligada no
+ *   painel, a sessão só vem depois de confirmar; o vínculo acontece no
+ *   primeiro login confirmado).
+ * - Conta antiga: no login com a senha certa, tenta signIn; se ainda
+ *   não existe no Auth, signUp com a mesma senha — migração transparente.
+ * - Qualquer falha aqui NÃO bloqueia o login local (comportamento
+ *   preservado); só adia o vínculo.
+ */
+export async function ensureVerifiedEmailSession(
+  email: string,
+  password: string,
+  uid: string,
+): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || !email || !password) return false;
+  try {
+    let session = (await sb.auth.signInWithPassword({ email, password })).data.session;
+    if (!session) {
+      session = (await sb.auth.signUp({ email, password })).data.session;
+      if (!session) {
+        // Confirmação de e-mail pendente: tenta entrar (se a confirmação
+        // estiver desligada no painel, o signUp já devolve sessão).
+        session = (await sb.auth.signInWithPassword({ email, password })).data.session;
+      }
+    }
+    if (!session) return false;
+    return linkAuthId(uid);
+  } catch {
+    return false;
+  }
+}
+
+/** Vincula profiles.auth_id à sessão atual (migração 028). */
+export async function linkAuthId(uid: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
+    return !error;
+  } catch {
+    return false;
+  }
+}
+
 export async function createEmailAccount(
   email: string,
   password: string,
@@ -229,7 +280,10 @@ export async function createEmailAccount(
   };
   saveAccounts([...listAccounts(), account]);
   mirrorTermsAcceptance(account);
-  return syncAccountToCloud(account);
+  const synced = await syncAccountToCloud(account);
+  // Fase 2 Fatia A: cria a sessão verificada e vincula o auth_id.
+  await ensureVerifiedEmailSession(normEmail, password, synced.uid);
+  return synced;
 }
 
 export async function createSocialAccount(
@@ -518,6 +572,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     }
     // Espelha na nuvem (cria a linha ou atualiza nome/foto; corrige colisão de UID).
     const synced = await syncAccountToCloud(account);
+    await linkAuthId(synced.uid);
     setSession(synced.uid);
     setLastMethod('google');
     return synced.profile;

@@ -10,6 +10,7 @@ import {
   setSession,
   signInWithGoogle,
   verifyPassword,
+  ensureVerifiedEmailSession,
 } from '../lib/auth';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { PRIVACY_DOC, TERMS_DOC } from '../lib/legal';
@@ -128,11 +129,15 @@ export default function AuthScreen({
     const account = findAccountByEmail(em);
     if (account) {
       const ok = await verifyPassword(account, password);
-      setBusy(false);
       if (!ok) {
+        setBusy(false);
         setEmailError('Senha incorreta para este e-mail.');
         return;
       }
+      // Fase 2 Fatia A: conta antiga ganha sessão verificada + auth_id
+      // com a mesma senha. Falha aqui não bloqueia o login.
+      await ensureVerifiedEmailSession(em, password, account.uid);
+      setBusy(false);
       loginExisting(account);
       return;
     }
