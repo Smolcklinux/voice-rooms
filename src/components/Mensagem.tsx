@@ -42,7 +42,6 @@ import { canBroadcastOfficial, resolveAdminPanelAccess, useAdminPanelAccess } fr
 import AdminPanel from './AdminPanel';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
-import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges, OfficialBadge } from './AdminBadge';
 import { SkeletonList } from './Ux';
@@ -936,12 +935,12 @@ function ThreadView({
           {thread.kind === 'dm' && thread.contact && (
             <button
               onClick={() =>
-                requestCall({
+                void import('../lib/call').then((m) => m.requestCall({
                   uid: thread.contact!.uid,
                   name: thread.contact!.name,
                   color: thread.contact!.color,
                   avatarUrl: thread.contact!.avatarUrl,
-                })
+                }))
               }
               data-testid="dm-call-btn"
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"

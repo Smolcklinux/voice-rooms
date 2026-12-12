@@ -18,7 +18,6 @@ import {
   type ProfileVisitor,
 } from '../lib/social';
 import { KEYS, store } from '../lib/store';
-import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
 import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
@@ -790,7 +789,7 @@ export default function EuTab({
                   </span>
                   <button
                     onClick={() =>
-                      requestCall({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl })
+                      void import('../lib/call').then((m) => m.requestCall({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl }))
                     }
                     className="flex h-10 w-10 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
                     aria-label={`Ligar para ${c.name}`}

@@ -22,13 +22,15 @@ import TermsGate from './components/TermsGate';
 import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
-import {
-  callPeerId,
-  createCallPeer,
-  createRingtone,
-  setCallRequestHandler,
-} from './lib/call';
 import type { CallTarget, MediaConnection } from './lib/call';
+// Perf: PeerJS (chamada 1 a 1) só carrega depois do login, fora do
+// JavaScript inicial.
+type CallModule = typeof import('./lib/call');
+let callModulePromise: Promise<CallModule> | null = null;
+function loadCallModule(): Promise<CallModule> {
+  callModulePromise ??= import('./lib/call');
+  return callModulePromise;
+}
 import { formatVoiceDuration } from './components/VoicePlayer';
 import CallOverlay from './components/CallOverlay';
 import RoomInviteModal from './components/RoomInviteModal';
@@ -544,12 +546,12 @@ export default function App() {
   useEffect(() => {
     callUiRef.current = callUi;
   }, [callUi]);
-  const callPeerRef = useRef<ReturnType<typeof createCallPeer> | null>(null);
+  const callPeerRef = useRef<ReturnType<CallModule['createCallPeer']> | null>(null);
   const callConnRef = useRef<MediaConnection | null>(null);
   const callStreamRef = useRef<MediaStream | null>(null);
   const callTimeoutRef = useRef<number | null>(null);
   const callDurationRef = useRef<number | null>(null);
-  const ringtoneRef = useRef<ReturnType<typeof createRingtone> | null>(null);
+  const ringtoneRef = useRef<ReturnType<CallModule['createRingtone']> | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const clearCallTimeout = () => {
@@ -806,23 +808,31 @@ export default function App() {
   // Peer persistente de chamadas 1 a 1: criado ao logar, destruído ao sair.
   useEffect(() => {
     if (!profile) return;
-    if (!ringtoneRef.current) ringtoneRef.current = createRingtone();
-    setCallRequestHandler((c) => void startCall(c));
-    const peer = createCallPeer(profile.uid);
-    callPeerRef.current = peer;
-    peer.on('open', () => {
-      void setMyPeerId(profile.uid, callPeerId(profile.uid));
-    });
-    peer.on('call', (call) => handleIncomingCall(call));
-    peer.on('error', (err) => {
-      if (err?.type === 'peer-unavailable' && callUiRef.current.status === 'calling') {
-        endCall('offline');
-      }
+    let stopped = false;
+    let peer: ReturnType<CallModule['createCallPeer']> | null = null;
+    let mod: CallModule | null = null;
+    void loadCallModule().then((loaded) => {
+      if (stopped) return;
+      mod = loaded;
+      if (!ringtoneRef.current) ringtoneRef.current = loaded.createRingtone();
+      loaded.setCallRequestHandler((c) => void startCall(c));
+      peer = loaded.createCallPeer(profile.uid);
+      callPeerRef.current = peer;
+      peer.on('open', () => {
+        void setMyPeerId(profile.uid, loaded.callPeerId(profile.uid));
+      });
+      peer.on('call', (call) => handleIncomingCall(call));
+      peer.on('error', (err) => {
+        if (err?.type === 'peer-unavailable' && callUiRef.current.status === 'calling') {
+          endCall('offline');
+        }
+      });
     });
     return () => {
-      setCallRequestHandler(null);
+      stopped = true;
+      mod?.setCallRequestHandler(null);
       try {
-        peer.destroy();
+        peer?.destroy();
       } catch {
         // ignora
       }

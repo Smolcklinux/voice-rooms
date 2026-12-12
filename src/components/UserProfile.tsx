@@ -25,7 +25,6 @@ import {
 import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { PresenceLabel } from './Presence';
-import { requestCall } from '../lib/call';
 import { uploadImage } from '../lib/cloudinary';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
@@ -572,12 +571,12 @@ export default function UserProfile({
                   </button>
                   <button
                     onClick={() =>
-                      requestCall({
+                      void import('../lib/call').then((m) => m.requestCall({
                         uid: person.uid,
                         name: person.name,
                         color: person.color,
                         avatarUrl: person.avatarUrl,
-                      })
+                      }))
                     }
                     data-testid="userprofile-call-btn"
                     className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
