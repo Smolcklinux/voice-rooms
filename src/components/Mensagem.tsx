@@ -9,6 +9,7 @@ import {
   isFriend,
   listKnownContacts,
   loadAccessories,
+  loadAllDmThreads,
   loadBlockedUids,
   loadDmThread,
   loadFamily,
@@ -23,10 +24,12 @@ import {
   setUnread,
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
-import { displayName, getRemark } from '../lib/remarks';
+import { displayName, loadRemarks } from '../lib/remarks';
 import {
   OFFICIAL_UID,
+  getLastDirectMessage,
   getLastRoomMessageOnCloud,
+  getProfilesOnCloud,
   listAllUids,
   listDirectMessages,
   listJoinedRoomsOnCloud,
@@ -35,7 +38,7 @@ import {
   sendDirectMessage,
   subscribeDirectMessages,
 } from '../lib/db';
-import { canBroadcastOfficial, canUseAdminPanel } from '../lib/admin';
+import { canBroadcastOfficial, resolveAdminPanelAccess, useAdminPanelAccess } from '../lib/admin';
 import AdminPanel from './AdminPanel';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
@@ -123,21 +126,81 @@ export default function Mensagem({
 
   useEffect(() => {
     let alive = true;
+    const blocked = loadBlockedUids();
+    const follows = loadFollows();
+    const contacts = new Map<string, Contact>();
+    for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
+      if (c.uid !== profile.uid && !blocked.has(c.uid)) contacts.set(c.uid, c);
+    }
+    const localThreads = loadAllDmThreads();
+    const subtitleOf = (m: { text: string; audioUrl?: string; audioDuration?: number }) =>
+      m.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(m.audioDuration ?? 0)}` : m.text;
+    const dmThreadOf = (c: Contact, lastMsg: { text: string; audioUrl?: string; audioDuration?: number; at: number }): Thread => ({
+      key: `dm:${c.uid}`,
+      kind: 'dm',
+      title: c.name,
+      subtitle: subtitleOf(lastMsg),
+      avatarName: c.name,
+      avatarColor: c.color,
+      avatarUrl: c.avatarUrl,
+      at: lastMsg.at,
+      contact: c,
+    });
+    const officialThreadOf = (last: { text: string; at: number } | undefined): Thread => ({
+      key: 'official',
+      kind: 'official',
+      title: 'Fallou Oficial',
+      subtitle: last ? last.text : OFFICIAL_WELCOME,
+      avatarName: 'Fallou',
+      avatarColor: '#7c3aed',
+      at: last?.at ?? Date.now(),
+    });
+
+    // 1) LOCAL NA HORA: a lista aparece já com o que está no aparelho,
+    // sem esperar a nuvem (antes eram ~20 consultas em série antes de
+    // mostrar qualquer conversa — a aba ficava "Carregando...").
+    // Salas da carga anterior ficam até a nuvem confirmar (sem piscar).
+    const localOut: Thread[] = [];
+    for (const c of contacts.values()) {
+      const local = localThreads[c.uid] ?? [];
+      if (local.length > 0) localOut.push(dmThreadOf(c, local[local.length - 1]));
+    }
+    const officialLocal = localThreads[OFFICIAL_UID] ?? [];
+    localOut.push(officialThreadOf(officialLocal[officialLocal.length - 1]));
+    setThreads((prev) =>
+      [...prev.filter((t) => t.kind === 'room'), ...localOut].sort((a, b) => b.at - a.at),
+    );
+    setLoading(false);
+
+    // 2) NUVEM EM PARALELO: completa/atualiza a lista quando chegar.
+    // Para a lista só interessa a ÚLTIMA mensagem de cada conversa —
+    // antes buscava o histórico de 200 por contato. Perfis (visual
+    // vestido) vão numa consulta só. Se a nuvem falhar, a lista local
+    // continua na tela.
     const load = async () => {
+      const contactList = [...contacts.values()];
+      const [myRoom, cloudJoined, allRooms, freshProfiles, lastDms, lastOfficialCloud] =
+        await Promise.all([
+          fetchMyRoom(profile.uid),
+          listJoinedRoomsOnCloud(profile.uid),
+          fetchRooms(),
+          getProfilesOnCloud(contactList.map((c) => c.uid)),
+          Promise.all(contactList.map((c) => getLastDirectMessage(profile.uid, c.uid))),
+          getLastDirectMessage(profile.uid, OFFICIAL_UID),
+        ]);
+      if (!alive) return;
       const out: Thread[] = [];
-      // 1) Salas em que já entrou.
+      // Salas em que já entrou (última mensagem de cada uma, em paralelo).
       const joinedCodes = new Set(loadJoinedRooms());
-      const myRoom = await fetchMyRoom(profile.uid);
       if (myRoom) joinedCodes.add(myRoom.code);
-      const cloudJoined = await listJoinedRoomsOnCloud(profile.uid);
       for (const r of cloudJoined ?? []) joinedCodes.add(r.code);
-      const allRooms = await fetchRooms();
-      // Salas de quem eu bloqueei não aparecem nas conversas.
-      const blocked = loadBlockedUids();
       const myRooms = allRooms.filter((r) => joinedCodes.has(r.code) && !blocked.has(r.hostUid ?? ''));
-      for (const r of myRooms) {
-        let last: { from: string; text: string; at: number; audioUrl?: string; audioDuration?: number } | null = null;
-        if (r.dbId) last = await getLastRoomMessageOnCloud(r.dbId);
+      const lastRoomMsgs = await Promise.all(
+        myRooms.map((r) => (r.dbId ? getLastRoomMessageOnCloud(r.dbId) : Promise.resolve(null))),
+      );
+      if (!alive) return;
+      myRooms.forEach((r, i) => {
+        const last = lastRoomMsgs[i];
         out.push({
           key: `room:${r.code}`,
           kind: 'room',
@@ -152,62 +215,30 @@ export default function Mensagem({
           at: last?.at ?? r.createdAt,
           room: r,
         });
-      }
-      // 2) Contatos com conversa direta (sem quem eu bloqueei).
-      const follows = loadFollows();
-      const contacts = new Map<string, Contact>();
-      for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
-        if (c.uid !== profile.uid && !blocked.has(c.uid)) contacts.set(c.uid, c);
-      }
-      for (const c of contacts.values()) {
-        // Visual vestido dele (moldura/balão) direto da nuvem, quando der.
-        const fresh = await getUserProfile(c.uid);
+      });
+      // Contatos: última mensagem = a mais nova entre local e nuvem.
+      contactList.forEach((c, i) => {
+        const fresh = freshProfiles?.get(c.uid);
         if (fresh) {
           c.frameId = fresh.frameId;
           c.bubbleId = fresh.bubbleId;
         }
-        // Histórico: local + nuvem fundidos (a DM agora sincroniza — migração 015).
-        const local = loadDmThread(c.uid);
-        const cloud = await listDirectMessages(profile.uid, c.uid, 200);
-        const dms = cloud ? mergeDmThreads(local, cloud) : local;
-        if (dms.length === 0) continue;
-        const lastMsg = dms[dms.length - 1];
-        out.push({
-          key: `dm:${c.uid}`,
-          kind: 'dm',
-          title: c.name,
-          subtitle: lastMsg.audioUrl
-            ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}`
-            : lastMsg.text,
-          avatarName: c.name,
-          avatarColor: c.color,
-          avatarUrl: c.avatarUrl,
-          at: lastMsg.at,
-          contact: c,
-        });
-      }
-      // 3) Canal oficial (conta Fallou Oficial, UID 0): a última
-      // transmissão vira o subtítulo; sem nenhuma, o aviso de boas-vindas.
-      const officialLocal = loadDmThread(OFFICIAL_UID);
-      const officialCloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200);
-      const officialMsgs = officialCloud
-        ? mergeDmThreads(officialLocal, officialCloud)
-        : officialLocal;
-      const lastOfficial = officialMsgs[officialMsgs.length - 1];
-      out.push({
-        key: 'official',
-        kind: 'official',
-        title: 'Fallou Oficial',
-        subtitle: lastOfficial ? lastOfficial.text : OFFICIAL_WELCOME,
-        avatarName: 'Fallou',
-        avatarColor: '#7c3aed',
-        at: lastOfficial?.at ?? Date.now(),
+        const local = localThreads[c.uid] ?? [];
+        const localLast = local[local.length - 1];
+        const cloudLast = lastDms[i];
+        const lastMsg =
+          cloudLast && (!localLast || cloudLast.at > localLast.at) ? cloudLast : localLast;
+        if (lastMsg) out.push(dmThreadOf(c, lastMsg));
       });
+      // Canal oficial (UID 0): idem.
+      const officialLocalLast = officialLocal[officialLocal.length - 1];
+      const lastOfficial =
+        lastOfficialCloud && (!officialLocalLast || lastOfficialCloud.at > officialLocalLast.at)
+          ? lastOfficialCloud
+          : officialLocalLast;
+      out.push(officialThreadOf(lastOfficial));
       out.sort((a, b) => b.at - a.at);
-      if (alive) {
-        setThreads(out);
-        setLoading(false);
-      }
+      if (alive) setThreads(out);
     };
     void load();
     return () => {
@@ -292,6 +323,12 @@ export default function Mensagem({
     }
     return [...map.values()];
   }, [profile.uid, followTick]);
+
+  // Apelidos e históricos locais lidos UMA vez por carga (antes cada item
+  // da lista relia/reparseava o JSON inteiro do localStorage).
+  const remarks = useMemo(() => loadRemarks(), [followTick, threads]);
+  const nameOf = (uid: string, name: string) => remarks[uid]?.remark?.trim() || name;
+  const allLocalThreads = useMemo(() => loadAllDmThreads(), [followTick, threads]);
 
   const shown =
     tab === 'all'
@@ -390,7 +427,7 @@ export default function Mensagem({
         {tab === 'friends' ? (
           <div>
             {friends.map((c) => {
-              const dms = loadDmThread(c.uid);
+              const dms = allLocalThreads[c.uid] ?? [];
               const lastMsg = dms[dms.length - 1];
               return (
                 <div key={c.uid} className="flex items-center gap-3 border-b border-paper/5 py-3">
@@ -402,12 +439,12 @@ export default function Mensagem({
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="block truncate font-bold text-paper">
-                          {displayName(c.uid, c.name)}
+                          {nameOf(c.uid, c.name)}
                         </span>
                         <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
                       </span>
                       <span className="block truncate text-xs text-faint/70">
-                        {getRemark(c.uid) ? `${c.name} • ` : ''}UID {c.uid}
+                        {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
                         {lastMsg
                           ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : lastMsg.text}`
                           : ' • Toque para conversar'}
@@ -449,7 +486,7 @@ export default function Mensagem({
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-bold text-paper">
-                    {t.kind === 'dm' && t.contact ? displayName(t.contact.uid, t.title) : t.title}
+                    {t.kind === 'dm' && t.contact ? nameOf(t.contact.uid, t.title) : t.title}
                   </span>
                   {t.kind === 'dm' && t.contact && (
                     <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={14} />
@@ -519,7 +556,46 @@ function ThreadView({
     audioDuration?: number;
     at: number;
   }
-  const [messages, setMessages] = useState<ThreadMsg[]>([]);
+  // Histórico LOCAL já no primeiro render (sem tela vazia piscando);
+  // a nuvem funde em seguida no efeito, sem duplicar.
+  const [messages, setMessages] = useState<ThreadMsg[]>(() => {
+    if (thread.kind === 'official') {
+      const localSent =
+        profile.uid === '1'
+          ? loadOfficialSent().map((s) => ({ id: s.id, fromUid: OFFICIAL_UID, text: s.text, at: s.at }))
+          : [];
+      const local = mergeDmThreads(loadDmThread(OFFICIAL_UID), localSent);
+      return [
+        { id: 'official-1', from: 'Fallou Oficial', text: OFFICIAL_WELCOME, at: 0 },
+        ...local.map((m) => ({ id: m.id, fromUid: OFFICIAL_UID, from: 'Fallou Oficial', text: m.text, at: m.at })),
+      ];
+    }
+    if (thread.kind === 'dm' && thread.contact) {
+      const c = thread.contact;
+      return loadDmThread(c.uid).map((m) => ({
+        id: m.id,
+        fromUid: m.fromUid,
+        from: m.fromUid === profile.uid ? profile.name : c.name,
+        text: m.text,
+        audioUrl: m.audioUrl,
+        audioDuration: m.audioDuration,
+        at: m.at,
+      }));
+    }
+    return [];
+  });
+  // Balão vestido meu e nomes de exibição: uma leitura só, não por
+  // mensagem (antes loadAccessories/displayName relia o localStorage
+  // inteiro para cada bolha, a cada render).
+  const myBubbleId = useMemo(() => loadAccessories().equipped['bubble'], []);
+  const senderNames = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const m of messages) {
+      const uid = m.fromUid ?? '';
+      if (!map.has(uid)) map.set(uid, displayName(uid, m.from));
+    }
+    return map;
+  }, [messages]);
   const [loading, setLoading] = useState(thread.kind === 'room');
   const [text, setText] = useState('');
   const [sendingOfficial, setSendingOfficial] = useState(false);
@@ -528,6 +604,10 @@ function ThreadView({
   // Painel de administração (/pn no canal oficial: completo UID 1–3,
   // limitado UID 4–50; usuário comum não tem o campo).
   const [showAdminPanel, setShowAdminPanel] = useState(false);
+  // Painel retirado (migração 024): sem acesso confirmado na nuvem, o
+  // campo do canal oficial nem aparece e /pn não abre nada. UID 1 é
+  // completo na hora. Só confere no canal oficial (DM não espera rede).
+  const panelAccess = useAdminPanelAccess(profile.uid, thread.kind === 'official');
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
@@ -566,10 +646,8 @@ function ThreadView({
           ? loadOfficialSent().map((s) => ({ id: s.id, fromUid: OFFICIAL_UID, text: s.text, at: s.at }))
           : [];
       const local = mergeDmThreads(loadDmThread(OFFICIAL_UID), localSent);
-      setMessages([
-        { id: 'official-1', from: 'Fallou Oficial', text: OFFICIAL_WELCOME, at: 0 },
-        ...toOfficial(local),
-      ]);
+      // Marcar como lida em paralelo com a busca do histórico.
+      void markDirectMessagesRead(OFFICIAL_UID, profile.uid);
       void (async () => {
         const cloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200);
         if (cloud) {
@@ -579,7 +657,6 @@ function ThreadView({
             ...toOfficial(merged),
           ]);
         }
-        void markDirectMessagesRead(OFFICIAL_UID, profile.uid);
       })();
       // Ao vivo: transmissão nova entra no canal aberto e zera as não lidas.
       return subscribeDirectMessages(profile.uid, (cloudMsg) => {
@@ -616,12 +693,12 @@ function ThreadView({
           audioDuration: m.audioDuration,
           at: m.at,
         }));
-      // Histórico local na hora; a nuvem completa em seguida (migração 015).
-      setMessages(toView(loadDmThread(c.uid)));
+      // Histórico local já está na tela; a nuvem completa em seguida
+      // (migração 015) e marcar como lida vai em paralelo.
+      void markDirectMessagesRead(c.uid, profile.uid);
       void (async () => {
         const cloud = await listDirectMessages(profile.uid, c.uid, 200);
         if (cloud) setMessages(toView(mergeDmThreads(loadDmThread(c.uid), cloud)));
-        void markDirectMessagesRead(c.uid, profile.uid);
       })();
       // Ao vivo: DM que chega da nuvem entra na conversa aberta.
       return subscribeDirectMessages(profile.uid, (cloudMsg) => {
@@ -699,12 +776,15 @@ function ThreadView({
     // continua SÓ do UID 1: UID 2–50 digitando outra coisa recebe o
     // aviso, nada é transmitido.
     if (thread.kind === 'official') {
-      if (!canUseAdminPanel(profile.uid)) return;
       const body = text.trim();
       if (!body || sendingOfficial) return;
       if (body.toLowerCase() === '/pn') {
         setText('');
-        setShowAdminPanel(true);
+        // Confere de novo na hora: painel retirado não abre nada.
+        void resolveAdminPanelAccess(profile.uid).then((access) => {
+          if (access) setShowAdminPanel(true);
+          else setOfficialStatus('Seu acesso ao painel de administração foi retirado.');
+        });
         return;
       }
       if (!canBroadcastOfficial(profile.uid)) {
@@ -885,7 +965,7 @@ function ThreadView({
           {messages.map((m) => {
             const mine = m.fromUid === profile.uid;
             // Balão de chat vestido: o meu ou o do contato (loja, migração 015).
-            const bubbleId = mine ? loadAccessories().equipped['bubble'] : thread.contact?.bubbleId;
+            const bubbleId = mine ? myBubbleId : thread.contact?.bubbleId;
             return (
               <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                 <div
@@ -896,7 +976,7 @@ function ThreadView({
                 >
                   {!mine && thread.kind !== 'official' && (
                     <p className="mb-0.5 text-xs font-bold text-faint">
-                      {displayName(m.fromUid ?? '', m.from)}
+                      {senderNames.get(m.fromUid ?? '') ?? m.from}
                     </p>
                   )}
                   {m.audioUrl ? (
@@ -952,7 +1032,7 @@ function ThreadView({
             >
               Entrar na sala para conversar
             </button>
-          ) : thread.kind === 'official' && canUseAdminPanel(profile.uid) ? (
+          ) : thread.kind === 'official' && panelAccess.access ? (
             <>
               <input
                 value={text}
@@ -1013,7 +1093,7 @@ function ThreadView({
         </div>
       )}
 
-      {showAdminPanel && canUseAdminPanel(profile.uid) && (
+      {showAdminPanel && panelAccess.access && (
         <AdminPanel me={profile} onClose={() => setShowAdminPanel(false)} />
       )}
     </div>

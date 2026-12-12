@@ -10,6 +10,7 @@ import {
 } from '../lib/reports';
 import { blockUser } from '../lib/social';
 import { isAppOwner } from '../lib/staff';
+import { resolveAdminPanelAccess, useAdminPanelAccess } from '../lib/admin';
 import { AvatarBadge, Icon } from './icons';
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -30,6 +31,8 @@ type Filter = 'todas' | ReportStatus;
  * denunciado. Sem a migração, só aparecem as denúncias deste aparelho.
  */
 export default function ModerationPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
+  // Painel retirado (migração 024): moderação de denúncias também para.
+  const panelAccess = useAdminPanelAccess(me.uid);
   const [reports, setReports] = useState<Report[]>(() => loadReportsLocal());
   const [cloudOk, setCloudOk] = useState<boolean | null>(null);
   const [filter, setFilter] = useState<Filter>('todas');
@@ -64,8 +67,12 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   };
 
   const dismiss = async (r: Report) => {
+    if (!(await resolveAdminPanelAccess(me.uid))) {
+      showToast('Seu acesso ao painel foi retirado.');
+      return;
+    }
     setActingId(r.id);
-    await setReportStatus(r.id, 'dispensada');
+    await setReportStatus(r.id, 'dispensada', me.uid);
     setActingId(null);
     refreshLocal();
     showToast('Denúncia dispensada');
@@ -77,9 +84,13 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
       showToast('O dono do app não pode ser bloqueado.');
       return;
     }
+    if (!(await resolveAdminPanelAccess(me.uid))) {
+      showToast('Seu acesso ao painel foi retirado.');
+      return;
+    }
     setActingId(r.id);
     await blockUser({ uid: r.targetUid, name: r.targetName, color: '#7C5CFF' }, me.uid);
-    await setReportStatus(r.id, 'analisada');
+    await setReportStatus(r.id, 'analisada', me.uid);
     setActingId(null);
     setConfirmBlockId(null);
     refreshLocal();
@@ -88,6 +99,29 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
 
   const pendingCount = reports.filter((r) => r.status === 'pendente').length;
   const visible = reports.filter((r) => filter === 'todas' || r.status === filter);
+
+  if (panelAccess.checking || !panelAccess.access) {
+    return (
+      <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
+        <main className="mx-auto max-w-3xl px-4 pt-16 text-center">
+          <p className="text-base font-bold text-paper">
+            {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
+          </p>
+          <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+            {panelAccess.checking
+              ? 'Um instante.'
+              : 'Seu acesso às ferramentas de moderação foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'}
+          </p>
+          <button
+            onClick={onClose}
+            className="mt-6 rounded-xl bg-paper/10 px-6 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+          >
+            Voltar
+          </button>
+        </main>
+      </div>
+    );
+  }
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">

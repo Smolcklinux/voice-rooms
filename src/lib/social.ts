@@ -1060,6 +1060,14 @@ export function loadDmThread(uid: string): DmMessage[] {
   return all[uid] ?? [];
 }
 
+/**
+ * Todos os históricos locais de uma vez (lista de conversas): chamar
+ * loadDmThread por contato relê e reparseia o JSON inteiro a cada vez.
+ */
+export function loadAllDmThreads(): Record<string, DmMessage[]> {
+  return store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+}
+
 /** Troca o id local de uma DM pelo id da nuvem (quando o espelho confirma). */
 function replaceLocalDmId(uid: string, localId: string, cloudId: string): void {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});

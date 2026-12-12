@@ -43,6 +43,7 @@ import {
   SvipPanel,
 } from './EuPanels';
 import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
+import { useAdminPanelAccess } from '../lib/admin';
 
 interface EuTabProps {
   profile: Profile;
@@ -136,6 +137,8 @@ export default function EuTab({
   const [deleteUnderstood, setDeleteUnderstood] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  // Moderação (denúncias) é ação de staff: painel retirado some com ela.
+  const panelAccess = useAdminPanelAccess(profile.uid, Boolean(profile.isAdmin));
 
   const level = levelFromXp(profile.xp ?? 0);
   const wallet = loadWallet();
@@ -577,7 +580,7 @@ export default function EuTab({
                 </span>
               </span>
             </button>
-            {profile.isAdmin && (
+            {profile.isAdmin && panelAccess.access && (
               <button
                 onClick={() => setPanel('moderation')}
                 className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
@@ -974,7 +977,7 @@ export default function EuTab({
       {panel === 'privacy' && (
         <PrivacyPanel profile={profile} onClose={() => setPanel('none')} />
       )}
-      {panel === 'moderation' && (
+      {panel === 'moderation' && panelAccess.access && (
         <ModerationPanel me={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'tasks' && (

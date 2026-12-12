@@ -107,9 +107,13 @@ export async function submitReport(input: {
 }
 
 /** Marca a denúncia como analisada/dispensada (só o admin usa). */
-export async function setReportStatus(id: string, status: ReportStatus): Promise<void> {
+export async function setReportStatus(
+  id: string,
+  status: ReportStatus,
+  byUid: string,
+): Promise<void> {
   saveReportsLocal(loadReportsLocal().map((r) => (r.id === id ? { ...r, status } : r)));
-  await db.updateReportStatusOnCloud(id, status);
+  await db.updateReportStatusOnCloud(id, status, byUid);
 }
 
 /** Denúncias da nuvem (para a Moderação do admin). Null = sem Supabase/falha. */

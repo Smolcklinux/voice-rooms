@@ -9,7 +9,7 @@
  * Sem Supabase, o convite não tem como chegar dentro do app — nesse caso
  * a folha de convite oferece copiar o link da sala (comportamento antigo).
  */
-import { getSupabase } from './supabase';
+import { getSupabase, uniqueChannelTopic } from './supabase';
 
 export interface RoomInvite {
   id: string;
@@ -134,7 +134,7 @@ export function subscribeRoomInvites(toUid: string, onInvite: (invite: RoomInvit
   if (!sb) return () => undefined;
   try {
     const channel = sb
-      .channel(`fallou-room-invites-${toUid}`)
+      .channel(uniqueChannelTopic(`fallou-room-invites-${toUid}`))
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'room_invites', filter: `to_uid=eq.${Number(toUid)}` },

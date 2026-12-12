@@ -11,6 +11,27 @@ import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
 let client: SupabaseClient | null | undefined;
 
+let channelSeq = 0;
+
+/**
+ * Tópico de canal Realtime ÚNICO por assinatura.
+ *
+ * O supabase-js reaproveita o canal quando o tópico já existe: a segunda
+ * chamada com o mesmo nome devolve o canal que já deu subscribe(), e o
+ * `.on('postgres_changes', ...)` seguinte LANÇA "cannot add
+ * postgres_changes callbacks ... after subscribe()". Foi o que derrubou
+ * o app (tela preta ao abrir a DM): a assinatura global do App e a da
+ * conversa aberta usavam o mesmo tópico `fallou-dm-<uid>`.
+ *
+ * Com sufixo único, cada assinatura tem o seu canal (a global e a da
+ * conversa coexistem; a deduplicação de mensagem já existia) e remontar
+ * uma tela antes de o removeChannel terminar também não quebra.
+ */
+export function uniqueChannelTopic(base: string): string {
+  channelSeq += 1;
+  return `${base}-${channelSeq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
 export function isSupabaseConfigured(): boolean {
   return getSupabase() !== null;
 }

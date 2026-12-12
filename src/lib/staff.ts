@@ -27,6 +27,41 @@ export function isAppOwner(uid: string | number | undefined | null): boolean {
   return uid !== undefined && uid !== null && String(uid) === OWNER_UID;
 }
 
+/** Nível base do painel /pn pelo UID (antes de conferir revogação). */
+export type AdminPanelAccess = 'full' | 'limited';
+
+export function baseAdminPanelAccess(
+  uid: string | number | undefined | null,
+): AdminPanelAccess | null {
+  const n = Number(uid);
+  if (!Number.isInteger(n)) return null;
+  if (n >= 1 && n <= 3) return 'full';
+  if (n >= 4 && n <= 50) return 'limited';
+  return null;
+}
+
+/**
+ * Quem pode tirar/devolver o painel de quem (Gabriel, 2026-12-12):
+ * - só painel completo (UID 1–3) mexe nisso;
+ * - UID 2/3 só mexem em UID 4–50;
+ * - só o UID 1 mexe no painel do UID 2 e do UID 3;
+ * - ninguém tira/devolve o próprio painel;
+ * - o painel do UID 1 NUNCA pode ser retirado (nem aparece a opção).
+ */
+export function canManageAdminPanel(
+  actorUid: string | number | undefined | null,
+  targetUid: string | number | undefined | null,
+): boolean {
+  const actor = Number(actorUid);
+  const target = Number(targetUid);
+  if (!Number.isInteger(actor) || !Number.isInteger(target)) return false;
+  if (target === 1 || target < 2 || target > 50) return false;
+  if (actor === target) return false;
+  if (actor === 1) return true;
+  if (actor === 2 || actor === 3) return target >= 4;
+  return false;
+}
+
 /** TAG que o UID 1 escolhe exibir (só ele tem o seletor): 'none' esconde a TAG. */
 export type DisplayTagId = 'oficial' | 'admin' | 'staff' | 'moderador' | 'none';
 

@@ -1,4 +1,4 @@
-import { getSupabase } from '../supabase';
+import { getSupabase, uniqueChannelTopic } from '../supabase';
 import { isAppOwner } from '../staff';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
@@ -149,7 +149,7 @@ export class SeatStore {
       this.opts.onChange();
 
       this.channel = sb
-        .channel(`fallou-seats-${this.opts.roomCode}`)
+        .channel(uniqueChannelTopic(`fallou-seats-${this.opts.roomCode}`))
         .on(
           'postgres_changes',
           { event: '*', schema: 'public', table: 'seat_requests', filter: `room_id=eq.${roomId}` },

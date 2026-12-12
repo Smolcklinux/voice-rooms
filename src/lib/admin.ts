@@ -1,7 +1,14 @@
-import { claimAdminGrant, listPendingGrants, type BanInfo } from './db';
+import { useCallback, useEffect, useState } from 'react';
+import {
+  claimAdminGrant,
+  getAdminPanelState,
+  listPendingGrants,
+  resolveAdminPanelAccess,
+  type BanInfo,
+} from './db';
 import { findAccessory } from './accessories';
 import { addCrystals, ownAccessory } from './social';
-import { roleForUid } from './staff';
+import { baseAdminPanelAccess, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
 
 /**
  * Painel de administração (/pn) + banimento (migração 020).
@@ -12,22 +19,94 @@ import { roleForUid } from './staff';
  * - UID 4–50 (Admin/Moderador): painel LIMITADO, só com remoção de
  *   foto e remoção de momentos. Nada além disso.
  * - Usuário comum: /pn não faz nada.
+ * - ADM com painel retirado (migração 024): /pn não abre nada e as
+ *   ações de staff param; conta, UID e TAG continuam os mesmos. O
+ *   painel do UID 1 nunca pode ser retirado, e ban no UID 1 é
+ *   extremamente proibido (travas no cliente e no banco).
  *
  * A transmissão no canal oficial continua SÓ do UID 1 (pedido original
  * dele): UID 2–50 têm o campo no canal oficial apenas para digitar /pn.
  */
-export type AdminPanelAccess = 'full' | 'limited';
+export type { AdminPanelAccess };
 
+/**
+ * Nível BASE do painel pelo UID, sem conferir revogação. Não use para
+ * liberar ação: quem libera é resolveAdminPanelAccess/useAdminPanelAccess
+ * (conferem panel_revoked_* na nuvem; UID 1 sempre completo).
+ */
 export function adminPanelAccess(uid: string): AdminPanelAccess | null {
-  const n = Number(uid);
-  if (!Number.isInteger(n)) return null;
-  if (n >= 1 && n <= 3) return 'full';
-  if (n >= 4 && n <= 50) return 'limited';
-  return null;
+  return baseAdminPanelAccess(uid);
 }
 
-export function canUseAdminPanel(uid: string): boolean {
-  return adminPanelAccess(uid) !== null;
+export { resolveAdminPanelAccess };
+
+export interface AdminPanelAccessState {
+  access: AdminPanelAccess | null;
+  /** true enquanto a primeira conferência na nuvem não voltou (UID 2–50). */
+  checking: boolean;
+  /** true = painel retirado confirmado na nuvem. */
+  revoked: boolean;
+  refresh: () => Promise<AdminPanelAccess | null>;
+}
+
+/**
+ * Acesso ao painel conferido na nuvem (migração 024): abre só se o
+ * painel estiver ativo; reconfere a cada minuto e ao voltar para a aba
+ * — se tirarem o painel com ele aberto, fecha sozinho. UID 1 é completo
+ * na hora, sem depender de rede (o painel dele nunca é retirado).
+ * Sem confirmação (offline/sem a migração), UID 2–50 fica sem painel.
+ */
+export function useAdminPanelAccess(uid: string, enabled = true): AdminPanelAccessState {
+  const base = baseAdminPanelAccess(uid);
+  const [access, setAccess] = useState<AdminPanelAccess | null>(() =>
+    isAppOwner(uid) ? 'full' : null,
+  );
+  const [checking, setChecking] = useState(() => enabled && !!base && !isAppOwner(uid));
+  const [revoked, setRevoked] = useState(false);
+
+  const refresh = useCallback(async (): Promise<AdminPanelAccess | null> => {
+    if (isAppOwner(uid)) {
+      setAccess('full');
+      setChecking(false);
+      setRevoked(false);
+      return 'full';
+    }
+    if (!baseAdminPanelAccess(uid)) {
+      setAccess(null);
+      setChecking(false);
+      setRevoked(false);
+      return null;
+    }
+    const [next, state] = await Promise.all([
+      resolveAdminPanelAccess(uid),
+      getAdminPanelState(uid),
+    ]);
+    setAccess(next);
+    setRevoked(state.known && state.revoked);
+    setChecking(false);
+    return next;
+  }, [uid]);
+
+  useEffect(() => {
+    if (!enabled) {
+      setChecking(false);
+      return;
+    }
+    void refresh();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void refresh();
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [enabled, refresh]);
+
+  return { access: enabled ? access : null, checking, revoked, refresh };
 }
 
 /** Só o UID 1 transmite como Fallou Oficial no canal oficial. */

@@ -23,6 +23,11 @@ function loadAll(): Record<string, Remark> {
   return store.getJson<Record<string, Remark>>(KEYS.remarks, {});
 }
 
+/** Todos os apelidos de uma vez (listas: evita reparsear o JSON por item). */
+export function loadRemarks(): Record<string, Remark> {
+  return loadAll();
+}
+
 export function getRemark(uid: string): string | null {
   const r = loadAll()[uid];
   const clean = (r?.remark ?? '').trim();

@@ -1,10 +1,10 @@
 import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
-import { isAppOwner } from './staff';
+import { baseAdminPanelAccess, canManageAdminPanel, isAppOwner, type AdminPanelAccess } from './staff';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { levelFromXp } from './level';
 import { KEYS, store } from './store';
-import { getSupabase, isSupabaseConfigured } from './supabase';
+import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 
 /**
  * Operações no Supabase (plano gratuito).
@@ -95,6 +95,8 @@ export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalSt
  * preset sem assinatura não permite delete): a remoção é do app.
  */
 export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promise<boolean> {
+  if (isAppOwner(uid)) return false; // foto do dono do app não se remove
+  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
   const sb = getSupabase();
   if (!sb) return false;
   try {
@@ -183,6 +185,10 @@ interface DbProfileRow {
   /** Remoção de foto pela staff — migração 020. */
   photo_removed_at?: string | null;
   photo_removed_by?: number | null;
+  /** Painel de ADM retirado — migração 024. Nulo = painel ativo. */
+  panel_revoked_at?: string | null;
+  panel_revoked_by?: number | null;
+  panel_revoked_reason?: string | null;
 }
 
 interface DbMessageRow {
@@ -725,7 +731,7 @@ export async function listDirectMessages(
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     const { data, error } = await sb
       .from('direct_messages')
-      .select('*')
+      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at')
       .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
       .order('created_at', { ascending: true })
       .limit(limit);
@@ -746,7 +752,7 @@ export async function getLastDirectMessage(uidA: string, uidB: string): Promise<
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     const { data, error } = await sb
       .from('direct_messages')
-      .select('*')
+      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at')
       .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
       .order('created_at', { ascending: false })
       .limit(1);
@@ -768,20 +774,30 @@ export function subscribeDirectMessages(
     onSubscribed?.(false);
     return () => undefined;
   }
-  const channel = sb
-    .channel(`fallou-dm-${myUid}`)
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `to_uid=eq.${Number(myUid)}` },
-      (payload) => onInsert(toDmMessage(payload.new as DbDmRow)),
-    )
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') onSubscribed?.(true);
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
-    });
-  return () => {
-    void sb.removeChannel(channel);
-  };
+  try {
+    // Tópico único por assinatura: a global do App e a da conversa
+    // aberta assinam ao mesmo tempo — com o mesmo nome, o supabase-js
+    // devolve o canal já inscrito e o .on() lança erro (tela preta).
+    const channel = sb
+      .channel(uniqueChannelTopic(`fallou-dm-${myUid}`))
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `to_uid=eq.${Number(myUid)}` },
+        (payload) => onInsert(toDmMessage(payload.new as DbDmRow)),
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') onSubscribed?.(true);
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
+      });
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  } catch {
+    // Realtime nunca pode derrubar a tela: sem assinatura, a conversa
+    // continua com o histórico local + nuvem ao abrir.
+    onSubscribed?.(false);
+    return () => undefined;
+  }
 }
 
 /** Marca como lidas as DMs que um usuário me enviou. */
@@ -1330,6 +1346,10 @@ export interface CloudContact {
   displayTag?: string | null;
   /** Última vez com o app aberto (heartbeat) — migração 018. */
   lastSeenAt?: number;
+  /** Painel de ADM retirado (migração 024): quando/quem/motivo. */
+  panelRevokedAt?: number;
+  panelRevokedBy?: string;
+  panelRevokedReason?: string;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -1359,6 +1379,11 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     bubbleId: row.equipped_bubble ?? undefined,
     displayTag: row.display_tag ?? undefined,
     lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
+    panelRevokedAt: row.panel_revoked_at
+      ? Date.parse(row.panel_revoked_at) || undefined
+      : undefined,
+    panelRevokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
+    panelRevokedReason: row.panel_revoked_reason ?? undefined,
   };
 }
 
@@ -1788,11 +1813,13 @@ export async function listReportsOnCloud(): Promise<
   }
 }
 
-/** Atualiza o status de uma denúncia (só o admin usa). Best-effort. */
+/** Atualiza o status de uma denúncia (Moderação; exige painel ativo). */
 export async function updateReportStatusOnCloud(
   id: string,
   status: string,
+  byUid: string,
 ): Promise<void> {
+  if (!(await actorHasPanelAccess(byUid, 'limited'))) return;
   const sb = getSupabase();
   if (!sb || id.startsWith('local-')) return;
   try {
@@ -1837,6 +1864,28 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
       .maybeSingle();
     if (error || !data) return null;
     return toCloudContact(data as DbProfileRow);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Perfis de vários usuários numa consulta só (lista de conversas: antes
+ * era 1 consulta por contato, em série). Só as colunas que a lista usa
+ * (nome/foto/visual vestido). Null = sem Supabase/falha.
+ */
+export async function getProfilesOnCloud(uids: string[]): Promise<Map<string, CloudContact> | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const ids = [...new Set(uids.map(Number).filter(Number.isFinite))];
+  if (ids.length === 0) return new Map();
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('uid,display_name,avatar_color,avatar_url,is_admin,equipped_frame,equipped_bubble')
+      .in('uid', ids);
+    if (error || !data) return null;
+    return new Map((data as DbProfileRow[]).map((r) => [String(r.uid), toCloudContact(r)]));
   } catch {
     return null;
   }
@@ -2143,9 +2192,16 @@ export async function hideMomentOnCloud(
   byUid: string,
   reason?: string,
 ): Promise<boolean> {
+  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
   const sb = getSupabase();
   if (!sb || postId.startsWith('local-')) return false;
   try {
+    const { data: author } = await sb
+      .from('moments_posts')
+      .select('uid')
+      .eq('id', postId)
+      .maybeSingle();
+    if (!author || isAppOwner((author as { uid: number }).uid)) return false;
     const { data, error } = await sb
       .from('moments_posts')
       .update({
@@ -2163,10 +2219,17 @@ export async function hideMomentOnCloud(
 }
 
 /** Restaura um post removido pela staff (desfaz o soft-delete). */
-export async function restoreMomentOnCloud(postId: string): Promise<boolean> {
+export async function restoreMomentOnCloud(postId: string, byUid: string): Promise<boolean> {
+  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
   const sb = getSupabase();
   if (!sb || postId.startsWith('local-')) return false;
   try {
+    const { data: author } = await sb
+      .from('moments_posts')
+      .select('uid')
+      .eq('id', postId)
+      .maybeSingle();
+    if (!author || isAppOwner((author as { uid: number }).uid)) return false;
     const { data, error } = await sb
       .from('moments_posts')
       .update({ hidden_at: null, hidden_by: null, hidden_reason: null })
@@ -2485,16 +2548,21 @@ export function subscribeRooms(
     onSubscribed?.(false);
     return () => undefined;
   }
-  const channel = sb
-    .channel('fallou-rooms')
-    .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => onChange())
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') onSubscribed?.(true);
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
-    });
-  return () => {
-    void sb.removeChannel(channel);
-  };
+  try {
+    const channel = sb
+      .channel(uniqueChannelTopic('fallou-rooms'))
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => onChange())
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') onSubscribed?.(true);
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
+      });
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  } catch {
+    onSubscribed?.(false);
+    return () => undefined;
+  }
 }
 
 /** Assina novas mensagens do chat de uma sala. */
@@ -2508,20 +2576,184 @@ export function subscribeMessages(
     onSubscribed?.(false);
     return () => undefined;
   }
-  const channel = sb
-    .channel(`fallou-chat-${roomId}`)
-    .on(
-      'postgres_changes',
-      { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${roomId}` },
-      (payload) => onInsert(toChatMessage(payload.new as DbMessageRow)),
-    )
-    .subscribe((status) => {
-      if (status === 'SUBSCRIBED') onSubscribed?.(true);
-      else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
+  try {
+    const channel = sb
+      .channel(uniqueChannelTopic(`fallou-chat-${roomId}`))
+      .on(
+        'postgres_changes',
+        { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${roomId}` },
+        (payload) => onInsert(toChatMessage(payload.new as DbMessageRow)),
+      )
+      .subscribe((status) => {
+        if (status === 'SUBSCRIBED') onSubscribed?.(true);
+        else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
+      });
+    return () => {
+      void sb.removeChannel(channel);
+    };
+  } catch {
+    onSubscribed?.(false);
+    return () => undefined;
+  }
+}
+
+/* ---------------- painel de ADM retirado/devolvido (migração 024) ----------------
+ * O estado mora no perfil na nuvem (panel_revoked_*): conta, UID e TAG
+ * não mudam — só o acesso ao painel /pn e às ações de staff. A escrita
+ * NÃO é update direto: roda na função SQL set_admin_panel_revoked
+ * (SECURITY DEFINER, sessão Google verificada de UID 1–3, hierarquia
+ * conferida no servidor) e uma trigger impede mudar essas colunas por
+ * API direta — o ADM revogado não se devolve o painel sozinho, e
+ * ninguém revoga/restaura painel alheio com a anon key.
+ * O painel do UID 1 é intocável: cliente recusa, função recusa e a
+ * trigger recusa gravar revogação nele.
+ *
+ * Leitura é fail-closed para UID 2–50: se não der para confirmar o
+ * estado na nuvem (sem rede/sem a migração 024), o painel não abre e a
+ * ação sensível não roda. O UID 1 nunca depende dessa leitura. */
+
+export interface AdminPanelState {
+  uid: string;
+  /** true = estado confirmado na nuvem; false = não deu para confirmar. */
+  known: boolean;
+  revoked: boolean;
+  revokedAt?: number;
+  revokedBy?: string;
+  reason?: string;
+}
+
+/** Estado do painel de um ADM na nuvem. UID 1: sempre ativo e confirmado. */
+export async function getAdminPanelState(uid: string): Promise<AdminPanelState> {
+  const clean = String(uid);
+  if (isAppOwner(clean)) return { uid: clean, known: true, revoked: false };
+  if (!baseAdminPanelAccess(clean)) return { uid: clean, known: true, revoked: false };
+  const sb = getSupabase();
+  if (!sb) return { uid: clean, known: false, revoked: false };
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('panel_revoked_at,panel_revoked_by,panel_revoked_reason')
+      .eq('uid', Number(clean))
+      .maybeSingle();
+    if (error || !data) return { uid: clean, known: false, revoked: false };
+    const row = data as {
+      panel_revoked_at: string | null;
+      panel_revoked_by: number | null;
+      panel_revoked_reason: string | null;
+    };
+    return {
+      uid: clean,
+      known: true,
+      revoked: Boolean(row.panel_revoked_at),
+      revokedAt: row.panel_revoked_at ? Date.parse(row.panel_revoked_at) || undefined : undefined,
+      revokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
+      reason: row.panel_revoked_reason ?? undefined,
+    };
+  } catch {
+    return { uid: clean, known: false, revoked: false };
+  }
+}
+
+/**
+ * Acesso efetivo ao painel agora: nível pelo UID + revogação conferida
+ * na nuvem. UID 1 = completo sempre. UID 2–50 revogado ou sem
+ * confirmação = sem painel (fail-closed).
+ */
+export async function resolveAdminPanelAccess(
+  uid: string,
+): Promise<AdminPanelAccess | null> {
+  if (isAppOwner(uid)) return 'full';
+  const base = baseAdminPanelAccess(uid);
+  if (!base) return null;
+  const state = await getAdminPanelState(uid);
+  if (!state.known || state.revoked) return null;
+  return base;
+}
+
+/** Trava das ações sensíveis do cliente honesto (painel/moderação). */
+export async function actorHasPanelAccess(
+  byUid: string,
+  required: AdminPanelAccess,
+): Promise<boolean> {
+  const access = await resolveAdminPanelAccess(byUid);
+  if (!access) return false;
+  return required === 'limited' || access === 'full';
+}
+
+export type PanelRevocationResult =
+  | { ok: true; state: AdminPanelState }
+  | { ok: false; error: string };
+
+/**
+ * Tira (revoked=true) ou devolve (revoked=false) o painel de um ADM
+ * (UID 2–50) pela função SQL da migração 024. Hierarquia: UID 2/3 só
+ * mexem em UID 4–50; só o UID 1 mexe em UID 2/3; ninguém mexe no
+ * próprio painel; o painel do UID 1 nunca é retirado.
+ */
+export async function setAdminPanelRevokedOnCloud(input: {
+  targetUid: string;
+  revoked: boolean;
+  reason?: string;
+  byUid: string;
+}): Promise<PanelRevocationResult> {
+  if (isAppOwner(input.targetUid)) {
+    return { ok: false, error: 'O painel do UID 1 nunca pode ser retirado.' };
+  }
+  if (!canManageAdminPanel(input.byUid, input.targetUid)) {
+    return {
+      ok: false,
+      error:
+        'Sem permissão para isso: UID 2/3 só tiram/devolvem painel de UID 4–50, só o UID 1 mexe no painel do UID 2 e 3, e ninguém mexe no próprio painel.',
+    };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  try {
+    const { data, error } = await sb.rpc('set_admin_panel_revoked', {
+      p_target_uid: Number(input.targetUid),
+      p_revoked: input.revoked,
+      p_reason: input.revoked ? input.reason?.trim().slice(0, 500) || null : null,
     });
-  return () => {
-    void sb.removeChannel(channel);
-  };
+    if (error) {
+      const msg = (error as { message?: string }).message ?? '';
+      if (/does not exist|schema cache|Could not find/i.test(msg)) {
+        return {
+          ok: false,
+          error: 'A migração 024 ainda não foi aplicada no Supabase — tirar/devolver painel não está ativo.',
+        };
+      }
+      if (/permission denied/i.test(msg)) {
+        return {
+          ok: false,
+          error:
+            'Sem sessão verificada: tirar/devolver painel exige entrar com o Google (conta UID 1–3). Conta só de e-mail local não consegue.',
+        };
+      }
+      return { ok: false, error: msg || 'Não consegui mudar o painel. Tente de novo.' };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | {
+          target_uid?: number;
+          revoked?: boolean;
+          revoked_at?: string | null;
+          revoked_by?: number | null;
+          reason?: string | null;
+        }
+      | null;
+    return {
+      ok: true,
+      state: {
+        uid: String(row?.target_uid ?? input.targetUid),
+        known: true,
+        revoked: row?.revoked === true,
+        revokedAt: row?.revoked_at ? Date.parse(row.revoked_at) || undefined : undefined,
+        revokedBy: row?.revoked_by != null ? String(row.revoked_by) : undefined,
+        reason: row?.reason ?? undefined,
+      },
+    };
+  } catch {
+    return { ok: false, error: 'Não consegui mudar o painel. Tente de novo.' };
+  }
 }
 
 /* ---------------- banimento + entregas do painel /pn (migração 020) ---------------- */
@@ -2599,6 +2831,7 @@ export async function setBanOnCloud(
   durationDays?: number | null,
 ): Promise<BanInfo | null> {
   if (isAppOwner(uid)) return null; // o dono do app não pode ser banido
+  if (!(await actorHasPanelAccess(byUid, 'full'))) return null;
   const sb = getSupabase();
   if (!sb) return null;
   const bannedAt = Date.now();
@@ -2638,7 +2871,8 @@ export async function setBanOnCloud(
 }
 
 /** Desbane: limpa todas as colunas de ban (inclusive duração/protocolo). */
-export async function clearBanOnCloud(uid: string): Promise<boolean> {
+export async function clearBanOnCloud(uid: string, byUid: string): Promise<boolean> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) return false;
   const sb = getSupabase();
   if (!sb) return false;
   try {
@@ -2695,6 +2929,7 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
     }
     const now = Date.now();
     return (data as BannedRow[])
+      .filter((row) => !isAppOwner(row.uid))
       .map((row) => ({
         uid: String(row.uid),
         name: row.display_name || `UID ${row.uid}`,
@@ -2757,6 +2992,7 @@ export async function createAdminGrant(input: {
   durationDays?: number;
   createdBy: string;
 }): Promise<AdminGrant | null> {
+  if (!(await actorHasPanelAccess(input.createdBy, 'full'))) return null;
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -2832,6 +3068,12 @@ export interface AdminSlot {
   name: string;
   color: string;
   avatarUrl?: string;
+  /** Painel retirado (migração 024); undefined = ativo ou sem a migração. */
+  panelRevokedAt?: number;
+  panelRevokedBy?: string;
+  panelRevokedReason?: string;
+  /** false = colunas da 024 ainda não existem (estado não confirmado). */
+  panelStateKnown: boolean;
 }
 
 /** Quem ocupa hoje os IDs administrativos 1–50 (para o painel mostrar os livres). */
@@ -2839,25 +3081,50 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
+    interface SlotRow {
+      uid: number;
+      display_name: string;
+      avatar_color: string | null;
+      avatar_url: string | null;
+      panel_revoked_at?: string | null;
+      panel_revoked_by?: number | null;
+      panel_revoked_reason?: string | null;
+    }
+    let known = true;
+    let data: SlotRow[] | null = null;
+    let error: unknown = null;
+    ({ data, error } = await sb
       .from('profiles')
-      .select('uid,display_name,avatar_color,avatar_url')
+      .select(
+        'uid,display_name,avatar_color,avatar_url,panel_revoked_at,panel_revoked_by,panel_revoked_reason',
+      )
       .gte('uid', 1)
       .lte('uid', 50)
-      .order('uid', { ascending: true });
+      .order('uid', { ascending: true }));
+    if (error) {
+      // Migração 024 ainda não aplicada: lista sem o estado do painel.
+      known = false;
+      const retry = await sb
+        .from('profiles')
+        .select('uid,display_name,avatar_color,avatar_url')
+        .gte('uid', 1)
+        .lte('uid', 50)
+        .order('uid', { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
     if (error || !data) return null;
-    return (
-      data as {
-        uid: number;
-        display_name: string;
-        avatar_color: string | null;
-        avatar_url: string | null;
-      }[]
-    ).map((row) => ({
+    return (data as SlotRow[]).map((row) => ({
       uid: String(row.uid),
       name: row.display_name || `UID ${row.uid}`,
       color: row.avatar_color ?? '#a855f7',
       avatarUrl: row.avatar_url ?? undefined,
+      panelRevokedAt: row.panel_revoked_at
+        ? Date.parse(row.panel_revoked_at) || undefined
+        : undefined,
+      panelRevokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
+      panelRevokedReason: row.panel_revoked_reason ?? undefined,
+      panelStateKnown: known,
     }));
   } catch {
     return null;

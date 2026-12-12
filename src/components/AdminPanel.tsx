@@ -4,6 +4,7 @@ import {
   OFFICIAL_UID,
   clearBanOnCloud,
   createAdminGrant,
+  getAdminPanelState,
   getProfileOnCloud,
   hideMomentOnCloud,
   listAdminSlotsOnCloud,
@@ -14,7 +15,9 @@ import {
   restoreMomentOnCloud,
   searchProfilesOnCloud,
   sendDirectMessage,
+  setAdminPanelRevokedOnCloud,
   setBanOnCloud,
+  type AdminPanelState,
   type AdminSlot,
   type BannedUser,
   type CloudContact,
@@ -25,11 +28,15 @@ import {
   adminRoleLabel,
   banDurationLabel,
   formatBanDateTime,
+  resolveAdminPanelAccess,
+  useAdminPanelAccess,
+  type AdminPanelAccess,
 } from '../lib/admin';
+import { canManageAdminPanel, isAppOwner } from '../lib/staff';
 import type { MomentPost } from '../lib/social';
 import { AvatarBadge, Icon } from './icons';
 
-type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote';
+type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel';
 
 /** Molduras que o painel pode entregar (a Oficial exclusiva fica fora:
  * ela é só do UID 1, entregar para outro quebraria a exclusividade). */
@@ -65,6 +72,7 @@ const FULL_TABS: { id: Section; label: string }[] = [
   { id: 'photo', label: 'Remover foto' },
   { id: 'moments', label: 'Remover momentos' },
   { id: 'promote', label: 'Trocar ID' },
+  { id: 'panel', label: 'Tirar painel' },
 ];
 
 /** Painel limitado da staff (UID 4–50): SÓ foto e momentos, nada além. */
@@ -82,8 +90,12 @@ const LIMITED_TABS: { id: Section; label: string }[] = [
  * oficial da pessoa.
  */
 export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
-  const access = adminPanelAccess(me.uid);
-  const [section, setSection] = useState<Section>(access === 'limited' ? 'photo' : 'frame');
+  const baseAccess = adminPanelAccess(me.uid);
+  // Acesso conferido na nuvem (migração 024): painel retirado não abre,
+  // e se tirarem com ele aberto, fecha sozinho na reconferência.
+  const panelAccess = useAdminPanelAccess(me.uid, Boolean(baseAccess));
+  const access = panelAccess.access;
+  const [section, setSection] = useState<Section>(baseAccess === 'limited' ? 'photo' : 'frame');
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CloudContact[]>([]);
@@ -97,6 +109,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [confirmPhoto, setConfirmPhoto] = useState(false);
   const [confirmMomentId, setConfirmMomentId] = useState('');
   const [confirmPromote, setConfirmPromote] = useState(false);
+  const [panelReason, setPanelReason] = useState('');
+  const [confirmPanel, setConfirmPanel] = useState(false);
+  const [panelState, setPanelState] = useState<AdminPanelState | null>(null);
+  const [panelStateLoading, setPanelStateLoading] = useState(false);
   const [banned, setBanned] = useState<BannedUser[] | null>(null);
   const [moments, setMoments] = useState<MomentPost[] | null>(null);
   const [momentsLoading, setMomentsLoading] = useState(false);
@@ -111,17 +127,35 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   };
 
   useEffect(() => {
-    if (section !== 'banned') return;
+    if (section !== 'banned' || access !== 'full') return;
     void listBannedUsers().then(setBanned);
-  }, [section]);
+  }, [section, access]);
 
   useEffect(() => {
-    if (section !== 'promote') return;
+    if ((section !== 'promote' && section !== 'panel') || access !== 'full') return;
     void listAdminSlotsOnCloud().then(setAdminSlots);
-  }, [section]);
+  }, [section, access]);
+
+  // Estado do painel do ADM escolhido (ativo/retirado), direto da nuvem.
+  useEffect(() => {
+    if (section !== 'panel' || !target || isAppOwner(target.uid)) {
+      setPanelState(null);
+      return;
+    }
+    let alive = true;
+    setPanelStateLoading(true);
+    void getAdminPanelState(target.uid).then((state) => {
+      if (!alive) return;
+      setPanelState(state);
+      setPanelStateLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [section, target?.uid]);
 
   useEffect(() => {
-    if (section !== 'moments' || !target) return;
+    if (section !== 'moments' || !target || !access) return;
     let alive = true;
     setMomentsLoading(true);
     void listMomentsByUserOnCloud(target.uid).then((list) => {
@@ -132,9 +166,31 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return () => {
       alive = false;
     };
-  }, [section, target?.uid]);
+  }, [section, target?.uid, access]);
 
-  if (!access) return null;
+  if (!baseAccess) return null;
+  if (panelAccess.checking || !access) {
+    return (
+      <div className="fixed inset-0 z-[80] flex flex-col bg-ink">
+        <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-16 text-center">
+          <p className="text-base font-bold text-paper">
+            {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
+          </p>
+          <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+            {panelAccess.checking
+              ? 'Um instante.'
+              : 'Seu acesso ao painel de administração foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'}
+          </p>
+          <button
+            onClick={onClose}
+            className="mt-6 rounded-xl bg-paper/10 px-6 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+          >
+            Voltar
+          </button>
+        </main>
+      </div>
+    );
+  }
   const tabs = access === 'full' ? FULL_TABS : LIMITED_TABS;
 
   const search = async () => {
@@ -158,6 +214,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setConfirmPhoto(false);
     setConfirmMomentId('');
     setConfirmPromote(false);
+    setConfirmPanel(false);
+    setPanelReason('');
     setMoments(null);
   };
 
@@ -169,6 +227,19 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return target;
   };
 
+  /**
+   * Reconfere o MEU acesso na nuvem antes de cada ação sensível: se o
+   * painel foi retirado com ele aberto, a ação não roda.
+   */
+  const ensureAccess = async (required: AdminPanelAccess): Promise<boolean> => {
+    const fresh = await resolveAdminPanelAccess(me.uid);
+    if (!fresh || (required === 'full' && fresh !== 'full')) {
+      showNotice('Seu acesso ao painel foi retirado. Esta ação não foi feita.');
+      return false;
+    }
+    return true;
+  };
+
   /** Aviso no canal oficial do destinatário (identidade Fallou Oficial). */
   const notifyOfficial = (toUid: string, text: string) => {
     void sendDirectMessage(OFFICIAL_UID, toUid, text);
@@ -176,7 +247,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const sendFrame = async () => {
     const t = needTarget();
-    if (!t || acting) return;
+    if (!t || acting || !(await ensureAccess('full'))) return;
     const item = GRANTABLE_FRAMES.find((i) => i.id === frameId);
     if (!item) return;
     setActing(true);
@@ -201,7 +272,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const sendCrystals = async () => {
     const t = needTarget();
-    if (!t || acting) return;
+    if (!t || acting || !(await ensureAccess('full'))) return;
     const amount = Math.floor(Number(crystals));
     if (!Number.isFinite(amount) || amount <= 0) {
       showNotice('Digite uma quantidade de cristais maior que zero.');
@@ -225,7 +296,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const ban = async () => {
     const t = needTarget();
-    if (!t || acting) return;
+    if (!t || acting || !(await ensureAccess('full'))) return;
     if (t.uid === '1' || t.uid === me.uid) {
       showNotice('O UID 1 não pode ser banido.');
       return;
@@ -260,9 +331,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   };
 
   const unban = async (u: BannedUser) => {
-    if (acting) return;
+    if (acting || !(await ensureAccess('full'))) return;
     setActing(true);
-    const ok = await clearBanOnCloud(u.uid);
+    const ok = await clearBanOnCloud(u.uid, me.uid);
     setActing(false);
     if (!ok) {
       showNotice('Não consegui desbanir. Tente de novo.');
@@ -288,7 +359,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const removePhoto = async () => {
     const t = needTarget();
-    if (!t || acting || !moderationGuard(t)) return;
+    if (!t || acting || !moderationGuard(t) || !(await ensureAccess('limited'))) return;
     if (!t.avatarUrl && !(t.coverPhotos && t.coverPhotos.length > 0)) {
       showNotice(`${t.name} não tem foto de perfil nem de capa para remover.`);
       return;
@@ -317,7 +388,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const removeMoment = async (post: MomentPost) => {
     const t = needTarget();
-    if (!t || acting || !moderationGuard(t)) return;
+    if (!t || acting || !moderationGuard(t) || !(await ensureAccess('limited'))) return;
     if (confirmMomentId !== post.id) {
       setConfirmMomentId(post.id);
       return;
@@ -342,9 +413,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const restoreMoment = async (post: MomentPost) => {
     const t = needTarget();
-    if (!t || acting) return;
+    if (!t || acting || !moderationGuard(t) || !(await ensureAccess('limited'))) return;
     setActing(true);
-    const ok = await restoreMomentOnCloud(post.id);
+    const ok = await restoreMomentOnCloud(post.id, me.uid);
     setActing(false);
     if (!ok) {
       showNotice('Não consegui restaurar o momento. Tente de novo.');
@@ -363,7 +434,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const promote = async () => {
     const t = needTarget();
-    if (!t || acting) return;
+    if (!t || acting || !(await ensureAccess('full'))) return;
     if (t.uid === '1' || t.uid === me.uid) {
       showNotice('Não dá para trocar o ID do UID 1 nem o seu próprio por aqui.');
       return;
@@ -406,6 +477,91 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     );
   };
 
+  /**
+   * Tirar/devolver o painel de um ADM (migração 024). Hierarquia igual à
+   * da troca de ID; o painel do UID 1 nem aparece como opção. A pessoa
+   * mantém conta, UID e TAG — só perde o painel e as ações de staff.
+   * Aviso no canal oficial sem expor quem tirou (padrão das outras ações).
+   */
+  const changePanel = async (revoked: boolean) => {
+    const t = needTarget();
+    if (!t || acting || !(await ensureAccess('full'))) return;
+    if (isAppOwner(t.uid)) {
+      showNotice('O painel do UID 1 nunca pode ser retirado.');
+      return;
+    }
+    if (!canManageAdminPanel(me.uid, t.uid)) {
+      showNotice(
+        t.uid === me.uid
+          ? 'Você não pode tirar o seu próprio painel.'
+          : 'Só o UID 1 mexe no painel do UID 2 e do UID 3. UID 2/3 só mexem em UID 4–50.',
+      );
+      return;
+    }
+    if (!panelState?.known) {
+      showNotice('Não consegui confirmar o estado do painel na nuvem. Confira a internet e tente de novo.');
+      return;
+    }
+    if (!confirmPanel) {
+      setConfirmPanel(true);
+      return;
+    }
+    setActing(true);
+    const result = await setAdminPanelRevokedOnCloud({
+      targetUid: t.uid,
+      revoked,
+      reason: panelReason,
+      byUid: me.uid,
+    });
+    setActing(false);
+    setConfirmPanel(false);
+    if (!result.ok) {
+      showNotice(result.error);
+      return;
+    }
+    setPanelState(result.state);
+    const updated: CloudContact = {
+      ...t,
+      panelRevokedAt: result.state.revokedAt,
+      panelRevokedBy: result.state.revokedBy,
+      panelRevokedReason: result.state.reason,
+    };
+    setTarget(updated);
+    setResults((cur) => cur.map((c) => (c.uid === t.uid ? updated : c)));
+    setAdminSlots((cur) =>
+      (cur ?? []).map((slot) =>
+        slot.uid === t.uid
+          ? {
+              ...slot,
+              panelRevokedAt: result.state.revokedAt,
+              panelRevokedBy: result.state.revokedBy,
+              panelRevokedReason: result.state.reason,
+              panelStateKnown: true,
+            }
+          : slot,
+      ),
+    );
+    setPanelReason('');
+    notifyOfficial(
+      t.uid,
+      revoked
+        ? `Seu acesso ao painel de administração do Fallou foi retirado.${result.state.reason ? ` Motivo: ${result.state.reason}` : ''} Sua conta, seu UID e sua TAG continuam os mesmos.`
+        : 'Seu acesso ao painel de administração do Fallou foi devolvido. Digite /pn no canal oficial para abrir.',
+    );
+    showNotice(
+      revoked
+        ? `Painel de ${t.name} (UID ${t.uid}) retirado. Ele mantém conta, UID e TAG; /pn não abre mais para ele.`
+        : `Painel de ${t.name} (UID ${t.uid}) devolvido.`,
+    );
+  };
+
+  const refreshPanelState = async () => {
+    if (!target || isAppOwner(target.uid)) return;
+    setPanelStateLoading(true);
+    setPanelState(await getAdminPanelState(target.uid));
+    setPanelStateLoading(false);
+  };
+
   return (
     <div className="fixed inset-0 z-[80] flex flex-col bg-ink">
       <header className="border-b border-paper/10 bg-ink/95">
@@ -439,6 +595,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 setConfirmPhoto(false);
                 setConfirmMomentId('');
                 setConfirmPromote(false);
+                setConfirmPanel(false);
               }}
               className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
                 section === s.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
@@ -498,6 +655,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       <span className="block text-xs text-faint/70">
                         UID {c.uid}
                         {adminRoleLabel(c.uid) ? ` • ${adminRoleLabel(c.uid)}` : ''}
+                        {c.panelRevokedAt ? ' • painel retirado' : ''}
                       </span>
                     </span>
                     {target?.uid === c.uid && <Icon name="check" size={18} />}
@@ -636,14 +794,21 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               (inclusive da sala) em até 1 minuto. Suspensão com prazo vence sozinha — não
               precisa desbanir na mão.
             </p>
+            {target && isAppOwner(target.uid) && (
+              <p className="mt-4 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                O UID 1 é o dono do app e nunca pode ser banido.
+              </p>
+            )}
             <button
               onClick={() => void ban()}
-              disabled={acting}
+              disabled={acting || Boolean(target && isAppOwner(target.uid))}
               className="mt-6 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
             >
-              {acting
-                ? 'Aplicando...'
-                : confirmBan
+              {target && isAppOwner(target.uid)
+                ? 'UID 1 não pode ser banido'
+                : acting
+                  ? 'Aplicando...'
+                  : confirmBan
                   ? `Confirmar: ${target?.name ?? 'usuário'} — ${banDays ? `${banDays} ${banDays === 1 ? 'dia' : 'dias'}` : 'permanente'}?`
                   : banDays
                     ? 'Suspender usuário'
@@ -901,6 +1066,199 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   ? `Confirmar: ${target.name} UID ${target.uid} → UID ${newUid} (${adminRoleLabel(newUid)})?`
                   : 'Trocar ID do usuário'}
             </button>
+          </div>
+        )}
+
+        {section === 'panel' && access === 'full' && (
+          <div className="mt-5">
+            <p className="text-sm leading-relaxed text-faint/80">
+              Tirar o painel de um ADM (UID 2–50): ele mantém conta, UID e TAG, mas o /pn não
+              abre mais para ele e as ações de staff param. Dá para devolver quando quiser.
+              UID 2/3 só mexem em UID 4–50; só o UID 1 mexe no painel do UID 2 e do UID 3;
+              ninguém mexe no próprio painel. O painel do UID 1 nunca pode ser retirado.
+            </p>
+
+            <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+              ADMs atuais
+            </label>
+            {adminSlots === null && (
+              <p className="mt-2 text-sm text-faint/70">Carregando ADMs...</p>
+            )}
+            {adminSlots !== null &&
+              adminSlots.filter((slot) => !isAppOwner(slot.uid)).length === 0 && (
+                <p className="mt-2 text-sm text-faint/70">
+                  Nenhum ADM além do UID 1 por enquanto. Promova alguém na aba Trocar ID.
+                </p>
+              )}
+            <div className="mt-2 space-y-1">
+              {(adminSlots ?? [])
+                .filter((slot) => !isAppOwner(slot.uid))
+                .map((slot) => (
+                  <button
+                    key={slot.uid}
+                    onClick={() =>
+                      pickTarget({
+                        uid: slot.uid,
+                        name: slot.name,
+                        color: slot.color,
+                        avatarUrl: slot.avatarUrl,
+                        isAdmin: true,
+                        panelRevokedAt: slot.panelRevokedAt,
+                        panelRevokedBy: slot.panelRevokedBy,
+                        panelRevokedReason: slot.panelRevokedReason,
+                      })
+                    }
+                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left active:opacity-70 ${
+                      target?.uid === slot.uid
+                        ? 'bg-brand/20 ring-1 ring-brand/50'
+                        : 'bg-panel ring-1 ring-paper/10'
+                    }`}
+                  >
+                    <AvatarBadge name={slot.name} color={slot.color} size={40} imageUrl={slot.avatarUrl} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate font-bold text-paper">{slot.name}</span>
+                      <span className="block text-xs text-faint/70">
+                        UID {slot.uid} • {adminRoleLabel(slot.uid)} •{' '}
+                        {!slot.panelStateKnown
+                          ? 'estado não confirmado'
+                          : slot.panelRevokedAt
+                            ? 'painel retirado'
+                            : 'painel ativo'}
+                      </span>
+                    </span>
+                    {target?.uid === slot.uid && <Icon name="check" size={18} />}
+                  </button>
+                ))}
+            </div>
+
+            {!target && (
+              <p className="py-8 text-center text-sm text-faint/70">
+                Escolha um ADM na lista ou busque pelo UID/nome acima.
+              </p>
+            )}
+
+            {target && isAppOwner(target.uid) && (
+              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                O painel do UID 1 (dono do app) nunca pode ser retirado.
+              </p>
+            )}
+
+            {target && !isAppOwner(target.uid) && (Number(target.uid) < 2 || Number(target.uid) > 50) && (
+              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                {target.name} (UID {target.uid}) não é ADM — não tem painel para tirar.
+              </p>
+            )}
+
+            {target && !isAppOwner(target.uid) && Number(target.uid) >= 2 && Number(target.uid) <= 50 && target.uid === me.uid && (
+              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                Você não pode tirar o seu próprio painel.
+              </p>
+            )}
+
+            {target &&
+              !isAppOwner(target.uid) &&
+              Number(target.uid) >= 2 &&
+              Number(target.uid) <= 50 &&
+              target.uid !== me.uid &&
+              !canManageAdminPanel(me.uid, target.uid) && (
+                <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                  Só o UID 1 mexe no painel do UID 2 e do UID 3.
+                </p>
+              )}
+
+            {target && canManageAdminPanel(me.uid, target.uid) && (
+              <div className="mt-5">
+                {panelStateLoading && (
+                  <p className="py-6 text-center text-sm text-faint/70">
+                    Conferindo o estado do painel na nuvem...
+                  </p>
+                )}
+                {!panelStateLoading && panelState && !panelState.known && (
+                  <>
+                    <p className="rounded-2xl bg-amber-500/15 px-4 py-3 text-sm font-bold leading-relaxed text-amber-200 ring-1 ring-amber-400/30">
+                      Não consegui confirmar o estado do painel de {target.name} na nuvem
+                      (internet ou migração 024 ainda não aplicada). Nada foi mudado.
+                    </p>
+                    <button
+                      onClick={() => void refreshPanelState()}
+                      className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                    >
+                      Conferir de novo
+                    </button>
+                  </>
+                )}
+                {!panelStateLoading && panelState?.known && panelState.revoked && (
+                  <>
+                    <div className="rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+                      <p className="font-bold text-paper">
+                        Painel de {target.name} (UID {target.uid}): RETIRADO
+                      </p>
+                      <p className="mt-1 text-sm leading-relaxed text-faint/80">
+                        {panelState.revokedAt
+                          ? `Retirado em ${formatBanDateTime(panelState.revokedAt)}`
+                          : 'Retirado'}
+                        {panelState.revokedBy ? ` por UID ${panelState.revokedBy}` : ''}.
+                        {panelState.reason ? ` Motivo: ${panelState.reason}` : ''}
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-faint/60">
+                        Conta, UID e TAG continuam os mesmos; /pn e as ações de staff não
+                        funcionam para ele.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => void changePanel(false)}
+                      disabled={acting}
+                      className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+                    >
+                      {acting
+                        ? 'Devolvendo...'
+                        : confirmPanel
+                          ? `Confirmar: devolver o painel de ${target.name} (UID ${target.uid})?`
+                          : 'Devolver painel'}
+                    </button>
+                  </>
+                )}
+                {!panelStateLoading && panelState?.known && !panelState.revoked && (
+                  <>
+                    <div className="rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+                      <p className="font-bold text-paper">
+                        Painel de {target.name} (UID {target.uid}): ATIVO
+                      </p>
+                      <p className="mt-1 text-xs leading-relaxed text-faint/60">
+                        {Number(target.uid) <= 3
+                          ? 'Painel completo de dono.'
+                          : 'Painel limitado da staff (só foto e momentos).'}{' '}
+                        Ao tirar, conta, UID e TAG ficam; /pn e as ações de staff param.
+                      </p>
+                    </div>
+                    <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+                      Motivo (opcional)
+                    </label>
+                    <textarea
+                      value={panelReason}
+                      onChange={(e) => {
+                        setPanelReason(e.target.value.slice(0, 500));
+                        setConfirmPanel(false);
+                      }}
+                      rows={3}
+                      placeholder="Ex.: Abusou da remoção de fotos. (a pessoa vê o motivo no canal oficial)"
+                      className="mt-2 w-full rounded-2xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                    />
+                    <button
+                      onClick={() => void changePanel(true)}
+                      disabled={acting}
+                      className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+                    >
+                      {acting
+                        ? 'Tirando...'
+                        : confirmPanel
+                          ? `Confirmar: tirar o painel de ${target.name} (UID ${target.uid})?`
+                          : 'Tirar painel'}
+                    </button>
+                  </>
+                )}
+              </div>
+            )}
           </div>
         )}
       </main>
