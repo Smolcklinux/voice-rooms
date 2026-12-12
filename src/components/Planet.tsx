@@ -76,24 +76,20 @@ interface Orbit {
  */
 function orbitsFor(count: number): Orbit[] {
   const rings = [
-    { radius: 0.34, speed: 0.055, size: 44 },
-    { radius: 0.52, speed: 0.042, size: 50 },
-    { radius: 0.7, speed: 0.032, size: 56 },
+    { radius: 0.36, size: 44 },
+    { radius: 0.54, size: 50 },
+    { radius: 0.72, size: 56 },
   ];
-  const perRing = rings.map((_, r) =>
-    Math.floor(count / rings.length) + (r < count % rings.length ? 1 : 0),
-  );
-  const seen = rings.map(() => 0);
+  // Mesma velocidade para todos e ângulos igualmente divididos no círculo
+  // inteiro: a distância entre as bolhas nunca muda, então nome/selo de
+  // uma nunca cobre o da outra, nem depois de minutos girando.
   return Array.from({ length: count }, (_, i) => {
-    const ring = i % rings.length;
-    const idx = seen[ring]++;
-    const total = Math.max(perRing[ring], 1);
+    const ring = rings[i % rings.length];
     return {
-      radius: rings[ring].radius,
-      speed: rings[ring].speed,
-      // igualmente espaçadas no anel, com desencontro entre anéis
-      phase: (idx / total) * Math.PI * 2 + ring * 0.7,
-      size: rings[ring].size,
+      radius: ring.radius,
+      speed: 0.045,
+      phase: (i / Math.max(count, 1)) * Math.PI * 2,
+      size: ring.size,
     };
   });
 }
