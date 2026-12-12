@@ -235,13 +235,18 @@ export default function Planet({
       return;
     }
     setSearching(true);
+    let cancelled = false;
     const t = window.setTimeout(() => {
       void searchUsers(q, profile.uid).then((list) => {
+        if (cancelled) return; // resposta fora de ordem: descarta
         setSearchResults(list);
         setSearching(false);
       });
-    }, 350);
-    return () => window.clearTimeout(t);
+    }, 300);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, showSearch]);
 

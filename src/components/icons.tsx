@@ -594,11 +594,13 @@ export function AvatarBadge({
               da frente. A foto da frente aparece inteira (object-contain) sem
               cortar o rosto — fotos em retrato (como a do Google) perdiam a
               testa e o queixo com object-cover. */}
-          <img src={safeImage} alt="" aria-hidden="true" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
+          <img src={safeImage} alt="" aria-hidden="true" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
           <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
           <img
             src={safeImage}
             alt={safeName}
+            loading="lazy"
+            decoding="async"
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="absolute inset-0 h-full w-full object-contain"

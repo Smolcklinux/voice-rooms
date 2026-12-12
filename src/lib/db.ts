@@ -1395,6 +1395,9 @@ export interface CloudContact {
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
 
+const PROFILE_COLUMNS =
+  'uid,email,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
+
 function toCloudContact(row: DbProfileRow): CloudContact {
   const gender = VALID_GENDERS.includes((row.gender ?? '') as Gender)
     ? (row.gender as Gender)
@@ -1486,7 +1489,7 @@ async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>
   const sb = getSupabase();
   if (!sb || uids.length === 0) return map;
   try {
-    const { data } = await sb.from('profiles').select('*').in('uid', uids);
+    const { data } = await sb.from('profiles').select(PROFILE_COLUMNS).in('uid', uids);
     for (const p of (data ?? []) as DbProfileRow[]) map.set(p.uid, toCloudContact(p));
   } catch {
     // segue sem nomes
@@ -1883,7 +1886,7 @@ export async function searchProfilesOnCloud(query: string): Promise<CloudContact
     const q = query.trim().replace(/[%_]/g, '');
     if (!q) return [];
     const numeric = /^\d+$/.test(q);
-    let req = sb.from('profiles').select('*').limit(20);
+    let req = sb.from('profiles').select(PROFILE_COLUMNS).limit(20);
     req = numeric
       ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
       : req.ilike('display_name', `%${q}%`);
@@ -1902,7 +1905,7 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('*')
+      .select(PROFILE_COLUMNS)
       .eq('uid', Number(uid))
       .maybeSingle();
     if (error || !data) return null;
