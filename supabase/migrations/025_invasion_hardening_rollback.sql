@@ -63,6 +63,8 @@ as $$
   );
 $$;
 
+drop function if exists public.falou_confirmed_auth_email();
+
 -- Identidade volta à versão da 020.
 create or replace function public.falou_protect_profile_identity()
 returns trigger

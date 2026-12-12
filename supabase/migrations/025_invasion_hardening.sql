@@ -42,9 +42,31 @@
 -- COMO REVERTER: 025_invasion_hardening_rollback.sql (não aplicar junto).
 
 -- ============ A. Quem é a staff verificada? ============
--- Mesmo critério da promoção (020) e do tirar painel (024): e-mail do
--- JWT do Supabase Auth (login Google), verificado, igual ao e-mail do
--- perfil, UID dentro da faixa, não banido e com painel ativo.
+-- E-mail confirmado DE VERDADE, sem confiar em user_metadata (editável
+-- pelo próprio usuário) e sem depender de claim email_verified de topo
+-- (o JWT do Supabase Auth não traz esse claim no topo — ele só aparece
+-- dentro de user_metadata; exigir o de topo recusaria até o dono).
+-- A prova é auth.users: a sessão (auth.uid()) é de uma conta cujo
+-- e-mail foi confirmado (email_confirmed_at) e bate com o e-mail do JWT.
+create or replace function public.falou_confirmed_auth_email()
+returns text
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select lower(u.email)
+    from auth.users u
+   where u.id = auth.uid()
+     and u.email_confirmed_at is not null
+     and lower(coalesce(u.email, '')) =
+         lower(coalesce(auth.jwt() ->> 'email', ''))
+     and coalesce(u.email, '') <> ''
+   limit 1;
+$$;
+
+-- Quem é a staff verificada: e-mail confirmado acima, igual ao e-mail
+-- do perfil, UID dentro da faixa, não banido e com painel ativo.
 create or replace function public.falou_verified_actor_uid(p_max_uid bigint)
 returns bigint
 language plpgsql
@@ -54,15 +76,10 @@ set search_path = public, auth
 as $$
 declare
   actor_email text;
-  email_verified boolean;
   actor_uid bigint;
 begin
-  actor_email := lower(coalesce(auth.jwt() ->> 'email', ''));
-  -- Só o claim de topo do JWT (emitido pelo Supabase Auth). O fallback
-  -- user_metadata das migrações antigas NÃO é aceito: user_metadata é
-  -- editável pelo próprio usuário e poderia forjar e-mail verificado.
-  email_verified := coalesce((auth.jwt() ->> 'email_verified')::boolean, false);
-  if actor_email = '' or not email_verified then
+  actor_email := public.falou_confirmed_auth_email();
+  if actor_email is null or actor_email = '' then
     return null;
   end if;
   select p.uid into actor_uid
@@ -931,24 +948,26 @@ create trigger falou_protect_accessory
 
 
 -- ============ I. Linha do dono e sala do dono só ele mexe ============
--- Reafirma quem é o dono verificado SEM o fallback user_metadata
--- (editável pelo usuário). As funções de promoção (020) e tirar painel
--- (024) têm a própria leitura do JWT com esse fallback: auditar a
--- configuração do Supabase Auth (provider de e-mail/confirmação) e, se
--- e-mail sem confirmação estiver habilitado, recriar aquelas funções
--- sem o fallback antes de considerar o painel fechado.
+-- Reafirma quem é o dono verificado pela prova em auth.users (seção A),
+-- SEM o fallback user_metadata (editável pelo usuário). As funções de
+-- promoção (020) e tirar painel (024) têm a própria leitura do JWT com
+-- esse fallback: auditar a configuração do Supabase Auth (provider de
+-- e-mail/confirmação) e, se e-mail sem confirmação estiver habilitado,
+-- recriar aquelas funções sem o fallback antes de considerar o painel
+-- fechado.
 create or replace function public.falou_is_verified_owner()
 returns boolean
 language sql
 stable
+security definer
+set search_path = public, auth
 as $$
   select coalesce(
-    lower(coalesce(auth.jwt() ->> 'email', '')) <> ''
-    and coalesce((auth.jwt() ->> 'email_verified')::boolean, false)
-    and exists (
+    exists (
       select 1 from public.profiles p
        where p.uid = 1
-         and lower(coalesce(p.email, '')) = lower(auth.jwt() ->> 'email')
+         and lower(coalesce(p.email, '')) =
+             public.falou_confirmed_auth_email()
     ),
     false
   );
