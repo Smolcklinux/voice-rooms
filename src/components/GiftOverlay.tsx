@@ -10,7 +10,8 @@
 import { useEffect } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
-import { GiftAnimation, EntryEffectScene } from './GiftAnimation';
+import { GiftAnimation } from './GiftAnimation';
+import { EntryBanner, EntryEffectScene } from './EntryEffect';
 import { Icon } from './icons';
 
 export interface BigGift {
@@ -79,23 +80,27 @@ export interface EntryFx {
   key: number;
 }
 
+/**
+ * Efeito de entrada VIP: a animação do efeito (~3,8 s) sobre a sala com
+ * a faixa do nome de quem entrou. Não bloqueia o toque. Com movimento
+ * reduzido, mostra só a faixa (sem a cena animada).
+ */
 export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () => void }) {
   useEffect(() => {
-    const t = window.setTimeout(onClose, 3200);
+    const t = window.setTimeout(onClose, 3900);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [entry.key]);
 
+  const reduced =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+
   return (
-    <div className="pointer-events-none fixed inset-0 z-50 overflow-hidden" aria-hidden>
-      <EntryEffectScene effectId={entry.effectId} />
-      <div className="absolute inset-x-0 top-20 flex justify-center px-4">
-        <div className="fx-entry-banner flex items-center gap-2 rounded-full bg-inkdeep/70 px-5 py-3 text-center shadow-xl ring-1 ring-paper/25">
-          <Icon name="sparkles" size={18} className="shrink-0 text-mist" />
-          <p className="text-sm font-bold text-paper">
-            {entry.name} <span className="font-normal text-mist">subiu ao palco</span>
-          </p>
-        </div>
+    <div className="fxe-overlay" aria-hidden>
+      {!reduced && <EntryEffectScene effectId={entry.effectId} particles />}
+      <div className="mt-2 flex justify-center px-4">
+        <EntryBanner name={entry.name} effectId={entry.effectId} />
       </div>
     </div>
   );

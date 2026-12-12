@@ -27,7 +27,7 @@ import { chatTagFor } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
-import { loadRoomFx, playEntrySound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
+import { loadRoomFx, playEntryEffectSound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
 import { notifyUser } from '../lib/push';
 import {
   followRoom,
@@ -37,6 +37,7 @@ import {
   unfollowRoom,
 } from '../lib/roomFollowers';
 import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOverlay';
+import { isEntryEffect, preloadEntryImages } from './EntryEffect';
 import GiftFly, { type GiftFlyItem } from './GiftFly';
 import RoomInviteSheet from './RoomInviteSheet';
 import { GiftAnimation } from './GiftAnimation';
@@ -221,6 +222,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
   const [bigGift, setBigGift] = useState<BigGift | null>(null);
   const [entryFx, setEntryFx] = useState<EntryFx | null>(null);
+  // Fila de efeitos de entrada (um de cada vez; no máximo 3 esperando).
+  const entryQueueRef = useRef<EntryFx[]>([]);
+  const entryFxRef = useRef<EntryFx | null>(null);
   // Fatia 4 — presente voando de uma cadeira para outra (além da animação
   // grande em tela cheia, que continua). Elementos das cadeiras do palco
   // (para medir a posição) e participantes atuais (o onGift fecha sobre o
@@ -231,8 +235,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [showFxSettings, setShowFxSettings] = useState(false);
   // Combo: mesmo presente, do mesmo remetente p/ o mesmo destino, em até 5 s.
   const comboRef = useRef({ key: '', count: 0, at: 0 });
-  // Quem já estava no palco no snapshot anterior (p/ detectar quem subiu).
-  const stagePeersRef = useRef<Set<string> | null>(null);
+  // Efeito de entrada: quando cada UID foi visto pela primeira vez nesta
+  // sala e para quem o efeito já tocou (não repete ao trocar de
+  // cadeira/mic; quem sai e volta dispara de novo).
+  const entrySeenRef = useRef<Map<string, number> | null>(null);
+  const entryShownRef = useRef<Set<string>>(new Set());
   const [showRecharge, setShowRecharge] = useState(false);
   const [audioBlocked, setAudioBlocked] = useState<Set<string>>(new Set());
   const [peerAudio, setPeerAudio] = useState<Record<string, PeerAudioSetting>>({});
@@ -381,6 +388,32 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     }
   }, []);
 
+  /** Mostra o próximo efeito de entrada da fila (com o som sincronizado). */
+  const showNextEntryFx = useCallback(() => {
+    const next = entryQueueRef.current.shift() ?? null;
+    entryFxRef.current = next;
+    setEntryFx(next);
+    if (next) playEntryEffectSound(next.effectId);
+  }, []);
+
+  /** Enfileira um efeito de entrada (respeita a chave "Efeito de entrada";
+   * o som respeita a chave "Som do efeito de entrada" dentro do fx.ts). */
+  const queueEntryFx = useCallback((fx: EntryFx) => {
+    if (!loadRoomFx().entryEffect) return;
+    if (entryFxRef.current) {
+      if (entryQueueRef.current.length < 3) entryQueueRef.current.push(fx);
+      return;
+    }
+    entryFxRef.current = fx;
+    setEntryFx(fx);
+    playEntryEffectSound(fx.effectId);
+  }, []);
+
+  // Aquece o pacote de imagens dos efeitos para o primeiro não atrasar.
+  useEffect(() => {
+    if (loadRoomFx().entryEffect) preloadEntryImages();
+  }, []);
+
   useEffect(() => {
     if (startedRef.current) return;
     startedRef.current = true;
@@ -400,21 +433,50 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             recordContact({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color });
           }
         }
-        // Item 9 — efeito de entrada: alguém subiu no palco com efeito
-        // equipado (ignora o primeiro snapshot, que já tem o palco cheio).
-        const stageNow = new Set(
-          s.peers.filter((p) => p.meta.onStage).map((p) => p.meta.peerId),
-        );
-        const prevStage = stagePeersRef.current;
-        stagePeersRef.current = stageNow;
-        if (prevStage) {
+        // Efeito de entrada VIP: toca quando alguém ENTRA na sala com um
+        // efeito equipado (ouvinte também) — não ao subir no palco, e
+        // nunca de novo ao trocar de cadeira/mic.
+        const now = Date.now();
+        const seen = entrySeenRef.current;
+        if (!seen) {
+          // Primeiro snapshot: quem já estava na sala não dispara efeito;
+          // só o meu próprio efeito toca (acabei de entrar).
+          const first = new Map<string, number>();
           for (const p of s.peers) {
-            if (p.meta.onStage && !prevStage.has(p.meta.peerId) && p.meta.entryEffect) {
-              if (loadRoomFx().entryEffect) {
-                setEntryFx({ name: p.meta.name, effectId: p.meta.entryEffect, key: Date.now() });
-                playEntrySound();
-              }
-              break;
+            first.set(p.meta.uid, now);
+            entryShownRef.current.add(p.meta.uid);
+          }
+          entrySeenRef.current = first;
+          const myEffect = loadAccessories().equipped['entry'];
+          if (isEntryEffect(myEffect)) {
+            queueEntryFx({ name: profile.name, effectId: myEffect as string, key: now });
+          }
+        } else {
+          const present = new Set<string>();
+          for (const p of s.peers) {
+            present.add(p.meta.uid);
+            if (!seen.has(p.meta.uid)) seen.set(p.meta.uid, now);
+            if (p.meta.uid === profile.uid) continue;
+            // O 'look' com o efeito pode chegar um pouco depois de a
+            // pessoa aparecer: dispara se ela entrou há menos de 8 s.
+            if (
+              isEntryEffect(p.meta.entryEffect) &&
+              !entryShownRef.current.has(p.meta.uid) &&
+              now - (seen.get(p.meta.uid) ?? now) < 8000
+            ) {
+              entryShownRef.current.add(p.meta.uid);
+              queueEntryFx({
+                name: p.meta.name,
+                effectId: p.meta.entryEffect as string,
+                key: now + Math.random(),
+              });
+            }
+          }
+          // Quem saiu pode disparar o efeito de novo quando voltar.
+          for (const uid of [...seen.keys()]) {
+            if (!present.has(uid)) {
+              seen.delete(uid);
+              entryShownRef.current.delete(uid);
             }
           }
         }
@@ -1899,7 +1961,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           onClose={() => setShowDm(false)}
         />
       )}
-      {entryFx && <EntryOverlay entry={entryFx} onClose={() => setEntryFx(null)} />}
+      {entryFx && <EntryOverlay entry={entryFx} onClose={showNextEntryFx} />}
 
       {/* item 9 — configurações de efeitos da sala */}
       {showFxSettings && (
@@ -1921,7 +1983,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <div className="mt-4 space-y-3">
               {(
                 [
-                  ['entryEffect', 'Efeito de entrada', 'Animação quando alguém sobe ao palco com efeito equipado.'],
+                  ['entryEffect', 'Efeito de entrada', 'Animação quando alguém entra na sala com efeito equipado.'],
+                  ['entrySound', 'Som do efeito de entrada', 'Som sincronizado com a animação. Desligado, nenhum som de efeito de entrada toca.'],
                   ['giftSound', 'Som dos presentes', 'Som junto com a animação do presente, em volume baixo.'],
                 ] as const
               ).map(([key, label, desc]) => (
@@ -1962,6 +2025,20 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             >
               <Icon name="volume" size={16} />
               Ouvir exemplo de som de presente
+            </button>
+            <button
+              onClick={() => {
+                if (!roomFx.entrySound) {
+                  showToast('Ligue o "Som do efeito de entrada" para ouvir o exemplo');
+                  return;
+                }
+                const equipped = loadAccessories().equipped['entry'];
+                playEntryEffectSound(isEntryEffect(equipped) ? (equipped as string) : 'entry-meteoro');
+              }}
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+            >
+              <Icon name="volume" size={16} />
+              Ouvir exemplo de som de efeito de entrada
             </button>
             <p className="mt-3 text-center text-xs text-faint/50">
               As chaves valem só para você, neste aparelho.

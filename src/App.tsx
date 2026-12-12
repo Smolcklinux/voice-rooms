@@ -12,7 +12,7 @@ import {
 import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp } from './lib/db';
-import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
+import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import {
@@ -72,8 +72,11 @@ export default function App() {
     return w.gold;
   });
   // Migração única das molduras: remove todas, exceto a Oficial do UID 1.
+  // Migração única dos efeitos de entrada antigos: saíram do catálogo
+  // quando os 10 efeitos VIP novos entraram (2026-12-12).
   useEffect(() => {
     if (!profile) return;
+    migrateOldEntryEffects();
     if (migrateFramesWipe(profile.uid)) {
       const acc = loadAccessories();
       void syncEquippedLook(profile.uid, acc.equipped['frame'], acc.equipped['bubble']);

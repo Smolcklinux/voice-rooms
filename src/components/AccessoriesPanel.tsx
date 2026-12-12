@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
   ACCESSORY_CATEGORIES,
+  isTimedCategory,
   refreshUnlockedAccessories,
   remainingLabel,
   type AccessoryItem,
@@ -18,6 +19,12 @@ import {
 import { levelFromXp } from '../lib/level';
 import { syncEquippedLook } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
+
+/** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
+ * não pesarem no carregamento inicial. */
+const EntryEffectPreview = lazy(() =>
+  import('./EntryEffect').then((m) => ({ default: m.EntryEffectPreview })),
+);
 
 /**
  * Meus acessórios: a mochila do usuário. Mostra SÓ os acessórios que ele
@@ -122,7 +129,7 @@ export default function AccessoriesPanel({
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Itens de nível se coletam na aba de Nível; completando o ciclo de tarefas (60 corações em 3
               dias) ou comprando na loja com cristais. A loja é simulada: nenhum pagamento real acontece.
-              Molduras têm prazo — quando expira, somem da mochila.
+              Molduras e efeitos de entrada têm prazo — quando expira, somem da mochila.
             </p>
             <h2 className="mt-4 font-bold text-paper">Como visto e removo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
@@ -153,10 +160,17 @@ export default function AccessoriesPanel({
                     equipped ? 'ring-brand' : 'ring-paper/10'
                   }`}
                 >
-                  {/* Prévia animada: moldura mostra o anel no avatar de verdade;
-                      onda mostra o anel pulsando; balão mostra o texto dentro
-                      do balão; o resto usa o fundo. */}
-                  {tab === 'frame' ? (
+                  {/* Prévia: moldura mostra o anel no avatar de verdade;
+                      onda mostra o anel pulsando; efeito de entrada mostra
+                      a cena congelada no meio da animação; balão mostra o
+                      texto dentro do balão; o resto usa o fundo. */}
+                  {tab === 'entry' ? (
+                    <Suspense
+                      fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-bold text-faint/70">Carregando prévia...</span>}
+                    >
+                      <EntryEffectPreview effectId={item.id} interactive={false} />
+                    </Suspense>
+                  ) : tab === 'frame' ? (
                     <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
                       <AvatarBadge
                         name={profile.name}
@@ -184,9 +198,9 @@ export default function AccessoriesPanel({
                   )}
                   <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
                   <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
-                  {tab === 'frame' && state.expires?.[expiryKey('frame', item.id)] !== undefined && (
+                  {isTimedCategory(tab) && state.expires?.[expiryKey(tab, item.id)] !== undefined && (
                     <span className="mt-1 text-xs font-bold text-mist">
-                      {remainingLabel(state.expires[expiryKey('frame', item.id)])}
+                      {remainingLabel(state.expires[expiryKey(tab, item.id)])}
                     </span>
                   )}
                   {tab === 'frame' && item.id === 'frame-oficial' && (

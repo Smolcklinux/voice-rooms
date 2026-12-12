@@ -932,6 +932,44 @@ export function isOwned(category: string, id: string): boolean {
   return (loadAccessories().owned[category] ?? []).includes(id);
 }
 
+export const ENTRY_WIPE_FLAG = 'fallou.entry.wipe.v1';
+
+/** Efeitos de entrada antigos, removidos do catálogo em 2026-12-12 quando
+ * os 10 efeitos VIP novos entraram. */
+const OLD_ENTRY_IDS = ['entry-glow', 'entry-stars', 'entry-confetti', 'entry-wave'];
+
+/** Migração única: tira os efeitos de entrada antigos da mochila e do
+ * vestido de todo mundo (eles saíram do catálogo; quem tinha um equipado
+ * fica sem efeito até comprar um novo na loja). Roda uma vez por aparelho
+ * na abertura do app, igual à migração das molduras. */
+export function migrateOldEntryEffects(): boolean {
+  try {
+    if (localStorage.getItem(ENTRY_WIPE_FLAG)) return false;
+  } catch {
+    return false;
+  }
+  const s = loadAccessories();
+  const ownedEntry = (s.owned['entry'] ?? []).filter((id) => !OLD_ENTRY_IDS.includes(id));
+  const next: AccessoriesState = {
+    owned: { ...s.owned, entry: ownedEntry },
+    equipped: { ...s.equipped },
+    expires: { ...(s.expires ?? {}) },
+  };
+  if (next.equipped['entry'] && OLD_ENTRY_IDS.includes(next.equipped['entry'])) {
+    delete next.equipped['entry'];
+  }
+  for (const id of OLD_ENTRY_IDS) {
+    delete next.expires![expiryKey('entry', id)];
+  }
+  saveAccessories(next);
+  try {
+    localStorage.setItem(ENTRY_WIPE_FLAG, '1');
+  } catch {
+    // ignora
+  }
+  return true;
+}
+
 /* ---------------- família ---------------- */
 
 export interface Family {

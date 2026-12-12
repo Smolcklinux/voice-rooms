@@ -21,6 +21,11 @@ import { svgFrameFor as svgFrameByKey } from './svgFrames';
  * Molduras SVG (campo `svg`): arquivos enviados por Gabriel em 2026-12-09
  * (zip com 10 molduras + css/molduras-animadas.css). Renderizadas INLINE
  * no AvatarBadge com as animações do CSS — nunca em <img>.
+ *
+ * Efeitos de entrada: os 10 efeitos VIP enviados por Gabriel em
+ * 2026-12-12 (zip fallou_efeitos_entrada_completos) substituíram os
+ * antigos (brilho/estrelas/confete/onda). Como as molduras, todo efeito
+ * de entrada comprado tem prazo (1/3/7/31 dias) e expira da mochila.
  */
 
 export type Unlock =
@@ -112,12 +117,18 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
   {
     id: 'entry',
     label: 'Efeitos de Entrada',
-    hint: 'Animação quando você entra numa sala.',
+    hint: 'Animação VIP quando você entra numa sala. Todo efeito tem prazo — na loja, você escolhe 1, 3, 7 ou 31 dias.',
     items: [
-      { id: 'entry-glow', name: 'Brilho dourado', desc: 'Um brilho dourado ao entrar.', unlock: { type: 'level', level: 3 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710' },
-      { id: 'entry-stars', name: 'Chuva de estrelas', desc: 'Estrelas caindo na sua entrada.', unlock: { type: 'level', level: 8 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#312e81,#7c3aed)' },
-      { id: 'entry-confetti', name: 'Confete', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#ec4899,#f59e0b)' },
-      { id: 'entry-wave', name: 'Onda', desc: 'Uma onda suave na loja.', unlock: { type: 'shop', price: 30 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#0ea5e9,#14b8a6)' },
+      { id: 'entry-meteoro', name: 'Meteoro Fallou', desc: 'Meteoro cai em chamas, explode e revela o Pet + FALLOU.', unlock: { type: 'shop', price: 90 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#7c2d12,#f59e0b)' },
+      { id: 'entry-ovo', name: 'Pet Fallou Saindo do Ovo', desc: 'Ovo mágico roxo e dourado racha e o Pet salta animado.', unlock: { type: 'shop', price: 80 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#581c87,#c084fc)' },
+      { id: 'entry-hypercar', name: 'Hypercar Fallou V12', desc: 'Carro esportivo roxo-neon derrapando com faróis e nitro.', unlock: { type: 'shop', price: 100 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#312e81,#a855f7)' },
+      { id: 'entry-moto', name: 'Moto Cyberpunk Neon', desc: 'Superbike em fibra de carbono com LEDs ciano-magenta.', unlock: { type: 'shop', price: 90 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#164e63,#e879f9)' },
+      { id: 'entry-dragao', name: 'Dragão Imperial Dourado', desc: 'Dragão mítico dourado e carmesim sobrevoando a sala.', unlock: { type: 'shop', price: 120 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#7f1d1d,#fbbf24)', fg: '#1e1710' },
+      { id: 'entry-helicoptero', name: 'Helicóptero Executivo VIP', desc: 'Pouso de luxo preto fosco e ouro com holofote no palco.', unlock: { type: 'shop', price: 110 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#1e293b,#b45309)' },
+      { id: 'entry-treno', name: 'Trenó Mágico de Natal', desc: 'Trenó real vermelho e ouro com lanternas e presentes.', unlock: { type: 'shop', price: 80 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#7f1d1d,#059669)' },
+      { id: 'entry-fenix', name: 'Voo da Fênix Dourada', desc: 'Fênix flamejante desce rasgando o céu com brasas.', unlock: { type: 'shop', price: 100 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#9a3412,#fbbf24)', fg: '#1e1710' },
+      { id: 'entry-nave', name: 'Teleporte Nave Cyber', desc: 'Disco holográfico surge em dobra espacial com feixe neon.', unlock: { type: 'shop', price: 90 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#155e75,#818cf8)' },
+      { id: 'entry-tapete', name: 'Tapete Real & Coroa', desc: 'Tapete vermelho estendido com coroa dourada descendo.', unlock: { type: 'shop', price: 70 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#881337,#f59e0b)' },
     ],
   },
   {
@@ -196,7 +207,7 @@ export function refreshUnlockedAccessories(
   return changed ? { owned: next, equipped: state.equipped } : state;
 }
 
-/** Durações de compra das molduras (dias) e o multiplicador do preço base. */
+/** Durações de compra com prazo (dias) e o multiplicador do preço base. */
 export const FRAME_DURATIONS: { days: number; mult: number }[] = [
   { days: 1, mult: 1 },
   { days: 3, mult: 2 },
@@ -204,10 +215,19 @@ export const FRAME_DURATIONS: { days: number; mult: number }[] = [
   { days: 31, mult: 10 },
 ];
 
+/** Categorias vendidas com prazo (escolhe 1/3/7/31 dias na compra; quando
+ * expira, some da mochila e precisa comprar de novo): molduras e efeitos
+ * de entrada. O resto da loja é permanente. */
+export const TIMED_CATEGORIES: ReadonlySet<string> = new Set(['frame', 'entry']);
+
+export function isTimedCategory(category: string): boolean {
+  return TIMED_CATEGORIES.has(category);
+}
+
 /** Dias de validade de uma moldura de nível coletada na aba de Nível. */
 export const LEVEL_FRAME_DAYS = 7;
 
-/** Preço em cristais de uma moldura para a duração escolhida. */
+/** Preço em cristais de um item com prazo para a duração escolhida. */
 export function framePriceFor(item: AccessoryItem, days: number): number {
   if (item.unlock.type !== 'shop') return 0;
   const d = FRAME_DURATIONS.find((f) => f.days === days) ?? FRAME_DURATIONS[0];

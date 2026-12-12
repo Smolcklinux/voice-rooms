@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import {
@@ -21,6 +21,7 @@ import {
   ACCESSORY_CATEGORIES,
   FRAME_DURATIONS,
   framePriceFor,
+  isTimedCategory,
   remainingLabel,
   type AccessoryItem,
 } from '../lib/accessories';
@@ -34,6 +35,12 @@ import {
 } from '../lib/roomExtras';
 import { roomGiftTotals } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
+
+/** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
+ * efeitos não pesarem no carregamento inicial. */
+const EntryEffectPreview = lazy(() =>
+  import('./EntryEffect').then((m) => ({ default: m.EntryEffectPreview })),
+);
 
 /** Moldura comum dos painéis pequenos do Eu (tela cheia com voltar). */
 function PanelShell({
@@ -276,9 +283,11 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
 
 /**
  * Loja: acessórios à venda por CRISTAIS (simulada, sem pagamento real).
- * Abas por categoria (Molduras, Ondas sonoras, Bolhas, Entradas, Assentos,
- * Cartões). Moldura comprada tem prazo: na hora da compra, escolhe 1, 3, 7
- * ou 31 dias — acabou o tempo, some da mochila. O resto é permanente.
+ * Abas por categoria (Molduras, Ondas sonoras, Efeitos de Entrada,
+ * Bolhas, Assentos, Cartões). Moldura e efeito de entrada têm prazo: na
+ * hora da compra, escolhe 1, 3, 7 ou 31 dias — acabou o tempo, some da
+ * mochila e compra de novo. O resto é permanente. Efeito de entrada tem
+ * prévia animada: tocar na prévia toca a animação com o som.
  */
 export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?: Profile }) {
   const shopCategories = ACCESSORY_CATEGORIES.filter((c) =>
@@ -292,7 +301,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
     ),
   );
-  // Moldura escolhida aguardando a escolha da duração.
+  // Item com prazo escolhido aguardando a escolha da duração.
   const [durationItem, setDurationItem] = useState<(AccessoryItem & { category: string }) | null>(null);
   const [toast, setToast] = useState('');
 
@@ -310,8 +319,8 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       showToast('Você já tem este item — vista em Meus acessórios.');
       return;
     }
-    const price =
-      item.category === 'frame' && days !== undefined ? framePriceFor(item, days) : item.unlock.price;
+    const timed = isTimedCategory(item.category);
+    const price = timed && days !== undefined ? framePriceFor(item, days) : item.unlock.price;
     if (crystals < price) {
       showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
@@ -320,22 +329,21 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
-    const expiresAt =
-      item.category === 'frame' && days !== undefined ? Date.now() + days * 86_400_000 : undefined;
+    const expiresAt = timed && days !== undefined ? Date.now() + days * 86_400_000 : undefined;
     ownAccessory(item.category, item.id, expiresAt);
     setCrystals(loadWallet().crystals);
     setExpires(loadAccessories().expires ?? {});
     setBought((cur) => [...cur, item.id]);
     setDurationItem(null);
     showToast(
-      item.category === 'frame' && days !== undefined
-        ? `${item.name} comprada por ${days} ${days === 1 ? 'dia' : 'dias'} — veja em Meus acessórios.`
+      timed && days !== undefined
+        ? `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} — vista em Meus acessórios.`
         : `${item.name} comprado — veja em Meus acessórios.`,
     );
   };
 
   const buy = (item: AccessoryItem & { category: string }) => {
-    if (item.category === 'frame') {
+    if (isTimedCategory(item.category)) {
       setDurationItem(item);
       return;
     }
@@ -368,10 +376,16 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       <div className="mt-3 grid grid-cols-2 gap-3">
         {items.map((item) => {
           const owned = bought.includes(item.id);
-          const exp = expires[`frame:${item.id}`];
+          const exp = expires[`${tab}:${item.id}`];
           return (
             <div key={item.id} className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10">
-              {tab === 'wave' ? (
+              {tab === 'entry' ? (
+                <Suspense
+                  fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-bold text-faint/70">Carregando prévia...</span>}
+                >
+                  <EntryEffectPreview effectId={item.id} />
+                </Suspense>
+              ) : tab === 'wave' ? (
                 <span className="relative flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
                   <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-bold text-paper">
                     Você
@@ -410,7 +424,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               >
                 {owned
                   ? 'Comprado'
-                  : tab === 'frame'
+                  : isTimedCategory(tab)
                     ? `Comprar • a partir de ${item.unlock.type === 'shop' ? item.unlock.price : ''} cristais`
                     : `Comprar • ${item.unlock.type === 'shop' ? item.unlock.price : ''} cristais`}
               </button>
@@ -424,11 +438,20 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
           mochila. Só a Moldura Fallou Oficial (ID 1) é permanente.
         </p>
       )}
+      {tab === 'entry' && (
+        <p className="mt-3 text-xs leading-relaxed text-faint/60">
+          Toque na prévia para ver e ouvir o efeito. Efeitos de entrada têm prazo: na compra você escolhe 1,
+          3, 7 ou 31 dias. Quando expira, o efeito some da mochila e você compra de novo se quiser. Vista o
+          efeito em Meus acessórios para ele tocar quando você entrar numa sala.
+        </p>
+      )}
       {durationItem && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-bold text-paper">{durationItem.name}</h3>
-            <p className="mt-1 text-sm text-faint/80">Por quanto tempo você quer a moldura?</p>
+            <p className="mt-1 text-sm text-faint/80">
+              Por quanto tempo você quer {durationItem.category === 'entry' ? 'o efeito' : 'a moldura'}?
+            </p>
             <div className="mt-4 grid grid-cols-2 gap-2">
               {FRAME_DURATIONS.map((d) => (
                 <button

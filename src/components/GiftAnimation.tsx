@@ -363,33 +363,5 @@ function LottieGiftScene({
   return <div ref={hostRef} className="absolute inset-0" aria-hidden />;
 }
 
-/* ---------------- efeito de entrada ---------------- */
 
-const ENTRY_THEMES: Record<string, { bg: string; colors: string[] }> = {
-  'entry-glow': { bg: 'radial-gradient(circle, rgba(251,191,36,0.35), transparent 65%)', colors: ['#fbbf24', '#f59e0b', '#fde68a'] },
-  'entry-stars': { bg: 'radial-gradient(circle, rgba(124,58,237,0.4), transparent 65%)', colors: ['#a78bfa', '#7c3aed', '#e9d5ff'] },
-  'entry-confetti': { bg: 'radial-gradient(circle, rgba(236,72,153,0.35), transparent 65%)', colors: ['#ec4899', '#f59e0b', '#10b981', '#3b82f6'] },
-  'entry-wave': { bg: 'radial-gradient(circle, rgba(14,165,233,0.35), transparent 65%)', colors: ['#0ea5e9', '#14b8a6', '#7dd3fc'] },
-};
-
-export function EntryEffectScene({ effectId }: { effectId: string }) {
-  const theme = ENTRY_THEMES[effectId] ?? ENTRY_THEMES['entry-glow'];
-  if (reducedMotion()) return null;
-  return (
-    <div className="fx-scene" aria-hidden>
-      <span className="fx-entry-glow" style={{ background: theme.bg }} />
-      {Array.from({ length: 14 }, (_, i) => (
-        <i
-          key={i}
-          className="fx-confetti"
-          style={{
-            left: `${SPREAD[i]}%`,
-            animationDelay: `${DELAYS[i]}s`,
-            animationDuration: `${DURATIONS[i]}s`,
-            background: theme.colors[i % theme.colors.length],
-          }}
-        />
-      ))}
-    </div>
-  );
-}
+/* O efeito de entrada mora em EntryEffect.tsx (efeitos VIP novos). */
