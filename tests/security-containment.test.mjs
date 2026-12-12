@@ -53,3 +53,12 @@ assert.match(m029, /falou_my_uid/);
 assert.match(m029, /auth_id is null or auth_id = auth\.uid\(\)/);
 assert.ok(existsSync('supabase/migrations/029_rls_transitional_rollback.sql'));
 console.log('fase2-fatia-b1: OK');
+
+// Fase 2 Fatia B1.5 (migração 030): RLS progressivo nas outras tabelas.
+const m030 = read('supabase/migrations/030_rls_transitional_extend.sql');
+assert(m030.includes('falou_uid_linked'), '030 usa falou_uid_linked');
+for (const t of ['messages','gifts_log','moments_posts','moment_comments','follows','rooms','daily_tasks']) {
+  assert(m030.includes(`on public.${t}`), `030 cobre ${t}`);
+}
+assert(!m030.includes('on public.room_members'), '030 não mexe em room_members (dono precisa aprovar/expulsar)');
+console.log('fase2-fatia-b15: OK');
