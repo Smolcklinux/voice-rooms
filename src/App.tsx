@@ -41,7 +41,6 @@ import AuthScreen from './components/AuthScreen';
 import CompleteProfile from './components/CompleteProfile';
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
-import Festa from './components/Festa';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
 // quando o usuário entra numa sala — fora dela, o app inicial não paga
 // esse peso (otimização do bundle, fatia B).
@@ -49,9 +48,11 @@ const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
 import type { TabId } from './components/BottomNav';
 import Planet from './components/Planet';
-import EuTab from './components/EuTab';
-import Momento from './components/Momento';
-import Mensagem from './components/Mensagem';
+// Perf: abas fora da tela inicial só carregam ao abrir (code splitting).
+const Festa = lazy(() => import('./components/Festa'));
+const EuTab = lazy(() => import('./components/EuTab'));
+const Momento = lazy(() => import('./components/Momento'));
+const Mensagem = lazy(() => import('./components/Mensagem'));
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
@@ -956,6 +957,7 @@ export default function App() {
         />
       )}
       {tab === 'festa' && (
+        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
         <Festa
           key={festaTab}
           initialTab={festaTab}
@@ -966,17 +968,25 @@ export default function App() {
           onJoin={joinRoom}
           onLogout={logout}
         />
+        </Suspense>
       )}
-      {tab === 'momento' && <Momento profile={profile} />}
+      {tab === 'momento' && (
+        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+          <Momento profile={profile} />
+        </Suspense>
+      )}
       {tab === 'mensagem' && (
+        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
         <Mensagem
           profile={profile}
           onJoinRoom={joinRoom}
           openDmUid={pendingDmUid}
           onDmOpened={() => setPendingDmUid(null)}
         />
+        </Suspense>
       )}
       {tab === 'eu' && (
+        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
         <EuTab
           profile={profile}
           onProfileChange={updateProfile}
@@ -990,6 +1000,7 @@ export default function App() {
             setTab('festa');
           }}
         />
+        </Suspense>
       )}
       {dmToast && (
         <button
