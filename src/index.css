@@ -1156,3 +1156,11 @@ button {
 @media (prefers-reduced-motion: reduce) {
   .toast-slide-down, .toast-timer { animation: none; }
 }
+
+/* Letreiro do anúncio da sala (estilo SoulChill): texto rolando. */
+@keyframes room-marquee {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.room-marquee { animation: room-marquee 18s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .room-marquee { animation: none; } }

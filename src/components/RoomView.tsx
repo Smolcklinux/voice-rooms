@@ -1242,10 +1242,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
                     setSeatSheet({ seat, peerId: null });
                   }}
-                  className={`relative flex aspect-square w-full items-center justify-center rounded-full ring-1 transition active:scale-95 ${
+                  className={`relative flex aspect-square w-full items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${
                     locked
-                      ? 'bg-inkdeep/60 text-faint/50 ring-paper/10'
-                      : 'bg-panel/70 text-mist ring-paper/15'
+                      ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
+                      : 'border-paper/25 bg-panel/50 text-mist'
                   }`}
                   aria-label={locked ? `Assento Nº${seat + 1} trancado` : `Assento Nº${seat + 1} livre — tocar para subir`}
                 >
@@ -1387,9 +1387,15 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
         {/* anúncio da sala (palavras do host) */}
         {roomState.announcement && (
-          <p className="mt-4 rounded-xl bg-inkdeep/70 px-4 py-3 text-sm text-mist ring-1 ring-paper/10">
-            {roomState.announcement}
-          </p>
+          <div className="mt-4 flex items-center gap-2 overflow-hidden rounded-full bg-inkdeep/70 py-2 pl-3 ring-1 ring-paper/10">
+            <Icon name="volume" size={15} className="shrink-0 text-goldmist" />
+            <div className="min-w-0 flex-1 overflow-hidden">
+              <p className="room-marquee flex w-max whitespace-nowrap text-sm text-mist">
+                <span className="pr-16">{roomState.announcement}</span>
+                <span className="pr-16" aria-hidden="true">{roomState.announcement}</span>
+              </p>
+            </div>
+          </div>
         )}
 
         {pk && pkScores && (
@@ -1406,6 +1412,15 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               <span className="font-bold text-paper">
                 {pk.bName}: {pkScores.b.toLocaleString('pt-BR')}
               </span>
+            </div>
+            <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-inkdeep ring-1 ring-paper/15">
+              <span
+                className="bg-brand transition-all duration-700"
+                style={{
+                  width: `${pkScores.a + pkScores.b === 0 ? 50 : Math.round((pkScores.a / (pkScores.a + pkScores.b)) * 100)}%`,
+                }}
+              />
+              <span className="flex-1 bg-red-500/80 transition-all duration-700" />
             </div>
             <p className="mt-1 text-xs text-faint/60">
               Vale quem receber mais ouros em presentes até o fim do tempo.
@@ -1701,8 +1716,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 {chat.map((m) => {
                   if (m.system) {
                     return (
-                      <p key={m.id} className="py-1 text-center text-xs text-mist/70">
-                        {m.text}
+                      <p key={m.id} className="py-1 text-center">
+                        <span className="inline-block rounded-full bg-inkdeep/70 px-3 py-1 text-xs text-mist/80 ring-1 ring-paper/10">
+                          {m.text}
+                        </span>
                       </p>
                     );
                   }
@@ -1712,9 +1729,19 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   // o mesmo que o wire já faz ao receber.
                   const bubble =
                     m.bubble ?? peers.find((p) => p.meta.uid === m.uid)?.meta.bubble;
+                  const sender = peers.find((p) => p.meta.uid === m.uid);
                   return (
-                    <div key={m.id} className="break-words py-1 text-sm leading-snug [overflow-wrap:anywhere]">
-                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={peers.find((p) => p.meta.uid === m.uid)?.meta.displayTag} />
+                    <div key={m.id} className="flex items-start gap-2 py-1 text-sm leading-snug">
+                      <AvatarBadge
+                        name={m.from}
+                        color={safeColor(m.color)}
+                        size={28}
+                        fontSize={12}
+                        imageUrl={sender?.meta.avatarUrl}
+                        frameId={sender?.meta.frame}
+                      />
+                      <div className="min-w-0 break-words rounded-2xl rounded-tl-md bg-inkdeep/70 px-3 py-1.5 ring-1 ring-paper/10 [overflow-wrap:anywhere]">
+                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={sender?.meta.displayTag} />
                       <span style={{ color: safeColor(m.color) }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
                         <AdminBadges uid={m.uid ?? ''} size={13} />
@@ -1734,6 +1761,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       ) : (
                         <span className="text-paper">{m.text}</span>
                       )}
+                      </div>
                     </div>
                   );
                 })}
