@@ -33,6 +33,23 @@ export { isSupabaseConfigured };
 export const OFFICIAL_UID = '0';
 
 /** Migração 025 ainda não aplicada? (função RPC inexistente no PostgREST) */
+/** E-mail da sessão Supabase Auth (login Google) neste aparelho, ou null.
+ * As ações sensíveis do painel (trocar ID, enviar diamantes/moldura,
+ * banir) exigem essa sessão verificada no banco (migrações 020/025).
+ * Conta só de e-mail local NÃO tem sessão: era isso que fazia a troca
+ * de ID e a distribuição de diamantes falharem em silêncio no painel. */
+export async function verifiedSessionEmail(): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data } = await sb.auth.getSession();
+    const email = data.session?.user?.email?.trim().toLowerCase();
+    return email || null;
+  } catch {
+    return null;
+  }
+}
+
 function rpcMissing(error: unknown): boolean {
   const e = error as { code?: string; message?: string } | null;
   return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
@@ -3059,7 +3076,18 @@ function toAdminGrant(row: DbGrantRow): AdminGrant {
   };
 }
 
-/** Cria uma entrega do painel /pn (moldura ou cristais) para um usuário. */
+export type CreateGrantResult =
+  | { ok: true; grant: AdminGrant }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+/**
+ * Cria uma entrega do painel /pn (moldura ou diamantes/cristais).
+ * Regras do Gabriel (2026-12-12), também travadas no banco (migração
+ * 026): diamantes SÓ o UID 1 distribui (UID 2/3 abrem o painel, mas
+ * sem essa opção); a Moldura Oficial só o UID 1 envia; a Constelação é
+ * só do painel. Erro volta com a mensagem de verdade — nada de aviso
+ * genérico escondendo o motivo.
+ */
 export async function createAdminGrant(input: {
   toUid: string;
   kind: 'frame' | 'crystals';
@@ -3067,10 +3095,26 @@ export async function createAdminGrant(input: {
   amount?: number;
   durationDays?: number;
   createdBy: string;
-}): Promise<AdminGrant | null> {
-  if (!(await actorHasPanelAccess(input.createdBy, 'full'))) return null;
+}): Promise<CreateGrantResult> {
+  if (input.kind === 'crystals' && input.createdBy !== '1') {
+    return { ok: false, error: 'Distribuir diamantes é só do UID 1. UID 2 e 3 não têm essa opção.' };
+  }
+  if (input.kind === 'frame' && input.itemId === 'frame-oficial' && input.createdBy !== '1') {
+    return { ok: false, error: 'A Moldura Oficial só o UID 1 pode enviar pelo painel.' };
+  }
+  if (!(await actorHasPanelAccess(input.createdBy, 'full'))) {
+    return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi enviado.' };
+  }
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error:
+        'Falta a sessão verificada: entre com o Google para enviar. Conta só de e-mail local não consegue distribuir pelo painel (trava de segurança).',
+    };
+  }
   try {
     const rpc = await sb.rpc('admin_create_grant', {
       p_to_uid: Number(input.toUid),
@@ -3081,9 +3125,18 @@ export async function createAdminGrant(input: {
     });
     if (!rpc.error) {
       const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as DbGrantRow | null;
-      return row ? toAdminGrant(row) : null;
+      return row
+        ? { ok: true, grant: toAdminGrant(row) }
+        : { ok: false, error: 'A entrega não foi registrada na nuvem. Tente de novo.' };
     }
-    if (!rpcMissing(rpc.error)) return null;
+    if (!rpcMissing(rpc.error)) {
+      const msg = (rpc.error as { message?: string }).message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: msg || 'Não consegui entregar. Tente de novo.',
+      };
+    }
     const { data, error } = await sb
       .from('admin_grants')
       .insert({
@@ -3096,10 +3149,17 @@ export async function createAdminGrant(input: {
       })
       .select('*')
       .single();
-    if (error || !data) return null;
-    return toAdminGrant(data as DbGrantRow);
+    if (error || !data) {
+      return {
+        ok: false,
+        error:
+          (error as { message?: string } | null)?.message ??
+          'Não consegui entregar. A migração do painel já foi aplicada no Supabase?',
+      };
+    }
+    return { ok: true, grant: toAdminGrant(data as DbGrantRow) };
   } catch {
-    return null;
+    return { ok: false, error: 'Não consegui entregar (sem rede?). Confira a internet e tente de novo.' };
   }
 }
 
@@ -3221,7 +3281,7 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
 
 export type PromoteResult =
   | { ok: true; oldUid: string; newUid: string }
-  | { ok: false; error: string };
+  | { ok: false; error: string; needsGoogle?: boolean };
 
 /**
  * Promove um usuário para um ID administrativo livre (2–50) chamando a
@@ -3235,6 +3295,14 @@ export async function promoteUserToAdminUid(
 ): Promise<PromoteResult> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error:
+        'Falta a sessão verificada: entre com o Google (UID 1, 2 ou 3) para trocar IDs. Conta só de e-mail local não consegue trocar (trava de segurança).',
+    };
+  }
   try {
     const { data, error } = await sb.rpc('promote_user_to_admin_uid', {
       p_old_uid: Number(oldUid),
@@ -3248,11 +3316,13 @@ export async function promoteUserToAdminUid(
           error: 'A migração 020 ainda não foi aplicada no Supabase — a troca de ID não está ativa.',
         };
       }
-      if (/permission denied/i.test(msg)) {
+      if (/permission denied|sessão verificada/i.test(msg)) {
         return {
           ok: false,
+          needsGoogle: true,
           error:
-            'Sem sessão verificada: a troca de ID exige entrar com o Google (conta UID 1–3). Conta só de e-mail local não consegue promover.',
+            msg ||
+            'Sem sessão verificada: a troca de ID exige entrar com o Google (conta UID 1–3).',
         };
       }
       return { ok: false, error: msg || 'Não consegui trocar o ID. Tente de novo.' };

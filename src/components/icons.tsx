@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
-import { frameClassFor, frameColorFor, frameLottieFor, frameSvgFor } from '../lib/accessories';
+import { frameClassFor, frameColorFor, frameImageFor, frameLottieFor, frameSvgFor } from '../lib/accessories';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
 // O overlay Lottie (lottie-web) só carrega quando um avatar veste uma
 // moldura Lottie legada — sem ela, o app inicial não paga esse peso
@@ -524,6 +524,18 @@ export function AvatarBadge({
   // <img>. Sem ela, vale a Lottie; sem ela, o anel CSS de sempre (ou o
   // anel estático das antigas).
   const wrapWithFrame = (badge: ReactElement) => {
+    // Moldura-imagem (Constelação, só pelo painel): PNG/WebP transparente
+    // por cima da foto, mesma geometria das SVG/Lottie, com brilho
+    // pulsante no CSS (partículas cintilando).
+    const frameImage = frameImageFor(frameId);
+    if (frameImage) {
+      return (
+        <span className={`avatar-frame avatar-frame-image ${fill ? 'h-full w-full' : ''}`}>
+          {badge}
+          <img src={frameImage} alt="" aria-hidden="true" className="avatar-frame-img" draggable={false} />
+        </span>
+      );
+    }
     const svgMarkup = frameSvgFor(frameId);
     if (svgMarkup) {
       return (

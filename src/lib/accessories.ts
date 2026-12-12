@@ -1,5 +1,6 @@
 import type { CSSProperties } from 'react';
 import { svgFrameFor as svgFrameByKey } from './svgFrames';
+import { CONSTELACAO_FRAME_IMAGE } from '../assets/constelacaoFrame';
 
 /**
  * Catálogo de acessórios (Parte 3) — arte original em CSS/SVG, nada copiado
@@ -33,7 +34,10 @@ export type Unlock =
   | { type: 'level'; level: number }
   | { type: 'cycle' }
   | { type: 'shop'; price: number }
-  | { type: 'exclusive'; uid: string };
+  | { type: 'exclusive'; uid: string }
+  /** Só pelo painel /pn (Gabriel, 2026-12-12): nunca aparece na loja,
+   * nunca é coletável — só entra na mochila como entrega do painel. */
+  | { type: 'panel' };
 
 export interface AccessoryItem {
   id: string;
@@ -56,6 +60,9 @@ export interface AccessoryItem {
    * enviado por Gabriel, renderizado INLINE no AvatarBadge (nunca em
    * <img>, que bloqueia as animações CSS). Só para molduras. */
   svg?: string;
+  /** Imagem transparente da moldura (data URI embutida) — desenhada por
+   * cima da foto no AvatarBadge, com brilho pulsante (Constelação). */
+  image?: string;
 }
 
 export interface AccessoryCategory {
@@ -99,7 +106,8 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-svg-wreath', name: 'Guirlanda Real', desc: 'Guirlanda de Natal com laço, Clássico. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#4ade80,#15803d)', svg: 'natal-wreath' },
       { id: 'frame-svg-santa', name: 'Magia do Noel', desc: 'Gorro do Papai Noel e estrela, Festivo. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f8fafc)', svg: 'natal-santa' },
       { id: 'frame-svg-frost', name: 'Cristal Polar', desc: 'Gelo azul cristalino, Glacial. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0284c7)', svg: 'natal-frost' },
-      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Só para o dono do Fallou. Anéis dourados girando, pet com fone no topo e placa Fallou Oficial embaixo. Exclusiva, não está à venda — e é a única moldura permanente do app.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', svg: 'oficial' },
+      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Anéis dourados girando, pet com fone no topo e placa Fallou Oficial embaixo. Não está à venda — o UID 1 pode enviar pelo painel. Permanente para o dono.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', svg: 'oficial' },
+      { id: 'frame-constelacao', name: 'Moldura Constelação', desc: 'Anel rosa e roxo de constelação com partículas cintilantes. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', image: CONSTELACAO_FRAME_IMAGE },
     ],
   },
   {
@@ -246,23 +254,35 @@ export function unlockLabel(item: AccessoryItem): string {
       return `${item.unlock.price} cristais`;
     case 'exclusive':
       return 'Exclusivo';
+    case 'panel':
+      return 'Só pelo painel';
   }
 }
 
 export const OFFICIAL_FRAME_ID = 'frame-oficial';
 
 /**
- * Moldura oficial é exclusiva do UID 1. Qualquer outro UID vestindo
- * `frame-oficial` (via wire, banco ou localStorage editado) é ignorado
- * na exibição/sincronização — fecha a falsificação visual do dono.
+ * Valida a moldura vestida contra o catálogo (id inventado via wire,
+ * banco ou localStorage é ignorado). A Moldura Oficial continua sendo
+ * do UID 1, mas desde 2026-12-12 ele pode ENVIÁ-LA pelo painel para
+ * quem quiser — então outro UID vestindo `frame-oficial` é aceito na
+ * exibição/sincronização (quem recebeu precisa aparecer com ela).
+ * Limite honesto: posse é local; quem editar o próprio aparelho
+ * consegue fingir a moldura visualmente — fechar isso é a Fase 2.
  */
 export function sanitizeFrameForUid(
   uid: string | number | undefined | null,
   frameId?: string | null,
 ): string | undefined {
+  void uid;
   if (!frameId) return undefined;
-  if (frameId === OFFICIAL_FRAME_ID && String(uid) !== '1') return undefined;
   return findAccessory('frame', frameId) ? frameId : undefined;
+}
+
+/** Imagem transparente da moldura (Constelação) — undefined nas outras. */
+export function frameImageFor(frameId?: string | null): string | undefined {
+  if (!frameId) return undefined;
+  return findAccessory('frame', frameId)?.image;
 }
 
 /** Acha um item do catálogo pela categoria e id. */
@@ -297,7 +317,7 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
-  if (!item || item.svg) return '';
+  if (!item || item.svg || item.image) return '';
   return item.animClass ?? 'avatar-frame-static';
 }
 

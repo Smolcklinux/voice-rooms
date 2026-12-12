@@ -44,7 +44,7 @@ import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
-import { AdminBadges } from './AdminBadge';
+import { AdminBadges, OfficialBadge } from './AdminBadge';
 import { formatLastSeen, useFriendPresence } from '../lib/presence';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
@@ -64,6 +64,17 @@ interface Thread {
   at: number;
   room?: RoomInfo;
   contact?: Contact;
+}
+
+/** Ordem da lista de conversas: Fallou Oficial FIXO no topo (Gabriel,
+ * 2026-12-12 — mensagem de usuário nunca empurra o oficial para baixo);
+ * o resto pela mensagem mais recente. */
+function sortThreads(list: Thread[]): Thread[] {
+  return [...list].sort((a, b) => {
+    if (a.kind === 'official' && b.kind !== 'official') return -1;
+    if (b.kind === 'official' && a.kind !== 'official') return 1;
+    return b.at - a.at;
+  });
 }
 
 const OFFICIAL_WELCOME =
@@ -168,7 +179,7 @@ export default function Mensagem({
     const officialLocal = localThreads[OFFICIAL_UID] ?? [];
     localOut.push(officialThreadOf(officialLocal[officialLocal.length - 1]));
     setThreads((prev) =>
-      [...prev.filter((t) => t.kind === 'room'), ...localOut].sort((a, b) => b.at - a.at),
+      sortThreads([...prev.filter((t) => t.kind === 'room'), ...localOut]),
     );
     setLoading(false);
 
@@ -237,7 +248,9 @@ export default function Mensagem({
           ? lastOfficialCloud
           : officialLocalLast;
       out.push(officialThreadOf(lastOfficial));
-      out.sort((a, b) => b.at - a.at);
+      const sorted = sortThreads(out);
+      out.length = 0;
+      out.push(...sorted);
       if (alive) setThreads(out);
     };
     void load();
@@ -442,6 +455,7 @@ export default function Mensagem({
                           {nameOf(c.uid, c.name)}
                         </span>
                         <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
+                        {c.uid === '1' && <OfficialBadge />}
                       </span>
                       <span className="block truncate text-xs text-faint/70">
                         {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
@@ -491,16 +505,13 @@ export default function Mensagem({
                   {t.kind === 'dm' && t.contact && (
                     <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={14} />
                   )}
+                  {t.kind === 'dm' && t.contact?.uid === '1' && <OfficialBadge />}
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
                     <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-brand/40">
                       Família {family.name}
                     </span>
                   )}
-                  {t.kind === 'official' && (
-                    <span className="shrink-0 rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold text-mist ring-1 ring-paper/20">
-                      Oficial
-                    </span>
-                  )}
+                  {t.kind === 'official' && <OfficialBadge />}
                 </span>
                 <span className="block truncate text-sm text-faint/70">{t.subtitle}</span>
               </span>
@@ -907,6 +918,7 @@ function ThreadView({
                 {thread.kind === 'dm' && thread.contact && (
                   <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={14} />
                 )}
+                {(thread.kind === 'official' || thread.contact?.uid === '1') && <OfficialBadge />}
               </span>
               {presenceText ? (
                 <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />

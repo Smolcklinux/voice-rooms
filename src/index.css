@@ -972,6 +972,24 @@ body {
   overflow: visible;
 }
 
+/* Moldura Constelação (só pelo painel): imagem transparente por cima da
+   foto, um pouco maior que o avatar, com brilho pulsante suave para as
+   partículas cintilarem. */
+.avatar-frame > .avatar-frame-img {
+  position: absolute;
+  inset: -14%;
+  width: 128%;
+  height: 128%;
+  max-width: none;
+  z-index: 2;
+  pointer-events: none;
+  animation: constelacao-brilho 2.6s ease-in-out infinite;
+}
+@keyframes constelacao-brilho {
+  0%, 100% { opacity: 0.92; transform: scale(1); filter: drop-shadow(0 0 3px rgba(236, 72, 153, 0.55)); }
+  50% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8)); }
+}
+
 /* TAG animada do chat da sala (UIDs 1, 2 e 3): gradiente que muda de cor
    + brilho pulsando. Texto "Dono" (dono da sala) ou "Super Admin". */
 .chat-tag {
@@ -1032,7 +1050,8 @@ body {
   .avatar-frame-rainbow::before,
   .avatar-frame-natal::after,
   .avatar-frame-svg-anim,
-  .avatar-frame-svg-anim * {
+  .avatar-frame-svg-anim *,
+  .avatar-frame > .avatar-frame-img {
     animation: none !important;
   }
 }

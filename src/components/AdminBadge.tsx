@@ -6,6 +6,17 @@ import { isAdminUid } from '../lib/types';
  * o UID 1). Usuário normal não tem selo nenhum. É só visual — quem é
  * admin continua sendo definido pelo UID.
  */
+/** Emblema "Oficial" — o mesmo selo do canal Fallou Oficial na DM.
+ * Gabriel pediu (2026-12-12) que a conta do ID 1 apareça na DM igual ao
+ * Fallou Oficial, com esse emblema do lado do nome. */
+export function OfficialBadge() {
+  return (
+    <span className="shrink-0 rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold leading-none text-mist ring-1 ring-paper/20">
+      Oficial
+    </span>
+  );
+}
+
 export function AdminBadges({
   uid,
   isAdmin,

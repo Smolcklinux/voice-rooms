@@ -902,8 +902,10 @@ export function loadAccessories(): AccessoriesState {
     owned[category] = [...new Set(ids.filter((id) => {
       const item = typeof id === 'string' ? findAccessory(category, id) : null;
       if (!item) return false;
-      // Item exclusivo só existe na mochila do UID dono (oficial = UID 1).
-      return item.unlock.type !== 'exclusive' || item.unlock.uid === uid;
+      // A Moldura Oficial entra na mochila do UID 1 sozinha e na de quem
+      // ele enviar pelo painel (2026-12-12) — posse registrada fica.
+      void uid;
+      return true;
     }))];
   }
   const equipped: Record<string, string> = {};
@@ -962,7 +964,8 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
 export function ownAccessory(category: string, id: string, expiresAt?: number): void {
   const item = findAccessory(category, id);
   if (!item) return;
-  if (item.unlock.type === 'exclusive' && item.unlock.uid !== loadSessionProfile()?.uid) return;
+  // Sem trava de exclusividade aqui: a Oficial só chega a outro UID como
+  // entrega do painel do UID 1 (ou posse do próprio dono).
   const s = loadAccessories();
   const list = s.owned[category] ?? [];
   if (!list.includes(id)) {

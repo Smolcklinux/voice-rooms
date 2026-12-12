@@ -16,6 +16,7 @@ import {
   searchProfilesOnCloud,
   sendDirectMessage,
   setAdminPanelRevokedOnCloud,
+  verifiedSessionEmail,
   setBanOnCloud,
   type AdminPanelState,
   type AdminSlot,
@@ -33,17 +34,18 @@ import {
   type AdminPanelAccess,
 } from '../lib/admin';
 import { canManageAdminPanel, isAppOwner } from '../lib/staff';
+import { signInWithGoogle } from '../lib/auth';
 import type { MomentPost } from '../lib/social';
 import { AvatarBadge, Icon } from './icons';
 
 type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel';
 
-/** Molduras que o painel pode entregar (a Oficial exclusiva fica fora:
- * ela é só do UID 1, entregar para outro quebraria a exclusividade). */
+/** Molduras que o painel pode entregar — TODAS, inclusive a Oficial e a
+ * Constelação (Gabriel, 2026-12-12: a Oficial entra no painel para ele
+ * mandar quando quiser; a Constelação é só do painel, nunca da loja).
+ * A Oficial só aparece para o UID 1 (filtro no componente). */
 const GRANTABLE_FRAMES =
-  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items.filter(
-    (i) => i.unlock.type !== 'exclusive',
-  ) ?? [];
+  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? [];
 
 /** Prazos da moldura entregue: os mesmos da loja + permanente (presente
  * do admin é a exceção à regra "toda moldura tem prazo"). */
@@ -66,7 +68,7 @@ const BAN_DAYS: { label: string; days?: number }[] = [
 
 const FULL_TABS: { id: Section; label: string }[] = [
   { id: 'frame', label: 'Enviar moldura' },
-  { id: 'crystals', label: 'Enviar cristais' },
+  { id: 'crystals', label: 'Enviar diamantes' },
   { id: 'ban', label: 'Banir' },
   { id: 'banned', label: 'Banidos' },
   { id: 'photo', label: 'Remover foto' },
@@ -120,6 +122,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [newUid, setNewUid] = useState('');
   const [acting, setActing] = useState(false);
   const [notice, setNotice] = useState('');
+  // Sessão Google verificada neste aparelho: sem ela, trocar ID, enviar
+  // diamantes/moldura e banir são recusados pelo banco (020/025). Era o
+  // motivo silencioso de "não está trocando / não está distribuindo".
+  const [googleEmail, setGoogleEmail] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    void verifiedSessionEmail().then(setGoogleEmail);
+  }, []);
+  const needsGoogle = googleEmail === null;
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -191,7 +201,20 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       </div>
     );
   }
-  const tabs = access === 'full' ? FULL_TABS : LIMITED_TABS;
+  // Distribuir diamantes é SÓ do UID 1 (Gabriel, 2026-12-12): UID 2/3
+  // abrem o painel completo, mas sem essa aba — e o banco também trava.
+  const tabs =
+    access === 'full'
+      ? FULL_TABS.filter((t) => t.id !== 'crystals' || me.uid === '1')
+      : LIMITED_TABS;
+  // Oficial e Constelação primeiro na grade (são as do painel).
+  const grantableFrames = GRANTABLE_FRAMES.filter(
+    (i) => i.id !== 'frame-oficial' || me.uid === '1',
+  ).sort((a, b) => {
+    const rank = (id: string) =>
+      id === 'frame-oficial' ? 0 : id === 'frame-constelacao' ? 1 : 2;
+    return rank(a.id) - rank(b.id);
+  });
 
   const search = async () => {
     const q = query.trim();
@@ -248,10 +271,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const sendFrame = async () => {
     const t = needTarget();
     if (!t || acting || !(await ensureAccess('full'))) return;
-    const item = GRANTABLE_FRAMES.find((i) => i.id === frameId);
+    const item = grantableFrames.find((i) => i.id === frameId);
     if (!item) return;
     setActing(true);
-    const grant = await createAdminGrant({
+    const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'frame',
       itemId: item.id,
@@ -259,8 +282,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       createdBy: me.uid,
     });
     setActing(false);
-    if (!grant) {
-      showNotice('Não consegui entregar. A migração 020 já foi aplicada no Supabase?');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
       return;
     }
     notifyOfficial(
@@ -271,27 +295,32 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   };
 
   const sendCrystals = async () => {
+    if (me.uid !== '1') {
+      showNotice('Distribuir diamantes é só do UID 1.');
+      return;
+    }
     const t = needTarget();
     if (!t || acting || !(await ensureAccess('full'))) return;
     const amount = Math.floor(Number(crystals));
     if (!Number.isFinite(amount) || amount <= 0) {
-      showNotice('Digite uma quantidade de cristais maior que zero.');
+      showNotice('Digite uma quantidade de diamantes maior que zero.');
       return;
     }
     setActing(true);
-    const grant = await createAdminGrant({
+    const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'crystals',
       amount,
       createdBy: me.uid,
     });
     setActing(false);
-    if (!grant) {
-      showNotice('Não consegui entregar. A migração 020 já foi aplicada no Supabase?');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
       return;
     }
     notifyOfficial(t.uid, `Você recebeu ${amount} cristais! O saldo já foi atualizado na sua carteira.`);
-    showNotice(`${amount} cristais enviados para ${t.name} (UID ${t.uid}).`);
+    showNotice(`${amount} diamantes enviados para ${t.name} (UID ${t.uid}).`);
   };
 
   const ban = async () => {
@@ -460,6 +489,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setActing(false);
     setConfirmPromote(false);
     if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
       return;
     }
@@ -608,6 +638,24 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       </header>
 
       <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4">
+        {needsGoogle && access === 'full' && (
+          <div className="mb-4 rounded-2xl bg-amber-500/15 px-4 py-3 ring-1 ring-amber-400/30">
+            <p className="text-sm font-bold leading-relaxed text-amber-200">
+              Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar
+              diamantes/moldura e banir só funcionam com ela (trava de segurança do banco) —
+              sem ela, essas ações são recusadas.
+            </p>
+            <button
+              onClick={() => void signInWithGoogle()}
+              className="mt-3 w-full rounded-xl bg-paper py-2.5 text-sm font-bold text-ink active:scale-95"
+            >
+              Entrar com o Google agora
+            </button>
+            <p className="mt-2 text-center text-xs text-amber-200/70">
+              Depois de entrar, volte ao canal oficial e digite /pn de novo.
+            </p>
+          </div>
+        )}
         {notice && (
           <p className="mb-4 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
             {notice}
@@ -679,7 +727,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               Moldura (miniatura de verdade, como fica no avatar)
             </label>
             <div className="mt-2 grid grid-cols-2 gap-2">
-              {GRANTABLE_FRAMES.map((item) => (
+              {grantableFrames.map((item) => (
                 <button
                   key={item.id}
                   onClick={() => setFrameId(item.id)}
@@ -697,6 +745,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     />
                   </span>
                   <span className="block text-sm font-bold text-paper">{item.name}</span>
+                  {(item.id === 'frame-oficial' || item.id === 'frame-constelacao') && (
+                    <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold text-mist ring-1 ring-paper/20">
+                      {item.id === 'frame-oficial' ? 'Oficial — só você envia' : 'Só pelo painel'}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -729,10 +782,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </div>
         )}
 
-        {section === 'crystals' && access === 'full' && (
+        {section === 'crystals' && access === 'full' && me.uid === '1' && (
           <div className="mt-5">
             <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
-              Quantidade de cristais
+              Quantidade de diamantes (cristais)
             </label>
             <input
               value={crystals}
@@ -747,10 +800,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
             >
               <Icon name="gem" size={16} />
-              {acting ? 'Enviando...' : 'Enviar cristais'}
+              {acting ? 'Enviando...' : 'Enviar diamantes'}
             </button>
             <p className="mt-2 text-center text-xs text-faint/60">
-              Os cristais somam no saldo quando a pessoa abrir o app.
+              Os diamantes somam no saldo de cristais quando a pessoa abrir o app. Só o UID 1 distribui.
             </p>
           </div>
         )}
