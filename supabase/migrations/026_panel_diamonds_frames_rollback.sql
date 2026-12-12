@@ -325,8 +325,6 @@ $$;
 
 -- 2. Escrita SÓ pela função set_admin_panel_revoked (SECURITY DEFINER):
 --   where proname='set_admin_panel_revoked'; -> 1 linha, prosecdef=true
-'UID de quem tirou o painel (painel completo UID 1–3, via função set_admin_panel_revoked).';
-create or replace function public.set_admin_panel_revoked(
 revoke all on function public.set_admin_panel_revoked(bigint, boolean, text) from public;
 revoke all on function public.set_admin_panel_revoked(bigint, boolean, text) from anon;
 grant execute on function public.set_admin_panel_revoked(bigint, boolean, text) to authenticated;
