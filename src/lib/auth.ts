@@ -408,6 +408,22 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
   const account = listAccounts().find((a) => a.uid === profile.uid);
   if (!account) return null;
   const next = await syncAccountToCloud(account);
+  // Fase 2 Fatia A: quem já estava logado (sessão Google/Auth ativa)
+  // vincula o auth_id na abertura do app, sem precisar relogar. Só
+  // vincula se o e-mail da sessão confere com o da conta — a função
+  // do banco confere de novo (migração 028).
+  const sb = getSupabase();
+  if (sb && next.email) {
+    try {
+      const { data } = await sb.auth.getSession();
+      const sessionEmail = (data.session?.user?.email ?? '').trim().toLowerCase();
+      if (sessionEmail && sessionEmail === next.email.trim().toLowerCase()) {
+        await linkAuthId(next.uid);
+      }
+    } catch {
+      // vínculo tenta de novo na próxima abertura
+    }
+  }
   return next.uid !== profile.uid ? next.profile : null;
 }
 
