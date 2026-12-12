@@ -4,6 +4,7 @@ import type { ChatMessage, GiftEvent, PeerMeta, Profile, WireMessage } from './t
 import { randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
+import { isAppOwner } from './staff';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -341,9 +342,11 @@ export class VoiceEngine {
         this.hostId = msg.hostId;
         for (const meta of msg.peers) {
           if (meta.peerId === this.selfId) {
-            // o host pode ter atualizado nosso assento/estágio
+            // o host pode ter atualizado nosso assento/estágio — mas nunca
+            // rebaixa o dono do app: se eu sou o UID 1 e estou no palco,
+            // roster nenhum me joga para a plateia (só eu desço, se quiser).
             const self = this.peers.get(this.selfId);
-            if (self) {
+            if (self && !(isAppOwner(this.profile.uid) && self.meta.onStage && !meta.onStage)) {
               self.meta.seat = meta.seat;
               self.meta.onStage = meta.onStage;
             }
@@ -351,8 +354,15 @@ export class VoiceEngine {
           }
           const existing = this.peers.get(meta.peerId);
           if (existing) {
-            // atualiza os dados (assento, palco/plateia, mic, câmera)
-            existing.meta = { ...existing.meta, ...meta };
+            // atualiza os dados (assento, palco/plateia, mic, câmera).
+            // Exceção: o UID 1 não é rebaixado/silenciado por roster do
+            // host — palco/assento/mic dele só mudam pelas mensagens dele.
+            if (isAppOwner(existing.meta.uid)) {
+              const { seat: _s, onStage: _o, micOn: _m, camOn: _c, ...rest } = meta;
+              existing.meta = { ...existing.meta, ...rest };
+            } else {
+              existing.meta = { ...existing.meta, ...meta };
+            }
           } else {
             this.peers.set(meta.peerId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.connectTo(meta.peerId);
@@ -374,10 +384,15 @@ export class VoiceEngine {
         break;
       }
       case 'peer-left': {
-        this.removePeer(msg.peerId);
+        // Só o próprio peer anuncia a própria saída. Sem isto, qualquer um
+        // forjaria um 'peer-left' do UID 1 e ele sumiria da tela dos outros.
+        if (fromId === msg.peerId) this.removePeer(msg.peerId);
         break;
       }
       case 'peer-state': {
+        // Estado (mic/palco) só vale dito pelo próprio dono — terceiro
+        // forjando peer-state silenciaria/removeria o UID 1 na tela alheia.
+        if (fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
           p.meta.micOn = msg.micOn;
@@ -401,7 +416,7 @@ export class VoiceEngine {
       case 'look': {
         // Visual equipado de alguém mudou no meio da sessão: atualiza o
         // participante na hora, sem reentrar na sala.
-        if (msg.peerId === this.selfId) break;
+        if (msg.peerId === this.selfId || fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
           p.meta.frame = msg.frame;
@@ -423,17 +438,19 @@ export class VoiceEngine {
         break;
       }
       case 'mute': {
-        if (msg.targetId === this.selfId) this.setMic(false, true);
+        // Imunidade do UID 1: o cliente do dono do app ignora ordem de
+        // silenciar vinda de qualquer um (host, staff ou cliente modificado).
+        if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) this.setMic(false, true);
         break;
       }
       case 'kick': {
-        if (msg.targetId === this.selfId) {
+        if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.cb.onKicked();
         }
         break;
       }
       case 'stage-remove': {
-        if (msg.peerId === this.selfId) {
+        if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
         }
@@ -443,8 +460,9 @@ export class VoiceEngine {
         const p = this.peers.get(msg.peerId);
         if (!p) break;
         if (msg.seat === -1) {
-          // pedido de palco negado (palco cheio): volta a ser ouvinte
-          if (msg.peerId === this.selfId) {
+          // Pedido de palco negado (palco cheio): volta a ser ouvinte.
+          // O UID 1 nunca é negado — ele sobe direto, sem aprovação.
+          if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
             p.meta.onStage = false;
             p.meta.micOn = false;
             p.meta.camOn = false;
@@ -453,6 +471,8 @@ export class VoiceEngine {
           }
           break;
         }
+        // Host não joga o UID 1 para a plateia (assento 8+) por mensagem.
+        if (isAppOwner(p.meta.uid) && p.meta.onStage && msg.seat >= 8 && fromId !== msg.peerId) break;
         p.meta.seat = msg.seat;
         if (msg.peerId === this.selfId && msg.seat < 8) this.cb.onSeatGranted?.(msg.seat);
         this.emit();
@@ -692,11 +712,13 @@ export class VoiceEngine {
 
   hostMute(targetId: string): void {
     if (!this.isHost) return;
+    if (isAppOwner(this.peers.get(targetId)?.meta.uid)) return; // imunidade do UID 1
     this.sendTo(targetId, { type: 'mute', targetId });
   }
 
   hostKick(targetId: string): void {
     if (!this.isHost || targetId === this.selfId) return;
+    if (isAppOwner(this.peers.get(targetId)?.meta.uid)) return; // imunidade do UID 1
     this.sendTo(targetId, { type: 'kick', targetId });
     window.setTimeout(() => this.removePeer(targetId), 400);
   }
@@ -720,6 +742,7 @@ export class VoiceEngine {
   /** (modo manual) O host recusa o pedido: o pedido volta a ser ouvinte. */
   denyStageRequest(peerId: string): void {
     if (!this.isHost) return;
+    if (isAppOwner(this.peers.get(peerId)?.meta.uid)) return; // UID 1 nunca é negado
     this.sendTo(peerId, { type: 'seat', peerId, seat: -1 });
   }
 
@@ -748,6 +771,8 @@ export class VoiceEngine {
     if (!this.isHost) return;
     const p = this.peers.get(peerId);
     if (!p) return;
+    // Dar cadeira de palco ao UID 1 pode; jogá-lo para a plateia, nunca.
+    if (isAppOwner(p.meta.uid) && (seat < 0 || seat >= 8)) return;
     p.meta.seat = seat;
     p.meta.onStage = true;
     this.sendTo(peerId, { type: 'seat', peerId, seat });
@@ -826,6 +851,7 @@ export class VoiceEngine {
   /** O host tira alguém do palco (volta para a plateia; não expulsa da sala). */
   removeFromStage(peerId: string): void {
     if (!this.isHost || peerId === this.selfId) return;
+    if (isAppOwner(this.peers.get(peerId)?.meta.uid)) return; // imunidade do UID 1
     const p = this.peers.get(peerId);
     if (!p || !p.meta.onStage) return;
     p.meta.onStage = false;

@@ -1,4 +1,5 @@
 import { getSupabase } from '../supabase';
+import { isAppOwner } from '../staff';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
 
@@ -289,6 +290,7 @@ export class SeatStore {
   /** O host recusa o pedido. */
   async reject(uid: string): Promise<void> {
     if (!this.opts.isHost) return;
+    if (isAppOwner(uid)) return; // pedido do UID 1 nunca é recusado (imunidade)
     this.requests = this.requests.filter((r) => r.uid !== uid);
     this.opts.onChange();
     if (this.useSupabase) {
@@ -489,8 +491,28 @@ export class SeatStore {
     if (seat !== null && wasPending) this.opts.onGranted(seat);
   }
 
+  /** Reescreve meu assento na linha (reparo da imunidade do UID 1). */
+  private async repairMySeatRow(): Promise<void> {
+    if (!this.useSupabase || this.mySeat === null) return;
+    const sb = getSupabase();
+    const roomId = this.opts.roomDbId;
+    if (!sb || !roomId) return;
+    try {
+      await sb
+        .from('room_members')
+        .update({ seat: this.mySeat, is_speaker: true })
+        .eq('room_id', roomId)
+        .eq('uid', Number(this.opts.profile.uid));
+    } catch {
+      // ignora — o assento local continua valendo na tela e no áudio
+    }
+  }
+
   /** Assento de outro participante, vindo do motor (PeerJS): espelha na nuvem. */
   async setSeatRemote(uid: string, seat: number | null): Promise<void> {
+    // O assento do UID 1 só é escrito pelo aparelho dele: espelho de
+    // terceiro nunca rebaixa/move o dono do app no banco.
+    if (isAppOwner(uid)) return;
     if (this.seatByUid.get(uid) === seat) return;
     this.seatByUid.set(uid, seat);
     this.opts.onChange();
@@ -577,7 +599,8 @@ export class SeatStore {
       this.opts.onGranted(msg.seat);
       return;
     }
-    // seat-denied
+    // seat-denied (o UID 1 ignora: ele sobe direto, sem aprovação)
+    if (isAppOwner(this.opts.profile.uid)) return;
     this.myPending = false;
     this.opts.onChange();
     this.opts.onDenied();
@@ -648,7 +671,12 @@ export class SeatStore {
       // o assento em room_members antes de apagar o pedido; se o assento
       // chegar em até 3 s, não é recusa — o Realtime pode entregar a
       // exclusão antes da escrita do assento numa rede lenta).
-      if (uid === this.opts.profile.uid && this.myPending && this.mySeat === null) {
+      if (
+        uid === this.opts.profile.uid &&
+        this.myPending &&
+        this.mySeat === null &&
+        !isAppOwner(this.opts.profile.uid)
+      ) {
         if (this.deniedTimer !== null) window.clearTimeout(this.deniedTimer);
         this.deniedTimer = window.setTimeout(() => {
           if (this.stopped) return;
@@ -679,6 +707,21 @@ export class SeatStore {
     // apago na origem e continuo na plateia. Só vira subida de verdade
     // quando eu pedi (myPending) ou aceitei um convite (que já chama
     // onGranted pelo próprio caminho do convite/aprovação).
+    // Imunidade do UID 1 no banco: se mexeram na minha linha por fora
+    // (host ou cliente modificado zerando/movendo meu assento), ignoro e
+    // escrevo meu assento de volta. Minhas próprias ações (descer/trocar)
+    // mudam mySeat antes da escrita, então o eco do Realtime bate com
+    // mySeat e não cai aqui. A migração 023 barra a escrita na origem;
+    // isto protege enquanto ela não é aplicada.
+    if (
+      isAppOwner(this.opts.profile.uid) &&
+      this.mySeat !== null &&
+      row.seat !== this.mySeat
+    ) {
+      this.seatByUid.set(uid, this.mySeat);
+      void this.repairMySeatRow();
+      return;
+    }
     const wasPending = this.myPending;
     if (row.seat !== null && !wasPending && this.mySeat === null) {
       this.seatByUid.set(uid, null);

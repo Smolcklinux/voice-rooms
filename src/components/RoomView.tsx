@@ -23,7 +23,7 @@ import {
 } from '../lib/social';
 import { bubbleClassFor, bubbleStyleFor, waveClassFor } from '../lib/accessories';
 import { KEYS } from '../lib/store';
-import { chatTagFor } from '../lib/staff';
+import { chatTagFor, isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
@@ -498,6 +498,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         setJoining(false);
       },
       onKicked: () => {
+        if (isAppOwner(profile.uid)) return; // o dono do app nunca é expulso
         setError('Você foi expulso da sala pelo host.');
       },
       onReaction: (event) => {
@@ -750,12 +751,20 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const muteAllOnStage = () => {
     if (!isHost) return;
     let n = 0;
+    let ownerSkipped = false;
     for (const p of stage) {
       if (p.meta.peerId === snap?.selfId) continue;
+      // Imunidade do UID 1: silenciar todos nunca silencia o dono do app.
+      if (isAppOwner(p.meta.uid)) {
+        ownerSkipped = true;
+        continue;
+      }
       engineRef.current?.hostMute(p.meta.peerId);
       n += 1;
     }
-    showToast(n > 0 ? `Todos no palco foram silenciados (${n})` : 'Ninguém no palco para silenciar');
+    const base =
+      n > 0 ? `Todos no palco foram silenciados (${n})` : 'Ninguém no palco para silenciar';
+    showToast(ownerSkipped ? `${base}. O dono do app não é silenciado.` : base);
   };
 
   /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
@@ -1302,12 +1311,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   >
                     Aprovar
                   </button>
+                  {!isAppOwner(r.uid) && (
                   <button
                     onClick={() => void engineRef.current?.rejectSeat(r.uid)}
                     className="rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
                   >
                     Recusar
                   </button>
+                  )}
                 </div>
               ))}
             </div>
@@ -1473,8 +1484,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         Denunciar
                       </button>
                     )}
+                    {isHost && !isSelf && isAppOwner(p.meta.uid) && (
+                      <span className="rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-mist ring-1 ring-paper/20">
+                        {OWNER_IMMUNITY_NOTICE}
+                      </span>
+                    )}
                     {isHost && !isSelf && (
                       <>
+                        {!isAppOwner(p.meta.uid) && (
                         <button
                           onClick={() => {
                             engineRef.current?.hostMute(p.meta.peerId);
@@ -1485,7 +1502,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                           <Icon name="micOff" size={15} />
                           Mutar
                         </button>
-                        {p.meta.seat < 8 && (
+                        )}
+                        {p.meta.seat < 8 && !isAppOwner(p.meta.uid) && (
                           <button
                             onClick={() => {
                               engineRef.current?.removeFromStage(p.meta.peerId);
@@ -1527,6 +1545,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                               Convidar p/ cadeira
                             </button>
                           ))}
+                        {!isAppOwner(p.meta.uid) && (
                         <button
                           onClick={() => {
                             engineRef.current?.hostKick(p.meta.peerId);
@@ -1537,6 +1556,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         >
                           Expulsar
                         </button>
+                        )}
                       </>
                     )}
                     {isSelf && p.meta.seat < 8 && (
@@ -1799,12 +1819,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           peer={peers.find((p) => p.meta.peerId === seatSheet.peerId) ?? null}
           isSelf={seatSheet.peerId === snap?.selfId}
           isHost={isHost}
+          selfUid={profile.uid}
           locked={lockedSeats.includes(seatSheet.seat)}
           audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
           sentSeatInvites={sentSeatInvites}
           onClose={() => setSeatSheet(null)}
           onGoUp={(seat) => {
-            if (lockedSeats.includes(seat)) {
+            if (lockedSeats.includes(seat) && !isAppOwner(profile.uid)) {
               showToast('Este assento está trancado pelo host.');
               return;
             }
@@ -1822,6 +1843,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             showToast('Convite cancelado');
           }}
           onMute={(peerId) => {
+            const target = peers.find((x) => x.meta.peerId === peerId);
+            if (isAppOwner(target?.meta.uid)) {
+              showToast(OWNER_IMMUNITY_NOTICE);
+              return;
+            }
             engineRef.current?.hostMute(peerId);
             showToast('Participante mutado');
           }}
@@ -1832,6 +1858,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             if (peerId === snap?.selfId) {
               engineRef.current?.leaveSeat();
               showToast('Você desceu do palco');
+              return;
+            }
+            const target = peers.find((x) => x.meta.peerId === peerId);
+            if (isAppOwner(target?.meta.uid)) {
+              showToast(OWNER_IMMUNITY_NOTICE);
               return;
             }
             engineRef.current?.removeFromStage(peerId);

@@ -11,6 +11,7 @@ import {
   verifyPassword,
 } from '../lib/auth';
 import { isSupabaseConfigured } from '../lib/supabase';
+import { PRIVACY_DOC, TERMS_DOC } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import {
   avatarImageUrl,
@@ -47,23 +48,6 @@ function AppleMark() {
   );
 }
 
-const PRIVACY_TEXT = `Privacidade — Fallou Chat Voice
-
-Sua conta (e-mail e senha com hash, nome, faixa etária, interesses, idioma e vibe) fica guardada neste aparelho, no armazenamento local do navegador. Quando o banco de dados (Supabase) está configurado, seu perfil (nome, e-mail, interesses, idioma, vibe, moedas e XP) também é salvo lá, para que as salas funcionem entre aparelhos — a senha nunca sai do aparelho.
-
-As salas usam conexão direta entre os participantes (WebRTC) para áudio e vídeo. A lista de salas, o chat e os presentes passam pelo banco de dados quando ele está configurado. Não há gravação de áudio ou vídeo.
-
-Você pode apagar todos os seus dados a qualquer momento limpando os dados do site no navegador.`;
-
-const TERMS_TEXT = `Termos de Uso — Fallou Chat Voice
-
-1. O app é uma demonstração de salas de voz e vídeo ao vivo. Presentes e moedas são simulados no seu aparelho — não há pagamento real, carteira nem valor monetário.
-2. Você é responsável pelo que fala e compartilha nas salas. Respeite os outros participantes.
-3. O host pode mutar e expulsar participantes da própria sala.
-4. Não há moderação central nem gravação das salas nesta versão.
-5. Cada usuário pode criar no máximo 1 sala por vez.
-6. Os termos podem mudar nas próximas versões do app.`;
-
 export default function AuthScreen({
   legacyName,
   onAuth,
@@ -72,6 +56,12 @@ export default function AuthScreen({
   onAuth: (profile: Profile) => void;
 }) {
   const [step, setStep] = useState<Step>('main');
+  // De onde a tela de Termos/Privacidade foi aberta, para voltar ao mesmo
+  // lugar (ex.: cadastro em andamento não se perde ao ler os termos).
+  const [legalReturn, setLegalReturn] = useState<Step>('main');
+  // Aceite explícito dos Termos no cadastro (conta nova). Quem já tem
+  // conta entra normalmente; a linha "Ao continuar..." cobre o aceite.
+  const [acceptedTerms, setAcceptedTerms] = useState(false);
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -195,6 +185,10 @@ export default function AuthScreen({
       setOnboardingError('Escolha seu gênero.');
       return;
     }
+    if (!acceptedTerms) {
+      setOnboardingError('Para criar a conta, confirme que leu e concorda com os Termos de Uso e a Política de Privacidade.');
+      return;
+    }
     if (!pending) {
       setOnboardingError('Sessão expirada. Volte e tente de novo.');
       return;
@@ -242,24 +236,66 @@ export default function AuthScreen({
     setStep('main');
   };
 
+  const openLegal = (doc: 'privacy' | 'terms') => {
+    setLegalReturn(step);
+    setStep(doc);
+  };
+
+  const closeLegal = () => {
+    setStep(legalReturn);
+  };
+
+  // Linha de aceitação com os links dos textos legais.
+  const acceptanceLine = (
+    <p className="text-center text-xs leading-relaxed text-faint/60">
+      Ao continuar, você concorda com os{' '}
+      <button
+        type="button"
+        data-testid="link-terms"
+        onClick={() => openLegal('terms')}
+        className="font-bold underline underline-offset-4"
+      >
+        Termos de Uso
+      </button>{' '}
+      e a{' '}
+      <button
+        type="button"
+        data-testid="link-privacy"
+        onClick={() => openLegal('privacy')}
+        className="font-bold underline underline-offset-4"
+      >
+        Política de Privacidade
+      </button>
+      .
+    </p>
+  );
+
   /* ---------- telas de texto: Privacidade / Termos ---------- */
   if (step === 'privacy' || step === 'terms') {
+    const doc = step === 'privacy' ? PRIVACY_DOC : TERMS_DOC;
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+          <button onClick={closeLegal} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
             <Icon name="chevronLeft" size={16} />
-            Voltar para o acesso
+            Voltar
           </button>
-          <h1 className="mt-4 text-xl font-bold text-paper">
-            {step === 'privacy' ? 'Privacidade' : 'Termos de Uso'}
-          </h1>
-          <p className="mt-4 whitespace-pre-line text-sm leading-relaxed text-mist/80">
-            {step === 'privacy' ? PRIVACY_TEXT : TERMS_TEXT}
-          </p>
+          <h1 className="mt-4 text-xl font-bold text-paper">{doc.title}</h1>
+          <p className="mt-1 text-xs text-faint/60">Fallou Chat Voice • Última atualização: {doc.updatedAt}</p>
+          <p className="mt-4 text-sm leading-relaxed text-mist/90">{doc.intro}</p>
+          {doc.sections.map((section) => (
+            <section key={section.heading} className="mt-6">
+              <h2 className="text-sm font-bold text-paper">{section.heading}</h2>
+              {section.paragraphs.map((paragraph, i) => (
+                <p key={i} className="mt-2 text-sm leading-relaxed text-mist/80">
+                  {paragraph}
+                </p>
+              ))}
+            </section>
+          ))}
           <button
-            onClick={goBack}
-            className="mt-6 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            onClick={closeLegal}
+            className="mt-8 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
           >
             Voltar
           </button>
@@ -402,6 +438,44 @@ export default function AuthScreen({
             ))}
           </div>
 
+          <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+            <input
+              type="checkbox"
+              data-testid="checkbox-accept-terms"
+              checked={acceptedTerms}
+              onChange={(e) => setAcceptedTerms(e.target.checked)}
+              className="mt-0.5 h-5 w-5 shrink-0 accent-brand"
+            />
+            <span className="text-xs leading-relaxed text-mist/80">
+              Li e concordo com os{' '}
+              <button
+                type="button"
+                data-testid="link-terms-onboarding"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openLegal('terms');
+                }}
+                className="font-bold text-paper underline underline-offset-4"
+              >
+                Termos de Uso
+              </button>{' '}
+              e a{' '}
+              <button
+                type="button"
+                data-testid="link-privacy-onboarding"
+                onClick={(e) => {
+                  e.preventDefault();
+                  openLegal('privacy');
+                }}
+                className="font-bold text-paper underline underline-offset-4"
+              >
+                Política de Privacidade
+              </button>
+              . Declaro que tenho 18 anos ou mais. O Fallou Chat Voice é um aplicativo somente para maiores de
+              idade.
+            </span>
+          </label>
+
           {onboardingError && <p className="mt-4 text-sm text-paper">{onboardingError}</p>}
           <button
             data-testid="btn-finish-onboarding"
@@ -434,7 +508,7 @@ export default function AuthScreen({
           <p className="mt-1 text-sm text-faint/70">
             {socialProvider === 'apple'
               ? 'Login com Apple ainda é local neste aparelho: informe seu nome para criar o perfil. O login Apple real exige conta paga de desenvolvedor e não está nesta versão.'
-              : 'Login local de demonstração (sem Supabase configurado): informe seu nome para criar o perfil. Com o Supabase configurado, o login com Google passa a ser feito direto com a sua conta Google.'}
+              : 'Login local neste aparelho (sem Supabase configurado): informe seu nome para criar o perfil. Com o Supabase configurado, o login com Google passa a ser feito direto com a sua conta Google.'}
           </p>
           <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
           <input
@@ -503,9 +577,10 @@ export default function AuthScreen({
             {busy ? 'Verificando...' : 'Continuar'}
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-            Conta de demonstração, guardada neste aparelho. A senha é salva como hash, nunca em texto
-            claro. Com o banco configurado, o perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
+            A senha fica guardada só neste aparelho, como código de verificação (hash) — ela nunca é enviada
+            aos servidores. Seu perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
           </p>
+          <div className="mt-4">{acceptanceLine}</div>
         </div>
       </div>
     );
@@ -525,7 +600,7 @@ export default function AuthScreen({
         </div>
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
           <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>
-          <p className="mt-1 text-center text-sm text-faint/70">Salas de voz e vídeo ao vivo</p>
+          <p className="mt-1 text-center text-sm text-faint/70">Salas de voz ao vivo</p>
 
           <div className="mt-6 flex flex-col gap-3">
             <button
@@ -560,16 +635,7 @@ export default function AuthScreen({
             Continuar com e-mail
           </button>
 
-          <div className="mt-auto pt-8 text-center text-xs text-faint/50">
-            <button data-testid="link-privacy" onClick={() => setStep('privacy')} className="font-bold underline underline-offset-4">
-              Privacidade
-            </button>
-            <span className="mx-2">•</span>
-            <button data-testid="link-terms" onClick={() => setStep('terms')} className="font-bold underline underline-offset-4">
-              Termos
-            </button>
-            <p className="mt-2">Seus dados ficam neste aparelho.</p>
-          </div>
+          <div className="mt-auto pt-8">{acceptanceLine}</div>
         </div>
       </div>
     </div>

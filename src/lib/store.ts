@@ -97,6 +97,13 @@ export const KEYS = {
   visitors: 'fallou.social.visitors.v1',
   /** Feedbacks enviados neste aparelho (Perguntas & Feedback da aba Eu). */
   feedback: 'fallou.social.feedback.v1',
+  /** Remoções de foto pela staff já aplicadas neste aparelho (uid -> photo_removed_at em ms).
+   * Impede a foto removida de voltar pelo sync local; depois de aplicada,
+   * uma foto nova escolhida pela pessoa volta a sincronizar normalmente. */
+  photoRemovalAck: 'fallou.moderation.photoRemovalAck.v1',
+  /** Consentimento SEPARADO para marketing (LGPD): { granted, at }.
+   * Padrão: não concedido. Não confundir com notificações do serviço. */
+  marketingConsent: 'fallou.privacy.marketingConsent.v1',
 } as const;
 
 export const store = {

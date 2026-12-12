@@ -1,0 +1,191 @@
+import { useState } from 'react';
+import type { Profile } from '../lib/types';
+import {
+  COMPANY_ADDRESS,
+  COMPANY_CNPJ,
+  COMPANY_LEGAL_NAME,
+  DPO_EMAIL,
+  DPO_NAME,
+  SUPPORT_EMAIL,
+  SUPPORT_WHATSAPP,
+} from '../lib/admin';
+import { downloadMyData } from '../lib/exportData';
+import { KEYS, store } from '../lib/store';
+
+/**
+ * "Privacidade e seus dados" (Configurações): baixar os próprios dados,
+ * empresas que recebem dados (subprocessadores), contato do encarregado
+ * (DPO), identificação da empresa, consentimento separado de marketing
+ * e canal de denúncia de direitos autorais. Dados da empresa ainda não
+ * preenchidos aparecem como [PREENCHER] — nada é inventado.
+ */
+
+const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
+  {
+    name: 'Supabase',
+    role: 'Banco de dados (servidores na região de São Paulo)',
+    data: 'Perfil, salas, mensagens, DMs, presença, denúncias e registros do app',
+  },
+  {
+    name: 'Cloudinary',
+    role: 'Armazenamento de imagens e áudios',
+    data: 'Fotos de perfil/capa/Momento e áudios de mensagens de voz que você envia',
+  },
+  {
+    name: 'LiveKit',
+    role: 'Transmissão da voz ao vivo nas salas',
+    data: 'Áudio ao vivo da sala (não gravado) e identificação da conta na sala',
+  },
+  {
+    name: 'Google',
+    role: 'Login com conta Google (opcional)',
+    data: 'Nome, e-mail e foto da conta Google, só para identificar você no Fallou',
+  },
+  {
+    name: 'Vercel',
+    role: 'Hospedagem do aplicativo e das funções de servidor',
+    data: 'Registros técnicos de acesso (IP, navegador) gerados pela hospedagem',
+  },
+  {
+    name: 'PeerJS (rede de sinalização pública)',
+    role: 'Conexão de reserva da voz e chamada 1 a 1',
+    data: 'Identificação técnica da conexão; a voz vai direto entre os aparelhos',
+  },
+];
+
+interface MarketingConsent {
+  granted: boolean;
+  at: number;
+}
+
+function loadMarketingConsent(): MarketingConsent {
+  return store.getJson<MarketingConsent>(KEYS.marketingConsent, { granted: false, at: 0 });
+}
+
+const fill = (v: string) => (v.trim() ? v : '[PREENCHER]');
+
+export default function PrivacyPanel({
+  profile,
+  onClose,
+}: {
+  profile: Profile;
+  onClose: () => void;
+}) {
+  const [marketing, setMarketing] = useState<MarketingConsent>(loadMarketingConsent);
+  const [exporting, setExporting] = useState(false);
+  const [exported, setExported] = useState(false);
+
+  const toggleMarketing = () => {
+    const next: MarketingConsent = { granted: !marketing.granted, at: Date.now() };
+    store.setJson(KEYS.marketingConsent, next);
+    setMarketing(next);
+  };
+
+  const exportData = async () => {
+    setExporting(true);
+    try {
+      await downloadMyData(profile.uid);
+      setExported(true);
+    } finally {
+      setExporting(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={onClose}>
+      <div
+        className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-5 pb-8"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <p className="text-base font-bold text-paper">Privacidade e seus dados</p>
+        <p className="mt-1 text-sm text-faint/80">
+          Seus direitos pela LGPD: acessar, baixar, corrigir e apagar seus dados.
+        </p>
+
+        <button
+          onClick={exportData}
+          disabled={exporting}
+          data-testid="privacy-export-btn"
+          className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-50"
+        >
+          {exporting ? 'Preparando arquivo…' : 'Baixar meus dados (JSON)'}
+        </button>
+        {exported && (
+          <p className="mt-2 text-center text-xs text-faint/70">
+            Arquivo gerado neste aparelho. Ele contém seus dados pessoais — guarde com cuidado.
+          </p>
+        )}
+        <p className="mt-2 text-xs leading-relaxed text-faint/70">
+          Para apagar sua conta e seus dados, use "Excluir minha conta" nas Configurações. Para
+          corrigir dados do perfil, edite na aba Eu.
+        </p>
+
+        <h3 className="mt-6 text-sm font-bold text-paper">Empresas que recebem dados</h3>
+        <p className="mt-1 text-xs text-faint/70">
+          Provedores que processam dados só para o app funcionar. Não vendemos dados pessoais.
+        </p>
+        <ul className="mt-2 space-y-2">
+          {SUBPROCESSORS.map((s) => (
+            <li key={s.name} className="rounded-2xl bg-paper/5 p-3">
+              <p className="text-sm font-bold text-paper">{s.name}</p>
+              <p className="text-xs text-faint/80">{s.role}</p>
+              <p className="mt-0.5 text-xs text-faint/70">Recebe: {s.data}</p>
+            </li>
+          ))}
+        </ul>
+
+        <h3 className="mt-6 text-sm font-bold text-paper">Mensagens de divulgação (marketing)</h3>
+        <label className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/5 p-3">
+          <input
+            type="checkbox"
+            data-testid="privacy-marketing-consent"
+            checked={marketing.granted}
+            onChange={toggleMarketing}
+            className="mt-0.5 h-5 w-5 shrink-0 accent-violet-500"
+          />
+          <span className="text-sm leading-relaxed text-paper">
+            Quero receber novidades e divulgações do Fallou.
+            <span className="block text-xs text-faint/70">
+              Consentimento separado e opcional — não afeta avisos importantes da sua conta nem
+              as notificações que você ativou. Você pode desligar aqui a qualquer momento.
+              {marketing.at > 0 &&
+                ` Última escolha registrada em ${new Date(marketing.at).toLocaleString('pt-BR')}.`}
+            </span>
+          </span>
+        </label>
+
+        <h3 className="mt-6 text-sm font-bold text-paper">Denúncia de direitos autorais</h3>
+        <p className="mt-1 text-xs leading-relaxed text-faint/80">
+          Se alguém publicou sua foto, música, texto ou outra obra sem permissão, denuncie pelo
+          perfil ou pela publicação (opção "Denunciar" → "Direitos autorais") ou fale com o
+          suporte informando o link/UID do conteúdo e a prova de que a obra é sua. Analisamos e
+          removemos o conteúdo que violar direitos de terceiros.
+        </p>
+
+        <h3 className="mt-6 text-sm font-bold text-paper">Responsável e contato de privacidade</h3>
+        <div className="mt-2 space-y-1 rounded-2xl bg-paper/5 p-3 text-sm text-paper/90">
+          <p>Empresa: {fill(COMPANY_LEGAL_NAME)}</p>
+          <p>CNPJ: {fill(COMPANY_CNPJ)}</p>
+          <p>Endereço: {fill(COMPANY_ADDRESS)}</p>
+          <p>Encarregado de dados (DPO): {fill(DPO_NAME)}</p>
+          <p>E-mail de privacidade: {fill(DPO_EMAIL)}</p>
+          <p>
+            Suporte:{' '}
+            {SUPPORT_WHATSAPP || SUPPORT_EMAIL
+              ? [SUPPORT_WHATSAPP && `WhatsApp ${SUPPORT_WHATSAPP}`, SUPPORT_EMAIL]
+                  .filter(Boolean)
+                  .join(' • ')
+              : '[PREENCHER]'}
+          </p>
+        </div>
+
+        <button
+          onClick={onClose}
+          className="mt-5 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+        >
+          Fechar
+        </button>
+      </div>
+    </div>
+  );
+}

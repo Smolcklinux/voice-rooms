@@ -4,6 +4,7 @@ import { findAccessory, LEVEL_FRAME_DAYS } from './accessories';
 import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
+import { isAppOwner } from './staff';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -209,7 +210,9 @@ export interface BlockedUser {
 
 export function loadBlocked(): BlockedUser[] {
   const list = store.getJson<BlockedUser[]>(KEYS.blocked, []);
-  return Array.isArray(list) ? list : [];
+  // Imunidade do UID 1: bloqueio antigo contra o dono do app é ignorado
+  // (ele nunca some da sala/chat de quem o bloqueou antes da regra).
+  return (Array.isArray(list) ? list : []).filter((b) => !isAppOwner(b.uid));
 }
 
 function saveBlocked(list: BlockedUser[]): void {
@@ -221,6 +224,7 @@ export function loadBlockedUids(): Set<string> {
 }
 
 export function isBlocked(uid: string): boolean {
+  if (isAppOwner(uid)) return false; // o dono do app não pode ser bloqueado
   return loadBlockedUids().has(uid);
 }
 
@@ -231,6 +235,9 @@ export function isBlocked(uid: string): boolean {
  * visão local). Espelha na nuvem quando configurado (best-effort).
  */
 export async function blockUser(c: Contact, myUid: string): Promise<void> {
+  // Imunidade do UID 1: bloquear o dono do app não faz nada (nem local,
+  // nem na nuvem) — ele não some da sala nem é barrado na porta dela.
+  if (isAppOwner(c.uid)) return;
   recordContact(c);
   const list = loadBlocked();
   if (!list.some((b) => b.uid === c.uid)) {
@@ -261,6 +268,7 @@ export async function refreshBlockedFromCloud(myUid: string): Promise<BlockedUse
   const map = new Map<string, BlockedUser>();
   for (const b of loadBlocked()) map.set(b.uid, b);
   for (const c of cloud) {
+    if (isAppOwner(c.uid)) continue; // bloqueio contra o UID 1 não volta da nuvem
     if (!map.has(c.uid)) {
       map.set(c.uid, {
         uid: c.uid,
@@ -429,6 +437,10 @@ export interface MomentPost {
   likedByMe: boolean;
   views: number;
   comments: MomentComment[];
+  /** Removido pela staff (soft-delete, migração 020): some do feed. */
+  hidden?: boolean;
+  hiddenAt?: number;
+  hiddenBy?: string;
 }
 
 export function loadMomentsLocal(): MomentPost[] {
@@ -464,11 +476,16 @@ export function mergeMomentComments(a: MomentComment[], b: MomentComment[]): Mom
 export async function listMoments(myUid: string): Promise<MomentPost[]> {
   const local = loadMomentsLocal();
   const cloud = await db.listMomentsOnCloud();
+  // Posts removidos pela staff (soft-delete, migração 020) somem do feed
+  // mesmo se ainda estiverem no espelho local deste aparelho — junto com
+  // curtidas e comentários, que só aparecem dentro do post.
+  const hiddenIds = new Set(await db.listHiddenMomentIdsOnCloud());
   const liked = likedIds();
   const blocked = loadBlockedUids();
   const map = new Map<string, MomentPost>();
   for (const p of [...(cloud ?? []), ...local]) {
     if (blocked.has(p.uid)) continue;
+    if (p.hidden || hiddenIds.has(p.id)) continue;
     const prev = map.get(p.id);
     map.set(p.id, {
       ...p,
@@ -484,7 +501,7 @@ export async function listMoments(myUid: string): Promise<MomentPost[]> {
 }
 
 export function listMyMoments(uid: string): MomentPost[] {
-  return loadMomentsLocal().filter((p) => p.uid === uid);
+  return loadMomentsLocal().filter((p) => p.uid === uid && !p.hidden);
 }
 
 export async function createMoment(
@@ -631,6 +648,13 @@ export function spendCrystals(n: number): boolean {
   w.totalCrystalsSpent += n;
   saveWallet(w);
   return true;
+}
+
+/** Soma cristais (entrega do painel /pn, migração 020). */
+export function addCrystals(n: number): void {
+  const w = loadWallet();
+  w.crystals = Math.max(0, w.crystals + Math.floor(n));
+  saveWallet(w);
 }
 
 /** Soma ouros (moeda do jogo: presentes, tarefas e recompensas). */
@@ -1154,8 +1178,11 @@ export function recordCallNote(uid: string, text: string, fromUid: string): DmMe
  * ou carteira — só DMs.
  */
 export async function deleteAllMyDMs(uid: string): Promise<void> {
-  // Local: threads de DM zeradas + não lidas de DM zeradas.
-  store.setJson(KEYS.dmThreads, {});
+  // Local: threads de DM zeradas + não lidas de DM zeradas. O canal
+  // oficial (thread do UID 0, Fallou Oficial) fica — excluir conversas
+  // apaga DMs com pessoas, não os avisos do app.
+  const officialThread = loadDmThread('0');
+  store.setJson(KEYS.dmThreads, officialThread.length > 0 ? { '0': officialThread } : {});
   const unread = loadUnread();
   let changed = false;
   for (const key of Object.keys(unread)) {

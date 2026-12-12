@@ -4,6 +4,7 @@ import type { ChatMessage, GiftEvent, Profile, WireMessage } from '../types';
 import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
+import { isAppOwner, OWNER_UID } from '../staff';
 import type { LeaderboardEntry, PeerState } from '../voice';
 import { fetchLiveKitToken } from './tokens';
 import type { TokenFailureReason } from './tokens';
@@ -254,16 +255,19 @@ export class LiveKitEngine implements MediaEngine {
 
   hostMute(peerId: string): void {
     if (!this.isHost) return;
+    if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'mute', targetId: peerId }, [peerId]);
   }
 
   hostKick(peerId: string): void {
     if (!this.isHost || peerId === this.selfIdentity) return;
+    if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'kick', targetId: peerId }, [peerId]);
   }
 
   removeFromStage(peerId: string): void {
     if (!this.isHost || peerId === this.selfIdentity) return;
+    if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'stage-remove', peerId });
   }
 
@@ -457,6 +461,7 @@ export class LiveKitEngine implements MediaEngine {
         // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
         // o participante na hora, sem reentrar na sala.
         if (msg.peerId === this.selfIdentity) break;
+        if (sender && sender.identity !== msg.peerId) break; // visual só dito pelo dono
         this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag, wave: msg.wave, entryEffect: msg.entryEffect });
         this.emit();
         break;
@@ -471,18 +476,19 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'mute': {
-        if (msg.targetId === this.selfIdentity) {
+        // Imunidade do UID 1: ordem de silenciar é ignorada pelo dono do app.
+        if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.setMic(false);
           this.pushSystem('O host te mutou');
         }
         break;
       }
       case 'kick': {
-        if (msg.targetId === this.selfIdentity) this.cb.onKicked();
+        if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onKicked();
         break;
       }
       case 'stage-remove': {
-        if (msg.peerId === this.selfIdentity) {
+        if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
         }
@@ -490,9 +496,12 @@ export class LiveKitEngine implements MediaEngine {
       }
       case 'seat': {
         if (msg.seat === -1) {
-          if (msg.peerId === this.selfIdentity) this.cb.onStageDenied();
+          // O UID 1 nunca é negado — ele sobe direto, sem aprovação.
+          if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onStageDenied();
           break;
         }
+        // Host não joga o UID 1 para a plateia (assento 8+) por mensagem.
+        if (msg.peerId === `fallou-${OWNER_UID}` && msg.seat >= 8 && sender?.identity !== msg.peerId) break;
         this.seatByUid.set(msg.peerId, msg.seat);
         if (msg.peerId === this.selfIdentity) this.cb.onSeatGranted?.(msg.seat);
         this.emit();

@@ -6,6 +6,27 @@
 /** Cargos da staff, por UID. */
 export type StaffRole = 'oficial' | 'dono' | 'superadmin' | 'admin' | 'moderador' | 'staff';
 
+/** UID do dono do app (Gabriel) — a conta mais privilegiada. */
+export const OWNER_UID = '1';
+
+/** Explicação curta mostrada quando uma ação é barrada pela imunidade. */
+export const OWNER_IMMUNITY_NOTICE =
+  'O dono do app (UID 1) não pode ser silenciado, removido do palco, expulso nem bloqueado.';
+
+/**
+ * Imunidade do UID 1 (pedido do Gabriel): ninguém — dono da sala, host,
+ * moderador, admin ou usuário comum — pode silenciar o microfone dele,
+ * removê-lo do palco/cadeira, expulsá-lo da sala, bloqueá-lo ou baní-lo.
+ * A regra é aplicada em camadas: interface (botões somem/desativam),
+ * envio (SDK e motores não mandam a ordem), recebimento (o cliente do
+ * UID 1 ignora ordem de mute/kick/remover de qualquer um) e banco
+ * (migração 023). O UID 1 continua podendo fazer tudo nos outros, e sai
+ * da sala / desce do palco quando quiser (ação própria nunca é barrada).
+ */
+export function isAppOwner(uid: string | number | undefined | null): boolean {
+  return uid !== undefined && uid !== null && String(uid) === OWNER_UID;
+}
+
 /** TAG que o UID 1 escolhe exibir (só ele tem o seletor): 'none' esconde a TAG. */
 export type DisplayTagId = 'oficial' | 'admin' | 'staff' | 'moderador' | 'none';
 

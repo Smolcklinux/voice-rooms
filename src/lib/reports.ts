@@ -11,12 +11,17 @@ import * as db from './db';
  * A análise das denúncias (Moderação) é só do administrador (Gabriel).
  */
 
-export type ReportReason = 'spam' | 'assedio' | 'conteudo' | 'outro';
+export type ReportReason = 'spam' | 'assedio' | 'conteudo' | 'direitos-autorais' | 'outro';
 
 export const REPORT_REASONS: { value: ReportReason; label: string; hint: string }[] = [
   { value: 'spam', label: 'Spam', hint: 'Propaganda, links suspeitos ou flood' },
   { value: 'assedio', label: 'Assédio', hint: 'Ofensas, ameaças ou perseguição' },
   { value: 'conteudo', label: 'Conteúdo impróprio', hint: 'Fotos, vídeos ou falas impróprias' },
+  {
+    value: 'direitos-autorais',
+    label: 'Direitos autorais',
+    hint: 'Uso da minha foto, música, texto ou obra sem permissão',
+  },
   { value: 'outro', label: 'Outro', hint: 'Outro motivo — descreva abaixo' },
 ];
 

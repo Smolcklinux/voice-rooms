@@ -1,0 +1,84 @@
+/* Tela de banimento/suspensão — modelo enviado pelo Gabriel em
+   2026-12-12 (fallou_pet_triste_banimento), adaptado às cores e aos
+   dados reais do app. Animações do HTML do zip: suspiro, fungada e
+   aura respirando; as lágrimas caem num canvas (BannedScreen.tsx). */
+
+.banned-screen {
+  background: radial-gradient(circle at 50% 10%, #261224 0%, #101420 55%, #080a12 100%);
+}
+
+.banned-stage {
+  background: linear-gradient(to bottom, #1e132b, #151728 55%, #121722);
+}
+
+.banned-card {
+  background: rgba(27, 34, 48, 0.88);
+  backdrop-filter: blur(16px);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+}
+
+@keyframes banned-sad-sigh {
+  0%,
+  100% {
+    transform: translateY(0) rotate(0deg) scale(1);
+  }
+  35% {
+    transform: translateY(5px) rotate(-2.5deg) scale(0.985, 0.96);
+  }
+  55% {
+    transform: translateY(6px) rotate(-2deg) scale(0.98, 0.955);
+  }
+  80% {
+    transform: translateY(1px) rotate(1deg) scale(1);
+  }
+}
+
+@keyframes banned-sad-sniffle {
+  0%,
+  42%,
+  58%,
+  100% {
+    transform: translateX(0);
+  }
+  46% {
+    transform: translateX(-1.5px);
+  }
+  50% {
+    transform: translateX(1.5px);
+  }
+  54% {
+    transform: translateX(-1px);
+  }
+}
+
+@keyframes banned-aura-breathe {
+  0%,
+  100% {
+    opacity: 0.45;
+    transform: scale(0.95);
+  }
+  50% {
+    opacity: 0.8;
+    transform: scale(1.06);
+  }
+}
+
+.banned-sad-pet {
+  animation: banned-sad-sigh 3.6s ease-in-out infinite;
+}
+
+.banned-sniffle {
+  animation: banned-sad-sniffle 3.6s ease-in-out infinite;
+}
+
+.banned-sad-aura {
+  animation: banned-aura-breathe 3.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .banned-sad-pet,
+  .banned-sniffle,
+  .banned-sad-aura {
+    animation: none !important;
+  }
+}

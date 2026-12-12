@@ -182,7 +182,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         .eq('code', roomCode)
         .maybeSingle();
       const ownerUid = (room as { owner_uid?: unknown } | null)?.owner_uid;
-      if (typeof ownerUid === 'number') {
+      // Imunidade do UID 1: bloqueio nunca barra o dono do app de entrar.
+      if (typeof ownerUid === 'number' && Number(uid) !== 1) {
         const { data: blocks } = await sb
           .from('blocked_users')
           .select('blocker_uid,blocked_uid')

@@ -26,6 +26,7 @@ import RoomEdit from './RoomEdit';
 import FollowList from './FollowList';
 import BlockedList from './BlockedList';
 import NotificationsPanel from './NotificationsPanel';
+import PrivacyPanel from './PrivacyPanel';
 import { loadNotifPrefs, pushStatus } from '../lib/push';
 import ModerationPanel from './ModerationPanel';
 import TasksPanel from './TasksPanel';
@@ -41,6 +42,7 @@ import {
   ShopPanel,
   SvipPanel,
 } from './EuPanels';
+import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
 
 interface EuTabProps {
   profile: Profile;
@@ -68,6 +70,7 @@ type Panel =
   | 'followers'
   | 'blocked'
   | 'notifications'
+  | 'privacy'
   | 'moderation'
   | 'avatar'
   | 'settings'
@@ -127,6 +130,12 @@ export default function EuTab({
   const [feedback, setFeedback] = useState<FeedbackItem[]>(() => loadFeedback());
   const [feedbackText, setFeedbackText] = useState('');
   const [refreshTick, setRefreshTick] = useState(0);
+  // Exclusão de conta (configurações): confirmação forte em dois passos.
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
+  const [deleteUnderstood, setDeleteUnderstood] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState('');
 
   const level = levelFromXp(profile.xp ?? 0);
   const wallet = loadWallet();
@@ -165,6 +174,30 @@ export default function EuTab({
   const showToast = (msg: string) => {
     setToast(msg);
     window.setTimeout(() => setToast(''), 2600);
+  };
+
+  const openDeleteAccount = () => {
+    setPanel('none');
+    setDeleteStep(1);
+    setDeleteUnderstood(false);
+    setDeleteError('');
+    setDeleteOpen(true);
+  };
+
+  const confirmDeleteAccount = async () => {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError('');
+    const result = await deleteAccount(profile.uid);
+    setDeleteBusy(false);
+    if (!result.ok) {
+      // Falhou na nuvem: nada foi apagado, a conta continua logada.
+      setDeleteError(result.error);
+      return;
+    }
+    setDeleteOpen(false);
+    // Mesmo caminho de "Sair da conta": volta para a tela de login.
+    onLogout();
   };
 
   const openVisitors = async () => {
@@ -532,6 +565,18 @@ export default function EuTab({
                 </span>
               </span>
             </button>
+            <button
+              onClick={() => setPanel('privacy')}
+              className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
+            >
+              <Icon name="shield" size={20} className="text-mist" />
+              <span className="flex-1">
+                <span className="block font-bold text-paper">Privacidade e seus dados</span>
+                <span className="block text-sm text-faint/70">
+                  Baixar meus dados, empresas parceiras e contato
+                </span>
+              </span>
+            </button>
             {profile.isAdmin && (
               <button
                 onClick={() => setPanel('moderation')}
@@ -551,11 +596,135 @@ export default function EuTab({
               Sair da conta
             </button>
             <button
+              onClick={openDeleteAccount}
+              data-testid="eu-delete-account-btn"
+              className="mt-2 w-full rounded-xl bg-red-500/10 py-3 text-sm font-bold text-red-400 ring-1 ring-red-500/30 active:scale-95"
+            >
+              Excluir minha conta
+            </button>
+            <button
               onClick={() => setPanel('none')}
               className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
             >
               Fechar
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* exclusão de conta: confirmação forte em dois passos */}
+      {deleteOpen && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70"
+          onClick={() => {
+            if (!deleteBusy) setDeleteOpen(false);
+          }}
+        >
+          <div
+            className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-5 pb-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {accountDeletionBlockReason(profile.uid) ? (
+              <>
+                <p className="text-base font-bold text-paper">Excluir minha conta</p>
+                <p className="mt-3 text-sm leading-relaxed text-mist/80">
+                  {accountDeletionBlockReason(profile.uid)}
+                </p>
+                <button
+                  onClick={() => setDeleteOpen(false)}
+                  data-testid="eu-delete-close"
+                  className="mt-5 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                >
+                  Entendi
+                </button>
+              </>
+            ) : deleteStep === 1 ? (
+              <>
+                <p className="text-base font-bold text-paper">Excluir minha conta</p>
+                <p className="mt-2 text-sm leading-relaxed text-mist/80">
+                  Você está prestes a apagar sua conta do Fallou Chat Voice{' '}
+                  <span className="font-bold text-paper">para sempre</span>. Some tudo, sem volta:
+                </p>
+                <ul className="mt-3 space-y-1.5 text-sm leading-relaxed text-mist/80">
+                  <li>• Seu perfil, foto, nome e UID {profile.uid}</li>
+                  <li>• Sua sala e as mensagens dela</li>
+                  <li>• Suas mensagens privadas e conversas</li>
+                  <li>• Suas publicações, curtidas e comentários do Momento</li>
+                  <li>• Seguidores, amigos e pessoas que você segue</li>
+                  <li>• Presentes, tarefas, bloqueios e denúncias feitas por você</li>
+                  <li>• Saldo de cristais e ouros e todos os itens da mochila</li>
+                </ul>
+                <p className="mt-3 text-sm leading-relaxed text-mist/80">
+                  Não dá para recuperar depois. Se um dia voltar, será uma conta nova, do zero.
+                </p>
+                <button
+                  onClick={() => setDeleteStep(2)}
+                  data-testid="eu-delete-continue"
+                  className="mt-5 w-full rounded-xl bg-red-500/10 py-3 text-sm font-bold text-red-400 ring-1 ring-red-500/40 active:scale-95"
+                >
+                  Continuar para excluir
+                </button>
+                <button
+                  onClick={() => setDeleteOpen(false)}
+                  data-testid="eu-delete-cancel"
+                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                >
+                  Cancelar, manter minha conta
+                </button>
+              </>
+            ) : (
+              <>
+                <p className="text-base font-bold text-paper">Tem certeza absoluta?</p>
+                <p className="mt-2 text-sm leading-relaxed text-mist/80">
+                  Ao tocar em "Excluir para sempre", sua conta e seus dados são apagados dos servidores e
+                  deste aparelho na hora. Essa ação{' '}
+                  <span className="font-bold text-paper">não pode ser desfeita</span>.
+                </p>
+                <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-ink/40 px-4 py-3 ring-1 ring-paper/10">
+                  <input
+                    type="checkbox"
+                    data-testid="eu-delete-checkbox"
+                    checked={deleteUnderstood}
+                    onChange={(e) => setDeleteUnderstood(e.target.checked)}
+                    className="mt-0.5 h-5 w-5 shrink-0 accent-red-500"
+                  />
+                  <span className="text-sm leading-relaxed text-mist/80">
+                    Entendi que minha conta, meus dados, meu saldo e meus itens serão apagados para sempre.
+                  </span>
+                </label>
+                {deleteError && (
+                  <p data-testid="eu-delete-error" className="mt-3 text-sm leading-relaxed text-red-400">
+                    {deleteError}
+                  </p>
+                )}
+                <button
+                  onClick={() => void confirmDeleteAccount()}
+                  data-testid="eu-delete-confirm"
+                  disabled={!deleteUnderstood || deleteBusy}
+                  className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-40"
+                >
+                  {deleteBusy ? 'Excluindo sua conta...' : 'Excluir para sempre'}
+                </button>
+                <button
+                  onClick={() => {
+                    setDeleteStep(1);
+                    setDeleteError('');
+                  }}
+                  disabled={deleteBusy}
+                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-40"
+                >
+                  Voltar
+                </button>
+                <button
+                  onClick={() => setDeleteOpen(false)}
+                  data-testid="eu-delete-cancel"
+                  disabled={deleteBusy}
+                  className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95 disabled:opacity-40"
+                >
+                  Cancelar, manter minha conta
+                </button>
+              </>
+            )}
           </div>
         </div>
       )}
@@ -801,6 +970,9 @@ export default function EuTab({
       )}
       {panel === 'notifications' && (
         <NotificationsPanel me={profile} onClose={() => setPanel('none')} />
+      )}
+      {panel === 'privacy' && (
+        <PrivacyPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'moderation' && (
         <ModerationPanel me={profile} onClose={() => setPanel('none')} />

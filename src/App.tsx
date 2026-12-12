@@ -8,10 +8,15 @@ import {
   refreshGoogleProfilePhoto,
   signOutFromCloud,
   syncSessionProfileToCloud,
+  needsTermsAcceptance,
+  recordTermsAcceptance,
 } from './lib/auth';
 import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { isBlockedByCloud, getPeerIdOnCloud, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp } from './lib/db';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { redeemPendingGrants } from './lib/admin';
+import BannedScreen from './components/BannedScreen';
+import TermsGate from './components/TermsGate';
 import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
@@ -28,6 +33,7 @@ import RoomInviteModal from './components/RoomInviteModal';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
+import { isAppOwner } from './lib/staff';
 import AuthScreen from './components/AuthScreen';
 import CompleteProfile from './components/CompleteProfile';
 import { isProfileIncomplete } from './lib/profile';
@@ -133,6 +139,72 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
 
+  /* ---------------- banimento + entregas do painel /pn (migração 020) ----------------
+   * Checa na abertura, 1x por minuto (mesmo ritmo do heartbeat de
+   * presença) e ao voltar para a aba: se foi banido, cai na tela de
+   * banido na hora (sai da sala/voz — kick em até ~1 minuto). Sem ban,
+   * resgata entregas pendentes (moldura/cristais) e avisa. O UID 1 é
+   * isento da tela de banido (o painel já impede bani-lo; é a trava
+   * contra ele se trancar fora do próprio app). */
+  const [banInfo, setBanInfo] = useState<BanInfo | null>(null);
+  // Aceite dos Termos registrado (data/hora/versão): conta antiga ou
+  // versão nova dos textos pede novo aceite antes de entrar.
+  const [termsTick, setTermsTick] = useState(0);
+  const [grantToast, setGrantToast] = useState('');
+  useEffect(() => {
+    if (!profile) {
+      setBanInfo(null);
+      return;
+    }
+    let alive = true;
+    const check = async () => {
+      const ban = profile.uid === '1' ? null : await getBanStatus(profile.uid);
+      if (!alive) return;
+      setBanInfo(ban);
+      if (ban) return;
+      // Remoção de foto pela staff (migração 020): limpa a foto/capa
+      // locais para a removida não voltar pelo sync, registra que este
+      // aparelho aplicou e avisa a pessoa.
+      const removal = await getPhotoRemovalStatus(profile.uid);
+      if (
+        alive &&
+        removal !== null &&
+        !removal.avatarUrl &&
+        removal.coverPhotos.length === 0 &&
+        !photoRemovalAcknowledged(profile.uid, removal.removedAt)
+      ) {
+        const cur = profileRef.current;
+        if (cur && cur.uid === profile.uid && (cur.avatarUrl || (cur.coverPhotos?.length ?? 0) > 0)) {
+          const next = { ...cur, avatarUrl: undefined, coverPhotos: [] };
+          setProfile(next);
+          saveProfile(next);
+          setGrantToast('Sua foto de perfil foi removida pela moderação do Fallou.');
+          window.setTimeout(() => setGrantToast(''), 8000);
+        }
+        acknowledgePhotoRemoval(profile.uid, removal.removedAt);
+      }
+      const received = await redeemPendingGrants(profile.uid);
+      if (!alive || received.length === 0) return;
+      setGrantToast(`Você recebeu do Fallou Oficial: ${received.join(', ')}.`);
+      window.setTimeout(() => setGrantToast(''), 8000);
+    };
+    void check();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void check();
+    }, 60_000);
+    const onVisible = () => {
+      if (!document.hidden) void check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+    // só ao entrar/sair da conta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
 
@@ -226,6 +298,23 @@ export default function App() {
     if (!profile) return;
     setDmUnreadTotal(totalUnread());
     const off = subscribeDirectMessages(profile.uid, (msg) => {
+      // Canal oficial (Fallou Oficial, UID 0): entra na thread oficial,
+      // soma nas não lidas do canal e avisa como Fallou Oficial — nunca
+      // como DM do UID 1. Para o próprio UID 1 (ele transmitiu), só
+      // guarda o histórico, sem aviso nem contador.
+      if (msg.fromUid === OFFICIAL_UID) {
+        receiveDm(OFFICIAL_UID, msg);
+        if (profile.uid !== '1') {
+          bumpUnread('official');
+          setDmUnreadTotal(totalUnread());
+          setDmToast({ fromUid: OFFICIAL_UID, name: 'Fallou Oficial', text: msg.text });
+          window.setTimeout(() => {
+            setDmToast((cur) => (cur && cur.fromUid === OFFICIAL_UID ? null : cur));
+          }, 6000);
+        }
+        window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: OFFICIAL_UID } }));
+        return;
+      }
       if (isBlocked(msg.fromUid)) return;
       // Salva na thread local na hora (antes só somava as não lidas): a
       // DM aparece ao abrir a conversa sem precisar recarregar — mesmo
@@ -301,9 +390,26 @@ export default function App() {
     setTab('planeta');
   };
 
-  /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono. */
+  /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono,
+   * e quando estou banido (checagem na hora, além do vigia de 1 min). */
   const joinRoom = (room: RoomInfo, isHost: boolean) => {
-    if (isHost || !room.hostUid) {
+    if (profile && profile.uid !== '1') {
+      void getBanStatus(profile.uid).then((ban) => {
+        if (ban) {
+          setBanInfo(ban);
+          return;
+        }
+        joinRoomChecked(room, isHost);
+      });
+      return;
+    }
+    joinRoomChecked(room, isHost);
+  };
+
+  const joinRoomChecked = (room: RoomInfo, isHost: boolean) => {
+    // Imunidade do UID 1: bloqueio (antigo ou forjado) nunca barra o dono
+    // do app de entrar em qualquer sala.
+    if (isHost || !room.hostUid || isAppOwner(profile?.uid)) {
       setView({ kind: 'room', room, isHost });
       return;
     }
@@ -630,6 +736,13 @@ export default function App() {
     setCallUi((cur) => ({ ...cur, speaker: next }));
   };
 
+  // Kick do banimento: se cair na tela de banido no meio de uma chamada
+  // 1 a 1, encerra a chamada também (a sala já desmonta sozinha).
+  useEffect(() => {
+    if (banInfo && callUiRef.current.status !== 'idle') endCall('ended');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [banInfo]);
+
   // Peer persistente de chamadas 1 a 1: criado ao logar, destruído ao sair.
   useEffect(() => {
     if (!profile) return;
@@ -681,6 +794,12 @@ export default function App() {
     );
   }
 
+  // Banido (migração 020): a tela de banido substitui o app inteiro —
+  // inclusive a sala aberta (desmontar a sala é o kick da voz).
+  if (banInfo) {
+    return <BannedScreen ban={banInfo} onLogout={logout} />;
+  }
+
   // Perfil incompleto (ex.: primeiro login com Google, sem gênero/idade/
   // nome): tela "Complete seu cadastro" antes de entrar no app. Sem pular.
   if (isProfileIncomplete(profile)) {
@@ -691,6 +810,20 @@ export default function App() {
           updateProfile(next);
           void syncProfile(next);
         }}
+      />
+    );
+  }
+
+  // Aceite dos Termos/Política ainda não registrado nesta versão.
+  void termsTick;
+  if (needsTermsAcceptance(profile.uid)) {
+    return (
+      <TermsGate
+        onAccept={() => {
+          recordTermsAcceptance(profile.uid);
+          setTermsTick((t) => t + 1);
+        }}
+        onLogout={logout}
       />
     );
   }
@@ -739,6 +872,15 @@ export default function App() {
         <div className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {joinNotice}
         </div>
+      )}
+      {grantToast && (
+        <button
+          onClick={() => setGrantToast('')}
+          className="fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98]"
+        >
+          <span className="block text-xs font-bold opacity-60">Fallou Oficial</span>
+          <span className="block text-sm">{grantToast}</span>
+        </button>
       )}
       {tab === 'planeta' && (
         <Planet

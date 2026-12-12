@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { PeerState } from '../lib/voice';
 import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges } from './AdminBadge';
+import { isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
 
 /**
  * Folha de ações da cadeira — abre ao tocar numa cadeira (como o print do
@@ -17,6 +18,8 @@ interface SeatSheetProps {
   peer: PeerState | null; // ocupante (null = cadeira vazia)
   isSelf: boolean; // a cadeira é minha
   isHost: boolean;
+  /** Meu UID (imunidade: o UID 1 sobe mesmo em cadeira trancada). */
+  selfUid?: string;
   locked: boolean;
   audience: PeerState[];
   /** Convites para cadeira que eu (host) já enviei e aguardam resposta. */
@@ -73,6 +76,8 @@ function ActionButton({
 
 export default function SeatSheet(props: SeatSheetProps) {
   const { seat, peer, isSelf, isHost, locked, audience } = props;
+  const peerIsOwner = !!peer && !isSelf && isAppOwner(peer.meta.uid);
+  const lockedForMe = locked && !isAppOwner(props.selfUid);
   // "Convidar": o host escolhe quem da plateia convidar PARA ESTA cadeira.
   const [pickingInvite, setPickingInvite] = useState(false);
 
@@ -81,7 +86,7 @@ export default function SeatSheet(props: SeatSheetProps) {
     ? peer.meta.seat < 8
       ? 'No palco'
       : 'Na plateia'
-    : locked
+    : lockedForMe
       ? 'Cadeira trancada pelo host'
       : 'Cadeira livre';
 
@@ -165,6 +170,12 @@ export default function SeatSheet(props: SeatSheetProps) {
             </button>
           </div>
         ) : (
+          <>
+          {peerIsOwner && (
+            <p className="mt-4 rounded-xl bg-paper/10 px-3 py-2.5 text-xs font-bold leading-relaxed text-mist ring-1 ring-paper/20">
+              {OWNER_IMMUNITY_NOTICE}
+            </p>
+          )}
           <div className="mt-5 grid grid-cols-4 gap-3">
             {isHost && (
               <>
@@ -189,6 +200,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                   <ActionButton
                     icon="micOff"
                     label="Silenciar"
+                    disabled={peerIsOwner}
                     onClick={() => {
                       props.onMute(peer.meta.peerId);
                       props.onClose();
@@ -236,6 +248,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                     icon="leave"
                     label="Descer do palco"
                     danger
+                    disabled={peerIsOwner}
                     onClick={() => {
                       props.onTakeDown(peer.meta.peerId);
                       props.onClose();
@@ -249,8 +262,8 @@ export default function SeatSheet(props: SeatSheetProps) {
                 {!peer && (
                   <ActionButton
                     icon="mic"
-                    label={locked ? 'Trancada' : 'Subir'}
-                    disabled={locked}
+                    label={lockedForMe ? 'Trancada' : 'Subir'}
+                    disabled={lockedForMe}
                     onClick={() => {
                       props.onGoUp(seat);
                       props.onClose();
@@ -277,7 +290,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                     />
                     <ActionButton
                       icon="volumeOff"
-                      label="Silenciar"
+                      label="Silenciar p/ mim"
                       onClick={() => {
                         props.onMuteLocal(peer.meta.peerId);
                         props.onClose();
@@ -316,8 +329,9 @@ export default function SeatSheet(props: SeatSheetProps) {
               </>
             )}
           </div>
+          </>
         )}
-        {locked && !peer && (
+        {lockedForMe && !peer && (
           <p className="mt-4 text-center text-xs text-faint/60">
             Esta cadeira está trancada — só o host destranca.
           </p>

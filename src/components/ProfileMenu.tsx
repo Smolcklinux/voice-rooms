@@ -5,6 +5,7 @@ import { blockUser, isBlocked, unblockUser } from '../lib/social';
 import { getRemark, setRemark } from '../lib/remarks';
 import { Icon } from './icons';
 import ReportSheet from './ReportSheet';
+import { isAppOwner } from '../lib/staff';
 
 type View = 'menu' | 'nickname' | 'block-confirm' | 'report';
 
@@ -235,8 +236,9 @@ export default function ProfileMenu({
               ) : (
                 <button
                   onClick={() => setView('block-confirm')}
+                  disabled={isAppOwner(contact.uid)}
                   data-testid="profilemenu-block-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99] disabled:opacity-50"
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-red-300/90">
                     <Icon name="shield" size={17} />
@@ -244,7 +246,9 @@ export default function ProfileMenu({
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-bold text-red-300">Bloquear</span>
                     <span className="block text-xs text-faint/70">
-                      Não ver mais os posts e mensagens dele
+                      {isAppOwner(contact.uid)
+                        ? 'O dono do app não pode ser bloqueado'
+                        : 'Não ver mais os posts e mensagens dele'}
                     </span>
                   </span>
                 </button>

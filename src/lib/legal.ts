@@ -1,0 +1,250 @@
+/**
+ * Textos legais do Fallou Chat Voice (Termos de Uso e Política de
+ * Privacidade), exibidos na tela de acesso.
+ *
+ * Escritos para o app como ele é hoje: salas de voz ao vivo (só áudio),
+ * Supabase (banco), Cloudinary (imagens/áudios), LiveKit (voz), login com
+ * Google, DMs, fotos no Momento, presença online para amigos, notificações
+ * push, moderação com suspensão/banimento e itens virtuais com recarga
+ * simulada (sem pagamento real nesta versão).
+ *
+ * Não inventar número de WhatsApp/e-mail de suporte aqui: os textos falam
+ * em "canal de suporte indicado no app" até os dados reais serem definidos.
+ */
+
+export interface LegalSection {
+  heading: string;
+  paragraphs: string[];
+}
+
+export interface LegalDoc {
+  title: string;
+  updatedAt: string;
+  intro: string;
+  sections: LegalSection[];
+}
+
+export const LEGAL_UPDATED_AT = '12 de dezembro de 2026';
+
+/**
+ * Versão vigente dos Termos/Política (data da última atualização, ISO).
+ * O aceite do usuário é registrado com data, hora e esta versão
+ * (conta local + profiles.terms_* na nuvem, migração 022). Ao mudar os
+ * textos de forma relevante, atualize esta constante: quem aceitou uma
+ * versão anterior verá a folha de novo aceite na próxima abertura.
+ */
+export const LEGAL_VERSION = '2026-12-12';
+
+export const TERMS_DOC: LegalDoc = {
+  title: 'Termos de Uso',
+  updatedAt: LEGAL_UPDATED_AT,
+  intro:
+    'Estes Termos regulam o uso do Fallou Chat Voice, um aplicativo de salas de voz ao vivo, conversas e itens virtuais. Leia com atenção: ao criar uma conta ou continuar usando o app, você concorda com estes Termos e com a Política de Privacidade.',
+  sections: [
+    {
+      heading: '1. Aceitação e quem pode usar',
+      paragraphs: [
+        'Ao criar uma conta, entrar com Google ou e-mail, ou simplesmente continuar usando o Fallou Chat Voice, você aceita estes Termos de Uso e a Política de Privacidade. Se não concordar, não use o aplicativo.',
+        'O Fallou Chat Voice é um aplicativo exclusivamente para maiores de 18 anos. Ao criar a conta, você declara que tem 18 anos ou mais. Menores de 18 anos não podem criar conta nem usar o aplicativo, mesmo com autorização dos pais ou responsáveis. Informar idade falsa para burlar esta regra pode levar à suspensão ou ao banimento da conta, e contas identificadas como de menores de idade serão removidas.',
+        'Você declara que as informações fornecidas no cadastro (nome, e-mail, gênero e idade) são verdadeiras.',
+      ],
+    },
+    {
+      heading: '2. Sua conta',
+      paragraphs: [
+        'Você é responsável por manter sua senha em sigilo e por tudo o que acontece na sua conta. Não compartilhe sua senha com ninguém — nem mesmo com quem disser ser da equipe do Fallou. A equipe nunca pede sua senha.',
+        'É proibido se passar por outra pessoa, por outro usuário ou pela equipe do Fallou Chat Voice, bem como criar contas para burlar uma suspensão ou um banimento.',
+        'Cada usuário pode manter no máximo 1 sala própria por vez. O nome de exibição pode ser alterado no perfil; o gênero e a idade informados no cadastro não podem ser alterados depois, para proteger a confiança entre os usuários.',
+        'Se suspeitar que sua conta foi invadida ou usada por outra pessoa, avise a equipe pelo canal de suporte indicado no app o quanto antes.',
+      ],
+    },
+    {
+      heading: '3. Regras de conduta',
+      paragraphs: [
+        'O Fallou é um espaço de conversa entre pessoas. Ao usar as salas de voz, o chat, as mensagens privadas e o Momento, você se compromete a não:',
+        '• Assediar, ameaçar, perseguir, humilhar ou intimidar qualquer pessoa;',
+        '• Praticar discurso de ódio ou discriminação por raça, cor, etnia, religião, nacionalidade, gênero, orientação sexual, deficiência ou qualquer outra característica;',
+        '• Publicar, enviar ou solicitar conteúdo sexual envolvendo menores de idade, em qualquer forma. A tolerância é zero: a conta é banida permanentemente e o caso é denunciado às autoridades competentes, conforme a lei brasileira;',
+        '• Enviar conteúdo sexual não solicitado, nudez ou pornografia;',
+        '• Aplicar golpes, fraudes, esquemas de pirâmide, ou pedir dinheiro, senhas ou dados pessoais de outros usuários;',
+        '• Enviar spam, propaganda não autorizada ou mensagens em massa;',
+        '• Gravar, fotografar ou divulgar conversas de sala ou mensagens privadas de outras pessoas sem o consentimento delas;',
+        '• Tentar invadir, sobrecarregar, automatizar (robôs) ou abusar do serviço, explorar falhas, ou acessar contas e dados de terceiros;',
+        '• Violar qualquer lei brasileira ou direito de terceiros, incluindo direitos autorais sobre músicas, imagens e textos que você não tem permissão para usar.',
+        'Você é o único responsável pelo que fala nas salas e pelo que escreve ou publica no app.',
+      ],
+    },
+    {
+      heading: '4. Conteúdo que você publica',
+      paragraphs: [
+        'As fotos, mensagens, áudios e publicações que você envia continuam sendo seus. Ao publicar no Fallou, você concede à equipe uma licença gratuita e não exclusiva para armazenar, exibir e transmitir esse conteúdo dentro do aplicativo, apenas na medida necessária para o app funcionar (por exemplo, mostrar sua foto de perfil e suas publicações do Momento para outros usuários).',
+        'Você garante que tem o direito de publicar o conteúdo que envia e que ele não viola estes Termos nem direitos de terceiros.',
+        'A equipe pode remover, sem aviso prévio, conteúdo ou foto de perfil que viole estes Termos ou a lei, bem como restringir a visibilidade de publicações denunciadas enquanto analisa o caso.',
+      ],
+    },
+    {
+      heading: '5. Moderação e sanções',
+      paragraphs: [
+        'O Fallou Chat Voice conta com moderação. O dono de cada sala pode mutar e expulsar participantes da própria sala. Além disso, a equipe do app pode aplicar, conforme a gravidade e a repetição da conduta:',
+        '• Advertência;',
+        '• Remoção de conteúdo, foto ou publicação;',
+        '• Suspensão temporária da conta, pelo prazo informado na tela de suspensão;',
+        '• Banimento permanente da conta.',
+        'Quando sua conta for suspensa ou banida, você verá o motivo e a data da sanção na tela do aplicativo. Se acreditar que houve engano, pode solicitar revisão (apelação) pelo canal de suporte indicado no app, informando seu UID e o número do protocolo exibido na tela.',
+        'Denúncias podem ser feitas dentro do aplicativo. A equipe analisa as denúncias e pode agir mesmo sem denúncia prévia quando identificar violação destes Termos.',
+      ],
+    },
+    {
+      heading: '6. Itens virtuais: cristais, ouros, molduras e efeitos',
+      paragraphs: [
+        'Cristais, ouros, molduras, balões de chat, ondas sonoras, efeitos de entrada e demais itens do app são itens virtuais, para uso exclusivamente dentro do Fallou Chat Voice. Eles não têm valor monetário fora do aplicativo, não podem ser trocados por dinheiro e não podem ser vendidos ou transferidos entre usuários fora dos mecanismos do próprio app.',
+        'Nesta versão, a recarga de cristais é simulada: nenhum pagamento real é feito e nenhuma cobrança acontece. Se uma forma de pagamento real for lançada no futuro, ela será anunciada no app com suas próprias condições antes de qualquer cobrança.',
+        'Itens com prazo (como molduras e efeitos comprados por 1, 3, 7 ou 31 dias) expiram ao fim do período escolhido na compra e saem da sua mochila; para usar de novo, é preciso adquirir novamente. Itens virtuais já entregues, usados ou expirados não são reembolsados em cristais ou ouros, salvo erro comprovado do aplicativo.',
+        'A equipe pode ajustar catálogo, preços em cristais/ouros, recompensas de tarefas e regras de itens virtuais a qualquer momento, sem que isso gere direito a indenização. Itens obtidos por falha, abuso ou fraude podem ser removidos.',
+        'Quando houver pagamento real (assinatura ou compra de cristais), valerão estas regras, anunciadas antes da primeira cobrança: (a) arrependimento em até 7 dias corridos da compra feita fora de estabelecimento comercial, conforme o art. 49 do Código de Defesa do Consumidor, com devolução integral do valor pago pelo mesmo meio de pagamento, descontado apenas o que já tiver sido consumido de forma irreversível quando a lei permitir; (b) assinatura com renovação automática só será cobrada se isso estiver avisado de forma clara antes da contratação, com o valor e a data da próxima cobrança, e o cancelamento poderá ser feito no próprio aplicativo, em poucos toques, sem precisar falar com atendente — cancelar impede as próximas cobranças e mantém o acesso até o fim do período já pago; (c) o preço mostrado é o preço final, sem taxas escondidas; qualquer imposto ou taxa incluída será discriminada antes do pagamento.',
+      ],
+    },
+    {
+      heading: '7. Salas de voz',
+      paragraphs: [
+        'As salas são de áudio ao vivo. O aplicativo não grava o áudio das salas. Mesmo assim, trate a conversa como pública: qualquer participante pode ouvir o que você fala, e a equipe não controla o que terceiros fazem fora do app.',
+        'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos, para não sobrecarregar o serviço.',
+        'Ao subir no palco, você autoriza o uso do seu microfone para transmitir sua voz aos participantes da sala enquanto estiver nela.',
+      ],
+    },
+    {
+      heading: '8. Disponibilidade do serviço',
+      paragraphs: [
+        'O Fallou Chat Voice é oferecido "como está" e "conforme disponível". A equipe trabalha para manter o app funcionando, mas não garante disponibilidade ininterrupta: podem ocorrer manutenções, falhas, limites dos planos dos provedores de infraestrutura e interrupções fora do nosso controle.',
+        'Funções podem ser alteradas, suspensas ou encerradas. Quando uma mudança relevante afetar o uso, a equipe buscará avisar dentro do aplicativo.',
+      ],
+    },
+    {
+      heading: '9. Responsabilidade',
+      paragraphs: [
+        'Na máxima medida permitida pela lei brasileira, a equipe do Fallou não se responsabiliza por condutas, falas ou conteúdos de usuários, por encontros ou negócios feitos entre usuários fora do app, nem por danos decorrentes de uso indevido da sua conta por terceiros com a sua senha.',
+        'Nada nestes Termos exclui ou limita direitos que a lei brasileira garante a você e que não podem ser afastados por contrato, incluindo os direitos do Código de Defesa do Consumidor quando aplicáveis.',
+      ],
+    },
+    {
+      heading: '10. Alterações destes Termos',
+      paragraphs: [
+        'Estes Termos podem ser atualizados para refletir mudanças no aplicativo ou na lei. A data da última atualização fica no topo desta tela. Mudanças relevantes serão avisadas no aplicativo. Continuar usando o app após a atualização significa aceitar os novos Termos; se não concordar, você pode deixar de usar o serviço e excluir a conta nas configurações do aplicativo (aba Eu → engrenagem → Excluir minha conta).',
+      ],
+    },
+    {
+      heading: '11. Lei aplicável e foro',
+      paragraphs: [
+        'Estes Termos são regidos pelas leis da República Federativa do Brasil, incluindo o Marco Civil da Internet (Lei nº 12.965/2014), a Lei Geral de Proteção de Dados (Lei nº 13.709/2018) e, quando aplicável, o Código de Defesa do Consumidor (Lei nº 8.078/1990).',
+        'Eventuais disputas serão resolvidas no foro do domicílio do usuário, quando a lei assim determinar; nos demais casos, no foro competente segundo a legislação brasileira.',
+      ],
+    },
+    {
+      heading: '12. Quem oferece o serviço e contato',
+      paragraphs: [
+        'O Fallou Chat Voice é oferecido por [PREENCHER: razão social ou nome do MEI], CNPJ [PREENCHER], com endereço em [PREENCHER: endereço completo].',
+        'Dúvidas sobre estes Termos, denúncias e apelações de sanções podem ser enviadas pelo canal de suporte indicado no aplicativo (WhatsApp ou Gmail exibidos nas telas de suporte e de suspensão).',
+      ],
+    },
+  ],
+};
+
+export const PRIVACY_DOC: LegalDoc = {
+  title: 'Política de Privacidade',
+  updatedAt: LEGAL_UPDATED_AT,
+  intro:
+    'Esta Política explica, em linguagem simples, quais dados pessoais o Fallou Chat Voice coleta, para que usa, com quem compartilha para funcionar e quais são os seus direitos, conforme a Lei Geral de Proteção de Dados (LGPD — Lei nº 13.709/2018).',
+  sections: [
+    {
+      heading: '1. Quais dados coletamos',
+      paragraphs: [
+        'Dados de cadastro: nome de exibição, e-mail, gênero, idade ou faixa etária, interesses, idioma e vibe escolhidos, e o número de identificação da conta (UID).',
+        'Foto de perfil, fotos de capa e fotos publicadas no Momento, quando você decide enviá-las.',
+        'Conteúdo das conversas: mensagens do chat das salas, mensagens privadas (DMs), mensagens de voz que você grava e envia, publicações e comentários do Momento, presentes enviados e recebidos.',
+        'Presença: o horário do seu último acesso, para mostrar aos seus amigos (quem você segue e que segue você) se você está online ou quando esteve online pela última vez. Quem não é seu amigo não vê essa informação.',
+        'Dados de uso: salas criadas e frequentadas, seguidores e amigos, tarefas diárias, saldo de cristais/ouros, itens da mochila e configurações do aplicativo.',
+        'Notificações: se você ativar as notificações, guardamos a inscrição do seu aparelho/navegador para poder enviá-las.',
+        'Região aproximada (opcional): se você usar o filtro "Ao redor" no Planeta e autorizar a localização do aparelho, guardamos apenas a região arredondada (cerca de 11 km), somente neste aparelho, para mostrar pessoas próximas. Nunca guardamos seu endereço exato, e você pode apagar a região a qualquer momento no próprio filtro.',
+        'Login com Google: se você entrar com Google, recebemos do Google o seu nome, e-mail e foto de perfil da conta Google, apenas para criar e identificar a sua conta no Fallou.',
+        'Senha: a senha da conta de e-mail é guardada apenas como código de verificação (hash) no seu próprio aparelho e nunca é enviada aos nossos servidores. A equipe nunca pede a sua senha.',
+      ],
+    },
+    {
+      heading: '2. Para que usamos os dados',
+      paragraphs: [
+        'Usamos os dados para: criar e manter a sua conta; mostrar seu perfil, foto e presença para outros usuários conforme as regras do app; fazer as salas de voz, o chat, as mensagens privadas e o Momento funcionarem entre aparelhos; entregar presentes e itens virtuais; enviar as notificações que você ativou; e manter a segurança do serviço, incluindo moderação, análise de denúncias e aplicação de suspensões e banimentos.',
+        'Em termos da LGPD, tratamos os dados principalmente para executar o serviço que você contratou ao aceitar os Termos de Uso, com o seu consentimento quando ele é pedido (como nas notificações e no envio de fotos) e para cumprir obrigações legais e proteger direitos, quando necessário.',
+        'Não vendemos seus dados pessoais. Nesta versão, o aplicativo não exibe publicidade direcionada nem usa seus dados para montar perfil de propaganda.',
+        'Seus dados, mensagens, fotos e áudios não são usados para treinar inteligência artificial, nem por nós nem pelos provedores que operam o app para nós.',
+        'Mensagens de divulgação (marketing) só são enviadas se você autorizar separadamente, na opção própria em Configurações → Privacidade e seus dados. Essa autorização é opcional, não faz parte do aceite destes Termos e pode ser desligada a qualquer momento no mesmo lugar. Avisos importantes da conta (segurança, sanções, mudanças nos Termos) não são marketing e podem ser enviados mesmo sem essa autorização.',
+      ],
+    },
+    {
+      heading: '3. Com quem compartilhamos para o app funcionar',
+      paragraphs: [
+        'Para operar, o Fallou usa provedores de infraestrutura que processam dados em nosso nome, apenas para as finalidades desta Política:',
+        '• Supabase — banco de dados do aplicativo (perfis, salas, mensagens, presença e demais registros), com servidores na região de São Paulo;',
+        '• Cloudinary — armazenamento e entrega das imagens (fotos de perfil, capas e Momento) e dos áudios das mensagens de voz;',
+        '• LiveKit — transmissão da voz ao vivo nas salas;',
+        '• Google — autenticação, quando você escolhe entrar com a conta Google;',
+        '• Vercel — hospedagem do aplicativo e das suas funções de servidor;',
+        '• PeerJS — rede de sinalização pública usada como reserva na conexão de voz e na chamada individual; a voz trafega direto entre os aparelhos.',
+        'A lista atualizada das empresas que recebem dados, e o que cada uma recebe, fica em Configurações → Privacidade e seus dados, dentro do aplicativo.',
+        'Além disso, outros usuários veem o que você torna público no app: nome, foto, UID, publicações do Momento, mensagens nas salas e o que você fala no palco. Mensagens privadas só são visíveis para você e para a pessoa com quem você conversa, ressalvado o acesso da equipe em caso de denúncia ou obrigação legal.',
+        'Podemos compartilhar dados quando exigido por lei, ordem judicial ou autoridade competente, e para proteger direitos e a segurança de usuários e terceiros.',
+      ],
+    },
+    {
+      heading: '4. Áudio, mensagens e prazos de guarda',
+      paragraphs: [
+        'O áudio das salas de voz é transmitido ao vivo e não é gravado pelo aplicativo.',
+        'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos.',
+        'Mensagens privadas e publicações do Momento ficam guardadas enquanto sua conta existir, até você apagá-las (no app, em Mensagem, é possível excluir suas conversas) ou excluir a conta nas configurações.',
+        'Dados de cadastro e de uso ficam guardados enquanto a conta estiver ativa. Ao excluir a conta, o perfil e os dados associados são apagados dos nossos servidores, conforme a seção 6. Registros de moderação (denúncias, suspensões e banimentos) podem ser mantidos pelo tempo necessário para a segurança do serviço e para cumprir obrigações legais, mesmo após o encerramento da conta, de forma limitada a essa finalidade.',
+      ],
+    },
+    {
+      heading: '5. Seus direitos (LGPD)',
+      paragraphs: [
+        'Você tem direito a: confirmar se tratamos seus dados; acessar os dados que temos sobre você; corrigir dados incompletos ou desatualizados; pedir a anonimização, o bloqueio ou a eliminação de dados desnecessários ou tratados em desconformidade com a lei; pedir a portabilidade dos dados, quando aplicável; saber com quem compartilhamos seus dados; e revogar consentimentos, como o das notificações, que podem ser desligadas nas configurações do app.',
+        'Você pode baixar uma cópia dos seus dados a qualquer momento em Configurações → Privacidade e seus dados → "Baixar meus dados". Para exercer os demais direitos, fale com a equipe pelo canal de suporte indicado no aplicativo. Podemos pedir informações para confirmar sua identidade antes de atender, para proteger a sua conta. Você também pode apresentar reclamação à Autoridade Nacional de Proteção de Dados (ANPD).',
+      ],
+    },
+    {
+      heading: '6. Exclusão de conta e de dados',
+      paragraphs: [
+        'Você pode excluir sua conta a qualquer momento dentro do aplicativo: aba Eu → engrenagem de configurações → "Excluir minha conta". A exclusão é definitiva e não tem volta: são apagados dos nossos servidores o seu perfil, a sua sala, mensagens de sala e privadas, publicações, curtidas e comentários do Momento, seguidores e pessoas que você segue, presentes, tarefas, bloqueios, denúncias feitas por você, inscrições de notificação e demais dados ligados à conta. Os dados guardados neste aparelho (saldo de cristais/ouros, itens da mochila, conversas locais e a conta local) também são apagados.',
+        'O que pode restar: mensagens e conteúdos que outras pessoas já viram, copiaram ou guardaram fora do aplicativo não podem ser recolhidos; denúncias feitas contra a sua conta e registros de moderação (suspensões e banimentos) podem ser mantidos pelo tempo necessário para a segurança do serviço e para cumprir obrigações legais, de forma limitada a essa finalidade; e cópias de segurança dos provedores de infraestrutura são eliminadas no ciclo normal de retenção deles.',
+        'Se você entra com Google, excluir a conta apaga o seu perfil e os dados no Fallou, mas não apaga a sua conta Google. Se entrar de novo com o mesmo Google depois da exclusão, uma conta nova será criada, sem os dados, itens e saldos da conta excluída.',
+        'Você também pode, a qualquer momento, excluir suas conversas privadas no próprio app. Se tiver dificuldade para excluir a conta pelo botão, fale com o suporte pelo canal indicado no aplicativo.',
+      ],
+    },
+    {
+      heading: '7. Segurança',
+      paragraphs: [
+        'Adotamos medidas técnicas e administrativas para proteger os dados, como conexões criptografadas entre o app e os servidores, regras de acesso no banco de dados e limitação do acesso interno ao necessário para operar e moderar o serviço.',
+        'Nenhum sistema é totalmente inviolável. Use uma senha forte e exclusiva, não compartilhe seu acesso e desconfie de quem pedir sua senha ou códigos em nome do Fallou — a equipe nunca pede isso.',
+      ],
+    },
+    {
+      heading: '8. Menores de idade',
+      paragraphs: [
+        'O Fallou Chat Voice é destinado exclusivamente a maiores de 18 anos. Menores de 18 anos não podem criar conta nem usar o aplicativo, mesmo com autorização dos pais ou responsáveis. Se identificarmos conta de menor de idade, ela será removida. Pais e responsáveis podem falar com o suporte para pedir informações ou a exclusão de dados de um menor sob sua responsabilidade.',
+      ],
+    },
+    {
+      heading: '9. Alterações desta Política',
+      paragraphs: [
+        'Esta Política pode ser atualizada para refletir mudanças no aplicativo ou na lei. A data da última atualização fica no topo desta tela e mudanças relevantes serão avisadas no aplicativo.',
+      ],
+    },
+    {
+      heading: '10. Responsável, encarregado e contato',
+      paragraphs: [
+        'O controlador dos dados é [PREENCHER: razão social ou nome do MEI], CNPJ [PREENCHER], endereço [PREENCHER: endereço completo].',
+        'O encarregado pelo tratamento de dados pessoais (DPO) é [PREENCHER: nome do encarregado], que pode ser contatado pelo e-mail [PREENCHER: e-mail de privacidade], inclusive para exercer os direitos descritos nesta Política.',
+        'Você também pode falar com a equipe pelo canal de suporte indicado no aplicativo (WhatsApp ou Gmail exibidos nas telas de suporte e de suspensão).',
+      ],
+    },
+  ],
+};

@@ -67,8 +67,15 @@ export default function CompleteProfile({
       return;
     }
     const n = Number(raw);
-    if (!Number.isInteger(n) || n < 13 || n > 100) {
-      setError('A idade precisa estar entre 13 e 100 anos.');
+    // App somente para maiores de 18 anos. Conta já criada com idade
+    // menor guardada não é bloqueada aqui (decisão do Gabriel: não travar
+    // quem já tem conta) — só não pode trocar para outra idade menor.
+    if (!Number.isInteger(n) || n > 100) {
+      setError('Confira a idade digitada (máximo 100 anos).');
+      return;
+    }
+    if (n < 18 && n !== profile.age) {
+      setError('O Fallou é para maiores de 18 anos.');
       return;
     }
     setBusy(true);
@@ -171,12 +178,14 @@ export default function CompleteProfile({
           ))}
         </div>
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">Idade</label>
+        <label className="mt-5 block text-xs font-bold text-faint/70">
+          Idade <span className="font-normal">(o Fallou é para maiores de 18 anos)</span>
+        </label>
         <input
           data-testid="complete-age"
           type="number"
           inputMode="numeric"
-          min={13}
+          min={18}
           max={100}
           value={age}
           onChange={(e) => setAge(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))}

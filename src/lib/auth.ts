@@ -1,8 +1,20 @@
 import type { AuthProvider, Profile } from './types';
 import { AVATAR_COLORS, avatarInitial } from './types';
 import { KEYS, store } from './store';
-import { allocateUidOnline, ensureProfile, getProfileByEmail } from './db';
+import {
+  allocateUidOnline,
+  ensureProfile,
+  findUidPromotion,
+  getPhotoRemovalStatus,
+  getProfileByEmail,
+  getProfileOnCloud,
+  markUidPromotionAdopted,
+  photoRemovalAcknowledged,
+} from './db';
+import { remapLocalUid } from './uidAdoption';
 import { getSupabase } from './supabase';
+import { LEGAL_VERSION } from './legal';
+import { syncTermsAcceptance } from './db';
 
 /**
  * Autenticação LOCAL de demonstração — não há servidor de contas.
@@ -26,6 +38,11 @@ export interface LocalAccount {
   provider: AuthProvider;
   createdAt: number;
   profile: Profile;
+  /** Aceite dos Termos/Política: quando (epoch ms) e qual versão
+   * (LEGAL_VERSION em legal.ts). Ausente em contas antigas — a folha de
+   * aceite aparece na próxima abertura e registra então. */
+  termsAcceptedAt?: number;
+  termsVersion?: string;
 }
 
 const FIRST_USER_UID = 10000000;
@@ -149,6 +166,8 @@ export async function createEmailAccount(
     salt,
     provider: 'email',
     createdAt: Date.now(),
+    termsAcceptedAt: Date.now(),
+    termsVersion: LEGAL_VERSION,
     profile: {
       ...profile,
       uid,
@@ -158,6 +177,7 @@ export async function createEmailAccount(
     },
   };
   saveAccounts([...listAccounts(), account]);
+  mirrorTermsAcceptance(account);
   return syncAccountToCloud(account);
 }
 
@@ -175,9 +195,12 @@ export async function createSocialAccount(
     salt: '',
     provider,
     createdAt: Date.now(),
+    termsAcceptedAt: Date.now(),
+    termsVersion: LEGAL_VERSION,
     profile: { ...profile, uid, provider, isAdmin: undefined },
   };
   saveAccounts([...listAccounts(), account]);
+  mirrorTermsAcceptance(account);
   return syncAccountToCloud(account);
 }
 
@@ -187,7 +210,56 @@ export async function createSocialAccount(
  * do servidor (conta, sessão e perfil local são corrigidos juntos).
  * Sem Supabase ou sem rede, devolve a conta como está.
  */
-async function syncAccountToCloud(account: LocalAccount): Promise<LocalAccount> {
+/**
+ * Adoção de promoção para ID administrativo (painel /pn, migração 020):
+ * se o dono trocou o UID desta conta na nuvem, o aparelho adota o UID
+ * novo na próxima abertura — conta, sessão, perfil e referências locais
+ * (DMs, Momento, contatos...) são remapeados sem perder nada. Roda ANTES
+ * do ensureProfile, senão o sync tentaria recriar o perfil no UID antigo.
+ * Sem mapa de promoção (ou com e-mail divergente), não mexe em nada.
+ */
+async function adoptUidPromotion(account: LocalAccount): Promise<LocalAccount> {
+  try {
+    const promotion = await findUidPromotion(account.uid, account.email);
+    if (!promotion) return account;
+    const cloud = await getProfileOnCloud(promotion.newUid);
+    if (!cloud) return account;
+    if (
+      account.email &&
+      cloud.email &&
+      cloud.email.trim().toLowerCase() !== account.email.trim().toLowerCase()
+    ) {
+      return account;
+    }
+    remapLocalUid(account.uid, promotion.newUid);
+    const next: LocalAccount = {
+      ...account,
+      uid: promotion.newUid,
+      profile: {
+        ...account.profile,
+        uid: promotion.newUid,
+        isAdmin: true,
+        // TAG/moldura exclusivas do UID 1 não acompanham a promoção.
+        displayTag: undefined,
+        frameId: account.profile.frameId === 'frame-oficial' ? undefined : account.profile.frameId,
+      },
+    };
+    const accounts = listAccounts();
+    const idx = accounts.findIndex((a) => a.uid === account.uid);
+    if (idx >= 0) {
+      accounts[idx] = next;
+      saveAccounts(accounts);
+    }
+    if (getSessionUid() === account.uid) setSession(next.uid);
+    void markUidPromotionAdopted(promotion.ids);
+    return next;
+  } catch {
+    return account;
+  }
+}
+
+async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
+  const account = await adoptUidPromotion(input);
   const ensured = await ensureProfile({
     uid: account.uid,
     email: account.email,
@@ -305,17 +377,28 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
     const rawName = String(meta.full_name ?? meta.name ?? '').trim();
     const name = (rawName || email.split('@')[0] || 'Usuário').slice(0, 20);
-    const avatarUrl = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
-    const isAdmin = email === ADMIN_EMAIL;
+    let avatarUrl = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
+    const isGabriel = email === ADMIN_EMAIL;
 
     // Conta local Google com este e-mail (do fluxo antigo ou de login anterior).
     let account = listAccounts().find((a) => a.provider === 'google' && a.email === email);
-    // Perfil na nuvem com este e-mail: o UID dele é o que vale.
+    // Perfil na nuvem com este e-mail: o UID dele é o que vale (inclusive
+    // depois de uma promoção para ID administrativo pelo painel /pn).
     const cloud = await getProfileByEmail(email);
     let uid = cloud?.uid ?? account?.uid ?? null;
     if (!uid) {
-      uid = (await allocateUidOnline(isAdmin, email)) ?? allocateUid(isAdmin);
+      uid = (await allocateUidOnline(isGabriel, email)) ?? allocateUid(isGabriel);
     }
+    const uidNum = Number(uid);
+    const isAdmin = isGabriel || (uidNum >= 1 && uidNum <= 50);
+    // Foto removida pela staff não volta pelo login Google.
+    const removal = await getPhotoRemovalStatus(uid);
+    const photoRemoved =
+      removal !== null &&
+      !removal.avatarUrl &&
+      removal.coverPhotos.length === 0 &&
+      !photoRemovalAcknowledged(uid, removal.removedAt);
+    if (photoRemoved) avatarUrl = undefined;
     const color = account?.profile.color ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     if (account) {
       // Atualiza nome/foto do Google e migra para o UID da nuvem se mudou.
@@ -329,7 +412,8 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           avatar: avatarInitial(name),
           color,
           email,
-          avatarUrl: avatarUrl ?? account.profile.avatarUrl,
+          avatarUrl: photoRemoved ? undefined : (avatarUrl ?? account.profile.avatarUrl),
+          coverPhotos: photoRemoved ? [] : account.profile.coverPhotos,
           isAdmin: isAdmin || undefined,
         },
       };
@@ -394,6 +478,16 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
   try {
     const account = listAccounts().find((a) => a.uid === profile.uid);
     if (!account || account.provider !== 'google') return null;
+    // Foto removida pela staff (migração 020) não volta pela foto do Google.
+    const removal = await getPhotoRemovalStatus(profile.uid);
+    if (
+      removal !== null &&
+      !removal.avatarUrl &&
+      removal.coverPhotos.length === 0 &&
+      !photoRemovalAcknowledged(profile.uid, removal.removedAt)
+    ) {
+      return null;
+    }
     let photo: string | undefined;
     const { data } = await sb.auth.getSession();
     const user = data.session?.user;
@@ -504,4 +598,39 @@ export function getLegacyGuestName(): string | null {
   const name = (p.name ?? '').trim();
   if (!name || name.startsWith('Convidado-')) return null;
   return name.slice(0, 20);
+}
+
+
+/* ---------------- aceite dos Termos/Política (LGPD/CDC) ---------------- */
+
+/** true se a conta ainda não aceitou a versão vigente dos Termos. */
+export function needsTermsAcceptance(uid: string): boolean {
+  const account = listAccounts().find((a) => a.uid === uid);
+  if (!account) return false;
+  return account.termsVersion !== LEGAL_VERSION || !account.termsAcceptedAt;
+}
+
+/**
+ * Registra o aceite dos Termos/Política (data, hora e versão) na conta
+ * local e espelha na nuvem (profiles.terms_*, migração 022; best-effort —
+ * sem a migração, fica só local e tenta de novo no próximo aceite/boot).
+ */
+export function recordTermsAcceptance(uid: string): void {
+  const now = Date.now();
+  const accounts = listAccounts().map((a) =>
+    a.uid === uid ? { ...a, termsAcceptedAt: now, termsVersion: LEGAL_VERSION } : a,
+  );
+  saveAccounts(accounts);
+  void syncTermsAcceptance(uid, new Date(now).toISOString(), LEGAL_VERSION);
+}
+
+/** Espelha na nuvem um aceite já registrado localmente (ex.: cadastro). */
+export function mirrorTermsAcceptance(account: LocalAccount): void {
+  if (account.termsAcceptedAt && account.termsVersion) {
+    void syncTermsAcceptance(
+      account.uid,
+      new Date(account.termsAcceptedAt).toISOString(),
+      account.termsVersion,
+    );
+  }
 }

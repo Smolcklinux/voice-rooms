@@ -9,6 +9,7 @@ import {
   type ReportStatus,
 } from '../lib/reports';
 import { blockUser } from '../lib/social';
+import { isAppOwner } from '../lib/staff';
 import { AvatarBadge, Icon } from './icons';
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -71,6 +72,11 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   };
 
   const blockTarget = async (r: Report) => {
+    // Denúncia contra o UID 1 não gera ação contra ele (imunidade).
+    if (isAppOwner(r.targetUid)) {
+      showToast('O dono do app não pode ser bloqueado.');
+      return;
+    }
     setActingId(r.id);
     await blockUser({ uid: r.targetUid, name: r.targetName, color: '#7C5CFF' }, me.uid);
     await setReportStatus(r.id, 'analisada');
@@ -191,7 +197,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                   </div>
                   {r.status === 'pendente' && (
                     <div className="mt-3 flex gap-2">
-                      {r.targetType === 'room' ? (
+                      {r.targetType === 'room' || isAppOwner(r.targetUid) ? (
                         <button
                           onClick={() => void dismiss(r)}
                           disabled={busy}

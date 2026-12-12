@@ -1,4 +1,5 @@
 import { loadLockedSeats, saveLockedSeats } from '../roomExtras';
+import { isAppOwner } from '../staff';
 import type { GiftEvent } from '../types';
 import type { RoomSnapshot } from '../voice';
 import { LiveKitEngine } from './engine-livekit';
@@ -76,7 +77,9 @@ class FallouVoiceSdk implements VoiceSdk {
       onGranted: () => {
         void this.enterStageAfterGrant();
       },
-      onDenied: () => this.opts.cb.onStageDenied(),
+      onDenied: () => {
+        if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onStageDenied();
+      },
       onInviteDeclined: (_uid, name) => {
         this.opts.cb.onNotice?.(`${name} recusou o convite para a cadeira.`);
       },
@@ -195,8 +198,14 @@ class FallouVoiceSdk implements VoiceSdk {
    * livre); a plateia entra na lista de pedidos do host.
    */
   async requestSeat(): Promise<void> {
-    if (this.opts.isHost) {
-      const seat = firstFreeSeat(this.stageSeats(), [...this.locked]);
+    // Imunidade do UID 1: o dono do app sobe direto em qualquer sala,
+    // sem aprovação do host e sem trava de cadeira (só não tira ninguém
+    // de uma cadeira ocupada — palco cheio continua palco cheio).
+    if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
+      const seat = firstFreeSeat(
+        this.stageSeats(),
+        isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
+      );
       if (seat === null) {
         this.opts.cb.onStageDenied();
         return;
@@ -222,11 +231,11 @@ class FallouVoiceSdk implements VoiceSdk {
    */
   async takeSeat(seat: number): Promise<void> {
     if (this.stageSeats().includes(seat)) return;
-    if (this.locked.has(seat)) {
+    if (this.locked.has(seat) && !isAppOwner(this.opts.profile.uid)) {
       this.opts.cb.onNotice?.('Este assento está trancado pelo host.');
       return;
     }
-    if (this.opts.isHost) {
+    if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
       const wasOnStage = this.lastMerged?.onStage ?? false;
       await this.seats.setMySeat(seat);
       if (!wasOnStage) {
@@ -253,6 +262,8 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   rejectSeat(uid: string): Promise<void> {
+    // Pedido do UID 1 não pode ser recusado (imunidade): recusar vira aprovar.
+    if (isAppOwner(uid)) return this.seats.approve(uid);
     return this.seats.reject(uid);
   }
 
@@ -314,18 +325,26 @@ class FallouVoiceSdk implements VoiceSdk {
     return this.media?.switchCamera() ?? Promise.resolve();
   }
 
+  /** O alvo é o dono do app? (imunidade do UID 1, camada do SDK) */
+  private targetIsOwner(peerId: string): boolean {
+    const peer =
+      this.lastMerged?.peers.find((p) => p.meta.peerId === peerId) ??
+      this.lastEngineSnap?.peers.find((p) => p.meta.peerId === peerId);
+    return isAppOwner(peer?.meta.uid) || peerId === 'fallou-1';
+  }
+
   hostMute(peerId: string): void {
-    if (!this.opts.isHost) return;
+    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
     this.media?.hostMute(peerId);
   }
 
   hostKick(peerId: string): void {
-    if (!this.opts.isHost) return;
+    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
     this.media?.hostKick(peerId);
   }
 
   removeFromStage(peerId: string): void {
-    if (!this.opts.isHost) return;
+    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
     this.media?.removeFromStage(peerId);
   }
 
@@ -374,11 +393,16 @@ class FallouVoiceSdk implements VoiceSdk {
         this.emit();
       },
       onError: (msg) => this.opts.cb.onError(msg),
-      onKicked: () => this.opts.cb.onKicked(),
+      onKicked: () => {
+        if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onKicked();
+      },
       onGift: (event) => this.opts.cb.onGift(event),
       onReaction: (event) => this.opts.cb.onReaction?.(event),
-      onStageDenied: () => this.opts.cb.onStageDenied(),
+      onStageDenied: () => {
+        if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onStageDenied();
+      },
       onRemovedFromStage: () => {
+        if (isAppOwner(this.opts.profile.uid)) return;
         void this.seats.setMySeat(null);
       },
       onStageRequest: (peerId) => {

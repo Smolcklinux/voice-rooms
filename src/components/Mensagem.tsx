@@ -25,6 +25,7 @@ import {
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { displayName, getRemark } from '../lib/remarks';
 import {
+  OFFICIAL_UID,
   getLastRoomMessageOnCloud,
   listAllUids,
   listDirectMessages,
@@ -34,6 +35,8 @@ import {
   sendDirectMessage,
   subscribeDirectMessages,
 } from '../lib/db';
+import { canBroadcastOfficial, canUseAdminPanel } from '../lib/admin';
+import AdminPanel from './AdminPanel';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
@@ -183,15 +186,22 @@ export default function Mensagem({
           contact: c,
         });
       }
-      // 3) Canal oficial.
+      // 3) Canal oficial (conta Fallou Oficial, UID 0): a última
+      // transmissão vira o subtítulo; sem nenhuma, o aviso de boas-vindas.
+      const officialLocal = loadDmThread(OFFICIAL_UID);
+      const officialCloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200);
+      const officialMsgs = officialCloud
+        ? mergeDmThreads(officialLocal, officialCloud)
+        : officialLocal;
+      const lastOfficial = officialMsgs[officialMsgs.length - 1];
       out.push({
         key: 'official',
         kind: 'official',
-        title: 'Fallou — Avisos',
-        subtitle: OFFICIAL_WELCOME,
+        title: 'Fallou Oficial',
+        subtitle: lastOfficial ? lastOfficial.text : OFFICIAL_WELCOME,
         avatarName: 'Fallou',
         avatarColor: '#7c3aed',
-        at: Date.now(),
+        at: lastOfficial?.at ?? Date.now(),
       });
       out.sort((a, b) => b.at - a.at);
       if (alive) {
@@ -513,6 +523,11 @@ function ThreadView({
   const [loading, setLoading] = useState(thread.kind === 'room');
   const [text, setText] = useState('');
   const [sendingOfficial, setSendingOfficial] = useState(false);
+  // Resultado da última transmissão oficial (quantos receberam).
+  const [officialStatus, setOfficialStatus] = useState('');
+  // Painel de administração (/pn no canal oficial: completo UID 1–3,
+  // limitado UID 4–50; usuário comum não tem o campo).
+  const [showAdminPanel, setShowAdminPanel] = useState(false);
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
@@ -540,14 +555,54 @@ function ThreadView({
 
   useEffect(() => {
     if (thread.kind === 'official') {
-      // Aviso de boas-vindas + transmissões oficiais que o UID 1 já enviou
-      // (guardadas neste aparelho — a transmissão chega na DM de cada conta).
-      const sent = loadOfficialSent();
+      // Canal da conta Fallou Oficial (UID 0): boas-vindas + tudo que
+      // chegou dela na nuvem (transmissões e avisos de entrega), fundido
+      // com o espelho local. Para o UID 1, o histórico local do que ele
+      // transmitiu entra junto (deduplicado por conteúdo com a nuvem).
+      const toOfficial = (list: { id: string; text: string; at: number }[]): ThreadMsg[] =>
+        list.map((m) => ({ id: m.id, fromUid: OFFICIAL_UID, from: 'Fallou Oficial', text: m.text, at: m.at }));
+      const localSent =
+        profile.uid === '1'
+          ? loadOfficialSent().map((s) => ({ id: s.id, fromUid: OFFICIAL_UID, text: s.text, at: s.at }))
+          : [];
+      const local = mergeDmThreads(loadDmThread(OFFICIAL_UID), localSent);
       setMessages([
-        { id: 'official-1', from: 'Fallou', text: OFFICIAL_WELCOME, at: Date.now() },
-        ...sent.map((s) => ({ id: s.id, fromUid: profile.uid, from: 'Fallou Oficial', text: s.text, at: s.at })),
+        { id: 'official-1', from: 'Fallou Oficial', text: OFFICIAL_WELCOME, at: 0 },
+        ...toOfficial(local),
       ]);
-      return;
+      void (async () => {
+        const cloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200);
+        if (cloud) {
+          const merged = mergeDmThreads(local, cloud);
+          setMessages([
+            { id: 'official-1', from: 'Fallou Oficial', text: OFFICIAL_WELCOME, at: 0 },
+            ...toOfficial(merged),
+          ]);
+        }
+        void markDirectMessagesRead(OFFICIAL_UID, profile.uid);
+      })();
+      // Ao vivo: transmissão nova entra no canal aberto e zera as não lidas.
+      return subscribeDirectMessages(profile.uid, (cloudMsg) => {
+        if (cloudMsg.fromUid !== OFFICIAL_UID) return;
+        receiveDm(OFFICIAL_UID, cloudMsg);
+        setMessages((cur) =>
+          cur.some((m) => m.id === cloudMsg.id)
+            ? cur
+            : [
+                ...cur,
+                {
+                  id: cloudMsg.id,
+                  fromUid: OFFICIAL_UID,
+                  from: 'Fallou Oficial',
+                  text: cloudMsg.text,
+                  at: cloudMsg.at,
+                },
+              ],
+        );
+        void markDirectMessagesRead(OFFICIAL_UID, profile.uid);
+        setUnread('official', 0);
+        window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: OFFICIAL_UID } }));
+      });
     }
     if (thread.kind === 'dm' && thread.contact) {
       const c = thread.contact;
@@ -638,23 +693,67 @@ function ThreadView({
   }, [thread.kind, thread.contact?.uid]);
 
   const send = () => {
-    // Transmissão oficial (só o UID 1): o que eu mando aqui vai para a
-    // DM privada de todas as outras contas.
+    // Canal oficial: /pn abre o painel de administração (completo para
+    // UID 1–3, limitado para UID 4–50; usuário comum nem tem o campo,
+    // então /pn não faz nada para ele). Transmitir como Fallou Oficial
+    // continua SÓ do UID 1: UID 2–50 digitando outra coisa recebe o
+    // aviso, nada é transmitido.
     if (thread.kind === 'official') {
-      if (profile.uid !== '1') return;
+      if (!canUseAdminPanel(profile.uid)) return;
       const body = text.trim();
       if (!body || sendingOfficial) return;
+      if (body.toLowerCase() === '/pn') {
+        setText('');
+        setShowAdminPanel(true);
+        return;
+      }
+      if (!canBroadcastOfficial(profile.uid)) {
+        setOfficialStatus('Só o UID 1 transmite no canal oficial. Digite /pn para abrir o painel.');
+        return;
+      }
       setSendingOfficial(true);
+      setOfficialStatus('Transmitindo...');
       const item = saveOfficialSent(body);
       setMessages((cur) => [
         ...cur,
-        { id: item.id, fromUid: profile.uid, from: 'Fallou Oficial', text: body, at: item.at },
+        { id: item.id, fromUid: OFFICIAL_UID, from: 'Fallou Oficial', text: body, at: item.at },
       ]);
       setText('');
       void (async () => {
+        // Fan-out como Fallou Oficial (UID 0) para TODAS as contas,
+        // incluindo a do próprio UID 1 (histórico na nuvem). Falha para
+        // alguém tenta de novo uma vez; o resultado aparece na tela —
+        // nunca falha em silêncio.
         const uids = await listAllUids();
+        if (uids.length === 0) {
+          setOfficialStatus('Não consegui listar os usuários — ninguém recebeu. Confira a internet e envie de novo.');
+          setSendingOfficial(false);
+          return;
+        }
+        let delivered = 0;
+        const failed: string[] = [];
         await Promise.all(
-          uids.filter((u) => u !== profile.uid).map((u) => sendDirectMessage(profile.uid, u, body)),
+          uids.map(async (u) => {
+            const first = await sendDirectMessage(OFFICIAL_UID, u, body);
+            if (first) delivered += 1;
+            else failed.push(u);
+          }),
+        );
+        if (failed.length > 0) {
+          const retry = [...failed];
+          failed.length = 0;
+          await Promise.all(
+            retry.map(async (u) => {
+              const second = await sendDirectMessage(OFFICIAL_UID, u, body);
+              if (second) delivered += 1;
+              else failed.push(u);
+            }),
+          );
+        }
+        setOfficialStatus(
+          failed.length === 0
+            ? `Transmissão entregue para ${delivered} ${delivered === 1 ? 'usuário' : 'usuários'}.`
+            : `Entregue para ${delivered} de ${uids.length} usuários. Falhou para: ${failed.join(', ')}.`,
         );
         setSendingOfficial(false);
       })();
@@ -816,6 +915,11 @@ function ThreadView({
         {voiceError && (
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs text-red-300">{voiceError}</p>
         )}
+        {thread.kind === 'official' && officialStatus && (
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs font-bold text-faint/80">
+            {officialStatus}
+          </p>
+        )}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           {thread.kind === 'dm' ? (
             <>
@@ -848,12 +952,16 @@ function ThreadView({
             >
               Entrar na sala para conversar
             </button>
-          ) : thread.kind === 'official' && profile.uid === '1' ? (
+          ) : thread.kind === 'official' && canUseAdminPanel(profile.uid) ? (
             <>
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value.slice(0, 500))}
-                placeholder="Transmitir para todos os usuários..."
+                placeholder={
+                  canBroadcastOfficial(profile.uid)
+                    ? 'Transmitir como Fallou Oficial... (/pn abre o painel)'
+                    : 'Digite /pn para abrir o painel'
+                }
                 className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') send();
@@ -903,6 +1011,10 @@ function ThreadView({
             </div>
           </div>
         </div>
+      )}
+
+      {showAdminPanel && canUseAdminPanel(profile.uid) && (
+        <AdminPanel me={profile} onClose={() => setShowAdminPanel(false)} />
       )}
     </div>
   );

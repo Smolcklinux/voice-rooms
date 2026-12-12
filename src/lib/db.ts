@@ -1,7 +1,9 @@
 import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
+import { isAppOwner } from './staff';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { levelFromXp } from './level';
+import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured } from './supabase';
 
 /**
@@ -18,6 +20,114 @@ import { getSupabase, isSupabaseConfigured } from './supabase';
  */
 
 export { isSupabaseConfigured };
+
+/**
+ * Identidade da conta Fallou Oficial nas DMs (direct_messages.from_uid).
+ * UID 0 nunca é alocado para uma pessoa (admins 1–50, usuários 8 dígitos),
+ * então a transmissão oficial chega como "Fallou Oficial" no canal oficial
+ * do destinatário — nunca como DM do UID 1 ("Staff").
+ */
+export const OFFICIAL_UID = '0';
+
+/* ---------------- remoção de foto pela staff (migração 020) ----------------
+ * Quando a staff remove a foto, a nuvem zera avatar_url/cover_photos e
+ * marca photo_removed_at. O aparelho da pessoa ainda guarda a foto local
+ * e, sem trava, o próximo sync (boot/edição de perfil) mandaria a foto de
+ * volta. A trava: enquanto este aparelho não "aplicou" aquela remoção
+ * (limpou a foto local e registrou o ack), ensureProfile/syncProfileFields
+ * NÃO escrevem avatar/capa por cima da remoção. Depois do ack, uma foto
+ * nova escolhida pela pessoa sincroniza e limpa a marca na nuvem. */
+export interface PhotoRemovalStatus {
+  removedAt: number;
+  removedBy?: string;
+  avatarUrl?: string;
+  coverPhotos: string[];
+}
+
+function photoRemovalAcks(): Record<string, number> {
+  return store.getJson<Record<string, number>>(KEYS.photoRemovalAck, {});
+}
+
+export function photoRemovalAcknowledged(uid: string, removedAt: number): boolean {
+  return photoRemovalAcks()[String(uid)] === removedAt;
+}
+
+export function acknowledgePhotoRemoval(uid: string, removedAt: number): void {
+  const acks = photoRemovalAcks();
+  acks[String(uid)] = removedAt;
+  store.setJson(KEYS.photoRemovalAck, acks);
+}
+
+/** Marca de remoção de foto ativa na nuvem (null = sem remoção/sem migração). */
+export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalStatus | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('avatar_url,cover_photos,photo_removed_at,photo_removed_by')
+      .eq('uid', Number(uid))
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as {
+      avatar_url: string | null;
+      cover_photos: string[] | null;
+      photo_removed_at: string | null;
+      photo_removed_by: number | null;
+    };
+    if (!row.photo_removed_at) return null;
+    return {
+      removedAt: Date.parse(row.photo_removed_at) || 0,
+      removedBy: row.photo_removed_by != null ? String(row.photo_removed_by) : undefined,
+      avatarUrl: row.avatar_url ?? undefined,
+      coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remove as fotos de um usuário (painel /pn, staff UID 1–50): foto de
+ * perfil E fotos de capa, mais os retratos já gravados nos posts do
+ * Momento e na lista de visitantes — senão a foto "removida" continuaria
+ * aparecendo nesses lugares. O arquivo no Cloudinary não é apagado (o
+ * preset sem assinatura não permite delete): a remoção é do app.
+ */
+export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .update({
+        avatar_url: null,
+        cover_photos: [],
+        photo_removed_at: new Date().toISOString(),
+        photo_removed_by: Number(byUid),
+      })
+      .eq('uid', Number(uid))
+      .select('uid');
+    if (error || !Array.isArray(data) || data.length === 0) return false;
+    // Retratos antigos (best-effort): posts do Momento e visitantes.
+    try {
+      await sb.from('moments_posts').update({ avatar_url: null }).eq('uid', Number(uid));
+    } catch {
+      // ignora — a foto principal já saiu
+    }
+    try {
+      await sb
+        .from('profile_visits')
+        .update({ visitor_avatar_url: null })
+        .eq('visitor_uid', Number(uid));
+    } catch {
+      // ignora
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /* ---------------- tipos das linhas ---------------- */
 
@@ -64,6 +174,15 @@ interface DbProfileRow {
   display_tag?: string | null;
   /** Última vez com o app aberto (heartbeat) — migração 018. */
   last_seen_at?: string | null;
+  /** Banimento/suspensão — migração 020. */
+  banned_at?: string | null;
+  banned_until?: string | null;
+  ban_reason?: string | null;
+  banned_by?: number | null;
+  ban_protocol?: string | null;
+  /** Remoção de foto pela staff — migração 020. */
+  photo_removed_at?: string | null;
+  photo_removed_by?: number | null;
 }
 
 interface DbMessageRow {
@@ -692,7 +811,12 @@ export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<voi
   const uid = Number(myUid);
   if (!Number.isFinite(uid)) return;
   try {
-    await sb.from('direct_messages').delete().or(`from_uid.eq.${uid},to_uid.eq.${uid}`);
+    // O canal oficial (from_uid 0) fica: excluir conversas apaga DMs com
+    // pessoas, não os avisos do Fallou Oficial.
+    await sb
+      .from('direct_messages')
+      .delete()
+      .or(`from_uid.eq.${uid},and(to_uid.eq.${uid},from_uid.neq.0)`);
   } catch {
     // ignora — a limpeza local já aconteceu; a nuvem é best-effort
   }
@@ -815,12 +939,37 @@ export async function ensureProfile(
   if (!sb) return null;
   try {
     const uidNum = Number(input.uid);
-    const { data } = await sb.from('profiles').select('email').eq('uid', uidNum).maybeSingle();
-    const row = data as { email: string | null } | null;
+    // photo_removed_at (migração 020) pode ainda não existir: sem a coluna,
+    // cai para a consulta antiga só com e-mail.
+    let row: {
+      email: string | null;
+      avatar_url?: string | null;
+      cover_photos?: string[] | null;
+      photo_removed_at?: string | null;
+    } | null = null;
+    const withPhoto = await sb
+      .from('profiles')
+      .select('email,avatar_url,cover_photos,photo_removed_at')
+      .eq('uid', uidNum)
+      .maybeSingle();
+    if (!withPhoto.error) {
+      row = withPhoto.data as typeof row;
+    } else {
+      const { data } = await sb.from('profiles').select('email').eq('uid', uidNum).maybeSingle();
+      row = data as { email: string | null } | null;
+    }
     if (row && row.email && input.email && row.email !== input.email) {
       const fresh = await nextUid();
       return { uidChanged: fresh };
     }
+    // Remoção de foto pela staff ainda não aplicada neste aparelho: o
+    // boot NÃO pode mandar a foto local de volta para a nuvem.
+    const removedAt = row?.photo_removed_at ? Date.parse(row.photo_removed_at) || 0 : 0;
+    const photoRemovalActive =
+      removedAt > 0 &&
+      !row?.avatar_url &&
+      (!Array.isArray(row?.cover_photos) || row.cover_photos.length === 0) &&
+      !photoRemovalAcknowledged(input.uid, removedAt);
     const fields = {
       display_name: input.name,
       email: input.email || null,
@@ -834,7 +983,9 @@ export async function ensureProfile(
       // Foto: só sobrescreve quando o chamador trouxe uma. Sem foto no
       // perfil local, a foto que já estiver na nuvem é preservada — antes
       // o boot apagava avatar_url com null e a foto sumia de todo o app.
-      ...(input.avatarUrl !== undefined ? { avatar_url: input.avatarUrl } : {}),
+      ...(input.avatarUrl !== undefined && !photoRemovalActive
+        ? { avatar_url: input.avatarUrl }
+        : {}),
     };
     if (row) {
       await sb.from('profiles').update(fields).eq('uid', uidNum);
@@ -873,7 +1024,9 @@ export async function ensureProfile(
     // []/null e os outros aparelhos deixavam de ver a capa do perfil.
     try {
       const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
-      if (input.coverPhotos !== undefined) extraFields.cover_photos = input.coverPhotos;
+      if (input.coverPhotos !== undefined && !photoRemovalActive) {
+        extraFields.cover_photos = input.coverPhotos;
+      }
       if (input.bio !== undefined) extraFields.bio = input.bio;
       if (input.tags !== undefined) extraFields.tags = input.tags;
       if (Object.keys(extraFields).length > 0) {
@@ -965,18 +1118,42 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Remoção de foto pela staff (migração 020): enquanto este aparelho
+    // não aplicou a remoção, editar qualquer campo do perfil não pode
+    // ressuscitar a foto/capa removidas. Depois de aplicada (ack), uma
+    // foto nova sincroniza e a marca é limpa na nuvem.
+    const removal = await getPhotoRemovalStatus(profile.uid);
+    const removalActive =
+      removal !== null &&
+      !removal.avatarUrl &&
+      removal.coverPhotos.length === 0 &&
+      !photoRemovalAcknowledged(profile.uid, removal.removedAt);
     await sb
       .from('profiles')
       .update({
         display_name: profile.name,
         avatar_color: profile.color,
-        avatar_url: profile.avatarUrl ?? null,
+        ...(removalActive ? {} : { avatar_url: profile.avatarUrl ?? null }),
         age_range: profile.ageRange ?? null,
         interests: profile.interests ?? [],
         language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
         vibe: profile.vibe ?? 'Descontraída',
       })
       .eq('uid', Number(profile.uid));
+    if (
+      removal !== null &&
+      !removalActive &&
+      (profile.avatarUrl || (profile.coverPhotos && profile.coverPhotos.length > 0))
+    ) {
+      try {
+        await sb
+          .from('profiles')
+          .update({ photo_removed_at: null, photo_removed_by: null })
+          .eq('uid', Number(profile.uid));
+      } catch {
+        // ignora — a foto nova já sincronizou
+      }
+    }
     // Gênero separado e best-effort (coluna pode ainda não existir — vai na migração 003_block.sql).
     if (profile.gender) {
       try {
@@ -1014,7 +1191,9 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
     // pode zerar a capa que já está na nuvem.
     try {
       const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
-      if (profile.coverPhotos !== undefined) extraFields.cover_photos = profile.coverPhotos;
+      if (profile.coverPhotos !== undefined && !removalActive) {
+        extraFields.cover_photos = profile.coverPhotos;
+      }
       if (profile.bio !== undefined) extraFields.bio = profile.bio;
       if (profile.tags !== undefined) extraFields.tags = profile.tags;
       if (Object.keys(extraFields).length > 0) {
@@ -1123,6 +1302,10 @@ export interface CloudContact {
   name: string;
   color: string;
   avatarUrl?: string;
+  /** E-mail da conta (painel /pn usa para avisar sobre adoção de UID). */
+  email?: string;
+  /** Última remoção de foto pela staff (migração 020). */
+  photoRemovedAt?: number;
   xp?: number;
   /** Gênero (só quando o usuário informou; sem ele, só aparece no filtro "Todos"). */
   gender?: Gender;
@@ -1160,6 +1343,8 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     name: row.display_name || `UID ${row.uid}`,
     color: row.avatar_color ?? AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
     avatarUrl: row.avatar_url ?? undefined,
+    email: row.email ?? undefined,
+    photoRemovedAt: row.photo_removed_at ? Date.parse(row.photo_removed_at) || undefined : undefined,
     xp: row.xp ?? undefined,
     gender,
     language: row.language ? langCode(row.language) : undefined,
@@ -1371,6 +1556,7 @@ export async function followCountsOnCloud(
 
 /** Bloqueia alguém na nuvem (best-effort). */
 export async function blockOnCloud(myUid: string, targetUid: string): Promise<void> {
+  if (isAppOwner(targetUid)) return; // o dono do app não pode ser bloqueado
   const sb = getSupabase();
   if (!sb) return;
   try {
@@ -1434,6 +1620,9 @@ export async function isBlockedByCloud(
   blockerUid: string,
   targetUid: string,
 ): Promise<boolean | null> {
+  // Imunidade do UID 1: linha antiga/forjada de bloqueio contra o dono
+  // do app não barra a entrada dele em sala nenhuma.
+  if (isAppOwner(targetUid)) return false;
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -1808,6 +1997,34 @@ interface DbMomentRow {
   body: string;
   image_url: string | null;
   created_at: string;
+  /** Soft-delete pela staff — migração 020. */
+  hidden_at?: string | null;
+  hidden_by?: number | null;
+  hidden_reason?: string | null;
+}
+
+function toMomentPost(
+  r: DbMomentRow,
+  likes: number,
+  comments: import('./social').MomentComment[],
+): import('./social').MomentPost {
+  return {
+    id: r.id,
+    uid: String(r.uid),
+    authorName: r.display_name,
+    authorColor: r.avatar_color ?? '#a855f7',
+    authorAvatarUrl: r.avatar_url ?? undefined,
+    text: r.body,
+    imageUrl: r.image_url ?? undefined,
+    at: Date.parse(r.created_at) || Date.now(),
+    likes,
+    likedByMe: false,
+    views: 0,
+    comments,
+    hidden: Boolean(r.hidden_at),
+    hiddenAt: r.hidden_at ? Date.parse(r.hidden_at) || undefined : undefined,
+    hiddenBy: r.hidden_by != null ? String(r.hidden_by) : undefined,
+  };
 }
 
 /** Linha da tabela moment_comments (migração 017). */
@@ -1827,13 +2044,26 @@ export async function listMomentsOnCloud(): Promise<
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
+    // Posts removidos pela staff (soft-delete, migração 020) fora do feed.
+    // Sem a coluna hidden_at (migração ainda não aplicada), a consulta
+    // falha e repete sem o filtro — o feed nunca quebra por isso.
+    let { data, error } = await sb
       .from('moments_posts')
       .select('*')
+      .is('hidden_at', null)
       .order('created_at', { ascending: false })
       .limit(100);
+    if (error) {
+      const retry = await sb
+        .from('moments_posts')
+        .select('*')
+        .order('created_at', { ascending: false })
+        .limit(100);
+      data = retry.data;
+      error = retry.error;
+    }
     if (error || !data) return null;
-    const rows = data as DbMomentRow[];
+    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at);
     const likeCounts = new Map<string, number>();
     if (rows.length > 0) {
       const { data: likes } = await sb
@@ -1847,22 +2077,105 @@ export async function listMomentsOnCloud(): Promise<
     // Comentários da nuvem (migração 017): sem a tabela, o feed volta
     // com comentários vazios e o app segue com os locais (best-effort).
     const commentsByPost = await listMomentCommentsMap(rows.map((r) => r.id));
-    return rows.map((r) => ({
-      id: r.id,
-      uid: String(r.uid),
-      authorName: r.display_name,
-      authorColor: r.avatar_color ?? '#a855f7',
-      authorAvatarUrl: r.avatar_url ?? undefined,
-      text: r.body,
-      imageUrl: r.image_url ?? undefined,
-      at: Date.parse(r.created_at) || Date.now(),
-      likes: likeCounts.get(r.id) ?? 0,
-      likedByMe: false,
-      views: 0,
-      comments: commentsByPost.get(r.id) ?? [],
-    }));
+    return rows.map((r) =>
+      toMomentPost(r, likeCounts.get(r.id) ?? 0, commentsByPost.get(r.id) ?? []),
+    );
   } catch {
     return null;
+  }
+}
+
+/**
+ * IDs dos posts removidos pela staff (soft-delete, migração 020). O feed
+ * usa para esconder também o espelho local do post removido. Sem a
+ * coluna/migração, devolve lista vazia e o feed segue como antes.
+ */
+export async function listHiddenMomentIdsOnCloud(): Promise<string[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .select('id')
+      .not('hidden_at', 'is', null)
+      .order('hidden_at', { ascending: false })
+      .limit(1000);
+    if (error || !data) return [];
+    return (data as { id: string }[]).map((r) => r.id);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Posts de um usuário para o painel /pn (inclui os já removidos, marcados
+ * com hidden — a staff vê o estado e pode restaurar). Null = sem
+ * Supabase/falha.
+ */
+export async function listMomentsByUserOnCloud(
+  uid: string,
+): Promise<import('./social').MomentPost[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .select('*')
+      .eq('uid', Number(uid))
+      .order('created_at', { ascending: false })
+      .limit(100);
+    if (error || !data) return null;
+    return (data as DbMomentRow[]).map((r) => toMomentPost(r, 0, []));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Remove um post do Momento (soft-delete, migração 020): marca hidden e
+ * ele some do feed para todo mundo, com curtidas/comentários junto da
+ * exibição. Não apaga a linha — a migração 019 tirou o DELETE de
+ * propósito e o soft-delete é reversível. False = sem migração/falha/já
+ * removido.
+ */
+export async function hideMomentOnCloud(
+  postId: string,
+  byUid: string,
+  reason?: string,
+): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return false;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .update({
+        hidden_at: new Date().toISOString(),
+        hidden_by: Number(byUid),
+        hidden_reason: reason?.slice(0, 300) ?? null,
+      })
+      .eq('id', postId)
+      .is('hidden_at', null)
+      .select('id');
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/** Restaura um post removido pela staff (desfaz o soft-delete). */
+export async function restoreMomentOnCloud(postId: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return false;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .update({ hidden_at: null, hidden_by: null, hidden_reason: null })
+      .eq('id', postId)
+      .not('hidden_at', 'is', null)
+      .select('id');
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
   }
 }
 
@@ -2209,4 +2522,499 @@ export function subscribeMessages(
   return () => {
     void sb.removeChannel(channel);
   };
+}
+
+/* ---------------- banimento + entregas do painel /pn (migração 020) ---------------- */
+
+export interface BanInfo {
+  uid: string;
+  bannedAt: number;
+  /** Fim da suspensão (ms). Undefined/null = banimento permanente. */
+  bannedUntil?: number | null;
+  reason: string;
+  bannedBy?: string;
+  /** Protocolo do banimento, ex.: "FL-98412" (tela mostra "#FL-98412"). */
+  protocol?: string;
+}
+
+/**
+ * Estado de ban do usuário (colunas banned_* em profiles, migração 020).
+ * Null = não banido, sem Supabase ou sem a migração — sem as colunas a
+ * consulta falha e o app segue normal (ninguém é expulso por engano).
+ */
+export async function getBanStatus(uid: string): Promise<BanInfo | null> {
+  if (isAppOwner(uid)) return null; // o dono do app nunca está banido
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('banned_at,banned_until,ban_reason,banned_by,ban_protocol')
+      .eq('uid', Number(uid))
+      .maybeSingle();
+    if (error || !data) return null;
+    const row = data as {
+      banned_at: string | null;
+      banned_until: string | null;
+      ban_reason: string | null;
+      banned_by: number | null;
+      ban_protocol: string | null;
+    };
+    if (!row.banned_at) return null;
+    const bannedUntil = row.banned_until ? Date.parse(row.banned_until) || null : null;
+    // Suspensão vencida libera sozinha: ninguém precisa desbanir na mão.
+    if (bannedUntil != null && bannedUntil <= Date.now()) return null;
+    return {
+      uid: String(uid),
+      bannedAt: Date.parse(row.banned_at) || Date.now(),
+      bannedUntil,
+      reason: row.ban_reason ?? '',
+      bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
+      protocol: row.ban_protocol ?? undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Protocolo de banimento no formato do modelo: FL- + 5 dígitos. */
+function newBanProtocol(): string {
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return `FL-${10000 + (bytes[0] % 90000)}`;
+}
+
+/**
+ * Bane/suspende um usuário (painel /pn): grava data/hora, motivo, quem
+ * baniu, duração e protocolo. `durationDays` null/undefined = permanente;
+ * com dias, banned_until = agora + dias e a suspensão vence sozinha.
+ * Devolve o BanInfo gravado (para o painel mostrar o protocolo) ou null.
+ * O protocolo tem índice único na migração 020: se colidir com outro ban
+ * ativo, tenta outro número (até 5 vezes).
+ */
+export async function setBanOnCloud(
+  uid: string,
+  reason: string,
+  byUid: string,
+  durationDays?: number | null,
+): Promise<BanInfo | null> {
+  if (isAppOwner(uid)) return null; // o dono do app não pode ser banido
+  const sb = getSupabase();
+  if (!sb) return null;
+  const bannedAt = Date.now();
+  const bannedUntil =
+    durationDays != null && durationDays > 0 ? bannedAt + durationDays * 86_400_000 : null;
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const protocol = newBanProtocol();
+      const { data, error } = await sb
+        .from('profiles')
+        .update({
+          banned_at: new Date(bannedAt).toISOString(),
+          banned_until: bannedUntil != null ? new Date(bannedUntil).toISOString() : null,
+          ban_reason: reason.slice(0, 500),
+          banned_by: Number(byUid),
+          ban_protocol: protocol,
+        })
+        .eq('uid', Number(uid))
+        .select('uid');
+      if (!error && Array.isArray(data) && data.length > 0) {
+        return {
+          uid: String(uid),
+          bannedAt,
+          bannedUntil,
+          reason: reason.slice(0, 500),
+          bannedBy: String(byUid),
+          protocol,
+        };
+      }
+      // 23505 = protocolo repetido: sorteia outro. Outro erro: desiste.
+      if (!error || (error as { code?: string }).code !== '23505') return null;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/** Desbane: limpa todas as colunas de ban (inclusive duração/protocolo). */
+export async function clearBanOnCloud(uid: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .update({
+        banned_at: null,
+        banned_until: null,
+        ban_reason: null,
+        banned_by: null,
+        ban_protocol: null,
+      })
+      .eq('uid', Number(uid))
+      .select('uid');
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+export interface BannedUser extends BanInfo {
+  name: string;
+  color: string;
+  avatarUrl?: string;
+}
+
+/**
+ * Lista de banidos/suspensos ATIVOS para o painel /pn (mais recentes
+ * primeiro). Suspensão vencida não aparece: já liberou sozinha.
+ */
+export async function listBannedUsers(): Promise<BannedUser[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select(
+        'uid,display_name,avatar_color,avatar_url,banned_at,banned_until,ban_reason,banned_by,ban_protocol',
+      )
+      .not('banned_at', 'is', null)
+      .order('banned_at', { ascending: false })
+      .limit(100);
+    if (error || !data) return null;
+    interface BannedRow {
+      uid: number;
+      display_name: string;
+      avatar_color: string | null;
+      avatar_url: string | null;
+      banned_at: string;
+      banned_until: string | null;
+      ban_reason: string | null;
+      banned_by: number | null;
+      ban_protocol: string | null;
+    }
+    const now = Date.now();
+    return (data as BannedRow[])
+      .map((row) => ({
+        uid: String(row.uid),
+        name: row.display_name || `UID ${row.uid}`,
+        color: row.avatar_color ?? '#a855f7',
+        avatarUrl: row.avatar_url ?? undefined,
+        bannedAt: Date.parse(row.banned_at) || 0,
+        bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
+        reason: row.ban_reason ?? '',
+        bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
+        protocol: row.ban_protocol ?? undefined,
+      }))
+      .filter((u) => u.bannedUntil == null || u.bannedUntil > now);
+  } catch {
+    return null;
+  }
+}
+
+export interface AdminGrant {
+  id: string;
+  toUid: string;
+  kind: 'frame' | 'crystals';
+  itemId?: string;
+  amount?: number;
+  /** Prazo da moldura em dias; undefined = permanente. */
+  durationDays?: number;
+  createdBy: string;
+  createdAt: number;
+}
+
+interface DbGrantRow {
+  id: string;
+  to_uid: number;
+  kind: string;
+  item_id: string | null;
+  amount: number | null;
+  duration_days: number | null;
+  created_by: number;
+  created_at: string;
+}
+
+function toAdminGrant(row: DbGrantRow): AdminGrant {
+  return {
+    id: row.id,
+    toUid: String(row.to_uid),
+    kind: row.kind === 'crystals' ? 'crystals' : 'frame',
+    itemId: row.item_id ?? undefined,
+    amount: row.amount ?? undefined,
+    durationDays: row.duration_days ?? undefined,
+    createdBy: String(row.created_by),
+    createdAt: Date.parse(row.created_at) || Date.now(),
+  };
+}
+
+/** Cria uma entrega do painel /pn (moldura ou cristais) para um usuário. */
+export async function createAdminGrant(input: {
+  toUid: string;
+  kind: 'frame' | 'crystals';
+  itemId?: string;
+  amount?: number;
+  durationDays?: number;
+  createdBy: string;
+}): Promise<AdminGrant | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('admin_grants')
+      .insert({
+        to_uid: Number(input.toUid),
+        kind: input.kind,
+        item_id: input.itemId ?? null,
+        amount: input.amount ?? null,
+        duration_days: input.durationDays ?? null,
+        created_by: Number(input.createdBy),
+      })
+      .select('*')
+      .single();
+    if (error || !data) return null;
+    return toAdminGrant(data as DbGrantRow);
+  } catch {
+    return null;
+  }
+}
+
+/** Entregas esperando resgate deste usuário (ordem de criação). */
+export async function listPendingGrants(uid: string): Promise<AdminGrant[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  try {
+    const { data, error } = await sb
+      .from('admin_grants')
+      .select('*')
+      .eq('to_uid', Number(uid))
+      .is('claimed_at', null)
+      .order('created_at', { ascending: true })
+      .limit(50);
+    if (error || !data) return [];
+    return (data as DbGrantRow[]).map(toAdminGrant);
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Marca a entrega como resgatada — UPDATE condicional (só marca se ainda
+ * estiver pendente). Devolve true só para o aparelho que marcou primeiro:
+ * é isso que impede resgate duplicado com o app aberto em dois aparelhos.
+ */
+export async function claimAdminGrant(id: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('admin_grants')
+      .update({ claimed_at: new Date().toISOString() })
+      .eq('id', id)
+      .is('claimed_at', null)
+      .select('id');
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------------- troca de ID para administrativo (migração 020) ----------------
+ * A troca em si roda numa função SQL SECURITY DEFINER
+ * (promote_user_to_admin_uid) que só aceita sessão Supabase Auth
+ * verificada de quem já é UID 1–3 — a anon key sozinha não promove
+ * ninguém. A função atualiza TODAS as tabelas que referenciam o UID de
+ * forma atômica e grava o mapa em uid_promotions para o aparelho da
+ * pessoa adotar o UID novo na próxima abertura. */
+
+export interface AdminSlot {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+}
+
+/** Quem ocupa hoje os IDs administrativos 1–50 (para o painel mostrar os livres). */
+export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('uid,display_name,avatar_color,avatar_url')
+      .gte('uid', 1)
+      .lte('uid', 50)
+      .order('uid', { ascending: true });
+    if (error || !data) return null;
+    return (
+      data as {
+        uid: number;
+        display_name: string;
+        avatar_color: string | null;
+        avatar_url: string | null;
+      }[]
+    ).map((row) => ({
+      uid: String(row.uid),
+      name: row.display_name || `UID ${row.uid}`,
+      color: row.avatar_color ?? '#a855f7',
+      avatarUrl: row.avatar_url ?? undefined,
+    }));
+  } catch {
+    return null;
+  }
+}
+
+export type PromoteResult =
+  | { ok: true; oldUid: string; newUid: string }
+  | { ok: false; error: string };
+
+/**
+ * Promove um usuário para um ID administrativo livre (2–50) chamando a
+ * função SQL da migração 020. Erros voltam em português da própria
+ * função (slot ocupado, sem sessão verificada etc.) para o painel
+ * mostrar sem inventar.
+ */
+export async function promoteUserToAdminUid(
+  oldUid: string,
+  newUid: string,
+): Promise<PromoteResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  try {
+    const { data, error } = await sb.rpc('promote_user_to_admin_uid', {
+      p_old_uid: Number(oldUid),
+      p_new_uid: Number(newUid),
+    });
+    if (error) {
+      const msg = (error as { message?: string }).message ?? '';
+      if (/does not exist|schema cache|Could not find/i.test(msg)) {
+        return {
+          ok: false,
+          error: 'A migração 020 ainda não foi aplicada no Supabase — a troca de ID não está ativa.',
+        };
+      }
+      if (/permission denied/i.test(msg)) {
+        return {
+          ok: false,
+          error:
+            'Sem sessão verificada: a troca de ID exige entrar com o Google (conta UID 1–3). Conta só de e-mail local não consegue promover.',
+        };
+      }
+      return { ok: false, error: msg || 'Não consegui trocar o ID. Tente de novo.' };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { old_uid?: number; new_uid?: number }
+      | null;
+    return {
+      ok: true,
+      oldUid: String(row?.old_uid ?? oldUid),
+      newUid: String(row?.new_uid ?? newUid),
+    };
+  } catch {
+    return { ok: false, error: 'Não consegui trocar o ID. Tente de novo.' };
+  }
+}
+
+export interface UidPromotion {
+  /** IDs das linhas do mapa percorridas (para marcar adotado). */
+  ids: string[];
+  oldUid: string;
+  newUid: string;
+  promotedEmail?: string;
+}
+
+interface DbPromotionRow {
+  id: string;
+  old_uid: number;
+  new_uid: number;
+  promoted_email: string | null;
+  created_at: string;
+}
+
+/**
+ * Promoção pendente para este aparelho: procura no mapa uid_promotions
+ * uma troca a partir do UID local atual. Se a pessoa foi promovida mais
+ * de uma vez antes de abrir o app, segue a cadeia (mesmo e-mail, em
+ * ordem de tempo) até o UID final. Com e-mail na conta, só aceita mapa
+ * do mesmo e-mail; sem e-mail (conta social local), aceita pelo UID
+ * antigo — limite honesto registrado no relatório.
+ */
+export async function findUidPromotion(
+  oldUid: string,
+  email: string,
+): Promise<UidPromotion | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const normEmail = email.trim().toLowerCase();
+  try {
+    const ids: string[] = [];
+    let current = Number(oldUid);
+    let after = '';
+    let promotedEmail: string | undefined;
+    for (let hop = 0; hop < 10; hop++) {
+      const { data, error } = await sb
+        .from('uid_promotions')
+        .select('id,old_uid,new_uid,promoted_email,created_at')
+        .eq('old_uid', current)
+        .order('created_at', { ascending: true })
+        .limit(20);
+      if (error || !data) return null;
+      const rows = (data as DbPromotionRow[]).filter((r) => {
+        if (after && r.created_at <= after) return false;
+        const rowEmail = (r.promoted_email ?? '').trim().toLowerCase();
+        if (normEmail) return rowEmail === normEmail;
+        return rowEmail === '';
+      });
+      if (rows.length === 0) break;
+      // Sem e-mail e com mais de uma candidata no mesmo salto: ambíguo,
+      // não adota nada (melhor pedir ajuda ao dono do que trocar errado).
+      if (!normEmail && rows.length > 1) return null;
+      const row = rows[0];
+      ids.push(row.id);
+      promotedEmail = row.promoted_email ?? undefined;
+      after = row.created_at;
+      current = row.new_uid;
+    }
+    if (ids.length === 0 || current === Number(oldUid)) return null;
+    return { ids, oldUid: String(oldUid), newUid: String(current), promotedEmail };
+  } catch {
+    return null;
+  }
+}
+
+/** Marca as linhas do mapa como adotadas por este aparelho (best-effort). */
+export async function markUidPromotionAdopted(ids: string[]): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || ids.length === 0) return;
+  try {
+    await sb
+      .from('uid_promotions')
+      .update({ adopted_at: new Date().toISOString() })
+      .in('id', ids)
+      .is('adopted_at', null);
+  } catch {
+    // ignora — a adoção local já aconteceu
+  }
+}
+
+/**
+ * Registra na nuvem o aceite dos Termos/Política (data/hora + versão),
+ * colunas da migração 022. Best-effort: sem a migração aplicada, a
+ * atualização falha em silêncio e o registro local continua valendo.
+ */
+export async function syncTermsAcceptance(
+  uid: string,
+  acceptedAtIso: string,
+  version: string,
+): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('profiles')
+      .update({ terms_accepted_at: acceptedAtIso, terms_version: version })
+      .eq('uid', Number(uid));
+  } catch {
+    // migração 022 ainda não aplicada — registro local já foi feito
+  }
 }
