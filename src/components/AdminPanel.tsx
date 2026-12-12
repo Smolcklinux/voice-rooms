@@ -503,7 +503,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setNewUid('');
     void listAdminSlotsOnCloud().then(setAdminSlots);
     showNotice(
-      `${t.name} agora é UID ${newUid} (${role}). Na próxima abertura do app, o aparelho dele adota o ID novo sem perder a conta.`,
+      `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos (perfil, busca e conversas), sem perder a conta.`,
     );
   };
 

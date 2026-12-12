@@ -74,3 +74,9 @@ console.log('relogin-forcado: OK');
 const m031 = read('supabase/migrations/031_fix_promote_uid.sql');
 assert(m031.includes('#variable_conflict use_column'), '031 resolve ambiguidade old/new_uid');
 console.log('fix-promote-uid: OK');
+
+// Troca de ID atualiza em tudo sem reabrir (pedido do Gabriel).
+const appTsx = read('src/App.tsx');
+assert(appTsx.includes('fetchRecentUidPromotions'), 'app confere promoções periodicamente');
+assert(appTsx.includes('remapLocalUid(promo.oldUid'), 'contatos/DMs remapeados ao vivo');
+console.log('troca-id-ao-vivo: OK');

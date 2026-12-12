@@ -3364,6 +3364,50 @@ interface DbPromotionRow {
  * do mesmo e-mail; sem e-mail (conta social local), aceita pelo UID
  * antigo — limite honesto registrado no relatório.
  */
+
+/** Promoções recentes (para atualizar ID em todos os aparelhos, sem reabrir). */
+export async function fetchRecentUidPromotions(): Promise<{ oldUid: string; newUid: string }[]> {
+  const sb = getSupabase();
+  if (!sb) return [];
+  try {
+    const { data, error } = await sb
+      .from('uid_promotions')
+      .select('old_uid,new_uid')
+      .order('created_at', { ascending: false })
+      .limit(50);
+    if (error || !data) return [];
+    return (data as { old_uid: number; new_uid: number }[]).map((r) => ({
+      oldUid: String(r.old_uid),
+      newUid: String(r.new_uid),
+    }));
+  } catch {
+    return [];
+  }
+}
+
+/** Se este UID foi trocado no painel, devolve o UID atual da pessoa. */
+export async function resolvePromotedUid(uid: string): Promise<string> {
+  const sb = getSupabase();
+  if (!sb) return uid;
+  try {
+    let current = Number(uid);
+    for (let hop = 0; hop < 10; hop++) {
+      const { data, error } = await sb
+        .from('uid_promotions')
+        .select('new_uid')
+        .eq('old_uid', current)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (error || !data) break;
+      current = (data as { new_uid: number }).new_uid;
+    }
+    return String(current);
+  } catch {
+    return uid;
+  }
+}
+
 export async function findUidPromotion(
   oldUid: string,
   email: string,

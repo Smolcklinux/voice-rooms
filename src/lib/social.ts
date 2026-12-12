@@ -314,7 +314,12 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
 
 /** Perfil de um usuário pelo UID (nuvem quando configurado, contato local se não). */
 export async function getUserProfile(uid: string): Promise<Contact | null> {
-  const cloud = await db.getProfileOnCloud(uid);
+  let cloud = await db.getProfileOnCloud(uid);
+  if (!cloud) {
+    // ID trocado no painel: o UID antigo resolve para o atual.
+    const resolved = await db.resolvePromotedUid(uid);
+    if (resolved !== uid) cloud = await db.getProfileOnCloud(resolved);
+  }
   if (cloud) {
     recordContact(cloud);
     return cloud;

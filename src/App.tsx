@@ -13,8 +13,9 @@ import {
   recordTermsAcceptance,
 } from './lib/auth';
 import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
+import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { OFFICIAL_UID, acknowledgePhotoRemoval, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import BannedScreen from './components/BannedScreen';
 import TermsGate from './components/TermsGate';
@@ -307,6 +308,40 @@ export default function App() {
         if (next) setProfile(next);
       });
     }
+  }, [profile]);
+
+  // Troca de ID no painel atualiza em tudo, sem reabrir o app: a cada
+  // minuto (e ao voltar para a aba) confere promoções — a própria conta
+  // adota o UID novo e os contatos/DMs de quem foi promovido são
+  // remapeados neste aparelho (perfil, busca, listas e conversas).
+  useEffect(() => {
+    if (!profile) return;
+    let stopped = false;
+    const check = async () => {
+      const next = await syncSessionProfileToCloud(profile).catch(() => null);
+      if (stopped) return;
+      if (next && next.uid !== profile.uid) {
+        setProfile(next);
+        return;
+      }
+      const promotions = await fetchRecentUidPromotions();
+      if (stopped || promotions.length === 0) return;
+      for (const promo of promotions) {
+        if (promo.oldUid !== profile.uid) remapLocalUid(promo.oldUid, promo.newUid);
+      }
+      setDmUnreadTotal(totalUnread());
+      window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: '' } }));
+    };
+    const timer = window.setInterval(() => void check(), 60_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void check();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [profile]);
 
   /* ---------------- notificações de DM (item 13): assinatura global ----------------
