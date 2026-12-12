@@ -1,10 +1,43 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { GIFT_CATALOG } from '../src/lib/gifts';
 
 // Registro leve de presentes enviados, em memória por instância serverless.
 // O ranking autoritativo da sala vive nos peers (cada cliente soma os
 // eventos de presente recebidos via PeerJS em tempo real); esta rota apenas
 // registra os eventos para telemetria/placar global enquanto a instância
 // estiver quente.
+//
+// Endurecimento (migração 019): antes o chamador mandava qualquer preço
+// e qualquer giftId, então qualquer um inflava o placar global. Agora o
+// giftId precisa existir no catálogo e o preço usado é o do catálogo
+// (o preço mandado pelo chamador é ignorado); o código da sala precisa
+// ter o formato do app e há limite de 30 registros por minuto por IP.
+const GIFT_PRICES = new Map(GIFT_CATALOG.map((g) => [g.id, g.price]));
+
+const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
+
+/** Limite de uso por IP (memória da instância, best-effort). */
+const RATE_LIMIT_WINDOW_MS = 60_000;
+const RATE_LIMIT_MAX = 30;
+const rateLimitHits = new Map<string, number[]>();
+
+function rateLimited(ip: string): boolean {
+  const now = Date.now();
+  const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
+  if (hits.length >= RATE_LIMIT_MAX) {
+    rateLimitHits.set(ip, hits);
+    return true;
+  }
+  hits.push(now);
+  rateLimitHits.set(ip, hits);
+  return false;
+}
+
+function clientIp(req: VercelRequest): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  const first = Array.isArray(forwarded) ? forwarded[0] : (forwarded ?? '').split(',')[0];
+  return (first ?? '').trim() || req.socket?.remoteAddress || 'unknown';
+}
 interface GiftRecord {
   roomCode: string;
   giftId: string;
@@ -47,12 +80,27 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
       res.status(400).json({ error: 'roomCode, giftId e toName são obrigatórios' });
       return;
     }
+    const roomCode = String(body.roomCode).toUpperCase();
+    if (!ROOM_CODE_RE.test(roomCode)) {
+      res.status(400).json({ error: 'roomCode inválido' });
+      return;
+    }
+    // Só presentes do catálogo; o preço é o do catálogo, nunca o do chamador.
+    const price = GIFT_PRICES.get(String(body.giftId));
+    if (price === undefined) {
+      res.status(400).json({ error: 'giftId inválido' });
+      return;
+    }
+    if (rateLimited(clientIp(req))) {
+      res.status(429).json({ error: 'muitas tentativas, tente de novo em um minuto' });
+      return;
+    }
     records.push({
-      roomCode: String(body.roomCode),
+      roomCode,
       giftId: String(body.giftId),
-      fromName: String(body.fromName ?? 'Alguém'),
-      toName: String(body.toName),
-      price: Number(body.price) || 0,
+      fromName: String(body.fromName ?? 'Alguém').slice(0, 30),
+      toName: String(body.toName).slice(0, 30),
+      price,
       at: Date.now(),
     });
     if (records.length > 500) records.splice(0, records.length - 500);

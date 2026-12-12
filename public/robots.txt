@@ -1,0 +1,65 @@
+# Fallou Chat Voice — robôs e rastreadores
+# Este arquivo NÃO impede invasão: ele é um pedido (respeitado pelos
+# rastreadores conhecidos) para não copiarem o conteúdo do site para
+# treinar IAs nem indexarem o app. Quem ignora o robots.txt continua
+# podendo acessar o site — a proteção real dos dados está no RLS do
+# Supabase (migração 019) e nas funções serverless.
+
+# Rastreadores de IA / treinamento de modelos
+User-agent: GPTBot
+Disallow: /
+
+User-agent: ChatGPT-User
+Disallow: /
+
+User-agent: OAI-SearchBot
+Disallow: /
+
+User-agent: ClaudeBot
+Disallow: /
+
+User-agent: Claude-Web
+Disallow: /
+
+User-agent: anthropic-ai
+Disallow: /
+
+User-agent: CCBot
+Disallow: /
+
+User-agent: Google-Extended
+Disallow: /
+
+User-agent: PerplexityBot
+Disallow: /
+
+User-agent: Perplexity-User
+Disallow: /
+
+User-agent: Applebot-Extended
+Disallow: /
+
+User-agent: Meta-ExternalAgent
+Disallow: /
+
+User-agent: Meta-ExternalFetcher
+Disallow: /
+
+User-agent: Bytespider
+Disallow: /
+
+User-agent: cohere-ai
+Disallow: /
+
+User-agent: YouBot
+Disallow: /
+
+User-agent: DuckAssistBot
+Disallow: /
+
+User-agent: MistralAI-User
+Disallow: /
+
+# Todo o resto (buscadores comuns) pode continuar acessando o site.
+User-agent: *
+Allow: /

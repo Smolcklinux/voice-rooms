@@ -88,6 +88,52 @@ function presetError(body: unknown): boolean {
   return msg.includes('preset');
 }
 
+/**
+ * Assinatura real do arquivo (primeiros bytes) — o `file.type` (MIME) é
+ * só o que o navegador diz, e qualquer um pode forjar. Sem isso, um
+ * arquivo qualquer com MIME "image/png" chegava ao Cloudinary. Os
+ * formatos cobertos são os que o app realmente produz/recebe: fotos da
+ * galeria/câmera (JPEG, PNG, GIF, WebP, AVIF, HEIC) e áudios do
+ * gravador/seletor (WebM, MP3, WAV, OGG, MP4/M4A, AAC, FLAC, AMR).
+ */
+async function readHead(file: Blob, bytes = 12): Promise<Uint8Array> {
+  const buf = await file.slice(0, bytes).arrayBuffer();
+  return new Uint8Array(buf);
+}
+
+function startsWith(head: Uint8Array, sig: number[], offset = 0): boolean {
+  if (head.length < offset + sig.length) return false;
+  return sig.every((b, i) => head[offset + i] === b);
+}
+
+function ascii(head: Uint8Array, offset: number, length: number): string {
+  return [...head.slice(offset, offset + length)].map((b) => String.fromCharCode(b)).join('');
+}
+
+function hasImageSignature(head: Uint8Array): boolean {
+  if (startsWith(head, [0xff, 0xd8, 0xff])) return true; // JPEG
+  if (startsWith(head, [0x89, 0x50, 0x4e, 0x47])) return true; // PNG
+  if (startsWith(head, [0x47, 0x49, 0x46, 0x38])) return true; // GIF
+  if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && ascii(head, 8, 4) === 'WEBP') return true; // WebP
+  if (ascii(head, 4, 4) === 'ftyp') {
+    const brand = ascii(head, 8, 4);
+    if (brand.startsWith('avif') || brand.startsWith('heic') || brand.startsWith('heix') || brand === 'mif1') return true; // AVIF/HEIC
+  }
+  return false;
+}
+
+function hasAudioSignature(head: Uint8Array): boolean {
+  if (startsWith(head, [0x49, 0x44, 0x33])) return true; // MP3 (ID3)
+  if (head[0] === 0xff && (head[1] === 0xfb || head[1] === 0xf3 || head[1] === 0xf2 || head[1] === 0xf1 || head[1] === 0xf9)) return true; // MP3/AAC (frame)
+  if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && ascii(head, 8, 4) === 'WAVE') return true; // WAV
+  if (startsWith(head, [0x4f, 0x67, 0x67, 0x53])) return true; // OGG
+  if (startsWith(head, [0x1a, 0x45, 0xdf, 0xa3])) return true; // WebM
+  if (ascii(head, 4, 4) === 'ftyp') return true; // MP4/M4A
+  if (startsWith(head, [0x66, 0x4c, 0x61, 0x43])) return true; // FLAC
+  if (startsWith(head, [0x23, 0x21, 0x41, 0x4d, 0x52])) return true; // AMR
+  return false;
+}
+
 async function postUpload(url: string, form: FormData): Promise<UploadResult> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), UPLOAD_TIMEOUT_MS);
@@ -123,6 +169,12 @@ export async function uploadImageDetailed(file: File | Blob): Promise<UploadResu
   if (!cfg) return { ok: false, reason: 'not-configured' };
   if (!file.type.startsWith('image/')) return { ok: false, reason: 'not-image' };
   if (file.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
+  // O conteúdo precisa ser imagem de verdade, não só dizer que é.
+  try {
+    if (!(await hasImageSignature(await readHead(file)))) return { ok: false, reason: 'not-image' };
+  } catch {
+    return { ok: false, reason: 'not-image' };
+  }
   const form = new FormData();
   form.append('file', file);
   form.append('upload_preset', cfg.uploadPreset);
@@ -171,6 +223,12 @@ export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResu
   if (!cfg) return { ok: false, reason: 'not-configured' };
   if (!file.type.startsWith('audio/')) return { ok: false, reason: 'not-audio' };
   if (file.size > MAX_AUDIO_BYTES) return { ok: false, reason: 'too-large' };
+  // O conteúdo precisa ser áudio de verdade, não só dizer que é.
+  try {
+    if (!(await hasAudioSignature(await readHead(file)))) return { ok: false, reason: 'not-audio' };
+  } catch {
+    return { ok: false, reason: 'not-audio' };
+  }
   const form = new FormData();
   form.append('file', file);
   form.append('upload_preset', cfg.uploadPreset);
