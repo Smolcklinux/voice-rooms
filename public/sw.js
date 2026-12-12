@@ -1,8 +1,14 @@
-/* Service worker do Fallou Chat Voice (item 10) — notificações push.
- *
- * Só mostra a notificação e abre/foca o app no toque. Nenhum dado do
- * usuário passa por aqui além do título, do texto e do endereço de destino
- * que a função /api/push enviou. */
+/* Service worker do Fallou Chat Voice — notificações push.
+ * Segurança: o toque na notificação só abre caminho interno do app
+ * ('/' ou '/?sala=ABC123'). URL externa vinda no payload é ignorada —
+ * push nunca vira link de phishing. */
+
+function safeInternalUrl(raw) {
+  if (typeof raw !== 'string') return '/';
+  if (raw === '/') return '/';
+  const m = raw.match(/^\/?\?sala=([A-Za-z0-9]{6})$/);
+  return m ? `/?sala=${m[1].toUpperCase()}` : '/';
+}
 
 self.addEventListener('push', (event) => {
   let data = {};
@@ -11,20 +17,20 @@ self.addEventListener('push', (event) => {
   } catch {
     data = {};
   }
-  const title = data.title || 'Fallou Chat Voice';
+  const title = String(data.title || 'Fallou Chat Voice').slice(0, 80);
   const options = {
-    body: data.body || '',
+    body: String(data.body || '').slice(0, 200),
     icon: '/favicon.svg',
     badge: '/favicon.svg',
-    tag: data.tag || 'fallou',
-    data: { url: data.url || '/' },
+    tag: String(data.tag || 'fallou').slice(0, 40),
+    data: { url: safeInternalUrl(data.url) },
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const url = (event.notification.data && event.notification.data.url) || '/';
+  const url = safeInternalUrl(event.notification.data && event.notification.data.url);
   event.waitUntil(
     self.clients
       .matchAll({ type: 'window', includeUncontrolled: true })

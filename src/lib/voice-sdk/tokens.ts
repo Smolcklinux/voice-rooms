@@ -92,10 +92,17 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
     const reason = d.reason ?? 'error';
     if (reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
     if (reason === 'código da sala ou UID inválido') return { ok: false, reason: 'invalid' };
-    if (reason === 'sessão inválida' || reason === 'sessão não corresponde a este usuário') {
+    if (
+      reason === 'sessão inválida' ||
+      reason === 'sessão não corresponde a este usuário' ||
+      reason === 'UID de administrador exige sessão do Google' ||
+      reason === 'não consegui verificar a sessão'
+    ) {
       return { ok: false, reason: 'unauthorized' };
     }
-    if (reason === 'usuário bloqueado nesta sala') return { ok: false, reason: 'blocked' };
+    if (reason === 'usuário bloqueado nesta sala' || reason === 'conta suspensa') {
+      return { ok: false, reason: 'blocked' };
+    }
     return { ok: false, reason: 'error' };
   }
   const token: LiveKitToken = {

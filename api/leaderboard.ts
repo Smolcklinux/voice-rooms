@@ -18,11 +18,31 @@ const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
 
 /** Limite de uso por IP (memória da instância, best-effort). */
 const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 30;
+const RATE_LIMIT_MAX = 10;
 const rateLimitHits = new Map<string, number[]>();
+
+function cleanName(raw: unknown): string {
+  const clean = String(raw ?? '')
+    .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, ' ')
+    .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 20);
+  return clean || 'Alguém';
+}
 
 function rateLimited(ip: string): boolean {
   const now = Date.now();
+  if (rateLimitHits.size > 5000) {
+    for (const [key, times] of rateLimitHits) {
+      if (times.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) rateLimitHits.delete(key);
+    }
+    while (rateLimitHits.size > 5000) {
+      const oldest = rateLimitHits.keys().next().value as string | undefined;
+      if (!oldest) break;
+      rateLimitHits.delete(oldest);
+    }
+  }
   const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
   if (hits.length >= RATE_LIMIT_MAX) {
     rateLimitHits.set(ip, hits);
@@ -60,6 +80,9 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
   }
 
   if (req.method === 'GET') {
+    // Placar em memória expira em 24h (não acumula forja antiga).
+    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+    while (records.length > 0 && records[0].at < cutoff) records.shift();
     const totals = new Map<string, { toName: string; total: number; count: number }>();
     for (const r of records) {
       const cur = totals.get(r.toName) ?? { toName: r.toName, total: 0, count: 0 };
@@ -98,8 +121,8 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
     records.push({
       roomCode,
       giftId: String(body.giftId),
-      fromName: String(body.fromName ?? 'Alguém').slice(0, 30),
-      toName: String(body.toName).slice(0, 30),
+      fromName: cleanName(body.fromName),
+      toName: cleanName(body.toName),
       price,
       at: Date.now(),
     });

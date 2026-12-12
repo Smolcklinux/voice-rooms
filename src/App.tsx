@@ -34,6 +34,7 @@ import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type R
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import { isAppOwner } from './lib/staff';
+import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import AuthScreen from './components/AuthScreen';
 import CompleteProfile from './components/CompleteProfile';
 import { isProfileIncomplete } from './lib/profile';
@@ -266,6 +267,19 @@ export default function App() {
     if (!profile) return;
     if (bootedUidRef.current === profile.uid) return;
     bootedUidRef.current = profile.uid;
+    // Carteira é por conta: ao trocar de conta sem recarregar, o ouro
+    // exibido recarrega da carteira DESTA conta (nunca herda a anterior).
+    migrateCoinsToGold();
+    const w = loadWallet();
+    if (!w.goldStarted) {
+      const fresh =
+        w.gold === 0 && w.crystals === 0 && w.totalGiftSpent === 0 && w.totalCrystalsSpent === 0 && !w.firstRechargeDone;
+      const next = { ...w, gold: w.gold + (fresh ? STARTING_GOLD : 0), goldStarted: true };
+      saveWallet(next);
+      setGold(next.gold);
+    } else {
+      setGold(w.gold);
+    }
     setTasksOwner(profile.uid);
     markAppOpen();
     void refreshBlockedFromCloud(profile.uid);
@@ -429,14 +443,11 @@ export default function App() {
       // Convite de sala (item 10): quem entra avisa o dono, que pode ter
       // o tipo "convite" desligado — o envio em si é best-effort.
       if (room.hostUid && room.hostUid !== profile?.uid) {
-        void notifyUser(
-          room.hostUid,
-          profile?.uid,
-          'invite',
-          'Alguém entrou na sua sala',
-          `${profile?.name ?? 'Um usuário'} entrou na sala ${room.name}.`,
-          '/',
-        );
+        void notifyUser(room.hostUid, profile?.uid, 'invite', {
+          actorName: profile?.name ?? 'Um usuário',
+          roomName: room.name,
+          variant: 'entered',
+        });
       }
       setView({ kind: 'room', room, isHost });
     });
@@ -665,8 +676,11 @@ export default function App() {
       fromColor?: string;
       fromAvatarUrl?: string;
     };
-    const fromUid = meta.fromUid ?? '';
-    if (callUiRef.current.status !== 'idle' || isBlocked(fromUid)) {
+    // Identidade vem do peerId real da conexão (fallou-call-<uid>), não
+    // do metadata alegado — sem isso qualquer um ligava como UID 1.
+    const peerUid = String(call.peer ?? '').replace(/^fallou-call-/, '');
+    const fromUid = isValidUid(peerUid) && meta.fromUid === peerUid ? peerUid : '';
+    if (!fromUid || callUiRef.current.status !== 'idle' || isBlocked(fromUid)) {
       try {
         call.close();
       } catch {
@@ -678,9 +692,9 @@ export default function App() {
     setCallUi({
       status: 'ringing',
       peerUid: fromUid,
-      peerName: meta.fromName ?? 'Alguém',
-      peerColor: meta.fromColor ?? '#a855f7',
-      peerAvatarUrl: meta.fromAvatarUrl,
+      peerName: cleanText(meta.fromName, 20, 'Alguém'),
+      peerColor: safeColor(meta.fromColor),
+      peerAvatarUrl: safeImageUrl(meta.fromAvatarUrl),
       incoming: true,
       muted: false,
       speaker: true,

@@ -662,7 +662,7 @@ export default function UserProfile({
             {moments.map((m) => (
               <article key={m.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
                 <p className="text-xs text-faint/60">{timeAgo(m.at)}</p>
-                <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-paper">{m.text}</p>
+                <p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{m.text}</p>
                 {m.imageUrl && (
                   <img src={m.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" />
                 )}

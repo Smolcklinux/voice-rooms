@@ -1,4 +1,4 @@
-import { KEYS, store } from './store';
+import { KEYS, moveScopedUserData, store } from './store';
 
 /**
  * Adoção local do UID novo depois de uma promoção para ID administrativo
@@ -9,7 +9,7 @@ import { KEYS, store } from './store';
  * (DMs enviadas, posts/comentários do Momento, contatos, bloqueios,
  * apelidos, denúncias, visitantes, seguidores de sala, sala local),
  * para a pessoa não "perder" o próprio histórico ao virar staff.
- * Carteira/acessórios são do aparelho (não por conta) e não mudam.
+ * Carteira/acessórios são por conta (chave com sufixo do UID) e migram junto.
  */
 
 const UID_FIELDS = new Set([
@@ -99,6 +99,7 @@ export function remapLocalUid(oldUid: string, newUid: string): void {
     if (raw == null) continue;
     store.setJson(key, remapValue(raw, oldUid, newUid));
   }
+  moveScopedUserData(oldUid, newUid);
   const used = new Set<string>(store.getJson<string[]>(KEYS.usedUids, []));
   used.add(oldUid);
   used.add(newUid);

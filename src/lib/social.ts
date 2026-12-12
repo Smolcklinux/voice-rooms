@@ -1,6 +1,6 @@
 import { KEYS, store } from './store';
 import { randomUid, type Gender, type Language } from './types';
-import { findAccessory, LEVEL_FRAME_DAYS } from './accessories';
+import { findAccessory, LEVEL_FRAME_DAYS, sanitizeFrameForUid } from './accessories';
 import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
@@ -93,7 +93,7 @@ export function recordContact(c: Contact): void {
     bio: c.bio ?? prev?.bio,
     tags: c.tags ?? prev?.tags,
     isAdmin: c.isAdmin ?? prev?.isAdmin,
-    frameId: c.frameId ?? prev?.frameId,
+    frameId: sanitizeFrameForUid(c.uid, c.frameId ?? prev?.frameId),
     bubbleId: c.bubbleId ?? prev?.bubbleId,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
@@ -144,7 +144,7 @@ export async function followUser(c: Contact, myUid: string): Promise<void> {
   await db.followOnCloud(myUid, c.uid);
   // Push (item 10): avisa quem foi seguido (best-effort, nunca trava o seguir).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
-  void notifyUser(c.uid, myUid, 'follow', 'Novo seguidor', `${myName} começou a seguir você.`, '/');
+  void notifyUser(c.uid, myUid, 'follow', { actorName: myName });
 }
 
 /** Deixa de seguir: atualiza local na hora e espelha no Supabase quando configurado. */
@@ -609,6 +609,11 @@ export interface WalletState {
   goldStarted?: boolean;
 }
 
+function clampBalance(raw: unknown): number {
+  const n = Number(raw);
+  return Number.isFinite(n) ? Math.min(10_000_000, Math.max(0, Math.floor(n))) : 0;
+}
+
 export function loadWallet(): WalletState {
   const raw = store.getJson<WalletState>(KEYS.wallet, {
     crystals: 0,
@@ -619,18 +624,25 @@ export function loadWallet(): WalletState {
     voiceMatchVouchers: 0,
   });
   return {
-    crystals: raw.crystals ?? 0,
-    gold: raw.gold ?? 0,
-    totalGiftSpent: raw.totalGiftSpent ?? 0,
-    totalCrystalsSpent: raw.totalCrystalsSpent ?? 0,
-    firstRechargeDone: raw.firstRechargeDone ?? false,
-    voiceMatchVouchers: raw.voiceMatchVouchers ?? 0,
-    goldStarted: raw.goldStarted ?? false,
+    crystals: clampBalance(raw.crystals),
+    gold: clampBalance(raw.gold),
+    totalGiftSpent: clampBalance(raw.totalGiftSpent),
+    totalCrystalsSpent: clampBalance(raw.totalCrystalsSpent),
+    firstRechargeDone: raw.firstRechargeDone === true,
+    voiceMatchVouchers: clampBalance(raw.voiceMatchVouchers),
+    goldStarted: raw.goldStarted === true,
   };
 }
 
 export function saveWallet(w: WalletState): void {
-  store.setJson(KEYS.wallet, w);
+  store.setJson(KEYS.wallet, {
+    ...w,
+    crystals: clampBalance(w.crystals),
+    gold: clampBalance(w.gold),
+    totalGiftSpent: clampBalance(w.totalGiftSpent),
+    totalCrystalsSpent: clampBalance(w.totalCrystalsSpent),
+    voiceMatchVouchers: clampBalance(w.voiceMatchVouchers),
+  });
 }
 
 /** Registra um presente enviado (soma no Nível de Riqueza). */
@@ -642,6 +654,8 @@ export function recordGiftSent(price: number): void {
 
 /** Gasta cristais (registra para o exp diário do Upgrade Tips). */
 export function spendCrystals(n: number): boolean {
+  if (!Number.isFinite(n) || n <= 0) return false;
+  n = Math.floor(n);
   const w = loadWallet();
   if (w.crystals < n) return false;
   w.crystals -= n;
@@ -652,6 +666,7 @@ export function spendCrystals(n: number): boolean {
 
 /** Soma cristais (entrega do painel /pn, migração 020). */
 export function addCrystals(n: number): void {
+  if (!Number.isFinite(n) || n <= 0) return;
   const w = loadWallet();
   w.crystals = Math.max(0, w.crystals + Math.floor(n));
   saveWallet(w);
@@ -659,6 +674,7 @@ export function addCrystals(n: number): void {
 
 /** Soma ouros (moeda do jogo: presentes, tarefas e recompensas). */
 export function addGold(n: number): void {
+  if (!Number.isFinite(n) || n <= 0) return;
   const w = loadWallet();
   w.gold = Math.max(0, w.gold + Math.floor(n));
   saveWallet(w);
@@ -666,6 +682,8 @@ export function addGold(n: number): void {
 
 /** Gasta ouros (presentes). Retorna false quando não tem o bastante. */
 export function spendGold(n: number): boolean {
+  if (!Number.isFinite(n) || n <= 0) return false;
+  n = Math.floor(n);
   const w = loadWallet();
   if (w.gold < n) return false;
   w.gold -= n;
@@ -800,9 +818,23 @@ export function addHearts(n: number): DayProgress {
   return p;
 }
 
+const TASK_GOALS: Record<string, (p: DayProgress) => boolean> = {
+  friends: (p) => p.messagesSent >= 5,
+  party: (p) => p.stageSeconds >= 60,
+  ludo: (p) => p.ludoGames >= 1,
+  'tip-open': (p) => p.appOpens >= 1,
+  'tip-live': (p) => p.liveSeconds >= 300,
+  'tip-spend': (p) => p.crystalsSpentToday >= 500,
+};
+
 export function claimTask(id: string): boolean {
   const p = loadDayProgress();
   if (p.claimed[id]) return false;
+  // A meta é conferida aqui, não só na tela (antes qualquer chamada
+  // resgatava sem cumprir). Progresso continua local — Fase 2 o torna
+  // autoritativo no servidor.
+  const goal = TASK_GOALS[id];
+  if (!goal || !goal(p)) return false;
   p.claimed[id] = true;
   saveDay(p);
   return true;
@@ -863,9 +895,34 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
 
 export function loadAccessories(): AccessoriesState {
   const raw = store.getJson<AccessoriesState>(KEYS.accessories, { owned: {}, equipped: {} });
-  const s: AccessoriesState = { owned: raw.owned ?? {}, equipped: raw.equipped ?? {}, expires: raw.expires ?? {} };
+  const uid = loadSessionProfile()?.uid;
+  const owned: Record<string, string[]> = {};
+  for (const [category, ids] of Object.entries(raw.owned ?? {})) {
+    if (!Array.isArray(ids)) continue;
+    owned[category] = [...new Set(ids.filter((id) => {
+      const item = typeof id === 'string' ? findAccessory(category, id) : null;
+      if (!item) return false;
+      // Item exclusivo só existe na mochila do UID dono (oficial = UID 1).
+      return item.unlock.type !== 'exclusive' || item.unlock.uid === uid;
+    }))];
+  }
+  const equipped: Record<string, string> = {};
+  for (const [category, id] of Object.entries(raw.equipped ?? {})) {
+    const item = typeof id === 'string' ? findAccessory(category, id) : null;
+    if (!item) continue;
+    const canWear =
+      (owned[category] ?? []).includes(id) ||
+      item.unlock.type === 'free' ||
+      (item.unlock.type === 'exclusive' && item.unlock.uid === uid);
+    if (canWear) equipped[category] = id;
+  }
+  const expires: Record<string, number> = {};
+  for (const [key, value] of Object.entries(raw.expires ?? {})) {
+    if (Number.isFinite(value) && value > 0) expires[key] = value;
+  }
+  const s: AccessoriesState = { owned, equipped, expires };
   const pruned = pruneAccessories(s);
-  if (pruned !== s) saveAccessories(pruned);
+  if (JSON.stringify(pruned) !== JSON.stringify(raw)) saveAccessories(pruned);
   return pruned;
 }
 
@@ -885,13 +942,27 @@ export function saveAccessories(s: AccessoriesState): void {
 /** Veste ou remove (tocar de novo remove) — um por categoria por vez. */
 export function toggleEquip(category: string, id: string): AccessoriesState {
   const s = loadAccessories();
-  if (s.equipped[category] === id) delete s.equipped[category];
-  else s.equipped[category] = id;
+  if (s.equipped[category] === id) {
+    delete s.equipped[category];
+  } else {
+    const item = findAccessory(category, id);
+    const uid = loadSessionProfile()?.uid;
+    const canWear =
+      item !== null &&
+      ((s.owned[category] ?? []).includes(id) ||
+        item.unlock.type === 'free' ||
+        (item.unlock.type === 'exclusive' && item.unlock.uid === uid));
+    if (!canWear) return s;
+    s.equipped[category] = id;
+  }
   saveAccessories(s);
   return s;
 }
 
 export function ownAccessory(category: string, id: string, expiresAt?: number): void {
+  const item = findAccessory(category, id);
+  if (!item) return;
+  if (item.unlock.type === 'exclusive' && item.unlock.uid !== loadSessionProfile()?.uid) return;
   const s = loadAccessories();
   const list = s.owned[category] ?? [];
   if (!list.includes(id)) {
@@ -1137,7 +1208,7 @@ export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   });
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
-  void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, text.slice(0, 100), '/');
+  void notifyUser(uid, myUid, 'message', { actorName: myName });
   return msg;
 }
 
@@ -1160,7 +1231,7 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
   });
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
-  void notifyUser(uid, myUid, 'message', `Mensagem de ${myName}`, 'Mensagem de voz', '/');
+  void notifyUser(uid, myUid, 'message', { actorName: myName });
   return msg;
 }
 

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import type { CSSProperties, ReactElement } from 'react';
 import { frameClassFor, frameColorFor, frameLottieFor, frameSvgFor } from '../lib/accessories';
+import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
 // O overlay Lottie (lottie-web) só carrega quando um avatar veste uma
 // moldura Lottie legada — sem ela, o app inicial não paga esse peso
 // (otimização do bundle, fatia B). As molduras da loja hoje são SVG/CSS.
@@ -500,9 +501,12 @@ export function AvatarBadge({
   /** Preenche o pai (ex.: a cadeira do palco) em vez de ter tamanho fixo. */
   fill?: boolean;
 }) {
-  const initial = (name.trim().charAt(0) || 'F').toUpperCase();
-  // Cor sempre válida: sem ela o círculo ficava transparente e sumia.
-  const bg = color || '#a855f7';
+  const safeName = cleanText(name, 20, 'Usuário');
+  const initial = (safeName.charAt(0) || 'F').toUpperCase();
+  // Cor sempre válida (hex): cor forjada via wire/banco não vira CSS livre.
+  const bg = safeColor(color);
+  // Foto só de host esperado; blob: é prévia local do próprio aparelho.
+  const safeImage = imageUrl?.startsWith('blob:') ? imageUrl : safeImageUrl(imageUrl);
   // Se a foto não carregar (URL expirada, sem rede), a foto some e fica o
   // círculo colorido com a inicial — nunca um círculo invisível. Antes, o
   // ramo com foto não tinha a inicial por baixo: foto quebrada + cor vazia
@@ -512,8 +516,8 @@ export function AvatarBadge({
   // preso no fallback da URL antiga.
   useEffect(() => {
     setImgFailed(false);
-  }, [imageUrl]);
-  const showPhoto = !!imageUrl && !imgFailed;
+  }, [safeImage]);
+  const showPhoto = !!safeImage && !imgFailed;
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
   // Moldura SVG (enviada por Gabriel): o SVG vai INLINE no DOM — nunca
   // em <img>, porque o navegador bloqueia as animações CSS dentro de
@@ -578,11 +582,12 @@ export function AvatarBadge({
               da frente. A foto da frente aparece inteira (object-contain) sem
               cortar o rosto — fotos em retrato (como a do Google) perdiam a
               testa e o queixo com object-cover. */}
-          <img src={imageUrl} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
+          <img src={safeImage} alt="" aria-hidden="true" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
           <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
           <img
-            src={imageUrl}
-            alt={name}
+            src={safeImage}
+            alt={safeName}
+            referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
             className="absolute inset-0 h-full w-full object-contain"
           />

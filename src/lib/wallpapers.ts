@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react';
+import { safeImageUrl } from './wireGuard';
 
 /**
  * Papel de parede da sala (fundo).
@@ -56,11 +57,10 @@ export function wallpaperStyle(coverUrl?: string): CSSProperties | undefined {
       backgroundPosition: 'center',
     };
   }
+  const safe = safeImageUrl(coverUrl);
+  if (!safe) return undefined;
   return {
-    backgroundImage:
-      'linear-gradient(to bottom, rgba(11,15,22,0.55), rgba(11,15,22,0.82)), url(' +
-      coverUrl +
-      ')',
+    backgroundImage: `linear-gradient(to bottom, rgba(11,15,22,0.55), rgba(11,15,22,0.82)), url("${safe}")`,
     backgroundSize: 'cover',
     backgroundPosition: 'center',
   };

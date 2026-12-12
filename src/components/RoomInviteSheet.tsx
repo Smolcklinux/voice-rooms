@@ -77,14 +77,12 @@ export default function RoomInviteSheet({
     if (invite) {
       setInvited((cur) => new Set(cur).add(friend.uid));
       // Push (item 10): o toque na notificação abre a sala direto.
-      void notifyUser(
-        friend.uid,
-        profile.uid,
-        'invite',
-        'Convite para sala',
-        `${profile.name} te convidou para a sala ${roomName}.`,
-        `/?sala=${roomCode}`,
-      );
+      void notifyUser(friend.uid, profile.uid, 'invite', {
+        actorName: profile.name,
+        roomName,
+        roomCode,
+        variant: 'invited',
+      });
     } else {
       // Sem Supabase, o convite dentro do app não tem como chegar — antes
       // o toque não fazia nada e parecia que o botão estava quebrado.

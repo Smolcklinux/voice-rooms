@@ -249,6 +249,22 @@ export function unlockLabel(item: AccessoryItem): string {
   }
 }
 
+export const OFFICIAL_FRAME_ID = 'frame-oficial';
+
+/**
+ * Moldura oficial é exclusiva do UID 1. Qualquer outro UID vestindo
+ * `frame-oficial` (via wire, banco ou localStorage editado) é ignorado
+ * na exibição/sincronização — fecha a falsificação visual do dono.
+ */
+export function sanitizeFrameForUid(
+  uid: string | number | undefined | null,
+  frameId?: string | null,
+): string | undefined {
+  if (!frameId) return undefined;
+  if (frameId === OFFICIAL_FRAME_ID && String(uid) !== '1') return undefined;
+  return findAccessory('frame', frameId) ? frameId : undefined;
+}
+
 /** Acha um item do catálogo pela categoria e id. */
 export function findAccessory(category: string, id: string): AccessoryItem | null {
   return ACCESSORY_CATEGORIES.find((c) => c.id === category)?.items.find((i) => i.id === id) ?? null;

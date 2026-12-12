@@ -1,4 +1,4 @@
-import { listAccounts } from './auth';
+import { getSessionUid, listAccounts } from './auth';
 import { getProfileOnCloud } from './db';
 import { KEYS, store } from './store';
 
@@ -13,7 +13,8 @@ import { KEYS, store } from './store';
 export async function buildMyDataExport(uid: string): Promise<Record<string, unknown>> {
   const account = listAccounts().find((a) => a.uid === uid);
   const cloudProfile = await getProfileOnCloud(uid).catch(() => null);
-  const read = (key: string) => store.getJson<unknown>(key, null);
+  // Dados locais são por conta: só exporta os da sessão atual.
+  const read = (key: string) => (getSessionUid() === uid ? store.getJson<unknown>(key, null) : null);
   return {
     exportadoEm: new Date().toISOString(),
     aplicativo: 'Fallou Chat Voice',

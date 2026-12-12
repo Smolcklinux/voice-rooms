@@ -6,6 +6,7 @@ import {
   createSocialAccount,
   findAccountByEmail,
   findAccountByProvider,
+  isReservedAdminEmail,
   setSession,
   signInWithGoogle,
   verifyPassword,
@@ -119,6 +120,10 @@ export default function AuthScreen({
       setEmailError('A senha precisa ter pelo menos 6 caracteres.');
       return;
     }
+    if (isReservedAdminEmail(em)) {
+      setEmailError('Este e-mail é do dono do app. Entre com o botão Google.');
+      return;
+    }
     setBusy(true);
     const account = findAccountByEmail(em);
     if (account) {
@@ -213,11 +218,15 @@ export default function AuthScreen({
           : await createSocialAccount(pending.provider, base);
       setBusy(false);
       loginExisting(account);
-    } catch {
+    } catch (e) {
       // Sem isso, uma falha (ex.: sem UID de admin livre) deixava o botão
       // travado em "Criando sua conta..." sem nenhuma mensagem.
       setBusy(false);
-      setOnboardingError('Não consegui criar a conta. Tente de novo.');
+      setOnboardingError(
+        e instanceof Error && e.message === 'reserved-admin-email'
+          ? 'Este e-mail é do dono do app. Entre com o botão Google.'
+          : 'Não consegui criar a conta. Tente de novo.',
+      );
     }
   };
 

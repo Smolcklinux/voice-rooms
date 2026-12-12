@@ -5,6 +5,7 @@ import { randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
 import { isAppOwner } from './staff';
+import { sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction } from './wireGuard';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -99,6 +100,23 @@ export class VoiceEngine {
    * renumera ninguém (o assento é regra de negócio, não do motor).
    */
   private manualSeats = false;
+  /** Anti-spam/forja do wire: ids de presente já aplicados e janelas por peer. */
+  private seenGiftIds = new Set<string>();
+  private wireWindows = new Map<string, number[]>();
+
+  private wireRateOk(peerId: string, kind: string, max: number, windowMs: number): boolean {
+    const key = `${kind}:${peerId}`;
+    const now = Date.now();
+    const hits = (this.wireWindows.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (hits.length >= max) {
+      this.wireWindows.set(key, hits);
+      return false;
+    }
+    hits.push(now);
+    this.wireWindows.set(key, hits);
+    if (this.wireWindows.size > 1000) this.wireWindows.clear();
+    return true;
+  }
 
   /** Liga/desliga o modo de assentos manuais (antes de start()). */
   setManualSeats(v: boolean): void {
@@ -315,11 +333,19 @@ export class VoiceEngine {
     }
   }
 
-  private handleMessage(fromId: string, msg: WireMessage): void {
+  private handleMessage(fromId: string, rawMsg: WireMessage): void {
     if (this.destroyed) return;
+    if (!rawMsg || typeof rawMsg !== 'object' || typeof (rawMsg as { type?: unknown }).type !== 'string') return;
+    const msg = rawMsg as WireMessage & Record<string, unknown>;
     switch (msg.type) {
       case 'hello': {
-        const meta = { ...msg.meta, peerId: fromId };
+        const clean = sanitizePeerMeta(msg.meta, fromId);
+        if (!clean) break;
+        // UID amarrado ao peerId da conexão (fallou-<sala>-<uid>); o host
+        // usa o peerId determinístico da sala. Alegar outro UID na meta
+        // sem ter registrado aquele peerId não passa.
+        if (fromId !== this.hostId && fromId !== makePeerId(this.roomCode, clean.uid)) break;
+        const meta = { ...clean, isHost: fromId === this.hostId };
         if (!this.peers.has(fromId)) {
           if (this.isHost) {
             meta.seat = this.assignSeat(meta.onStage);
@@ -339,8 +365,15 @@ export class VoiceEngine {
         break;
       }
       case 'roster': {
-        this.hostId = msg.hostId;
-        for (const meta of msg.peers) {
+        if (fromId !== this.hostId) break;
+        if (!Array.isArray(msg.peers)) break;
+        for (const rawMeta of msg.peers.slice(0, 100)) {
+          const peerId = (rawMeta as { peerId?: unknown })?.peerId;
+          if (typeof peerId !== 'string') continue;
+          const meta = sanitizePeerMeta(rawMeta, peerId);
+          if (!meta) continue;
+          if (peerId !== this.hostId && peerId !== makePeerId(this.roomCode, meta.uid)) continue;
+          meta.isHost = peerId === this.hostId;
           if (meta.peerId === this.selfId) {
             // o host pode ter atualizado nosso assento/estágio — mas nunca
             // rebaixa o dono do app: se eu sou o UID 1 e estou no palco,
@@ -373,12 +406,18 @@ export class VoiceEngine {
         break;
       }
       case 'peer-joined': {
-        if (msg.meta.peerId === this.selfId) break;
-        if (!this.peers.has(msg.meta.peerId)) {
-          this.peers.set(msg.meta.peerId, { meta: msg.meta, stream: null, speaking: false, audioLevel: 0 });
-          this.pushSystem(`${msg.meta.name} entrou na sala`);
-          this.connectTo(msg.meta.peerId);
-          this.callPeer(msg.meta.peerId);
+        if (fromId !== this.hostId) break;
+        const peerId = (msg.meta as { peerId?: unknown })?.peerId;
+        if (typeof peerId !== 'string' || peerId === this.selfId) break;
+        const meta = sanitizePeerMeta(msg.meta, peerId);
+        if (!meta) break;
+        if (peerId !== this.hostId && peerId !== makePeerId(this.roomCode, meta.uid)) break;
+        meta.isHost = peerId === this.hostId;
+        if (!this.peers.has(peerId)) {
+          this.peers.set(peerId, { meta, stream: null, speaking: false, audioLevel: 0 });
+          this.pushSystem(`${meta.name} entrou na sala`);
+          this.connectTo(peerId);
+          this.callPeer(peerId);
           this.emit();
         }
         break;
@@ -395,20 +434,18 @@ export class VoiceEngine {
         if (fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
-          p.meta.micOn = msg.micOn;
-          p.meta.camOn = msg.camOn;
+          p.meta.micOn = msg.micOn === true;
+          p.meta.camOn = false;
           if (typeof msg.onStage === 'boolean') p.meta.onStage = msg.onStage;
           this.emit();
         }
         break;
       }
       case 'chat': {
-        // Mensagem sem balão próprio usa o balão ao vivo de quem falou.
-        if (msg.msg.bubble === undefined) {
-          const from = this.peers.get(fromId);
-          if (from?.meta.bubble !== undefined) msg.msg = { ...msg.msg, bubble: from.meta.bubble };
-        }
-        this.chat.push(msg.msg);
+        if (!this.wireRateOk(fromId, 'chat', 20, 10_000)) break;
+        const clean = sanitizeChatMessage(msg.msg, this.peers.get(fromId)?.meta);
+        if (!clean) break;
+        this.chat.push(clean);
         if (this.chat.length > 200) this.chat = this.chat.slice(-200);
         this.emit();
         break;
@@ -419,37 +456,54 @@ export class VoiceEngine {
         if (msg.peerId === this.selfId || fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
-          p.meta.frame = msg.frame;
-          p.meta.bubble = msg.bubble;
-          p.meta.displayTag = msg.displayTag;
-          p.meta.wave = msg.wave;
-          p.meta.entryEffect = msg.entryEffect;
+          const look = sanitizeLook(msg, p.meta.uid);
+          p.meta.frame = look.frame;
+          p.meta.bubble = look.bubble;
+          p.meta.displayTag = look.displayTag;
+          p.meta.wave = look.wave;
+          p.meta.entryEffect = look.entryEffect;
           this.emit();
         }
         break;
       }
       case 'gift': {
-        this.applyGift(msg.event);
-        this.cb.onGift(msg.event);
+        if (!this.wireRateOk(fromId, 'gift', 20, 10_000)) break;
+        const targetId = (msg.event as { toPeerId?: unknown })?.toPeerId;
+        const clean = sanitizeGiftEvent(
+          msg.event,
+          fromId,
+          this.peers.get(fromId)?.meta,
+          typeof targetId === 'string' ? this.peers.get(targetId)?.meta : undefined,
+        );
+        if (!clean || this.seenGiftIds.has(clean.id)) break;
+        this.seenGiftIds.add(clean.id);
+        if (this.seenGiftIds.size > 500) this.seenGiftIds.clear();
+        this.applyGift(clean);
+        this.cb.onGift(clean);
         break;
       }
       case 'reaction': {
-        this.cb.onReaction?.({ emoji: msg.emoji, fromName: msg.fromName, fromPeerId: msg.fromPeerId, animId: msg.animId });
+        if (!this.wireRateOk(fromId, 'reaction', 30, 10_000)) break;
+        const clean = sanitizeReaction(msg, fromId, this.peers.get(fromId)?.meta);
+        if (clean) this.cb.onReaction?.(clean);
         break;
       }
       case 'mute': {
+        if (fromId !== this.hostId) break;
         // Imunidade do UID 1: o cliente do dono do app ignora ordem de
         // silenciar vinda de qualquer um (host, staff ou cliente modificado).
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) this.setMic(false, true);
         break;
       }
       case 'kick': {
+        if (fromId !== this.hostId) break;
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.cb.onKicked();
         }
         break;
       }
       case 'stage-remove': {
+        if (fromId !== this.hostId) break;
         if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
@@ -457,6 +511,8 @@ export class VoiceEngine {
         break;
       }
       case 'seat': {
+        if (fromId !== this.hostId) break;
+        if (!Number.isInteger(msg.seat) || msg.seat < -1 || msg.seat > 100) break;
         const p = this.peers.get(msg.peerId);
         if (!p) break;
         if (msg.seat === -1) {
@@ -479,27 +535,30 @@ export class VoiceEngine {
         break;
       }
       case 'seat-invite': {
+        if (fromId !== this.hostId) break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 7)) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId === this.selfId) {
-          this.cb.onSeatInvite?.({ kind: 'invite', peerId: fromId, seat: msg.seat, fromName: msg.fromName });
+          this.cb.onSeatInvite?.({ kind: 'invite', peerId: fromId, seat: msg.seat, fromName: this.peers.get(fromId)?.meta.name ?? 'Host' });
         }
         break;
       }
       case 'seat-invite-reply': {
-        // Só o host recebe a resposta do convidado.
-        if (!this.isHost) break;
+        // Só o host recebe a resposta do convidado, dita por ele mesmo.
+        if (!this.isHost || fromId !== msg.peerId) break;
         this.cb.onSeatInvite?.({ kind: 'invite-reply', peerId: msg.peerId, accepted: msg.accepted });
         break;
       }
       case 'seat-invite-cancel': {
+        if (fromId !== this.hostId) break;
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite-cancel', peerId: fromId });
         }
         break;
       }
       case 'stage-request': {
-        // só o host concede assento no palco
-        if (!this.isHost) break;
+        // só o host concede assento no palco; pedido só pelo próprio peer
+        if (!this.isHost || fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (!p || p.meta.onStage) break;
         if (this.manualSeats) {

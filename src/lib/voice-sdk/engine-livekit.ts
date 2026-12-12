@@ -5,6 +5,8 @@ import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
 import { isAppOwner, OWNER_UID } from '../staff';
+import { cleanText, isValidUid, safeColor, safeImageUrl, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
+import { sanitizeFrameForUid } from '../accessories';
 import type { LeaderboardEntry, PeerState } from '../voice';
 import { fetchLiveKitToken } from './tokens';
 import type { TokenFailureReason } from './tokens';
@@ -83,6 +85,27 @@ export class LiveKitEngine implements MediaEngine {
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
   private levelTimer: ReturnType<typeof setInterval> | null = null;
+  private seenGiftIds = new Set<string>();
+  private wireWindows = new Map<string, number[]>();
+
+  private wireRateOk(peerId: string, kind: string, max: number, windowMs: number): boolean {
+    const key = `${kind}:${peerId}`;
+    const now = Date.now();
+    const hits = (this.wireWindows.get(key) ?? []).filter((t) => now - t < windowMs);
+    if (hits.length >= max) {
+      this.wireWindows.set(key, hits);
+      return false;
+    }
+    hits.push(now);
+    this.wireWindows.set(key, hits);
+    if (this.wireWindows.size > 1000) this.wireWindows.clear();
+    return true;
+  }
+
+  private hostIdentity(): string | null {
+    if (this.hostUid && isValidUid(this.hostUid)) return `fallou-${this.hostUid}`;
+    return this.isHost ? this.selfIdentity : null;
+  }
   private lastLevelKey = '';
 
   constructor(
@@ -438,21 +461,26 @@ export class LiveKitEngine implements MediaEngine {
   }
 
   private handleData(payload: Uint8Array, sender: Participant | undefined, topic?: string): void {
-    if (this.destroyed || topic !== WIRE_TOPIC) return;
-    let msg: WireMessage;
+    if (this.destroyed || topic !== WIRE_TOPIC || !sender) return;
+    if (payload.byteLength > 16_384) return;
+    const senderUid = sender.identity.replace(/^fallou-/, '');
+    if (!isValidUid(senderUid) || sender.identity !== `fallou-${senderUid}`) return;
+    let msg: WireMessage & Record<string, unknown>;
     try {
-      msg = JSON.parse(new TextDecoder().decode(payload)) as WireMessage;
+      const parsed = JSON.parse(new TextDecoder().decode(payload)) as unknown;
+      if (!parsed || typeof parsed !== 'object') return;
+      msg = parsed as WireMessage & Record<string, unknown>;
     } catch {
       return;
     }
+    const senderMeta = this.metaFromParticipant(sender);
+    const fromHost = sender.identity === this.hostIdentity();
     switch (msg.type) {
       case 'chat': {
-        // Mensagem sem balão próprio usa o balão ao vivo de quem falou.
-        if (msg.msg.bubble === undefined && sender) {
-          const look = this.lookByPeerId.get(sender.identity);
-          if (look?.bubble !== undefined) msg.msg = { ...msg.msg, bubble: look.bubble };
-        }
-        this.chat.push(msg.msg);
+        if (!this.wireRateOk(sender.identity, 'chat', 20, 10_000)) break;
+        const clean = sanitizeChatMessage(msg.msg, { ...senderMeta, bubble: this.lookByPeerId.get(sender.identity)?.bubble ?? senderMeta.bubble });
+        if (!clean) break;
+        this.chat.push(clean);
         if (this.chat.length > 200) this.chat = this.chat.slice(-200);
         this.emit();
         break;
@@ -461,21 +489,36 @@ export class LiveKitEngine implements MediaEngine {
         // Visual equipado de alguém mudou (ou acabou de entrar): atualiza
         // o participante na hora, sem reentrar na sala.
         if (msg.peerId === this.selfIdentity) break;
-        if (sender && sender.identity !== msg.peerId) break; // visual só dito pelo dono
-        this.lookByPeerId.set(msg.peerId, { frame: msg.frame, bubble: msg.bubble, displayTag: msg.displayTag, wave: msg.wave, entryEffect: msg.entryEffect });
+        if (sender.identity !== msg.peerId) break; // visual só dito pelo dono
+        this.lookByPeerId.set(msg.peerId, sanitizeLook(msg, senderUid));
         this.emit();
         break;
       }
       case 'gift': {
-        this.applyGift(msg.event);
-        this.cb.onGift(msg.event);
+        if (!this.wireRateOk(sender.identity, 'gift', 20, 10_000)) break;
+        const targetId = (msg.event as { toPeerId?: unknown })?.toPeerId;
+        const target = typeof targetId === 'string' ? this.participantByIdentity(targetId) : undefined;
+        const clean = sanitizeGiftEvent(
+          msg.event,
+          sender.identity,
+          senderMeta,
+          target ? this.metaFromParticipant(target) : undefined,
+        );
+        if (!clean || this.seenGiftIds.has(clean.id)) break;
+        this.seenGiftIds.add(clean.id);
+        if (this.seenGiftIds.size > 500) this.seenGiftIds.clear();
+        this.applyGift(clean);
+        this.cb.onGift(clean);
         break;
       }
       case 'reaction': {
-        this.cb.onReaction?.({ emoji: msg.emoji, fromName: msg.fromName, fromPeerId: msg.fromPeerId, animId: msg.animId });
+        if (!this.wireRateOk(sender.identity, 'reaction', 30, 10_000)) break;
+        const clean = sanitizeReaction(msg, sender.identity, senderMeta);
+        if (clean) this.cb.onReaction?.(clean);
         break;
       }
       case 'mute': {
+        if (!fromHost) break;
         // Imunidade do UID 1: ordem de silenciar é ignorada pelo dono do app.
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.setMic(false);
@@ -484,10 +527,12 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'kick': {
+        if (!fromHost) break;
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onKicked();
         break;
       }
       case 'stage-remove': {
+        if (!fromHost) break;
         if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
@@ -495,20 +540,22 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat': {
+        if (!fromHost) break;
+        if (!Number.isInteger(msg.seat) || msg.seat < -1 || msg.seat > 100) break;
         if (msg.seat === -1) {
           // O UID 1 nunca é negado — ele sobe direto, sem aprovação.
           if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onStageDenied();
           break;
         }
         // Host não joga o UID 1 para a plateia (assento 8+) por mensagem.
-        if (msg.peerId === `fallou-${OWNER_UID}` && msg.seat >= 8 && sender?.identity !== msg.peerId) break;
+        if (msg.peerId === `fallou-${OWNER_UID}` && msg.seat >= 8) break;
         this.seatByUid.set(msg.peerId, msg.seat);
         if (msg.peerId === this.selfIdentity) this.cb.onSeatGranted?.(msg.seat);
         this.emit();
         break;
       }
       case 'stage-request': {
-        if (!this.isHost || !sender) break;
+        if (!this.isHost || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-request',
@@ -520,8 +567,10 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat-invite': {
+        if (!fromHost) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
-        if (msg.peerId !== this.selfIdentity || !sender) break;
+        if (msg.peerId !== this.selfIdentity) break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 7)) break;
         const hostMeta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-invite',
@@ -531,13 +580,13 @@ export class LiveKitEngine implements MediaEngine {
           color: this.profile.color,
           seat: msg.seat,
           fromUid: hostMeta.uid,
-          fromName: msg.fromName || hostMeta.name,
+          fromName: hostMeta.name,
         });
         break;
       }
       case 'seat-invite-reply': {
-        // Só o host recebe a resposta do convidado.
-        if (!this.isHost || !sender) break;
+        // Só o host recebe a resposta do convidado, dita por ele mesmo.
+        if (!this.isHost || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         if (msg.accepted) {
           this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: meta.uid, seat: null });
@@ -547,6 +596,7 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat-invite-cancel': {
+        if (!fromHost) break;
         if (msg.peerId !== this.selfIdentity) break;
         this.cb.onSeatSignal?.({
           type: 'seat-invite-cancelled',
@@ -560,6 +610,13 @@ export class LiveKitEngine implements MediaEngine {
   }
 
   // ---------- participantes / snapshot ----------
+
+  private participantByIdentity(identity: string): Participant | undefined {
+    const room = this.room;
+    if (!room) return undefined;
+    if (room.localParticipant.identity === identity) return room.localParticipant;
+    return room.remoteParticipants.get(identity);
+  }
 
   private parseMeta(p: Participant): LiveKitMeta {
     try {
@@ -588,8 +645,9 @@ export class LiveKitEngine implements MediaEngine {
     wave?: string;
   } {
     const meta = this.parseMeta(p);
-    const uid = meta.uid ?? p.identity.replace(/^fallou-/, '');
-    const name = p.name || `UID ${uid}`;
+    // UID vem da identidade do token, nunca do metadata alegado.
+    const uid = p.identity.replace(/^fallou-/, '');
+    const name = cleanText(p.name, 20, `UID ${uid}`);
     const micPub = p.getTrackPublication(Track.Source.Microphone);
     const camPub = p.getTrackPublication(Track.Source.Camera);
     const onStage = micPub !== undefined;
@@ -604,8 +662,8 @@ export class LiveKitEngine implements MediaEngine {
       uid,
       name,
       avatar: avatarInitial(name),
-      avatarUrl: meta.avatarUrl ?? undefined,
-      color: meta.color ?? '#a855f7',
+      avatarUrl: safeImageUrl(meta.avatarUrl),
+      color: safeColor(meta.color),
       isHost: this.hostUid !== undefined ? uid === this.hostUid : p.identity === this.selfIdentity && this.isHost,
       seat: assigned ?? 8,
       onStage,
@@ -621,10 +679,12 @@ export class LiveKitEngine implements MediaEngine {
       // nenhum 'look' (ex.: participante que entrou antes de mim). Um
       // 'look' sem moldura significa "removeu a moldura" — não volta
       // para o meta do token.
-      frame:
+      frame: sanitizeFrameForUid(
+        uid,
         p.identity === this.selfIdentity
           ? loadAccessories().equipped['frame']
           : (hasLiveLook ? liveLook.frame : (meta.frame ?? undefined)),
+      ),
       bubble:
         p.identity === this.selfIdentity
           ? loadAccessories().equipped['bubble']
@@ -632,9 +692,11 @@ export class LiveKitEngine implements MediaEngine {
       // TAG escolhida (só o UID 1 escolhe): a minha é lida na hora; a dos
       // outros vem do 'look' ao vivo (vale na hora, sem reentrar).
       displayTag:
-        p.identity === this.selfIdentity
-          ? (this.profile.displayTag ?? undefined)
-          : liveLook?.displayTag,
+        uid !== OWNER_UID
+          ? undefined
+          : p.identity === this.selfIdentity
+            ? (this.profile.displayTag ?? undefined)
+            : liveLook?.displayTag,
       // Onda sonora vestida: a minha é lida na hora; a dos outros vem do
       // 'look' ao vivo, como a moldura e o balão.
       wave:
@@ -651,7 +713,7 @@ export class LiveKitEngine implements MediaEngine {
     const p = all.find((x) => x.identity === peerId);
     if (!p) return null;
     const meta = this.parseMeta(p);
-    return { avatarUrl: meta.avatarUrl ?? undefined, color: meta.color ?? '#a855f7' };
+    return { avatarUrl: safeImageUrl(meta.avatarUrl), color: meta.color ?? '#a855f7' };
   }
 
   /** Reconstrói o MediaStream combinado do participante (áudio + vídeo). */
@@ -698,14 +760,14 @@ export class LiveKitEngine implements MediaEngine {
       // Quem acabou de entrar não viu meus 'look' anteriores — reenvio meu
       // visual atual para ele (e ele faz o mesmo comigo ao conectar).
       this.publishLook();
-      this.pushSystem(`${p.name || 'Alguém'} entrou na sala`);
+      this.pushSystem(`${cleanText(p.name, 20, 'Alguém')} entrou na sala`);
       this.emit();
     });
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       this.detachSpeaking(p);
       this.streams.delete(p.identity);
       this.lookByPeerId.delete(p.identity);
-      this.pushSystem(`${p.name || 'Alguém'} saiu da sala`);
+      this.pushSystem(`${cleanText(p.name, 20, 'Alguém')} saiu da sala`);
       this.emit();
     });
     room.on(RoomEvent.TrackSubscribed, (_track, _pub, p: Participant) => {

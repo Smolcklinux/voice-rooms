@@ -108,7 +108,7 @@ export function MomentCard({
         )}
       </div>
 
-      <p className="mt-3 whitespace-pre-wrap text-sm leading-relaxed text-paper">{post.text}</p>
+      <p className="mt-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{post.text}</p>
       {post.imageUrl && (
         <img src={post.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" loading="lazy" />
       )}

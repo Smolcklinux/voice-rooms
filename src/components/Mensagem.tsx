@@ -969,7 +969,7 @@ function ThreadView({
             return (
               <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
                 <div
-                  className={`max-w-[80%] rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                  className={`max-w-[80%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] ${
                     mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
                   } ${bubbleClassFor(bubbleId)}`}
                   style={bubbleStyleFor(bubbleId)}

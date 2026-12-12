@@ -2,6 +2,9 @@ import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
 import { baseAdminPanelAccess, canManageAdminPanel, isAppOwner, type AdminPanelAccess } from './staff';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
+import { findAccessory, sanitizeFrameForUid } from './accessories';
+import { cleanText, safeAudioUrl, safeColor, safeImageUrl } from './wireGuard';
+import { findWallpaperPreset, wallpaperPresetId } from './wallpapers';
 import { levelFromXp } from './level';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
@@ -28,6 +31,12 @@ export { isSupabaseConfigured };
  * do destinatário — nunca como DM do UID 1 ("Staff").
  */
 export const OFFICIAL_UID = '0';
+
+/** Migração 025 ainda não aplicada? (função RPC inexistente no PostgREST) */
+function rpcMissing(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
+}
 
 /* ---------------- remoção de foto pela staff (migração 020) ----------------
  * Quando a staff remove a foto, a nuvem zera avatar_url/cover_photos e
@@ -79,7 +88,7 @@ export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalSt
     return {
       removedAt: Date.parse(row.photo_removed_at) || 0,
       removedBy: row.photo_removed_by != null ? String(row.photo_removed_by) : undefined,
-      avatarUrl: row.avatar_url ?? undefined,
+      avatarUrl: safeImageUrl(row.avatar_url),
       coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos : [],
     };
   } catch {
@@ -100,6 +109,11 @@ export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promi
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    // Migração 025: remoção só pela função com sessão Google verificada
+    // da staff. Sem a migração, cai para o caminho antigo (compatível).
+    const rpc = await sb.rpc('admin_remove_user_photos', { p_target_uid: Number(uid) });
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcMissing(rpc.error)) return false;
     const { data, error } = await sb
       .from('profiles')
       .update({
@@ -243,36 +257,42 @@ function themeColor(topic: string): string {
 }
 
 function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): RoomInfo {
+  const topic = cleanText(row.theme, 30, 'Bate-papo');
   return {
-    code: row.code,
-    name: row.title,
-    topic: row.theme,
-    color: themeColor(row.theme),
+    code: cleanText(row.code, 6).toUpperCase(),
+    name: cleanText(row.title, 60, 'Sala'),
+    topic,
+    color: themeColor(topic),
     isPrivate: !row.is_public,
-    hostName,
+    hostName: cleanText(hostName, 20, 'Host'),
     hostUid: String(row.owner_uid),
     createdAt: Date.parse(row.created_at) || Date.now(),
-    participants,
+    participants: Math.min(10000, Math.max(0, Math.floor(participants) || 0)),
     language: langCode(row.language),
-    vibe: row.vibe || 'Descontraída',
+    vibe: ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : 'Descontraída',
     dbId: row.id,
-    coverUrl: row.cover_url ?? undefined,
-    welcomeMessage: row.welcome_message ?? undefined,
+    coverUrl: findWallpaperPreset(wallpaperPresetId(row.cover_url ?? undefined)) ? (row.cover_url as string) : safeImageUrl(row.cover_url),
+    welcomeMessage: row.welcome_message ? cleanText(row.welcome_message, 200) : undefined,
   };
 }
 
 export function toChatMessage(row: DbMessageRow): ChatMessage {
+  const name = cleanText(row.display_name, 20, 'Usuário');
+  const audioUrl = safeAudioUrl(row.audio_url);
   return {
     id: row.id,
-    from: row.display_name,
-    avatar: avatarInitial(row.display_name),
+    from: name,
+    avatar: avatarInitial(name),
     color: AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
-    text: row.body,
-    audioUrl: row.audio_url ?? undefined,
-    audioDuration: row.audio_duration ?? undefined,
+    text: cleanText(row.body, 200),
+    audioUrl,
+    audioDuration:
+      audioUrl && row.audio_duration != null
+        ? Math.min(120, Math.max(0, Math.round(Number(row.audio_duration) || 0)))
+        : undefined,
     at: Date.parse(row.created_at) || Date.now(),
     uid: String(row.uid),
-    bubble: row.bubble_id ?? undefined,
+    bubble: row.bubble_id && findAccessory('bubble', row.bubble_id) ? row.bubble_id : undefined,
   };
 }
 
@@ -288,12 +308,16 @@ export interface CloudDmMessage {
 
 /** Linha de DM da nuvem → mensagem direta local (mesmo formato). */
 export function toDmMessage(row: DbDmRow): CloudDmMessage {
+  const audioUrl = safeAudioUrl(row.audio_url);
   return {
     id: row.id,
     fromUid: String(row.from_uid),
-    text: row.text ?? '',
-    audioUrl: row.audio_url ?? undefined,
-    audioDuration: row.audio_duration != null ? Number(row.audio_duration) : undefined,
+    text: cleanText(row.text, 500),
+    audioUrl,
+    audioDuration:
+      audioUrl && row.audio_duration != null
+        ? Math.min(120, Math.max(0, Math.round(Number(row.audio_duration) || 0)))
+        : undefined,
     at: Date.parse(row.created_at) || Date.now(),
   };
 }
@@ -1122,7 +1146,7 @@ export async function syncEquippedLook(uid: string, frameId?: string, bubbleId?:
   try {
     await sb
       .from('profiles')
-      .update({ equipped_frame: frameId ?? null, equipped_bubble: bubbleId ?? null })
+      .update({ equipped_frame: sanitizeFrameForUid(uid, frameId) ?? null, equipped_bubble: bubbleId ?? null })
       .eq('uid', Number(uid));
   } catch {
     // ignora — o visual local continua valendo
@@ -1360,30 +1384,30 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     : undefined;
   return {
     uid: String(row.uid),
-    name: row.display_name || `UID ${row.uid}`,
-    color: row.avatar_color ?? AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length],
-    avatarUrl: row.avatar_url ?? undefined,
+    name: cleanText(row.display_name, 20, `UID ${row.uid}`),
+    color: safeColor(row.avatar_color, AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length]),
+    avatarUrl: safeImageUrl(row.avatar_url),
     email: row.email ?? undefined,
     photoRemovedAt: row.photo_removed_at ? Date.parse(row.photo_removed_at) || undefined : undefined,
-    xp: row.xp ?? undefined,
+    xp: row.xp != null ? Math.min(10_000_000, Math.max(0, Math.floor(Number(row.xp) || 0))) : undefined,
     gender,
     language: row.language ? langCode(row.language) : undefined,
-    interests: Array.isArray(row.interests) ? row.interests : undefined,
-    vibe: row.vibe ?? undefined,
+    interests: Array.isArray(row.interests) ? row.interests.slice(0, 8).map((i) => cleanText(i, 30)).filter(Boolean) : undefined,
+    vibe: row.vibe && ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : undefined,
     createdAt: row.created_at ? Date.parse(row.created_at) || undefined : undefined,
-    coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos : undefined,
-    bio: row.bio ?? undefined,
-    tags: Array.isArray(row.tags) ? row.tags : undefined,
-    isAdmin: row.is_admin === true ? true : undefined,
-    frameId: row.equipped_frame ?? undefined,
-    bubbleId: row.equipped_bubble ?? undefined,
-    displayTag: row.display_tag ?? undefined,
+    coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos.slice(0, 3).map((u) => safeImageUrl(u)).filter((u): u is string => Boolean(u)) : undefined,
+    bio: row.bio ? cleanText(row.bio, 140) : undefined,
+    tags: Array.isArray(row.tags) ? row.tags.slice(0, 8).map((t) => cleanText(t, 30)).filter(Boolean) : undefined,
+    isAdmin: row.is_admin === true && row.uid >= 1 && row.uid <= 50 ? true : undefined,
+    frameId: sanitizeFrameForUid(row.uid, row.equipped_frame),
+    bubbleId: row.equipped_bubble && findAccessory('bubble', row.equipped_bubble) ? row.equipped_bubble : undefined,
+    displayTag: row.uid === 1 ? (row.display_tag ?? undefined) : undefined,
     lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
     panelRevokedAt: row.panel_revoked_at
       ? Date.parse(row.panel_revoked_at) || undefined
       : undefined,
     panelRevokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
-    panelRevokedReason: row.panel_revoked_reason ?? undefined,
+    panelRevokedReason: row.panel_revoked_reason ? cleanText(row.panel_revoked_reason, 200) : undefined,
   };
 }
 
@@ -1823,6 +1847,8 @@ export async function updateReportStatusOnCloud(
   const sb = getSupabase();
   if (!sb || id.startsWith('local-')) return;
   try {
+    const rpc = await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb.from('reports').update({ status }).eq('id', id);
   } catch {
     // ignora
@@ -2060,11 +2086,11 @@ function toMomentPost(
   return {
     id: r.id,
     uid: String(r.uid),
-    authorName: r.display_name,
-    authorColor: r.avatar_color ?? '#a855f7',
-    authorAvatarUrl: r.avatar_url ?? undefined,
-    text: r.body,
-    imageUrl: r.image_url ?? undefined,
+    authorName: cleanText(r.display_name, 20, 'Usuário'),
+    authorColor: safeColor(r.avatar_color),
+    authorAvatarUrl: safeImageUrl(r.avatar_url),
+    text: cleanText(r.body, 500),
+    imageUrl: safeImageUrl(r.image_url),
     at: Date.parse(r.created_at) || Date.now(),
     likes,
     likedByMe: false,
@@ -2196,6 +2222,13 @@ export async function hideMomentOnCloud(
   const sb = getSupabase();
   if (!sb || postId.startsWith('local-')) return false;
   try {
+    const rpc = await sb.rpc('admin_set_moment_hidden', {
+      p_post_id: postId,
+      p_hidden: true,
+      p_reason: reason?.slice(0, 300) ?? null,
+    });
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcMissing(rpc.error)) return false;
     const { data: author } = await sb
       .from('moments_posts')
       .select('uid')
@@ -2224,6 +2257,13 @@ export async function restoreMomentOnCloud(postId: string, byUid: string): Promi
   const sb = getSupabase();
   if (!sb || postId.startsWith('local-')) return false;
   try {
+    const rpc = await sb.rpc('admin_set_moment_hidden', {
+      p_post_id: postId,
+      p_hidden: false,
+      p_reason: null,
+    });
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcMissing(rpc.error)) return false;
     const { data: author } = await sb
       .from('moments_posts')
       .select('uid')
@@ -2263,8 +2303,8 @@ async function listMomentCommentsMap(
       list.push({
         id: r.id,
         uid: String(r.uid),
-        name: r.display_name,
-        text: r.body,
+        name: cleanText(r.display_name, 20, 'Usuário'),
+        text: cleanText(r.body, 500),
         at: Date.parse(r.created_at) || Date.now(),
       });
       map.set(r.post_id, list);
@@ -2292,8 +2332,8 @@ export async function listMomentCommentsOnCloud(
     return (data as DbMomentCommentRow[]).map((r) => ({
       id: r.id,
       uid: String(r.uid),
-      name: r.display_name,
-      text: r.body,
+      name: cleanText(r.display_name, 20, 'Usuário'),
+      text: cleanText(r.body, 500),
       at: Date.parse(r.created_at) || Date.now(),
     }));
   } catch {
@@ -2330,8 +2370,8 @@ export async function addMomentCommentOnCloud(
     return {
       id: r.id,
       uid: String(r.uid),
-      name: r.display_name,
-      text: r.body,
+      name: cleanText(r.display_name, 20, 'Usuário'),
+      text: cleanText(r.body, 500),
       at: Date.parse(r.created_at) || Date.now(),
     };
   } catch {
@@ -2489,12 +2529,16 @@ export async function getLastRoomMessageOnCloud(
       audio_url?: string | null;
       audio_duration?: number | null;
     };
+    const audioUrl = safeAudioUrl(row.audio_url);
     return {
-      from: row.display_name,
-      text: row.body,
+      from: cleanText(row.display_name, 20, 'Usuário'),
+      text: cleanText(row.body, 200),
       at: Date.parse(row.created_at) || Date.now(),
-      audioUrl: row.audio_url ?? undefined,
-      audioDuration: row.audio_duration ?? undefined,
+      audioUrl,
+      audioDuration:
+        audioUrl && row.audio_duration != null
+          ? Math.min(120, Math.max(0, Math.round(Number(row.audio_duration) || 0)))
+          : undefined,
     };
   } catch {
     return null;
@@ -2526,7 +2570,9 @@ export async function getPeerIdOnCloud(uid: string): Promise<string | null> {
       .maybeSingle();
     if (error || !data) return null;
     const row = data as { peer_id?: string | null };
-    return row.peer_id ?? null;
+    // Peer de chamada é determinístico; valor gravado fora do padrão é
+    // ignorado (não redireciona a ligação para peer arbitrário).
+    return row.peer_id === `fallou-call-${uid}` ? row.peer_id : null;
   } catch {
     return null;
   }
@@ -2838,6 +2884,32 @@ export async function setBanOnCloud(
   const bannedUntil =
     durationDays != null && durationDays > 0 ? bannedAt + durationDays * 86_400_000 : null;
   try {
+    // Migração 025: ban só pela função com sessão Google verificada
+    // (UID 1–3, painel ativo, hierarquia). Sem a migração, caminho antigo.
+    const rpc = await sb.rpc('admin_set_ban', {
+      p_target_uid: Number(uid),
+      p_reason: reason.slice(0, 500),
+      p_duration_days: durationDays != null && durationDays > 0 ? Math.floor(durationDays) : null,
+    });
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as {
+        banned_at?: string;
+        banned_until?: string | null;
+        ban_reason?: string;
+        banned_by?: number;
+        ban_protocol?: string;
+      } | null;
+      if (!row) return null;
+      return {
+        uid: String(uid),
+        bannedAt: row.banned_at ? Date.parse(row.banned_at) || bannedAt : bannedAt,
+        bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
+        reason: row.ban_reason ?? reason.slice(0, 500),
+        bannedBy: row.banned_by != null ? String(row.banned_by) : String(byUid),
+        protocol: row.ban_protocol ?? undefined,
+      };
+    }
+    if (!rpcMissing(rpc.error)) return null;
     for (let attempt = 0; attempt < 5; attempt++) {
       const protocol = newBanProtocol();
       const { data, error } = await sb
@@ -2872,10 +2944,14 @@ export async function setBanOnCloud(
 
 /** Desbane: limpa todas as colunas de ban (inclusive duração/protocolo). */
 export async function clearBanOnCloud(uid: string, byUid: string): Promise<boolean> {
+  if (isAppOwner(uid)) return false;
   if (!(await actorHasPanelAccess(byUid, 'full'))) return false;
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    const rpc = await sb.rpc('admin_clear_ban', { p_target_uid: Number(uid) });
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcMissing(rpc.error)) return false;
     const { data, error } = await sb
       .from('profiles')
       .update({
@@ -2932,9 +3008,9 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
       .filter((row) => !isAppOwner(row.uid))
       .map((row) => ({
         uid: String(row.uid),
-        name: row.display_name || `UID ${row.uid}`,
+        name: cleanText(row.display_name, 20, `UID ${row.uid}`),
         color: row.avatar_color ?? '#a855f7',
-        avatarUrl: row.avatar_url ?? undefined,
+        avatarUrl: safeImageUrl(row.avatar_url),
         bannedAt: Date.parse(row.banned_at) || 0,
         bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
         reason: row.ban_reason ?? '',
@@ -2996,6 +3072,18 @@ export async function createAdminGrant(input: {
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    const rpc = await sb.rpc('admin_create_grant', {
+      p_to_uid: Number(input.toUid),
+      p_kind: input.kind,
+      p_item_id: input.itemId ?? null,
+      p_amount: input.amount ?? null,
+      p_duration_days: input.durationDays ?? null,
+    });
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as DbGrantRow | null;
+      return row ? toAdminGrant(row) : null;
+    }
+    if (!rpcMissing(rpc.error)) return null;
     const { data, error } = await sb
       .from('admin_grants')
       .insert({
@@ -3116,14 +3204,14 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
     if (error || !data) return null;
     return (data as SlotRow[]).map((row) => ({
       uid: String(row.uid),
-      name: row.display_name || `UID ${row.uid}`,
+      name: cleanText(row.display_name, 20, `UID ${row.uid}`),
       color: row.avatar_color ?? '#a855f7',
-      avatarUrl: row.avatar_url ?? undefined,
+      avatarUrl: safeImageUrl(row.avatar_url),
       panelRevokedAt: row.panel_revoked_at
         ? Date.parse(row.panel_revoked_at) || undefined
         : undefined,
       panelRevokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
-      panelRevokedReason: row.panel_revoked_reason ?? undefined,
+      panelRevokedReason: row.panel_revoked_reason ? cleanText(row.panel_revoked_reason, 200) : undefined,
       panelStateKnown: known,
     }));
   } catch {

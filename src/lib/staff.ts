@@ -96,8 +96,10 @@ const ROLES: Record<StaffRole, StaffRoleInfo> = {
 
 /** Cargo pelo UID: 1 = Oficial, 2–3 = Super Admin, 4–10 = Admin, 11–50 = Moderador. */
 export function roleForUid(uid: string | number | undefined | null): StaffRole | null {
-  const n = typeof uid === 'string' ? parseInt(uid, 10) : uid;
-  if (n === undefined || n === null || Number.isNaN(n)) return null;
+  // UID estrito: "1abc", "01" e " 1" não são o UID 1 (parseInt aceitaria).
+  if (typeof uid === 'string' && !/^(0|[1-9]\d*)$/.test(uid)) return null;
+  const n = typeof uid === 'string' ? Number(uid) : uid;
+  if (n === undefined || n === null || !Number.isInteger(n)) return null;
   if (n === 1) return 'oficial';
   if (n >= 2 && n <= 3) return 'superadmin';
   if (n >= 4 && n <= 10) return 'admin';
@@ -116,8 +118,13 @@ export function chatTagFor(
   roomOwnerUid: string | number | undefined | null,
   displayTag?: string | null,
 ): StaffRoleInfo | null {
-  if (displayTag === 'none') return null;
-  if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+  // SEGURANÇA: displayTag só é honrada para o UID 1 (único que tem o
+  // seletor). Antes qualquer usuário comum podia gravar/enviar
+  // displayTag:'oficial' e aparecer com TAG de dono/Admin/Staff.
+  if (isAppOwner(uid)) {
+    if (displayTag === 'none') return null;
+    if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+  }
   const role = roleForUid(uid);
   if (role) return ROLES[role];
   const u = uid === undefined || uid === null ? null : String(uid);
@@ -131,8 +138,10 @@ export function profileTagFor(
   uid: string | number | undefined | null,
   displayTag?: string | null,
 ): StaffRoleInfo | null {
-  if (displayTag === 'none') return null;
-  if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+  if (isAppOwner(uid)) {
+    if (displayTag === 'none') return null;
+    if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+  }
   const role = roleForUid(uid);
   return role ? ROLES[role] : null;
 }

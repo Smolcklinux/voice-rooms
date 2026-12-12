@@ -257,19 +257,27 @@ export async function sendTestNotification(): Promise<{ ok: boolean; reason?: st
   }
 }
 
+export interface PushEventData {
+  actorName?: string;
+  roomName?: string;
+  roomCode?: string;
+  giftName?: string;
+  count?: number;
+  variant?: 'invited' | 'entered';
+}
+
 /**
- * Avisa um usuário (chamado por quem dispara o evento — seguir, presente,
- * convite, mensagem). Busca as inscrições dele no Supabase, respeita os
- * tipos que ele deixou ligados e pede para /api/push entregar.
+ * Avisa um usuário (seguir, presente, convite, mensagem). O cliente manda
+ * só o evento estruturado; título/texto/URL são montados no servidor
+ * (/api/push) a partir de modelos fechados — texto livre de push e prévia
+ * de DM na notificação foram removidos no teste de invasão.
  * Fire-and-forget: nunca joga exceção e nunca trava quem enviou.
  */
 export async function notifyUser(
   targetUid: string,
   myUid: string | undefined,
   type: PushType,
-  title: string,
-  body: string,
-  url = '/',
+  event: PushEventData,
 ): Promise<void> {
   try {
     if (!targetUid || (myUid && targetUid === myUid)) return;
@@ -278,15 +286,11 @@ export async function notifyUser(
     if (!subs || subs.length === 0) return;
     for (const sub of subs) {
       const types = (sub.types ?? {}) as Partial<Record<PushType, boolean>>;
-      if (types[type] === false) continue; // ausente = ligado
-      const subscription = {
-        endpoint: sub.endpoint,
-        keys: { p256dh: sub.p256dh, auth: sub.auth },
-      };
+      if (types[type] === false) continue;
       await fetch('/api/push', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ subscription, title, body, tag: `fallou-${type}`, url }),
+        body: JSON.stringify({ endpoint: sub.endpoint, tag: `fallou-${type}`, event }),
       }).catch(() => undefined);
     }
   } catch {

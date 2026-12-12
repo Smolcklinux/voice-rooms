@@ -26,7 +26,7 @@
  */
 import { listAccounts } from './auth';
 import { disablePush } from './push';
-import { KEYS, store } from './store';
+import { KEYS, removeScopedUserData, store } from './store';
 import { getSupabase } from './supabase';
 
 /** Motivo do bloqueio da exclusão, ou null se a conta pode se excluir. */
@@ -93,6 +93,9 @@ function wipeLocalAccountData(uid: string): void {
   const remaining = listAccounts().filter((a) => a.uid !== uid);
   store.setJson(KEYS.accounts, remaining);
   store.remove(KEYS.session);
+  // Dados locais são por conta (sufixo do UID): apaga os desta conta sem
+  // tocar nas outras. Legado sem sufixo só sai se não restar conta.
+  removeScopedUserData(uid);
   if (remaining.length === 0) {
     for (const key of LOCAL_USER_DATA_KEYS) store.remove(key);
   }

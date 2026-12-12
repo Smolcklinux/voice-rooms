@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { wallpaperPresetId, wallpaperStyle } from '../lib/wallpapers';
+import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
 
 /**
  * Capa da sala sem nunca mostrar imagem quebrada.
@@ -16,7 +17,7 @@ import { wallpaperPresetId, wallpaperStyle } from '../lib/wallpapers';
  * - sem capa → gradiente com a inicial da sala.
  */
 function isRoomCoverUrl(coverUrl?: string | null): boolean {
-  return !!coverUrl && /^https?:\/\//i.test(coverUrl);
+  return Boolean(safeImageUrl(coverUrl));
 }
 
 export function RoomCover({
@@ -39,19 +40,20 @@ export function RoomCover({
   const isUrl = isRoomCoverUrl(cover) && brokenUrl !== cover;
   const fallbackBg: CSSProperties = preset
     ? (wallpaperStyle(cover) ?? {})
-    : { background: `linear-gradient(135deg, ${color}, #141a24)` };
+    : { background: `linear-gradient(135deg, ${safeColor(color)}, #141a24)` };
   return (
     <div className={`relative overflow-hidden ${className}`} style={{ ...fallbackBg, ...style }}>
       {isUrl && (
         <img
-          src={coverUrl as string}
+          src={safeImageUrl(coverUrl)}
           alt=""
+          referrerPolicy="no-referrer"
           onError={() => setBrokenUrl(coverUrl as string)}
           className="absolute inset-0 h-full w-full object-cover"
         />
       )}
       <div className="flex h-full w-full items-center justify-center font-bold text-white">
-        {(name.trim().charAt(0) || 'F').toUpperCase()}
+        {(cleanText(name, 20, 'F').charAt(0) || 'F').toUpperCase()}
       </div>
     </div>
   );

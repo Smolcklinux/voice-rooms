@@ -64,8 +64,21 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
     const found = await db.getRoomByCode(code);
     if (found) return found;
   }
+  const wanted = code.trim().toUpperCase();
+  // Fallback sem Supabase: busca por código exato (sala privada não
+  // aparece na lista geral da API, só quem tem o código encontra).
+  try {
+    const res = await fetch(`/api/rooms?code=${encodeURIComponent(wanted)}`);
+    if (res.ok) {
+      const data = (await res.json()) as { rooms: RoomInfo[] };
+      const hit = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom)[0];
+      if (hit) return hit;
+    }
+  } catch {
+    // segue para a lista local
+  }
   const all = await fetchRooms();
-  return all.find((r) => r.code.toUpperCase() === code.trim().toUpperCase()) ?? null;
+  return all.find((r) => r.code.toUpperCase() === wanted) ?? null;
 }
 
 /** Sala que este usuário já tem (limite de 1 sala por usuário). */

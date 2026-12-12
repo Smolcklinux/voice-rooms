@@ -1,6 +1,6 @@
 import type { AuthProvider, Profile } from './types';
 import { AVATAR_COLORS, avatarInitial } from './types';
-import { KEYS, store } from './store';
+import { KEYS, moveScopedUserData, store } from './store';
 import {
   allocateUidOnline,
   ensureProfile,
@@ -51,6 +51,11 @@ const ADMIN_UID_MAX = 50;
 
 /** E-mail do Gabriel (primeiro administrador, UID 1). */
 export const ADMIN_EMAIL = 'gabrieln0661@gmail.com';
+
+/** E-mail reservado ao login Google verificado (nunca cadastro por senha). */
+export function isReservedAdminEmail(email: string): boolean {
+  return email.trim().toLowerCase() === ADMIN_EMAIL;
+}
 
 /**
  * A foto do Google vem como `https://lh3.googleusercontent.com/a/...=s96-c`:
@@ -115,11 +120,52 @@ function fallbackHash(text: string): string {
   return (h2 >>> 0).toString(16).padStart(8, '0') + (h1 >>> 0).toString(16).padStart(8, '0');
 }
 
+const PBKDF2_ITERATIONS = 150_000;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex: string): Uint8Array {
+  const clean = hex.length % 2 === 0 ? hex : `0${hex}`;
+  const out = new Uint8Array(clean.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+  return out;
+}
+
+/**
+ * Hash de senha local com PBKDF2-HMAC-SHA256 (150 mil iterações).
+ * Contas antigas (SHA-256 de 1 rodada / fallback) continuam entrando:
+ * `verifyPassword` reconhece o formato antigo e faz upgrade transparente.
+ * Sem WebCrypto (contexto não seguro) não criamos hash fraco novo.
+ */
 export async function hashPassword(password: string, salt: string): Promise<string> {
+  if (!crypto?.subtle) throw new Error('crypto-unavailable');
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      hash: 'SHA-256',
+      salt: hexToBytes(salt) as BufferSource,
+      iterations: PBKDF2_ITERATIONS,
+    },
+    key,
+    256,
+  );
+  return `pbkdf2$${PBKDF2_ITERATIONS}$${bytesToHex(new Uint8Array(bits))}`;
+}
+
+async function legacyHashPassword(password: string, salt: string): Promise<string> {
   try {
     const data = new TextEncoder().encode(salt + ':' + password);
     const digest = await crypto.subtle.digest('SHA-256', data);
-    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    return bytesToHex(new Uint8Array(digest));
   } catch {
     return fallbackHash(salt + ':' + password);
   }
@@ -154,7 +200,12 @@ export async function createEmailAccount(
   profile: Omit<Profile, 'uid' | 'provider'>,
 ): Promise<LocalAccount> {
   const normEmail = email.trim().toLowerCase();
-  const isAdmin = normEmail === ADMIN_EMAIL;
+  // SEGURANÇA (teste de invasão 2026-12-12): e-mail digitado NÃO prova
+  // identidade. Antes, digitar o e-mail do dono aqui criava conta local
+  // UID 1/admin em qualquer aparelho. O e-mail do dono é reservado ao
+  // login Google verificado; cadastro por e-mail nunca concede UID 1–50.
+  if (normEmail === ADMIN_EMAIL) throw new Error('reserved-admin-email');
+  const isAdmin = false;
   // Com Supabase configurado, o UID vem do servidor (sem colisão entre aparelhos).
   const onlineUid = await allocateUidOnline(isAdmin, normEmail);
   const uid = onlineUid ?? allocateUid(isAdmin);
@@ -275,6 +326,7 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     isAdmin: account.profile.isAdmin,
   });
   if (!ensured?.uidChanged) return account;
+  moveScopedUserData(account.uid, ensured.uidChanged);
   const used = new Set<string>(store.getJson<string[]>(KEYS.usedUids, []));
   used.add(ensured.uidChanged);
   store.setJson(KEYS.usedUids, [...used]);
@@ -307,8 +359,25 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
 
 export async function verifyPassword(account: LocalAccount, password: string): Promise<boolean> {
   if (!account.passwordHash) return false;
-  const hash = await hashPassword(password, account.salt);
-  return hash === account.passwordHash;
+  if (account.passwordHash.startsWith('pbkdf2$')) {
+    return (await hashPassword(password, account.salt)) === account.passwordHash;
+  }
+  // Formato antigo: confere e, se a senha estiver certa, troca o hash
+  // guardado pelo PBKDF2 novo (upgrade transparente no login).
+  const legacy = await legacyHashPassword(password, account.salt);
+  const fallback = fallbackHash(account.salt + ':' + password);
+  if (legacy !== account.passwordHash && fallback !== account.passwordHash) return false;
+  try {
+    const upgraded = await hashPassword(password, account.salt);
+    saveAccounts(
+      listAccounts().map((a) =>
+        a.uid === account.uid && a.email === account.email ? { ...a, passwordHash: upgraded } : a,
+      ),
+    );
+  } catch {
+    // Sem WebCrypto: mantém o hash antigo; o login em si já foi provado.
+  }
+  return true;
 }
 
 export function updateAccountProfile(uid: string, profile: Profile): void {
@@ -417,6 +486,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           isAdmin: isAdmin || undefined,
         },
       };
+      if (account.uid !== uid) moveScopedUserData(account.uid, uid);
       const accounts = listAccounts();
       const idx = accounts.findIndex((a) => a.uid === account!.uid);
       if (idx >= 0) {

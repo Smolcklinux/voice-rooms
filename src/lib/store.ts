@@ -106,10 +106,120 @@ export const KEYS = {
   marketingConsent: 'fallou.privacy.marketingConsent.v1',
 } as const;
 
+/**
+ * Dados locais separados POR CONTA (teste de invasão 2026-12-12): antes
+ * carteira, acessórios, DMs, tarefas etc. eram chaves globais — trocar de
+ * conta no mesmo aparelho herdava tudo da conta anterior, e a exportação
+ * de dados vazava o que estivesse no aparelho. Agora cada chave de usuário
+ * ganha o sufixo `:<uid>` da sessão atual. O legado sem sufixo migra uma
+ * única vez para a primeira conta que abrir o app atualizado (marcador de
+ * dono) e some — a próxima conta começa limpa.
+ */
+const SCOPED_KEYS = new Set<string>([
+  KEYS.avatarHistory,
+  KEYS.coins,
+  KEYS.myRoom,
+  KEYS.legacyMyRooms,
+  KEYS.localRooms,
+  KEYS.roomExtras,
+  KEYS.favorites,
+  KEYS.roomFollowers,
+  KEYS.lockedSeats,
+  KEYS.dailyReward,
+  KEYS.contacts,
+  KEYS.myRegion,
+  KEYS.follows,
+  KEYS.blocked,
+  KEYS.remarks,
+  KEYS.reports,
+  KEYS.moments,
+  KEYS.momentLikes,
+  KEYS.tasks,
+  KEYS.wallet,
+  KEYS.accessories,
+  KEYS.dmThreads,
+  KEYS.unread,
+  KEYS.family,
+  KEYS.receivedGifts,
+  KEYS.joinedRooms,
+  KEYS.roomFx,
+  KEYS.notif,
+  KEYS.pushSub,
+  KEYS.visitors,
+  KEYS.feedback,
+  KEYS.photoRemovalAck,
+  KEYS.marketingConsent,
+]);
+
+const LEGACY_OWNER_KEY = 'fallou.localDataOwner.v1';
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+
+function sessionUid(): string | null {
+  try {
+    const uid = localStorage.getItem(KEYS.session);
+    return uid && UID_RE.test(uid) ? uid : null;
+  } catch {
+    return null;
+  }
+}
+
+export function scopedStorageKey(key: string, uid: string): string {
+  return SCOPED_KEYS.has(key) && UID_RE.test(uid) ? `${key}:${uid}` : key;
+}
+
+function resolveKey(key: string): string {
+  if (!SCOPED_KEYS.has(key)) return key;
+  const uid = sessionUid();
+  if (!uid) return key;
+  const scoped = `${key}:${uid}`;
+  try {
+    if (localStorage.getItem(scoped) === null) {
+      const legacy = localStorage.getItem(key);
+      const owner = localStorage.getItem(LEGACY_OWNER_KEY);
+      if (legacy !== null && (!owner || owner === uid)) {
+        localStorage.setItem(scoped, legacy);
+        localStorage.setItem(LEGACY_OWNER_KEY, uid);
+        localStorage.removeItem(key);
+      }
+    }
+  } catch {
+    // armazenamento indisponível — segue com a chave resolvida
+  }
+  return scoped;
+}
+
+/** Apaga os dados locais de uma conta (exclusão de conta). */
+export function removeScopedUserData(uid: string): void {
+  try {
+    for (const key of SCOPED_KEYS) localStorage.removeItem(`${key}:${uid}`);
+  } catch {
+    // ignora
+  }
+}
+
+/** Move os dados locais quando o UID muda (promoção p/ ID administrativo). */
+export function moveScopedUserData(oldUid: string, newUid: string): void {
+  if (!oldUid || !newUid || oldUid === newUid) return;
+  try {
+    for (const key of SCOPED_KEYS) {
+      const from = `${key}:${oldUid}`;
+      const to = `${key}:${newUid}`;
+      const raw = localStorage.getItem(from);
+      if (raw !== null && localStorage.getItem(to) === null) localStorage.setItem(to, raw);
+      localStorage.removeItem(from);
+    }
+    if (localStorage.getItem(LEGACY_OWNER_KEY) === oldUid) {
+      localStorage.setItem(LEGACY_OWNER_KEY, newUid);
+    }
+  } catch {
+    // ignora
+  }
+}
+
 export const store = {
   getString(key: string): string | null {
     try {
-      return localStorage.getItem(key);
+      return localStorage.getItem(resolveKey(key));
     } catch {
       return null;
     }
@@ -117,7 +227,7 @@ export const store = {
 
   setString(key: string, value: string): void {
     try {
-      localStorage.setItem(key, value);
+      localStorage.setItem(resolveKey(key), value);
     } catch {
       // armazenamento indisponível (ex.: modo privado) — o app segue com
       // os valores em memória da sessão.
@@ -126,7 +236,7 @@ export const store = {
 
   remove(key: string): void {
     try {
-      localStorage.removeItem(key);
+      localStorage.removeItem(resolveKey(key));
     } catch {
       // ignora
     }
@@ -134,7 +244,7 @@ export const store = {
 
   getJson<T>(key: string, fallback: T): T {
     try {
-      const raw = localStorage.getItem(key);
+      const raw = localStorage.getItem(resolveKey(key));
       return raw ? (JSON.parse(raw) as T) : fallback;
     } catch {
       return fallback;
@@ -143,7 +253,7 @@ export const store = {
 
   setJson(key: string, value: unknown): void {
     try {
-      localStorage.setItem(key, JSON.stringify(value));
+      localStorage.setItem(resolveKey(key), JSON.stringify(value));
     } catch {
       // ignora (ver setString)
     }

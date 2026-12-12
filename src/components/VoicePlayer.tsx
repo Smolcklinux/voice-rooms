@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { Icon } from './icons';
+import { safeAudioUrl } from '../lib/wireGuard';
 
 /** "0:07" — duração curta de áudio de voz. Valores inválidos viram 0:00. */
 export function formatVoiceDuration(totalSeconds: number): string {
@@ -23,6 +24,8 @@ export default function VoicePlayer({
   const [playing, setPlaying] = useState(false);
   const [current, setCurrent] = useState(0);
   const [total, setTotal] = useState(duration ?? 0);
+  // Áudio só do Cloudinary (onde o app grava); blob: é prévia local.
+  const safeUrl = url?.startsWith('blob:') ? url : safeAudioUrl(url);
 
   const toggle = () => {
     const el = audioRef.current;
@@ -46,8 +49,8 @@ export default function VoicePlayer({
     <span className="flex items-center gap-2 py-0.5">
       <audio
         ref={audioRef}
-        src={url}
-        preload="metadata"
+        src={safeUrl}
+        preload="none"
         onLoadedMetadata={(e) => {
           // Alguns áudios (webm gravado, data URI) reportam Infinity até
           // carregar de verdade — nesse caso fica a duração informada.

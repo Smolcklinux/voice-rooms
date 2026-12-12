@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
+import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
@@ -1071,14 +1072,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       }
     }
     // Push (item 10): avisa quem recebeu o presente (best-effort).
-    void notifyUser(
-      targetPeer.meta.uid,
-      profile.uid,
-      'gift',
-      'Presente recebido',
-      `${profile.name} te enviou ${count > 1 ? `${count}× ${gift.name}` : gift.name} na sala ${roomState.name}.`,
-      '/',
-    );
+    void notifyUser(targetPeer.meta.uid, profile.uid, 'gift', {
+      actorName: profile.name,
+      giftName: gift.name,
+      count,
+      roomName: roomState.name,
+    });
     showToast(
       count > 1
         ? `${count}× ${gift.name} enviado para ${targetPeer.meta.name}!`
@@ -1710,9 +1709,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   const bubble =
                     m.bubble ?? peers.find((p) => p.meta.uid === m.uid)?.meta.bubble;
                   return (
-                    <div key={m.id} className="py-1 text-sm leading-snug">
+                    <div key={m.id} className="break-words py-1 text-sm leading-snug [overflow-wrap:anywhere]">
                       <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={peers.find((p) => p.meta.uid === m.uid)?.meta.displayTag} />
-                      <span style={{ color: m.color }} className="font-bold">
+                      <span style={{ color: safeColor(m.color) }} className="font-bold">
                         {displayName(m.uid ?? '', m.from)}
                         <AdminBadges uid={m.uid ?? ''} size={13} />
                         {m.level ? ` • Nv.${m.level}` : ''}:

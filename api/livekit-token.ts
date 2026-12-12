@@ -44,7 +44,7 @@ interface TokenBody {
 }
 
 const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
-const UID_RE = /^\d{1,8}$/;
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
 const COLOR_RE = /^#[0-9a-fA-F]{3}([0-9a-fA-F]{3})?$/;
 const FRAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 /** UIDs 1–50 são reservados para administradores (Gabriel = 1). */
@@ -57,6 +57,18 @@ const rateLimitHits = new Map<string, number[]>();
 
 function rateLimited(ip: string): boolean {
   const now = Date.now();
+  // Poda do mapa: sem isso, IPs variados faziam a memória da instância
+  // crescer sem limite (DoS lento na função serverless).
+  if (rateLimitHits.size > 5000) {
+    for (const [key, times] of rateLimitHits) {
+      if (times.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) rateLimitHits.delete(key);
+    }
+    while (rateLimitHits.size > 5000) {
+      const oldest = rateLimitHits.keys().next().value as string | undefined;
+      if (!oldest) break;
+      rateLimitHits.delete(oldest);
+    }
+  }
   const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
   if (hits.length >= RATE_LIMIT_MAX) {
     rateLimitHits.set(ip, hits);
@@ -71,6 +83,20 @@ function clientIp(req: VercelRequest): string {
   const forwarded = req.headers['x-forwarded-for'];
   const first = Array.isArray(forwarded) ? forwarded[0] : (forwarded ?? '').split(',')[0];
   return (first ?? '').trim() || req.socket?.remoteAddress || 'unknown';
+}
+
+/** Foto só de hosts esperados (Cloudinary do app / foto do Google). */
+function safeAvatarUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string' || raw.length > 500) return undefined;
+  try {
+    const u = new URL(raw);
+    if (u.protocol !== 'https:') return undefined;
+    const host = u.hostname.toLowerCase();
+    if (host === 'res.cloudinary.com' || host.endsWith('.googleusercontent.com')) return u.toString();
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function livekitRoomName(roomCode: string): string {
@@ -106,13 +132,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // com os caracteres do catálogo (nada disso vai para o banco, mas evita
   // metadados forjados estranhos viajando para os outros participantes).
   const name = typeof body.name === 'string'
-    ? body.name.replace(/[\x00-\x1F\x7F]/g, '').trim().slice(0, 20)
+    ? body.name.replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, '').trim().slice(0, 20)
     : 'Usuário';
-  const avatarUrl = typeof body.avatarUrl === 'string' ? body.avatarUrl.slice(0, 300) : undefined;
+  const avatarUrl = safeAvatarUrl(body.avatarUrl);
   const colorRaw = typeof body.color === 'string' ? body.color.trim() : '';
   const color = COLOR_RE.test(colorRaw) ? colorRaw : undefined;
   const frameRaw = typeof body.frame === 'string' ? body.frame.trim() : '';
-  const frame = FRAME_RE.test(frameRaw) ? frameRaw : undefined;
+  // Moldura Fallou Oficial é exclusiva do UID 1 — ninguém entra na voz
+  // vestindo a identidade visual do dono.
+  const frame =
+    FRAME_RE.test(frameRaw) && !(frameRaw === 'frame-oficial' && uid !== '1')
+      ? frameRaw
+      : undefined;
   const accessToken = typeof body.accessToken === 'string' ? body.accessToken : undefined;
 
   if (!ROOM_CODE_RE.test(roomCode) || !UID_RE.test(uid)) {
@@ -132,6 +163,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // bloqueia salas locais, mas um accessToken inválido sempre recusa).
   const sbUrl = process.env.VITE_SUPABASE_URL;
   const sbKey = process.env.VITE_SUPABASE_ANON_KEY;
+  if (isAdminUid && (!sbUrl || !sbKey)) {
+    // Fail closed: sem Supabase no servidor não dá para verificar a
+    // sessão do admin — antes o token saía mesmo assim.
+    res.status(401).json({ ok: false, reason: 'não consegui verificar a sessão' });
+    return;
+  }
   if (sbUrl && sbKey) {
     try {
       const sb = createClient(sbUrl, sbKey);
@@ -161,17 +198,51 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             return;
           }
         }
-        const { data: profile } = await sb
+        const { data: profile, error: profileError } = await sb
           .from('profiles')
-          .select('email')
+          .select('email,banned_at,banned_until')
           .eq('uid', Number(uid))
           .maybeSingle();
         const profileEmail =
           typeof (profile as { email?: unknown } | null)?.email === 'string'
             ? String((profile as { email: string }).email).trim().toLowerCase()
             : '';
+        // Admin: perfil precisa existir, ter e-mail e bater com a sessão.
+        // Antes, perfil de staff sem e-mail aceitava QUALQUER conta Google.
+        if (isAdminUid && (profileError || !profile || !profileEmail || profileEmail !== tokenEmail)) {
+          res.status(401).json({ ok: false, reason: 'sessão não corresponde a este usuário' });
+          return;
+        }
         if (tokenEmail && profileEmail && profileEmail !== tokenEmail) {
           res.status(401).json({ ok: false, reason: 'sessão não corresponde a este usuário' });
+          return;
+        }
+        const bannedAt = (profile as { banned_at?: unknown } | null)?.banned_at;
+        const bannedUntil = (profile as { banned_until?: unknown } | null)?.banned_until;
+        const banActive =
+          typeof bannedAt === 'string' &&
+          bannedAt.length > 0 &&
+          (typeof bannedUntil !== 'string' || !bannedUntil || Date.parse(bannedUntil) > Date.now());
+        if (banActive && uidNum !== 1) {
+          res.status(403).json({ ok: false, reason: 'conta suspensa' });
+          return;
+        }
+      }
+
+      if (!accessToken && uidNum !== 1) {
+        const { data: banProfile } = await sb
+          .from('profiles')
+          .select('banned_at,banned_until')
+          .eq('uid', uidNum)
+          .maybeSingle();
+        const bannedAt = (banProfile as { banned_at?: unknown } | null)?.banned_at;
+        const bannedUntil = (banProfile as { banned_until?: unknown } | null)?.banned_until;
+        if (
+          typeof bannedAt === 'string' &&
+          bannedAt.length > 0 &&
+          (typeof bannedUntil !== 'string' || !bannedUntil || Date.parse(bannedUntil) > Date.now())
+        ) {
+          res.status(403).json({ ok: false, reason: 'conta suspensa' });
           return;
         }
       }
@@ -197,9 +268,12 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
       }
     } catch {
-      // Supabase fora do ar: segue sem a checagem de bloqueio (salas locais
-      // continuam funcionando); o accessToken já foi recusado acima quando
-      // a verificação dele mesma falhou.
+      if (isAdminUid) {
+        res.status(401).json({ ok: false, reason: 'não consegui verificar a sessão' });
+        return;
+      }
+      // Supabase fora do ar: usuário comum segue sem a checagem de
+      // bloqueio (salas locais continuam funcionando).
     }
   }
 
