@@ -58,6 +58,15 @@ export default function AuthScreen({
   onAuth: (profile: Profile) => void;
 }) {
   const [step, setStep] = useState<Step>('main');
+  const [reloginNotice] = useState<string | null>(() => {
+    try {
+      const notice = localStorage.getItem('fallou.reloginNotice');
+      if (notice) localStorage.removeItem('fallou.reloginNotice');
+      return notice;
+    } catch {
+      return null;
+    }
+  });
   // De onde a tela de Termos/Privacidade foi aberta, para voltar ao mesmo
   // lugar (ex.: cadastro em andamento não se perde ao ler os termos).
   const [legalReturn, setLegalReturn] = useState<Step>('main');
@@ -615,6 +624,11 @@ export default function AuthScreen({
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
           <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>
           <p className="mt-1 text-center text-sm text-faint/70">Salas de voz ao vivo</p>
+          {reloginNotice && (
+            <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold text-paper ring-1 ring-brand/50">
+              {reloginNotice}
+            </p>
+          )}
 
           <div className="mt-6 flex flex-col gap-3">
             <button

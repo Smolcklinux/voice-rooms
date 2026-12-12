@@ -62,3 +62,10 @@ for (const t of ['messages','gifts_log','moments_posts','moment_comments','follo
 }
 assert(!m030.includes('on public.room_members'), '030 não mexe em room_members (dono precisa aprovar/expulsar)');
 console.log('fase2-fatia-b15: OK');
+
+// Relogin forçado único para quem não vinculou (pedido do Gabriel).
+const authTs = read('src/lib/auth.ts');
+assert(authTs.includes('needsForcedRelogin'), 'helper de relogin forçado existe');
+assert(authTs.includes("profile.uid === '1'"), 'UID 1 nunca é deslogado pelo relogin');
+assert(authTs.includes('fallou.forcedRelogin.v1.'), 'flag de uma vez só por conta');
+console.log('relogin-forcado: OK');

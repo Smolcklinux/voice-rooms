@@ -427,6 +427,45 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
   return next.uid !== profile.uid ? next.profile : null;
 }
 
+/**
+ * Relogin forçado único (pedido do Gabriel, 2026-12-12): quem ainda não
+ * vinculou a conta (profiles.auth_id nulo) é deslogado uma vez na abertura
+ * do app, para entrar de novo — e o login vincula a conta (Fatia A).
+ * A flag local garante uma vez só por conta/aparelho: quem logar e ainda
+ * estiver confirmando o e-mail não fica preso em loop de logout.
+ * UID 1 e quem já vinculou nunca são deslogados por isto.
+ */
+export async function needsForcedRelogin(profile: Profile): Promise<boolean> {
+  if (profile.uid === '1') return false;
+  const account = listAccounts().find((a) => a.uid === profile.uid);
+  if (!account?.email) return false;
+  const flag = `fallou.forcedRelogin.v1.${profile.uid}`;
+  try {
+    if (localStorage.getItem(flag)) return false;
+  } catch {
+    return false;
+  }
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const { data, error } = await sb
+      .from('profiles')
+      .select('auth_id')
+      .eq('uid', Number(profile.uid))
+      .maybeSingle();
+    if (error || !data) return false;
+    if (data.auth_id) return false;
+    localStorage.setItem(flag, new Date().toISOString());
+    localStorage.setItem(
+      'fallou.reloginNotice',
+      'Atualizamos a segurança do Fallou. Entre de novo com seu e-mail e senha (ou Google) para vincular sua conta — é rapidinho e só desta vez.',
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function verifyPassword(account: LocalAccount, password: string): Promise<boolean> {
   if (!account.passwordHash) return false;
   if (account.passwordHash.startsWith('pbkdf2$')) {

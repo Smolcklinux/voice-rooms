@@ -8,6 +8,7 @@ import {
   refreshGoogleProfilePhoto,
   signOutFromCloud,
   syncSessionProfileToCloud,
+  needsForcedRelogin,
   needsTermsAcceptance,
   recordTermsAcceptance,
 } from './lib/auth';
@@ -286,8 +287,17 @@ export default function App() {
     void refreshRemarksFromCloud(profile.uid);
     // Notificações push (item 10): revalida a inscrição na abertura do app.
     void refreshPushSubscription(profile.uid);
-    void syncSessionProfileToCloud(profile).then((next) => {
+    void syncSessionProfileToCloud(profile).then(async (next) => {
       if (next) setProfile(next);
+      // Relogin forçado único: quem não vinculou a conta sai uma vez e
+      // entra de novo (o login vincula). UID 1/vinculado nunca sai.
+      if (await needsForcedRelogin(next ?? profile)) {
+        clearSession();
+        void signOutFromCloud();
+        setProfile(null);
+        setView({ kind: 'lobby' });
+        setTab('planeta');
+      }
     });
     // Foto do Google: quem já tinha conta local (criada antes do OAuth
     // real) nunca teve a foto buscada, porque loadGoogleSessionProfile só
