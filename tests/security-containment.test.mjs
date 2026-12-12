@@ -45,3 +45,11 @@ const auth = read('src/lib/auth.ts');
 assert.match(auth, /signInWithPassword/);
 assert.match(auth, /link_my_auth_id/);
 console.log('fase2-fatia-a: OK');
+
+// Fase 2 Fatia B1: RLS progressivo
+const m029 = read('supabase/migrations/029_rls_transitional.sql');
+assert.ok(m029, 'migração 029 existe');
+assert.match(m029, /falou_my_uid/);
+assert.match(m029, /auth_id is null or auth_id = auth\.uid\(\)/);
+assert.ok(existsSync('supabase/migrations/029_rls_transitional_rollback.sql'));
+console.log('fase2-fatia-b1: OK');
