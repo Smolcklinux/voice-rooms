@@ -161,6 +161,51 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
 }
 
 /**
+ * Pede a assinatura de upload ao servidor (api/upload-sign). Se o
+ * servidor ainda não estiver configurado (sem o secret na Vercel),
+ * devolve null e o upload segue pelo preset unsigned atual — nada
+ * quebra. Quando configurado e o preset virar "signed" no painel do
+ * Cloudinary, upload fora do app passa a ser recusado (auditoria
+ * 2026-12-12, item 12).
+ */
+async function signedUploadParams(): Promise<Record<string, string> | null> {
+  try {
+    const res = await fetch('/api/upload-sign', { method: 'POST' });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      configured?: boolean;
+      apiKey?: string;
+      timestamp?: number;
+      folder?: string;
+      signature?: string;
+    };
+    if (!data.configured || !data.apiKey || !data.signature || !data.timestamp) return null;
+    return {
+      api_key: data.apiKey,
+      timestamp: String(data.timestamp),
+      folder: data.folder ?? FOLDER,
+      signature: data.signature,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** Monta o FormData: assinado quando o servidor assina, senão o atual. */
+async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData> {
+  const form = new FormData();
+  form.append('file', file);
+  const signed = await signedUploadParams();
+  if (signed) {
+    for (const [k, v] of Object.entries(signed)) form.append(k, v);
+  } else {
+    form.append('upload_preset', cfg.uploadPreset);
+    form.append('folder', FOLDER);
+  }
+  return form;
+}
+
+/**
  * Envia uma imagem para o Cloudinary (upload unsigned) e devolve o
  * resultado com o motivo da falha, para a tela mostrar um erro honesto.
  */
@@ -175,10 +220,7 @@ export async function uploadImageDetailed(file: File | Blob): Promise<UploadResu
   } catch {
     return { ok: false, reason: 'not-image' };
   }
-  const form = new FormData();
-  form.append('file', file);
-  form.append('upload_preset', cfg.uploadPreset);
-  form.append('folder', FOLDER);
+  const form = await buildUploadForm(file, cfg);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
 }
 
@@ -229,10 +271,7 @@ export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResu
   } catch {
     return { ok: false, reason: 'not-audio' };
   }
-  const form = new FormData();
-  form.append('file', file);
-  form.append('upload_preset', cfg.uploadPreset);
-  form.append('folder', FOLDER);
+  const form = await buildUploadForm(file, cfg);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
 }
 

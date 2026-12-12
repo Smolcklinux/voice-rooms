@@ -117,9 +117,29 @@ export async function deleteAccount(uid: string): Promise<DeleteAccountResult> {
     return { ok: true, cloud: 'local-only' };
   }
 
+  // Contenção 027: o servidor só exclui com a sessão verificada do dono
+  // (login Google). Sem sessão, nem chama — mostra o caminho do suporte
+  // em vez de um erro genérico. Conta só local volta a excluir sozinha
+  // na Fase 2 (login Supabase Auth).
+  const { data: sessionData } = await sb.auth.getSession();
+  if (!sessionData.session) {
+    return {
+      ok: false,
+      error:
+        'Para excluir a conta pelo app, entre com o Google (mesmo e-mail da conta) e tente de novo. Se sua conta é só com e-mail e senha, fale com o suporte para excluir. Sua conta NÃO foi excluída.',
+    };
+  }
+
   const { error } = await sb.rpc('delete_my_account', { p_uid: Number(uid) });
   if (error) {
     const msg = `${error.code ?? ''} ${error.message ?? ''}`;
+    if (msg.includes('42501') || msg.includes('Sessão verificada')) {
+      return {
+        ok: false,
+        error:
+          'A sessão não confere com a conta. Entre com o Google (mesmo e-mail da conta) e tente de novo, ou fale com o suporte. Sua conta NÃO foi excluída.',
+      };
+    }
     if (msg.includes('administrativ')) {
       return {
         ok: false,
