@@ -69,3 +69,8 @@ assert(authTs.includes('needsForcedRelogin'), 'helper de relogin forçado existe
 assert(authTs.includes("profile.uid === '1'"), 'UID 1 nunca é deslogado pelo relogin');
 assert(authTs.includes('fallou.forcedRelogin.v1.'), 'flag de uma vez só por conta');
 console.log('relogin-forcado: OK');
+
+// Migração 031: troca de ID não quebra com new_uid ambíguo.
+const m031 = read('supabase/migrations/031_fix_promote_uid.sql');
+assert(m031.includes('#variable_conflict use_column'), '031 resolve ambiguidade old/new_uid');
+console.log('fix-promote-uid: OK');
