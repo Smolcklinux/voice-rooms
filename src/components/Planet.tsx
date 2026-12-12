@@ -62,20 +62,40 @@ const DEFAULT_FILTER: FilterState = { type: 'compat', gender: 'todos' };
 type NearbyState = 'unknown' | 'granted' | 'denied' | 'unsupported';
 
 interface Orbit {
-  radius: number; // fração da metade da largura do globo (0,30–0,47)
-  speed: number; // radianos por segundo (lento: volta completa em 2–5 min)
+  radius: number; // fração da metade da largura do globo
+  speed: number; // radianos por segundo (todos no mesmo sentido)
   phase: number; // ângulo inicial (radianos)
   size: number; // px do avatar
 }
 
-/** Órbitas determinísticas por índice (sem sorteio a cada render). */
-function orbitFor(i: number): Orbit {
-  return {
-    radius: 0.3 + (i % 4) * 0.055,
-    speed: (0.02 + (i % 5) * 0.007) * (i % 2 === 0 ? 1 : -1),
-    phase: i * 2.399963, // ângulo dourado: espalha as bolhas pelo globo
-    size: 46 + (i % 3) * 6,
-  };
+/**
+ * Órbitas em 3 anéis bem separados, bolhas igualmente espaçadas em cada
+ * anel e todas girando no mesmo sentido — ninguém passa por cima de
+ * ninguém (antes cada bolha tinha velocidade/sentido próprios e elas se
+ * cruzavam). Arrastar o dedo gira o planeta inteiro (rotação extra).
+ */
+function orbitsFor(count: number): Orbit[] {
+  const rings = [
+    { radius: 0.34, speed: 0.055, size: 44 },
+    { radius: 0.52, speed: 0.042, size: 50 },
+    { radius: 0.7, speed: 0.032, size: 56 },
+  ];
+  const perRing = rings.map((_, r) =>
+    Math.floor(count / rings.length) + (r < count % rings.length ? 1 : 0),
+  );
+  const seen = rings.map(() => 0);
+  return Array.from({ length: count }, (_, i) => {
+    const ring = i % rings.length;
+    const idx = seen[ring]++;
+    const total = Math.max(perRing[ring], 1);
+    return {
+      radius: rings[ring].radius,
+      speed: rings[ring].speed,
+      // igualmente espaçadas no anel, com desencontro entre anéis
+      phase: (idx / total) * Math.PI * 2 + ring * 0.7,
+      size: rings[ring].size,
+    };
+  });
 }
 
 /** Estrelas do céu: posições determinísticas (semente fixa). */
@@ -337,22 +357,36 @@ export default function Planet({
         (a, b) => (b.createdAt ?? Number(b.uid)) - (a.createdAt ?? Number(a.uid)),
       );
     }
-    return sorted.slice(0, 14);
+    return sorted.slice(0, 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, onlineVisible, recentVisible, filter]);
 
   const stars = useMemo(() => starField(70), []);
-  const orbits = useMemo(() => visible.map((_, i) => orbitFor(i)), [visible]);
+  const orbits = useMemo(() => orbitsFor(visible.length), [visible]);
 
-  /* ---------- rotação do globo (rAF, sem re-render a cada quadro) ---------- */
+  /* ---------- rotação do globo (rAF, sem re-render a cada quadro) ----------
+   * Girando sozinho devagar; arrastar o dedo gira o planeta na mão, com
+   * inércia ao soltar. O arrasto horizontal não rouba a rolagem vertical
+   * da página (touch-action: pan-y) nem o toque nas bolhas (só vira
+   * arrasto depois de mover 8px). */
+  const spinRef = useRef({ offset: 0, velocity: 0, dragging: false, lastX: 0, moved: 0 });
   useEffect(() => {
     const el = globeRef.current;
     if (!el || visible.length === 0) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     const start = performance.now();
     let raf = 0;
+    let last = start;
     const frame = (now: number) => {
       const t = (now - start) / 1000;
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      const spin = spinRef.current;
+      if (!spin.dragging && spin.velocity !== 0) {
+        spin.offset += spin.velocity * dt;
+        spin.velocity *= Math.pow(0.12, dt); // inércia desacelerando
+        if (Math.abs(spin.velocity) < 0.02) spin.velocity = 0;
+      }
       const w = el.clientWidth;
       const h = el.clientHeight;
       const cx = w / 2;
@@ -361,7 +395,7 @@ export default function Planet({
         const btn = bubbleRefs.current[i];
         if (!btn) continue;
         const o = orbits[i];
-        const angle = o.phase + t * o.speed;
+        const angle = o.phase + (reduced ? 0 : t * o.speed) + spinRef.current.offset;
         const rx = o.radius * (w / 2);
         const ry = rx * 0.55;
         const x = cx + rx * Math.cos(angle);
@@ -373,7 +407,7 @@ export default function Planet({
         btn.style.opacity = (0.7 + 0.3 * depth01).toFixed(2);
         btn.style.zIndex = String(10 + Math.round(depth * 10));
       }
-      if (!reduced) raf = requestAnimationFrame(frame);
+      raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
@@ -472,10 +506,42 @@ export default function Planet({
         {/* globo: céu estrelado + bolhas em órbita */}
         <div
           ref={globeRef}
-          className="relative h-[420px] overflow-hidden rounded-3xl ring-1 ring-paper/10"
+          className="relative h-[420px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
           style={{
             background:
               'radial-gradient(ellipse 90% 70% at 50% 45%, #2a2140 0%, #1a1626 55%, #0b0f16 100%)',
+          }}
+          onPointerDown={(e) => {
+            const spin = spinRef.current;
+            spin.dragging = true;
+            spin.lastX = e.clientX;
+            spin.moved = 0;
+            spin.velocity = 0;
+          }}
+          onPointerMove={(e) => {
+            const spin = spinRef.current;
+            if (!spin.dragging) return;
+            const dx = e.clientX - spin.lastX;
+            spin.lastX = e.clientX;
+            spin.moved += Math.abs(dx);
+            if (spin.moved > 8) {
+              spin.offset += dx * 0.006;
+              spin.velocity = dx * 0.006 * 60;
+            }
+          }}
+          onPointerUp={() => {
+            spinRef.current.dragging = false;
+          }}
+          onPointerCancel={() => {
+            spinRef.current.dragging = false;
+          }}
+          onClickCapture={(e) => {
+            // Arrastou de verdade: não abre o perfil da bolha ao soltar.
+            if (spinRef.current.moved > 8) {
+              e.preventDefault();
+              e.stopPropagation();
+              spinRef.current.moved = 0;
+            }
           }}
         >
           {stars.map((s, i) => (
@@ -574,7 +640,7 @@ export default function Planet({
             })
           )}
           <p className="pointer-events-none absolute bottom-2 left-0 right-0 z-30 text-center text-[11px] text-faint/50">
-            Toque numa bolha para ver o perfil
+            Arraste para girar o planeta • toque numa bolha para ver o perfil
           </p>
         </div>
 

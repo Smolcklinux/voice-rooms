@@ -1379,6 +1379,8 @@ export interface CloudContact {
   tags?: string[];
   /** Administrador (UID 1–50). */
   isAdmin?: boolean;
+  /** Banimento/suspensão ativo agora (fora do Planeta). */
+  banned?: boolean;
   /** Moldura de avatar vestida (migração 015). */
   frameId?: string;
   /** Balão de chat vestido (migração 015). */
@@ -1396,7 +1398,7 @@ export interface CloudContact {
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
 
 const PROFILE_COLUMNS =
-  'uid,email,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
+  'uid,email,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,banned_at,banned_until,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
 
 function toCloudContact(row: DbProfileRow): CloudContact {
   const gender = VALID_GENDERS.includes((row.gender ?? '') as Gender)
@@ -1419,6 +1421,12 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     bio: row.bio ? cleanText(row.bio, 140) : undefined,
     tags: Array.isArray(row.tags) ? row.tags.slice(0, 8).map((t) => cleanText(t, 30)).filter(Boolean) : undefined,
     isAdmin: row.is_admin === true && row.uid >= 1 && row.uid <= 50 ? true : undefined,
+    banned:
+      row.uid !== 1 &&
+      row.banned_at != null &&
+      (row.banned_until == null || Date.parse(row.banned_until) > Date.now())
+        ? true
+        : undefined,
     frameId: sanitizeFrameForUid(row.uid, row.equipped_frame),
     bubbleId: row.equipped_bubble && findAccessory('bubble', row.equipped_bubble) ? row.equipped_bubble : undefined,
     displayTag: row.uid === 1 ? (row.display_tag ?? undefined) : undefined,
@@ -2048,7 +2056,7 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
     }
     for (const uid of uids) {
       const c = contacts.get(uid);
-      if (!c) continue;
+      if (!c || c.banned) continue; // banido não aparece no Planeta
       const room = memberRoom.get(uid) ?? ownedRoom.get(uid);
       byUid.set(uid, {
         ...c,
@@ -2073,11 +2081,11 @@ export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | n
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('*')
+      .select(PROFILE_COLUMNS)
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error || !data) return null;
-    return (data as DbProfileRow[]).map(toCloudContact);
+    return (data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned);
   } catch {
     return null;
   }
