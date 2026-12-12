@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
 import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
-import { GIFT_CATALOG } from '../lib/gifts';
+import { GIFT_CATALOG, consumeBagGift } from '../lib/gifts';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
@@ -1030,12 +1030,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     engineRef.current?.sendChat(text.slice(0, 200));
   };
 
-  const sendGift = (giftId: string, qty = 1) => {
+  const sendGift = (giftId: string, qty = 1, fromBag = false) => {
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine || !targetPeer) return;
-    const count = Math.max(1, Math.min(5, Math.floor(qty) || 1));
-    const total = gift.price * count;
+    const count = fromBag ? 1 : Math.max(1, Math.min(5, Math.floor(qty) || 1));
+    const total = fromBag ? 0 : gift.price * count;
+    if (fromBag && !consumeBagGift(profile.uid, gift.id)) {
+      showToast('Esse presente não está mais na sua bolsa');
+      return;
+    }
     if (gold < total) {
       showToast('Ouros insuficientes — recarregue para mandar esse presente');
       setShowRecharge(true);
@@ -1953,6 +1957,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {showGiftShop && (
         <GiftShopSheet
           gold={gold}
+          myUid={profile.uid}
           target={
             targetPeer
               ? {
@@ -1970,7 +1975,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             avatarUrl: p.meta.avatarUrl,
           }))}
           onSelectTarget={(peerId) => setGiftTarget(peerId)}
-          onSend={(giftId, qty) => sendGift(giftId, qty)}
+          onSend={(giftId, qty, fromBag) => {
+            // Fecha a loja na hora: quem mandou vê a animação em tela cheia.
+            setShowGiftShop(false);
+            sendGift(giftId, qty, fromBag);
+          }}
           onRecharge={() => {
             setShowGiftShop(false);
             setShowRecharge(true);

@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { GIFT_CATALOG } from '../lib/gifts';
+import { GIFT_CATALOG, GIFT_CATEGORIES, loadGiftBag } from '../lib/gifts';
+import type { GiftCategoryId } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
 import { GiftAnimation } from './GiftAnimation';
 
@@ -18,10 +19,11 @@ export interface GiftTarget {
 
 interface GiftShopSheetProps {
   gold: number;
+  myUid: string;
   target: GiftTarget | null;
   stagePeers: GiftTarget[];
   onSelectTarget: (peerId: string) => void;
-  onSend: (giftId: string, qty: number) => void;
+  onSend: (giftId: string, qty: number, fromBag?: boolean) => void;
   onRecharge: () => void;
   onClose: () => void;
 }
@@ -30,6 +32,7 @@ const QUANTITIES = [1, 3, 5];
 
 export default function GiftShopSheet({
   gold,
+  myUid,
   target,
   stagePeers,
   onSelectTarget,
@@ -39,8 +42,21 @@ export default function GiftShopSheet({
 }: GiftShopSheetProps) {
   const [selectedGift, setSelectedGift] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
+  const [tab, setTab] = useState<GiftCategoryId | 'bolsa'>('casal');
+  const bag = loadGiftBag(myUid);
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
-  const total = gift ? gift.price * qty : 0;
+  const fromBag = tab === 'bolsa';
+  const total = gift && !fromBag ? gift.price * qty : 0;
+  const shown =
+    tab === 'bolsa'
+      ? bag
+          .map((b) => ({ def: GIFT_CATALOG.find((g) => g.id === b.giftId), qty: b.qty, from: b.from }))
+          .filter((b) => b.def)
+      : GIFT_CATALOG.filter((g) => g.categories.includes(tab)).map((def) => ({
+          def,
+          qty: 0,
+          from: '',
+        }));
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
@@ -81,9 +97,34 @@ export default function GiftShopSheet({
           ))}
         </div>
 
-        {/* grade de presentes */}
-        <div className="mt-4 grid grid-cols-4 gap-2">
-          {GIFT_CATALOG.map((g) => (
+        {/* categorias */}
+        <div className="ux-snap-x -mx-1 mt-4 flex gap-1.5 overflow-x-auto px-1 pb-1">
+          {[...GIFT_CATEGORIES, { id: 'bolsa' as const, label: 'Bolsa' }].map((c) => (
+            <button
+              key={c.id}
+              onClick={() => {
+                setTab(c.id);
+                setSelectedGift(null);
+              }}
+              className={`shrink-0 rounded-full px-3.5 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
+                tab === c.id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'
+              }`}
+            >
+              {c.label}
+              {c.id === 'bolsa' && bag.length > 0 ? ` (${bag.reduce((a, b) => a + b.qty, 0)})` : ''}
+            </button>
+          ))}
+        </div>
+
+        {/* grade de presentes da categoria (ou da bolsa) */}
+        {tab === 'bolsa' && shown.length === 0 && (
+          <p className="mt-4 rounded-2xl bg-panel px-4 py-5 text-center text-sm leading-relaxed text-faint/70">
+            Sua bolsa está vazia. Presentes que você ganhar em eventos do app
+            caem aqui — e enviar da bolsa é de graça.
+          </p>
+        )}
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {shown.map(({ def: g, qty: bagQty }) => g && (
             <button
               key={g.id}
               onClick={() => setSelectedGift(g.id)}
@@ -97,8 +138,14 @@ export default function GiftShopSheet({
               </span>
               <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
               <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
-                <Icon name="coins" size={11} />
-                {g.price}
+                {fromBag ? (
+                  <>×{bagQty} na bolsa</>
+                ) : (
+                  <>
+                    <Icon name="coins" size={11} />
+                    {g.price}
+                  </>
+                )}
               </span>
             </button>
           ))}
@@ -139,15 +186,15 @@ export default function GiftShopSheet({
           </span>
           <button
             onClick={() => {
-              if (gift) onSend(gift.id, qty);
+              if (gift) onSend(gift.id, fromBag ? 1 : qty, fromBag);
             }}
-            disabled={!gift || !target || gold < total}
+            disabled={!gift || !target || (!fromBag && gold < total)}
             className="rounded-full bg-brand px-6 py-2.5 text-sm font-bold text-paper disabled:opacity-40 active:scale-95"
           >
             Enviar{total > 0 ? ` • ${total.toLocaleString('pt-BR')}` : ''}
           </button>
         </div>
-        {gift && gold < total && (
+        {gift && !fromBag && gold < total && (
           <p className="mt-2 text-center text-xs font-bold text-red-300">
             Ouros insuficientes — recarregue para mandar {qty > 1 ? `${qty}× ${gift.name}` : gift.name}.
           </p>

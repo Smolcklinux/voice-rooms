@@ -141,12 +141,15 @@ export interface ChatMessage {
   bubble?: string;
 }
 
+export type GiftCategoryId = 'casal' | 'lucky' | 'novos' | 'exclusivos' | 'vip' | 'aristocracia';
+
 export interface GiftDef {
   id: string;
   name: string;
   icon: string; // chave do desenho SVG em GiftIcon
   price: number;
   color: string;
+  categories: GiftCategoryId[];
 }
 
 export interface GiftEvent {
