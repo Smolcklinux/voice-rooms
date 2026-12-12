@@ -197,7 +197,16 @@ export type WireMessage =
   | { type: 'seat-invite-cancel'; peerId: string }
   | { type: 'seat'; peerId: string; seat: number }
   /** Ouvinte pede para subir no palco; o host responde com roster ou seat -1 (palco cheio). */
-  | { type: 'stage-request'; peerId: string };
+  | { type: 'stage-request'; peerId: string }
+  /** Funções da sala estilo SoulChill (admins, saco da sorte). */
+  | { type: 'custom'; data: RoomCustomMessage };
+
+/** Mensagens extras da sala (administradores + saco da sorte). */
+export type RoomCustomMessage =
+  | { kind: 'room-admins'; uids: string[] }
+  | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
+  | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
+  | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };
 
 export function avatarInitial(name: string): string {
   const letter = name.trim().charAt(0);

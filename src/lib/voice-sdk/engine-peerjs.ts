@@ -32,6 +32,7 @@ export class PeerJSEngine implements MediaEngine {
       onKicked: () => this.cb.onKicked(),
       onGift: (event) => this.cb.onGift(event),
       onReaction: (event) => this.cb.onReaction?.(event),
+      onCustom: (msg) => this.cb.onCustom?.(msg),
       onStageDenied: () => this.cb.onStageDenied(),
       onRemovedFromStage: () => this.cb.onRemovedFromStage?.(),
       onStageRequest: (peerId) => this.cb.onStageRequest?.(peerId),
@@ -99,6 +100,10 @@ export class PeerJSEngine implements MediaEngine {
 
   sendReaction(emoji: string): void {
     this.engine.sendReaction(emoji);
+  }
+
+  sendCustom(msg: import('../types').RoomCustomMessage): void {
+    this.engine.sendCustom(msg);
   }
 
   broadcastLook(): void {

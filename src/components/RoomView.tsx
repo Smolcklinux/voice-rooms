@@ -337,6 +337,23 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Seguir a sala: o usuário vira membro da sala (migração 014).
   const [following, setFollowing] = useState(() => isFollowingRoom(room.code, profile.uid));
   const [members, setMembers] = useState<Contact[]>(() => loadRoomFollowersLocal(room.code));
+  // Funções estilo SoulChill: administradores da sala, lista negra da sala
+  // e saco da sorte (lucky bag) — via canal custom da sala.
+  const [roomAdmins, setRoomAdmins] = useState<string[]>([]);
+  const [showRoomManage, setShowRoomManage] = useState(false);
+  const [blacklist, setBlacklist] = useState<{ uid: string; name: string; until: number }[]>(() => {
+    try {
+      const raw = localStorage.getItem(`fallou.roomBlacklist.${room.code}`);
+      const list = raw ? (JSON.parse(raw) as { uid: string; name: string; until: number }[]) : [];
+      return list.filter((b) => b.until > Date.now());
+    } catch { return []; }
+  });
+  const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
+  const [showLucky, setShowLucky] = useState(false);
+  const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
+  const goldRef = useRef(gold);
+  goldRef.current = gold;
+  const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
   // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
   const [showPk, setShowPk] = useState(false);
   const [pkOpponent, setPkOpponent] = useState<string | null>(null);
@@ -512,6 +529,27 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       },
       onStageDenied: () => {
         showToast('O palco está cheio no momento. Tente de novo mais tarde.');
+      },
+      onCustom: (msg) => {
+        if (msg.kind === 'room-admins') {
+          setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
+        } else if (msg.kind === 'lucky-bag') {
+          setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
+          showToast(`${msg.fromName} mandou um saco da sorte de ${msg.total} ouros!`);
+        } else if (msg.kind === 'lucky-grab') {
+          // Quem mandou o saco distribui: parte aleatória do restante.
+          const bag = luckyRef.current;
+          if (!bag || bag.id !== msg.bagId || bag.grabbedBy.has(msg.uid) || bag.remaining <= 0) return;
+          bag.grabbedBy.add(msg.uid);
+          const left = bag.parts - bag.grabbedBy.size;
+          const amount = left <= 0 ? bag.remaining : Math.max(1, Math.floor(Math.random() * (bag.remaining - left)) + 1);
+          bag.remaining -= amount;
+          engineRef.current?.sendCustom({ kind: 'lucky-result', bagId: bag.id, uid: msg.uid, amount });
+        } else if (msg.kind === 'lucky-result' && msg.uid === profile.uid) {
+          onGoldChange(goldRef.current + msg.amount);
+          showToast(`Você pegou ${msg.amount} ouros do saco da sorte!`);
+          setLuckyBag(null);
+        }
       },
       onGift: (event) => {
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
@@ -768,6 +806,35 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     showToast(ownerSkipped ? `${base}. O dono do app não é silenciado.` : base);
   };
 
+  /** Administradores da sala (estilo SoulChill): o dono nomeia, todos veem. */
+  const toggleRoomAdmin = (uid: string, name: string) => {
+    if (!isHost) return;
+    const next = roomAdmins.includes(uid) ? roomAdmins.filter((u) => u !== uid) : [...roomAdmins, uid];
+    setRoomAdmins(next);
+    engineRef.current?.sendCustom({ kind: 'room-admins', uids: next });
+    showToast(roomAdmins.includes(uid) ? `${name} não é mais admin da sala` : `${name} agora é admin da sala`);
+  };
+
+  /** Lista negra da sala: expulsa agora e bloqueia a volta pelo tempo escolhido. */
+  const banFromRoom = (uid: string, name: string, peerId: string, hours: number) => {
+    if (!isRoomAdmin || isAppOwner(uid)) return;
+    const next = [...blacklist.filter((b) => b.uid !== uid), { uid, name, until: Date.now() + hours * 3600_000 }];
+    setBlacklist(next);
+    try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next)); } catch { /* ignora */ }
+    engineRef.current?.hostKick(peerId);
+    showToast(`${name} foi banido desta sala por ${hours}h`);
+  };
+
+  /** Saco da sorte: pago em ouros, quem pegar primeiro leva partes aleatórias. */
+  const sendLuckyBag = (total: number, parts: number) => {
+    if (gold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
+    onGoldChange(gold - total);
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    luckyRef.current = { id, total, parts, grabbedBy: new Set(), remaining: total };
+    engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts });
+    setShowLucky(false);
+  };
+
   /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
   const toggleFollow = () => {
     if (following) {
@@ -923,6 +990,17 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
   }, [onStage]);
+
+  // Lista negra: se a pessoa banida voltar e eu for dono/admin, expulsa de novo.
+  useEffect(() => {
+    if (!isRoomAdmin || blacklist.length === 0) return;
+    for (const p of peers) {
+      if (p.meta.uid !== profile.uid && !isAppOwner(p.meta.uid) && blacklist.some((b) => b.uid === p.meta.uid && b.until > Date.now())) {
+        engineRef.current?.hostKick(p.meta.peerId);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [peers.map((p) => p.meta.uid).join(','), blacklist, isRoomAdmin]);
 
   const stage = peers.filter((p) => p.meta.seat < 8);
   const audience = peers.filter((p) => p.meta.seat >= 8);
@@ -1225,6 +1303,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   <span className="mt-1.5 flex w-full items-center justify-center gap-1 text-center text-xs font-bold text-paper">
                     <span className="min-w-0 truncate">{p.meta.name}</span>
                     <AdminBadges uid={p.meta.uid} size={14} />
+                    {roomAdmins.includes(p.meta.uid) && (
+                      <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[9px] font-black uppercase text-paper">Admin</span>
+                    )}
                   </span>
                   {p.meta.isHost && (
                     <span className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
@@ -2173,6 +2254,28 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   <span className="block text-xs text-faint/70">Efeito de entrada e som dos presentes.</span>
                 </span>
               </button>
+              {isRoomAdmin && (
+                <button
+                  onClick={() => { setShowGearMenu(false); setShowRoomManage(true); }}
+                  className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                >
+                  <Icon name="shield" size={18} className="text-mist" />
+                  <span>
+                    <span className="block text-sm font-bold text-paper">Gerenciar sala</span>
+                    <span className="block text-xs text-faint/70">Administradores, lista negra e silenciar todos.</span>
+                  </span>
+                </button>
+              )}
+              <button
+                onClick={() => { setShowGearMenu(false); setShowLucky(true); }}
+                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="gift" size={18} className="text-mist" />
+                <span>
+                  <span className="block text-sm font-bold text-paper">Saco da sorte</span>
+                  <span className="block text-xs text-faint/70">Mande ouros para a sala pegar.</span>
+                </span>
+              </button>
               <button
                 onClick={onLeave}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -2186,6 +2289,89 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </div>
           </div>
         </div>
+      )}
+
+      {/* gerenciar sala: admins, lista negra, silenciar todos */}
+      {showRoomManage && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper"><Icon name="shield" size={20} /> Gerenciar sala</h3>
+              <button onClick={() => setShowRoomManage(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar"><Icon name="close" size={18} /></button>
+            </div>
+            <button onClick={muteAllOnStage} className="mt-4 flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
+              <Icon name="micOff" size={18} className="text-mist" />
+              <span className="text-sm font-bold text-paper">Silenciar todos no palco</span>
+            </button>
+            <p className="mt-5 text-sm font-bold text-paper">Participantes</p>
+            <div className="mt-2 space-y-2">
+              {peers.filter((x) => x.meta.uid !== profile.uid).map((x) => (
+                <div key={x.meta.peerId} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
+                  <AvatarBadge name={x.meta.name} color={x.meta.color} size={32} fontSize={14} imageUrl={x.meta.avatarUrl} />
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{x.meta.name}{roomAdmins.includes(x.meta.uid) ? ' • Admin' : ''}</span>
+                  {isHost && !isAppOwner(x.meta.uid) && (
+                    <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">
+                      {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
+                    </button>
+                  )}
+                  {!isAppOwner(x.meta.uid) && (
+                    <button onClick={() => banFromRoom(x.meta.uid, x.meta.name, x.meta.peerId, 24)} className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-300 ring-1 ring-red-500/40 active:scale-95">
+                      Banir 24h
+                    </button>
+                  )}
+                </div>
+              ))}
+              {peers.length <= 1 && <p className="text-sm text-faint/60">Só você na sala agora.</p>}
+            </div>
+            <p className="mt-5 text-sm font-bold text-paper">Lista negra da sala</p>
+            <div className="mt-2 space-y-2">
+              {blacklist.filter((b) => b.until > Date.now()).map((b) => (
+                <div key={b.uid} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
+                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{b.name}</span>
+                  <span className="text-xs text-faint/60">até {new Date(b.until).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
+                  <button onClick={() => { const next = blacklist.filter((y) => y.uid !== b.uid); setBlacklist(next); try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next)); } catch { /* ignora */ } }} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                </div>
+              ))}
+              {blacklist.filter((b) => b.until > Date.now()).length === 0 && <p className="text-sm text-faint/60">Ninguém banido desta sala.</p>}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* saco da sorte: escolher valor */}
+      {showLucky && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-lg font-bold text-paper"><Icon name="gift" size={20} /> Saco da sorte</h3>
+              <button onClick={() => setShowLucky(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar"><Icon name="close" size={18} /></button>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-faint/70">Você paga em ouros e quem estiver na sala pega partes aleatórias. Saldo: <b className="text-paper">{gold.toLocaleString('pt-BR')} ouros</b></p>
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {[{ total: 100, parts: 5 }, { total: 500, parts: 10 }, { total: 1000, parts: 10 }].map((o) => (
+                <button key={o.total} onClick={() => sendLuckyBag(o.total, o.parts)} disabled={gold < o.total} className="rounded-2xl bg-panel px-3 py-4 text-center ring-1 ring-paper/15 active:scale-95 disabled:opacity-40">
+                  <span className="block text-lg font-black text-paper">{o.total}</span>
+                  <span className="block text-xs text-faint/60">ouros • {o.parts} partes</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* saco da sorte esperando pegar */}
+      {luckyBag && !luckyBag.grabbed && (
+        <button
+          onClick={() => {
+            engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: luckyBag.id, uid: profile.uid, name: profile.name });
+            setLuckyBag({ ...luckyBag, grabbed: true });
+          }}
+          className="fixed bottom-28 right-4 z-40 flex flex-col items-center rounded-3xl bg-brand px-4 py-3 text-paper shadow-2xl ring-2 ring-paper/30 active:scale-95"
+        >
+          <Icon name="gift" size={26} />
+          <span className="text-xs font-black">Pegar!</span>
+          <span className="text-[10px] font-bold opacity-80">{luckyBag.total} ouros de {luckyBag.fromName}</span>
+        </button>
       )}
 
       {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem

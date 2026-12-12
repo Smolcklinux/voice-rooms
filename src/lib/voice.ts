@@ -1,6 +1,6 @@
 import Peer from 'peerjs';
 import type { DataConnection, MediaConnection } from 'peerjs';
-import type { ChatMessage, GiftEvent, PeerMeta, Profile, WireMessage } from './types';
+import type { ChatMessage, GiftEvent, PeerMeta, Profile, RoomCustomMessage, WireMessage } from './types';
 import { randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
@@ -43,6 +43,7 @@ interface EngineCallbacks {
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala. */
   onReaction?: (event: { emoji: string; fromName: string; fromPeerId: string; animId?: string }) => void;
+  onCustom?: (msg: RoomCustomMessage) => void;
   /** O host negou a subida ao palco (palco cheio). */
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
@@ -488,6 +489,11 @@ export class VoiceEngine {
         if (clean) this.cb.onReaction?.(clean);
         break;
       }
+      case 'custom': {
+        if (!this.wireRateOk(fromId, 'custom', 30, 10_000)) break;
+        if (msg.data && typeof msg.data === 'object') this.cb.onCustom?.(msg.data);
+        break;
+      }
       case 'mute': {
         if (fromId !== this.hostId) break;
         // Imunidade do UID 1: o cliente do dono do app ignora ordem de
@@ -661,6 +667,11 @@ export class VoiceEngine {
     const event = { emoji, fromName: this.profile.name, fromPeerId: this.selfId, animId };
     this.broadcast({ type: 'reaction', ...event });
     this.cb.onReaction?.(event);
+  }
+
+  sendCustom(data: RoomCustomMessage): void {
+    this.broadcast({ type: 'custom', data });
+    this.cb.onCustom?.(data);
   }
 
   /**

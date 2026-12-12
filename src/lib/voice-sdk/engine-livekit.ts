@@ -1,6 +1,6 @@
 import { ParticipantEvent, Room, RoomEvent, Track } from 'livekit-client';
 import type { Participant, RemoteParticipant } from 'livekit-client';
-import type { ChatMessage, GiftEvent, Profile, WireMessage } from '../types';
+import type { ChatMessage, GiftEvent, Profile, RoomCustomMessage, WireMessage } from '../types';
 import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
@@ -349,6 +349,11 @@ export class LiveKitEngine implements MediaEngine {
     this.cb.onReaction?.(event);
   }
 
+  sendCustom(data: RoomCustomMessage): void {
+    void this.publishWire({ type: 'custom', data });
+    this.cb.onCustom?.(data);
+  }
+
   /**
    * Visual equipado ao vivo: lê moldura + balão na hora e transmite para
    * todo mundo na sala (mensagem 'look'). Quem recebe atualiza o avatar
@@ -515,6 +520,11 @@ export class LiveKitEngine implements MediaEngine {
         if (!this.wireRateOk(sender.identity, 'reaction', 30, 10_000)) break;
         const clean = sanitizeReaction(msg, sender.identity, senderMeta);
         if (clean) this.cb.onReaction?.(clean);
+        break;
+      }
+      case 'custom': {
+        if (!this.wireRateOk(sender.identity, 'custom', 30, 10_000)) break;
+        if (msg.data && typeof msg.data === 'object') this.cb.onCustom?.(msg.data);
         break;
       }
       case 'mute': {

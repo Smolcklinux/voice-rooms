@@ -1,4 +1,4 @@
-import type { ChatMessage, GiftEvent, Profile } from '../types';
+import type { ChatMessage, GiftEvent, Profile, RoomCustomMessage } from '../types';
 import type { LeaderboardEntry, PeerState, RoomSnapshot } from '../voice';
 
 /**
@@ -76,6 +76,8 @@ export interface SdkCallbacks {
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala (inclusive eu mesmo). */
   onReaction?: (event: ReactionEvent) => void;
+  /** Mensagem extra da sala (admins, saco da sorte). */
+  onCustom?: (msg: RoomCustomMessage) => void;
   /** O host negou minha subida ao palco. */
   onStageDenied: () => void;
   /** Aviso leve (toast) — ex.: caiu para o modo compatível. */
@@ -132,6 +134,8 @@ export interface VoiceSdk {
   sendGift(event: GiftEvent): void;
   /** Envia uma reação com emoji para todo mundo na sala. */
   sendReaction(emoji: string, animId?: string): void;
+  /** Mensagem extra da sala para todo mundo (admins, saco da sorte). */
+  sendCustom(msg: RoomCustomMessage): void;
   /**
    * Transmite meu visual equipado (moldura + balão) pelo canal de dados
    * para todo mundo na sala, na hora — sem reentrar. Usado quando visto/
@@ -174,6 +178,7 @@ export interface MediaEngineCallbacks {
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala. */
   onReaction?: (event: ReactionEvent) => void;
+  onCustom?: (msg: RoomCustomMessage) => void;
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
   onRemovedFromStage?: () => void;
@@ -201,6 +206,7 @@ export interface MediaEngine {
   sendGift(event: GiftEvent): void;
   /** Reação com emoji (canal de dados do motor, para todo mundo na sala). */
   sendReaction(emoji: string, animId?: string): void;
+  sendCustom(msg: RoomCustomMessage): void;
   /** Transmite meu visual equipado (moldura + balão) pelo canal de dados. */
   broadcastLook(): void;
   /** Host: sobe no palco na hora. Ouvinte: comportamento do motor (o SDK usa requestSeat). */
@@ -220,4 +226,4 @@ export interface MediaEngine {
   sendSeatSignal(msg: SeatSignal): void;
 }
 
-export type { ChatMessage, GiftEvent, LeaderboardEntry, PeerState, Profile, RoomSnapshot };
+export type { ChatMessage, GiftEvent, LeaderboardEntry, PeerState, Profile, RoomCustomMessage, RoomSnapshot };

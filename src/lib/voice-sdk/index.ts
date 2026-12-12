@@ -364,6 +364,10 @@ class FallouVoiceSdk implements VoiceSdk {
     this.media?.sendReaction(emoji);
   }
 
+  sendCustom(msg: import('../types').RoomCustomMessage): void {
+    this.media?.sendCustom(msg);
+  }
+
   /**
    * Transmite meu visual equipado (moldura + balão) para todo mundo na
    * sala, na hora — sem reentrar. O motor (LiveKit ou PeerJS) decide o
@@ -398,6 +402,7 @@ class FallouVoiceSdk implements VoiceSdk {
       },
       onGift: (event) => this.opts.cb.onGift(event),
       onReaction: (event) => this.opts.cb.onReaction?.(event),
+      onCustom: (msg) => this.opts.cb.onCustom?.(msg),
       onStageDenied: () => {
         if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onStageDenied();
       },
