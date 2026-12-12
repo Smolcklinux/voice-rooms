@@ -1139,3 +1139,20 @@ button {
     animation: none !important;
   }
 }
+
+/* Notificação de mensagem nova: desce do topo com elástico suave e a
+   barrinha de tempo encolhe até ela sumir (6s). */
+@keyframes toast-slide-down {
+  0% { transform: translate(-50%, -130%); opacity: 0; }
+  60% { transform: translate(-50%, 6%); opacity: 1; }
+  100% { transform: translate(-50%, 0); opacity: 1; }
+}
+.toast-slide-down { animation: toast-slide-down 0.45s cubic-bezier(0.22, 1.2, 0.36, 1) both; }
+@keyframes toast-timer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+.toast-timer { transform-origin: left; animation: toast-timer 6s linear both; }
+@media (prefers-reduced-motion: reduce) {
+  .toast-slide-down, .toast-timer { animation: none; }
+}

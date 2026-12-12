@@ -48,6 +48,7 @@ import { startPresenceHeartbeat } from './lib/presence';
 // esse peso (otimização do bundle, fatia B).
 const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
+import { AvatarBadge, Icon } from './components/icons';
 import type { TabId } from './components/BottomNav';
 import Planet from './components/Planet';
 // Perf: abas fora da tela inicial só carregam ao abrir (code splitting).
@@ -354,7 +355,7 @@ export default function App() {
    * vermelha na aba Mensagem) e mostra um aviso "fulano te mandou uma
    * mensagem" no topo da tela. A conversa aberta limpa o contador na hora
    * (DmSheet). Quem eu bloqueei não avisa. */
-  const [dmToast, setDmToast] = useState<{ fromUid: string; name: string; text: string } | null>(null);
+  const [dmToast, setDmToast] = useState<{ fromUid: string; name: string; text: string; color?: string; avatarUrl?: string } | null>(null);
   const [dmUnreadTotal, setDmUnreadTotal] = useState<number>(() => totalUnread());
   useEffect(() => {
     if (!profile) return;
@@ -386,8 +387,14 @@ export default function App() {
       bumpUnread(`dm:${msg.fromUid}`);
       setDmUnreadTotal(totalUnread());
       window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));
-      const name = getContact(msg.fromUid)?.name ?? `UID ${msg.fromUid}`;
-      setDmToast({ fromUid: msg.fromUid, name, text: msg.text });
+      const contact = getContact(msg.fromUid);
+      setDmToast({
+        fromUid: msg.fromUid,
+        name: contact?.name ?? `UID ${msg.fromUid}`,
+        text: msg.text,
+        color: contact?.color,
+        avatarUrl: contact?.avatarUrl,
+      });
       window.setTimeout(() => {
         setDmToast((cur) => (cur && cur.fromUid === msg.fromUid ? null : cur));
       }, 6000);
@@ -1013,19 +1020,46 @@ export default function App() {
         </Suspense>
       )}
       {dmToast && (
-        <button
-          onClick={() => {
-            setDmToast(null);
-            setTab('mensagem');
-            setDmUnreadTotal(totalUnread());
-          }}
-          className="fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98]"
-        >
-          <span className="block text-xs font-bold opacity-60">Nova mensagem</span>
-          <span className="block truncate text-sm">
-            <b>{dmToast.name}</b> te mandou uma mensagem{dmToast.text ? `: ${dmToast.text}` : ' de voz'}
-          </span>
-        </button>
+        <div className="toast-slide-down fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-3xl bg-panel2/95 shadow-2xl ring-1 ring-paper/20 backdrop-blur">
+          <button
+            onClick={() => {
+              setDmToast(null);
+              setTab('mensagem');
+              setDmUnreadTotal(totalUnread());
+            }}
+            className="flex w-full items-center gap-3 px-4 py-3 text-left active:scale-[0.99]"
+          >
+            <span className="relative shrink-0">
+              <AvatarBadge
+                name={dmToast.name}
+                color={dmToast.color ?? '#7C5CFF'}
+                size={46}
+                imageUrl={dmToast.avatarUrl}
+              />
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-panel2">
+                <Icon name="chat" size={11} />
+              </span>
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-brand">
+                Nova mensagem
+                {dmToast.fromUid === OFFICIAL_UID && (
+                  <span className="rounded-full bg-brand px-1.5 py-px text-[9px] font-bold normal-case tracking-normal text-paper">
+                    Oficial
+                  </span>
+                )}
+              </span>
+              <span className="block truncate text-sm font-bold text-paper">{dmToast.name}</span>
+              <span className="block truncate text-sm text-mist">
+                {dmToast.text || 'Mensagem de voz'}
+              </span>
+            </span>
+            <span className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-paper">
+              Abrir
+            </span>
+          </button>
+          <span className="toast-timer block h-1 bg-brand" />
+        </div>
       )}
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (
