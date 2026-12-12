@@ -16,6 +16,7 @@ import { isCloudinaryConfigured, momentImageUrl, uploadFailureMessage, uploadIma
 import { displayName, getRemark } from '../lib/remarks';
 import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
+import { SkeletonList } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
 
@@ -354,7 +355,7 @@ export default function Momento({ profile }: { profile: Profile }) {
           </div>
         )}
 
-        {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando momentos...</p>}
+        {loading && <SkeletonList rows={4} />}
         {!loading && posts.length === 0 && (
           <div className="py-12 text-center">
             <p className="text-base font-bold text-paper">Nenhum momento ainda</p>
@@ -363,9 +364,11 @@ export default function Momento({ profile }: { profile: Profile }) {
             </p>
           </div>
         )}
-        {posts.map((p) => (
-          <MomentCard key={p.id} post={p} me={profile} onLike={(m) => void like(m)} onOpenUser={setSelected} />
-        ))}
+        <div className="ux-stagger">
+          {posts.map((p) => (
+            <MomentCard key={p.id} post={p} me={profile} onLike={(m) => void like(m)} onOpenUser={setSelected} />
+          ))}
+        </div>
       </main>
 
       {toast && (

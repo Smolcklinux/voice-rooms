@@ -45,6 +45,7 @@ import { uploadAudio } from '../lib/cloudinary';
 import { requestCall } from '../lib/call';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges, OfficialBadge } from './AdminBadge';
+import { SkeletonList } from './Ux';
 import { formatLastSeen, useFriendPresence } from '../lib/presence';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
@@ -367,7 +368,7 @@ export default function Mensagem({
             <Icon name="trash" size={20} />
           </button>
         </div>
-        <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-3">
+        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
           {(
             [
               { id: 'all', label: 'Todas' },
@@ -392,7 +393,7 @@ export default function Mensagem({
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteConfirm(false)}>
           <div
-            className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            className="ux-pop w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="text-base font-bold text-paper">Excluir todas as conversas?</p>
@@ -419,7 +420,7 @@ export default function Mensagem({
       )}
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
-        {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando conversas...</p>}
+        {loading && <SkeletonList rows={6} />}
         {!loading && tab === 'friends' && friends.length === 0 && (
           <div className="py-12 text-center">
             <p className="text-base font-bold text-paper">Nenhum contato ainda</p>
@@ -438,7 +439,7 @@ export default function Mensagem({
         )}
 
         {tab === 'friends' ? (
-          <div>
+          <div className="ux-stagger">
             {friends.map((c) => {
               const dms = allLocalThreads[c.uid] ?? [];
               const lastMsg = dms[dms.length - 1];
@@ -489,7 +490,8 @@ export default function Mensagem({
             })}
           </div>
         ) : (
-          shown.map((t) => (
+          <div className="ux-stagger">
+          {shown.map((t) => (
             <button
               key={t.key}
               onClick={() => openThread(t)}
@@ -516,12 +518,13 @@ export default function Mensagem({
                 <span className="block truncate text-sm text-faint/70">{t.subtitle}</span>
               </span>
               {(unread[t.key] ?? 0) > 0 && (
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
+                <span className="ux-badge-pulse flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
                   {unread[t.key]}
                 </span>
               )}
             </button>
-          ))
+          ))}
+          </div>
         )}
       </main>
 

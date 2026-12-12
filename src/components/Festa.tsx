@@ -7,6 +7,7 @@ import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
+import { SkeletonGrid } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
 // O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
@@ -404,7 +405,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             {/* cartões de sala */}
             <h2 className="mt-6 text-base font-bold text-mist">Salas ao vivo</h2>
             {loading ? (
-              <p className="mt-4 text-sm text-faint/60">Carregando salas...</p>
+              <SkeletonGrid cards={4} />
             ) : filtered.length === 0 ? (
               <div className="mt-4 py-6 text-center">
                 <div className="mx-auto flex justify-center">
@@ -416,7 +417,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </p>
               </div>
             ) : (
-              <div className="mt-3 grid grid-cols-2 gap-3">
+              <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
                 {filtered.map((room) => (
                   <button
                     key={room.code}

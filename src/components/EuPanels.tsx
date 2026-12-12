@@ -260,7 +260,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
       <p className="text-sm text-faint/80">
         {earnedCount} de {medals.length} medalhas conquistadas.
       </p>
-      <div className="mt-4 grid grid-cols-2 gap-3">
+      <div className="ux-stagger mt-4 grid grid-cols-2 gap-3">
         {medals.map((m) => (
           <div
             key={m.name}
@@ -373,7 +373,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
           </button>
         ))}
       </div>
-      <div className="mt-3 grid grid-cols-2 gap-3">
+      <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
         {items.map((item) => {
           const owned = bought.includes(item.id);
           const exp = expires[`${tab}:${item.id}`];

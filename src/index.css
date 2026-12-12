@@ -990,6 +990,86 @@ body {
   50% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8)); }
 }
 
+/* ============ UX/animação (19 princípios, Gabriel 2026-12-12) ============
+   Os que combinam com o Fallou: entrada em sequência, exagero/elástico,
+   rolagem com encaixe, tela esqueleto, Doherty (toque responde rápido),
+   Von Restorff/cegueira à mudança (não lidas pulsam) e movimento
+   interrompível (transições curtas, nunca travam a tela). */
+
+/* 11. Doherty: todo botão responde ao toque em ~120ms. */
+button {
+  transition: transform 0.12s ease, opacity 0.12s ease, background-color 0.15s ease;
+}
+
+/* 2. Entrada em sequência: filhos sobem em cascata (atraso crescente). */
+@keyframes ux-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.ux-stagger > * {
+  animation: ux-rise 0.45s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.ux-stagger > *:nth-child(2) { animation-delay: 40ms; }
+.ux-stagger > *:nth-child(3) { animation-delay: 80ms; }
+.ux-stagger > *:nth-child(4) { animation-delay: 120ms; }
+.ux-stagger > *:nth-child(5) { animation-delay: 160ms; }
+.ux-stagger > *:nth-child(6) { animation-delay: 200ms; }
+.ux-stagger > *:nth-child(7) { animation-delay: 240ms; }
+.ux-stagger > *:nth-child(8) { animation-delay: 280ms; }
+.ux-stagger > *:nth-child(9) { animation-delay: 320ms; }
+.ux-stagger > *:nth-child(10) { animation-delay: 360ms; }
+.ux-stagger > *:nth-child(11) { animation-delay: 400ms; }
+.ux-stagger > *:nth-child(n + 12) { animation-delay: 440ms; }
+
+/* 3 + 9. Exagero + elástico: passa um pouco do tamanho e assenta. */
+@keyframes ux-pop {
+  0% { opacity: 0; transform: scale(0.92) translateY(10px); }
+  60% { opacity: 1; transform: scale(1.02) translateY(-2px); }
+  100% { opacity: 1; transform: scale(1) translateY(0); }
+}
+.ux-pop {
+  animation: ux-pop 0.38s cubic-bezier(0.34, 1.4, 0.64, 1) both;
+}
+
+/* 13. Tela esqueleto: bloco cinza com brilho passando. */
+.ux-skeleton {
+  position: relative;
+  overflow: hidden;
+  background: #26334a;
+}
+.ux-skeleton::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(100deg, transparent 30%, rgba(238, 241, 246, 0.09) 50%, transparent 70%);
+  animation: ux-shimmer 1.4s ease-in-out infinite;
+}
+@keyframes ux-shimmer {
+  from { transform: translateX(-100%); }
+  to { transform: translateX(100%); }
+}
+
+/* 7. Rolagem com encaixe nas fileiras de abas/chips. */
+.ux-snap-x {
+  scroll-snap-type: x proximity;
+  scrollbar-width: none;
+}
+.ux-snap-x::-webkit-scrollbar {
+  display: none;
+}
+.ux-snap-x > * {
+  scroll-snap-align: start;
+}
+
+/* 15 + 16. Destaque do que mudou: contador de não lidas pulsa. */
+@keyframes ux-badge-pulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(168, 85, 247, 0.55); }
+  50% { transform: scale(1.12); box-shadow: 0 0 0 5px rgba(168, 85, 247, 0); }
+}
+.ux-badge-pulse {
+  animation: ux-badge-pulse 1.6s ease-in-out infinite;
+}
+
 /* TAG animada do chat da sala (UIDs 1, 2 e 3): gradiente que muda de cor
    + brilho pulsando. Texto "Dono" (dono da sala) ou "Super Admin". */
 .chat-tag {
@@ -1051,7 +1131,11 @@ body {
   .avatar-frame-natal::after,
   .avatar-frame-svg-anim,
   .avatar-frame-svg-anim *,
-  .avatar-frame > .avatar-frame-img {
+  .avatar-frame > .avatar-frame-img,
+  .ux-stagger > *,
+  .ux-pop,
+  .ux-skeleton::after,
+  .ux-badge-pulse {
     animation: none !important;
   }
 }

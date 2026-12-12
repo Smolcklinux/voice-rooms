@@ -100,7 +100,7 @@ export default function AccessoriesPanel({
             <span className="text-base font-bold">?</span>
           </button>
         </div>
-        <div className="mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
+        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
           {ACCESSORY_CATEGORIES.map((c) => (
             <button
               key={c.id}
@@ -148,7 +148,7 @@ export default function AccessoriesPanel({
             </p>
           </div>
         ) : (
-          <div className="mt-3 grid grid-cols-2 gap-3">
+          <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
             {ownedItems.map((item) => {
               const equipped = state.equipped[tab] === item.id;
               return (

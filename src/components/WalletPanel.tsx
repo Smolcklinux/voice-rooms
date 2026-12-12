@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import { loadWallet, saveWallet, type WalletState } from '../lib/social';
 import { Icon } from './icons';
+import { RollingNumber } from './Ux';
 
 type Currency = 'crystals' | 'gold';
 
@@ -93,7 +94,7 @@ export default function WalletPanel({
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
         <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
-          <p className="text-4xl font-bold text-paper">{balance.toLocaleString('pt-BR')}</p>
+          <p className="text-4xl font-bold text-paper"><RollingNumber value={balance} /></p>
           <p className="mt-1 text-sm font-bold text-faint">{label}</p>
           {tab === 'crystals' && wallet.voiceMatchVouchers > 0 && (
             <p className="mt-2 text-xs text-mist">
@@ -116,7 +117,7 @@ export default function WalletPanel({
               </div>
             )}
             <p className="text-sm font-bold text-paper">Recarregar cristais</p>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
               {CRYSTAL_PACKS.map((pack) => (
                 <button
                   key={pack}

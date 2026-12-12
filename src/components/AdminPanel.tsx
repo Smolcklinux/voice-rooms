@@ -615,7 +615,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </span>
           </span>
         </div>
-        <div className="mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
+        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
           {tabs.map((s) => (
             <button
               key={s.id}
@@ -726,7 +726,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
               Moldura (miniatura de verdade, como fica no avatar)
             </label>
-            <div className="mt-2 grid grid-cols-2 gap-2">
+            <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
               {grantableFrames.map((item) => (
                 <button
                   key={item.id}
