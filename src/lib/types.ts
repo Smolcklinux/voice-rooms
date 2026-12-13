@@ -213,6 +213,11 @@ export type RoomCustomMessage =
   | { kind: 'room-blacklist'; list: { uid: string; name: string; until: number }[] }
   | { kind: 'room-mute'; uid: string; muted: boolean }
   | { kind: 'stage-mode'; inviteOnly: boolean }
+  | { kind: 'ludo-state'; state: unknown }
+  | { kind: 'ludo-roll'; uid: string }
+  | { kind: 'ludo-move'; uid: string; token: number }
+  | { kind: 'ludo-quit'; uid: string }
+  | { kind: 'ludo-close' }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
   | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };

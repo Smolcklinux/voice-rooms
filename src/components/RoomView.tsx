@@ -57,7 +57,7 @@ import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
-import Ludo from './Ludo';
+import RoomLudo, { LUDO_BOTS, newLudoState, ludoRoll, ludoMove, ludoQuit, botToken, type LudoState } from './RoomLudo';
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
@@ -360,6 +360,51 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [cinemaMode, setCinemaMode] = useState(false);
   const [mutedUids, setMutedUids] = useState<string[]>([]);
   const [inviteOnly, setInviteOnly] = useState(false);
+  const [ludo, setLudo] = useState<LudoState | null>(null);
+  const [ludoWaiting, setLudoWaiting] = useState<number | null>(null);
+  const [ludoInvited, setLudoInvited] = useState<string[]>([]);
+  const ludoRef = useRef<LudoState | null>(null);
+  ludoRef.current = ludo;
+  const isHostRef = useRef(isHost);
+  isHostRef.current = isHost;
+
+  const startLudo = () => {
+    if (!isHost) return;
+    setLudoWaiting(10);
+    let left = 10;
+    const timer = window.setInterval(() => {
+      left -= 1;
+      setLudoWaiting(left > 0 ? left : null);
+      if (left > 0) return;
+      window.clearInterval(timer);
+      const seated = peersRef.current
+        .filter((x) => x.meta.onStage || ludoInvited.includes(x.meta.uid))
+        .sort((a, b) => a.meta.seat - b.meta.seat)
+        .slice(0, 4)
+        .map((x) => ({ uid: x.meta.uid, name: x.meta.name }));
+      const players = [...seated];
+      const bots = [...LUDO_BOTS].sort(() => Math.random() - 0.5);
+      while (players.length < 4 && bots.length) players.push(bots.pop()!);
+      const state = newLudoState(players);
+      setLudo(state);
+      engineRef.current?.sendCustom({ kind: 'ludo-state', state });
+    }, 1000);
+  };
+
+  // Bots jogam pelo aparelho do dono, dado justo, sem falar nada.
+  useEffect(() => {
+    if (!isHost || !ludo || ludo.winner !== null) return;
+    const current = ludo.players[ludo.turn];
+    if (!current?.bot) return;
+    const t = window.setTimeout(() => {
+      const cur = ludoRef.current;
+      if (!cur || cur.winner !== null || !cur.players[cur.turn]?.bot) return;
+      const next = cur.rolled ? ludoMove(cur, botToken(cur)) : ludoRoll(cur);
+      setLudo(next);
+      engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+    }, 1100);
+    return () => window.clearTimeout(t);
+  }, [isHost, ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
@@ -557,6 +602,30 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       onCustom: (msg) => {
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+        } else if (msg.kind === 'ludo-state') {
+          setLudo(msg.state as LudoState);
+          setShowGames(true);
+        } else if (msg.kind === 'ludo-roll') {
+          if (isHostRef.current && ludoRef.current && ludoRef.current.players[ludoRef.current.turn]?.uid === msg.uid) {
+            const next = ludoRoll(ludoRef.current);
+            setLudo(next);
+            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          }
+        } else if (msg.kind === 'ludo-move') {
+          if (isHostRef.current && ludoRef.current && ludoRef.current.players[ludoRef.current.turn]?.uid === msg.uid) {
+            const next = ludoMove(ludoRef.current, msg.token);
+            setLudo(next);
+            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          }
+        } else if (msg.kind === 'ludo-quit') {
+          if (isHostRef.current && ludoRef.current) {
+            const next = ludoQuit(ludoRef.current, msg.uid);
+            setLudo(next);
+            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          }
+        } else if (msg.kind === 'ludo-close') {
+          setLudo(null);
+          setShowGames(false);
         } else if (msg.kind === 'room-mute') {
           setMutedUids((cur) => msg.muted ? [...new Set([...cur, msg.uid])] : cur.filter((u) => u !== msg.uid));
           if (msg.uid === profile.uid && !isAppOwner(profile.uid)) {
@@ -1391,7 +1460,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 px-4 pb-40 pt-4">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-40 pt-4">
         {joining && (
           <div className="flex items-center gap-3 px-1 py-4">
             <div className="flex h-10 w-10 animate-pulse items-center justify-center rounded-full bg-paper/10 text-mist">
@@ -1548,7 +1617,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
         {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
             contadores de online e membros à direita */}
-        <div className="mt-3 flex items-center gap-2 rounded-full bg-inkdeep/60 py-2 pl-3 pr-2 ring-1 ring-paper/10">
+        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-full bg-inkdeep/60 py-2 pl-3 pr-2 ring-1 ring-paper/10`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1.5 py-1.5">
             {audienceShown.length === 0 && <span className="text-xs font-bold text-faint/60">Plateia vazia</span>}
             {audienceShown.map((p) => (
@@ -3087,9 +3156,51 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
       {/* jogos dentro da sala */}
       {showGames && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto">
-            <Ludo onClose={() => setShowGames(false)} onGamePlayed={() => recordLudoGame()} />
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center p-3">
+          <div className="pointer-events-auto max-h-[68vh] w-full max-w-md animate-pop-in overflow-y-auto">
+            <RoomLudo
+              state={ludo}
+              myUid={profile.uid}
+              isHost={isHost}
+              waiting={ludoWaiting}
+              onStart={startLudo}
+              onRoll={() => {
+                if (isHost && ludo) {
+                  const next = ludoRoll(ludo);
+                  setLudo(next);
+                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+                } else {
+                  engineRef.current?.sendCustom({ kind: 'ludo-roll', uid: profile.uid });
+                }
+              }}
+              onMove={(token) => {
+                if (isHost && ludo) {
+                  const next = ludoMove(ludo, token);
+                  setLudo(next);
+                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+                  if (next.winner !== null) recordLudoGame();
+                } else {
+                  engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
+                }
+              }}
+              onClose={() => {
+                if (isHost) engineRef.current?.sendCustom({ kind: 'ludo-close' });
+                setLudo(null);
+                setShowGames(false);
+              }}
+              onQuit={() => {
+                if (isHost && ludo) {
+                  const next = ludoQuit(ludo, profile.uid);
+                  setLudo(next);
+                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+                } else {
+                  engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
+                }
+              }}
+              invitees={peers.filter((x) => x.meta.uid !== profile.uid).map((x) => ({ uid: x.meta.uid, name: x.meta.name }))}
+              invited={ludoInvited}
+              onInvite={(uid) => setLudoInvited((cur) => (cur.includes(uid) ? cur.filter((u) => u !== uid) : [...cur, uid]))}
+            />
           </div>
         </div>
       )}
