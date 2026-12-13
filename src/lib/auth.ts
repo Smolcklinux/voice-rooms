@@ -739,7 +739,7 @@ export function clearSession(): void {
 }
 
 /** Perfil da sessão atual (null = ninguém logado). */
-export const SESSION_VERSION = 2;
+export const SESSION_VERSION = 3;
 
 /** Atualização 2026-12-13: desconecta todos uma vez para forçar o registro
  * novo. Sessão antiga é encerrada e contas locais antigas são limpas;
@@ -773,7 +773,7 @@ export function enforceSessionVersion(): void {
       if (hadSession) {
         localStorage.setItem(
           'fallou.reloginNotice',
-          'Fizemos uma atualização: crie sua conta novamente para continuar.',
+          'Sessão expirada: sua conta foi resetada. Crie sua conta novamente para continuar.',
         );
         const sb = getSupabase();
         if (sb) void sb.auth.signOut().catch(() => undefined);
