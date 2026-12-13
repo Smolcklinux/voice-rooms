@@ -90,11 +90,17 @@ export class SeatStore {
   private useSupabase: boolean;
   private channel: { unsubscribe: () => void } | null = null;
   private deniedTimer: number | null = null;
+  private repairTimer: number | null = null;
   private stopped = false;
 
   constructor(opts: SeatStoreOptions) {
     this.opts = opts;
     this.useSupabase = Boolean(opts.roomDbId && getSupabase());
+    // Reparo periódico: se outra sessão/conexão zerou minha cadeira no
+    // banco, reescrevo — ninguém cai da cadeira por falha de conexão.
+    this.repairTimer = window.setInterval(() => {
+      if (!this.stopped && this.mySeat !== null) void this.repairMySeatRow();
+    }, 20_000);
   }
 
   async start(): Promise<void> {
@@ -176,6 +182,7 @@ export class SeatStore {
   stop(): void {
     this.stopped = true;
     if (this.deniedTimer !== null) window.clearTimeout(this.deniedTimer);
+    if (this.repairTimer !== null) window.clearInterval(this.repairTimer);
     try {
       this.channel?.unsubscribe();
     } catch {

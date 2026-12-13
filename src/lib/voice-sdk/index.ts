@@ -226,7 +226,15 @@ class FallouVoiceSdk implements VoiceSdk {
       this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
       return;
     }
-    return this.seats.requestSeat();
+    // Sala aberta: qualquer um sobe direto, sem ordem nem aprovação.
+    const seat = firstFreeSeat(this.stageSeats(), [...this.locked]);
+    if (seat === null) { this.opts.cb.onStageDenied(); return; }
+    await this.seats.setMySeat(seat);
+    const ok = (await this.media?.enterStage()) ?? false;
+    if (!ok) {
+      this.opts.cb.onNotice?.('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+      void this.seats.leaveSeat();
+    }
   }
 
   /**
@@ -268,7 +276,13 @@ class FallouVoiceSdk implements VoiceSdk {
       this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
       return;
     }
-    return this.seats.requestSeat(seat);
+    // Sala aberta: sobe direto na cadeira tocada.
+    await this.seats.setMySeat(seat);
+    const ok = (await this.media?.enterStage()) ?? false;
+    if (!ok) {
+      this.opts.cb.onNotice?.('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+      void this.seats.leaveSeat();
+    }
   }
 
   approveSeat(uid: string): Promise<void> {

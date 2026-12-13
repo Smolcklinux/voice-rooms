@@ -2475,7 +2475,6 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 </span>
               </button>
               {[
-                { icon: 'play' as const, label: cinemaMode ? 'Sair do Modo Cinema' : 'Modo Cinema', desc: 'A sala muda: telão em cima para assistir junto.', fn: () => { if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; } const next = !cinemaMode; setCinemaMode(next); engineRef.current?.sendCustom({ kind: 'cinema', on: next }); if (next) setShowYoutube(true); } },
                 { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
                 { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
                 { icon: 'chat' as const, label: 'Comentário voador', desc: 'Sua frase voa pela tela da sala.', fn: () => setShowBullet(true) },
@@ -2711,6 +2710,20 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               </button>
             </div>
             <div className="mt-4 grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  setShowFunCenter(false);
+                  if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
+                  const next = !cinemaMode;
+                  setCinemaMode(next);
+                  engineRef.current?.sendCustom({ kind: 'cinema', on: next });
+                  if (next) setShowYoutube(true);
+                }}
+                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="play" size={24} className="text-mist" />
+                <span className="text-sm font-bold text-paper">{cinemaMode ? 'Sair do Cinema' : 'Modo Cinema'}</span>
+              </button>
               <button
                 onClick={() => {
                   setShowFunCenter(false);
