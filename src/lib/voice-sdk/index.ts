@@ -436,7 +436,7 @@ class FallouVoiceSdk implements VoiceSdk {
       },
       onGift: (event) => this.opts.cb.onGift(event),
       onReaction: (event) => this.opts.cb.onReaction?.(event),
-      onCustom: (msg) => this.opts.cb.onCustom?.(msg),
+      onCustom: (msg, senderUid) => this.opts.cb.onCustom?.(msg, senderUid),
       onStageDenied: () => {
         if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onStageDenied();
       },

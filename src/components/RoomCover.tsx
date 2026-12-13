@@ -47,6 +47,8 @@ export function RoomCover({
         <img
           src={safeImageUrl(coverUrl)}
           alt=""
+          loading="lazy"
+          decoding="async"
           referrerPolicy="no-referrer"
           onError={() => setBrokenUrl(coverUrl as string)}
           className="absolute inset-0 h-full w-full object-cover"

@@ -39,11 +39,6 @@ export function displayName(uid: string, name: string): string {
   return getRemark(uid) ?? name;
 }
 
-/** Nome original (só quando há apelido — para mostrar pequeno embaixo). */
-export function originalName(uid: string, name: string): string | null {
-  return getRemark(uid) ? name : null;
-}
-
 /** Salva o apelido (vazio = remove). Local na hora + nuvem best-effort. */
 export async function setRemark(uid: string, remark: string, myUid: string): Promise<void> {
   const clean = remark.trim().slice(0, MAX_REMARK);
@@ -53,14 +48,6 @@ export async function setRemark(uid: string, remark: string, myUid: string): Pro
   store.setJson(KEYS.remarks, all);
   if (clean) await db.setRemarkOnCloud(myUid, uid, clean);
   else await db.removeRemarkOnCloud(myUid, uid);
-}
-
-/** Remove o apelido (local + nuvem). */
-export async function removeRemark(uid: string, myUid: string): Promise<void> {
-  const all = loadAll();
-  delete all[uid];
-  store.setJson(KEYS.remarks, all);
-  await db.removeRemarkOnCloud(myUid, uid);
 }
 
 /** Puxa os apelidos da nuvem e mescla com os locais. */

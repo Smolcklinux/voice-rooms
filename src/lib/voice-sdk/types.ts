@@ -77,7 +77,7 @@ export interface SdkCallbacks {
   /** Reação com emoji recebida de alguém na sala (inclusive eu mesmo). */
   onReaction?: (event: ReactionEvent) => void;
   /** Mensagem extra da sala (admins, saco da sorte). */
-  onCustom?: (msg: RoomCustomMessage) => void;
+  onCustom?: (msg: RoomCustomMessage, senderUid: string) => void;
   /** O host negou minha subida ao palco. */
   onStageDenied: () => void;
   /** Aviso leve (toast) — ex.: caiu para o modo compatível. */
@@ -180,7 +180,7 @@ export interface MediaEngineCallbacks {
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala. */
   onReaction?: (event: ReactionEvent) => void;
-  onCustom?: (msg: RoomCustomMessage) => void;
+  onCustom?: (msg: RoomCustomMessage, senderUid: string) => void;
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
   onRemovedFromStage?: () => void;

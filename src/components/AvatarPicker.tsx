@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { AVATAR_COLORS, avatarInitial } from '../lib/types';
 import { avatarImageUrl, isCloudinaryConfigured, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
@@ -24,13 +25,9 @@ export default function AvatarPicker({
   const [photoUrl, setPhotoUrl] = useState<string | undefined>(profile.avatarUrl);
   const [preview, setPreview] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   const cloudConfigured = isCloudinaryConfigured();
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   const pickPhoto = async (f: File | null) => {
     if (!f) return;

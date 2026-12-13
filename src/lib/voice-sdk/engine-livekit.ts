@@ -5,7 +5,7 @@ import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
 import { isAppOwner, OWNER_UID } from '../staff';
-import { cleanText, isValidUid, safeColor, safeImageUrl, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
+import { cleanText, isValidUid, safeColor, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
 import { sanitizeFrameForUid } from '../accessories';
 import type { LeaderboardEntry, PeerState } from '../voice';
 import { fetchLiveKitToken } from './tokens';
@@ -365,7 +365,7 @@ export class LiveKitEngine implements MediaEngine {
 
   sendCustom(data: RoomCustomMessage): void {
     void this.publishWire({ type: 'custom', data });
-    this.cb.onCustom?.(data);
+    this.cb.onCustom?.(data, this.profile.uid);
   }
 
   /**
@@ -538,10 +538,13 @@ export class LiveKitEngine implements MediaEngine {
       }
       case 'custom': {
         if (!this.wireRateOk(sender.identity, 'custom', 30, 10_000)) break;
-        if (msg.data && typeof msg.data === 'object') this.cb.onCustom?.(msg.data);
+        const cleanCustom = sanitizeCustomMessage(msg.data, senderUid, senderMeta.name);
+        if (cleanCustom) this.cb.onCustom?.(cleanCustom, senderUid);
         break;
       }
       case 'mute': {
+        // Só o host da sala (ou o UID 1) manda silenciar/expulsar/descer.
+        if (!fromHost && senderUid !== '1') break;
         // Imunidade do UID 1: ordem de silenciar é ignorada pelo dono do app.
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.setMic(false);
@@ -550,10 +553,12 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'kick': {
+        if (!fromHost && senderUid !== '1') break;
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onKicked();
         break;
       }
       case 'stage-remove': {
+        if (!fromHost && senderUid !== '1') break;
         if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();

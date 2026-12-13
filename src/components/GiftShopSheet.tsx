@@ -64,7 +64,7 @@ export default function GiftShopSheet({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-      <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+      <div className="tab-card max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[28px] p-5">
         <div className="flex items-center justify-between">
           <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
             <Icon name="gift" size={20} />
@@ -141,11 +141,11 @@ export default function GiftShopSheet({
               key={g.id}
               onClick={() => setSelectedGift(g.id)}
               disabled={!target || (!fromBag && exclusiveLocked(g.categories))}
-              className={`flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-2 transition active:scale-90 disabled:opacity-40 ${
-                selectedGift === g.id ? 'ring-brand' : 'ring-paper/10'
+              className={`gift-card-3d flex flex-col items-center overflow-hidden rounded-2xl pb-2 ring-1 transition active:scale-90 disabled:opacity-40 ${
+                selectedGift === g.id ? 'gift-card-3d-selected ring-brand' : 'ring-paper/10'
               }`}
             >
-              <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
+              <span className="relative block h-[74px] w-full overflow-hidden">
                 <GiftAnimation giftId={g.id} preview />
               </span>
               <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
@@ -168,7 +168,7 @@ export default function GiftShopSheet({
           Ao enviar, a animação toca em tela cheia para todo mundo na sala.
         </p>
         <p className="mt-1 text-[11px] leading-relaxed text-faint/40">
-          Animações por artistas do LottieFiles, licença gratuita.
+          Arte e efeitos 3D próprios do Fallou, desenhados em SVG/CSS.
         </p>
 
         {/* saldo + quantidade + enviar */}

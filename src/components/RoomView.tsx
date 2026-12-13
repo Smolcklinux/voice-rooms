@@ -343,7 +343,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // e saco da sorte (lucky bag) — via canal custom da sala.
   const [roomAdmins, setRoomAdmins] = useState<string[]>([]);
   const [seatCount, setSeatCount] = useState<number>(() => {
-    try { return Number(localStorage.getItem(`fallou.seatCount.${room.code}`)) || 8; } catch { return 8; }
+    try {
+      const n = Number(localStorage.getItem(`fallou.seatCount.${room.code}`));
+      return [4, 8, 12, 15].includes(n) ? n : 8;
+    } catch { return 8; }
   });
   const [showRoomManage, setShowRoomManage] = useState(false);
   const [audienceTab, setAudienceTab] = useState<'online' | 'membros' | 'admins'>('online');
@@ -351,7 +354,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     try {
       const raw = localStorage.getItem(`fallou.roomBlacklist.${room.code}`);
       const list = raw ? (JSON.parse(raw) as { uid: string; name: string; until: number }[]) : [];
-      return list.filter((b) => b.until > Date.now());
+      return (Array.isArray(list) ? list : []).filter(
+        (b) => b && typeof b.uid === 'string' && typeof b.until === 'number' && b.until > Date.now(),
+      );
     } catch { return []; }
   });
   const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
@@ -368,8 +373,17 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
 
+  const ludoTimerRef = useRef<number | null>(null);
+  const ludoInvitedRef = useRef<string[]>([]);
+  ludoInvitedRef.current = ludoInvited;
+  useEffect(
+    () => () => {
+      if (ludoTimerRef.current !== null) window.clearInterval(ludoTimerRef.current);
+    },
+    [],
+  );
   const startLudo = () => {
-    if (!isHost) return;
+    if (!isHost || ludoTimerRef.current !== null) return;
     setLudoWaiting(10);
     let left = 10;
     const timer = window.setInterval(() => {
@@ -377,8 +391,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       setLudoWaiting(left > 0 ? left : null);
       if (left > 0) return;
       window.clearInterval(timer);
+      ludoTimerRef.current = null;
       const seated = peersRef.current
-        .filter((x) => x.meta.onStage || ludoInvited.includes(x.meta.uid))
+        .filter((x) => x.meta.onStage || ludoInvitedRef.current.includes(x.meta.uid))
         .sort((a, b) => a.meta.seat - b.meta.seat)
         .slice(0, 4)
         .map((x) => ({ uid: x.meta.uid, name: x.meta.name }));
@@ -389,6 +404,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       setLudo(state);
       engineRef.current?.sendCustom({ kind: 'ludo-state', state });
     }, 1000);
+    ludoTimerRef.current = timer;
   };
 
   // Bots jogam pelo aparelho do dono, dado justo, sem falar nada.
@@ -419,6 +435,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const pkPunishRef = useRef('');
   pkPunishRef.current = pkPunish;
   const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
+  // Quem mandou o saco da sorte vigente (só ele distribui o resultado).
+  const luckyBagOwnerRef = useRef<{ id: string; fromUid: string } | null>(null);
+  const roomAdminsRef = useRef<string[]>([]);
+  roomAdminsRef.current = roomAdmins;
   const goldRef = useRef(gold);
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
@@ -599,7 +619,17 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       onStageDenied: () => {
         showToast('O palco está cheio no momento. Tente de novo mais tarde.');
       },
-      onCustom: (msg) => {
+      onCustom: (msg, senderUid) => {
+        // Autorização por remetente real (auditoria 2026-12-13): antes
+        // qualquer participante disparava cinema/YouTube/blacklist/mute/
+        // admins na tela de todo mundo com cliente modificado.
+        const senderIsHost = senderUid === room.hostUid || (isHostRef.current && senderUid === profile.uid);
+        const senderIsRoomAdmin = senderIsHost || senderUid === '1' || roomAdminsRef.current.includes(senderUid);
+        const hostOnly = ['room-admins', 'seat-count', 'seat-theme', 'ludo-state', 'ludo-close'];
+        const adminOnly = ['youtube', 'cinema', 'room-blacklist', 'room-mute', 'stage-mode'];
+        if (hostOnly.includes(msg.kind) && !senderIsHost && senderUid !== '1') return;
+        if (adminOnly.includes(msg.kind) && !senderIsRoomAdmin) return;
+        if (msg.kind === 'lucky-result' && luckyBagOwnerRef.current?.fromUid !== senderUid) return;
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
         } else if (msg.kind === 'ludo-state') {
@@ -669,7 +699,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         } else if (msg.kind === 'room-admins') {
           setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
         } else if (msg.kind === 'lucky-bag') {
-          setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
+          luckyBagOwnerRef.current = { id: msg.id, fromUid: msg.fromUid }; setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
           showToast(`${msg.fromName} mandou um saco da sorte de ${msg.total} ouros!`);
         } else if (msg.kind === 'lucky-grab') {
           // Quem mandou o saco distribui: parte aleatória do restante.
@@ -983,15 +1013,25 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     onGoldChange(gold - total);
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     luckyRef.current = { id, total, parts, grabbedBy: new Set(), remaining: total };
+    luckyBagOwnerRef.current = { id, fromUid: profile.uid };
     engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts });
     setShowLucky(false);
   };
 
   /** YouTube/música junto na sala: host cola o link, todo mundo assiste. */
   const startYoutube = () => {
-    const m = ytLink.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{6,})/);
-    if (!m) { showToast('Cole um link válido do YouTube'); return; }
-    engineRef.current?.sendCustom({ kind: 'youtube', videoId: m[1], title: 'Vídeo da sala', startedAt: Date.now() });
+    let videoId = '';
+    try {
+      const u = new URL(ytLink.trim());
+      const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+      if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+        videoId = u.searchParams.get('v') ?? u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
+      } else if (host === 'youtu.be') {
+        videoId = u.pathname.match(/^\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
+      }
+    } catch { videoId = ''; }
+    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) { showToast('Cole um link válido do YouTube'); return; }
+    engineRef.current?.sendCustom({ kind: 'youtube', videoId, title: 'Vídeo da sala', startedAt: Date.now() });
     setShowYoutube(false);
     setYtLink('');
   };
@@ -1534,9 +1574,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             {youtube ? (
               <iframe
                 title="Cinema da sala"
-                src={`https://www.youtube.com/embed/${youtube.videoId}?rel=0&autoplay=1`}
+                src={`https://www.youtube-nocookie.com/embed/${youtube.videoId}?rel=0&autoplay=1`}
                 className="aspect-video w-full"
                 allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-presentation"
                 allowFullScreen
               />
             ) : (
@@ -2707,9 +2749,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           <div className="overflow-hidden rounded-3xl ring-1 ring-paper/15">
             <iframe
               title="YouTube da sala"
-              src={`https://www.youtube.com/embed/${youtube.videoId}?rel=0`}
+              src={`https://www.youtube-nocookie.com/embed/${youtube.videoId}?rel=0`}
               className="aspect-video w-full"
               allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+                referrerPolicy="strict-origin-when-cross-origin"
+                sandbox="allow-scripts allow-same-origin allow-presentation"
               allowFullScreen
             />
           </div>

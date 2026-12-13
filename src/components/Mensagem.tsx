@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
   deleteAllMyDMs,
+  clearLocalDmThread,
   deleteDmWith,
   getContact,
   getUserProfile,
@@ -40,7 +41,8 @@ import {
   subscribeDirectMessages,
 } from '../lib/db';
 import { canBroadcastOfficial, resolveAdminPanelAccess, adminRoleLabel, useAdminPanelAccess } from '../lib/admin';
-import AdminPanel from './AdminPanel';
+// Perf: painel /pn (só UID 1–3) e perfil só carregam quando abertos.
+const AdminPanel = lazy(() => import('./AdminPanel'));
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
@@ -50,7 +52,7 @@ import { formatLastSeen, useFriendPresence } from '../lib/presence';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
-import UserProfile from './UserProfile';
+const UserProfile = lazy(() => import('./UserProfile'));
 
 type Tab = 'all' | 'friends' | 'official';
 
@@ -262,6 +264,14 @@ export default function Mensagem({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [followTick]);
 
+  // Não lidas ao vivo: DM nova com a aba aberta atualiza a bolinha da lista
+  // (antes só recarregava ao trocar de aba).
+  useEffect(() => {
+    const refresh = () => setUnreadState(loadUnread());
+    window.addEventListener('fallou:dm-updated', refresh);
+    return () => window.removeEventListener('fallou:dm-updated', refresh);
+  }, []);
+
   const openThread = (t: Thread) => {
     setOpen(t);
     if ((unread[t.key] ?? 0) > 0) {
@@ -275,10 +285,13 @@ export default function Mensagem({
   const confirmDeleteAllDMs = async () => {
     if (deleting) return;
     setDeleting(true);
-    await deleteAllMyDMs(profile.uid);
+    try {
+      await deleteAllMyDMs(profile.uid);
+    } finally {
+      setDeleting(false);
+    }
     setOpen(null);
     setShowDeleteConfirm(false);
-    setDeleting(false);
     // Recarrega a lista: as DMs somem; salas e avisos ficam.
     setFollowTick((t) => t + 1);
   };
@@ -352,8 +365,8 @@ export default function Mensagem({
         : threads.filter((t) => t.kind === 'dm');
 
   return (
-    <div className="min-h-full bg-ink pb-24">
-      <header className="border-b border-paper/10 bg-ink/90">
+    <div className="tab-shell min-h-full pb-28">
+      <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-start justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
             <h1 className="text-xl font-bold leading-tight text-paper">Mensagem</h1>
@@ -495,7 +508,7 @@ export default function Mensagem({
             <button
               key={t.key}
               onClick={() => openThread(t)}
-              className="flex w-full items-center gap-3 border-b border-paper/5 py-3 text-left active:opacity-70"
+              className="tab-row flex w-full items-center gap-3 py-3 text-left active:opacity-70"
               data-testid={`msg-thread-${t.key}`}
             >
               <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact?.frameId} />
@@ -530,6 +543,7 @@ export default function Mensagem({
 
       {open && (
         <ThreadView
+          key={open.key}
           thread={open}
           profile={profile}
           onClose={() => setOpen(null)}
@@ -539,7 +553,7 @@ export default function Mensagem({
         />
       )}
       {selected && (
-        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => setFollowTick((t) => t + 1)} />
+        <Suspense fallback={null}><UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => setFollowTick((t) => t + 1)} /></Suspense>
       )}
     </div>
   );
@@ -640,9 +654,12 @@ function ThreadView({
   const confirmDeleteOneDm = async () => {
     if (deletingOne || thread.kind !== 'dm' || !thread.contact) return;
     setDeletingOne(true);
-    await deleteDmWith(profile.uid, thread.contact.uid);
+    try {
+      await deleteDmWith(profile.uid, thread.contact.uid);
+    } finally {
+      setDeletingOne(false);
+    }
     setShowDeleteOneConfirm(false);
-    setDeletingOne(false);
     onThreadDeleted?.();
     onClose();
   };
@@ -802,7 +819,10 @@ function ThreadView({
         void adminClearOfficial().then((r) => {
           if (r.ok) {
             try { localStorage.removeItem(OFFICIAL_SENT_KEY); } catch { /* ignora */ }
-            setMessages([]);
+            clearLocalDmThread(OFFICIAL_UID);
+            setUnread('official', 0);
+            window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: OFFICIAL_UID } }));
+            setMessages([{ id: 'official-1', from: 'Fallou Oficial', text: OFFICIAL_WELCOME, at: 0 }]);
             setOfficialStatus(`Canal oficial limpo para todos (${r.count ?? 0} mensagens apagadas).`);
           } else {
             setOfficialStatus(r.error ?? 'Não consegui limpar. Confira a conexão.');
@@ -1129,7 +1149,7 @@ function ThreadView({
       )}
 
       {showAdminPanel && panelAccess.access && (
-        <AdminPanel me={profile} onClose={() => setShowAdminPanel(false)} />
+        <Suspense fallback={null}><AdminPanel me={profile} onClose={() => setShowAdminPanel(false)} /></Suspense>
       )}
     </div>
   );

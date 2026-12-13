@@ -34,7 +34,7 @@ const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
   {
     name: 'LiveKit',
     role: 'Transmissão da voz ao vivo nas salas',
-    data: 'Áudio ao vivo da sala (não gravado) e identificação da conta na sala',
+    data: 'Áudio e vídeo ao vivo da sala (não gravados) e identificação da conta na sala',
   },
   {
     name: 'Google',
@@ -45,6 +45,11 @@ const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
     name: 'Vercel',
     role: 'Hospedagem do aplicativo e das funções de servidor',
     data: 'Registros técnicos de acesso (IP, navegador) gerados pela hospedagem',
+  },
+  {
+    name: 'YouTube (Google)',
+    role: 'Vídeo do Modo Cinema (quando a sala coloca um vídeo)',
+    data: 'Dados técnicos da exibição (IP, navegador), conforme a política do YouTube',
   },
   {
     name: 'PeerJS (rede de sinalização pública)',

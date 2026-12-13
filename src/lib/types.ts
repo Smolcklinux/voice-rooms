@@ -247,8 +247,6 @@ export const ROOM_THEMES = [
   { topic: 'Filmes', color: '#f97316' },
 ];
 
-export const AGE_RANGES = ['18-24', '25-34', '35-44', '45+'];
-
 export const INTERESTS = ['Música', 'Jogos', 'Karaokê', 'Namoro', 'Festa', 'Estudo', 'Filmes', 'Bate-papo'];
 
 export const LANGUAGES: { code: Language; label: string }[] = [

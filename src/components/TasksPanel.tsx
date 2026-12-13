@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   HEARTS_CYCLE_DAYS,
@@ -105,13 +106,9 @@ export default function TasksPanel({
   onClose: () => void;
 }) {
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   void profile;
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   const claim = (t: TaskDef) => {
     const done = t.get(progress) >= t.goal;

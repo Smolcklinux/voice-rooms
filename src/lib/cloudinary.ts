@@ -17,6 +17,8 @@
  * está — nunca quebra sem as chaves.
  */
 
+import { getSupabase } from './supabase';
+
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
 const FOLDER = 'fallou';
 /** O envio não pode travar a tela: aborta depois deste tempo. */
@@ -151,6 +153,12 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
     }
     const data = (await res.json()) as { secure_url?: string };
     if (!data.secure_url) return { ok: false, reason: 'server' };
+    try {
+      const u = new URL(data.secure_url);
+      if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'res.cloudinary.com') {
+        return { ok: false, reason: 'server' };
+      }
+    } catch { return { ok: false, reason: 'server' }; }
     return { ok: true, url: data.secure_url };
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') return { ok: false, reason: 'timeout' };
@@ -168,9 +176,19 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
  * Cloudinary, upload fora do app passa a ser recusado (auditoria
  * 2026-12-12, item 12).
  */
-async function signedUploadParams(): Promise<Record<string, string> | null> {
+async function signedUploadParams(): Promise<Record<string, string> | 'unauthorized' | null> {
   try {
-    const res = await fetch('/api/upload-sign', { method: 'POST' });
+    let accessToken: string | undefined;
+    try {
+      const sb = getSupabase();
+      if (sb) accessToken = (await sb.auth.getSession()).data.session?.access_token;
+    } catch { accessToken = undefined; }
+    const res = await fetch('/api/upload-sign', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ accessToken }),
+    });
+    if (res.status === 401) return 'unauthorized';
     if (!res.ok) return null;
     const data = (await res.json()) as {
       configured?: boolean;
@@ -192,10 +210,13 @@ async function signedUploadParams(): Promise<Record<string, string> | null> {
 }
 
 /** Monta o FormData: assinado quando o servidor assina, senão o atual. */
-async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData> {
+async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData | null> {
   const form = new FormData();
   form.append('file', file);
   const signed = await signedUploadParams();
+  // Servidor configurado e sessão recusada: NÃO cai para o unsigned
+  // (seria furar a trava que o preset signed vai fechar).
+  if (signed === 'unauthorized') return null;
   if (signed) {
     for (const [k, v] of Object.entries(signed)) form.append(k, v);
   } else {
@@ -221,6 +242,7 @@ export async function uploadImageDetailed(file: File | Blob): Promise<UploadResu
     return { ok: false, reason: 'not-image' };
   }
   const form = await buildUploadForm(file, cfg);
+  if (!form) return { ok: false, reason: 'server' };
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
 }
 
@@ -272,6 +294,7 @@ export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResu
     return { ok: false, reason: 'not-audio' };
   }
   const form = await buildUploadForm(file, cfg);
+  if (!form) return { ok: false, reason: 'server' };
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
 }
 

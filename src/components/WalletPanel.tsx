@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { loadWallet, saveWallet, type WalletState } from '../lib/social';
 import { Icon } from './icons';
@@ -25,13 +26,9 @@ export default function WalletPanel({
   const [tab, setTab] = useState<Currency>('crystals');
   const [wallet, setWallet] = useState<WalletState>(() => loadWallet());
   const [method, setMethod] = useState('PIX');
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast(3000);
   void profile;
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 3000);
-  };
 
   const update = (w: WalletState) => {
     setWallet(w);

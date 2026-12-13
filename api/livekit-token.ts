@@ -104,7 +104,7 @@ function livekitRoomName(roomCode: string): string {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 
@@ -200,7 +200,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         const { data: profile, error: profileError } = await sb
           .from('profiles')
-          .select('email,banned_at,banned_until')
+          .select('email,banned_at,banned_until,auth_id')
           .eq('uid', Number(uid))
           .maybeSingle();
         const profileEmail =
@@ -232,9 +232,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       if (!accessToken && uidNum !== 1) {
         const { data: banProfile } = await sb
           .from('profiles')
-          .select('banned_at,banned_until')
+          .select('banned_at,banned_until,auth_id')
           .eq('uid', uidNum)
           .maybeSingle();
+        // Perfil já vinculado (auth_id): token só com a sessão do dono —
+        // sem isso, qualquer um entrava na voz como esse UID (nome/foto).
+        if ((banProfile as { auth_id?: unknown } | null)?.auth_id) {
+          res.status(401).json({ ok: false, reason: 'sessão não corresponde a este usuário' });
+          return;
+        }
         const bannedAt = (banProfile as { banned_at?: unknown } | null)?.banned_at;
         const bannedUntil = (banProfile as { banned_until?: unknown } | null)?.banned_until;
         if (

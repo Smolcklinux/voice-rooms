@@ -32,7 +32,7 @@ export class PeerJSEngine implements MediaEngine {
       onKicked: () => this.cb.onKicked(),
       onGift: (event) => this.cb.onGift(event),
       onReaction: (event) => this.cb.onReaction?.(event),
-      onCustom: (msg) => this.cb.onCustom?.(msg),
+      onCustom: (msg, senderUid) => this.cb.onCustom?.(msg, senderUid),
       onStageDenied: () => this.cb.onStageDenied(),
       onRemovedFromStage: () => this.cb.onRemovedFromStage?.(),
       onStageRequest: (peerId) => this.cb.onStageRequest?.(peerId),

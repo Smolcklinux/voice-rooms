@@ -163,10 +163,6 @@ function sessionUid(): string | null {
   }
 }
 
-export function scopedStorageKey(key: string, uid: string): string {
-  return SCOPED_KEYS.has(key) && UID_RE.test(uid) ? `${key}:${uid}` : key;
-}
-
 function resolveKey(key: string): string {
   if (!SCOPED_KEYS.has(key)) return key;
   const uid = sessionUid();

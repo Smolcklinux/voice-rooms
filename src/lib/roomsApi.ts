@@ -175,16 +175,6 @@ export async function deleteRoom(code: string, uid: string): Promise<void> {
   }
 }
 
-export async function fetchGiftCatalog(): Promise<unknown> {
-  try {
-    const res = await fetch('/api/gifts');
-    if (!res.ok) throw new Error('api ' + res.status);
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
 export async function reportGift(payload: {
   roomCode: string;
   giftId: string;

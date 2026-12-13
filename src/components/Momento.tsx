@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import type { Contact, MomentPost } from '../lib/social';
 import {
@@ -73,7 +74,7 @@ export function MomentCard({
   };
 
   return (
-    <article className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+    <article className="tab-card rounded-3xl p-4">
       <div className="flex items-center gap-3">
         <button
           onClick={() =>
@@ -186,13 +187,20 @@ function FollowButton({
   me: Profile;
 }) {
   const [following, setFollowing] = useState(() => isFollowing(uid));
+  const [busy, setBusy] = useState(false);
   const toggle = async () => {
-    if (following) {
-      await unfollowUser(uid, me.uid);
-      setFollowing(false);
-    } else {
-      await followUser({ uid, name, color, avatarUrl }, me.uid);
-      setFollowing(true);
+    if (busy) return;
+    setBusy(true);
+    try {
+      if (following) {
+        await unfollowUser(uid, me.uid);
+        setFollowing(false);
+      } else {
+        await followUser({ uid, name, color, avatarUrl }, me.uid);
+        setFollowing(true);
+      }
+    } finally {
+      setBusy(false);
     }
   };
   return (
@@ -220,16 +228,16 @@ export default function Momento({ profile }: { profile: Profile }) {
   const [photo, setPhoto] = useState<File | null>(null);
   const [photoPreview, setPhotoPreview] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   const [selected, setSelected] = useState<Contact | null>(null);
   const bumpedRef = useRef(new Set<string>());
   const cloudConfigured = isCloudinaryConfigured();
 
   const refresh = () => {
-    void listMoments(profile.uid).then((all) => {
-      setPosts(all);
-      setLoading(false);
-    });
+    void listMoments(profile.uid)
+      .then((all) => setPosts(all))
+      .catch(() => undefined)
+      .finally(() => setLoading(false));
   };
 
   useEffect(() => {
@@ -246,20 +254,21 @@ export default function Momento({ profile }: { profile: Profile }) {
     }
   }, [posts]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
+  const photoPreviewRef = useRef('');
   const pickPhoto = (f: File | null) => {
     setPhoto(f);
-    if (f) {
-      const url = URL.createObjectURL(f);
-      setPhotoPreview(url);
-    } else {
-      setPhotoPreview('');
-    }
+    if (photoPreviewRef.current) URL.revokeObjectURL(photoPreviewRef.current);
+    photoPreviewRef.current = f ? URL.createObjectURL(f) : '';
+    setPhotoPreview(photoPreviewRef.current);
   };
+  // Revoga a prévia ao sair da aba (sem vazar o blob na memória).
+  useEffect(
+    () => () => {
+      if (photoPreviewRef.current) URL.revokeObjectURL(photoPreviewRef.current);
+    },
+    [],
+  );
 
   const publish = async () => {
     const body = text.trim();
@@ -271,11 +280,18 @@ export default function Momento({ profile }: { profile: Profile }) {
       if (result.ok) imageUrl = momentImageUrl(result.url);
       else showToast(`${uploadFailureMessage(result.reason)} — post publicado só com texto.`);
     }
-    const post = await createMoment(
-      { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
-      body || ' ',
-      imageUrl,
-    );
+    let post;
+    try {
+      post = await createMoment(
+        { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
+        body || ' ',
+        imageUrl,
+      );
+    } catch {
+      setUploading(false);
+      showToast('Não consegui publicar agora. Confira a internet e tente de novo.');
+      return;
+    }
     setUploading(false);
     setPosts((cur) => [post, ...cur]);
     setText('');
@@ -290,8 +306,8 @@ export default function Momento({ profile }: { profile: Profile }) {
   };
 
   return (
-    <div className="min-h-full bg-ink pb-24">
-      <header className="border-b border-paper/10 bg-ink/90">
+    <div className="tab-shell min-h-full pb-28">
+      <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold leading-tight text-paper">Momento</h1>
@@ -310,7 +326,7 @@ export default function Momento({ profile }: { profile: Profile }) {
 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
         {composing && (
-          <div className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <div className="tab-card rounded-3xl p-4">
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value.slice(0, 500))}

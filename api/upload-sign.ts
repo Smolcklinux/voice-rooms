@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { createClient } from '@supabase/supabase-js';
 
 /**
  * Assinatura de upload do Cloudinary (contenção P1a, auditoria
@@ -35,7 +36,7 @@ function rateLimited(ip: string): boolean {
   return hits.length > RATE_LIMIT_MAX;
 }
 
-export default function handler(req: VercelRequest, res: VercelResponse) {
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'method-not-allowed' });
     return;
@@ -52,6 +53,32 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
   if (!cloudName || !apiKey || !apiSecret) {
     // Ainda não configurado: o cliente usa o caminho atual.
     res.status(200).json({ configured: false });
+    return;
+  }
+
+  // Assinatura é uma chave de upload: sem sessão verificada, qualquer um
+  // pedia assinatura e enviava arquivo fora do app (o preset "signed"
+  // sozinho não fechava nada). Exige accessToken do Supabase Auth
+  // (Google ou e-mail confirmado) válido.
+  const sbUrl = process.env.VITE_SUPABASE_URL;
+  const sbKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const accessToken =
+    typeof (req.body as { accessToken?: unknown } | null)?.accessToken === 'string'
+      ? ((req.body as { accessToken: string }).accessToken)
+      : '';
+  if (!sbUrl || !sbKey || !accessToken) {
+    res.status(401).json({ configured: true, error: 'sessão verificada necessária' });
+    return;
+  }
+  try {
+    const sb = createClient(sbUrl, sbKey);
+    const { data, error } = await sb.auth.getUser(accessToken);
+    if (error || !data?.user?.email || !data.user.email_confirmed_at) {
+      res.status(401).json({ configured: true, error: 'sessão verificada necessária' });
+      return;
+    }
+  } catch {
+    res.status(401).json({ configured: true, error: 'sessão verificada necessária' });
     return;
   }
 

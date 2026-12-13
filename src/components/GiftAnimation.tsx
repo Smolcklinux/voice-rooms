@@ -1,25 +1,16 @@
 /**
- * Item 9 — Animação de cada presente.
- *
- * A cena grande de cada presente é uma animação Lottie gratuita do
- * LottieFiles (https://lottiefiles.com/free-animations/gifts), baixada e
- * guardada em `public/animated-gifts/` — nunca hotlink. Autores, páginas
- * e licença em `public/animated-gifts/ATRIBUICAO.txt`; a licença de todas
- * é a Lottie Simple License (uso gratuito, inclusive comercial;
- * atribuição não obrigatória, mas recomendada — por isso o crédito na
- * loja de presentes). O player é o `lottie-web` light, o mesmo dos
- * emojis animados.
- *
- * A mesma cena aparece em tamanho grande na sobreposição da sala e em
- * miniatura (prévia) na loja de presentes. Se o JSON falhar ou não
- * carregar, cai para a cena original em CSS/SVG puro que já existia
- * (pétalas, corações subindo, carro atravessando a tela, etc.).
- * Com "reduzir movimento" ativado, mostra só o ícone parado.
+ * Cena 3D própria de cada presente (CSS/SVG do Fallou, sem emoji e sem
+ * asset de terceiros): o presente desenhado no Gift3D gira/balança em
+ * perspectiva sobre um pedestal com anéis orbitais, feixe de luz, halo
+ * na cor do presente e sombra de contato que pulsa com a flutuação.
+ * Cada presente mantém sua chuva de partículas (pétalas, corações,
+ * confetes, bolhas, estrelas...). A mesma cena aparece grande na sala
+ * e em miniatura na caixa de presentes. Com "reduzir movimento",
+ * mostra só o presente parado, ainda com o acabamento 3D.
  */
-import { useEffect, useRef, useState } from 'react';
-import lottie from 'lottie-web/build/player/lottie_light';
+import type React from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
-import { GiftIcon } from './icons';
+import { Gift3DIcon } from './Gift3D';
 
 function reducedMotion(): boolean {
   try {
@@ -63,7 +54,7 @@ function RisingHearts({ color }: { color: string }) {
           className="fx-rise"
           style={{ left: `${SPREAD[i * 2]}%`, animationDelay: `${DELAYS[i]}s`, animationDuration: `${DURATIONS[i]}s` }}
         >
-          <GiftIcon icon="heart" color={i % 2 === 0 ? color : '#f472b6'} size={18 + (i % 3) * 10} />
+          <Gift3DIcon icon="heart" color={i % 2 === 0 ? color : '#f472b6'} size={18 + (i % 3) * 10} />
         </span>
       ))}
     </>
@@ -155,7 +146,7 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
               className="fx-rise"
               style={{ left: `${SPREAD[i * 2]}%`, animationDelay: `${DELAYS[i]}s`, animationDuration: `${DURATIONS[i]}s` }}
             >
-              <GiftIcon icon="kiss" color={color} size={22 + (i % 2) * 12} />
+              <Gift3DIcon icon="kiss" color={color} size={22 + (i % 2) * 12} />
             </span>
           ))}
           <RisingHearts color="#f472b6" />
@@ -166,10 +157,10 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
         <>
           <Bubbles />
           <span className="fx-clink-l">
-            <GiftIcon icon="beer" color={color} size={preview ? 34 : 64} />
+            <Gift3DIcon icon="beer" color={color} size={preview ? 34 : 64} />
           </span>
           <span className="fx-clink-r">
-            <GiftIcon icon="beer" color="#fbbf24" size={preview ? 34 : 64} />
+            <Gift3DIcon icon="beer" color="#fbbf24" size={preview ? 34 : 64} />
           </span>
         </>
       );
@@ -187,7 +178,7 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
         <>
           <span className="fx-road" />
           <span className="fx-car">
-            <GiftIcon icon="car" color={color} size={preview ? 44 : 84} />
+            <Gift3DIcon icon="car" color={color} size={preview ? 44 : 84} />
           </span>
           <span className="fx-speed fx-speed-1" />
           <span className="fx-speed fx-speed-2" />
@@ -215,153 +206,52 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
   }
 }
 
-function centerClass(giftId: string): string {
+function tiltClass(giftId: string): string {
   switch (giftId) {
     case 'heart':
-      return 'fx-center fx-beat';
-    case 'crown':
-      return 'fx-center fx-shine';
+    case 'kiss':
+      return 'gift3d-beat';
     case 'diamond':
-      return 'fx-center fx-spin-slow';
+      return 'gift3d-spin';
+    case 'crown':
+      return 'gift3d-shine';
     case 'rocket':
-      return 'fx-center fx-launch';
+      return 'gift3d-launch';
     case 'castle':
-      return 'fx-center fx-castle-rise';
+      return 'gift3d-rise';
     case 'car':
-      return 'fx-center fx-car-bob';
-    case 'cake':
-      return 'fx-center fx-bob';
+      return 'gift3d-drive-bob';
     default:
-      return 'fx-center fx-pop';
+      return 'gift3d-sway';
   }
 }
 
 export function GiftAnimation({ giftId, preview = false }: { giftId: string; preview?: boolean }) {
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
-  const [lottieFailed, setLottieFailed] = useState(false);
-  const [lottieLoaded, setLottieLoaded] = useState(false);
-  // Se a mesma instância passar a mostrar outro presente, recomeça a
-  // tentativa do Lottie em vez de herdar o estado do presente anterior.
-  useEffect(() => {
-    setLottieFailed(false);
-    setLottieLoaded(false);
-  }, [giftId]);
   if (!def) return null;
-  const size = preview ? 52 : 132;
-  if (reducedMotion()) {
-    return (
-      <div className="fx-scene" aria-hidden>
-        <div className="fx-center">
-          <GiftIcon icon={def.icon} color={def.color} size={size} />
-        </div>
-      </div>
-    );
-  }
-  // Sem arquivo Lottie para este presente, ou o JSON falhou: cena
-  // original em CSS/SVG (o fallback que já existia).
-  if (!(giftId in GIFT_LOTTIE_FILES) || lottieFailed) {
-    return (
-      <div className={`fx-scene${preview ? ' fx-preview' : ''}`} aria-hidden>
-        <Scene giftId={giftId} color={def.color} preview={preview} />
-        <div className={centerClass(giftId)}>
-          <GiftIcon icon={def.icon} color={def.color} size={size} />
-        </div>
-      </div>
-    );
-  }
+  const size = preview ? 56 : 168;
+  const still = reducedMotion();
   return (
-    <div className={`fx-scene${preview ? ' fx-preview' : ''}`} aria-hidden>
-      {!lottieLoaded && (
-        <div className="fx-center">
-          <GiftIcon icon={def.icon} color={def.color} size={size} />
+    <div
+      className={`fx-scene gift3d-scene${preview ? ' fx-preview gift3d-preview' : ''}`}
+      style={{ '--gift-color': def.color } as React.CSSProperties}
+      aria-hidden
+    >
+      <span className="gift3d-halo" />
+      <span className="gift3d-beam" />
+      {!still && <Scene giftId={giftId} color={def.color} preview={preview} />}
+      <span className="gift3d-orbit gift3d-orbit-a"><i /></span>
+      <span className="gift3d-orbit gift3d-orbit-b"><i /></span>
+      <div className="gift3d-stage">
+        <div className={`gift3d-body ${still ? '' : tiltClass(giftId)}`}>
+          <Gift3DIcon icon={def.icon} color={def.color} size={size} />
+          <span className="gift3d-sheen" />
         </div>
-      )}
-      <LottieGiftScene
-        giftId={giftId}
-        onLoaded={() => setLottieLoaded(true)}
-        onFailed={() => setLottieFailed(true)}
-      />
+      </div>
+      <span className="gift3d-pedestal" />
+      <span className="gift3d-shadow" />
     </div>
   );
 }
-
-/* ---------------- animação Lottie (LottieFiles) ---------------- */
-
-/** Arquivo Lottie (em public/animated-gifts/) de cada presente. */
-const GIFT_LOTTIE_FILES: Record<string, string> = {
-  rose: 'rose.json',
-  heart: 'heart.json',
-  kiss: 'kiss.json',
-  beer: 'beer.json',
-  cake: 'cake.json',
-  crown: 'crown.json',
-  car: 'car.json',
-  rocket: 'rocket.json',
-  diamond: 'diamond.json',
-  castle: 'castle.json',
-};
-
-/** Cache dos JSONs Lottie já buscados (um por presente). */
-const giftLottieCache = new Map<string, Promise<unknown>>();
-
-function loadGiftLottie(giftId: string): Promise<unknown> {
-  const cached = giftLottieCache.get(giftId);
-  if (cached) return cached;
-  const file = GIFT_LOTTIE_FILES[giftId];
-  const p = fetch(`/animated-gifts/${file}`).then((r) => {
-    if (!r.ok) throw new Error(`presente animado ${giftId} não encontrado`);
-    return r.json() as Promise<unknown>;
-  });
-  // Falha não fica cacheada: sem isso, um download que falhou uma vez
-  // (rede fora do ar) deixava o presente em fallback para sempre, até
-  // recarregar o app.
-  p.catch(() => {
-    if (giftLottieCache.get(giftId) === p) giftLottieCache.delete(giftId);
-  });
-  giftLottieCache.set(giftId, p);
-  return p;
-}
-
-/** Cena Lottie de um presente. Avisa quando carregou ou quando falhou. */
-function LottieGiftScene({
-  giftId,
-  onLoaded,
-  onFailed,
-}: {
-  giftId: string;
-  onLoaded: () => void;
-  onFailed: () => void;
-}) {
-  const hostRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!hostRef.current) return;
-    let alive = true;
-    let anim: ReturnType<typeof lottie.loadAnimation> | null = null;
-    loadGiftLottie(giftId)
-      .then((data) => {
-        if (!alive || !hostRef.current) return;
-        anim = lottie.loadAnimation({
-          container: hostRef.current,
-          renderer: 'svg',
-          loop: true,
-          autoplay: true,
-          animationData: data as object,
-        });
-        onLoaded();
-      })
-      .catch(() => {
-        if (alive) onFailed();
-      });
-    return () => {
-      alive = false;
-      anim?.destroy();
-    };
-    // onLoaded/onFailed são estáveis por instância do pai; recarregar
-    // aqui a cada render do pai reiniciaria a animação sem necessidade.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [giftId]);
-  return <div ref={hostRef} className="absolute inset-0" aria-hidden />;
-}
-
 
 /* O efeito de entrada mora em EntryEffect.tsx (efeitos VIP novos). */

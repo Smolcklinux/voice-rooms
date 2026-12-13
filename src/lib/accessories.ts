@@ -1,6 +1,5 @@
 import type { CSSProperties } from 'react';
 import { svgFrameFor as svgFrameByKey } from './svgFrames';
-import { CONSTELACAO_FRAME_IMAGE } from '../assets/constelacaoFrame';
 
 /**
  * Catálogo de acessórios (Parte 3) — arte original em CSS/SVG, nada copiado
@@ -60,9 +59,11 @@ export interface AccessoryItem {
    * enviado por Gabriel, renderizado INLINE no AvatarBadge (nunca em
    * <img>, que bloqueia as animações CSS). Só para molduras. */
   svg?: string;
-  /** Imagem transparente da moldura (data URI embutida) — desenhada por
-   * cima da foto no AvatarBadge, com brilho pulsante (Constelação). */
-  image?: string;
+  /** Moldura-imagem transparente (Constelação) desenhada por cima da foto
+   * no AvatarBadge. A imagem (base64, ~54 KB) NÃO fica no catálogo: é
+   * carregada sob demanda por loadFrameImage(), fora do bundle inicial —
+   * só quem vê a moldura vestida paga o download. */
+  lazyImage?: boolean;
 }
 
 export interface AccessoryCategory {
@@ -107,7 +108,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-svg-santa', name: 'Magia do Noel', desc: 'Gorro do Papai Noel e estrela, Festivo. Animada em SVG.', unlock: { type: 'shop', price: 70 }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f8fafc)', svg: 'natal-santa' },
       { id: 'frame-svg-frost', name: 'Cristal Polar', desc: 'Gelo azul cristalino, Glacial. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0284c7)', svg: 'natal-frost' },
       { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Anéis dourados girando, pet com fone no topo e placa Fallou Oficial embaixo. Não está à venda — o UID 1 pode enviar pelo painel. Permanente para o dono.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', svg: 'oficial' },
-      { id: 'frame-constelacao', name: 'Moldura Constelação', desc: 'Anel rosa e roxo de constelação com partículas cintilantes. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', image: CONSTELACAO_FRAME_IMAGE },
+      { id: 'frame-constelacao', name: 'Moldura Constelação', desc: 'Anel rosa e roxo de constelação com partículas cintilantes. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', lazyImage: true },
     ],
   },
   {
@@ -178,15 +179,6 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
   },
 ];
 
-/** Itens gratuitos que já vêm com a conta. */
-export function defaultOwned(): Record<string, string[]> {
-  const out: Record<string, string[]> = {};
-  for (const cat of ACCESSORY_CATEGORIES) {
-    out[cat.id] = cat.items.filter((i) => i.unlock.type === 'free').map((i) => i.id);
-  }
-  return out;
-}
-
 /** Concede automaticamente os acessórios gratuitos, de ciclo ou de
  * exclusividade (só o UID certo). Itens de NÍVEL não entram aqui: eles
  * precisam ser COLETADOS na aba de Nível (WealthLevel) e só depois vão
@@ -242,25 +234,6 @@ export function framePriceFor(item: AccessoryItem, days: number): number {
   return item.unlock.price * d.mult;
 }
 
-export function unlockLabel(item: AccessoryItem): string {
-  switch (item.unlock.type) {
-    case 'free':
-      return 'Grátis';
-    case 'level':
-      return `Nível ${item.unlock.level}`;
-    case 'cycle':
-      return 'Ciclo de tarefas';
-    case 'shop':
-      return `${item.unlock.price} cristais`;
-    case 'exclusive':
-      return 'Exclusivo';
-    case 'panel':
-      return 'Só pelo painel';
-  }
-}
-
-export const OFFICIAL_FRAME_ID = 'frame-oficial';
-
 /**
  * Valida a moldura vestida contra o catálogo (id inventado via wire,
  * banco ou localStorage é ignorado). A Moldura Oficial continua sendo
@@ -280,9 +253,20 @@ export function sanitizeFrameForUid(
 }
 
 /** Imagem transparente da moldura (Constelação) — undefined nas outras. */
-export function frameImageFor(frameId?: string | null): string | undefined {
-  if (!frameId) return undefined;
-  return findAccessory('frame', frameId)?.image;
+let frameImageCache: string | undefined;
+let frameImagePromise: Promise<string> | null = null;
+
+/** Carrega (uma vez, sob demanda) a imagem da moldura-imagem. */
+export function loadFrameImage(frameId?: string | null): Promise<string | undefined> {
+  if (!frameId || !findAccessory('frame', frameId)?.lazyImage) {
+    return Promise.resolve(undefined);
+  }
+  if (frameImageCache) return Promise.resolve(frameImageCache);
+  frameImagePromise ??= import('../assets/constelacaoFrame').then((m) => {
+    frameImageCache = m.CONSTELACAO_FRAME_IMAGE;
+    return frameImageCache;
+  });
+  return frameImagePromise;
 }
 
 /** Acha um item do catálogo pela categoria e id. */
@@ -317,7 +301,7 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
-  if (!item || item.svg || item.image) return '';
+  if (!item || item.svg || item.lazyImage) return '';
   return item.animClass ?? 'avatar-frame-static';
 }
 

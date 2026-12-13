@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
@@ -9,7 +10,8 @@ import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
-import UserProfile from './UserProfile';
+// Perf: perfil de outro usuário só carrega ao tocar numa pessoa.
+const UserProfile = lazy(() => import('./UserProfile'));
 
 /**
  * Tela Planeta — um globo girando com os usuários online.
@@ -162,7 +164,7 @@ export default function Planet({
   );
   const [selected, setSelected] = useState<Contact | null>(null);
   const [notice, setNotice] = useState('');
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
 
@@ -183,6 +185,7 @@ export default function Planet({
     let alive = true;
     void refreshBlockedFromCloud(profile.uid);
     void (async () => {
+     try {
       const allRooms = await fetchRooms();
       if (!alive) return;
       setRooms(allRooms);
@@ -234,7 +237,11 @@ export default function Planet({
       } else {
         setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));
       }
-      setLoading(false);
+     } catch {
+      // sem rede/nuvem: mostra o estado vazio honesto, sem travar no skeleton
+     } finally {
+      if (alive) setLoading(false);
+     }
     })();
     return () => {
       alive = false;
@@ -268,10 +275,6 @@ export default function Planet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchQuery, showSearch]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   /** Salas públicas abertas (matchmaking nunca entra em sala privada nem em sala de quem eu bloqueei). */
   const publicRooms = rooms.filter((r) => !r.isPrivate && !blockedUids.has(r.hostUid ?? ''));
@@ -397,7 +400,7 @@ export default function Planet({
         const rx = o.radius * (w / 2);
         const ry = rx * 0.55;
         const x = cx + rx * Math.cos(angle);
-        const y = cy + ry * Math.sin(angle) + Math.sin(t * 0.8 + o.phase) * 3;
+        const y = cy + ry * Math.sin(angle) + (reduced ? 0 : Math.sin(t * 0.8 + o.phase) * 3);
         const depth = Math.sin(angle); // +1 = na frente (embaixo), -1 = atrás (em cima)
         const depth01 = (depth + 1) / 2;
         const scale = 0.78 + 0.22 * depth01;
@@ -405,10 +408,22 @@ export default function Planet({
         btn.style.opacity = (0.7 + 0.3 * depth01).toFixed(2);
         btn.style.zIndex = String(10 + Math.round(depth * 10));
       }
-      raf = requestAnimationFrame(frame);
+      // Reduced-motion: sem giro/flutuação automáticos, o rAF contínuo é
+      // desperdício — só roda durante arrasto/inércia; parado, confere
+      // 4x/s se o usuário começou a arrastar.
+      if (reduced && !spin.dragging && spin.velocity === 0) {
+        raf = window.setTimeout(() => {
+          raf = requestAnimationFrame(frame);
+        }, 250);
+      } else {
+        raf = requestAnimationFrame(frame);
+      }
     };
     raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(raf);
+    };
   }, [visible, orbits]);
 
   const bestUid = tab === 'recommend' && visible.length > 0 ? visible[0].uid : null;
@@ -416,9 +431,9 @@ export default function Planet({
   const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
 
   return (
-    <div className="min-h-full bg-ink pb-24">
+    <div className="tab-shell min-h-full pb-28">
       {/* topo */}
-      <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
+      <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <Pet size={40} />
           <div className="min-w-0 flex-1">
@@ -684,7 +699,7 @@ export default function Planet({
         <div className="mt-4 grid grid-cols-2 gap-3">
           <button
             onClick={() => matchmake('voice')}
-            className="rounded-2xl bg-panel2 p-4 text-left ring-1 ring-paper/15 active:scale-[0.99]"
+            className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
               <Icon name="globe" size={22} />
@@ -704,7 +719,7 @@ export default function Planet({
           </button>
           <button
             onClick={() => matchmake('soulmate')}
-            className="rounded-2xl bg-panel2 p-4 text-left ring-1 ring-paper/15 active:scale-[0.99]"
+            className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
               <GiftIcon icon="heart" color="#ec4899" size={24} />
@@ -725,7 +740,7 @@ export default function Planet({
         </div>
         <button
           onClick={onGoFesta}
-          className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel2 p-4 text-left ring-1 ring-paper/15 active:scale-[0.99]"
+          className="tab-card mt-3 flex w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
         >
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist">
             <Icon name="users" size={22} />
@@ -739,7 +754,7 @@ export default function Planet({
         {/* Games */}
         <button
           onClick={onGoGames}
-          className="mt-3 flex w-full items-center gap-3 rounded-2xl bg-panel2 p-4 text-left ring-1 ring-paper/15 active:scale-[0.99]"
+          className="tab-card mt-3 flex w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
         >
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist">
             <Icon name="dice" size={22} />
@@ -895,6 +910,7 @@ export default function Planet({
       )}
 
       {selected && (
+        <Suspense fallback={null}>
         <UserProfile
           contact={selected}
           me={profile}
@@ -903,6 +919,7 @@ export default function Planet({
           onBlockChange={() => setBlockedTick((t) => t + 1)}
           onJoinRoom={(room) => onJoin(room, room.hostUid === profile.uid)}
         />
+        </Suspense>
       )}
 
       {toast && (

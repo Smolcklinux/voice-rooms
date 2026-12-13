@@ -509,10 +509,6 @@ export async function listMoments(myUid: string): Promise<MomentPost[]> {
   return [...map.values()].sort((a, b) => b.at - a.at);
 }
 
-export function listMyMoments(uid: string): MomentPost[] {
-  return loadMomentsLocal().filter((p) => p.uid === uid && !p.hidden);
-}
-
 export async function createMoment(
   author: { uid: string; name: string; color: string; avatarUrl?: string },
   text: string,
@@ -681,25 +677,6 @@ export function addCrystals(n: number): void {
   saveWallet(w);
 }
 
-/** Soma ouros (moeda do jogo: presentes, tarefas e recompensas). */
-export function addGold(n: number): void {
-  if (!Number.isFinite(n) || n <= 0) return;
-  const w = loadWallet();
-  w.gold = Math.max(0, w.gold + Math.floor(n));
-  saveWallet(w);
-}
-
-/** Gasta ouros (presentes). Retorna false quando não tem o bastante. */
-export function spendGold(n: number): boolean {
-  if (!Number.isFinite(n) || n <= 0) return false;
-  n = Math.floor(n);
-  const w = loadWallet();
-  if (w.gold < n) return false;
-  w.gold -= n;
-  saveWallet(w);
-  return true;
-}
-
 /* ---------------- tarefas diárias ---------------- */
 
 export interface DayProgress {
@@ -803,12 +780,6 @@ export function recordLiveSeconds(n: number): void {
 export function recordLudoGame(): void {
   const p = loadDayProgress();
   p.ludoGames += 1;
-  saveDay(p);
-}
-
-export function recordCrystalsSpentToday(n: number): void {
-  const p = loadDayProgress();
-  p.crystalsSpentToday += n;
   saveDay(p);
 }
 
@@ -1147,6 +1118,15 @@ export function loadDmThread(uid: string): DmMessage[] {
  * Todos os históricos locais de uma vez (lista de conversas): chamar
  * loadDmThread por contato relê e reparseia o JSON inteiro a cada vez.
  */
+/** Apaga só o espelho local de uma thread (ex.: /clear do canal oficial:
+ * sem isto as mensagens "limpas" voltavam ao reabrir, vindas do aparelho). */
+export function clearLocalDmThread(uid: string): void {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  if (!(uid in all)) return;
+  delete all[uid];
+  store.setJson(KEYS.dmThreads, all);
+}
+
 export function loadAllDmThreads(): Record<string, DmMessage[]> {
   return store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
 }

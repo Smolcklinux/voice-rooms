@@ -24,16 +24,11 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
-export const LEGAL_UPDATED_AT = '12 de dezembro de 2026';
+export const LEGAL_UPDATED_AT = '13 de dezembro de 2026';
 
-/**
- * Versão vigente dos Termos/Política (data da última atualização, ISO).
- * O aceite do usuário é registrado com data, hora e esta versão
- * (conta local + profiles.terms_* na nuvem, migração 022). Ao mudar os
- * textos de forma relevante, atualize esta constante: quem aceitou uma
- * versão anterior verá a folha de novo aceite na próxima abertura.
- */
-export const LEGAL_VERSION = '2026-12-12';
+// LEGAL_VERSION mora em legalVersion.ts (auth.ts importa só a versão,
+// sem arrastar estes textos para o bundle inicial).
+export { LEGAL_VERSION } from './legalVersion';
 
 export const TERMS_DOC: LegalDoc = {
   title: 'Termos de Uso',
@@ -107,9 +102,10 @@ export const TERMS_DOC: LegalDoc = {
     {
       heading: '7. Salas de voz',
       paragraphs: [
-        'As salas são de áudio ao vivo. O aplicativo não grava o áudio das salas. Mesmo assim, trate a conversa como pública: qualquer participante pode ouvir o que você fala, e a equipe não controla o que terceiros fazem fora do app.',
+        'As salas são de áudio ao vivo, com câmera opcional para quem está no palco (o vídeo aparece no telão da sala). O aplicativo não grava o áudio nem o vídeo das salas. Mesmo assim, trate a conversa como pública: qualquer participante pode ouvir o que você fala e ver sua câmera se ela estiver ligada, e a equipe não controla o que terceiros fazem fora do app.',
         'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos, para não sobrecarregar o serviço.',
-        'Ao subir no palco, você autoriza o uso do seu microfone para transmitir sua voz aos participantes da sala enquanto estiver nela.',
+        'Ao subir no palco, você autoriza o uso do seu microfone para transmitir sua voz aos participantes da sala enquanto estiver nela. A câmera só é usada se você ligá-la, e pode ser desligada a qualquer momento.',
+        'No Modo Cinema, o dono ou administrador da sala pode colocar um vídeo do YouTube para todos assistirem juntos; nesse caso o vídeo é exibido pelo YouTube dentro do app.',
       ],
     },
     {
@@ -158,7 +154,7 @@ export const PRIVACY_DOC: LegalDoc = {
     {
       heading: '1. Quais dados coletamos',
       paragraphs: [
-        'Dados de cadastro: nome de exibição, e-mail, gênero, idade ou faixa etária, interesses, idioma e vibe escolhidos, e o número de identificação da conta (UID).',
+        'Dados de cadastro: nome de exibição, e-mail, gênero, data de nascimento (usada para confirmar que você tem 18 anos ou mais; no perfil aparece só a idade, nunca a data, e você pode ocultar a idade nas configurações), país, interesses, idioma, vibe, respostas do teste de personalidade e o pet resultante, e o número de identificação da conta (UID).',
         'Foto de perfil, fotos de capa e fotos publicadas no Momento, quando você decide enviá-las.',
         'Conteúdo das conversas: mensagens do chat das salas, mensagens privadas (DMs), mensagens de voz que você grava e envia, publicações e comentários do Momento, presentes enviados e recebidos.',
         'Presença: o horário do seu último acesso, para mostrar aos seus amigos (quem você segue e que segue você) se você está online ou quando esteve online pela última vez. Quem não é seu amigo não vê essa informação.',
@@ -166,7 +162,7 @@ export const PRIVACY_DOC: LegalDoc = {
         'Notificações: se você ativar as notificações, guardamos a inscrição do seu aparelho/navegador para poder enviá-las.',
         'Região aproximada (opcional): se você usar o filtro "Ao redor" no Planeta e autorizar a localização do aparelho, guardamos apenas a região arredondada (cerca de 11 km), somente neste aparelho, para mostrar pessoas próximas. Nunca guardamos seu endereço exato, e você pode apagar a região a qualquer momento no próprio filtro.',
         'Login com Google: se você entrar com Google, recebemos do Google o seu nome, e-mail e foto de perfil da conta Google, apenas para criar e identificar a sua conta no Fallou.',
-        'Senha: a senha da conta de e-mail é guardada apenas como código de verificação (hash) no seu próprio aparelho e nunca é enviada aos nossos servidores. A equipe nunca pede a sua senha.',
+        'Senha: a senha da conta de e-mail é verificada pelo serviço de autenticação (Supabase Auth), que a guarda apenas como código de verificação (hash) — nem nós nem a equipe temos acesso à sua senha em texto. Neste aparelho também fica um código de verificação local para o acesso rápido. A equipe nunca pede a sua senha.',
       ],
     },
     {
@@ -188,7 +184,8 @@ export const PRIVACY_DOC: LegalDoc = {
         '• LiveKit — transmissão da voz ao vivo nas salas;',
         '• Google — autenticação, quando você escolhe entrar com a conta Google;',
         '• Vercel — hospedagem do aplicativo e das suas funções de servidor;',
-        '• PeerJS — rede de sinalização pública usada como reserva na conexão de voz e na chamada individual; a voz trafega direto entre os aparelhos.',
+        '• PeerJS — rede de sinalização pública usada como reserva na conexão de voz e na chamada individual; a voz trafega direto entre os aparelhos;',
+        '• YouTube (Google) — exibição do vídeo no Modo Cinema, quando o dono ou administrador da sala coloca um vídeo; o YouTube pode receber dados técnicos da exibição (como endereço IP e navegador) conforme a política dele.',
         'A lista atualizada das empresas que recebem dados, e o que cada uma recebe, fica em Configurações → Privacidade e seus dados, dentro do aplicativo.',
         'Além disso, outros usuários veem o que você torna público no app: nome, foto, UID, publicações do Momento, mensagens nas salas e o que você fala no palco. Mensagens privadas só são visíveis para você e para a pessoa com quem você conversa, ressalvado o acesso da equipe em caso de denúncia ou obrigação legal.',
         'Podemos compartilhar dados quando exigido por lei, ordem judicial ou autoridade competente, e para proteger direitos e a segurança de usuários e terceiros.',
@@ -197,7 +194,7 @@ export const PRIVACY_DOC: LegalDoc = {
     {
       heading: '4. Áudio, mensagens e prazos de guarda',
       paragraphs: [
-        'O áudio das salas de voz é transmitido ao vivo e não é gravado pelo aplicativo.',
+        'O áudio e o vídeo (câmera opcional) das salas são transmitidos ao vivo e não são gravados pelo aplicativo.',
         'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos.',
         'Mensagens privadas e publicações do Momento ficam guardadas enquanto sua conta existir, até você apagá-las (no app, em Mensagem, é possível excluir suas conversas) ou excluir a conta nas configurações.',
         'Dados de cadastro e de uso ficam guardados enquanto a conta estiver ativa. Ao excluir a conta, o perfil e os dados associados são apagados dos nossos servidores, conforme a seção 6. Registros de moderação (denúncias, suspensões e banimentos) podem ser mantidos pelo tempo necessário para a segurança do serviço e para cumprir obrigações legais, mesmo após o encerramento da conta, de forma limitada a essa finalidade.',

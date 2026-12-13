@@ -640,8 +640,8 @@ export default function AuthScreen({
             {busy ? 'Verificando...' : 'Continuar'}
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-            A senha fica guardada só neste aparelho, como código de verificação (hash) — ela nunca é enviada
-            aos servidores. Seu perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
+            A senha é verificada com segurança pelo serviço de autenticação e guardada só como código de verificação (hash) — nem a equipe tem acesso a ela.
+            Seu perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
           </p>
           <div className="mt-4">{acceptanceLine}</div>
         </div>

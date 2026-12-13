@@ -1,6 +1,6 @@
 import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
-import { avatarInitial, randomUid, type ChatMessage, type GiftEvent, type PeerMeta } from './types';
+import { avatarInitial, randomUid, type ChatMessage, type GiftEvent, type PeerMeta, type RoomCustomMessage } from './types';
 
 /**
  * Validação de tudo que chega pelo wire da sala (PeerJS/LiveKit) ou da
@@ -201,4 +201,117 @@ export function sanitizeReaction(
   if (!emoji) return null;
   const animId = typeof raw.animId === 'string' && ANIMATED_EMOJI_IDS.has(raw.animId) ? raw.animId : undefined;
   return { emoji, fromName: sender.name, fromPeerId: senderPeerId, animId };
+}
+
+const SEAT_THEMES = new Set(['padrao', 'ouro', 'neon', 'rosa']);
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{6,20}$/;
+
+function boundedInt(raw: unknown, min: number, max: number): number | null {
+  const n = Number(raw);
+  return Number.isInteger(n) && n >= min && n <= max ? n : null;
+}
+
+/**
+ * Mensagem "custom" da sala: antes era repassada crua para a tela —
+ * qualquer participante mandava room-blacklist/room-mute/cinema/youtube
+ * com valores absurdos (vídeo com ID forjado, blacklist gigante, saco da
+ * sorte de 999999 ouros, resultado forjado). Aqui o formato é conferido,
+ * os valores são limitados e a identidade (uid/nome) vem do remetente
+ * real da conexão, nunca do que a mensagem alega. Quem pode mandar cada
+ * tipo (dono/admin da sala) é conferido na tela com o senderUid.
+ */
+export function sanitizeCustomMessage(
+  raw: unknown,
+  senderUid: string,
+  senderName: string,
+): RoomCustomMessage | null {
+  if (!raw || typeof raw !== 'object' || !isValidUid(senderUid)) return null;
+  const m = raw as Record<string, unknown>;
+  const name = cleanText(senderName, 20, 'Usuário');
+  switch (m.kind) {
+    case 'room-admins': {
+      if (!Array.isArray(m.uids)) return null;
+      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u)))].slice(0, 20);
+      return { kind: 'room-admins', uids };
+    }
+    case 'seat-count': {
+      const count = boundedInt(m.count, 1, 15);
+      return count !== null && [4, 8, 12, 15].includes(count) ? { kind: 'seat-count', count } : null;
+    }
+    case 'youtube': {
+      if (typeof m.videoId !== 'string' || !YOUTUBE_ID_RE.test(m.videoId)) return null;
+      return { kind: 'youtube', videoId: m.videoId, title: cleanText(m.title, 80, 'Vídeo da sala'), startedAt: clampAt(m.startedAt) };
+    }
+    case 'wheel': {
+      if (!Array.isArray(m.names)) return null;
+      const names = m.names.map((n) => cleanText(n, 20)).filter(Boolean).slice(0, 30);
+      const winner = cleanText(m.winner, 20);
+      return names.length > 0 && winner ? { kind: 'wheel', names, winner } : null;
+    }
+    case 'bullet': {
+      const text = cleanText(m.text, 60);
+      return text ? { kind: 'bullet', text, name } : null;
+    }
+    case 'seat-theme':
+      return typeof m.theme === 'string' && SEAT_THEMES.has(m.theme)
+        ? { kind: 'seat-theme', theme: m.theme }
+        : null;
+    case 'cinema':
+      return typeof m.on === 'boolean' ? { kind: 'cinema', on: m.on } : null;
+    case 'room-blacklist': {
+      if (!Array.isArray(m.list)) return null;
+      const now = Date.now();
+      const list = m.list
+        .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
+        .filter((b) => isValidUid(b.uid) && b.uid !== '1')
+        .map((b) => ({
+          uid: b.uid as string,
+          name: cleanText(b.name, 20, 'Usuário'),
+          until: Math.min(Math.max(Number(b.until) || 0, 0), now + 31 * 86_400_000),
+        }))
+        .filter((b) => b.until > now)
+        .slice(0, 100);
+      return { kind: 'room-blacklist', list };
+    }
+    case 'room-mute':
+      return isValidUid(m.uid) && m.uid !== '1' && typeof m.muted === 'boolean'
+        ? { kind: 'room-mute', uid: m.uid, muted: m.muted }
+        : null;
+    case 'stage-mode':
+      return typeof m.inviteOnly === 'boolean' ? { kind: 'stage-mode', inviteOnly: m.inviteOnly } : null;
+    case 'ludo-state': {
+      // Estado do jogo: objeto limitado (o motor já limita o payload);
+      // a autorização (só o dono da sala) é conferida na tela.
+      if (!m.state || typeof m.state !== 'object' || Array.isArray(m.state)) return null;
+      try {
+        if (JSON.stringify(m.state).length > 8192) return null;
+      } catch { return null; }
+      return { kind: 'ludo-state', state: m.state };
+    }
+    case 'ludo-roll':
+      return { kind: 'ludo-roll', uid: senderUid };
+    case 'ludo-move': {
+      const token = boundedInt(m.token, 0, 3);
+      return token === null ? null : { kind: 'ludo-move', uid: senderUid, token };
+    }
+    case 'ludo-quit':
+      return { kind: 'ludo-quit', uid: senderUid };
+    case 'ludo-close':
+      return { kind: 'ludo-close' };
+    case 'lucky-bag': {
+      const total = boundedInt(m.total, 1, 100_000);
+      const parts = boundedInt(m.parts, 1, 100);
+      if (total === null || parts === null || parts > total) return null;
+      return { kind: 'lucky-bag', id: cleanId(m.id), fromUid: senderUid, fromName: name, total, parts };
+    }
+    case 'lucky-grab':
+      return { kind: 'lucky-grab', bagId: cleanId(m.bagId), uid: senderUid, name };
+    case 'lucky-result': {
+      const amount = boundedInt(m.amount, 1, 100_000);
+      if (amount === null || !isValidUid(m.uid)) return null;
+      return { kind: 'lucky-result', bagId: cleanId(m.bagId), uid: m.uid, amount };
+    }
+    default:
+      return null;
+  }
 }

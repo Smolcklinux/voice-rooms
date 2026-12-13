@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   REPORT_REASONS,
@@ -38,7 +39,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   const [filter, setFilter] = useState<Filter>('todas');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
 
   useEffect(() => {
     void listReportsFromCloud().then((cloud) => {
@@ -52,10 +53,6 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   const refreshLocal = () => {
     setReports((cur) => {

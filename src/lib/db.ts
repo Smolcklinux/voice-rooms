@@ -130,33 +130,9 @@ export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promi
     // da staff. Sem a migração, cai para o caminho antigo (compatível).
     const rpc = await sb.rpc('admin_remove_user_photos', { p_target_uid: Number(uid) });
     if (!rpc.error) return rpc.data === true;
-    if (!rpcMissing(rpc.error)) return false;
-    const { data, error } = await sb
-      .from('profiles')
-      .update({
-        avatar_url: null,
-        cover_photos: [],
-        photo_removed_at: new Date().toISOString(),
-        photo_removed_by: Number(byUid),
-      })
-      .eq('uid', Number(uid))
-      .select('uid');
-    if (error || !Array.isArray(data) || data.length === 0) return false;
-    // Retratos antigos (best-effort): posts do Momento e visitantes.
-    try {
-      await sb.from('moments_posts').update({ avatar_url: null }).eq('uid', Number(uid));
-    } catch {
-      // ignora — a foto principal já saiu
-    }
-    try {
-      await sb
-        .from('profile_visits')
-        .update({ visitor_avatar_url: null })
-        .eq('visitor_uid', Number(uid));
-    } catch {
-      // ignora
-    }
-    return true;
+    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
+    // na tabela — o caminho antigo furava a sessão verificada da staff.
+    return false;
   } catch {
     return false;
   }
@@ -1898,9 +1874,7 @@ export async function updateReportStatusOnCloud(
   const sb = getSupabase();
   if (!sb || id.startsWith('local-')) return;
   try {
-    const rpc = await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb.from('reports').update({ status }).eq('id', id);
+    await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
   } catch {
     // ignora
   }
@@ -2298,24 +2272,9 @@ export async function hideMomentOnCloud(
       p_reason: reason?.slice(0, 300) ?? null,
     });
     if (!rpc.error) return rpc.data === true;
-    if (!rpcMissing(rpc.error)) return false;
-    const { data: author } = await sb
-      .from('moments_posts')
-      .select('uid')
-      .eq('id', postId)
-      .maybeSingle();
-    if (!author || isAppOwner((author as { uid: number }).uid)) return false;
-    const { data, error } = await sb
-      .from('moments_posts')
-      .update({
-        hidden_at: new Date().toISOString(),
-        hidden_by: Number(byUid),
-        hidden_reason: reason?.slice(0, 300) ?? null,
-      })
-      .eq('id', postId)
-      .is('hidden_at', null)
-      .select('id');
-    return !error && Array.isArray(data) && data.length > 0;
+    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
+    // na tabela — o caminho antigo furava a sessão verificada da staff.
+    return false;
   } catch {
     return false;
   }
@@ -2333,20 +2292,9 @@ export async function restoreMomentOnCloud(postId: string, byUid: string): Promi
       p_reason: null,
     });
     if (!rpc.error) return rpc.data === true;
-    if (!rpcMissing(rpc.error)) return false;
-    const { data: author } = await sb
-      .from('moments_posts')
-      .select('uid')
-      .eq('id', postId)
-      .maybeSingle();
-    if (!author || isAppOwner((author as { uid: number }).uid)) return false;
-    const { data, error } = await sb
-      .from('moments_posts')
-      .update({ hidden_at: null, hidden_by: null, hidden_reason: null })
-      .eq('id', postId)
-      .not('hidden_at', 'is', null)
-      .select('id');
-    return !error && Array.isArray(data) && data.length > 0;
+    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
+    // na tabela — o caminho antigo furava a sessão verificada da staff.
+    return false;
   } catch {
     return false;
   }
@@ -2383,32 +2331,6 @@ async function listMomentCommentsMap(
     // sem a tabela (migração 017 ainda não aplicada): comentários vazios
   }
   return map;
-}
-
-/** Comentários de um post na nuvem, mais antigos primeiro. Null = sem Supabase/falha. */
-export async function listMomentCommentsOnCloud(
-  postId: string,
-): Promise<import('./social').MomentComment[] | null> {
-  const sb = getSupabase();
-  if (!sb || postId.startsWith('local-')) return null;
-  try {
-    const { data, error } = await sb
-      .from('moment_comments')
-      .select('*')
-      .eq('post_id', postId)
-      .order('created_at', { ascending: true })
-      .limit(200);
-    if (error || !data) return null;
-    return (data as DbMomentCommentRow[]).map((r) => ({
-      id: r.id,
-      uid: String(r.uid),
-      name: cleanText(r.display_name, 20, 'Usuário'),
-      text: cleanText(r.body, 500),
-      at: Date.parse(r.created_at) || Date.now(),
-    }));
-  } catch {
-    return null;
-  }
 }
 
 /**
@@ -2925,13 +2847,6 @@ export async function getBanStatus(uid: string): Promise<BanInfo | null> {
   }
 }
 
-/** Protocolo de banimento no formato do modelo: FL- + 5 dígitos. */
-function newBanProtocol(): string {
-  const bytes = new Uint32Array(1);
-  crypto.getRandomValues(bytes);
-  return `FL-${10000 + (bytes[0] % 90000)}`;
-}
-
 /**
  * Bane/suspende um usuário (painel /pn): grava data/hora, motivo, quem
  * baniu, duração e protocolo. `durationDays` null/undefined = permanente;
@@ -2951,11 +2866,9 @@ export async function setBanOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   const bannedAt = Date.now();
-  const bannedUntil =
-    durationDays != null && durationDays > 0 ? bannedAt + durationDays * 86_400_000 : null;
   try {
     // Migração 025: ban só pela função com sessão Google verificada
-    // (UID 1–3, painel ativo, hierarquia). Sem a migração, caminho antigo.
+    // (UID 1–3, painel ativo, hierarquia).
     const rpc = await sb.rpc('admin_set_ban', {
       p_target_uid: Number(uid),
       p_reason: reason.slice(0, 500),
@@ -2979,33 +2892,8 @@ export async function setBanOnCloud(
         protocol: row.ban_protocol ?? undefined,
       };
     }
-    if (!rpcMissing(rpc.error)) return null;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const protocol = newBanProtocol();
-      const { data, error } = await sb
-        .from('profiles')
-        .update({
-          banned_at: new Date(bannedAt).toISOString(),
-          banned_until: bannedUntil != null ? new Date(bannedUntil).toISOString() : null,
-          ban_reason: reason.slice(0, 500),
-          banned_by: Number(byUid),
-          ban_protocol: protocol,
-        })
-        .eq('uid', Number(uid))
-        .select('uid');
-      if (!error && Array.isArray(data) && data.length > 0) {
-        return {
-          uid: String(uid),
-          bannedAt,
-          bannedUntil,
-          reason: reason.slice(0, 500),
-          bannedBy: String(byUid),
-          protocol,
-        };
-      }
-      // 23505 = protocolo repetido: sorteia outro. Outro erro: desiste.
-      if (!error || (error as { code?: string }).code !== '23505') return null;
-    }
+    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
+    // na tabela — o caminho antigo furava a sessão verificada da staff.
     return null;
   } catch {
     return null;
@@ -3021,19 +2909,9 @@ export async function clearBanOnCloud(uid: string, byUid: string): Promise<boole
   try {
     const rpc = await sb.rpc('admin_clear_ban', { p_target_uid: Number(uid) });
     if (!rpc.error) return rpc.data === true;
-    if (!rpcMissing(rpc.error)) return false;
-    const { data, error } = await sb
-      .from('profiles')
-      .update({
-        banned_at: null,
-        banned_until: null,
-        ban_reason: null,
-        banned_by: null,
-        ban_protocol: null,
-      })
-      .eq('uid', Number(uid))
-      .select('uid');
-    return !error && Array.isArray(data) && data.length > 0;
+    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
+    // na tabela — o caminho antigo furava a sessão verificada da staff.
+    return false;
   } catch {
     return false;
   }
@@ -3190,27 +3068,7 @@ export async function createAdminGrant(input: {
         error: msg || 'Não consegui entregar. Tente de novo.',
       };
     }
-    const { data, error } = await sb
-      .from('admin_grants')
-      .insert({
-        to_uid: Number(input.toUid),
-        kind: input.kind,
-        item_id: input.itemId ?? null,
-        amount: input.amount ?? null,
-        duration_days: input.durationDays ?? null,
-        created_by: Number(input.createdBy),
-      })
-      .select('*')
-      .single();
-    if (error || !data) {
-      return {
-        ok: false,
-        error:
-          (error as { message?: string } | null)?.message ??
-          'Não consegui entregar. A migração do painel já foi aplicada no Supabase?',
-      };
-    }
-    return { ok: true, grant: toAdminGrant(data as DbGrantRow) };
+    return { ok: false, error: 'A entrega pelo painel não está ativa no servidor. Nada foi enviado.' };
   } catch {
     return { ok: false, error: 'Não consegui entregar (sem rede?). Confira a internet e tente de novo.' };
   }

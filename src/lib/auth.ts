@@ -13,7 +13,7 @@ import {
 } from './db';
 import { remapLocalUid } from './uidAdoption';
 import { getSupabase } from './supabase';
-import { LEGAL_VERSION } from './legal';
+import { LEGAL_VERSION } from './legalVersion';
 import { syncTermsAcceptance } from './db';
 
 /**

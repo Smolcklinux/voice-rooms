@@ -1,3 +1,4 @@
+import { memo } from 'react';
 import { Icon } from './icons';
 import type { IconName } from './icons';
 
@@ -12,7 +13,7 @@ const TABS: { id: TabId; label: string; icon: IconName; testId: string }[] = [
   { id: 'eu', label: 'Eu', icon: 'user', testId: 'nav-eu' },
 ];
 
-export default function BottomNav({
+export default memo(function BottomNav({
   tab,
   onTab,
   mensagemBadge,
@@ -23,8 +24,8 @@ export default function BottomNav({
   mensagemBadge?: number;
 }) {
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-40 border-t border-paper/10 bg-ink/95 backdrop-blur">
-      <div className="mx-auto flex max-w-3xl items-stretch justify-around px-2 pb-2 pt-1.5">
+    <nav className="pointer-events-none fixed bottom-0 left-0 right-0 z-40 px-3 pb-3">
+      <div className="bottom-nav-pill pointer-events-auto mx-auto flex max-w-md items-stretch justify-around rounded-[26px] px-1.5 py-1.5">
         {TABS.map((t) => {
           const active = tab === t.id;
           const badge = t.id === 'mensagem' ? (mensagemBadge ?? 0) : 0;
@@ -33,8 +34,8 @@ export default function BottomNav({
               key={t.id}
               data-testid={t.testId}
               onClick={() => onTab(t.id)}
-              className={`relative flex w-16 flex-col items-center gap-0.5 rounded-xl py-1 text-[11px] font-bold active:scale-95 ${
-                active ? 'text-paper' : 'text-faint/50'
+              className={`relative flex w-16 flex-col items-center gap-0.5 rounded-[20px] py-1.5 text-[11px] font-bold transition active:scale-95 ${
+                active ? 'bottom-nav-active text-paper' : 'text-faint/55'
               }`}
               aria-current={active ? 'page' : undefined}
             >
@@ -53,4 +54,4 @@ export default function BottomNav({
       </div>
     </nav>
   );
-}
+});

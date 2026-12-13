@@ -32,19 +32,20 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/70 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/75 backdrop-blur-[3px]"
       onClick={onClose}
       role="button"
       aria-label="Fechar animação do presente"
     >
       <div
-        className={`relative h-[78vh] w-full max-w-3xl overflow-hidden ${isBig ? 'fx-gold-frame' : ''}`}
+        className={`relative h-[82vh] w-full max-w-3xl overflow-hidden rounded-[32px] ring-1 ring-paper/15 ${isBig ? 'fx-gold-frame' : ''}`}
+        style={{ background: `radial-gradient(90% 62% at 50% 38%, ${def?.color ?? '#7c3aed'}33, transparent 68%), linear-gradient(180deg, rgba(28,37,52,.72), rgba(11,15,22,.92))` }}
         onClick={(e) => e.stopPropagation()}
       >
         <GiftAnimation giftId={gift.event.giftId} />
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center px-6 pb-8 pt-16 text-center" style={{ background: 'linear-gradient(transparent, rgba(11,15,22,.88) 55%)' }}>
           <span className="rounded-full bg-inkdeep/60 px-4 py-1 text-xs font-bold tracking-wide text-mist ring-1 ring-paper/20">
-            {gift.event.giftName} • {price.toLocaleString('pt-BR')} moedas
+            {gift.event.giftName} • {price.toLocaleString('pt-BR')} ouros
           </span>
           <p className="mt-4 max-w-full truncate text-3xl font-black text-paper drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
             {gift.event.fromName}

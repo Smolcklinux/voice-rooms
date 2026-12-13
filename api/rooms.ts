@@ -64,7 +64,7 @@ function clientIp(req: VercelRequest): string {
 }
 
 export default function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 

@@ -156,7 +156,7 @@ function legacyEvent(type: PushType, title: string, body: string): PushEvent | n
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+  // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
   if (req.method === 'OPTIONS') {

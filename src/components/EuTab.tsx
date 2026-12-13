@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile, RoomInfo } from '../lib/types';
 import { levelFromXp } from '../lib/level';
-import { fetchMyRoom } from '../lib/roomsApi';
+import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
 import {
   getFollowCounts,
   getVisitCount,
@@ -27,7 +28,8 @@ import BlockedList from './BlockedList';
 import NotificationsPanel from './NotificationsPanel';
 import PrivacyPanel from './PrivacyPanel';
 import { loadNotifPrefs, pushStatus } from '../lib/push';
-import ModerationPanel from './ModerationPanel';
+// Perf: painel de moderação (só staff) carrega ao abrir.
+const ModerationPanel = lazy(() => import('./ModerationPanel'));
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
 import WalletPanel from './WalletPanel';
@@ -119,7 +121,7 @@ export default function EuTab({
   onGoMomento,
   onCreateRoom,
 }: EuTabProps) {
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
   const [showEditRoom, setShowEditRoom] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
@@ -173,10 +175,6 @@ export default function EuTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTick]);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   const openDeleteAccount = () => {
     setPanel('none');
@@ -256,8 +254,8 @@ export default function EuTab({
   ];
 
   return (
-    <div className="min-h-full bg-ink pb-24">
-      <header className="border-b border-paper/10 bg-ink/90">
+    <div className="tab-shell min-h-full pb-28">
+      <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold leading-tight text-paper">Eu</h1>
@@ -337,7 +335,7 @@ export default function EuTab({
               key={s.label}
               onClick={s.onClick}
               data-testid={`eu-stat-${s.label}`}
-              className="rounded-2xl bg-panel px-2 py-3 ring-1 ring-paper/10 active:scale-95"
+              className="tab-card rounded-3xl px-2 py-3 active:scale-95"
             >
               <p className="text-lg font-bold text-paper">{s.value.toLocaleString('pt-BR')}</p>
               <p className="mt-0.5 text-[11px] font-bold leading-tight text-faint">{s.label}</p>
@@ -349,7 +347,7 @@ export default function EuTab({
         <button
           onClick={() => setPanel('wallet')}
           data-testid="eu-wallet-card"
-          className="mt-4 flex w-full items-center gap-3 rounded-2xl bg-panel p-4 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+          className="tab-card mt-4 flex w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
         >
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
             <Icon name="wallet" size={20} />
@@ -364,7 +362,7 @@ export default function EuTab({
         </button>
 
         {/* grade 1: Nível, SVIP, Aristocracia, Família, Loja, CP, Medalha */}
-        <div className="mt-3 grid grid-cols-4 gap-2 rounded-2xl bg-panel p-3 ring-1 ring-paper/10">
+        <div className="tab-card mt-3 grid grid-cols-4 gap-2 rounded-3xl p-3">
           {grid1.map((s) => (
             <button
               key={s.id}
@@ -381,7 +379,7 @@ export default function EuTab({
         </div>
 
         {/* grade 2: Tarefas, Minha sala, Meus acessórios, Momento */}
-        <div className="mt-3 grid grid-cols-4 gap-2 rounded-2xl bg-panel p-3 ring-1 ring-paper/10">
+        <div className="tab-card mt-3 grid grid-cols-4 gap-2 rounded-3xl p-3">
           {grid2.map((s) => (
             <button
               key={s.id}
@@ -550,17 +548,17 @@ export default function EuTab({
               </span>
             </button>
             <button
-              onClick={() => { const on = localStorage.getItem('fallou.dnd') === '1'; localStorage.setItem('fallou.dnd', on ? '0' : '1'); setPanel('none'); }}
+              onClick={() => { const on = localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1'; localStorage.setItem(`fallou.dnd:${profile.uid}`, on ? '0' : '1'); setPanel('none'); }}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
             >
               <Icon name="bell" size={20} className="text-mist" />
               <span className="flex-1">
                 <span className="block font-bold text-paper">Não perturbe</span>
-                <span className="block text-sm text-faint/70">{localStorage.getItem('fallou.dnd') === '1' ? 'Ativado — sem aviso de mensagem nova' : 'Desativado'}</span>
+                <span className="block text-sm text-faint/70">{localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1' ? 'Ativado — sem aviso de mensagem nova' : 'Desativado'}</span>
               </span>
             </button>
             <button
-              onClick={() => onProfileChange({ ...profile, hideAge: !profile.hideAge })}
+              onClick={() => { const next = { ...profile, hideAge: !profile.hideAge }; onProfileChange(next); void syncProfile(next); }}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
             >
               <Icon name="shield" size={20} className="text-mist" />
@@ -1000,7 +998,7 @@ export default function EuTab({
         <PrivacyPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'moderation' && panelAccess.access && (
-        <ModerationPanel me={profile} onClose={() => setPanel('none')} />
+        <Suspense fallback={null}><ModerationPanel me={profile} onClose={() => setPanel('none')} /></Suspense>
       )}
       {panel === 'tasks' && (
         <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setPanel('none')} />

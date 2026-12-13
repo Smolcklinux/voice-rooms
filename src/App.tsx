@@ -17,8 +17,6 @@ import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
-import BannedScreen from './components/BannedScreen';
-import TermsGate from './components/TermsGate';
 import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
@@ -39,9 +37,6 @@ import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import { isAppOwner } from './lib/staff';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
-import AuthScreen from './components/AuthScreen';
-import CompleteProfile from './components/CompleteProfile';
-import PersonalityTest from './components/PersonalityTest';
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
@@ -57,6 +52,25 @@ const Festa = lazy(() => import('./components/Festa'));
 const EuTab = lazy(() => import('./components/EuTab'));
 const Momento = lazy(() => import('./components/Momento'));
 const Mensagem = lazy(() => import('./components/Mensagem'));
+// Perf: telas que a maioria das aberturas NÃO vê (login/cadastro com os
+// textos legais, completar cadastro, teste de personalidade, banido e
+// aceite de termos) só carregam quando aparecem — quem já está logado
+// não baixa esse peso no JavaScript inicial.
+const AuthScreen = lazy(() => import('./components/AuthScreen'));
+const CompleteProfile = lazy(() => import('./components/CompleteProfile'));
+const PersonalityTest = lazy(() => import('./components/PersonalityTest'));
+const BannedScreen = lazy(() => import('./components/BannedScreen'));
+const TermsGate = lazy(() => import('./components/TermsGate'));
+
+/** Tela de espera das telas lazy de abertura (mesmo visual do checkingGoogle). */
+function BootFallback({ text }: { text: string }) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
+      <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+      <p className="mt-2 text-sm text-faint/70">{text}</p>
+    </div>
+  );
+}
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
@@ -389,7 +403,7 @@ export default function App() {
       setDmUnreadTotal(totalUnread());
       window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));
       const contact = getContact(msg.fromUid);
-      if (localStorage.getItem('fallou.dnd') === '1') return;
+      if (localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1') return;
       setDmToast({
         fromUid: msg.fromUid,
         name: contact?.name ?? `UID ${msg.fromUid}`,
@@ -441,10 +455,11 @@ export default function App() {
   };
 
   const updateGold = (n: number) => {
-    setGold(n);
+    const safe = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    setGold(safe);
     const w = loadWallet();
-    saveWallet({ ...w, gold: Math.max(0, Math.floor(n)) });
-    if (profile) void syncGoldXp(profile.uid, n, profile.xp ?? 0);
+    saveWallet({ ...w, gold: safe });
+    if (profile) void syncGoldXp(profile.uid, safe, profile.xp ?? 0);
   };
 
   /** Soma XP ao perfil logado (nível/progresso, 100% local). */
@@ -680,6 +695,10 @@ export default function App() {
       if (isCalling()) endCall('mic-denied', target);
       return;
     }
+    if (!isCalling()) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     callStreamRef.current = stream;
     const peer = callPeerRef.current;
     if (!peer) {
@@ -774,14 +793,22 @@ export default function App() {
     });
   };
 
+  const acceptingCallRef = useRef(false);
   const acceptCall = async () => {
     const conn = callConnRef.current;
-    if (!conn || callUiRef.current.status !== 'ringing') return;
+    if (!conn || callUiRef.current.status !== 'ringing' || acceptingCallRef.current) return;
+    acceptingCallRef.current = true;
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
+      acceptingCallRef.current = false;
       endCall('mic-denied');
+      return;
+    }
+    acceptingCallRef.current = false;
+    if (callUiRef.current.status !== 'ringing' || callConnRef.current !== conn) {
+      stream.getTracks().forEach((t) => t.stop());
       return;
     }
     callStreamRef.current = stream;
@@ -812,6 +839,10 @@ export default function App() {
 
   // Kick do banimento: se cair na tela de banido no meio de uma chamada
   // 1 a 1, encerra a chamada também (a sala já desmonta sozinha).
+  useEffect(() => {
+    if (!profile && callUiRef.current.status !== 'idle') endCall('ended');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile]);
   useEffect(() => {
     if (banInfo && callUiRef.current.status !== 'idle') endCall('ended');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -865,34 +896,42 @@ export default function App() {
       );
     }
     return (
-      <AuthScreen
-        legacyName={legacyName}
-        onAuth={(p) => {
-          setProfile(p);
-          setView({ kind: 'lobby' });
-          setTab('planeta');
-        }}
-      />
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <AuthScreen
+          legacyName={legacyName}
+          onAuth={(p) => {
+            setProfile(p);
+            setView({ kind: 'lobby' });
+            setTab('planeta');
+          }}
+        />
+      </Suspense>
     );
   }
 
   // Banido (migração 020): a tela de banido substitui o app inteiro —
   // inclusive a sala aberta (desmontar a sala é o kick da voz).
   if (banInfo) {
-    return <BannedScreen ban={banInfo} onLogout={logout} />;
+    return (
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <BannedScreen ban={banInfo} onLogout={logout} />
+      </Suspense>
+    );
   }
 
   // Perfil incompleto (ex.: primeiro login com Google, sem gênero/idade/
   // nome): tela "Complete seu cadastro" antes de entrar no app. Sem pular.
   if (isProfileIncomplete(profile)) {
     return (
-      <CompleteProfile
-        profile={profile}
-        onComplete={(next) => {
-          updateProfile(next);
-          void syncProfile(next);
-        }}
-      />
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <CompleteProfile
+          profile={profile}
+          onComplete={(next) => {
+            updateProfile(next);
+            void syncProfile(next);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -900,14 +939,16 @@ export default function App() {
   // (conta antiga inclusive, uma única vez — depois o pet fica salvo).
   if (!profile.petId) {
     return (
-      <PersonalityTest
-        onDone={(petId) => {
-          try { localStorage.setItem('fallou.myPet', petId); } catch { /* ignora */ }
-          const next = { ...profile, petId };
-          updateProfile(next);
-          void syncProfile(next);
-        }}
-      />
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <PersonalityTest
+          onDone={(petId) => {
+            try { localStorage.setItem('fallou.myPet', petId); } catch { /* ignora */ }
+            const next = { ...profile, petId };
+            updateProfile(next);
+            void syncProfile(next);
+          }}
+        />
+      </Suspense>
     );
   }
 
@@ -915,13 +956,15 @@ export default function App() {
   void termsTick;
   if (needsTermsAcceptance(profile.uid)) {
     return (
-      <TermsGate
-        onAccept={() => {
-          recordTermsAcceptance(profile.uid);
-          setTermsTick((t) => t + 1);
-        }}
-        onLogout={logout}
-      />
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <TermsGate
+          onAccept={() => {
+            recordTermsAcceptance(profile.uid);
+            setTermsTick((t) => t + 1);
+          }}
+          onLogout={logout}
+        />
+      </Suspense>
     );
   }
 
@@ -1043,7 +1086,9 @@ export default function App() {
         <div className="toast-slide-down fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-3xl bg-panel2/95 shadow-2xl ring-1 ring-paper/20 backdrop-blur">
           <button
             onClick={() => {
+              if (dmToast.fromUid !== OFFICIAL_UID) setPendingDmUid(dmToast.fromUid);
               setDmToast(null);
+              setView({ kind: 'lobby' });
               setTab('mensagem');
               setDmUnreadTotal(totalUnread());
             }}

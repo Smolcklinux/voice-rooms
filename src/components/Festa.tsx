@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
@@ -41,7 +42,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [showCreate, setShowCreate] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showMyRoom, setShowMyRoom] = useState<RoomInfo | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
 
   const [roomName, setRoomName] = useState('');
   const [roomTopic, setRoomTopic] = useState(ROOM_THEMES[0].topic);
@@ -55,9 +56,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [creating, setCreating] = useState(false);
   // Sala própria vista pelo banco (null = nenhuma; undefined = modo local).
   const [myRoomOnline, setMyRoomOnline] = useState<RoomInfo | null | undefined>(undefined);
+  // Reparo da sala só-local: uma tentativa por abertura da aba (o polling
+  // de 5 s não pode ficar tentando gravar na nuvem sem parar).
+  const repairTriedRef = useRef(false);
 
   const load = async (silent = false) => {
     if (!silent) setLoading(true);
+    try {
     const [all, mine, totals] = await Promise.all([
       fetchRooms(),
       isSupabaseConfigured() ? fetchMyRoom(profile.uid) : Promise.resolve(undefined),
@@ -68,7 +73,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     // Sala criada só neste aparelho (nuvem falhou na criação): tenta gravar
     // na nuvem com o mesmo código antes que o usuário perceba que o código
     // não funciona em outro aparelho.
-    if (mine === null && isSupabaseConfigured()) {
+    if ((mine === null || (mine && !mine.dbId)) && isSupabaseConfigured() && !repairTriedRef.current) {
+      repairTriedRef.current = true;
       const repaired = await repairMyRoom(profile.uid);
       if (repaired) {
         setMyRoomOnline(repaired);
@@ -77,7 +83,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       }
     }
     if (totals) setGiftTotals(totals);
-    if (!silent) setLoading(false);
+    } catch {
+      // lista atual continua na tela; o próximo refresh tenta de novo
+    } finally {
+      if (!silent) setLoading(false);
+    }
   };
 
   useEffect(() => {
@@ -129,10 +139,6 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   /** Sala que este usuário já criou (limite de 1 sala por usuário). */
   const myRoom = (): RoomInfo | null => {
@@ -227,9 +233,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   const level = levelFromXp(profile.xp ?? 0);
 
+  const blockedUids = loadBlockedUids();
   const filtered = rooms
-    // Salas de quem eu bloqueei não aparecem (nem por código, nem na lista).
-    .filter((r) => !loadBlockedUids().has(r.hostUid ?? ''))
+    // Salas de quem eu bloqueei não aparecem; sala privada só aparece
+    // para o dono (as locais de outra conta neste aparelho ficam fora).
+    .filter((r) => !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
     .filter(
       (r) =>
         (r.name.toLowerCase().includes(search.toLowerCase()) ||
@@ -255,9 +263,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     }`;
 
   return (
-    <div className="min-h-full bg-ink pb-24">
+    <div className="tab-shell min-h-full pb-28">
       {/* topo */}
-      <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
+      <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <Pet size={40} />
           <div className="min-w-0 flex-1">
@@ -300,7 +308,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
         {/* busca + código */}
         <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <div className="flex flex-1 items-center gap-2 rounded-xl bg-panel px-3 ring-1 ring-paper/10 focus-within:ring-paper/40">
+          <div className="tab-card flex flex-1 items-center gap-2 rounded-2xl px-3 focus-within:ring-2 focus-within:ring-brand/60">
             <span className="text-faint/50">
               <Icon name="search" size={18} />
             </span>
@@ -360,7 +368,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             >
               <Ludo />
             </Suspense>
-            <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+            <div className="tab-card mt-3 flex items-center gap-3 rounded-3xl px-4 py-4">
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-paper/10 text-mist">
                 <Icon name="gamepad" size={22} />
               </span>
@@ -422,7 +430,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   <button
                     key={room.code}
                     onClick={() => onJoin(room, room.hostUid === profile.uid)}
-                    className="overflow-hidden rounded-2xl bg-panel text-left ring-1 ring-paper/10 transition active:scale-[0.98]"
+                    className="tab-card overflow-hidden rounded-3xl text-left transition active:scale-[0.98]"
                   >
                     {/* capa: selo com inicial na cor da sala */}
                     <div

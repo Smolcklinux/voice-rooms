@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   ACCESSORY_CATEGORIES,
@@ -43,7 +44,7 @@ export default function AccessoriesPanel({
   const [tab, setTab] = useState(ACCESSORY_CATEGORIES[0].id);
   const [state, setState] = useState<AccessoriesState>(() => loadAccessories());
   const [showFaq, setShowFaq] = useState(false);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast();
   const level = levelFromXp(profile.xp ?? 0).level;
 
   useEffect(() => {
@@ -58,10 +59,6 @@ export default function AccessoriesPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
-  };
 
   const category = ACCESSORY_CATEGORIES.find((c) => c.id === tab) ?? ACCESSORY_CATEGORIES[0];
 

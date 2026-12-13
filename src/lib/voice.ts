@@ -5,7 +5,7 @@ import { randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
 import { isAppOwner } from './staff';
-import { sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction } from './wireGuard';
+import { sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction , sanitizeCustomMessage } from './wireGuard';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -43,7 +43,7 @@ interface EngineCallbacks {
   onGift: (event: GiftEvent) => void;
   /** Reação com emoji recebida de alguém na sala. */
   onReaction?: (event: { emoji: string; fromName: string; fromPeerId: string; animId?: string }) => void;
-  onCustom?: (msg: RoomCustomMessage) => void;
+  onCustom?: (msg: RoomCustomMessage, senderUid: string) => void;
   /** O host negou a subida ao palco (palco cheio). */
   onStageDenied: () => void;
   /** O host me tirou do palco (voltei para a plateia). */
@@ -491,22 +491,30 @@ export class VoiceEngine {
       }
       case 'custom': {
         if (!this.wireRateOk(fromId, 'custom', 30, 10_000)) break;
-        if (msg.data && typeof msg.data === 'object') this.cb.onCustom?.(msg.data);
+        const senderMeta = this.peers.get(fromId)?.meta;
+        if (!senderMeta) break;
+        const cleanCustom = sanitizeCustomMessage(msg.data, senderMeta.uid, senderMeta.name);
+        if (cleanCustom) this.cb.onCustom?.(cleanCustom, senderMeta.uid);
         break;
       }
       case 'mute': {
+        // Só o host (ou o UID 1) manda silenciar: antes qualquer
+        // participante com cliente modificado mutava/expulsava os outros.
+        if (fromId !== this.hostId && this.peers.get(fromId)?.meta.uid !== '1') break;
         // Imunidade do UID 1: o cliente do dono do app ignora ordem de
         // silenciar vinda de qualquer um (host, staff ou cliente modificado).
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) this.setMic(false, true);
         break;
       }
       case 'kick': {
+        if (fromId !== this.hostId && this.peers.get(fromId)?.meta.uid !== '1') break;
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.cb.onKicked();
         }
         break;
       }
       case 'stage-remove': {
+        if (fromId !== this.hostId && this.peers.get(fromId)?.meta.uid !== '1') break;
         if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
@@ -553,6 +561,7 @@ export class VoiceEngine {
         break;
       }
       case 'seat-invite-cancel': {
+        if (fromId !== this.hostId) break;
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite-cancel', peerId: fromId });
         }
@@ -667,7 +676,7 @@ export class VoiceEngine {
 
   sendCustom(data: RoomCustomMessage): void {
     this.broadcast({ type: 'custom', data });
-    this.cb.onCustom?.(data);
+    this.cb.onCustom?.(data, this.profile.uid);
   }
 
   /**

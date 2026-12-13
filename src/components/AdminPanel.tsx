@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
   OFFICIAL_UID,
@@ -105,7 +105,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CloudContact[]>([]);
   const [target, setTarget] = useState<CloudContact | null>(null);
-  const [frameId, setFrameId] = useState(GRANTABLE_FRAMES[0]?.id ?? '');
+  const [frameId, setFrameId] = useState(() => GRANTABLE_FRAMES.find((i) => i.id !== 'frame-oficial' || me.uid === '1')?.id ?? '');
   const [frameDays, setFrameDays] = useState<number | undefined>(7);
   const [crystals, setCrystals] = useState('100');
   const [banReason, setBanReason] = useState('');
@@ -124,6 +124,20 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [adminSlots, setAdminSlots] = useState<AdminSlot[] | null>(null);
   const [newUid, setNewUid] = useState('');
   const [acting, setActing] = useState(false);
+  // Trava síncrona anti clique-duplo: o estado `acting` só vale no próximo
+  // render, e a reconferência de acesso (await) abria janela para a mesma
+  // ação rodar duas vezes (moldura/cristais duplicados, ban repetido).
+  const actingRef = useRef(false);
+  const claimActing = (): boolean => {
+    if (actingRef.current) return false;
+    actingRef.current = true;
+    setActing(true);
+    return true;
+  };
+  const releaseActing = (): void => {
+    actingRef.current = false;
+    setActing(false);
+  };
   const [notice, setNotice] = useState('');
   // Sessão Google verificada neste aparelho: sem ela, trocar ID, enviar
   // diamantes/moldura e banir são recusados pelo banco (020/025). Era o
@@ -223,14 +237,20 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     const q = query.trim();
     if (!q || searching) return;
     setSearching(true);
-    let found = (await searchProfilesOnCloud(q)) ?? [];
+    let found: CloudContact[] = [];
+    try {
+      found = (await searchProfilesOnCloud(q)) ?? [];
     // UID exato que a busca parcial não trouxe (ex.: perfil sem nome igual).
     if (/^\d+$/.test(q) && !found.some((c) => c.uid === q)) {
       const exact = await getProfileOnCloud(q);
       if (exact) found = [exact, ...found];
     }
+    } catch {
+      found = [];
+    } finally {
+      setSearching(false);
+    }
     setResults(found.filter((c) => c.uid !== OFFICIAL_UID));
-    setSearching(false);
     if (found.length === 0) showNotice('Nenhum usuário encontrado. Confira o UID ou o nome.');
   };
 
@@ -276,7 +296,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     if (!t || acting || !(await ensureAccess('full'))) return;
     const item = grantableFrames.find((i) => i.id === frameId);
     if (!item) return;
-    setActing(true);
+    if (!claimActing()) return;
     const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'frame',
@@ -284,7 +304,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       durationDays: frameDays,
       createdBy: me.uid,
     });
-    setActing(false);
+    releaseActing();
     if (!result.ok) {
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
@@ -309,14 +329,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       showNotice('Digite uma quantidade de diamantes maior que zero.');
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'crystals',
       amount,
       createdBy: me.uid,
     });
-    setActing(false);
+    releaseActing();
     if (!result.ok) {
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
@@ -346,9 +366,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setConfirmBan(true);
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const info = await setBanOnCloud(t.uid, reason, me.uid, banDays ?? null);
-    setActing(false);
+    releaseActing();
     setConfirmBan(false);
     if (!info) {
       showNotice('Não consegui banir. A migração 020 já foi aplicada no Supabase?');
@@ -364,9 +384,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const unban = async (u: BannedUser) => {
     if (acting || !(await ensureAccess('full'))) return;
-    setActing(true);
+    if (!claimActing()) return;
     const ok = await clearBanOnCloud(u.uid, me.uid);
-    setActing(false);
+    releaseActing();
     if (!ok) {
       showNotice('Não consegui desbanir. Tente de novo.');
       return;
@@ -400,9 +420,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setConfirmPhoto(true);
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const ok = await removeUserPhotosOnCloud(t.uid, me.uid);
-    setActing(false);
+    releaseActing();
     setConfirmPhoto(false);
     if (!ok) {
       showNotice('Não consegui remover. A migração 020 já foi aplicada no Supabase?');
@@ -425,9 +445,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setConfirmMomentId(post.id);
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const ok = await hideMomentOnCloud(post.id, me.uid);
-    setActing(false);
+    releaseActing();
     setConfirmMomentId('');
     if (!ok) {
       showNotice('Não consegui remover o momento. A migração 020 já foi aplicada no Supabase?');
@@ -446,9 +466,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const restoreMoment = async (post: MomentPost) => {
     const t = needTarget();
     if (!t || acting || !moderationGuard(t) || !(await ensureAccess('limited'))) return;
-    setActing(true);
+    if (!claimActing()) return;
     const ok = await restoreMomentOnCloud(post.id, me.uid);
-    setActing(false);
+    releaseActing();
     if (!ok) {
       showNotice('Não consegui restaurar o momento. Tente de novo.');
       return;
@@ -487,9 +507,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setConfirmPromote(true);
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const result = await promoteUserToAdminUid(t.uid, newUid);
-    setActing(false);
+    releaseActing();
     setConfirmPromote(false);
     if (!result.ok) {
       if (result.needsGoogle) setGoogleEmail(null);
@@ -539,14 +559,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setConfirmPanel(true);
       return;
     }
-    setActing(true);
+    if (!claimActing()) return;
     const result = await setAdminPanelRevokedOnCloud({
       targetUid: t.uid,
       revoked,
       reason: panelReason,
       byUid: me.uid,
     });
-    setActing(false);
+    releaseActing();
     setConfirmPanel(false);
     if (!result.ok) {
       showNotice(result.error);
@@ -949,6 +969,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         key={url}
                         src={url}
                         alt="Foto de capa do usuário"
+                        loading="lazy"
+                        decoding="async"
                         className="h-24 w-full rounded-2xl object-cover ring-1 ring-paper/10"
                       />
                     ))}
@@ -1003,6 +1025,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     <img
                       src={post.imageUrl}
                       alt="Foto do momento"
+                      loading="lazy"
+                      decoding="async"
                       className="h-16 w-16 shrink-0 rounded-xl object-cover ring-1 ring-paper/10"
                     />
                   )}
@@ -1057,23 +1081,34 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </p>
             <div className="mt-4 flex flex-col gap-2">
               <button
-                disabled={!target}
+                disabled={!target || target.uid === '1' || acting}
                 onClick={async () => {
-                  if (!target) return;
-                  const r = await adminNewRoomCode(target.uid);
-                  setNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code}` : (r.error ?? 'Erro ao gerar ID.'));
+                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
+                  if (!window.confirm(`Gerar um novo ID para a sala de ${target.name} (UID ${target.uid})? O código atual para de funcionar.`)) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminNewRoomCode(target.uid);
+                    showNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code}` : (r.error ?? 'Erro ao gerar ID.'));
+                  } finally {
+                    releaseActing();
+                  }
                 }}
                 className="rounded-2xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
               >
                 Gerar novo ID de sala
               </button>
               <button
-                disabled={!target || target.uid === '1'}
+                disabled={!target || target.uid === '1' || acting}
                 onClick={async () => {
-                  if (!target) return;
+                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
                   if (!window.confirm(`Deletar a sala de ${target.name} (UID ${target.uid})?`)) return;
-                  const r = await adminDeleteRoom(target.uid);
-                  setNotice(r.ok ? `Sala de ${target.name} deletada.` : (r.error ?? 'Erro ao deletar sala.'));
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminDeleteRoom(target.uid);
+                    showNotice(r.ok ? `Sala de ${target.name} deletada.` : (r.error ?? 'Erro ao deletar sala.'));
+                  } finally {
+                    releaseActing();
+                  }
                 }}
                 className="rounded-2xl bg-red-600 px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
               >

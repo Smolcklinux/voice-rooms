@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import {
@@ -26,14 +27,6 @@ import {
   type AccessoryItem,
 } from '../lib/accessories';
 import { loadMyRoom } from '../lib/profile';
-import {
-  DAILY_GIFT_GOAL,
-  DAILY_REWARD_GOLD,
-  claimDailyReward,
-  dailyRewardClaimed,
-  roomLevelFromTotals,
-} from '../lib/roomExtras';
-import { roomGiftTotals } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
@@ -235,27 +228,27 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
           {profile.name} (você) — UID {profile.uid}
         </p>
       </div>
-      <FamilyExtras />
+      <FamilyExtras uid={profile.uid} />
     </PanelShell>
   );
 }
 
-function FamilyExtras() {
-  const [announce, setAnnounce] = useState(() => { try { return localStorage.getItem('fallou.family.announce') ?? ''; } catch { return ''; } });
+function FamilyExtras({ uid }: { uid: string }) {
+  const [announce, setAnnounce] = useState(() => { try { return localStorage.getItem(`fallou.family.announce:${uid}`) ?? ''; } catch { return ''; } });
   const today = new Date().toISOString().slice(0, 10);
-  const [tasks, setTasks] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem('fallou.family.tasks') ?? '{}'); return r.day === today ? r.done ?? [] : []; } catch { return []; } });
-  const [claimed, setClaimed] = useState(() => { try { return localStorage.getItem('fallou.family.treasure') === today; } catch { return false; } });
+  const [tasks, setTasks] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem(`fallou.family.tasks:${uid}`) ?? '{}'); return r.day === today ? r.done ?? [] : []; } catch { return []; } });
+  const [claimed, setClaimed] = useState(() => { try { return localStorage.getItem(`fallou.family.treasure:${uid}`) === today; } catch { return false; } });
   const FAMILY_TASKS = ['Entrar numa sala de voz', 'Mandar um presente', 'Convidar um amigo para a família'];
   const toggle = (t: string) => {
     const next = tasks.includes(t) ? tasks.filter((x) => x !== t) : [...tasks, t];
     setTasks(next);
-    try { localStorage.setItem('fallou.family.tasks', JSON.stringify({ day: today, done: next })); } catch { /* ignora */ }
+    try { localStorage.setItem(`fallou.family.tasks:${uid}`, JSON.stringify({ day: today, done: next })); } catch { /* ignora */ }
   };
   return (
     <>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-bold text-paper">Anúncio da família</p>
-        <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem('fallou.family.announce', e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
+        <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem(`fallou.family.announce:${uid}`, e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-bold text-paper">Tarefas da família de hoje</p>
@@ -265,7 +258,7 @@ function FamilyExtras() {
             <span className={`text-sm font-bold ${tasks.includes(t) ? 'text-faint line-through' : 'text-paper'}`}>{t}</span>
           </button>
         ))}
-        <button disabled={tasks.length < 3 || claimed} onClick={() => { setClaimed(true); try { localStorage.setItem('fallou.family.treasure', today); } catch { /* ignora */ } }} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
+        <button disabled={tasks.length < 3 || claimed} onClick={() => { setClaimed(true); try { localStorage.setItem(`fallou.family.treasure:${uid}`, today); } catch { /* ignora */ } }} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
           {claimed ? 'Baú da família aberto hoje' : 'Abrir baú da família (complete as tarefas)'}
         </button>
       </div>
@@ -337,12 +330,8 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   );
   // Item com prazo escolhido aguardando a escolha da duração.
   const [durationItem, setDurationItem] = useState<(AccessoryItem & { category: string }) | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, showToast] = useToast(3000);
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 3000);
-  };
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop');
@@ -512,98 +501,6 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
           </div>
         </div>
       )}
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
-    </PanelShell>
-  );
-}
-
-/** Dinâmica: nível da sala e meta diária de presentes. */
-export function DynamicsPanel({
-  gold,
-  onGoldChange,
-  onClose,
-}: {
-  gold: number;
-  onGoldChange: (n: number) => void;
-  onClose: () => void;
-}) {
-  const [total, setTotal] = useState(() =>
-    loadReceivedGifts().reduce((s, g) => s + g.price, 0),
-  );
-  const [toast, setToast] = useState('');
-  const myCode = loadMyRoom();
-
-  useEffect(() => {
-    void roomGiftTotals().then((map) => {
-      if (!map || !myCode) return;
-      // Totais por sala (dbId) — sem o dbId local, soma tudo como aproximação.
-      let sum = 0;
-      for (const v of map.values()) sum += v.total;
-      if (sum > 0) setTotal(sum);
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const level = roomLevelFromTotals(total);
-  const claimed = myCode ? dailyRewardClaimed(myCode) : true;
-  const goalMet = total >= DAILY_GIFT_GOAL;
-
-  const claim = () => {
-    if (!myCode || !goalMet || claimed) return;
-    claimDailyReward(myCode);
-    onGoldChange(gold + DAILY_REWARD_GOLD);
-    setToast(`Meta batida! +${DAILY_REWARD_GOLD} ouros.`);
-    window.setTimeout(() => setToast(''), 2600);
-  };
-
-  return (
-    <PanelShell title="Dinâmica" onClose={onClose} testId="dynamics-back">
-      <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
-        <p className="text-4xl font-bold text-paper">Nv. {level.level}</p>
-        <p className="mt-1 text-sm font-bold text-faint">Nível da sua sala</p>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper/10">
-          <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
-        </div>
-        <p className="mt-2 text-xs text-mist">
-          {level.into} / {level.needed} ouros em presentes para o próximo nível
-        </p>
-      </div>
-
-      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-        <p className="font-bold text-paper">Meta diária da sala</p>
-        <p className="mt-1 text-sm text-faint/80">
-          Receba {DAILY_GIFT_GOAL} ouros em presentes e ganhe {DAILY_REWARD_GOLD} ouros.
-        </p>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-paper/10">
-          <div
-            className="h-full rounded-full bg-brand"
-            style={{ width: `${Math.min(100, Math.round((total / DAILY_GIFT_GOAL) * 100))}%` }}
-          />
-        </div>
-        <p className="mt-2 text-xs text-mist">
-          {Math.min(total, DAILY_GIFT_GOAL)} / {DAILY_GIFT_GOAL} ouros
-        </p>
-        <button
-          onClick={claim}
-          disabled={!goalMet || claimed || !myCode}
-          className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
-        >
-          {!myCode
-            ? 'Crie uma sala para participar'
-            : claimed
-              ? 'Recompensa de hoje já resgatada'
-              : goalMet
-                ? `Resgatar +${DAILY_REWARD_GOLD} ouros`
-                : 'Meta ainda não batida'}
-        </button>
-      </div>
-      <p className="mt-3 text-xs leading-relaxed text-faint/60">
-        Os valores vêm dos presentes registrados no app (locais e do Supabase quando configurado).
-      </p>
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}

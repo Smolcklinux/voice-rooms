@@ -63,16 +63,6 @@ export function saveGiftBag(uid: string, bag: BagGift[]): void {
   }
 }
 
-/** Evento do app entrega presente na bolsa do usuário. */
-export function addGiftToBag(uid: string, giftId: string, qty = 1, from = 'Evento'): BagGift[] {
-  const bag = loadGiftBag(uid);
-  const found = bag.find((b) => b.giftId === giftId);
-  if (found) found.qty += qty;
-  else bag.push({ giftId, qty, from });
-  saveGiftBag(uid, bag);
-  return bag;
-}
-
 /** Consome 1 presente da bolsa; devolve false se não tinha. */
 export function consumeBagGift(uid: string, giftId: string): boolean {
   const bag = loadGiftBag(uid);
