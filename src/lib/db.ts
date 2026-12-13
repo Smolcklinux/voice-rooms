@@ -3518,3 +3518,12 @@ export async function adminDeleteRoom(ownerUid: string): Promise<{ ok: boolean; 
   if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao deletar sala.' };
   return { ok: true };
 }
+
+/** /clear: apaga o histórico do canal oficial de todos. Só UID 1–3. */
+export async function adminClearOfficial(): Promise<{ ok: boolean; count?: number; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  const { data, error } = await sb.rpc('admin_clear_official');
+  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao limpar.' };
+  return { ok: true, count: Number(data ?? 0) };
+}

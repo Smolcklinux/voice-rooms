@@ -36,6 +36,7 @@ import {
   listMessages,
   markDirectMessagesRead,
   sendDirectMessage,
+  adminClearOfficial,
   subscribeDirectMessages,
 } from '../lib/db';
 import { canBroadcastOfficial, resolveAdminPanelAccess, adminRoleLabel, useAdminPanelAccess } from '../lib/admin';
@@ -791,6 +792,24 @@ function ThreadView({
     if (thread.kind === 'official') {
       const body = text.trim();
       if (!body || sendingOfficial) return;
+      if (body.toLowerCase() === '/clear') {
+        setText('');
+        if (!canBroadcastOfficial(profile.uid)) {
+          setOfficialStatus('Só UID 1, 2 e 3 podem usar o /clear.');
+          return;
+        }
+        setOfficialStatus('Limpando o canal oficial...');
+        void adminClearOfficial().then((r) => {
+          if (r.ok) {
+            try { localStorage.removeItem(OFFICIAL_SENT_KEY); } catch { /* ignora */ }
+            setMessages([]);
+            setOfficialStatus(`Canal oficial limpo para todos (${r.count ?? 0} mensagens apagadas).`);
+          } else {
+            setOfficialStatus(r.error ?? 'Não consegui limpar. Confira a conexão.');
+          }
+        });
+        return;
+      }
       if (body.toLowerCase() === '/pn') {
         setText('');
         // Confere de novo na hora: painel retirado não abre nada.
