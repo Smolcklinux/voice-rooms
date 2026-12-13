@@ -345,6 +345,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     try { return Number(localStorage.getItem(`fallou.seatCount.${room.code}`)) || 8; } catch { return 8; }
   });
   const [showRoomManage, setShowRoomManage] = useState(false);
+  const [audienceTab, setAudienceTab] = useState<'online' | 'membros' | 'admins'>('online');
   const [blacklist, setBlacklist] = useState<{ uid: string; name: string; until: number }[]>(() => {
     try {
       const raw = localStorage.getItem(`fallou.roomBlacklist.${room.code}`);
@@ -1405,7 +1406,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               return (
                 <div
                   key={seat}
-                  className="flex flex-col items-center"
+                  className={seat === 0 ? 'col-span-4 mx-auto flex w-24 flex-col items-center' : 'flex flex-col items-center'}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -1430,17 +1431,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[9px] font-black uppercase text-paper">Admin</span>
                     )}
                   </span>
-                  {p.meta.isHost && (
-                    <span className="mt-0.5 flex items-center justify-center gap-1 text-[10px] font-bold text-mist">
-                      <Icon name="home" size={10} />
-                      Dono da sala
-                    </span>
-                  )}
+                  {seat === 0 && <span className="mt-0.5 text-[10px] font-bold text-mist">Dono(a)</span>}
                 </div>
               );
             }
             return (
-              <div key={seat} className="relative flex flex-col items-center">
+              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-24 flex-col items-center' : 'relative flex flex-col items-center'}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
@@ -1455,37 +1451,30 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 >
                   <Icon name={locked ? 'lock' : 'armchair'} size={26} />
                 </button>
-                <span className="mt-1.5 text-xs font-bold text-faint/70">Nº{seat + 1}</span>
+                <span className="mt-1.5 text-xs font-bold text-faint/70">{seat === 0 ? 'Dono(a)' : `Nº${seat}`}</span>
               </div>
             );
           })}
         </div>
 
-        {/* plateia: poltroninhas com foto e nome de cada ouvinte */}
-        <div className="mt-3 rounded-3xl bg-inkdeep/50 px-3 py-3 ring-1 ring-paper/10">
-          <button onClick={() => setShowAudience(true)} className="flex w-full items-center gap-1.5 text-left active:scale-[0.99]" aria-label={`Plateia: ${audienceShown.length} ouvintes`}>
-            <Icon name="users" size={15} className="text-mist" />
-            <span className="text-sm font-bold text-paper">Plateia</span>
-            <span className="text-xs font-bold text-faint/70">{audienceShown.length} {audienceShown.length === 1 ? 'ouvinte' : 'ouvintes'}</span>
+        {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
+            contadores de online e membros à direita */}
+        <div className="mt-3 flex items-center gap-2 rounded-full bg-inkdeep/60 py-2 pl-3 pr-2 ring-1 ring-paper/10">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto">
+            {audienceShown.length === 0 && <span className="text-xs font-bold text-faint/60">Plateia vazia</span>}
+            {audienceShown.map((p) => (
+              <button key={p.meta.peerId} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="shrink-0 active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
+                <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+              </button>
+            ))}
+          </div>
+          <button onClick={() => { setAudienceTab('online'); setShowAudience(true); }} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-panel text-sm font-black text-paper ring-1 ring-paper/20 active:scale-90" aria-label="Quem está online">
+            {peers.length}
           </button>
-          {audienceShown.length === 0 ? (
-            <p className="mt-2 text-sm text-faint/60">Ninguém na plateia agora.</p>
-          ) : (
-            <div className="ux-snap-x -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-1">
-              {audienceShown.map((p) => (
-                <button key={p.meta.peerId} onClick={() => setSelectedPeer(p.meta.peerId)} className="flex w-[72px] shrink-0 flex-col items-center active:scale-95">
-                  <span className="relative flex flex-col items-center">
-                    <span className="flex h-12 w-12 items-end justify-center overflow-hidden rounded-t-[20px] rounded-b-md bg-panel ring-2 ring-paper/20">
-                      <AvatarBadge name={p.meta.name} color={p.meta.color} size={44} fontSize={17} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
-                    </span>
-                    <span className="h-2.5 w-14 rounded-b-xl rounded-t-sm bg-brand/70 ring-1 ring-paper/20" />
-                    <span className="flex w-12 justify-between px-1"><span className="h-1.5 w-1.5 rounded-full bg-paper/30" /><span className="h-1.5 w-1.5 rounded-full bg-paper/30" /></span>
-                  </span>
-                  <span className="mt-1 w-full truncate text-center text-[11px] font-bold text-paper">{p.meta.name}</span>
-                </button>
-              ))}
-            </div>
-          )}
+          <button onClick={() => { setAudienceTab('membros'); setShowAudience(true); }} className="flex h-10 w-10 shrink-0 flex-col items-center justify-center rounded-full bg-panel text-amber-300 ring-2 ring-amber-400/70 active:scale-90" aria-label="Membros da sala">
+            <Icon name="users" size={15} />
+            <span className="text-[9px] font-black leading-none">{members.length}</span>
+          </button>
         </div>
 
         {/* pedidos para subir no palco (só o host vê) */}
@@ -3069,7 +3058,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="users" size={20} />
-                Plateia ({audienceShown.length})
+                {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${members.length})` : 'Administradores'}
               </h3>
               <button
                 onClick={() => setShowAudience(false)}
@@ -3079,17 +3068,31 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 <Icon name="close" size={18} />
               </button>
             </div>
-            {audienceShown.length === 0 ? (
-              <p className="mt-3 text-sm leading-relaxed text-mist">
-                Ninguém na plateia agora — só quem está no palco.
-              </p>
+            <div className="mt-3 flex gap-2">
+              {([['online','Online'],['membros','Membros'],['admins','Administradores']] as const).map(([id,label]) => (
+                <button key={id} onClick={() => setAudienceTab(id)} className={`rounded-full px-3.5 py-1.5 text-xs font-bold ring-1 active:scale-95 ${audienceTab === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+              ))}
+            </div>
+            {audienceTab === 'membros' ? (
+              <div className="mt-3 space-y-2">
+                {members.length === 0 && <p className="text-sm text-mist">Ninguém segue esta sala ainda.</p>}
+                {members.map((m) => (
+                  <button key={m.uid} onClick={() => { setProfilePeer(m); setShowAudience(false); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]">
+                    <AvatarBadge name={m.name} color={m.color} size={36} fontSize={15} imageUrl={m.avatarUrl} />
+                    <span className="flex-1 truncate font-bold text-paper">{m.name}</span>
+                    <span className="text-xs font-bold text-faint/60">UID {m.uid}</span>
+                  </button>
+                ))}
+              </div>
+            ) : (audienceTab === 'admins' ? peers.filter((x) => x.meta.isHost || roomAdmins.includes(x.meta.uid)) : peers).length === 0 ? (
+              <p className="mt-3 text-sm leading-relaxed text-mist">Ninguém aqui agora.</p>
             ) : (
               <div className="mt-3 space-y-2">
-                {audienceShown.map((p) => (
+                {(audienceTab === 'admins' ? peers.filter((x) => x.meta.isHost || roomAdmins.includes(x.meta.uid)) : peers).map((p) => (
                   <button
                     key={p.meta.peerId}
                     onClick={() => {
-                      setSelectedPeer(p.meta.peerId);
+                      setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl });
                       setShowAudience(false);
                     }}
                     className="flex w-full items-center gap-3 rounded-xl bg-panel px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]"
