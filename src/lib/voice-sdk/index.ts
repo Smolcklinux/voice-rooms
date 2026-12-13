@@ -202,10 +202,12 @@ class FallouVoiceSdk implements VoiceSdk {
     // sem aprovação do host e sem trava de cadeira (só não tira ninguém
     // de uma cadeira ocupada — palco cheio continua palco cheio).
     if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
-      const seat = firstFreeSeat(
-        this.stageSeats(),
-        isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
-      );
+      const seat = !this.stageSeats().includes(0)
+        ? 0
+        : firstFreeSeat(
+            this.stageSeats(),
+            isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
+          );
       if (seat === null) {
         this.opts.cb.onStageDenied();
         return;
@@ -231,6 +233,10 @@ class FallouVoiceSdk implements VoiceSdk {
    */
   async takeSeat(seat: number): Promise<void> {
     if (this.stageSeats().includes(seat)) return;
+    if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+      this.opts.cb.onNotice?.('A cadeira do dono é só do dono da sala.');
+      return;
+    }
     if (this.locked.has(seat) && !isAppOwner(this.opts.profile.uid)) {
       this.opts.cb.onNotice?.('Este assento está trancado pelo host.');
       return;
@@ -303,8 +309,12 @@ class FallouVoiceSdk implements VoiceSdk {
     this.media?.leaveStage();
   }
 
+  private moderator = false;
+  setModerator(on: boolean): void { this.moderator = on; }
+  private get canModerate(): boolean { return this.opts.isHost || this.moderator || isAppOwner(this.opts.profile.uid); }
+
   lockSeat(seat: number, locked: boolean): void {
-    if (!this.opts.isHost) return;
+    if (!this.canModerate) return;
     if (locked) this.locked.add(seat);
     else this.locked.delete(seat);
     saveLockedSeats(this.opts.roomCode, [...this.locked]);
@@ -334,17 +344,17 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   hostMute(peerId: string): void {
-    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
+    if (!this.canModerate || this.targetIsOwner(peerId)) return;
     this.media?.hostMute(peerId);
   }
 
   hostKick(peerId: string): void {
-    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
+    if (!this.canModerate || this.targetIsOwner(peerId)) return;
     this.media?.hostKick(peerId);
   }
 
   removeFromStage(peerId: string): void {
-    if (!this.opts.isHost || this.targetIsOwner(peerId)) return;
+    if (!this.canModerate || this.targetIsOwner(peerId)) return;
     this.media?.removeFromStage(peerId);
   }
 
@@ -501,18 +511,18 @@ class FallouVoiceSdk implements VoiceSdk {
   private emit(): void {
     const base = this.lastEngineSnap;
     if (!base || !this.media || this.destroyed) return;
-    // Assento ocupado destranca sozinho.
-    const occupied = new Set(base.peers.filter((p) => p.meta.seat < 15).map((p) => p.meta.seat));
-    let lockedChanged = false;
-    for (const s of [...this.locked]) {
-      if (occupied.has(s)) {
-        this.locked.delete(s);
-        lockedChanged = true;
-      }
-    }
-    if (lockedChanged) saveLockedSeats(this.opts.roomCode, [...this.locked]);
 
-    const peers = base.peers.map((p) => {
+    // Sessão duplicada do mesmo usuário (ex.: celular + navegador):
+    // fica uma só, preferindo quem está no palco / eu mesmo — sem isso
+    // a pessoa pisca subindo e descendo para os outros.
+    const byUid = new Map<string, (typeof base.peers)[number]>();
+    for (const p of base.peers) {
+      const cur = byUid.get(p.meta.uid);
+      if (!cur) { byUid.set(p.meta.uid, p); continue; }
+      const score = (x: typeof p) => (x.meta.peerId === base.selfId ? 2 : 0) + (x.meta.onStage ? 1 : 0);
+      if (score(p) > score(cur)) byUid.set(p.meta.uid, p);
+    }
+    const peers = [...byUid.values()].map((p) => {
       const copy = { ...p, meta: { ...p.meta } };
       if (!this.seats.hasSeatEntry(copy.meta.uid)) return copy;
       const seat = this.seats.seatFor(copy.meta.uid);
@@ -539,7 +549,7 @@ class FallouVoiceSdk implements VoiceSdk {
       onStage: self?.meta.onStage ?? base.onStage,
       engine: this.engine,
       seatRequests: [...this.seats.requests],
-      seatPending: this.seats.myPending,
+      seatPending: this.seats.myPending && !(self?.meta.onStage ?? false),
       lockedSeats: [...this.locked],
       seatInvites: [...this.seats.invites],
       sentSeatInvites: [...this.seats.sentInvites],

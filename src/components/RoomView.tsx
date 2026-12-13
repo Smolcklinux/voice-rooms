@@ -375,6 +375,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const goldRef = useRef(gold);
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
+  useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); }, [isRoomAdmin]);
   // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
   const [showPk, setShowPk] = useState(false);
   const [pkOpponent, setPkOpponent] = useState<string | null>(null);
@@ -554,6 +555,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       onCustom: (msg) => {
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+        } else if (msg.kind === 'room-blacklist') {
+          setBlacklist(msg.list);
+          try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(msg.list)); } catch { /* ignora */ }
+          if (msg.list.some((b) => b.uid === profile.uid && b.until > Date.now()) && !isAppOwner(profile.uid)) {
+            showToast('Você foi banido desta sala');
+            onLeave();
+          }
         } else if (msg.kind === 'cinema') {
           setCinemaMode(msg.on);
           showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
@@ -792,8 +800,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   }, [pk]);
 
   const toggleSeatLock = (seat: number) => {
-    if (!isHost) {
-      showToast('Só o host pode trancar ou destrancar assentos.');
+    if (!isRoomAdmin) {
+      showToast('Só o dono ou admin da sala pode trancar cadeiras.');
       return;
     }
     const locked = lockedSeats.includes(seat);
@@ -837,7 +845,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
   /** Silenciar todos no palco (só o host): muta cada um pelo motor. */
   const muteAllOnStage = () => {
-    if (!isHost) return;
+    if (!isRoomAdmin) return;
     let n = 0;
     let ownerSkipped = false;
     for (const p of stage) {
@@ -870,6 +878,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const next = [...blacklist.filter((b) => b.uid !== uid), { uid, name, until: Date.now() + hours * 3600_000 }];
     setBlacklist(next);
     try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next)); } catch { /* ignora */ }
+    engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
     engineRef.current?.hostKick(peerId);
     showToast(`${name} foi banido desta sala por ${hours}h`);
   };
@@ -1503,7 +1512,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
                       : 'border-paper/25 bg-panel/50 text-mist'
                   }`}
-                  aria-label={locked ? `Assento Nº${seat + 1} trancado` : `Assento Nº${seat + 1} livre — tocar para subir`}
+                  aria-label={locked ? `Assento Nº${seat} trancado` : `Assento Nº${seat} livre — tocar para subir`}
                 >
                   <Icon name={locked ? 'lock' : 'armchair'} size={26} />
                 </button>
@@ -1535,7 +1544,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         </div>
 
         {/* pedidos para subir no palco (só o host vê) */}
-        {isHost && seatRequests.length > 0 && (
+        {isRoomAdmin && seatRequests.length > 0 && (
           <div className="mt-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/15">
             <p className="flex items-center gap-2 text-sm font-bold text-paper">
               <Icon name="users" size={16} />
@@ -1751,7 +1760,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         {OWNER_IMMUNITY_NOTICE}
                       </span>
                     )}
-                    {isHost && !isSelf && (
+                    {isRoomAdmin && !isSelf && (
                       <>
                         {!isAppOwner(p.meta.uid) && (
                         <button
@@ -1851,7 +1860,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         Você está na plateia — toque numa cadeira vazia para subir.
                       </span>
                     )}
-                    {isHost && !isSelf && !p.meta.onStage && (
+                    {isRoomAdmin && !isSelf && !p.meta.onStage && (
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-faint/70">Convidar para a cadeira:</span>
                         {[0, 1, 2, 3, 4, 5, 6, 7]
@@ -2093,7 +2102,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           seat={seatSheet.seat}
           peer={peers.find((p) => p.meta.peerId === seatSheet.peerId) ?? null}
           isSelf={seatSheet.peerId === snap?.selfId}
-          isHost={isHost}
+          isHost={isRoomAdmin}
           selfUid={profile.uid}
           locked={lockedSeats.includes(seatSheet.seat)}
           audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
@@ -2111,7 +2120,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
               seat,
             );
-            showToast(`Convite enviado para ${peer.meta.name} — cadeira Nº${seat + 1}`);
+            showToast(`Convite enviado para ${peer.meta.name} — cadeira Nº${seat}`);
           }}
           onCancelInvite={(uid) => {
             engineRef.current?.cancelSeatInvite(uid);
@@ -2933,7 +2942,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           gold={gold}
           peers={peers}
           leaderboard={leaderboard}
-          isHost={isHost}
+          isHost={isRoomAdmin}
           onClose={() => setShowInfo(false)}
           onEdit={() => {
             setShowInfo(false);

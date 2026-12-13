@@ -69,7 +69,8 @@ interface MemberRow {
 }
 
 export function firstFreeSeat(occupied: number[], locked: number[]): number | null {
-  for (let seat = 0; seat < 15; seat++) {
+  // Cadeira 0 é a do dono: nunca entra na escolha automática.
+  for (let seat = 1; seat < 15; seat++) {
     if (!occupied.includes(seat) && !locked.includes(seat)) return seat;
   }
   return null;
@@ -251,7 +252,7 @@ export class SeatStore {
    */
   async approve(uid: string, seatHint?: number): Promise<void> {
     if (!this.opts.isHost) return;
-    const seat = seatHint ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats());
+    const seat = (seatHint && seatHint > 0 ? seatHint : null) ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats());
     if (seat === null) {
       await this.reject(uid);
       return;
@@ -713,11 +714,7 @@ export class SeatStore {
     // mudam mySeat antes da escrita, então o eco do Realtime bate com
     // mySeat e não cai aqui. A migração 023 barra a escrita na origem;
     // isto protege enquanto ela não é aplicada.
-    if (
-      isAppOwner(this.opts.profile.uid) &&
-      this.mySeat !== null &&
-      row.seat !== this.mySeat
-    ) {
+    if (this.mySeat !== null && row.seat !== this.mySeat) {
       this.seatByUid.set(uid, this.mySeat);
       void this.repairMySeatRow();
       return;

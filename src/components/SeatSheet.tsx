@@ -81,7 +81,7 @@ export default function SeatSheet(props: SeatSheetProps) {
   // "Convidar": o host escolhe quem da plateia convidar PARA ESTA cadeira.
   const [pickingInvite, setPickingInvite] = useState(false);
 
-  const title = peer ? peer.meta.name : `Assento Nº${seat + 1}`;
+  const title = peer ? peer.meta.name : seat === 0 ? 'Cadeira do dono' : `Assento Nº${seat}`;
   const subtitle = peer
     ? peer.meta.seat < 8
       ? 'No palco'
@@ -104,7 +104,7 @@ export default function SeatSheet(props: SeatSheetProps) {
           <div className="min-w-0 flex-1">
             <p className="truncate text-base font-bold text-paper">{title}</p>
             <p className="text-xs text-faint/70">
-              {subtitle} • Cadeira Nº{seat + 1}
+              {subtitle} • Cadeira Nº{seat}
             </p>
           </div>
           <button
@@ -119,7 +119,7 @@ export default function SeatSheet(props: SeatSheetProps) {
         {pickingInvite ? (
           <div className="mt-5">
             <p className="text-sm font-bold text-paper">
-              Convidar alguém da plateia para a cadeira Nº{seat + 1}
+              Convidar alguém da plateia para a cadeira Nº{seat}
             </p>
             {audience.length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">
