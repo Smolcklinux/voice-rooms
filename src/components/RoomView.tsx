@@ -897,7 +897,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
     let sent = 0;
     for (const c of targets) {
-      const ok = await db.sendDirectMessage(profile.uid, c.uid, `📣 Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
+      const ok = await db.sendDirectMessage(profile.uid, c.uid, `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
       if (ok) sent += 1;
     }
     showToast(sent > 0 ? `Megafone enviado para ${sent} pessoas` : 'Megafone não chegou a ninguém agora');
