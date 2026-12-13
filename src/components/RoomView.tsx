@@ -358,6 +358,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [showLucky, setShowLucky] = useState(false);
   const [youtube, setYoutube] = useState<{ videoId: string; title: string } | null>(null);
   const [cinemaMode, setCinemaMode] = useState(false);
+  const [mutedUids, setMutedUids] = useState<string[]>([]);
+  const [inviteOnly, setInviteOnly] = useState(false);
   const [showYoutube, setShowYoutube] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
@@ -555,6 +557,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       onCustom: (msg) => {
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+        } else if (msg.kind === 'room-mute') {
+          setMutedUids((cur) => msg.muted ? [...new Set([...cur, msg.uid])] : cur.filter((u) => u !== msg.uid));
+          if (msg.uid === profile.uid && !isAppOwner(profile.uid)) {
+            if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
+            else showToast('Você foi desmutado, pode falar');
+          }
+        } else if (msg.kind === 'stage-mode') {
+          setInviteOnly(msg.inviteOnly);
+          engineRef.current?.setInviteOnly(msg.inviteOnly);
+          showToast(msg.inviteOnly ? 'Agora só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir');
         } else if (msg.kind === 'room-blacklist') {
           setBlacklist(msg.list);
           try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(msg.list)); } catch { /* ignora */ }
@@ -1162,6 +1174,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   };
 
   const toggleMic = () => {
+    if (!micOn && mutedUids.includes(profile.uid) && !isAppOwner(profile.uid)) {
+      showToast('Você foi mutado. Só o dono ou admin da sala pode te desmutar.');
+      return;
+    }
     const next = !micOn;
     setMicOn(next);
     engineRef.current?.setMic(next);
@@ -1765,13 +1781,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         {!isAppOwner(p.meta.uid) && (
                         <button
                           onClick={() => {
-                            engineRef.current?.hostMute(p.meta.peerId);
-                            showToast(`${p.meta.name} foi mutado`);
+                            const muted = !mutedUids.includes(p.meta.uid);
+                            setMutedUids((cur) => muted ? [...new Set([...cur, p.meta.uid])] : cur.filter((u) => u !== p.meta.uid));
+                            engineRef.current?.sendCustom({ kind: 'room-mute', uid: p.meta.uid, muted });
+                            if (muted) engineRef.current?.hostMute(p.meta.peerId);
+                            showToast(muted ? `${p.meta.name} foi mutado` : `${p.meta.name} foi desmutado`);
                           }}
                           className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold active:scale-95"
                         >
                           <Icon name="micOff" size={15} />
-                          Mutar
+                          {mutedUids.includes(p.meta.uid) ? 'Desmutar' : 'Mutar'}
                         </button>
                         )}
                         {p.meta.onStage && !isAppOwner(p.meta.uid) && (
@@ -2132,8 +2151,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               showToast(OWNER_IMMUNITY_NOTICE);
               return;
             }
-            engineRef.current?.hostMute(peerId);
-            showToast('Participante mutado');
+            if (target) {
+              const muted = !mutedUids.includes(target.meta.uid);
+              setMutedUids((cur) => muted ? [...new Set([...cur, target.meta.uid])] : cur.filter((u) => u !== target.meta.uid));
+              engineRef.current?.sendCustom({ kind: 'room-mute', uid: target.meta.uid, muted });
+              if (muted) engineRef.current?.hostMute(peerId);
+              showToast(muted ? 'Participante mutado' : 'Participante desmutado');
+            }
           }}
           onMuteSelf={toggleMic}
           onMuteAll={muteAllOnStage}
@@ -2489,8 +2513,22 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </div>
             <button onClick={muteAllOnStage} className="mt-4 flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
               <Icon name="micOff" size={18} className="text-mist" />
-              <span className="text-sm font-bold text-paper">Silenciar todos no palco</span>
+              <span className="text-sm font-bold text-paper">Mutar todos no palco</span>
             </button>
+            {isHost && (
+              <button
+                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir'); }}
+                className="mt-2 flex w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <span>
+                  <span className="block text-sm font-bold text-paper">Só convidados sobem no palco</span>
+                  <span className="block text-xs text-faint/70">{inviteOnly ? 'Ligado: dono/admin convida quem sobe.' : 'Desligado: qualquer um pode subir.'}</span>
+                </span>
+                <span className={`flex h-7 w-12 shrink-0 items-center rounded-full px-1 ${inviteOnly ? 'justify-end bg-brand' : 'justify-start bg-paper/15'}`}>
+                  <span className="h-5 w-5 rounded-full bg-paper" />
+                </span>
+              </button>
+            )}
             {isHost && (
               <>
                 <p className="mt-5 text-sm font-bold text-paper">Número de cadeiras</p>

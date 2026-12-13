@@ -211,6 +211,8 @@ export type RoomCustomMessage =
   | { kind: 'seat-theme'; theme: string }
   | { kind: 'cinema'; on: boolean }
   | { kind: 'room-blacklist'; list: { uid: string; name: string; until: number }[] }
+  | { kind: 'room-mute'; uid: string; muted: boolean }
+  | { kind: 'stage-mode'; inviteOnly: boolean }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
   | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };

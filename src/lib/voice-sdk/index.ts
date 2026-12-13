@@ -222,6 +222,10 @@ class FallouVoiceSdk implements VoiceSdk {
       }
       return;
     }
+    if (this.inviteOnly && !this.canModerate) {
+      this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
+      return;
+    }
     return this.seats.requestSeat();
   }
 
@@ -258,6 +262,10 @@ class FallouVoiceSdk implements VoiceSdk {
     // Já estou no palco: troco de cadeira direto (já fui aprovado).
     if (this.seats.mySeat !== null) {
       await this.seats.setMySeat(seat);
+      return;
+    }
+    if (this.inviteOnly && !this.canModerate) {
+      this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
       return;
     }
     return this.seats.requestSeat(seat);
@@ -311,6 +319,8 @@ class FallouVoiceSdk implements VoiceSdk {
 
   private moderator = false;
   setModerator(on: boolean): void { this.moderator = on; }
+  private inviteOnly = false;
+  setInviteOnly(on: boolean): void { this.inviteOnly = on; }
   private get canModerate(): boolean { return this.opts.isHost || this.moderator || isAppOwner(this.opts.profile.uid); }
 
   lockSeat(seat: number, locked: boolean): void {

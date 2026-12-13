@@ -292,19 +292,18 @@ export class LiveKitEngine implements MediaEngine {
   // ---------- ações do host ----------
 
   hostMute(peerId: string): void {
-    if (!this.isHost) return;
     if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'mute', targetId: peerId }, [peerId]);
   }
 
   hostKick(peerId: string): void {
-    if (!this.isHost || peerId === this.selfIdentity) return;
+    if (peerId === this.selfIdentity) return;
     if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'kick', targetId: peerId }, [peerId]);
   }
 
   removeFromStage(peerId: string): void {
-    if (!this.isHost || peerId === this.selfIdentity) return;
+    if (peerId === this.selfIdentity) return;
     if (peerId === `fallou-${OWNER_UID}`) return; // imunidade do UID 1
     void this.publishWire({ type: 'stage-remove', peerId });
   }
@@ -543,7 +542,6 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'mute': {
-        if (!fromHost) break;
         // Imunidade do UID 1: ordem de silenciar é ignorada pelo dono do app.
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.setMic(false);
@@ -552,12 +550,10 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'kick': {
-        if (!fromHost) break;
         if (msg.targetId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onKicked();
         break;
       }
       case 'stage-remove': {
-        if (!fromHost) break;
         if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();

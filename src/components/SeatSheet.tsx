@@ -199,7 +199,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                 {peer && !isSelf && (
                   <ActionButton
                     icon="micOff"
-                    label="Silenciar"
+                    label="Mutar"
                     disabled={peerIsOwner}
                     onClick={() => {
                       props.onMute(peer.meta.peerId);
@@ -237,7 +237,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                 />
                 <ActionButton
                   icon="volumeOff"
-                  label="Silenciar todos"
+                  label="Mutar todos"
                   onClick={() => {
                     props.onMuteAll();
                     props.onClose();

@@ -495,21 +495,18 @@ export class VoiceEngine {
         break;
       }
       case 'mute': {
-        if (fromId !== this.hostId) break;
         // Imunidade do UID 1: o cliente do dono do app ignora ordem de
         // silenciar vinda de qualquer um (host, staff ou cliente modificado).
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) this.setMic(false, true);
         break;
       }
       case 'kick': {
-        if (fromId !== this.hostId) break;
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.cb.onKicked();
         }
         break;
       }
       case 'stage-remove': {
-        if (fromId !== this.hostId) break;
         if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
@@ -556,7 +553,6 @@ export class VoiceEngine {
         break;
       }
       case 'seat-invite-cancel': {
-        if (fromId !== this.hostId) break;
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite-cancel', peerId: fromId });
         }
@@ -803,13 +799,12 @@ export class VoiceEngine {
   }
 
   hostMute(targetId: string): void {
-    if (!this.isHost) return;
     if (isAppOwner(this.peers.get(targetId)?.meta.uid)) return; // imunidade do UID 1
     this.sendTo(targetId, { type: 'mute', targetId });
   }
 
   hostKick(targetId: string): void {
-    if (!this.isHost || targetId === this.selfId) return;
+    if (targetId === this.selfId) return;
     if (isAppOwner(this.peers.get(targetId)?.meta.uid)) return; // imunidade do UID 1
     this.sendTo(targetId, { type: 'kick', targetId });
     window.setTimeout(() => this.removePeer(targetId), 400);

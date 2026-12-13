@@ -129,6 +129,7 @@ export interface VoiceSdk {
   /** O host tranca/destranca um assento numerado (0-7). */
   lockSeat(seat: number, locked: boolean): void;
   setModerator(on: boolean): void;
+  setInviteOnly(on: boolean): void;
 
   sendChat(text: string): void;
   sendVoiceMessage(audioUrl: string, duration: number): void;
