@@ -560,6 +560,19 @@ export default function EuTab({
               </span>
             </button>
             <button
+              onClick={() => onProfileChange({ ...profile, hideAge: !profile.hideAge })}
+              className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
+            >
+              <Icon name="shield" size={20} className="text-mist" />
+              <span className="flex-1">
+                <span className="block font-bold text-paper">Mostrar minha idade no perfil</span>
+                <span className="block text-sm text-faint/70">{profile.hideAge ? 'Oculta para outros usuários' : 'Visível para outros usuários'}</span>
+              </span>
+              <span className={`rounded-full px-3 py-1 text-xs font-black ${profile.hideAge ? 'bg-paper/10 text-faint' : 'bg-brand text-paper'}`}>
+                {profile.hideAge ? 'Oculta' : 'Visível'}
+              </span>
+            </button>
+            <button
               onClick={() => setPanel('notifications')}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
             >

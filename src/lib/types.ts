@@ -49,6 +49,13 @@ export interface Profile {
   coverPhotos?: string[];
   /** Assinatura do perfil (texto livre, até 140 caracteres). */
   bio?: string;
+  /** Pet de personalidade (teste obrigatório): astuto|carismatico|apaixonado|energetico|misterioso|ousado. */
+  petId?: string;
+  /** Data de nascimento (AAAA-MM-DD). Nunca exibida; só a idade calculada. */
+  birthDate?: string;
+  country?: string;
+  /** Ocultar a idade para outros usuários. */
+  hideAge?: boolean;
   /** Tags do perfil (ex.: interesses em destaque). */
   tags?: string[];
 }

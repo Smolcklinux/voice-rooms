@@ -1261,6 +1261,15 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
     } catch {
       // ignora
     }
+    // Pet/data/país/privacidade de idade (migração 036, best-effort).
+    try {
+      await sb.from('profiles').update({
+        pet_id: profile.petId ?? null,
+        birth_date: profile.birthDate ?? null,
+        country: profile.country ?? null,
+        hide_age: profile.hideAge ?? false,
+      }).eq('uid', Number(profile.uid));
+    } catch { /* ignora */ }
     // Visual vestido separado e best-effort (migração 015).
     await syncEquippedLook(profile.uid, profile.frameId, profile.bubbleId);
   } catch {
@@ -1395,6 +1404,10 @@ export interface CloudContact {
   panelRevokedAt?: number;
   panelRevokedBy?: string;
   panelRevokedReason?: string;
+  petId?: string;
+  age?: number;
+  hideAge?: boolean;
+  country?: string;
 }
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
@@ -1919,7 +1932,26 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
       .eq('uid', Number(uid))
       .maybeSingle();
     if (error || !data) return null;
-    return toCloudContact(data as DbProfileRow);
+    const contact = toCloudContact(data as DbProfileRow);
+    // Colunas da migração 036 (pet/idade/país): consulta separada e
+    // best-effort — antes da migração, falha em silêncio e o resto segue.
+    try {
+      const extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age').eq('uid', Number(uid)).maybeSingle();
+      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean } | null;
+      if (row) {
+        contact.petId = row.pet_id ?? undefined;
+        contact.country = row.country ?? undefined;
+        contact.hideAge = row.hide_age === true;
+        if (row.birth_date && !contact.hideAge) {
+          const d = new Date(`${row.birth_date}T12:00:00`);
+          const now = new Date();
+          let age = now.getFullYear() - d.getFullYear();
+          if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) age -= 1;
+          if (age >= 0 && age <= 120) contact.age = age;
+        }
+      }
+    } catch { /* migração 036 ainda não aplicada */ }
+    return contact;
   } catch {
     return null;
   }

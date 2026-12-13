@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
-import { AGE_RANGES, AVATAR_COLORS, GENDER_OPTIONS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
+import { AVATAR_COLORS, GENDER_OPTIONS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
   createEmailAccount,
   createSocialAccount,
@@ -22,8 +22,10 @@ import {
   uploadImageDetailed,
 } from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
+import PersonalityTest from './PersonalityTest';
+import { COUNTRIES, ageFromBirthDate, type PetId } from '../lib/personality';
 
-type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'privacy' | 'terms';
+type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'personality' | 'privacy' | 'terms';
 
 type Pending =
   | { kind: 'email'; email: string; password: string }
@@ -82,7 +84,9 @@ export default function AuthScreen({
   const [pending, setPending] = useState<Pending>(null);
 
   const [name, setName] = useState(legacyName ?? '');
-  const [ageRange, setAgeRange] = useState('');
+  const [birthDate, setBirthDate] = useState('');
+  const [country, setCountry] = useState('Brasil');
+  const [bio, setBio] = useState('');
   const [interests, setInterests] = useState<string[]>([]);
   const [language, setLanguage] = useState<Language>('pt-BR');
   const [vibe, setVibe] = useState('Descontraída');
@@ -192,8 +196,13 @@ export default function AuthScreen({
       setOnboardingError('Digite seu nome.');
       return;
     }
-    if (!ageRange) {
-      setOnboardingError('Escolha sua faixa etária.');
+    const age = ageFromBirthDate(birthDate);
+    if (!birthDate || age == null) {
+      setOnboardingError('Informe sua data de nascimento.');
+      return;
+    }
+    if (age < 18) {
+      setOnboardingError('O Fallou é para maiores de 18 anos.');
       return;
     }
     if (interests.length === 0) {
@@ -212,6 +221,13 @@ export default function AuthScreen({
       setOnboardingError('Sessão expirada. Volte e tente de novo.');
       return;
     }
+    // Cadastro válido: teste de personalidade obrigatório antes de criar.
+    setStep('personality');
+  };
+
+  const createAccount = async (petId: PetId) => {
+    const nm = name.trim();
+    if (!pending) return;
     setBusy(true);
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const base = {
@@ -219,11 +235,15 @@ export default function AuthScreen({
       avatar: avatarInitial(nm),
       avatarUrl: photoUrl,
       color,
-      ageRange,
+      age: ageFromBirthDate(birthDate) ?? undefined,
+      birthDate,
+      country,
+      bio: bio.trim().slice(0, 140) || undefined,
+      petId,
       interests,
       language,
       vibe,
-      gender,
+      gender: gender as Gender,
     };
     try {
       const account =
@@ -327,6 +347,10 @@ export default function AuthScreen({
     );
   }
 
+  if (step === 'personality') {
+    return <PersonalityTest onDone={(petId) => void createAccount(petId)} />;
+  }
+
   /* ---------- formulário de cadastro (primeira vez) ---------- */
   if (step === 'onboarding') {
     return (
@@ -399,14 +423,44 @@ export default function AuthScreen({
             <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
           )}
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">Faixa etária</label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {AGE_RANGES.map((a) => (
-              <button key={a} data-testid={`age-${a}`} onClick={() => setAgeRange(a)} className={chip(ageRange === a)}>
-                {a}
-              </button>
+          <label className="mt-5 block text-xs font-bold text-faint/70">
+            Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
+          </label>
+          <input
+            data-testid="input-birthdate"
+            type="date"
+            value={birthDate}
+            max={new Date().toISOString().slice(0, 10)}
+            onChange={(e) => setBirthDate(e.target.value)}
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
+          />
+          {birthDate && ageFromBirthDate(birthDate) != null && (
+            <p className="mt-1.5 text-xs font-bold text-faint/70">Você tem {ageFromBirthDate(birthDate)} anos.</p>
+          )}
+
+          <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
+          <select
+            data-testid="select-country"
+            value={country}
+            onChange={(e) => setCountry(e.target.value)}
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+          >
+            {COUNTRIES.map((c) => (
+              <option key={c} value={c}>{c}</option>
             ))}
-          </div>
+          </select>
+
+          <label className="mt-5 block text-xs font-bold text-faint/70">
+            Bio <span className="font-normal">(opcional)</span>
+          </label>
+          <textarea
+            data-testid="input-bio"
+            value={bio}
+            onChange={(e) => setBio(e.target.value.slice(0, 140))}
+            placeholder="Conte um pouco sobre você..."
+            rows={2}
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+          />
 
           <label className="mt-5 block text-xs font-bold text-faint/70">Interesses</label>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -506,7 +560,7 @@ export default function AuthScreen({
             disabled={busy}
             className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
-            {busy ? 'Criando sua conta...' : 'Criar minha conta'}
+            Continuar para o teste de personalidade
           </button>
           <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-faint/70 active:scale-95">
             Voltar

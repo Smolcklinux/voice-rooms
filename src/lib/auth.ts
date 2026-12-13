@@ -553,8 +553,9 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     const email = (user.email ?? '').trim().toLowerCase();
     if (!email) return null;
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-    const rawName = String(meta.full_name ?? meta.name ?? '').trim();
-    const name = (rawName || email.split('@')[0] || 'Usuário').slice(0, 20);
+    // Nome de usuário é o digitado no cadastro (tela Complete seu
+    // cadastro), nunca o nome da conta Google. Foto do Google só como
+    // reserva, se o usuário não selecionar uma foto própria.
     let avatarUrl = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
     const isGabriel = email === ADMIN_EMAIL;
 
@@ -579,7 +580,9 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     if (photoRemoved) avatarUrl = undefined;
     const color = account?.profile.color ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     if (account) {
-      // Atualiza nome/foto do Google e migra para o UID da nuvem se mudou.
+      // Conta existente: nome e foto escolhidos pelo usuário ficam;
+      // foto do Google só entra se ele nunca selecionou uma.
+      const name = account.profile.name;
       const next: LocalAccount = {
         ...account,
         uid,
@@ -590,7 +593,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           avatar: avatarInitial(name),
           color,
           email,
-          avatarUrl: photoRemoved ? undefined : (avatarUrl ?? account.profile.avatarUrl),
+          avatarUrl: photoRemoved ? undefined : (account.profile.avatarUrl ?? avatarUrl),
           coverPhotos: photoRemoved ? [] : account.profile.coverPhotos,
           isAdmin: isAdmin || undefined,
         },
@@ -605,6 +608,9 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
       if (getSessionUid() === account.uid) setSession(uid);
       account = next;
     } else {
+      // Conta nova via Google: nome vazio até o cadastro (Complete seu
+      // cadastro pede o nome de usuário); foto do Google como reserva.
+      const name = cloud?.name && cloud.name.trim().length >= 2 ? cloud.name : '';
       account = {
         uid,
         email,
@@ -615,7 +621,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
         profile: {
           uid,
           name,
-          avatar: avatarInitial(name),
+          avatar: avatarInitial(name || 'U'),
           color,
           email,
           provider: 'google',

@@ -4,6 +4,7 @@ import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
 import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
+import { petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
@@ -115,11 +116,12 @@ function starField(count: number): { left: string; top: string; size: number; op
  * 0 fatores = 80%.
  */
 export function compatForUser(u: Contact, me: Profile): number {
+  const petBonus = petCompatBonus(me.petId, u.petId);
   let matches = 0;
   if ((u.language ?? 'pt-BR') === (me.language ?? 'pt-BR')) matches += 1;
   if ((me.interests ?? []).some((i) => (u.interests ?? []).includes(i))) matches += 1;
   if ((u.vibe ?? 'Descontraída') === (me.vibe ?? 'Descontraída')) matches += 1;
-  return 80 + Math.round((10 * matches) / 3);
+  return Math.min(99, 80 + Math.round((10 * matches) / 3) + petBonus);
 }
 
 /**

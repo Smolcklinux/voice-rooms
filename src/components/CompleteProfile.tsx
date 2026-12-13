@@ -9,6 +9,7 @@ import {
   uploadImageDetailed,
 } from '../lib/cloudinary';
 import { AvatarBadge } from './icons';
+import { COUNTRIES, ageFromBirthDate } from '../lib/personality';
 
 /**
  * Tela "Complete seu cadastro" — aparece logo após o primeiro login com
@@ -25,7 +26,9 @@ export default function CompleteProfile({
 }) {
   const [name, setName] = useState(profile.name.trim().length >= 2 ? profile.name : '');
   const [gender, setGender] = useState<Gender | ''>(profile.gender ?? '');
-  const [age, setAge] = useState(profile.age != null ? String(profile.age) : '');
+  const [birthDate, setBirthDate] = useState(profile.birthDate ?? '');
+  const [country, setCountry] = useState(profile.country ?? 'Brasil');
+  const [bio, setBio] = useState(profile.bio ?? '');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   // Foto de perfil opcional, da galeria: vira o avatar do perfil. Se o
@@ -61,17 +64,16 @@ export default function CompleteProfile({
       setError('Escolha seu gênero.');
       return;
     }
-    const raw = age.trim();
-    if (!raw) {
-      setError('Digite sua idade.');
+    const n = ageFromBirthDate(birthDate);
+    if (!birthDate || n == null) {
+      setError('Informe sua data de nascimento.');
       return;
     }
-    const n = Number(raw);
     // App somente para maiores de 18 anos. Conta já criada com idade
     // menor guardada não é bloqueada aqui (decisão do Gabriel: não travar
     // quem já tem conta) — só não pode trocar para outra idade menor.
-    if (!Number.isInteger(n) || n > 100) {
-      setError('Confira a idade digitada (máximo 100 anos).');
+    if (n > 100) {
+      setError('Confira a data de nascimento.');
       return;
     }
     if (n < 18 && n !== profile.age) {
@@ -79,7 +81,7 @@ export default function CompleteProfile({
       return;
     }
     setBusy(true);
-    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n, avatarUrl: photoUrl });
+    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n, birthDate, country, bio: bio.trim().slice(0, 140) || undefined, avatarUrl: photoUrl });
   };
 
   const chip = (selected: boolean) =>
@@ -179,17 +181,36 @@ export default function CompleteProfile({
         </div>
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
-          Idade <span className="font-normal">(o Fallou é para maiores de 18 anos)</span>
+          Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
         </label>
         <input
-          data-testid="complete-age"
-          type="number"
-          inputMode="numeric"
-          min={18}
-          max={100}
-          value={age}
-          onChange={(e) => setAge(e.target.value.replace(/[^0-9]/g, '').slice(0, 3))}
-          placeholder="Ex.: 25"
+          data-testid="complete-birthdate"
+          type="date"
+          value={birthDate}
+          max={new Date().toISOString().slice(0, 10)}
+          onChange={(e) => setBirthDate(e.target.value)}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
+        />
+        <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
+        <select
+          data-testid="complete-country"
+          value={country}
+          onChange={(e) => setCountry(e.target.value)}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        >
+          {COUNTRIES.map((c) => (
+            <option key={c} value={c}>{c}</option>
+          ))}
+        </select>
+        <label className="mt-5 block text-xs font-bold text-faint/70">
+          Bio <span className="font-normal">(opcional)</span>
+        </label>
+        <textarea
+          data-testid="complete-bio"
+          value={bio}
+          onChange={(e) => setBio(e.target.value.slice(0, 140))}
+          placeholder="Conte um pouco sobre você..."
+          rows={2}
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
 

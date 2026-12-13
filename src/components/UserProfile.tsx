@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
-import { GENDER_OPTIONS } from '../lib/types';
 import { fetchRooms } from '../lib/roomsApi';
 import { getMyRoom, listReceivedGiftsOnCloud, syncProfileFields } from '../lib/db';
 import type { Contact, MomentPost, ReceivedGift } from '../lib/social';
@@ -26,6 +25,7 @@ import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { PresenceLabel } from './Presence';
 import { uploadImage } from '../lib/cloudinary';
+import { ageFromBirthDate } from '../lib/personality';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
 import { GIFT_CATALOG } from '../lib/gifts';
@@ -192,7 +192,10 @@ export default function UserProfile({
   const wealth = isMe ? levelFromXp(loadWallet().totalGiftSpent) : null;
   const covers = person.coverPhotos ?? [];
   const cover = covers.length > 0 ? covers[Math.min(coverIdx, covers.length - 1)] : null;
-  const genderLabel = GENDER_OPTIONS.find((g) => g.value === person.gender)?.label;
+  const shownAge = isMe
+    ? (ageFromBirthDate(me.birthDate) ?? me.age ?? null)
+    : (person.hideAge ? null : (person.age ?? null));
+  const ageColor = person.gender === 'feminino' ? '#ec4899' : person.gender === 'masculino' ? '#3b82f6' : '#a855f7';
 
   /** Salva uma edição do próprio perfil (local + nuvem, best-effort). */
   const saveMyProfile = (next: Profile) => {
@@ -501,14 +504,17 @@ export default function UserProfile({
             <span>
               UID: <span className="font-bold text-paper">{person.uid}</span>
             </span>
-            {genderLabel && (
-              <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-bold text-mist">
-                {genderLabel}
+            {shownAge != null && (
+              <span
+                className="rounded-full px-2.5 py-0.5 text-xs font-black ring-2"
+                style={{ color: ageColor, ['--tw-ring-color' as string]: ageColor, background: `${ageColor}22` }}
+              >
+                {shownAge} anos
               </span>
             )}
-            {me.age != null && isMe && (
+            {person.country && (
               <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-bold text-mist">
-                {me.age} anos
+                {person.country}
               </span>
             )}
           </p>
@@ -862,24 +868,6 @@ export default function UserProfile({
             {/* dados travados (só no próprio perfil) */}
             {isMe && (
               <div className="mt-6">
-                <p className="text-xs font-bold text-faint/70">
-                  Gênero <span className="font-normal">(escolhido no cadastro — não pode ser alterado)</span>
-                </p>
-                <div
-                  data-testid="userprofile-gender-locked"
-                  className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
-                >
-                  {genderLabel ?? 'Não informado'}
-                </div>
-                <p className="mt-4 text-xs font-bold text-faint/70">
-                  Idade <span className="font-normal">(informada no cadastro — não pode ser alterada)</span>
-                </p>
-                <div
-                  data-testid="userprofile-age-locked"
-                  className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-mist ring-1 ring-paper/10"
-                >
-                  {me.age != null ? `${me.age} anos` : (me.ageRange ?? 'Não informada')}
-                </div>
                 <p className="mt-4 text-xs font-bold text-faint/70">Cor do avatar</p>
                 <div className="mt-2 flex gap-2">
                   {(['#a855f7', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'] as const).map((c) => (

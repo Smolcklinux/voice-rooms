@@ -41,6 +41,7 @@ import { isAppOwner } from './lib/staff';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import AuthScreen from './components/AuthScreen';
 import CompleteProfile from './components/CompleteProfile';
+import PersonalityTest from './components/PersonalityTest';
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
@@ -434,6 +435,9 @@ export default function App() {
   const updateProfile = (p: Profile) => {
     setProfile(p);
     saveProfile(p);
+    try {
+      if (p.petId) localStorage.setItem('fallou.myPet', p.petId);
+    } catch { /* ignora */ }
   };
 
   const updateGold = (n: number) => {
@@ -885,6 +889,21 @@ export default function App() {
       <CompleteProfile
         profile={profile}
         onComplete={(next) => {
+          updateProfile(next);
+          void syncProfile(next);
+        }}
+      />
+    );
+  }
+
+  // Teste de personalidade obrigatório: quem ainda não tem pet faz agora
+  // (conta antiga inclusive, uma única vez — depois o pet fica salvo).
+  if (!profile.petId) {
+    return (
+      <PersonalityTest
+        onDone={(petId) => {
+          try { localStorage.setItem('fallou.myPet', petId); } catch { /* ignora */ }
+          const next = { ...profile, petId };
           updateProfile(next);
           void syncProfile(next);
         }}

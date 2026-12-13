@@ -38,6 +38,10 @@ export interface Contact {
   coverPhotos?: string[];
   /** Assinatura do perfil. */
   bio?: string;
+  petId?: string;
+  age?: number;
+  hideAge?: boolean;
+  country?: string;
   /** Tags do perfil. */
   tags?: string[];
   /** Administrador (UID 1–50). */
