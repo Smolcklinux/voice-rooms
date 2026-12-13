@@ -214,6 +214,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);
   const [camOn, setCamOn] = useState(false);
+  void camOn;
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
@@ -1166,6 +1167,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     engineRef.current?.setCam(next);
     showToast(next ? 'Câmera ligada' : 'Câmera desligada');
   };
+  void toggleCam;
 
   const handleMicButton = () => {
     if (onStage) toggleMic();
@@ -1410,6 +1412,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </div>
           );
         })()}
+        {cinemaMode && isRoomAdmin && (
+          <button
+            onClick={() => { setCinemaMode(false); engineRef.current?.sendCustom({ kind: 'cinema', on: false }); showToast('Modo Cinema desligado'); }}
+            className="fixed left-3 top-1/3 z-40 flex flex-col items-center gap-1 rounded-2xl bg-panel2/95 px-3 py-3 text-paper shadow-xl ring-1 ring-paper/20 active:scale-95"
+            aria-label="Fechar Modo Cinema"
+          >
+            <Icon name="close" size={20} />
+            <span className="text-[10px] font-bold leading-tight">Fechar<br />cinema</span>
+          </button>
+        )}
         {cinemaMode && (
           <div className="mt-4 overflow-hidden rounded-3xl bg-inkdeep ring-1 ring-paper/15">
             {youtube ? (
@@ -1442,7 +1454,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           </div>
         )}
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 px-1 py-2">
-          {Array.from({ length: seatCount + 1 }, (_, seat) => {
+          {Array.from({ length: cinemaMode ? 5 : seatCount + 1 }, (_, seat) => seat).filter((seat) => !cinemaMode || seat > 0).map((seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
             if (p) {
@@ -2431,7 +2443,6 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               </button>
               {[
                 { icon: 'play' as const, label: cinemaMode ? 'Sair do Modo Cinema' : 'Modo Cinema', desc: 'A sala muda: telão em cima para assistir junto.', fn: () => { if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; } const next = !cinemaMode; setCinemaMode(next); engineRef.current?.sendCustom({ kind: 'cinema', on: next }); if (next) setShowYoutube(true); } },
-                { icon: 'video' as const, label: camOn ? 'Desligar minha câmera' : 'Ligar minha câmera no telão', desc: 'Sua câmera aparece no telão em cima da sala.', fn: toggleCam },
                 { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
                 { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
                 { icon: 'chat' as const, label: 'Comentário voador', desc: 'Sua frase voa pela tela da sala.', fn: () => setShowBullet(true) },
@@ -2890,7 +2901,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
               aria-label="Sala de games"
             >
-              <Icon name="dice" size={18} />
+              <Icon name="gamepad" size={20} />
             </button>
           </div>
         )}
