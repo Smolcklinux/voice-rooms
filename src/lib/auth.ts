@@ -744,25 +744,52 @@ export const SESSION_VERSION = 2;
 /** Atualização 2026-12-13: desconecta todos uma vez para forçar o registro
  * novo. Sessão antiga é encerrada e contas locais antigas são limpas;
  * a versão gravada garante que não desloga em loop após registrar de novo. */
+/** Apaga o token de sessão do Supabase guardado no aparelho (chaves
+ * `sb-...-auth-token`). Sem isto, o `signOut()` assíncrono podia perder a
+ * corrida com a abertura do app: `loadGoogleSessionProfile` lia o token
+ * antigo e recriava a conta do Google sozinho, furando a desconexão
+ * forçada do reset. Apagar a chave é síncrono e acontece antes de
+ * qualquer leitura de sessão na abertura. */
+function clearSupabaseTokenKeys(): void {
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith('sb-')) localStorage.removeItem(key);
+  }
+}
+
 export function enforceSessionVersion(): void {
   try {
-    if (localStorage.getItem('fallou.sessionVersion') === String(SESSION_VERSION)) return;
-    const hadSession = Boolean(getSessionUid()) || listAccounts().length > 0;
-    clearSession();
-    store.setJson(KEYS.accounts, []);
-    // Limpeza completa do reset: mochila, moedas, cristais, presentes e
-    // caches locais dos usuários antigos somem junto.
-    for (const key of Object.keys(localStorage)) {
-      if (key.startsWith('fallou.') && key !== 'fallou.sessionVersion') localStorage.removeItem(key);
+    if (localStorage.getItem('fallou.sessionVersion') !== String(SESSION_VERSION)) {
+      const hadSession = Boolean(getSessionUid()) || listAccounts().length > 0;
+      clearSession();
+      store.setJson(KEYS.accounts, []);
+      // Limpeza completa do reset: mochila, moedas, cristais, presentes e
+      // caches locais dos usuários antigos somem junto — e o token do
+      // Supabase/Google também, para a conta antiga não voltar sozinha.
+      for (const key of Object.keys(localStorage)) {
+        if (key.startsWith('fallou.') && key !== 'fallou.sessionVersion') localStorage.removeItem(key);
+      }
+      clearSupabaseTokenKeys();
+      localStorage.setItem('fallou.sessionVersion', String(SESSION_VERSION));
+      if (hadSession) {
+        localStorage.setItem(
+          'fallou.reloginNotice',
+          'Fizemos uma atualização: crie sua conta novamente para continuar.',
+        );
+        const sb = getSupabase();
+        if (sb) void sb.auth.signOut().catch(() => undefined);
+      }
     }
-    localStorage.setItem('fallou.sessionVersion', String(SESSION_VERSION));
-    if (hadSession) {
-      localStorage.setItem(
-        'fallou.reloginNotice',
-        'Fizemos uma atualização: crie sua conta novamente para continuar.',
-      );
-      const sb = getSupabase();
-      if (sb) void sb.auth.signOut().catch(() => undefined);
+    // Varredura única para aparelhos que já abriram a versão do reset
+    // antes desta correção: se não há sessão nem conta local, um token
+    // do Supabase sobrando é órfão da conta antiga e sai. Quem já se
+    // recadastrou tem sessão local e não é tocado; a volta do login
+    // Google (código na URL) também não é tocada.
+    if (!localStorage.getItem('fallou.resetOrphanSweep.v1')) {
+      const oauthReturn = /[?&#](code|access_token)=/.test(window.location.href);
+      if (!oauthReturn) {
+        if (!getSessionUid() && listAccounts().length === 0) clearSupabaseTokenKeys();
+        localStorage.setItem('fallou.resetOrphanSweep.v1', '1');
+      }
     }
   } catch { /* sem storage, segue */ }
 }
