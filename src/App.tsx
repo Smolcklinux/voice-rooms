@@ -388,6 +388,7 @@ export default function App() {
       setDmUnreadTotal(totalUnread());
       window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));
       const contact = getContact(msg.fromUid);
+      if (localStorage.getItem('fallou.dnd') === '1') return;
       setDmToast({
         fromUid: msg.fromUid,
         name: contact?.name ?? `UID ${msg.fromUid}`,

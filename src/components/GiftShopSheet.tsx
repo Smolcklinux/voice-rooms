@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { GIFT_CATALOG, GIFT_CATEGORIES, loadGiftBag } from '../lib/gifts';
+import { loadWallet } from '../lib/social';
+import { levelFromXp } from '../lib/level';
 import type { GiftCategoryId } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
 import { GiftAnimation } from './GiftAnimation';
@@ -44,6 +46,8 @@ export default function GiftShopSheet({
   const [qty, setQty] = useState(1);
   const [tab, setTab] = useState<GiftCategoryId | 'bolsa'>('casal');
   const bag = loadGiftBag(myUid);
+  const wealthLevel = levelFromXp(loadWallet().totalGiftSpent).level;
+  const exclusiveLocked = (cats: string[]) => cats.includes('exclusivos') && wealthLevel < 3;
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
   const fromBag = tab === 'bolsa';
   const total = gift && !fromBag ? gift.price * qty : 0;
@@ -136,7 +140,7 @@ export default function GiftShopSheet({
             <button
               key={g.id}
               onClick={() => setSelectedGift(g.id)}
-              disabled={!target}
+              disabled={!target || (!fromBag && exclusiveLocked(g.categories))}
               className={`flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-2 transition active:scale-90 disabled:opacity-40 ${
                 selectedGift === g.id ? 'ring-brand' : 'ring-paper/10'
               }`}
@@ -145,6 +149,7 @@ export default function GiftShopSheet({
                 <GiftAnimation giftId={g.id} preview />
               </span>
               <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
+              {!fromBag && exclusiveLocked(g.categories) && <span className="text-[10px] font-bold text-amber-300">Aristocracia Lv.3+</span>}
               <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
                 {fromBag ? (
                   <>×{bagQty} na bolsa</>

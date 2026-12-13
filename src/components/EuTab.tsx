@@ -550,6 +550,16 @@ export default function EuTab({
               </span>
             </button>
             <button
+              onClick={() => { const on = localStorage.getItem('fallou.dnd') === '1'; localStorage.setItem('fallou.dnd', on ? '0' : '1'); setPanel('none'); }}
+              className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
+            >
+              <Icon name="bell" size={20} className="text-mist" />
+              <span className="flex-1">
+                <span className="block font-bold text-paper">Não perturbe</span>
+                <span className="block text-sm text-faint/70">{localStorage.getItem('fallou.dnd') === '1' ? 'Ativado — sem aviso de mensagem nova' : 'Desativado'}</span>
+              </span>
+            </button>
+            <button
               onClick={() => setPanel('notifications')}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
             >

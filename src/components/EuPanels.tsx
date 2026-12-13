@@ -235,7 +235,41 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
           {profile.name} (você) — UID {profile.uid}
         </p>
       </div>
+      <FamilyExtras />
     </PanelShell>
+  );
+}
+
+function FamilyExtras() {
+  const [announce, setAnnounce] = useState(() => { try { return localStorage.getItem('fallou.family.announce') ?? ''; } catch { return ''; } });
+  const today = new Date().toISOString().slice(0, 10);
+  const [tasks, setTasks] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem('fallou.family.tasks') ?? '{}'); return r.day === today ? r.done ?? [] : []; } catch { return []; } });
+  const [claimed, setClaimed] = useState(() => { try { return localStorage.getItem('fallou.family.treasure') === today; } catch { return false; } });
+  const FAMILY_TASKS = ['Entrar numa sala de voz', 'Mandar um presente', 'Convidar um amigo para a família'];
+  const toggle = (t: string) => {
+    const next = tasks.includes(t) ? tasks.filter((x) => x !== t) : [...tasks, t];
+    setTasks(next);
+    try { localStorage.setItem('fallou.family.tasks', JSON.stringify({ day: today, done: next })); } catch { /* ignora */ }
+  };
+  return (
+    <>
+      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <p className="font-bold text-paper">Anúncio da família</p>
+        <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem('fallou.family.announce', e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
+      </div>
+      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <p className="font-bold text-paper">Tarefas da família de hoje</p>
+        {FAMILY_TASKS.map((t) => (
+          <button key={t} onClick={() => toggle(t)} className="mt-2 flex w-full items-center gap-3 rounded-xl bg-panel2 px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]">
+            <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${tasks.includes(t) ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{tasks.includes(t) ? '✓' : ''}</span>
+            <span className={`text-sm font-bold ${tasks.includes(t) ? 'text-faint line-through' : 'text-paper'}`}>{t}</span>
+          </button>
+        ))}
+        <button disabled={tasks.length < 3 || claimed} onClick={() => { setClaimed(true); try { localStorage.setItem('fallou.family.treasure', today); } catch { /* ignora */ } }} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
+          {claimed ? 'Baú da família aberto hoje' : 'Abrir baú da família (complete as tarefas)'}
+        </button>
+      </div>
+    </>
   );
 }
 
