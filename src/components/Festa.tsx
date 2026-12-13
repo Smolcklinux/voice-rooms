@@ -680,7 +680,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 onClick={() => void deleteMyRoom()}
                 className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/30 active:scale-95"
               >
-                Excluir sala e criar outra
+                Resetar configurações da sala (o ID continua o mesmo)
               </button>
               <button
                 onClick={() => setShowMyRoom(null)}

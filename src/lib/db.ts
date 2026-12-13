@@ -445,6 +445,12 @@ export async function createRoom(
   try {
     const existing = await getMyRoom(profile.uid);
     if (existing) return { room: existing, existing: true };
+    // ID da sala é permanente do usuário: recriar usa o mesmo código.
+    try {
+      const { data: prof } = await sb.from('profiles').select('room_code').eq('uid', Number(profile.uid)).maybeSingle();
+      if (prof?.room_code) room = { ...room, code: String(prof.room_code) };
+      else await sb.from('profiles').update({ room_code: room.code }).eq('uid', Number(profile.uid));
+    } catch { /* coluna pode não existir ainda */ }
     const { data, error } = await sb
       .from('rooms')
       .insert({
@@ -480,9 +486,11 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    // Excluir sala apaga só as configurações: o ID fica vinculado ao
+    // usuário para sempre (1 sala por usuário, mesmo código ao recriar).
     const { error } = await sb
       .from('rooms')
-      .delete()
+      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null, is_public: true })
       .eq('code', code.trim().toUpperCase())
       .eq('owner_uid', Number(uid));
     return !error;
