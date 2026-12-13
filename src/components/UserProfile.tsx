@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
-import { fetchRooms } from '../lib/roomsApi';
+import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import { getMyRoom, listReceivedGiftsOnCloud, syncProfileFields } from '../lib/db';
 import type { Contact, MomentPost, ReceivedGift } from '../lib/social';
 import {
@@ -170,7 +170,7 @@ export default function UserProfile({
     if (!onJoinRoom) return;
     let alive = true;
     void (async () => {
-      const cloud = await getMyRoom(contact.uid);
+      const cloud = (await getMyRoom(contact.uid)) ?? (isMe ? await fetchMyRoom(contact.uid) : null);
       if (!alive) return;
       if (cloud) {
         setRoom(cloud);

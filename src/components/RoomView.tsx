@@ -830,7 +830,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     : null;
   const chat = [...(chatNotice ? [chatNotice] : []), ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid))];
   const peersRaw = snap?.peers ?? [];
-  const peers = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
+  const peersFiltered = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
+  // Dono dentro da sala nunca conta 0: se o snapshot do motor ainda não
+  // chegou, eu mesmo entro na contagem/plateia.
+  const peers = peersFiltered.some((p) => p.meta.uid === profile.uid)
+    ? peersFiltered
+    : [...peersFiltered, { meta: { peerId: 'self-local', uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, isHost, onStage: false, seat: 100, micOn: false } } as PeerState];
   // Fatia 4: o onGift (criado uma vez) lê os participantes por este ref.
   useEffect(() => {
     peersRef.current = peers;
@@ -1631,7 +1636,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <span className="text-[9px] font-bold leading-none text-faint/70">online</span>
           </button>
           <button onClick={() => { setAudienceTab('membros'); setShowAudience(true); }} className="flex shrink-0 flex-col items-center rounded-full bg-panel px-3 py-1.5 ring-2 ring-amber-400/70 active:scale-95" aria-label="Membros da sala">
-            <span className="text-sm font-black leading-none text-amber-300">{members.length}</span>
+            <span className="text-sm font-black leading-none text-amber-300">{new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size}</span>
             <span className="text-[9px] font-bold leading-none text-faint/70">membros</span>
           </button>
         </div>
@@ -3291,7 +3296,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="users" size={20} />
-                {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${members.length})` : 'Administradores'}
+                {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size})` : 'Administradores'}
               </h3>
               <button
                 onClick={() => setShowAudience(false)}

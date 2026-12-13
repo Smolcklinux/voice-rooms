@@ -439,6 +439,9 @@ export async function needsForcedRelogin(profile: Profile): Promise<boolean> {
   if (profile.uid === '1') return false;
   const account = listAccounts().find((a) => a.uid === profile.uid);
   if (!account?.email) return false;
+  // Conta criada depois do reset (2026-12-13) já nasceu no fluxo novo:
+  // nunca é deslogada por isto (auth_id pode estar pendente de confirmação).
+  if (account.createdAt >= Date.parse('2026-12-13T00:00:00-03:00')) return false;
   const flag = `fallou.forcedRelogin.v1.${profile.uid}`;
   try {
     if (localStorage.getItem(flag)) return false;
