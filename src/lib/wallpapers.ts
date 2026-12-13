@@ -60,7 +60,7 @@ export function wallpaperStyle(coverUrl?: string): CSSProperties | undefined {
   const safe = safeImageUrl(coverUrl);
   if (!safe) return undefined;
   return {
-    backgroundImage: `linear-gradient(to bottom, rgba(11,15,22,0.55), rgba(11,15,22,0.82)), url("${safe}")`,
+    backgroundImage: `linear-gradient(to bottom, rgba(11,15,22,0.72), rgba(11,15,22,0.9)), url("${safe}")`,
     backgroundSize: 'cover',
     backgroundPosition: 'center',
   };

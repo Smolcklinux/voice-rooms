@@ -792,8 +792,17 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       return;
     }
     const locked = lockedSeats.includes(seat);
+    if (!locked) {
+      const occupant = peers.find((x) => x.meta.onStage && x.meta.seat === seat);
+      if (occupant && occupant.meta.peerId !== snap?.selfId && !isAppOwner(occupant.meta.uid)) {
+        engineRef.current?.removeFromStage(occupant.meta.peerId);
+        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
+        engineRef.current?.lockSeat(seat, true);
+        return;
+      }
+    }
     engineRef.current?.lockSeat(seat, !locked);
-    showToast(locked ? `Assento Nº${seat + 1} destrancado` : `Assento Nº${seat + 1} trancado`);
+    showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`);
   };
 
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
@@ -2307,7 +2316,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {/* menu da engrenagem no topo: Convidar / Sala / Efeitos / Sair */}
       {showGearMenu && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" onClick={() => setShowGearMenu(false)}>
-          <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
+          <div className="max-h-[92vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="settings" size={20} />
@@ -2400,13 +2409,6 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   </span>
                 </button>
               ))}
-              <button
-                onClick={() => setShowGearMenu(false)}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99]"
-              >
-                <Icon name="close" size={18} />
-                Fechar menu
-              </button>
               <button
                 onClick={onLeave}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -2597,7 +2599,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       )}
 
       {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem
-          no app — Loja, Meus acessórios, Tarefas diárias e Jogos da sala.
+          no app — Loja, Meus acessórios, Tarefas diárias e Sala de games.
           Nada de família completa nem recarga de verdade (adiados). */}
       {showFunCenter && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
@@ -2654,7 +2656,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="dice" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">Jogos da sala</span>
+                <span className="text-sm font-bold text-paper">Sala de games</span>
               </button>
             </div>
           </div>
@@ -2772,9 +2774,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <button
               onClick={() => setShowGamesCard(true)}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="Jogos da sala"
+              aria-label="Sala de games"
             >
-              <Icon name="dice" size={22} />
+              <Icon name="gamepad" size={24} />
             </button>
             <button
               onClick={() => setShowDm(true)}
@@ -2851,7 +2853,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <button
               onClick={() => setShowGamesCard(true)}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="Jogos da sala"
+              aria-label="Sala de games"
             >
               <Icon name="dice" size={18} />
             </button>
@@ -2913,7 +2915,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="dice" size={20} />
-                Jogos da sala
+                Sala de games
               </h3>
               <button
                 onClick={() => setShowGamesCard(false)}
