@@ -204,6 +204,9 @@ export type WireMessage =
 /** Mensagens extras da sala (administradores + saco da sorte). */
 export type RoomCustomMessage =
   | { kind: 'room-admins'; uids: string[] }
+  | { kind: 'seat-count'; count: number }
+  | { kind: 'youtube'; videoId: string; title: string; startedAt: number }
+  | { kind: 'wheel'; names: string[]; winner: string }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
   | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };

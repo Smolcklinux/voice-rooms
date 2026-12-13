@@ -257,7 +257,7 @@ export class VoiceEngine {
       p.meta.seat = i;
     });
     audience.forEach((p, i) => {
-      p.meta.seat = 8 + i;
+      p.meta.seat = 100 + i;
     });
   }
 
@@ -534,9 +534,9 @@ export class VoiceEngine {
           break;
         }
         // Host não joga o UID 1 para a plateia (assento 8+) por mensagem.
-        if (isAppOwner(p.meta.uid) && p.meta.onStage && msg.seat >= 8 && fromId !== msg.peerId) break;
+        if (isAppOwner(p.meta.uid) && p.meta.onStage && msg.seat >= 15 && fromId !== msg.peerId) break;
         p.meta.seat = msg.seat;
-        if (msg.peerId === this.selfId && msg.seat < 8) this.cb.onSeatGranted?.(msg.seat);
+        if (msg.peerId === this.selfId && msg.seat < 15) this.cb.onSeatGranted?.(msg.seat);
         this.emit();
         break;
       }
@@ -572,7 +572,7 @@ export class VoiceEngine {
           this.cb.onStageRequest?.(msg.peerId);
           break;
         }
-        if (this.stageCount() >= 8) {
+        if (this.stageCount() >= 15) {
           this.sendTo(msg.peerId, { type: 'seat', peerId: msg.peerId, seat: -1 });
           break;
         }
@@ -800,7 +800,7 @@ export class VoiceEngine {
     if (!this.isHost) return;
     const p = this.peers.get(peerId);
     if (!p || p.meta.onStage) return;
-    if (this.stageCount() >= 8) {
+    if (this.stageCount() >= 15) {
       this.denyStageRequest(peerId);
       return;
     }
@@ -842,7 +842,7 @@ export class VoiceEngine {
     const p = this.peers.get(peerId);
     if (!p) return;
     // Dar cadeira de palco ao UID 1 pode; jogá-lo para a plateia, nunca.
-    if (isAppOwner(p.meta.uid) && (seat < 0 || seat >= 8)) return;
+    if (isAppOwner(p.meta.uid) && (seat < 0 || seat >= 15)) return;
     p.meta.seat = seat;
     p.meta.onStage = true;
     this.sendTo(peerId, { type: 'seat', peerId, seat });
@@ -905,7 +905,7 @@ export class VoiceEngine {
     const audienceCount = [...this.peers.values()].filter(
       (p) => !p.meta.onStage && p.meta.peerId !== this.selfId,
     ).length;
-    self.meta.seat = 8 + audienceCount;
+    self.meta.seat = 100 + audienceCount;
     this.localStream?.getTracks().forEach((t) => t.stop());
     this.localStream = null;
     self.stream = null;

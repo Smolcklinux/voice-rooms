@@ -821,7 +821,20 @@ export default function UserProfile({
               </p>
             )}
 
-            {/* galeria de presentes */}
+            {/* parede de presentes: acende conforme recebe cada um */}
+            <h2 className="mt-6 text-base font-bold text-paper">Parede de presentes</h2>
+            <p className="mt-1 text-xs text-faint/70">{new Set(gifts.map((g) => g.giftId)).size} de {GIFT_CATALOG.length} presentes acesos</p>
+            <div className="mt-2 grid grid-cols-5 gap-2">
+              {GIFT_CATALOG.map((def) => {
+                const got = gifts.some((g) => g.giftId === def.id);
+                return (
+                  <div key={def.id} className={`flex flex-col items-center rounded-xl p-2 ring-1 ${got ? 'bg-panel ring-brand/50' : 'bg-panel/50 opacity-40 ring-paper/10'}`}>
+                    <GiftIcon icon={def.icon} color={def.color} size={26} />
+                    <span className="mt-1 w-full truncate text-center text-[10px] font-bold text-paper">{def.name}</span>
+                  </div>
+                );
+              })}
+            </div>
             <h2 className="mt-6 text-base font-bold text-paper">Presentes recebidos</h2>
             {gifts.length === 0 ? (
               <p className="mt-2 text-sm text-faint/70">

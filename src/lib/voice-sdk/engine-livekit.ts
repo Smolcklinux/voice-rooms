@@ -558,7 +558,7 @@ export class LiveKitEngine implements MediaEngine {
           break;
         }
         // Host não joga o UID 1 para a plateia (assento 8+) por mensagem.
-        if (msg.peerId === `fallou-${OWNER_UID}` && msg.seat >= 8) break;
+        if (msg.peerId === `fallou-${OWNER_UID}` && msg.seat >= 15) break;
         this.seatByUid.set(msg.peerId, msg.seat);
         if (msg.peerId === this.selfIdentity) this.cb.onSeatGranted?.(msg.seat);
         this.emit();
@@ -852,12 +852,12 @@ export class LiveKitEngine implements MediaEngine {
     // para exibição. A plateia é renumerada 8+ por ordem.
     const taken = new Set<number>();
     for (const p of peers) {
-      if (p.meta.seat < 8) taken.add(p.meta.seat);
+      if (p.meta.seat < 15) taken.add(p.meta.seat);
     }
     for (const p of peers) {
-      if (p.meta.onStage && p.meta.seat >= 8) {
+      if (p.meta.onStage && p.meta.seat >= 15) {
         let free: number | null = null;
-        for (let s = 0; s < 8; s++) {
+        for (let s = 0; s < 15; s++) {
           if (!taken.has(s)) {
             free = s;
             break;
@@ -869,7 +869,7 @@ export class LiveKitEngine implements MediaEngine {
         }
       }
     }
-    let audienceSeat = 8;
+    let audienceSeat = 100;
     for (const p of peers) {
       if (!p.meta.onStage) p.meta.seat = audienceSeat++;
     }

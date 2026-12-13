@@ -340,6 +340,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Funções estilo SoulChill: administradores da sala, lista negra da sala
   // e saco da sorte (lucky bag) — via canal custom da sala.
   const [roomAdmins, setRoomAdmins] = useState<string[]>([]);
+  const [seatCount, setSeatCount] = useState<number>(() => {
+    try { return Number(localStorage.getItem(`fallou.seatCount.${room.code}`)) || 8; } catch { return 8; }
+  });
   const [showRoomManage, setShowRoomManage] = useState(false);
   const [blacklist, setBlacklist] = useState<{ uid: string; name: string; until: number }[]>(() => {
     try {
@@ -350,6 +353,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   });
   const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
   const [showLucky, setShowLucky] = useState(false);
+  const [youtube, setYoutube] = useState<{ videoId: string; title: string } | null>(null);
+  const [showYoutube, setShowYoutube] = useState(false);
+  const [ytLink, setYtLink] = useState('');
+  const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
+  const [showTrumpet, setShowTrumpet] = useState(false);
+  const [trumpetText, setTrumpetText] = useState('');
   const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
   const goldRef = useRef(gold);
   goldRef.current = gold;
@@ -531,7 +540,15 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         showToast('O palco está cheio no momento. Tente de novo mais tarde.');
       },
       onCustom: (msg) => {
-        if (msg.kind === 'room-admins') {
+        if (msg.kind === 'seat-count') {
+          if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+        } else if (msg.kind === 'youtube') {
+          setYoutube({ videoId: msg.videoId, title: msg.title });
+          showToast('Vídeo/música tocando na sala');
+        } else if (msg.kind === 'wheel') {
+          setWheel({ names: msg.names, winner: msg.winner, spinning: true });
+          window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
+        } else if (msg.kind === 'room-admins') {
           setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
         } else if (msg.kind === 'lucky-bag') {
           setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
@@ -594,8 +611,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           ? all.find((p) => p.meta.peerId === event.fromPeerId)
           : all.find((p) => p.meta.name === event.fromName);
         const to = all.find((p) => p.meta.peerId === event.toPeerId);
-        const fromSeat = from && from.meta.seat >= 0 && from.meta.seat < 8 ? from.meta.seat : null;
-        const toSeat = to && to.meta.seat >= 0 && to.meta.seat < 8 ? to.meta.seat : null;
+        const fromSeat = from && from.meta.onStage ? from.meta.seat : null;
+        const toSeat = to && to.meta.onStage ? to.meta.seat : null;
         if (fromSeat !== null && toSeat !== null && fromSeat !== toSeat) {
           const fromEl = seatElsRef.current[fromSeat];
           const toEl = seatElsRef.current[toSeat];
@@ -835,6 +852,41 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     setShowLucky(false);
   };
 
+  /** YouTube/música junto na sala: host cola o link, todo mundo assiste. */
+  const startYoutube = () => {
+    const m = ytLink.match(/(?:v=|youtu\.be\/|shorts\/)([\w-]{6,})/);
+    if (!m) { showToast('Cole um link válido do YouTube'); return; }
+    engineRef.current?.sendCustom({ kind: 'youtube', videoId: m[1], title: 'Vídeo da sala', startedAt: Date.now() });
+    setShowYoutube(false);
+    setYtLink('');
+  };
+
+  /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
+  const spinWheel = () => {
+    const names = stage.map((x) => x.meta.name);
+    if (names.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco'); return; }
+    const winner = names[Math.floor(Math.random() * names.length)];
+    engineRef.current?.sendCustom({ kind: 'wheel', names, winner });
+  };
+
+  /** Megafone: anúncio pago para todos os usuários (DM de cada um). */
+  const sendTrumpet = async () => {
+    const text = trumpetText.trim();
+    if (!text) return;
+    if (gold < 500) { showToast('Megafone custa 500 ouros'); return; }
+    onGoldChange(gold - 500);
+    setShowTrumpet(false);
+    setTrumpetText('');
+    const all = await db.listRecentProfiles(100);
+    const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
+    let sent = 0;
+    for (const c of targets) {
+      const ok = await db.sendDirectMessage(profile.uid, c.uid, `📣 Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
+      if (ok) sent += 1;
+    }
+    showToast(sent > 0 ? `Megafone enviado para ${sent} pessoas` : 'Megafone não chegou a ninguém agora');
+  };
+
   /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
   const toggleFollow = () => {
     if (following) {
@@ -1002,8 +1054,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peers.map((p) => p.meta.uid).join(','), blacklist, isRoomAdmin]);
 
-  const stage = peers.filter((p) => p.meta.seat < 8);
-  const audience = peers.filter((p) => p.meta.seat >= 8);
+  const stage = peers.filter((p) => p.meta.onStage);
+  const audience = peers.filter((p) => !p.meta.onStage);
   const self = peers.find((p) => p.meta.peerId === snap?.selfId);
   // A foto de quem está na plateia não pode sumir — nem a minha: se estou
   // na plateia e não apareço na lista, entro nela aqui.
@@ -1014,6 +1066,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Presente nunca vai para si mesmo: o destino só pode ser outro
   // participante. Sozinho na sala não há destino — o envio fica desabilitado.
   const otherPeers = peers.filter((p) => p.meta.peerId !== snap?.selfId);
+  const giftToAll = giftTarget === 'all';
   const targetPeer =
     otherPeers.find((p) => p.meta.peerId === giftTarget) ??
     otherPeers.find((p) => p.meta.isHost) ??
@@ -1113,7 +1166,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const engine = engineRef.current;
     if (!gift || !engine || !targetPeer) return;
     const count = fromBag ? 1 : Math.max(1, Math.min(5, Math.floor(qty) || 1));
-    const total = fromBag ? 0 : gift.price * count;
+    const recipients = giftToAll && !fromBag ? stage.filter((x) => x.meta.peerId !== snap?.selfId) : [targetPeer];
+    if (recipients.length === 0) { showToast('Ninguém no palco para receber'); return; }
+    const total = fromBag ? 0 : gift.price * count * recipients.length;
     if (fromBag && !consumeBagGift(profile.uid, gift.id)) {
       showToast('Esse presente não está mais na sua bolsa');
       return;
@@ -1126,7 +1181,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     onGoldChange(gold - total);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
-    for (let i = 0; i < count; i++) {
+    for (const targetPeer of recipients) for (let i = 0; i < count; i++) {
       const event: GiftEvent = {
         id: randomUid(),
         giftId: gift.id,
@@ -1161,9 +1216,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       roomName: roomState.name,
     });
     showToast(
-      count > 1
-        ? `${count}× ${gift.name} enviado para ${targetPeer.meta.name}!`
-        : `${gift.name} enviado para ${targetPeer.meta.name}!`,
+      recipients.length > 1
+        ? `${gift.name} enviado para todos no palco (${recipients.length})!`
+        : count > 1
+          ? `${count}× ${gift.name} enviado para ${targetPeer.meta.name}!`
+          : `${gift.name} enviado para ${targetPeer.meta.name}!`,
     );
   };
 
@@ -1273,8 +1330,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         )}
 
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
-        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-3">
-          {Array.from({ length: 8 }, (_, seat) => {
+        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-3xl bg-inkdeep/50 px-3 py-4 ring-1 ring-paper/10">
+          {Array.from({ length: seatCount }, (_, seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
             if (p) {
@@ -1542,7 +1599,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         )}
                       </p>
                       <p className="text-xs text-faint/60">
-                        {p.meta.seat < 8 ? 'No palco' : 'Na plateia'} •{' '}
+                        {p.meta.onStage ? 'No palco' : 'Na plateia'} •{' '}
                         {p.meta.micOn ? 'Mic ligado' : 'Mic desligado'}
                       </p>
                     </div>
@@ -1602,7 +1659,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                           Mutar
                         </button>
                         )}
-                        {p.meta.seat < 8 && !isAppOwner(p.meta.uid) && (
+                        {p.meta.onStage && !isAppOwner(p.meta.uid) && (
                           <button
                             onClick={() => {
                               engineRef.current?.removeFromStage(p.meta.peerId);
@@ -1615,7 +1672,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                             Descer do palco
                           </button>
                         )}
-                        {p.meta.seat >= 8 &&
+                        {!p.meta.onStage &&
                           (sentSeatInvites.some((v) => v.uid === p.meta.uid) ? (
                             <button
                               onClick={() => {
@@ -1658,7 +1715,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         )}
                       </>
                     )}
-                    {isSelf && p.meta.seat < 8 && (
+                    {isSelf && p.meta.onStage && (
                       <>
                         <button
                           onClick={() => {
@@ -1683,12 +1740,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                         </button>
                       </>
                     )}
-                    {isSelf && p.meta.seat >= 8 && (
+                    {isSelf && !p.meta.onStage && (
                       <span className="text-xs leading-relaxed text-faint/60">
                         Você está na plateia — toque numa cadeira vazia para subir.
                       </span>
                     )}
-                    {isHost && !isSelf && p.meta.seat >= 8 && (
+                    {isHost && !isSelf && !p.meta.onStage && (
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-faint/70">Convidar para a cadeira:</span>
                         {[0, 1, 2, 3, 4, 5, 6, 7]
@@ -2068,7 +2125,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           gold={gold}
           myUid={profile.uid}
           target={
-            targetPeer
+            giftToAll
+              ? { peerId: 'all', name: 'Todos no palco', color: '#7c5cff' }
+              : targetPeer
               ? {
                   peerId: targetPeer.meta.peerId,
                   name: targetPeer.meta.name,
@@ -2276,6 +2335,19 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   <span className="block text-xs text-faint/70">Mande ouros para a sala pegar.</span>
                 </span>
               </button>
+              {[
+                { icon: 'play' as const, label: 'YouTube / música na sala', desc: 'Cole um link e todo mundo assiste junto.', fn: () => setShowYoutube(true) },
+                { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
+                { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
+              ].map((item) => (
+                <button key={item.label} onClick={() => { setShowGearMenu(false); item.fn(); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
+                  <Icon name={item.icon} size={18} className="text-mist" />
+                  <span>
+                    <span className="block text-sm font-bold text-paper">{item.label}</span>
+                    <span className="block text-xs text-faint/70">{item.desc}</span>
+                  </span>
+                </button>
+              ))}
               <button
                 onClick={onLeave}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -2303,6 +2375,17 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               <Icon name="micOff" size={18} className="text-mist" />
               <span className="text-sm font-bold text-paper">Silenciar todos no palco</span>
             </button>
+            {isHost && (
+              <>
+                <p className="mt-5 text-sm font-bold text-paper">Número de cadeiras</p>
+                <div className="mt-2 flex gap-2">
+                  {[4, 8, 12, 15].map((n) => (
+                    <button key={n} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras`); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}</button>
+                  ))}
+                </div>
+                <p className="mt-1 text-xs text-faint/60">12 e 15 são o modo Festa. Quem já está no palco continua.</p>
+              </>
+            )}
             <p className="mt-5 text-sm font-bold text-paper">Participantes</p>
             <div className="mt-2 space-y-2">
               {peers.filter((x) => x.meta.uid !== profile.uid).map((x) => (
@@ -2372,6 +2455,58 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           <span className="text-xs font-black">Pegar!</span>
           <span className="text-[10px] font-bold opacity-80">{luckyBag.total} ouros de {luckyBag.fromName}</span>
         </button>
+      )}
+
+      {youtube && (
+        <div className="mx-auto w-full max-w-3xl px-4 pt-3">
+          <div className="overflow-hidden rounded-3xl ring-1 ring-paper/15">
+            <iframe
+              title="YouTube da sala"
+              src={`https://www.youtube.com/embed/${youtube.videoId}?rel=0`}
+              className="aspect-video w-full"
+              allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+              allowFullScreen
+            />
+          </div>
+          <button onClick={() => setYoutube(null)} className="mt-1 text-xs font-bold text-faint/70 underline">Fechar vídeo para mim</button>
+        </div>
+      )}
+      {showYoutube && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">YouTube / música na sala</h3>
+            <p className="mt-1 text-sm text-faint/70">Cole o link do vídeo ou da música. Todo mundo na sala vê junto.</p>
+            <input value={ytLink} onChange={(e) => setYtLink(e.target.value)} placeholder="https://youtube.com/watch?v=..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setShowYoutube(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
+              <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Tocar na sala</button>
+            </div>
+          </div>
+        </div>
+      )}
+      {wheel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/80 p-4" onClick={() => !wheel.spinning && setWheel(null)}>
+          <div className="w-full max-w-xs animate-pop-in rounded-3xl bg-panel2 p-6 text-center ring-1 ring-paper/15">
+            <p className="text-sm font-bold text-mist">Roleta da sorte</p>
+            <div className={`mx-auto mt-4 flex h-36 w-36 items-center justify-center rounded-full bg-brand/20 ring-4 ring-brand ${wheel.spinning ? 'animate-spin' : ''}`} style={{ animationDuration: '0.7s' }}>
+              <span className="px-3 text-lg font-black text-paper">{wheel.spinning ? '...' : wheel.winner}</span>
+            </div>
+            <p className="mt-4 text-sm text-faint/70">{wheel.spinning ? `Girando entre ${wheel.names.join(', ')}` : `${wheel.winner} ganhou a roleta! Toque para fechar.`}</p>
+          </div>
+        </div>
+      )}
+      {showTrumpet && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">Megafone • 500 ouros</h3>
+            <p className="mt-1 text-sm text-faint/70">Seu anúncio chega na DM de todos os usuários do Fallou.</p>
+            <input value={trumpetText} onChange={(e) => setTrumpetText(e.target.value)} maxLength={120} placeholder="Vem pra minha sala!" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setShowTrumpet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
+              <button onClick={() => void sendTrumpet()} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Anunciar</button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem

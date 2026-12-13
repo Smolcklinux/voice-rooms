@@ -69,7 +69,7 @@ interface MemberRow {
 }
 
 export function firstFreeSeat(occupied: number[], locked: number[]): number | null {
-  for (let seat = 0; seat < 8; seat++) {
+  for (let seat = 0; seat < 15; seat++) {
     if (!occupied.includes(seat) && !locked.includes(seat)) return seat;
   }
   return null;

@@ -81,6 +81,14 @@ export default function GiftShopSheet({
           {stagePeers.length === 0 && (
             <span className="text-sm font-bold text-paper">Ninguém no palco ainda.</span>
           )}
+          {stagePeers.length > 1 && (
+            <button
+              onClick={() => onSelectTarget('all')}
+              className={`rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${target?.peerId === 'all' ? 'bg-brand text-paper ring-brand' : 'bg-panel text-paper ring-paper/15'}`}
+            >
+              Todos no palco
+            </button>
+          )}
           {stagePeers.map((p) => (
             <button
               key={p.peerId}

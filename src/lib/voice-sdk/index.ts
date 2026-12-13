@@ -470,7 +470,7 @@ class FallouVoiceSdk implements VoiceSdk {
   private stageSeats(): number[] {
     const snap = this.lastMerged ?? this.lastEngineSnap;
     if (!snap) return [];
-    return snap.peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat);
+    return snap.peers.filter((p) => p.meta.seat < 15).map((p) => p.meta.seat);
   }
 
   private startQuotaTimer(): void {
@@ -502,7 +502,7 @@ class FallouVoiceSdk implements VoiceSdk {
     const base = this.lastEngineSnap;
     if (!base || !this.media || this.destroyed) return;
     // Assento ocupado destranca sozinho.
-    const occupied = new Set(base.peers.filter((p) => p.meta.seat < 8).map((p) => p.meta.seat));
+    const occupied = new Set(base.peers.filter((p) => p.meta.seat < 15).map((p) => p.meta.seat));
     let lockedChanged = false;
     for (const s of [...this.locked]) {
       if (occupied.has(s)) {
@@ -518,7 +518,7 @@ class FallouVoiceSdk implements VoiceSdk {
       const seat = this.seats.seatFor(copy.meta.uid);
       if (seat === null) {
         copy.meta.onStage = false;
-        copy.meta.seat = 8;
+        copy.meta.seat = 100;
       } else {
         copy.meta.onStage = true;
         copy.meta.seat = seat;
@@ -526,7 +526,7 @@ class FallouVoiceSdk implements VoiceSdk {
       return copy;
     });
     // Renumera a plateia (8+) e ordena por assento.
-    let audienceSeat = 8;
+    let audienceSeat = 100;
     for (const p of peers) {
       if (!p.meta.onStage) p.meta.seat = audienceSeat++;
     }
