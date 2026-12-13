@@ -38,7 +38,8 @@ import {
 import { canManageAdminPanel, isAppOwner } from '../lib/staff';
 import { signInWithGoogle } from '../lib/auth';
 import type { MomentPost } from '../lib/social';
-import { AvatarBadge, Icon } from './icons';
+import { AvatarBadge, Icon, type IconName } from './icons';
+import '../admin-panel.css';
 
 type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
 
@@ -68,23 +69,36 @@ const BAN_DAYS: { label: string; days?: number }[] = [
   { label: 'Permanente' },
 ];
 
-const FULL_TABS: { id: Section; label: string }[] = [
-  { id: 'frame', label: 'Enviar moldura' },
-  { id: 'crystals', label: 'Enviar diamantes' },
-  { id: 'ban', label: 'Banir' },
-  { id: 'banned', label: 'Banidos' },
-  { id: 'photo', label: 'Remover foto' },
-  { id: 'moments', label: 'Remover momentos' },
-  { id: 'promote', label: 'Trocar ID' },
-  { id: 'panel', label: 'Tirar painel' },
-  { id: 'room', label: 'Sala do usuário' },
+const FULL_TABS: { id: Section; label: string; icon: IconName }[] = [
+  { id: 'frame', label: 'Enviar moldura', icon: 'sparkles' },
+  { id: 'crystals', label: 'Enviar diamantes', icon: 'gem' },
+  { id: 'ban', label: 'Banir', icon: 'flag' },
+  { id: 'banned', label: 'Banidos', icon: 'lock' },
+  { id: 'photo', label: 'Remover foto', icon: 'image' },
+  { id: 'moments', label: 'Remover momentos', icon: 'camera' },
+  { id: 'promote', label: 'Trocar ID', icon: 'crown' },
+  { id: 'panel', label: 'Tirar painel', icon: 'shield' },
+  { id: 'room', label: 'Sala do usuário', icon: 'home' },
 ];
 
 /** Painel limitado da staff (UID 4–50): SÓ foto e momentos, nada além. */
-const LIMITED_TABS: { id: Section; label: string }[] = [
-  { id: 'photo', label: 'Remover foto' },
-  { id: 'moments', label: 'Remover momentos' },
+const LIMITED_TABS: { id: Section; label: string; icon: IconName }[] = [
+  { id: 'photo', label: 'Remover foto', icon: 'image' },
+  { id: 'moments', label: 'Remover momentos', icon: 'camera' },
 ];
+
+/** Título e explicação de cada aba, no topo da seção (design 2026-12-13). */
+const SECTION_META: Record<Section, { title: string; desc: string }> = {
+  frame: { title: 'Enviar moldura', desc: 'Escolha a moldura e o prazo para o usuário selecionado.' },
+  crystals: { title: 'Enviar diamantes', desc: 'Só o UID 1 distribui cristais pelo painel.' },
+  ban: { title: 'Banir usuário', desc: 'Motivo, duração e protocolo aparecem na tela da pessoa.' },
+  banned: { title: 'Banidos', desc: 'Suspensões ativas, com motivo e opção de desbanir.' },
+  photo: { title: 'Remover foto', desc: 'Foto de perfil e fotos de capa do usuário selecionado.' },
+  moments: { title: 'Remover momentos', desc: 'Posts do usuário selecionado no Momento.' },
+  promote: { title: 'Trocar ID', desc: 'Promova o usuário para um ID administrativo livre.' },
+  panel: { title: 'Tirar painel', desc: 'Controle o acesso dos ADMs ao painel /pn.' },
+  room: { title: 'Sala do usuário', desc: 'Novo ID ou exclusão da sala do usuário selecionado.' },
+};
 
 /**
  * Painel de administração — abre digitando /pn no canal oficial.
@@ -198,7 +212,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   if (!baseAccess) return null;
   if (panelAccess.checking || !access) {
     return (
-      <div className="fixed inset-0 z-[80] flex flex-col bg-ink">
+      <div className="pn-root fixed inset-0 z-[80] flex flex-col">
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-16 text-center">
           <p className="text-base font-bold text-paper">
             {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
@@ -210,7 +224,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </p>
           <button
             onClick={onClose}
-            className="mt-6 rounded-xl bg-paper/10 px-6 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            className="pn-btn-secondary mt-6" style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }}
           >
             Voltar
           </button>
@@ -362,18 +376,26 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       showNotice('Digite o motivo — ele aparece na tela da pessoa.');
       return;
     }
+    if (googleEmail === null) {
+      showNotice(
+        'Você está sem a sessão verificada do Google neste aparelho — banir só funciona com ela. Toque em "Entrar com o Google agora" aqui em cima.',
+      );
+      return;
+    }
     if (!confirmBan) {
       setConfirmBan(true);
       return;
     }
     if (!claimActing()) return;
-    const info = await setBanOnCloud(t.uid, reason, me.uid, banDays ?? null);
+    const result = await setBanOnCloud(t.uid, reason, me.uid, banDays ?? null);
     releaseActing();
     setConfirmBan(false);
-    if (!info) {
-      showNotice('Não consegui banir. A migração 020 já foi aplicada no Supabase?');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
       return;
     }
+    const info = result.info;
     setBanReason('');
     showNotice(
       banDays
@@ -385,10 +407,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const unban = async (u: BannedUser) => {
     if (acting || !(await ensureAccess('full'))) return;
     if (!claimActing()) return;
-    const ok = await clearBanOnCloud(u.uid, me.uid);
+    const result = await clearBanOnCloud(u.uid, me.uid);
     releaseActing();
-    if (!ok) {
-      showNotice('Não consegui desbanir. Tente de novo.');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
       return;
     }
     setBanned((cur) => (cur ?? []).filter((x) => x.uid !== u.uid));
@@ -616,29 +639,41 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex flex-col bg-ink">
-      <header className="border-b border-paper/10 bg-ink/95">
+    <div className="pn-root fixed inset-0 z-[80] flex flex-col">
+      <header className="pn-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="pn-back"
             aria-label="Fechar painel"
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <span className="flex h-10 w-10 items-center justify-center rounded-full bg-brand/20 text-paper ring-1 ring-brand/40">
-            <Icon name="shield" size={20} />
+          <span className="pn-shield">
+            <Icon name="shield" size={22} />
           </span>
           <span className="min-w-0">
-            <span className="block font-bold text-paper">Painel de administração</span>
-            <span className="block text-xs text-faint/60">
+            <span className="pn-title">Painel de administração</span>
+            <span className="pn-subtitle">
               {access === 'full'
                 ? `Painel completo de dono — UID ${me.uid} (${adminRoleLabel(me.uid)})`
                 : `Painel da staff — UID ${me.uid} (${adminRoleLabel(me.uid)}): só foto e momentos`}
             </span>
+            <span
+              className={`pn-session ${
+                googleEmail ? 'pn-session-ok' : googleEmail === null ? 'pn-session-bad' : ''
+              }`}
+            >
+              <span className="pn-session-dot" />
+              {googleEmail
+                ? 'Sessão Google verificada'
+                : googleEmail === null
+                  ? 'Sem sessão Google'
+                  : 'Conferindo sessão...'}
+            </span>
           </span>
         </div>
-        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
+        <div className="pn-tabs ux-snap-x mx-auto flex max-w-3xl gap-2 overflow-x-auto px-4">
           {tabs.map((s) => (
             <button
               key={s.id}
@@ -650,19 +685,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 setConfirmPromote(false);
                 setConfirmPanel(false);
               }}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
-                section === s.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
-              }`}
+              className={`pn-tab ${section === s.id ? 'pn-tab-active' : ''}`}
             >
+              <Icon name={s.icon} size={15} />
               {s.label}
             </button>
           ))}
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4">
+      <main className="pn-main mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4">
         {needsGoogle && access === 'full' && (
-          <div className="mb-4 rounded-2xl bg-amber-500/15 px-4 py-3 ring-1 ring-amber-400/30">
+          <div className="pn-alert">
             <p className="text-sm font-bold leading-relaxed text-amber-200">
               Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar
               diamantes/moldura e banir só funcionam com ela (trava de segurança do banco) —
@@ -670,7 +704,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </p>
             <button
               onClick={() => void signInWithGoogle()}
-              className="mt-3 w-full rounded-xl bg-paper py-2.5 text-sm font-bold text-ink active:scale-95"
+              className="pn-btn-secondary mt-3"
             >
               Entrar com o Google agora
             </button>
@@ -680,14 +714,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </div>
         )}
         {notice && (
-          <p className="mb-4 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
-            {notice}
-          </p>
+          <p className="pn-notice">{notice}</p>
         )}
 
         {section !== 'banned' && (
-          <>
-            <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
+          <div className="pn-card">
+            <label className="pn-label">
               Usuário (UID ou nome)
             </label>
             <div className="mt-2 flex gap-2">
@@ -695,7 +727,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 value={query}
                 onChange={(e) => setQuery(e.target.value.slice(0, 60))}
                 placeholder="Ex.: 10000001 ou Maria"
-                className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                className="pn-input"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void search();
                 }}
@@ -703,7 +735,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               <button
                 onClick={() => void search()}
                 disabled={searching}
-                className="flex shrink-0 items-center gap-2 rounded-full bg-brand px-4 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+                className="pn-btn-primary pn-search-btn"
               >
                 <Icon name="search" size={16} />
                 {searching ? 'Buscando...' : 'Buscar'}
@@ -716,9 +748,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     key={c.uid}
                     onClick={() => pickTarget(c)}
-                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left active:opacity-70 ${
-                      target?.uid === c.uid ? 'bg-brand/20 ring-1 ring-brand/50' : 'bg-panel ring-1 ring-paper/10'
-                    }`}
+                    className={`pn-item ${target?.uid === c.uid ? 'pn-item-active' : ''}`}
                   >
                     <AvatarBadge name={c.name} color={c.color} size={40} imageUrl={c.avatarUrl} frameId={c.frameId} />
                     <span className="min-w-0 flex-1">
@@ -736,17 +766,43 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             )}
 
             {target && (
-              <p className="mt-3 text-sm text-faint/80">
-                Escolhido: <b className="text-paper">{target.name}</b> (UID {target.uid}
-                {adminRoleLabel(target.uid) ? ` • ${adminRoleLabel(target.uid)}` : ''})
-              </p>
+              <div className="pn-target">
+                <AvatarBadge
+                  name={target.name}
+                  color={target.color}
+                  size={44}
+                  imageUrl={target.avatarUrl}
+                  frameId={target.frameId}
+                />
+                <span className="min-w-0">
+                  <span className="block truncate font-bold text-paper">{target.name}</span>
+                  <span className="block text-xs text-faint/80">
+                    UID {target.uid}
+                    {adminRoleLabel(target.uid) ? ` • ${adminRoleLabel(target.uid)}` : ''}
+                  </span>
+                </span>
+                <span className="pn-target-badge">
+                  <Icon name="check" size={12} />
+                  Selecionado
+                </span>
+              </div>
             )}
-          </>
+          </div>
         )}
 
+        <div className="pn-section-head">
+          <span className="pn-section-icon">
+            <Icon name={tabs.find((t) => t.id === section)?.icon ?? 'shield'} size={20} />
+          </span>
+          <span className="min-w-0">
+            <span className="pn-section-title">{SECTION_META[section].title}</span>
+            <span className="pn-section-desc">{SECTION_META[section].desc}</span>
+          </span>
+        </div>
+
         {section === 'frame' && access === 'full' && (
-          <div className="mt-5">
-            <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
+          <div className="pn-card pn-section">
+            <label className="pn-label">
               Moldura (miniatura de verdade, como fica no avatar)
             </label>
             <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
@@ -754,9 +810,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 <button
                   key={item.id}
                   onClick={() => setFrameId(item.id)}
-                  className={`rounded-2xl px-3 py-4 text-center active:scale-[0.98] ${
-                    frameId === item.id ? 'bg-brand/20 ring-1 ring-brand/50' : 'bg-panel ring-1 ring-paper/10'
-                  }`}
+                  className={`pn-frame-card ${frameId === item.id ? 'pn-frame-card-active' : ''}`}
                 >
                   <span className="mb-3 flex items-center justify-center py-1">
                     <AvatarBadge
@@ -776,7 +830,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 </button>
               ))}
             </div>
-            <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+            <label className="pn-label mt-5">
               Quantos dias?
             </label>
             <div className="mt-2 flex flex-wrap gap-1">
@@ -784,9 +838,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 <button
                   key={d.label}
                   onClick={() => setFrameDays(d.days)}
-                  className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
-                    frameDays === d.days ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
-                  }`}
+                  className={`pn-chip ${frameDays === d.days ? 'pn-chip-active' : ''}`}
                 >
                   {d.label}
                 </button>
@@ -795,19 +847,19 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <button
               onClick={() => void sendFrame()}
               disabled={acting}
-              className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+              className="pn-btn-primary mt-6"
             >
               {acting ? 'Enviando...' : 'Enviar moldura'}
             </button>
-            <p className="mt-2 text-center text-xs text-faint/60">
+            <p className="pn-hint text-center">
               A moldura entra na mochila da pessoa quando ela abrir o app.
             </p>
           </div>
         )}
 
         {section === 'crystals' && access === 'full' && me.uid === '1' && (
-          <div className="mt-5">
-            <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
+          <div className="pn-card pn-section">
+            <label className="pn-label">
               Quantidade de diamantes (cristais)
             </label>
             <input
@@ -815,25 +867,25 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 9))}
               inputMode="numeric"
               placeholder="Ex.: 500"
-              className="mt-2 w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+              className="pn-input mt-2"
             />
             <button
               onClick={() => void sendCrystals()}
               disabled={acting}
-              className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+              className="pn-btn-primary mt-6"
             >
               <Icon name="gem" size={16} />
               {acting ? 'Enviando...' : 'Enviar diamantes'}
             </button>
-            <p className="mt-2 text-center text-xs text-faint/60">
+            <p className="pn-hint text-center">
               Os diamantes somam no saldo de cristais quando a pessoa abrir o app. Só o UID 1 distribui.
             </p>
           </div>
         )}
 
         {section === 'ban' && access === 'full' && (
-          <div className="mt-5">
-            <label className="block text-xs font-bold uppercase tracking-wide text-faint/60">
+          <div className="pn-card pn-section">
+            <label className="pn-label">
               Motivo
             </label>
             <textarea
@@ -844,9 +896,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               }}
               rows={3}
               placeholder="Ex.: Linguagem ofensiva em sala de voz, mesmo depois de avisos."
-              className="mt-2 w-full rounded-2xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+              className="pn-input pn-textarea mt-2"
             />
-            <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+            <label className="pn-label mt-5">
               Duração
             </label>
             <div className="mt-2 flex flex-wrap gap-1">
@@ -857,28 +909,26 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     setBanDays(d.days);
                     setConfirmBan(false);
                   }}
-                  className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
-                    banDays === d.days ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
-                  }`}
+                  className={`pn-chip ${banDays === d.days ? 'pn-chip-active' : ''}`}
                 >
                   {d.label}
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-xs leading-relaxed text-faint/60">
+            <p className="pn-hint">
               Motivo, duração, UID e protocolo aparecem na tela da pessoa. Ela sai do app
               (inclusive da sala) em até 1 minuto. Suspensão com prazo vence sozinha — não
               precisa desbanir na mão.
             </p>
             {target && isAppOwner(target.uid) && (
-              <p className="mt-4 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+              <p className="pn-info mt-4">
                 O UID 1 é o dono do app e nunca pode ser banido.
               </p>
             )}
             <button
               onClick={() => void ban()}
               disabled={acting || Boolean(target && isAppOwner(target.uid))}
-              className="mt-6 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+              className="pn-btn-danger mt-6"
             >
               {target && isAppOwner(target.uid)
                 ? 'UID 1 não pode ser banido'
@@ -894,14 +944,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'banned' && access === 'full' && (
-          <div>
+          <div className="pn-section">
             {banned === null && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 Carregando banidos... (sem a migração 020, esta lista não carrega)
               </p>
             )}
             {banned !== null && banned.length === 0 && (
-              <div className="py-12 text-center">
+              <div className="pn-empty">
                 <p className="text-base font-bold text-paper">Ninguém banido</p>
                 <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
                   Suspensões vencidas somem daqui sozinhas. Quando você banir alguém na aba
@@ -910,7 +960,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               </div>
             )}
             {(banned ?? []).map((u) => (
-              <div key={u.uid} className="mb-2 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+              <div key={u.uid} className="pn-card mb-2" style={{ padding: 16 }}>
                 <div className="flex items-center gap-3">
                   <AvatarBadge name={u.name} color={u.color} size={44} imageUrl={u.avatarUrl} />
                   <span className="min-w-0 flex-1">
@@ -924,7 +974,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     onClick={() => void unban(u)}
                     disabled={acting}
-                    className="shrink-0 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-60"
+                    className="pn-btn-secondary shrink-0" style={{ width: 'auto', padding: '9px 16px' }}
                   >
                     Desbanir
                   </button>
@@ -936,15 +986,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'photo' && (
-          <div className="mt-5">
+          <div className="pn-card pn-section">
             {!target && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 Busque o usuário acima para ver e remover a foto dele.
               </p>
             )}
             {target && (
               <>
-                <div className="flex items-center gap-4 rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+                <div className="pn-item" style={{ cursor: 'default' }}>
                   <AvatarBadge
                     name={target.name}
                     color={target.color}
@@ -976,7 +1026,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     ))}
                   </div>
                 )}
-                <p className="mt-3 text-xs leading-relaxed text-faint/60">
+                <p className="pn-hint">
                   Remove a foto de perfil E as fotos de capa, inclusive dos posts do Momento e
                   da lista de visitantes. A pessoa é avisada no canal oficial e pode enviar uma
                   foto nova depois.
@@ -984,7 +1034,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 <button
                   onClick={() => void removePhoto()}
                   disabled={acting}
-                  className="mt-5 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+                  className="pn-btn-danger mt-5"
                 >
                   <Icon name="trash" size={16} />
                   {acting
@@ -999,27 +1049,27 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'moments' && (
-          <div className="mt-5">
+          <div className="pn-card pn-section">
             {!target && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 Busque o usuário acima para listar os momentos dele.
               </p>
             )}
             {target && momentsLoading && (
-              <p className="py-8 text-center text-sm text-faint/70">Carregando momentos...</p>
+              <p className="pn-empty">Carregando momentos...</p>
             )}
             {target && !momentsLoading && moments === null && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 Não consegui carregar os momentos. A migração 020 já foi aplicada no Supabase?
               </p>
             )}
             {target && !momentsLoading && moments !== null && moments.length === 0 && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 {target.name} ainda não postou nenhum momento.
               </p>
             )}
             {(moments ?? []).map((post) => (
-              <div key={post.id} className="mb-2 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+              <div key={post.id} className="pn-card mb-2" style={{ padding: 16 }}>
                 <div className="flex items-start gap-3">
                   {post.imageUrl && (
                     <img
@@ -1046,7 +1096,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     onClick={() => void restoreMoment(post)}
                     disabled={acting}
-                    className="mt-3 w-full rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-60"
+                    className="pn-btn-secondary mt-3"
                   >
                     Restaurar momento
                   </button>
@@ -1054,7 +1104,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     onClick={() => void removeMoment(post)}
                     disabled={acting}
-                    className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-red-500 py-2.5 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+                    className="pn-btn-danger mt-3"
                   >
                     <Icon name="trash" size={15} />
                     {confirmMomentId === post.id
@@ -1065,7 +1115,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               </div>
             ))}
             {target && moments !== null && moments.length > 0 && (
-              <p className="mt-2 text-xs leading-relaxed text-faint/60">
+              <p className="pn-hint">
                 Momento removido some do feed para todo mundo, com curtidas e comentários
                 junto. Dá para restaurar aqui se foi engano.
               </p>
@@ -1074,7 +1124,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'room' && access === 'full' && (
-          <div className="mt-5">
+          <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
               Cada usuário tem somente uma sala e o ID dela só muda aqui no painel.
               Gere um novo ID para a sala do usuário escolhido ou delete a sala dele.
@@ -1093,7 +1143,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     releaseActing();
                   }
                 }}
-                className="rounded-2xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
+                className="pn-btn-primary"
               >
                 Gerar novo ID de sala
               </button>
@@ -1110,7 +1160,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     releaseActing();
                   }
                 }}
-                className="rounded-2xl bg-red-600 px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
+                className="pn-btn-danger"
               >
                 Deletar sala do usuário
               </button>
@@ -1120,7 +1170,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'promote' && access === 'full' && (
-          <div className="mt-5">
+          <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
               Troca o ID do usuário escolhido para um ID administrativo livre. O cargo segue a
               hierarquia: 2–3 Super Admin, 4–10 Admin, 11–50 Moderador. Sala, mensagens,
@@ -1128,13 +1178,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               app, o aparelho dela adota o ID novo sem perder a conta.
             </p>
             {target && !target.email && (
-              <p className="mt-3 rounded-2xl bg-amber-500/15 px-4 py-3 text-xs font-bold leading-relaxed text-amber-200 ring-1 ring-amber-400/30">
+              <p className="pn-alert pn-alert-inline mt-3 text-xs font-bold leading-relaxed text-amber-200">
                 Atenção: {target.name} não tem e-mail na conta. A adoção do ID novo no aparelho
                 dele vai pelo ID antigo — peça para ele fechar e abrir o app logo depois da
                 troca. Se não adotar, ele deve sair e entrar de novo e avisar você.
               </p>
             )}
-            <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+            <label className="pn-label mt-5">
               Novo ID administrativo
             </label>
             {adminSlots === null && (
@@ -1153,13 +1203,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       setConfirmPromote(false);
                     }}
                     title={slot ? `UID ${uid} — ${slot.name}` : `UID ${uid} livre — ${adminRoleLabel(uid)}`}
-                    className={`rounded-2xl px-2 py-2.5 text-center active:scale-95 ${
-                      slot
-                        ? 'bg-panel/50 text-faint/35 ring-1 ring-paper/5'
-                        : selected
-                          ? 'bg-brand/25 text-paper ring-1 ring-brand/60'
-                          : 'bg-panel text-paper ring-1 ring-paper/10'
-                    }`}
+                    className={`pn-slot ${slot ? 'pn-slot-occupied' : selected ? 'pn-slot-selected' : ''}`}
                   >
                     <span className="block text-sm font-bold">{uid}</span>
                     <span className="block truncate text-[10px] text-faint/70">
@@ -1170,13 +1214,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               })}
             </div>
             {target && newUid && (
-              <p className="mt-4 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+              <p className="pn-info mt-4">
                 {target.name}: UID {target.uid}
                 {adminRoleLabel(target.uid) ? ` (${adminRoleLabel(target.uid)})` : ''} → UID {newUid} (
                 {adminRoleLabel(newUid)})
               </p>
             )}
-            <p className="mt-3 text-xs leading-relaxed text-faint/60">
+            <p className="pn-hint">
               Segurança: a troca só funciona com sessão Google verificada de UID 1–3 — conta
               só de e-mail local não consegue promover. ID ocupado nunca é reutilizado por
               cima de outra pessoa.
@@ -1184,7 +1228,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <button
               onClick={() => void promote()}
               disabled={acting}
-              className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+              className="pn-btn-primary mt-5"
             >
               {acting
                 ? 'Trocando ID...'
@@ -1196,7 +1240,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
 
         {section === 'panel' && access === 'full' && (
-          <div className="mt-5">
+          <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
               Tirar o painel de um ADM (UID 2–50): ele mantém conta, UID e TAG, mas o /pn não
               abre mais para ele e as ações de staff param. Dá para devolver quando quiser.
@@ -1204,7 +1248,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               ninguém mexe no próprio painel. O painel do UID 1 nunca pode ser retirado.
             </p>
 
-            <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+            <label className="pn-label mt-5">
               ADMs atuais
             </label>
             {adminSlots === null && (
@@ -1234,11 +1278,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         panelRevokedReason: slot.panelRevokedReason,
                       })
                     }
-                    className={`flex w-full items-center gap-3 rounded-2xl px-3 py-2 text-left active:opacity-70 ${
-                      target?.uid === slot.uid
-                        ? 'bg-brand/20 ring-1 ring-brand/50'
-                        : 'bg-panel ring-1 ring-paper/10'
-                    }`}
+                    className={`pn-item ${target?.uid === slot.uid ? 'pn-item-active' : ''}`}
                   >
                     <AvatarBadge name={slot.name} color={slot.color} size={40} imageUrl={slot.avatarUrl} />
                     <span className="min-w-0 flex-1">
@@ -1258,25 +1298,25 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </div>
 
             {!target && (
-              <p className="py-8 text-center text-sm text-faint/70">
+              <p className="pn-empty">
                 Escolha um ADM na lista ou busque pelo UID/nome acima.
               </p>
             )}
 
             {target && isAppOwner(target.uid) && (
-              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+              <p className="pn-info mt-5">
                 O painel do UID 1 (dono do app) nunca pode ser retirado.
               </p>
             )}
 
             {target && !isAppOwner(target.uid) && (Number(target.uid) < 2 || Number(target.uid) > 50) && (
-              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+              <p className="pn-info mt-5">
                 {target.name} (UID {target.uid}) não é ADM — não tem painel para tirar.
               </p>
             )}
 
             {target && !isAppOwner(target.uid) && Number(target.uid) >= 2 && Number(target.uid) <= 50 && target.uid === me.uid && (
-              <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+              <p className="pn-info mt-5">
                 Você não pode tirar o seu próprio painel.
               </p>
             )}
@@ -1287,27 +1327,27 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               Number(target.uid) <= 50 &&
               target.uid !== me.uid &&
               !canManageAdminPanel(me.uid, target.uid) && (
-                <p className="mt-5 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20">
+                <p className="pn-info mt-5">
                   Só o UID 1 mexe no painel do UID 2 e do UID 3.
                 </p>
               )}
 
             {target && canManageAdminPanel(me.uid, target.uid) && (
-              <div className="mt-5">
+              <div className="pn-card pn-section">
                 {panelStateLoading && (
-                  <p className="py-6 text-center text-sm text-faint/70">
+                  <p className="pn-empty">
                     Conferindo o estado do painel na nuvem...
                   </p>
                 )}
                 {!panelStateLoading && panelState && !panelState.known && (
                   <>
-                    <p className="rounded-2xl bg-amber-500/15 px-4 py-3 text-sm font-bold leading-relaxed text-amber-200 ring-1 ring-amber-400/30">
+                    <p className="pn-alert pn-alert-inline text-sm font-bold leading-relaxed text-amber-200">
                       Não consegui confirmar o estado do painel de {target.name} na nuvem
                       (internet ou migração 024 ainda não aplicada). Nada foi mudado.
                     </p>
                     <button
                       onClick={() => void refreshPanelState()}
-                      className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                      className="pn-btn-secondary mt-4"
                     >
                       Conferir de novo
                     </button>
@@ -1315,7 +1355,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 )}
                 {!panelStateLoading && panelState?.known && panelState.revoked && (
                   <>
-                    <div className="rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+                    <div className="pn-info">
                       <p className="font-bold text-paper">
                         Painel de {target.name} (UID {target.uid}): RETIRADO
                       </p>
@@ -1334,7 +1374,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     <button
                       onClick={() => void changePanel(false)}
                       disabled={acting}
-                      className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+                      className="pn-btn-primary mt-5"
                     >
                       {acting
                         ? 'Devolvendo...'
@@ -1346,7 +1386,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 )}
                 {!panelStateLoading && panelState?.known && !panelState.revoked && (
                   <>
-                    <div className="rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+                    <div className="pn-info">
                       <p className="font-bold text-paper">
                         Painel de {target.name} (UID {target.uid}): ATIVO
                       </p>
@@ -1357,7 +1397,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         Ao tirar, conta, UID e TAG ficam; /pn e as ações de staff param.
                       </p>
                     </div>
-                    <label className="mt-5 block text-xs font-bold uppercase tracking-wide text-faint/60">
+                    <label className="pn-label mt-5">
                       Motivo (opcional)
                     </label>
                     <textarea
@@ -1368,12 +1408,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       }}
                       rows={3}
                       placeholder="Ex.: Abusou da remoção de fotos. (a pessoa vê o motivo no canal oficial)"
-                      className="mt-2 w-full rounded-2xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                      className="pn-input pn-textarea mt-2"
                     />
                     <button
                       onClick={() => void changePanel(true)}
                       disabled={acting}
-                      className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+                      className="pn-btn-danger mt-5"
                     >
                       {acting
                         ? 'Tirando...'

@@ -80,3 +80,33 @@ const appTsx = read('src/App.tsx');
 assert(appTsx.includes('fetchRecentUidPromotions'), 'app confere promoções periodicamente');
 assert(appTsx.includes('remapLocalUid(promo.oldUid'), 'contatos/DMs remapeados ao vivo');
 console.log('troca-id-ao-vivo: OK');
+
+// Auditoria 2026-12-13: wire custom, APIs e fallbacks fail-closed
+const wire = read('src/lib/wireGuard.ts');
+assert.match(wire, /sanitizeCustomMessage/, 'custom da sala é sanitizado');
+assert.match(wire, /YOUTUBE_ID_RE/, 'videoId do YouTube validado');
+const roomView = read('src/components/RoomView.tsx');
+assert.match(roomView, /senderIsRoomAdmin/, 'custom privilegiado exige dono/admin da sala');
+assert.match(roomView, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
+const signApi = read('api/upload-sign.ts');
+assert.match(signApi, /auth\.getUser\(accessToken\)/, 'assinatura de upload exige sessão verificada');
+for (const f of ['api/gifts.ts','api/leaderboard.ts','api/livekit-token.ts','api/push.ts','api/rooms.ts']) {
+  assert.doesNotMatch(read(f), /Access-Control-Allow-Origin', '\*'/, `${f} sem CORS aberto`);
+}
+const livekit = read('api/livekit-token.ts');
+assert.match(livekit, /auth_id/, 'token LiveKit confere vínculo do UID');
+const db = read('src/lib/db.ts');
+assert.doesNotMatch(db, /\.from\('admin_grants'\)\s*\.insert/, 'sem fallback de entrega direta');
+console.log('auditoria-2026-12-13: OK');
+
+// Painel não bania depois do reset (2026-12-13): perfil UID 1 ausente na
+// nuvem + erro real escondido atrás de aviso genérico.
+const m038 = read('supabase/migrations/038_fix_owner_bootstrap_ban.sql');
+assert.ok(m038, 'migração 038 existe');
+assert.match(m038, /falou_confirmed_auth_email\(\) = 'gabrieln0661@gmail\.com'/, 'dono reconhecido pelo e-mail confirmado');
+assert.match(m038, /NEW\.uid = 1/, 'INSERT do UID 1 só para o dono verificado');
+assert.match(m038, /insert into public\.profiles/, 'bootstrap da linha UID 1');
+assert.ok(existsSync('supabase/migrations/038_fix_owner_bootstrap_ban_rollback.sql'), 'rollback 038 existe');
+assert.match(db, /export type BanResult/, 'ban devolve resultado com erro real');
+assert.doesNotMatch(read('src/components/AdminPanel.tsx'), /Não consegui banir\. A migração 020/, 'painel não esconde mais o erro do ban');
+console.log('fix-ban-painel: OK');

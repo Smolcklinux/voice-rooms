@@ -1031,9 +1031,10 @@ export async function ensureProfile(
         : {}),
     };
     if (row) {
-      await sb.from('profiles').update(fields).eq('uid', uidNum);
+      const { error } = await sb.from('profiles').update(fields).eq('uid', uidNum);
+      if (error) console.error('ensureProfile: update do perfil recusado', error.message);
     } else {
-      await sb.from('profiles').insert({
+      const { error } = await sb.from('profiles').insert({
         uid: uidNum,
         coins: 1000,
         xp: 0,
@@ -1041,6 +1042,9 @@ export async function ensureProfile(
         avatar_url: input.avatarUrl ?? null,
         ...fields,
       });
+      // Sem isto, INSERT recusado (ex.: UID 1 bloqueado pela trava antes
+      // da migração 038) sumia em silêncio e o painel quebrava depois.
+      if (error) console.error('ensureProfile: insert do perfil recusado', error.message);
     }
     // Gênero em chamada separada e best-effort: se a coluna ainda não
     // existe no banco (a coluna gender vai na migração 003_block.sql), nada quebra.
@@ -2847,24 +2851,45 @@ export async function getBanStatus(uid: string): Promise<BanInfo | null> {
   }
 }
 
+export type BanResult =
+  | { ok: true; info: BanInfo }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+export type UnbanResult =
+  | { ok: true }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
 /**
  * Bane/suspende um usuário (painel /pn): grava data/hora, motivo, quem
  * baniu, duração e protocolo. `durationDays` null/undefined = permanente;
  * com dias, banned_until = agora + dias e a suspensão vence sozinha.
- * Devolve o BanInfo gravado (para o painel mostrar o protocolo) ou null.
- * O protocolo tem índice único na migração 020: se colidir com outro ban
- * ativo, tenta outro número (até 5 vezes).
+ * Erro volta com a mensagem de verdade do banco — antes qualquer falha
+ * virava null e o painel mostrava "a migração 020 já foi aplicada?",
+ * escondendo a causa (2026-12-13: perfil UID 1 ausente na nuvem depois
+ * do reset fazia o banco recusar a sessão do dono; migração 038).
  */
 export async function setBanOnCloud(
   uid: string,
   reason: string,
   byUid: string,
   durationDays?: number | null,
-): Promise<BanInfo | null> {
-  if (isAppOwner(uid)) return null; // o dono do app não pode ser banido
-  if (!(await actorHasPanelAccess(byUid, 'full'))) return null;
+): Promise<BanResult> {
+  if (isAppOwner(uid)) {
+    return { ok: false, error: 'O UID 1 é o dono do app e nunca pode ser banido.' };
+  }
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi feito.' };
+  }
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error:
+        'Falta a sessão verificada: entre com o Google (UID 1, 2 ou 3) para banir. Conta só de e-mail local não consegue banir (trava de segurança).',
+    };
+  }
   const bannedAt = Date.now();
   try {
     // Migração 025: ban só pela função com sessão Google verificada
@@ -2882,38 +2907,75 @@ export async function setBanOnCloud(
         banned_by?: number;
         ban_protocol?: string;
       } | null;
-      if (!row) return null;
+      if (!row) {
+        return { ok: false, error: 'O banimento não foi registrado na nuvem. Tente de novo.' };
+      }
       return {
-        uid: String(uid),
-        bannedAt: row.banned_at ? Date.parse(row.banned_at) || bannedAt : bannedAt,
-        bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
-        reason: row.ban_reason ?? reason.slice(0, 500),
-        bannedBy: row.banned_by != null ? String(row.banned_by) : String(byUid),
-        protocol: row.ban_protocol ?? undefined,
+        ok: true,
+        info: {
+          uid: String(uid),
+          bannedAt: row.banned_at ? Date.parse(row.banned_at) || bannedAt : bannedAt,
+          bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
+          reason: row.ban_reason ?? reason.slice(0, 500),
+          bannedBy: row.banned_by != null ? String(row.banned_by) : String(byUid),
+          protocol: row.ban_protocol ?? undefined,
+        },
       };
     }
     // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
     // na tabela — o caminho antigo furava a sessão verificada da staff.
-    return null;
+    if (rpcMissing(rpc.error)) {
+      return { ok: false, error: 'O banimento pelo painel não está ativo no servidor. Nada foi feito.' };
+    }
+    const msg = (rpc.error as { message?: string }).message ?? '';
+    return {
+      ok: false,
+      needsGoogle: /sessão verificada|permission denied/i.test(msg),
+      error: msg || 'Não consegui banir. Tente de novo.',
+    };
   } catch {
-    return null;
+    return { ok: false, error: 'Não consegui banir (sem rede?). Confira a internet e tente de novo.' };
   }
 }
 
 /** Desbane: limpa todas as colunas de ban (inclusive duração/protocolo). */
-export async function clearBanOnCloud(uid: string, byUid: string): Promise<boolean> {
-  if (isAppOwner(uid)) return false;
-  if (!(await actorHasPanelAccess(byUid, 'full'))) return false;
+export async function clearBanOnCloud(uid: string, byUid: string): Promise<UnbanResult> {
+  if (isAppOwner(uid)) {
+    return { ok: false, error: 'O UID 1 é o dono do app e nunca pode ser banido.' };
+  }
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi feito.' };
+  }
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error:
+        'Falta a sessão verificada: entre com o Google (UID 1, 2 ou 3) para desbanir. Conta só de e-mail local não consegue desbanir (trava de segurança).',
+    };
+  }
   try {
     const rpc = await sb.rpc('admin_clear_ban', { p_target_uid: Number(uid) });
-    if (!rpc.error) return rpc.data === true;
+    if (!rpc.error) {
+      return rpc.data === true
+        ? { ok: true }
+        : { ok: false, error: 'Esse usuário não estava banido na nuvem.' };
+    }
     // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
     // na tabela — o caminho antigo furava a sessão verificada da staff.
-    return false;
+    if (rpcMissing(rpc.error)) {
+      return { ok: false, error: 'O desbanimento pelo painel não está ativo no servidor. Nada foi feito.' };
+    }
+    const msg = (rpc.error as { message?: string }).message ?? '';
+    return {
+      ok: false,
+      needsGoogle: /sessão verificada|permission denied/i.test(msg),
+      error: msg || 'Não consegui desbanir. Tente de novo.',
+    };
   } catch {
-    return false;
+    return { ok: false, error: 'Não consegui desbanir (sem rede?). Confira a internet e tente de novo.' };
   }
 }
 
