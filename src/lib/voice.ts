@@ -770,12 +770,34 @@ export class VoiceEngine {
     }
   }
 
-  /** Sala só de voz: não há câmera — mantido só pela interface do motor. */
-  setCam(_on: boolean): void {
-    return;
+  /** Vídeo opcional na cadeira: pede a câmera e reabre as chamadas. */
+  setCam(on: boolean): void {
+    const self = this.peers.get(this.selfId);
+    if (!self) return;
+    void (async () => {
+      try {
+        if (on) {
+          const vs = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+          const track = vs.getVideoTracks()[0];
+          if (!this.localStream) this.localStream = new MediaStream();
+          for (const t of this.localStream.getVideoTracks()) { t.stop(); this.localStream.removeTrack(t); }
+          if (track) this.localStream.addTrack(track);
+        } else {
+          for (const t of this.localStream?.getVideoTracks() ?? []) { t.stop(); this.localStream?.removeTrack(t); }
+        }
+      } catch { return; }
+      self.meta.camOn = on;
+      self.stream = this.localStream;
+      this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: self.meta.micOn, camOn: on, onStage: self.meta.onStage });
+      for (const call of this.calls.values()) call.close();
+      this.calls.clear();
+      await new Promise((r) => window.setTimeout(r, 150));
+      if (this.destroyed) return;
+      for (const peerId of [...this.conns.keys()]) this.callPeer(peerId);
+      this.emit();
+    })();
   }
 
-  /** Sala só de voz: não há câmera para trocar. */
   async switchCamera(): Promise<void> {
     return;
   }

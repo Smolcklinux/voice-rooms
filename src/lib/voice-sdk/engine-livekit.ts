@@ -264,14 +264,29 @@ export class LiveKitEngine implements MediaEngine {
       .catch(() => undefined);
   }
 
-  /** Sala só de voz: não há câmera — mantido só pela interface do motor. */
-  setCam(_on: boolean): void {
-    return;
+  /** Vídeo opcional na cadeira (pedido do Gabriel em 2026-12-12). */
+  setCam(on: boolean): void {
+    const room = this.room;
+    if (!room) return;
+    void room.localParticipant
+      .setCameraEnabled(on)
+      .then(() => {
+        if (!this.destroyed) { this.rebuildStream(room.localParticipant); this.emit(); }
+      })
+      .catch(() => undefined);
   }
 
-  /** Sala só de voz: não há câmera para trocar. */
   async switchCamera(): Promise<void> {
-    return;
+    const room = this.room;
+    if (!room) return;
+    const pub = room.localParticipant.getTrackPublication(Track.Source.Camera);
+    const track = pub?.track;
+    if (track && 'restartTrack' in track) {
+      const facing = (track as { mediaStreamTrack?: MediaStreamTrack }).mediaStreamTrack?.getSettings().facingMode;
+      await (track as { restartTrack: (o: object) => Promise<void> }).restartTrack({ facingMode: facing === 'user' ? 'environment' : 'user' }).catch(() => undefined);
+      this.rebuildStream(room.localParticipant);
+      this.emit();
+    }
   }
 
   // ---------- ações do host ----------

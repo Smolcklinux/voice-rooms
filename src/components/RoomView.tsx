@@ -150,6 +150,15 @@ function VideoTile({
         <span className="absolute inset-0">
           <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill />
         </span>
+        {peer.meta.camOn && peer.stream && (
+          <video
+            ref={(el) => { if (el && el.srcObject !== peer.stream) { el.srcObject = peer.stream; void el.play().catch(() => undefined); } }}
+            autoPlay
+            playsInline
+            muted
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        )}
         {!isSelf && (
           <audio
             ref={(el) => {
@@ -213,6 +222,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
   // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);
+  const [camOn, setCamOn] = useState(false);
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
@@ -1143,6 +1153,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
   // Microfone da barra de baixo: no palco muta/desmuta; na plateia avisa
   // que é preciso subir numa cadeira para falar.
+  const toggleCam = () => {
+    if (!onStage) { showToast('Suba no palco para ligar a câmera.'); return; }
+    const next = !camOn;
+    setCamOn(next);
+    engineRef.current?.setCam(next);
+    showToast(next ? 'Câmera ligada' : 'Câmera desligada');
+  };
+
   const handleMicButton = () => {
     if (onStage) toggleMic();
     else showToast('Suba no palco para falar — toque numa cadeira vazia.');
@@ -2738,6 +2756,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
             >
               <Icon name={micOn ? 'mic' : 'micOff'} size={22} className={micOn ? 'text-paper' : 'text-red-400'} />
+            </button>
+            <button
+              onClick={toggleCam}
+              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90"
+              aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
+            >
+              <Icon name="video" size={22} className={camOn ? 'text-brand' : 'text-paper'} />
             </button>
             <button
               onClick={() => setShowGearMenu(true)}
