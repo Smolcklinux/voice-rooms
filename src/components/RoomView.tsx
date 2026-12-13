@@ -1406,7 +1406,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'col-span-4 mx-auto flex w-24 flex-col items-center' : 'flex flex-col items-center'}
+                  className={seat === 0 ? 'col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'mx-auto flex w-[76px] max-w-full flex-col items-center'}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -1436,7 +1436,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-24 flex-col items-center' : 'relative flex flex-col items-center'}>
+              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'relative mx-auto flex w-[76px] max-w-full flex-col items-center'}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
