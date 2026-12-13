@@ -150,15 +150,6 @@ function VideoTile({
         <span className="absolute inset-0">
           <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill />
         </span>
-        {peer.meta.camOn && peer.stream && (
-          <video
-            ref={(el) => { if (el && el.srcObject !== peer.stream) { el.srcObject = peer.stream; void el.play().catch(() => undefined); } }}
-            autoPlay
-            playsInline
-            muted
-            className="absolute inset-0 h-full w-full object-cover"
-          />
-        )}
         {!isSelf && (
           <audio
             ref={(el) => {
@@ -1376,6 +1367,35 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         )}
 
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
+        {(() => {
+          const camPeers = stage.filter((x) => x.meta.camOn && x.stream);
+          if (camPeers.length === 0) return null;
+          const main = camPeers.find((x) => x.meta.peerId === selectedPeer) ?? camPeers[0];
+          return (
+            <div className="mt-4 overflow-hidden rounded-3xl bg-inkdeep ring-1 ring-paper/15">
+              <div className="relative">
+                <video
+                  key={main.meta.peerId}
+                  ref={(el) => { if (el && el.srcObject !== main.stream) { el.srcObject = main.stream; void el.play().catch(() => undefined); } }}
+                  autoPlay
+                  playsInline
+                  muted
+                  className="aspect-video w-full object-cover"
+                />
+                <span className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-full bg-inkdeep/80 px-3 py-1 text-xs font-bold text-paper">
+                  <Icon name="video" size={13} /> {main.meta.name} ao vivo
+                </span>
+              </div>
+              {camPeers.length > 1 && (
+                <div className="flex gap-2 overflow-x-auto p-2">
+                  {camPeers.map((x) => (
+                    <button key={x.meta.peerId} onClick={() => setSelectedPeer(x.meta.peerId)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${main.meta.peerId === x.meta.peerId ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{x.meta.name}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-3xl bg-inkdeep/50 px-3 py-4 ring-1 ring-paper/10">
           {Array.from({ length: seatCount }, (_, seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
