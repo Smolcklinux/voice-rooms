@@ -11,6 +11,8 @@ import {
   listBannedUsers,
   listMomentsByUserOnCloud,
   promoteUserToAdminUid,
+  adminNewRoomCode,
+  adminDeleteRoom,
   removeUserPhotosOnCloud,
   restoreMomentOnCloud,
   searchProfilesOnCloud,
@@ -38,7 +40,7 @@ import { signInWithGoogle } from '../lib/auth';
 import type { MomentPost } from '../lib/social';
 import { AvatarBadge, Icon } from './icons';
 
-type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel';
+type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
 
 /** Molduras que o painel pode entregar — TODAS, inclusive a Oficial e a
  * Constelação (Gabriel, 2026-12-12: a Oficial entra no painel para ele
@@ -75,6 +77,7 @@ const FULL_TABS: { id: Section; label: string }[] = [
   { id: 'moments', label: 'Remover momentos' },
   { id: 'promote', label: 'Trocar ID' },
   { id: 'panel', label: 'Tirar painel' },
+  { id: 'room', label: 'Sala do usuário' },
 ];
 
 /** Painel limitado da staff (UID 4–50): SÓ foto e momentos, nada além. */
@@ -1043,6 +1046,41 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 junto. Dá para restaurar aqui se foi engano.
               </p>
             )}
+          </div>
+        )}
+
+        {section === 'room' && access === 'full' && (
+          <div className="mt-5">
+            <p className="text-sm leading-relaxed text-faint/80">
+              Cada usuário tem somente uma sala e o ID dela só muda aqui no painel.
+              Gere um novo ID para a sala do usuário escolhido ou delete a sala dele.
+            </p>
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                disabled={!target}
+                onClick={async () => {
+                  if (!target) return;
+                  const r = await adminNewRoomCode(target.uid);
+                  setNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code}` : (r.error ?? 'Erro ao gerar ID.'));
+                }}
+                className="rounded-2xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
+              >
+                Gerar novo ID de sala
+              </button>
+              <button
+                disabled={!target || target.uid === '1'}
+                onClick={async () => {
+                  if (!target) return;
+                  if (!window.confirm(`Deletar a sala de ${target.name} (UID ${target.uid})?`)) return;
+                  const r = await adminDeleteRoom(target.uid);
+                  setNotice(r.ok ? `Sala de ${target.name} deletada.` : (r.error ?? 'Erro ao deletar sala.'));
+                }}
+                className="rounded-2xl bg-red-600 px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.99] disabled:opacity-40"
+              >
+                Deletar sala do usuário
+              </button>
+              {!target && <p className="text-xs text-faint/60">Busque e escolha o usuário acima primeiro.</p>}
+            </div>
           </div>
         )}
 

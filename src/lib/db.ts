@@ -3500,3 +3500,21 @@ export async function syncTermsAcceptance(
     // migração 022 ainda não aplicada — registro local já foi feito
   }
 }
+
+/** Painel: gerar novo ID (código) da sala do usuário. Só UID 1–3. */
+export async function adminNewRoomCode(ownerUid: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  const { data, error } = await sb.rpc('admin_new_room_code', { p_owner_uid: Number(ownerUid) });
+  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao gerar ID.' };
+  return { ok: true, code: String(data) };
+}
+
+/** Painel: deletar a sala do usuário. Só UID 1–3; sala do UID 1 nunca. */
+export async function adminDeleteRoom(ownerUid: string): Promise<{ ok: boolean; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  const { error } = await sb.rpc('admin_delete_room', { p_owner_uid: Number(ownerUid) });
+  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao deletar sala.' };
+  return { ok: true };
+}

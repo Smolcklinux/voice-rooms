@@ -576,6 +576,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           }
         } else if (msg.kind === 'cinema') {
           setCinemaMode(msg.on);
+          if (msg.on) {
+            const self = peersRef.current.find((x) => x.meta.uid === profile.uid);
+            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4)) {
+              engineRef.current?.leaveSeat();
+              setMicOn(false);
+              showToast('Modo Cinema: você desceu para a plateia');
+            }
+          }
           showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
         } else if (msg.kind === 'youtube') {
           setYoutube({ videoId: msg.videoId, title: msg.title });
@@ -2716,6 +2724,18 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
                   const next = !cinemaMode;
                   setCinemaMode(next);
+                  if (next) {
+                    for (const p of peers) {
+                      if (p.meta.onStage && (p.meta.seat === 0 || p.meta.seat > 4) && p.meta.uid !== profile.uid && !isAppOwner(p.meta.uid)) {
+                        engineRef.current?.removeFromStage(p.meta.peerId);
+                      }
+                    }
+                    const self = peers.find((x) => x.meta.uid === profile.uid);
+                    if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4)) {
+                      engineRef.current?.leaveSeat();
+                      setMicOn(false);
+                    }
+                  }
                   engineRef.current?.sendCustom({ kind: 'cinema', on: next });
                   if (next) setShowYoutube(true);
                 }}
