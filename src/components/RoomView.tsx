@@ -1330,7 +1330,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
             aria-label="Menu da sala"
           >
-            <Icon name="settings" size={18} />
+            <Icon name="settings" size={18} /><span className="text-[9px] font-bold leading-none">Menu</span>
           </button>
           <button
             onClick={() => setShowFunCenter(true)}
@@ -1461,37 +1461,31 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           })}
         </div>
 
-        {/* plateia: fotos dos ouvintes + contador (toque abre a lista) */}
-        <div className="mt-3 flex justify-end">
-          <button
-            onClick={() => setShowAudience(true)}
-            className="flex items-center gap-2 rounded-full bg-inkdeep/70 py-1.5 pl-2 pr-3 ring-1 ring-paper/20 active:scale-95"
-            aria-label={`Plateia: ${audienceShown.length} ouvintes — tocar para ver a lista`}
-          >
-            <span className="flex -space-x-2">
-              {audienceShown.slice(0, 5).map((p) => (
-                <AvatarBadge
-                  key={p.meta.peerId}
-                  name={p.meta.name}
-                  color={p.meta.color}
-                  size={26}
-                  fontSize={11}
-                  imageUrl={p.meta.avatarUrl}
-                  frameId={p.meta.frame}
-                />
-              ))}
-              {audienceShown.length === 0 && (
-                <span className="flex h-[26px] w-[26px] items-center justify-center rounded-full bg-panel ring-1 ring-paper/20">
-                  <Icon name="users" size={13} className="text-faint/60" />
-                </span>
-              )}
-            </span>
-            <span className="flex items-center gap-1 text-sm font-bold text-paper">
-              <Icon name="users" size={15} />
-              {audienceShown.length}
-            </span>
-            <span className="text-xs font-bold text-faint/70">na plateia</span>
+        {/* plateia: poltroninhas com foto e nome de cada ouvinte */}
+        <div className="mt-3 rounded-3xl bg-inkdeep/50 px-3 py-3 ring-1 ring-paper/10">
+          <button onClick={() => setShowAudience(true)} className="flex w-full items-center gap-1.5 text-left active:scale-[0.99]" aria-label={`Plateia: ${audienceShown.length} ouvintes`}>
+            <Icon name="users" size={15} className="text-mist" />
+            <span className="text-sm font-bold text-paper">Plateia</span>
+            <span className="text-xs font-bold text-faint/70">{audienceShown.length} {audienceShown.length === 1 ? 'ouvinte' : 'ouvintes'}</span>
           </button>
+          {audienceShown.length === 0 ? (
+            <p className="mt-2 text-sm text-faint/60">Ninguém na plateia agora.</p>
+          ) : (
+            <div className="ux-snap-x -mx-1 mt-2 flex gap-2 overflow-x-auto px-1 pb-1">
+              {audienceShown.map((p) => (
+                <button key={p.meta.peerId} onClick={() => setSelectedPeer(p.meta.peerId)} className="flex w-[72px] shrink-0 flex-col items-center active:scale-95">
+                  <span className="relative flex flex-col items-center">
+                    <span className="flex h-12 w-12 items-end justify-center overflow-hidden rounded-t-[20px] rounded-b-md bg-panel ring-2 ring-paper/20">
+                      <AvatarBadge name={p.meta.name} color={p.meta.color} size={44} fontSize={17} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                    </span>
+                    <span className="h-2.5 w-14 rounded-b-xl rounded-t-sm bg-brand/70 ring-1 ring-paper/20" />
+                    <span className="flex w-12 justify-between px-1"><span className="h-1.5 w-1.5 rounded-full bg-paper/30" /><span className="h-1.5 w-1.5 rounded-full bg-paper/30" /></span>
+                  </span>
+                  <span className="mt-1 w-full truncate text-center text-[11px] font-bold text-paper">{p.meta.name}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
 
         {/* pedidos para subir no palco (só o host vê) */}
@@ -2402,7 +2396,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 </span>
               </button>
               {[
-                { icon: 'play' as const, label: 'YouTube / música na sala', desc: 'Cole um link e todo mundo assiste junto.', fn: () => setShowYoutube(true) },
+                { icon: 'play' as const, label: 'Cinema', desc: 'Cole um link do YouTube e todo mundo assiste junto.', fn: () => setShowYoutube(true) },
+                { icon: 'video' as const, label: camOn ? 'Desligar minha câmera' : 'Ligar minha câmera no telão', desc: 'Sua câmera aparece no telão em cima da sala.', fn: toggleCam },
                 { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
                 { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
                 { icon: 'chat' as const, label: 'Comentário voador', desc: 'Sua frase voa pela tela da sala.', fn: () => setShowBullet(true) },
@@ -2551,7 +2546,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {showYoutube && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">YouTube / música na sala</h3>
+            <h3 className="text-lg font-bold text-paper">Cinema</h3>
             <p className="mt-1 text-sm text-faint/70">Cole o link do vídeo ou da música. Todo mundo na sala vê junto.</p>
             <input value={ytLink} onChange={(e) => setYtLink(e.target.value)} placeholder="https://youtube.com/watch?v=..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             <div className="mt-4 flex gap-2">
@@ -2698,7 +2693,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           emoji, microfone (sempre visível, muta/desmuta), menu, jogos,
           chat privado, PK, caixa de presentes. O campo de digitar não fica
           fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 border-t border-paper/10 bg-ink/95 backdrop-blur">
+      <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-ink via-ink/95 to-transparent pb-2 pt-4 backdrop-blur-sm">
         {seatPending && (
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-bold text-mist">
             Aguardando o host aprovar...
@@ -2761,63 +2756,56 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               }`}
               aria-label="Escrever no chat"
             >
-              <Icon name="chat" size={22} />
+              <Icon name="chat" size={22} /><span className="text-[9px] font-bold leading-none">Chat</span>
             </button>
             <button
               onClick={() => setShowEmojiSheet(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="Emojis"
             >
-              <Icon name="smile" size={22} />
+              <Icon name="smile" size={22} /><span className="text-[9px] font-bold leading-none">Emoji</span>
             </button>
             <button
               onClick={handleMicButton}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 active:scale-90"
               aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
             >
-              <Icon name={micOn ? 'mic' : 'micOff'} size={22} className={micOn ? 'text-paper' : 'text-red-400'} />
-            </button>
-            <button
-              onClick={toggleCam}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90"
-              aria-label={camOn ? 'Desligar câmera' : 'Ligar câmera'}
-            >
-              <Icon name="video" size={22} className={camOn ? 'text-brand' : 'text-paper'} />
+              <Icon name={micOn ? 'mic' : 'micOff'} size={22} className={micOn ? 'text-paper' : 'text-red-400'} /><span className="text-[9px] font-bold leading-none text-paper">Mic</span>
             </button>
             <button
               onClick={() => setShowGearMenu(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="Menu da sala"
             >
-              <Icon name="menu" size={22} />
+              <Icon name="menu" size={22} /><span className="text-[9px] font-bold leading-none">Menu</span>
             </button>
             <button
               onClick={() => setShowGamesCard(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="Jogos da sala"
             >
-              <Icon name="dice" size={22} />
+              <Icon name="dice" size={22} /><span className="text-[9px] font-bold leading-none">Jogos</span>
             </button>
             <button
               onClick={() => setShowDm(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="Mensagens privadas"
             >
-              <Icon name="chatText" size={22} />
+              <Icon name="chatText" size={22} /><span className="text-[9px] font-bold leading-none">DM</span>
             </button>
             <button
               onClick={() => setShowPk(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="PK — desafio de presentes"
             >
               <span className="text-base font-black italic text-mist">PK</span>
             </button>
             <button
               onClick={() => setShowGiftShop(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/70 ring-1 ring-paper/10 bg-brand text-paper active:scale-90"
               aria-label="Caixa de presentes"
             >
-              <Icon name="gift" size={21} />
+              <Icon name="gift" size={21} /><span className="text-[9px] font-bold leading-none">Presente</span>
             </button>
           </div>
         ) : (
@@ -2827,7 +2815,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-mist ring-1 ring-paper/15 active:scale-90"
               aria-label="Emojis"
             >
-              <Icon name="smile" size={19} />
+              <Icon name="smile" size={19} /><span className="text-[9px] font-bold leading-none">Emoji</span>
             </button>
             <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1 ring-1 ring-paper/10">
               <input
@@ -2854,7 +2842,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
               aria-label="Mensagens privadas"
             >
-              <Icon name="chat" size={18} />
+              <Icon name="chat" size={18} /><span className="text-[9px] font-bold leading-none">DM</span>
             </button>
             <button
               onClick={() => setShowPk(true)}
@@ -2868,21 +2856,21 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
               aria-label="Caixa de presentes"
             >
-              <Icon name="gift" size={18} />
+              <Icon name="gift" size={18} /><span className="text-[9px] font-bold leading-none">Presente</span>
             </button>
             <button
               onClick={() => setShowGamesCard(true)}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
               aria-label="Jogos da sala"
             >
-              <Icon name="dice" size={18} />
+              <Icon name="dice" size={18} /><span className="text-[9px] font-bold leading-none">Jogos</span>
             </button>
             <button
               onClick={() => setShowGearMenu(true)}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
               aria-label="Menu da sala"
             >
-              <Icon name="menu" size={18} />
+              <Icon name="menu" size={18} /><span className="text-[9px] font-bold leading-none">Menu</span>
             </button>
           </div>
         )}
