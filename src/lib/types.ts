@@ -209,6 +209,7 @@ export type RoomCustomMessage =
   | { kind: 'wheel'; names: string[]; winner: string }
   | { kind: 'bullet'; text: string; name: string }
   | { kind: 'seat-theme'; theme: string }
+  | { kind: 'cinema'; on: boolean }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
   | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };

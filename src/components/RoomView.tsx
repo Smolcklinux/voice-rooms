@@ -356,6 +356,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
   const [showLucky, setShowLucky] = useState(false);
   const [youtube, setYoutube] = useState<{ videoId: string; title: string } | null>(null);
+  const [cinemaMode, setCinemaMode] = useState(false);
   const [showYoutube, setShowYoutube] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
@@ -552,6 +553,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       onCustom: (msg) => {
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+        } else if (msg.kind === 'cinema') {
+          setCinemaMode(msg.on);
+          showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
         } else if (msg.kind === 'youtube') {
           setYoutube({ videoId: msg.videoId, title: msg.title });
           showToast('Vídeo/música tocando na sala');
@@ -1406,6 +1410,37 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </div>
           );
         })()}
+        {cinemaMode && (
+          <div className="mt-4 overflow-hidden rounded-3xl bg-inkdeep ring-1 ring-paper/15">
+            {youtube ? (
+              <iframe
+                title="Cinema da sala"
+                src={`https://www.youtube.com/embed/${youtube.videoId}?rel=0&autoplay=1`}
+                className="aspect-video w-full"
+                allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+                allowFullScreen
+              />
+            ) : (
+              <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand/60 via-panel2 to-inkdeep px-6 text-center">
+                <Icon name="play" size={44} className="text-paper/80" />
+                <p className="text-lg font-black text-paper">Cinema</p>
+                {isRoomAdmin ? (
+                  <button onClick={() => setShowYoutube(true)} className="rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95">
+                    Colocar vídeo do YouTube
+                  </button>
+                ) : (
+                  <p className="text-sm text-faint/80">Aguardando o dono ou admin colocar o vídeo</p>
+                )}
+              </div>
+            )}
+            <div className="flex items-center justify-between px-4 py-2.5">
+              <span className="flex items-center gap-1.5 text-xs font-bold text-paper"><Icon name="play" size={13} /> Modo Cinema</span>
+              {isRoomAdmin && youtube && (
+                <button onClick={() => setShowYoutube(true)} className="text-xs font-bold text-mist underline">Trocar vídeo</button>
+              )}
+            </div>
+          </div>
+        )}
         <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 px-1 py-2">
           {Array.from({ length: seatCount + 1 }, (_, seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
@@ -2395,7 +2430,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 </span>
               </button>
               {[
-                { icon: 'play' as const, label: 'Cinema', desc: 'Cole um link do YouTube e todo mundo assiste junto.', fn: () => setShowYoutube(true) },
+                { icon: 'play' as const, label: cinemaMode ? 'Sair do Modo Cinema' : 'Modo Cinema', desc: 'A sala muda: telão em cima para assistir junto.', fn: () => { if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; } const next = !cinemaMode; setCinemaMode(next); engineRef.current?.sendCustom({ kind: 'cinema', on: next }); if (next) setShowYoutube(true); } },
                 { icon: 'video' as const, label: camOn ? 'Desligar minha câmera' : 'Ligar minha câmera no telão', desc: 'Sua câmera aparece no telão em cima da sala.', fn: toggleCam },
                 { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
                 { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
@@ -2528,7 +2563,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         </button>
       )}
 
-      {youtube && (
+      {youtube && !cinemaMode && (
         <div className="mx-auto w-full max-w-3xl px-4 pt-3">
           <div className="overflow-hidden rounded-3xl ring-1 ring-paper/15">
             <iframe
@@ -2545,7 +2580,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {showYoutube && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Cinema</h3>
+            <h3 className="text-lg font-bold text-paper">Modo Cinema</h3>
             <p className="mt-1 text-sm text-faint/70">Cole o link do vídeo ou da música. Todo mundo na sala vê junto.</p>
             <input value={ytLink} onChange={(e) => setYtLink(e.target.value)} placeholder="https://youtube.com/watch?v=..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             <div className="mt-4 flex gap-2">
