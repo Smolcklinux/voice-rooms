@@ -750,6 +750,11 @@ export function enforceSessionVersion(): void {
     const hadSession = Boolean(getSessionUid()) || listAccounts().length > 0;
     clearSession();
     store.setJson(KEYS.accounts, []);
+    // Limpeza completa do reset: mochila, moedas, cristais, presentes e
+    // caches locais dos usuários antigos somem junto.
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('fallou.') && key !== 'fallou.sessionVersion') localStorage.removeItem(key);
+    }
     localStorage.setItem('fallou.sessionVersion', String(SESSION_VERSION));
     if (hadSession) {
       localStorage.setItem(
