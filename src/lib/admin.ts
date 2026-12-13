@@ -111,7 +111,8 @@ export function useAdminPanelAccess(uid: string, enabled = true): AdminPanelAcce
 
 /** Só o UID 1 transmite como Fallou Oficial no canal oficial. */
 export function canBroadcastOfficial(uid: string): boolean {
-  return String(uid) === '1';
+  const n = Number(uid);
+  return n >= 1 && n <= 3;
 }
 
 /** Cargo administrativo pelo UID (mesma hierarquia das TAGs). */

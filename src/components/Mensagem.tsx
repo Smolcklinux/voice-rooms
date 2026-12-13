@@ -38,7 +38,7 @@ import {
   sendDirectMessage,
   subscribeDirectMessages,
 } from '../lib/db';
-import { canBroadcastOfficial, resolveAdminPanelAccess, useAdminPanelAccess } from '../lib/admin';
+import { canBroadcastOfficial, resolveAdminPanelAccess, adminRoleLabel, useAdminPanelAccess } from '../lib/admin';
 import AdminPanel from './AdminPanel';
 import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
@@ -801,7 +801,7 @@ function ThreadView({
         return;
       }
       if (!canBroadcastOfficial(profile.uid)) {
-        setOfficialStatus('Só o UID 1 transmite no canal oficial. Digite /pn para abrir o painel.');
+        setOfficialStatus('Só UID 1, 2 e 3 transmitem no canal oficial. Digite /pn para abrir o painel.');
         return;
       }
       setSendingOfficial(true);
@@ -817,6 +817,8 @@ function ThreadView({
         // incluindo a do próprio UID 1 (histórico na nuvem). Falha para
         // alguém tenta de novo uma vez; o resultado aparece na tela —
         // nunca falha em silêncio.
+        const roleLabel = profile.uid === '1' ? null : (adminRoleLabel(profile.uid) ?? 'Super Admin');
+        const announcement = roleLabel ? `[${roleLabel}] ${profile.name}: ${body}` : body;
         const uids = await listAllUids();
         if (uids.length === 0) {
           setOfficialStatus('Não consegui listar os usuários — ninguém recebeu. Confira a internet e envie de novo.');
@@ -827,7 +829,7 @@ function ThreadView({
         const failed: string[] = [];
         await Promise.all(
           uids.map(async (u) => {
-            const first = await sendDirectMessage(OFFICIAL_UID, u, body);
+            const first = await sendDirectMessage(OFFICIAL_UID, u, announcement);
             if (first) delivered += 1;
             else failed.push(u);
           }),
@@ -837,7 +839,7 @@ function ThreadView({
           failed.length = 0;
           await Promise.all(
             retry.map(async (u) => {
-              const second = await sendDirectMessage(OFFICIAL_UID, u, body);
+              const second = await sendDirectMessage(OFFICIAL_UID, u, announcement);
               if (second) delivered += 1;
               else failed.push(u);
             }),
