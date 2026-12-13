@@ -509,11 +509,13 @@ export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> 
       cover_url: room.coverUrl ?? null,
       welcome_message: room.welcomeMessage?.trim() ? room.welcomeMessage.trim().slice(0, 200) : null,
     };
-    const { error } = await sb
+    const { data, error } = await sb
       .from('rooms')
       .update(payload)
       .eq('code', room.code.trim().toUpperCase())
-      .eq('owner_uid', Number(uid));
+      .eq('owner_uid', Number(uid))
+      .select('code');
+    if (!error && (!data || data.length === 0)) return false;
     if (error) {
       // A coluna welcome_message só existe depois da migração 013: sem
       // ela, salva o resto sem a mensagem em vez de falhar tudo.
