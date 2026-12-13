@@ -333,7 +333,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [petReactions, setPetReactions] = useState(0);
   const [reactionCount, setReactionCount] = useState(0);
   // Presentes recebidos nesta sessão (para a "Riqueza por hora" do rank).
-  const [giftLog, setGiftLog] = useState<{ toUid: string; toName: string; price: number; at: number }[]>([]);
+  const [giftLog, setGiftLog] = useState<{ toUid: string; toName: string; fromName?: string; price: number; at: number }[]>([]);
   // Seguir a sala: o usuário vira membro da sala (migração 014).
   const [following, setFollowing] = useState(() => isFollowingRoom(room.code, profile.uid));
   const [members, setMembers] = useState<Contact[]>(() => loadRoomFollowersLocal(room.code));
@@ -359,6 +359,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
   const [showTrumpet, setShowTrumpet] = useState(false);
   const [trumpetText, setTrumpetText] = useState('');
+  const [bullets, setBullets] = useState<{ id: string; text: string; name: string; top: number }[]>([]);
+  const [showBullet, setShowBullet] = useState(false);
+  const [bulletText, setBulletText] = useState('');
+  const [seatTheme, setSeatTheme] = useState<string>(() => { try { return localStorage.getItem(`fallou.seatTheme.${room.code}`) ?? 'padrao'; } catch { return 'padrao'; } });
+  const [treasureClaimed, setTreasureClaimed] = useState(false);
+  const [pkPunish, setPkPunish] = useState('');
+  const pkPunishRef = useRef('');
+  pkPunishRef.current = pkPunish;
   const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
   const goldRef = useRef(gold);
   goldRef.current = gold;
@@ -548,6 +556,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         } else if (msg.kind === 'wheel') {
           setWheel({ names: msg.names, winner: msg.winner, spinning: true });
           window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
+        } else if (msg.kind === 'bullet') {
+          const id = `${Date.now()}-${Math.random()}`;
+          setBullets((cur) => [...cur.slice(-7), { id, text: msg.text.slice(0, 60), name: msg.name, top: 12 + Math.random() * 30 }]);
+          window.setTimeout(() => setBullets((cur) => cur.filter((b) => b.id !== id)), 7000);
+        } else if (msg.kind === 'seat-theme') {
+          setSeatTheme(msg.theme);
         } else if (msg.kind === 'room-admins') {
           setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
         } else if (msg.kind === 'lucky-bag') {
@@ -577,7 +591,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           peersRef.current.find((p) => p.meta.peerId === event.toPeerId)?.meta.uid ?? event.toPeerId;
         setGiftLog((cur) => [
           ...cur.slice(-199),
-          { toUid, toName: event.toName, price: event.price, at: event.at },
+          { toUid, toName: event.toName, fromName: event.fromName, price: event.price, at: event.at },
         ]);
         // Presente recebido por mim: entra na galeria do perfil.
         if (event.toPeerId === engineRef.current?.myPeerId) {
@@ -757,10 +771,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         const winner = scoreA === scoreB ? 'Empate!' : scoreA > scoreB ? pk.aName : pk.bName;
         setPkWinner(winner);
         setPk(null);
+        const loser = winner === 'Empate!' ? null : winner === pk.aName ? pk.bName : pk.aName;
         showToast(
           winner === 'Empate!'
             ? 'PK terminou em empate!'
-            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} ouros)`,
+            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} ouros)${loser && pkPunishRef.current ? ` Punição de ${loser}: ${pkPunishRef.current}` : ''}`,
         );
       }
     }, 500);
@@ -1288,6 +1303,19 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <Icon name="flame" size={14} className="text-orange-400" />
             {heat.toLocaleString('pt-BR')}
           </button>
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 py-1.5 text-xs font-black text-paper ring-1 ring-brand/50" title="Nível da sala">
+            Lv.{Math.min(10, 1 + Math.floor(giftCoinsSession / 500))}
+          </span>
+          {wealthHour[0] && (
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-bold text-amber-200 ring-1 ring-amber-400/50" title="Top 1 da hora">
+              <Icon name="crown" size={13} /> {wealthHour[0].name}
+            </span>
+          )}
+          {heat >= 100 && !treasureClaimed && (
+            <button onClick={() => { setTreasureClaimed(true); onGoldChange(gold + 50); showToast('Baú do tesouro aberto: +50 ouros!'); }} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
+              <Icon name="gift" size={13} /> Baú
+            </button>
+          )}
           <button
             onClick={() => setShowGearMenu(true)}
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
@@ -2339,6 +2367,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 { icon: 'play' as const, label: 'YouTube / música na sala', desc: 'Cole um link e todo mundo assiste junto.', fn: () => setShowYoutube(true) },
                 { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
                 { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
+                { icon: 'chat' as const, label: 'Comentário voador', desc: 'Sua frase voa pela tela da sala.', fn: () => setShowBullet(true) },
               ].map((item) => (
                 <button key={item.label} onClick={() => { setShowGearMenu(false); item.fn(); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
                   <Icon name={item.icon} size={18} className="text-mist" />
@@ -2384,6 +2413,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   ))}
                 </div>
                 <p className="mt-1 text-xs text-faint/60">12 e 15 são o modo Festa. Quem já está no palco continua.</p>
+              </>
+            )}
+            {isHost && (
+              <>
+                <p className="mt-5 text-sm font-bold text-paper">Tema das cadeiras</p>
+                <div className="mt-2 flex gap-2">
+                  {[['padrao','Padrão'],['ouro','Ouro'],['neon','Neon'],['rosa','Rosa']].map(([id,label]) => (
+                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+                  ))}
+                </div>
               </>
             )}
             <p className="mt-5 text-sm font-bold text-paper">Participantes</p>
@@ -2504,6 +2543,24 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             <div className="mt-4 flex gap-2">
               <button onClick={() => setShowTrumpet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
               <button onClick={() => void sendTrumpet()} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Anunciar</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {bullets.map((b) => (
+        <div key={b.id} className="bullet-fly pointer-events-none fixed left-0 z-40 whitespace-nowrap rounded-full bg-brand/90 px-4 py-1.5 text-sm font-bold text-paper shadow-xl" style={{ top: `${b.top}%` }}>
+          {b.name}: {b.text}
+        </div>
+      ))}
+      {showBullet && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-bold text-paper">Comentário voador</h3>
+            <input value={bulletText} onChange={(e) => setBulletText(e.target.value)} maxLength={60} placeholder="Escreva algo para voar na sala" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setShowBullet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
+              <button onClick={() => { if (bulletText.trim()) engineRef.current?.sendCustom({ kind: 'bullet', text: bulletText.trim(), name: profile.name }); setBulletText(''); setShowBullet(false); }} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Voar!</button>
             </div>
           </div>
         </div>
@@ -2946,6 +3003,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       </button>
                     ))}
                 </div>
+                <input value={pkPunish} onChange={(e) => setPkPunish(e.target.value)} maxLength={80} placeholder="Punição de quem perder (opcional)" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
                 <button
                   onClick={startPk}
                   disabled={!pkOpponent}
@@ -2954,6 +3012,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   Iniciar PK (3 minutos)
                 </button>
               </>
+            )}
+            {giftLog.length > 0 && (
+              <div className="mt-3 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
+                <p className="text-xs font-bold text-mist">Top contribuidores da sessão</p>
+                {Object.entries(giftLog.reduce<Record<string, number>>((acc, g) => { if (g.fromName) acc[g.fromName] = (acc[g.fromName] ?? 0) + g.price; return acc; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, total], i) => (
+                  <p key={name} className="mt-1 flex justify-between text-sm text-paper"><span>{i + 1}. {name}</span><b>{total.toLocaleString('pt-BR')} ouros</b></p>
+                ))}
+              </div>
             )}
             <p className="mt-3 text-center text-xs text-faint/50">
               O PK é local: o placar aparece neste aparelho e conta os presentes reais enviados

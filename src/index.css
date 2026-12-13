@@ -1164,3 +1164,11 @@ button {
 }
 .room-marquee { animation: room-marquee 18s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .room-marquee { animation: none; } }
+
+/* Comentário voador (bullet comment) atravessando a sala. */
+@keyframes bullet-fly {
+  from { transform: translateX(100vw); }
+  to { transform: translateX(-110%); }
+}
+.bullet-fly { animation: bullet-fly 7s linear forwards; }
+@media (prefers-reduced-motion: reduce) { .bullet-fly { animation-duration: 0.01s; } }
