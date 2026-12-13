@@ -5,9 +5,9 @@ export type Language = 'pt-BR' | 'en' | 'es';
 export type Gender = 'masculino' | 'feminino' | 'outro' | 'prefiro-nao-dizer';
 
 export const GENDER_OPTIONS: { value: Gender; label: string }[] = [
-  { value: 'masculino', label: 'Masculino' },
-  { value: 'feminino', label: 'Feminino' },
-  { value: 'outro', label: 'Outro' },
+  { value: 'masculino', label: 'Homem' },
+  { value: 'feminino', label: 'Mulher' },
+  { value: 'outro', label: 'Não binário' },
   { value: 'prefiro-nao-dizer', label: 'Prefiro não dizer' },
 ];
 

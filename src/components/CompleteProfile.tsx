@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { Gender, Profile } from '../lib/types';
-import { GENDER_OPTIONS, avatarInitial } from '../lib/types';
+import { avatarInitial } from '../lib/types';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import {
   avatarImageUrl,
@@ -9,7 +9,9 @@ import {
   uploadImageDetailed,
 } from '../lib/cloudinary';
 import { AvatarBadge } from './icons';
-import { COUNTRIES, ageFromBirthDate } from '../lib/personality';
+import { ageFromBirthDate } from '../lib/personality';
+import { CountrySelect, GenderPicker, MusicToggle } from './registration';
+import { useCalmMusic } from '../lib/calmMusic';
 
 /**
  * Tela "Complete seu cadastro" — aparece logo após o primeiro login com
@@ -38,6 +40,7 @@ export default function CompleteProfile({
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const cloudConfigured = isCloudinaryConfigured();
+  const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic();
 
   const pickPhoto = async (f: File | null) => {
     if (!f) return;
@@ -84,11 +87,6 @@ export default function CompleteProfile({
     onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n, birthDate, country, bio: bio.trim().slice(0, 140) || undefined, avatarUrl: photoUrl });
   };
 
-  const chip = (selected: boolean) =>
-    `rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
-      selected ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
-    }`;
-
   return (
     <div className="min-h-full bg-ink">
       <div className="mx-auto max-w-md px-5 py-6">
@@ -98,12 +96,15 @@ export default function CompleteProfile({
           data-testid="complete-pet"
           className="h-28 w-full rounded-2xl object-cover"
         />
-        <h1 className="mt-5 text-xl font-bold text-paper">Complete seu cadastro</h1>
+        <div className="mt-5 flex items-center justify-between gap-3">
+          <h1 className="text-2xl font-black text-paper">Complete seu cadastro</h1>
+          <MusicToggle muted={musicMuted} toggle={toggleMusic} />
+        </div>
         <p className="mt-1 text-sm text-faint/70">
           Falta pouco para entrar: confirme seus dados. O gênero, depois de salvo, não pode ser alterado.
         </p>
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">Nome de usuário</label>
+        <label className="mt-5 block text-xs font-bold text-faint/70">Nome ou apelido</label>
         <input
           data-testid="complete-name"
           value={name}
@@ -114,7 +115,7 @@ export default function CompleteProfile({
         />
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
-          Foto de perfil <span className="font-normal">(opcional — da sua galeria)</span>
+          Foto de perfil <span className="font-normal">(opcional — se não escolher, usamos a foto do Google)</span>
         </label>
         <div className="mt-2 flex items-center gap-3">
           {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
@@ -167,18 +168,7 @@ export default function CompleteProfile({
         <label className="mt-5 block text-xs font-bold text-faint/70">
           Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
         </label>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {GENDER_OPTIONS.map((g) => (
-            <button
-              key={g.value}
-              data-testid={`complete-gender-${g.value}`}
-              onClick={() => setGender(g.value)}
-              className={chip(gender === g.value)}
-            >
-              {g.label}
-            </button>
-          ))}
-        </div>
+        <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" />
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
           Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
@@ -192,16 +182,7 @@ export default function CompleteProfile({
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
         />
         <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
-        <select
-          data-testid="complete-country"
-          value={country}
-          onChange={(e) => setCountry(e.target.value)}
-          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-        >
-          {COUNTRIES.map((c) => (
-            <option key={c} value={c}>{c}</option>
-          ))}
-        </select>
+        <CountrySelect testId="complete-country" value={country} onChange={setCountry} />
         <label className="mt-5 block text-xs font-bold text-faint/70">
           Bio <span className="font-normal">(opcional)</span>
         </label>

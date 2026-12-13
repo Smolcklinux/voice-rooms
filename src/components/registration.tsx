@@ -1,0 +1,111 @@
+import type { Gender } from '../lib/types';
+import { GENDER_OPTIONS } from '../lib/types';
+import { COUNTRIES } from '../lib/personality';
+import { Icon } from './icons';
+
+export const RAINBOW = 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#a855f7)';
+
+export function genderStyle(g: Gender, selected: boolean): React.CSSProperties {
+  if (!selected) return {};
+  if (g === 'masculino') return { background: 'linear-gradient(145deg,#2563eb,#0ea5e9)', color: '#fff', boxShadow: '0 8px 24px rgba(37,99,235,.45)' };
+  if (g === 'feminino') return { background: 'linear-gradient(145deg,#db2777,#ec4899)', color: '#fff', boxShadow: '0 8px 24px rgba(219,39,119,.45)' };
+  if (g === 'outro') return { background: RAINBOW, color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', boxShadow: '0 8px 24px rgba(168,85,247,.45)' };
+  return { background: 'rgba(255,255,255,.16)', color: '#fff' };
+}
+
+export function GenderPicker({ value, onChange, testPrefix }: { value: Gender | ''; onChange: (g: Gender) => void; testPrefix: string }) {
+  return (
+    <div className="mt-2 grid grid-cols-2 gap-2">
+      {GENDER_OPTIONS.map((g) => (
+        <button
+          key={g.value}
+          type="button"
+          data-testid={`${testPrefix}-${g.value}`}
+          onClick={() => onChange(g.value)}
+          style={genderStyle(g.value, value === g.value)}
+          className={`rounded-2xl px-3 py-3.5 text-sm font-black ring-1 transition active:scale-95 ${value === g.value ? 'ring-white/50' : 'bg-panel text-mist ring-paper/10'}`}
+        >
+          {g.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+const CODES: Record<string, string> = {
+  Brasil: 'BR', Portugal: 'PT', Angola: 'AO', 'Moçambique': 'MZ', Argentina: 'AR', 'Bolívia': 'BO',
+  Chile: 'CL', 'Colômbia': 'CO', Equador: 'EC', Espanha: 'ES', 'Estados Unidos': 'US', 'França': 'FR',
+  'Itália': 'IT', 'Japão': 'JP', 'México': 'MX', Paraguai: 'PY', Peru: 'PE', 'Reino Unido': 'GB',
+  Uruguai: 'UY', Venezuela: 'VE', Alemanha: 'DE', 'Canadá': 'CA', 'Cabo Verde': 'CV',
+  'Guiné-Bissau': 'GW', 'São Tomé e Príncipe': 'ST', 'Timor-Leste': 'TL', Outro: '--',
+};
+
+/** Bandeira desenhada em CSS (sem emoji): faixas/cores principais de cada país. */
+const FLAGS: Record<string, string> = {
+  BR: 'linear-gradient(135deg,#009739 55%,#fedD00 55% 72%,#012169 72%)',
+  PT: 'linear-gradient(90deg,#046a38 40%,#da291c 40%)',
+  AO: 'linear-gradient(180deg,#cc092f 50%,#000 50%)',
+  MZ: 'linear-gradient(180deg,#009a44 33%,#000 33% 66%,#ef3340 66%)',
+  AR: 'linear-gradient(180deg,#74acdf 33%,#fff 33% 66%,#74acdf 66%)',
+  BO: 'linear-gradient(180deg,#d52b1e 33%,#f9e300 33% 66%,#007934 66%)',
+  CL: 'linear-gradient(90deg,#0039a6 35%,#fff 35% 65%,#d52b1e 65%)',
+  CO: 'linear-gradient(180deg,#fcd116 50%,#003893 50% 75%,#ce1126 75%)',
+  EC: 'linear-gradient(180deg,#ffdd00 50%,#034ea2 50% 75%,#ed1c24 75%)',
+  ES: 'linear-gradient(180deg,#aa151b 25%,#f1bf00 25% 75%,#aa151b 75%)',
+  US: 'repeating-linear-gradient(180deg,#b22234 0 4px,#fff 4px 8px)',
+  FR: 'linear-gradient(90deg,#0055a4 33%,#fff 33% 66%,#ef4135 66%)',
+  IT: 'linear-gradient(90deg,#009246 33%,#fff 33% 66%,#ce2b37 66%)',
+  JP: 'radial-gradient(circle at center,#bc002d 0 32%,#fff 34%)',
+  MX: 'linear-gradient(90deg,#006847 33%,#fff 33% 66%,#ce1126 66%)',
+  PY: 'linear-gradient(180deg,#d52b1e 33%,#fff 33% 66%,#0038a8 66%)',
+  PE: 'linear-gradient(90deg,#d91023 33%,#fff 33% 66%,#d91023 66%)',
+  GB: 'linear-gradient(135deg,#012169 45%,#fff 45% 55%,#c8102e 55%)',
+  UY: 'repeating-linear-gradient(180deg,#fff 0 5px,#0038a8 5px 9px)',
+  VE: 'linear-gradient(180deg,#fcd116 33%,#003893 33% 66%,#ce1126 66%)',
+  DE: 'linear-gradient(180deg,#000 33%,#dd0000 33% 66%,#ffce00 66%)',
+  CA: 'linear-gradient(90deg,#d80621 25%,#fff 25% 75%,#d80621 75%)',
+  CV: 'linear-gradient(180deg,#003893 55%,#fff 55% 65%,#cf2027 65% 75%,#f7d116 75%)',
+  GW: 'linear-gradient(90deg,#ce1126 35%,#fcd116 35% 67%,#009e49 67%)',
+  ST: 'linear-gradient(180deg,#009739 33%,#fedD00 33% 66%,#009739 66%)',
+  TL: 'linear-gradient(90deg,#000 25%,#ffc726 25% 45%,#dc241f 45%)',
+};
+
+export function CountryFlag({ country, size = 34 }: { country: string; size?: number }) {
+  const code = CODES[country] ?? '--';
+  return (
+    <span
+      aria-label={`Bandeira: ${country}`}
+      className="relative inline-flex shrink-0 items-end justify-end overflow-hidden rounded-md ring-1 ring-white/30"
+      style={{ width: size, height: Math.round(size * 0.72), background: FLAGS[code] ?? 'linear-gradient(135deg,#334155,#64748b)' }}
+    >
+      <span className="bg-black/55 px-0.5 text-[8px] font-black leading-tight text-white">{code}</span>
+    </span>
+  );
+}
+
+export function CountrySelect({ value, onChange, testId }: { value: string; onChange: (c: string) => void; testId: string }) {
+  return (
+    <div className="mt-1 flex items-center gap-3 rounded-2xl bg-panel px-3 py-2 ring-1 ring-paper/10 focus-within:ring-paper/40">
+      <CountryFlag country={value} size={40} />
+      <select
+        data-testid={testId}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="min-w-0 flex-1 bg-transparent py-2 text-sm font-bold text-paper outline-none [&>option]:bg-panel"
+      >
+        {COUNTRIES.map((c) => (
+          <option key={c} value={c}>{c}</option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+export function MusicToggle({ muted, toggle }: { muted: boolean; toggle: () => void }) {
+  return (
+    <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
+      <Icon name={muted ? 'micOff' : 'music'} size={14} />
+      {muted ? 'Música desligada' : 'Música calma'}
+    </button>
+  );
+}

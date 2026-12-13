@@ -196,6 +196,7 @@ export default function UserProfile({
     ? (ageFromBirthDate(me.birthDate) ?? me.age ?? null)
     : (person.hideAge ? null : (person.age ?? null));
   const ageColor = person.gender === 'feminino' ? '#ec4899' : person.gender === 'masculino' ? '#3b82f6' : '#a855f7';
+  const ageRainbow = person.gender === 'outro';
 
   /** Salva uma edição do próprio perfil (local + nuvem, best-effort). */
   const saveMyProfile = (next: Profile) => {
@@ -507,7 +508,7 @@ export default function UserProfile({
             {shownAge != null && (
               <span
                 className="rounded-full px-2.5 py-0.5 text-xs font-black ring-2"
-                style={{ color: ageColor, ['--tw-ring-color' as string]: ageColor, background: `${ageColor}22` }}
+                style={ageRainbow ? { color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', background: 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#a855f7)', ['--tw-ring-color' as string]: '#a855f7' } : { color: ageColor, ['--tw-ring-color' as string]: ageColor, background: `${ageColor}22` }}
               >
                 {shownAge} anos
               </span>

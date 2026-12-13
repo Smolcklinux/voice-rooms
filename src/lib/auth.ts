@@ -739,7 +739,31 @@ export function clearSession(): void {
 }
 
 /** Perfil da sessão atual (null = ninguém logado). */
+export const SESSION_VERSION = 2;
+
+/** Atualização 2026-12-13: desconecta todos uma vez para forçar o registro
+ * novo. Sessão antiga é encerrada e contas locais antigas são limpas;
+ * a versão gravada garante que não desloga em loop após registrar de novo. */
+export function enforceSessionVersion(): void {
+  try {
+    if (localStorage.getItem('fallou.sessionVersion') === String(SESSION_VERSION)) return;
+    const hadSession = Boolean(getSessionUid()) || listAccounts().length > 0;
+    clearSession();
+    store.setJson(KEYS.accounts, []);
+    localStorage.setItem('fallou.sessionVersion', String(SESSION_VERSION));
+    if (hadSession) {
+      localStorage.setItem(
+        'fallou.reloginNotice',
+        'Fizemos uma atualização: crie sua conta novamente para continuar.',
+      );
+      const sb = getSupabase();
+      if (sb) void sb.auth.signOut().catch(() => undefined);
+    }
+  } catch { /* sem storage, segue */ }
+}
+
 export function loadSessionProfile(): Profile | null {
+  enforceSessionVersion();
   const uid = getSessionUid();
   if (!uid) return null;
   const account = listAccounts().find((a) => a.uid === uid);

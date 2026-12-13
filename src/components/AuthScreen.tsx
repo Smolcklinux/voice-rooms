@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
-import { AVATAR_COLORS, GENDER_OPTIONS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
+import { AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
   createEmailAccount,
   createSocialAccount,
@@ -23,7 +23,9 @@ import {
 } from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
 import PersonalityTest from './PersonalityTest';
-import { COUNTRIES, ageFromBirthDate, type PetId } from '../lib/personality';
+import { ageFromBirthDate, type PetId } from '../lib/personality';
+import { CountrySelect, GenderPicker, MusicToggle } from './registration';
+import { useCalmMusic } from '../lib/calmMusic';
 
 type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'personality' | 'privacy' | 'terms';
 
@@ -100,6 +102,7 @@ export default function AuthScreen({
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const cloudConfigured = isCloudinaryConfigured();
+  const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic(step === 'onboarding');
 
   const pickPhoto = async (f: File | null) => {
     if (!f) return;
@@ -356,13 +359,16 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <h1 className="text-xl font-bold text-paper">Conte um pouco sobre você</h1>
+          <div className="flex items-center justify-between gap-3">
+            <h1 className="text-2xl font-black text-paper">Crie seu perfil</h1>
+            <MusicToggle muted={musicMuted} toggle={toggleMusic} />
+          </div>
           <p className="mt-1 text-sm text-faint/70">
             Usamos esses dados para mostrar as salas certas para você. O nome e a cor do avatar podem mudar
             depois no perfil; o gênero, escolhido aqui, não pode ser alterado.
           </p>
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Nome ou apelido</label>
           <input
             data-testid="input-name"
             value={name}
@@ -373,7 +379,7 @@ export default function AuthScreen({
           />
 
           <label className="mt-5 block text-xs font-bold text-faint/70">
-            Foto de perfil <span className="font-normal">(opcional — da sua galeria)</span>
+            Foto de perfil <span className="font-normal">(opcional — se não escolher, fica sem foto ou a do Google)</span>
           </label>
           <div className="mt-2 flex items-center gap-3">
             {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
@@ -439,16 +445,7 @@ export default function AuthScreen({
           )}
 
           <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
-          <select
-            data-testid="select-country"
-            value={country}
-            onChange={(e) => setCountry(e.target.value)}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-          >
-            {COUNTRIES.map((c) => (
-              <option key={c} value={c}>{c}</option>
-            ))}
-          </select>
+          <CountrySelect testId="select-country" value={country} onChange={setCountry} />
 
           <label className="mt-5 block text-xs font-bold text-faint/70">
             Bio <span className="font-normal">(opcional)</span>
@@ -502,18 +499,7 @@ export default function AuthScreen({
           <label className="mt-5 block text-xs font-bold text-faint/70">
             Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
           </label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {GENDER_OPTIONS.map((g) => (
-              <button
-                key={g.value}
-                data-testid={`gender-${g.value}`}
-                onClick={() => setGender(g.value)}
-                className={chip(gender === g.value)}
-              >
-                {g.label}
-              </button>
-            ))}
-          </div>
+          <GenderPicker value={gender} onChange={setGender} testPrefix="gender" />
 
           <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
             <input
