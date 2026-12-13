@@ -446,7 +446,7 @@ export default function UserProfile({
             {(() => {
               const staffTag = profileTagFor(person.uid, person.displayTag);
               // Só o UID 1 escolhe a TAG: tocar na TAG/medalha abre o seletor.
-              const canPickTag = isMe && person.uid === '1';
+              const canPickTag = isMe && ['1','2','3'].includes(person.uid);
               if (!staffTag) {
                 return canPickTag ? (
                   <button
@@ -987,7 +987,7 @@ export default function UserProfile({
 
       {/* Seletor de TAG (só o UID 1, no próprio perfil): a TAG escolhida
           aparece para todo mundo — no perfil e no chat da sala. */}
-      {showTagPicker && isMe && person.uid === '1' && (
+      {showTagPicker && isMe && ['1','2','3'].includes(person.uid) && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowTagPicker(false)}>
           <div
             className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
@@ -998,7 +998,7 @@ export default function UserProfile({
               Todo mundo vê a TAG que você escolher — no seu perfil e no chat da sala.
             </p>
             <div className="mt-4 space-y-2">
-              {DISPLAY_TAG_OPTIONS.map((opt) => {
+              {DISPLAY_TAG_OPTIONS.filter((o) => person.uid === '1' || o.id !== 'oficial').map((opt) => {
                 const current = person.displayTag ?? 'auto';
                 const active = current === opt.id;
                 return (

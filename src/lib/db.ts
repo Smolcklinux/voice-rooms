@@ -1431,7 +1431,7 @@ function toCloudContact(row: DbProfileRow): CloudContact {
         : undefined,
     frameId: sanitizeFrameForUid(row.uid, row.equipped_frame),
     bubbleId: row.equipped_bubble && findAccessory('bubble', row.equipped_bubble) ? row.equipped_bubble : undefined,
-    displayTag: row.uid === 1 ? (row.display_tag ?? undefined) : undefined,
+    displayTag: row.uid >= 1 && row.uid <= 3 ? (row.display_tag ?? undefined) : undefined,
     lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
     panelRevokedAt: row.panel_revoked_at
       ? Date.parse(row.panel_revoked_at) || undefined

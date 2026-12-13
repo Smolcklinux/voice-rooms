@@ -121,9 +121,11 @@ export function chatTagFor(
   // SEGURANÇA: displayTag só é honrada para o UID 1 (único que tem o
   // seletor). Antes qualquer usuário comum podia gravar/enviar
   // displayTag:'oficial' e aparecer com TAG de dono/Admin/Staff.
-  if (isAppOwner(uid)) {
+  const n = Number(uid);
+  if (n >= 1 && n <= 3) {
     if (displayTag === 'none') return null;
-    if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+    // Oficial é só do UID 1; UID 2/3 escolhem as demais.
+    if (displayTag && displayTag in ROLES && (n === 1 || displayTag !== 'oficial')) return ROLES[displayTag as StaffRole];
   }
   const role = roleForUid(uid);
   if (role) return ROLES[role];
@@ -138,9 +140,10 @@ export function profileTagFor(
   uid: string | number | undefined | null,
   displayTag?: string | null,
 ): StaffRoleInfo | null {
-  if (isAppOwner(uid)) {
+  const n = Number(uid);
+  if (n >= 1 && n <= 3) {
     if (displayTag === 'none') return null;
-    if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
+    if (displayTag && displayTag in ROLES && (n === 1 || displayTag !== 'oficial')) return ROLES[displayTag as StaffRole];
   }
   const role = roleForUid(uid);
   return role ? ROLES[role] : null;
