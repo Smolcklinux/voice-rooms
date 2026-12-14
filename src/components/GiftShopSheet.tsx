@@ -59,9 +59,6 @@ const COMBO_WINDOW_MS = 3000;
 function badgeCls(badge: string): string {
   if (badge === 'Novo') return 'bg-emerald-500 text-white';
   if (badge === 'VIP') return 'bg-gradient-to-r from-solargold to-solargoldsoft text-inkdeep';
-  if (badge === 'Lendário') return 'bg-orange-500 text-white';
-  if (badge === 'Épico') return 'bg-brand text-white';
-  if (badge === 'Raro') return 'bg-sky-500 text-white';
   if (badge === 'Casal') return 'bg-pink-500 text-white';
   return 'bg-panel2 text-mist';
 }
@@ -357,11 +354,6 @@ export default function GiftShopSheet({
                     {!selected && g.badge && (
                       <span className={`absolute right-1 top-1 z-10 rounded-md px-1.5 py-px text-[8px] font-black uppercase ${badgeCls(g.badge)}`}>
                         {g.badge}
-                      </span>
-                    )}
-                    {g.video && (
-                      <span className="absolute left-1 top-1 z-10 flex items-center gap-0.5 rounded-md bg-brand px-1 py-px text-[8px] font-black uppercase text-white">
-                        <Icon name="play" size={7} /> Vídeo
                       </span>
                     )}
                     <img

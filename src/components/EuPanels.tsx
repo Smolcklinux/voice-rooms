@@ -24,8 +24,6 @@ import {
   FRAME_DURATIONS,
   framePriceFor,
   isTimedCategory,
-  RARITY_LABEL,
-  rarityOf,
   remainingLabel,
   type AccessoryItem,
 } from '../lib/accessories';
@@ -315,7 +313,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
 /**
  * Loja Fallou 2026 (layout aprovado): saldo cristais/ouros, abas
  * Molduras/Ondas/Bolhas/Entradas/Assentos/Cartões/Acessórios do Pet,
- * prévia em tempo real com a foto real + manequim do pet, raridades,
+ * prévia em tempo real com a foto real + manequim do pet,
  * durações 1/3/7/31 dias no cartão e compra com cristais (simulada).
  */
 const SHOP_ORDER = ['frame', 'wave', 'bubble', 'entry', 'seat', 'card', 'pet'];
@@ -462,7 +460,6 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
             ? (timed ? framePriceFor(item, days) : item.unlock.price)
             : 0;
           const exp = expires[`${tab}:${item.id}`];
-          const rarity = rarityOf(item);
           return (
             <div
               key={item.id}
@@ -471,9 +468,6 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 selected?.id === item.id ? 'ring-brand shadow-[0_0_22px_rgba(139,92,246,0.35)]' : 'ring-[var(--fallou-border)]'
               }`}
             >
-              <span className={`rarity-badge rarity-${rarity} absolute left-2.5 top-2.5 z-10`}>
-                {RARITY_LABEL[rarity]}
-              </span>
               {tab === 'entry' ? (
                 <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-bold text-faint">Carregando prévia...</span>}>
                   <EntryEffectPreview effectId={item.id} />
