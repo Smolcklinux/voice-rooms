@@ -53,7 +53,7 @@ import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
 import CurrencyIcon from './CurrencyIcon';
-import { claimPendingLuckyReturn, recordLedger, registerLuckyGift } from '../lib/economy';
+import { cappedGoldReward, claimPendingLuckyReturn, markTreasureClaimed, recordLedger, registerLuckyGift, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
@@ -519,7 +519,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [showBullet, setShowBullet] = useState(false);
   const [bulletText, setBulletText] = useState('');
   const [seatTheme, setSeatTheme] = useState<string>(() => { try { return localStorage.getItem(`fallou.seatTheme.${room.code}`) ?? 'padrao'; } catch { return 'padrao'; } });
-  const [treasureClaimed, setTreasureClaimed] = useState(false);
+  const [treasureClaimed, setTreasureClaimed] = useState(() => treasureClaimedToday(profile.uid, room.code));
   const [pkPunish, setPkPunish] = useState<string>(PK_PUNISHMENTS[0]);
   const [pkCustomPunish, setPkCustomPunish] = useState('');
   const [pkDuration, setPkDuration] = useState<number>(5);
@@ -1297,6 +1297,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
 
   /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
+  /** Baú do tesouro: +50 ouros, 1x por dia nesta sala, dentro do teto anti-farm. */
+  const claimTreasure = () => {
+    if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.'); return; }
+    if (heat < 100) { showToast(`Baú abre com 100 de calor — agora está em ${heat}.`); return; }
+    const reward = cappedGoldReward(50);
+    if (reward <= 0) { showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.'); return; }
+    markTreasureClaimed(profile.uid, room.code);
+    setTreasureClaimed(true);
+    onGoldChange(goldRef.current + reward);
+    recordLedger('gold', reward, 'Baú do tesouro da sala');
+    showToast(`Baú do tesouro aberto: +${reward} ouros!`);
+  };
+
   const spinWheel = () => {
     const names = stage.map((x) => x.meta.name);
     if (names.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco'); return; }
@@ -1744,7 +1757,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     onCrystalsChange(crystals - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
-    if (luckyMilestone > 0 && luckyPaid > 0) {
+    if (luckyMilestone > 0 && (luckyPaid > 0 || luckyPending > 0)) {
       const key = Date.now();
       setLuckyReturn({ amount: luckyPaid, pending: luckyPending, milestone: luckyMilestone, giftId: gift.id, name: profile.name, mine: true, key });
       playLuckyReturnSound();
@@ -1753,7 +1766,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         from: profile.name,
         avatar: profile.avatar,
         color: '#f59e0b',
-        text: `ganhou retorno de ${luckyPaid.toLocaleString('pt-BR')} cristais no Lucky!`,
+        text: luckyPaid > 0 ? `ganhou retorno de ${luckyPaid.toLocaleString('pt-BR')} cristais no Lucky!` : `fechou o marco Lucky x${luckyMilestone} — retorno guardado para amanhã pelo teto do dia!`,
         at: key,
         system: true,
       });
@@ -1912,7 +1925,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
-            <button onClick={() => { setTreasureClaimed(true); onGoldChange(gold + 50); recordLedger('gold', 50, 'Baú do tesouro da sala'); showToast('Baú do tesouro aberto: +50 ouros!'); }} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
+            <button onClick={claimTreasure} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
@@ -2215,15 +2228,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {/* barra de eventos Fallou 2026: Baú, Roda da Sorte e PK */}
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           <button
-            onClick={() => {
-              if (heat >= 100 && !treasureClaimed) {
-                setTreasureClaimed(true);
-                onGoldChange(gold + 50);
-                recordLedger('gold', 50, 'Baú do tesouro da sala');
-                showToast('Baú do tesouro aberto: +50 ouros!');
-              } else if (treasureClaimed) showToast('Baú já aberto nesta sessão.');
-              else showToast(`Baú abre com 100 de calor — agora está em ${heat}.`);
-            }}
+            onClick={claimTreasure}
             className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-solargold/40 active:scale-95"
           >
             <Icon name="gift" size={16} className="text-solargoldsoft" />

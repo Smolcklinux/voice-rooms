@@ -26,3 +26,16 @@ assert.match(eco, /friends: 20/);
 // Simulação não fabrica cristal jogando.
 assert.match(eco, /crystalEarnFree: 0/);
 console.log('economy.test.mjs OK');
+
+// Revisão 2026-12-14 (tarde): dia vira à meia-noite local, baú sem farm,
+// celebração Lucky mesmo com retorno pendente pelo teto.
+const room = readFileSync(new URL('../src/components/RoomView.tsx', import.meta.url), 'utf8');
+assert.match(eco, /export function localDateKey/);
+assert.doesNotMatch(eco, /toISOString\(\)\.slice\(0, 10\)/);
+assert.doesNotMatch(social, /function todayKey\(\)[^}]*toISOString/);
+assert.match(eco, /treasureClaimedToday/);
+assert.match(room, /cappedGoldReward\(50\)/);
+assert.match(room, /markTreasureClaimed\(profile\.uid, room\.code\)/);
+assert.doesNotMatch(room, /Baú já aberto nesta sessão/);
+assert.match(room, /luckyMilestone > 0 && \(luckyPaid > 0 \|\| luckyPending > 0\)/);
+console.log('economy revisao OK');

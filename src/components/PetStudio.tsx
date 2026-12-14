@@ -483,7 +483,7 @@ export default function PetStudio({
         </section>
 
         {/* os 6 pets oficiais: clicar troca o pet do pedestal na hora */}
-        <div className="ux-snap-x mt-4 flex gap-2 overflow-x-auto pb-1" data-testid="pet-studio-pets">
+        <div className="shop-scroll mt-4 flex gap-2 overflow-x-auto pb-1" data-testid="pet-studio-pets">
           {STUDIO_PETS.map((pet) => {
             const active = displayPet === pet.id;
             return (
@@ -515,24 +515,19 @@ export default function PetStudio({
 
         {/* guarda-roupa */}
         <section className="mt-3 rounded-[24px] bg-panel/70 ring-1 ring-paper/10">
-          <div className="flex border-b border-paper/10">
+          <div className="shop-scroll flex gap-2 overflow-x-auto p-3 pb-1">
             {TABS.map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
                 data-testid={`pet-studio-tab-${t.id}`}
-                className={`relative flex-1 py-3 text-sm font-bold active:scale-95 ${
-                  tab === t.id ? 'text-paper' : 'text-faint/70'
-                }`}
+                className={`shop-tab ${tab === t.id ? 'shop-tab-active' : ''}`}
               >
                 {t.label}
-                {tab === t.id && (
-                  <span className="absolute inset-x-4 bottom-0 h-0.5 rounded-full bg-brand" />
-                )}
               </button>
             ))}
           </div>
-          <div className="grid grid-cols-4 gap-2.5 p-3">
+          <div className="grid auto-rows-fr grid-cols-4 items-stretch gap-2.5 p-3">
             {items.map((item) => {
               const equipped = draft.includes(item.id);
               const has = owned.includes(item.id) || isOwned('pet', item.id);
@@ -542,15 +537,15 @@ export default function PetStudio({
                   key={item.id}
                   onClick={(e) => tapItem(item, e.currentTarget)}
                   data-testid={`pet-studio-item-${item.id}`}
-                  className={`relative rounded-2xl bg-inkdeep/70 px-1.5 pb-2 pt-2.5 ring-1 transition active:scale-95 ${
-                    equipped ? 'ring-2 ring-solargold shadow-[0_0_16px_rgba(245,158,11,0.45)]' : 'ring-paper/10'
+                  className={`shop-card relative px-1.5 pb-2 pt-2.5 ring-1 active:scale-95 ${
+                    equipped ? 'shop-card-selected ring-solargold' : 'ring-paper/10'
                   }`}
                 >
-                  {equipped && (
-                    <span className="absolute right-1 top-1 z-[1] rounded-full bg-solargold px-1.5 py-0.5 text-[9px] font-black text-inkdeep">
-                      Equipado
-                    </span>
-                  )}
+                  {equipped ? (
+                    <span className="shop-check"><Icon name="check" size={12} /></span>
+                  ) : has ? (
+                    <span className="shop-badge shop-badge-owned">Seu</span>
+                  ) : null}
                   <img
                     src={item.image}
                     alt=""
@@ -559,20 +554,26 @@ export default function PetStudio({
                     decoding="async"
                     className={`mx-auto h-14 w-14 object-contain ${item.animClass ?? ''}`}
                   />
-                  <span className="mt-1 block truncate text-[11px] font-bold text-paper">{item.name}</span>
-                  {!has && (
-                    <span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] font-black text-voicecyan">
-                      <CurrencyIcon kind="gold" size={14} /> {price}
-                    </span>
-                  )}
+                  <span className="shop-name mt-1 line-clamp-2 flex min-h-[29px] w-full items-start justify-center">{item.name}</span>
+                  <span className="shop-price mt-auto pt-1">
+                    {has ? (
+                      <span className="text-[11px] font-bold text-faint">{equipped ? 'Equipado' : 'Toque para vestir'}</span>
+                    ) : (
+                      <><CurrencyIcon kind="gold" size={16} /> {price.toLocaleString('pt-BR')}</>
+                    )}
+                  </span>
                 </button>
               );
             })}
           </div>
-          <p className="flex items-center gap-1.5 px-4 pb-3 text-xs font-semibold text-faint">
-            <CurrencyIcon kind="gold" size={17} />
-            {gold.toLocaleString('pt-BR')} Ouros — item sem preço já é seu; tocar veste, tocar de novo retira.
-          </p>
+          <div className="flex flex-wrap items-center gap-2 px-3 pb-3">
+            <span className="shop-balance">
+              <CurrencyIcon kind="gold" size={20} />
+              {gold.toLocaleString('pt-BR')}
+              <span className="text-[11px] font-semibold text-faint">Ouros</span>
+            </span>
+            <span className="text-xs font-semibold text-faint">Tocar veste, tocar de novo retira.</span>
+          </div>
         </section>
 
         {/* onde aparece */}

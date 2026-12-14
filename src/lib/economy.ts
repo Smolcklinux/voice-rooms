@@ -113,8 +113,13 @@ export function recordLedger(kind: CurrencyKind, amount: number, label: string):
   writeJson(LEDGER_KEY, [entry, ...loadLedger()].slice(0, LEDGER_MAX));
 }
 
+/** Dia no fuso do aparelho: vira à meia-noite local, não às 21h (UTC). */
+export function localDateKey(d = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 function todayKey(): string {
-  return new Date().toISOString().slice(0, 10);
+  return localDateKey();
 }
 
 interface EarnState {
@@ -165,7 +170,7 @@ interface CheckinState {
 export function checkinStatus(): { claimedToday: boolean; streak: number; nextGold: number } {
   const s = readJson<CheckinState>(CHECKIN_KEY, { lastDate: '', streak: 0 });
   const today = todayKey();
-  const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+  const yesterday = localDateKey(new Date(Date.now() - 86400000));
   const streak = s.lastDate === today || s.lastDate === yesterday ? s.streak : 0;
   const nextDay = s.lastDate === today ? streak : streak + 1;
   return {
@@ -182,6 +187,22 @@ export function claimCheckin(): number {
   const streak = status.streak + 1;
   writeJson(CHECKIN_KEY, { lastDate: todayKey(), streak } satisfies CheckinState);
   return CHECKIN_GOLD[(streak - 1) % CHECKIN_GOLD.length];
+}
+
+/* ---------------- baú do tesouro da sala ---------------- */
+
+const TREASURE_KEY = 'fallou.treasureChest.v1';
+
+/** Baú já aberto hoje nesta sala por este usuário? (sair e voltar não reabre) */
+export function treasureClaimedToday(uid: string, roomCode: string): boolean {
+  const all = readJson<Record<string, string>>(TREASURE_KEY, {});
+  return all[`${uid}:${roomCode.toUpperCase()}`] === todayKey();
+}
+
+export function markTreasureClaimed(uid: string, roomCode: string): void {
+  const all = readJson<Record<string, string>>(TREASURE_KEY, {});
+  all[`${uid}:${roomCode.toUpperCase()}`] = todayKey();
+  writeJson(TREASURE_KEY, all);
 }
 
 /* ---------------- presentes Lucky: retorno fixo ---------------- */
@@ -275,11 +296,6 @@ interface LuckyState {
   returnedToday: number;
   pending: number;
   progress: Record<string, number>;
-}
-
-function localDateKey(): string {
-  const d = new Date();
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 function loadLucky(uid: string): LuckyState {

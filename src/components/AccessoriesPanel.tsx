@@ -122,15 +122,13 @@ export default function AccessoriesPanel({
             <span className="text-base font-bold">?</span>
           </button>
         </div>
-        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
+        <div className="shop-scroll mx-auto flex max-w-3xl gap-2 overflow-x-auto px-4 pb-3">
           {ACCESSORY_CATEGORIES.map((c) => (
             <button
               key={c.id}
               onClick={() => setTab(c.id)}
               data-testid={`accessories-tab-${c.id}`}
-              className={`shrink-0 rounded-full px-3 py-2 text-sm font-bold active:scale-95 ${
-                tab === c.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
-              }`}
+              className={`shop-tab ${tab === c.id ? 'shop-tab-active' : ''}`}
             >
               {c.label}
             </button>
@@ -170,9 +168,11 @@ export default function AccessoriesPanel({
             </p>
           </div>
         ) : (
-          <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
+          <div className="ux-stagger mt-3 grid auto-rows-fr grid-cols-2 items-stretch gap-3">
             {ownedItems.map((item) => {
-              const equipped = state.equipped[tab] === item.id;
+              const equipped = tab === 'pet'
+                ? (state.petEquipped ?? []).includes(item.id)
+                : state.equipped[tab] === item.id;
               const expAt = state.expires?.[expiryKey(tab, item.id)];
               const expired = tab === 'frame' && expAt !== undefined && expAt <= Date.now();
               const days = renewDays[item.id] ?? 7;
@@ -181,8 +181,8 @@ export default function AccessoriesPanel({
                   key={item.id}
                   onClick={() => (expired ? showToast(`${item.name} expirou. Renove com ouros para vestir de novo.`) : tap(item))}
                   data-testid={`accessory-${item.id}`}
-                  className={`flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 active:scale-95 ${
-                    equipped ? 'ring-brand' : 'ring-paper/10'
+                  className={`shop-card relative cursor-pointer p-4 ring-1 active:scale-95 ${
+                    equipped ? 'shop-card-selected ring-solargold' : 'ring-paper/10'
                   }`}
                 >
                   {/* Prévia: moldura mostra o anel no avatar de verdade;
@@ -200,7 +200,7 @@ export default function AccessoriesPanel({
                       <Pet size={72} accessoryId={item.id} />
                     </span>
                   ) : tab === 'frame' ? (
-                    <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
+                    <span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
                       <AvatarBadge
                         name={profile.name}
                         color={profile.color}
@@ -211,7 +211,7 @@ export default function AccessoriesPanel({
                       />
                     </span>
                   ) : tab === 'wave' ? (
-                    <span className="relative flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
+                    <span className="relative flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
                       <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-bold text-paper">
                         Você
                       </span>
@@ -219,14 +219,15 @@ export default function AccessoriesPanel({
                     </span>
                   ) : (
                     <span
-                      className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
+                      className={`flex h-24 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
                       style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
                     >
                       {item.badge}
                     </span>
                   )}
-                  <span className="mt-1.5 text-sm font-bold text-paper">{item.name}</span>
-                  <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
+                  {equipped && <span className="shop-check"><Icon name="check" size={12} /></span>}
+                  <span className="shop-name mt-2 line-clamp-2 flex min-h-[29px] w-full items-start justify-center !text-[13px]">{item.name}</span>
+                  <span className="shop-desc mt-0.5 line-clamp-2 min-h-[29px] w-full">{item.desc}</span>
                   {isTimedCategory(tab) && state.expires?.[expiryKey(tab, item.id)] !== undefined && (
                     <span className="mt-1 text-xs font-bold text-mist">
                       {remainingLabel(state.expires[expiryKey(tab, item.id)])}
@@ -259,11 +260,7 @@ export default function AccessoriesPanel({
                       <span className="mt-1 block text-[11px] font-semibold text-faint">Seu saldo: {gold.toLocaleString('pt-BR')} ouros</span>
                     </span>
                   ) : (
-                    <span
-                      className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
-                        equipped ? 'bg-brand text-paper' : 'bg-paper/10 text-paper ring-1 ring-paper/20'
-                      }`}
-                    >
+                    <span className={`shop-buy mt-2.5 ${equipped ? 'shop-buy-worn' : ''}`} style={{ marginTop: 'auto' }}>
                       {equipped ? 'Vestido — toque para remover' : 'Vestir'}
                     </span>
                   )}

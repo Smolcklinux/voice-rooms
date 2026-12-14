@@ -216,7 +216,7 @@ export default function GiftShopSheet({
         </div>
 
         {/* Para: fotos + seleção de várias pessoas */}
-        <div className="flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1.5">
+        <div className="shop-scroll flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1.5">
           <span className="shrink-0 text-xs font-bold text-mist">Para</span>
           {stagePeers.length === 0 && (
             <span className="text-xs font-bold text-paper">Ninguém no palco ainda.</span>
@@ -263,7 +263,7 @@ export default function GiftShopSheet({
           <span className="shrink-0 rounded-full bg-gradient-to-r from-brand to-voicecyan px-2 py-0.5 text-[10px] font-black text-white">
             Nív. {level.level}
           </span>
-          <span className="shrink-0 text-[11px] font-bold text-mist">
+          <span className="min-w-0 truncate text-[11px] font-bold text-mist">
             {level.xpInto.toLocaleString('pt-BR')} / {level.xpNeeded.toLocaleString('pt-BR')} EXP para Nív. {level.level + 1}
           </span>
           <span className="h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-inkdeep">
@@ -275,7 +275,7 @@ export default function GiftShopSheet({
         </div>
 
         {/* abas */}
-        <div className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-[var(--fallou-border)] px-4 pt-2">
+        <div className="shop-scroll flex shrink-0 items-center gap-4 overflow-x-auto border-b border-[var(--fallou-border)] px-4 pt-2">
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -287,11 +287,13 @@ export default function GiftShopSheet({
               }}
               className={`relative flex shrink-0 items-center gap-1.5 pb-2 text-[13px] font-bold active:scale-95 ${
                 tab === t.id ? 'text-paper' : 'text-mist'
-              } ${t.id === 'mochila' ? 'ml-auto' : ''}`}
+              }`}
             >
               {t.id === 'mochila' && <Icon name="gift" size={15} />}
               {t.label}
-              {t.id === 'mochila' && bagTotal > 0 ? ` (${bagTotal})` : ''}
+              {t.id === 'mochila' && bagTotal > 0 && (
+                <span className="rounded-full bg-solargold px-1.5 py-px text-[10px] font-black text-inkdeep">{bagTotal}</span>
+              )}
               {tab === t.id && (
                 <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-gradient-to-r from-solargold to-solargoldsoft" />
               )}
@@ -352,7 +354,7 @@ export default function GiftShopSheet({
         )}
 
         {/* grade 4 por linha */}
-        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
+        <div className="shop-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           {shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Pet size={72} />
@@ -363,7 +365,7 @@ export default function GiftShopSheet({
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-2">
+            <div className="grid auto-rows-fr grid-cols-4 items-stretch gap-2">
               {shown.map(({ def: g, bagQty: bq }) => {
                 const selected = selectedGift === g.id;
                 const isLocked = !fromBag && g.categories.includes('exclusivos') && wealthLevel < 3;
@@ -378,42 +380,40 @@ export default function GiftShopSheet({
                       setNotice('');
                     }}
                     aria-pressed={selected}
-                    className={`relative flex flex-col items-center rounded-2xl bg-panel/85 px-1 pb-1.5 pt-1 ring-1 transition active:scale-95 ${
+                    aria-label={`${g.name}, ${g.price.toLocaleString('pt-BR')} cristais`}
+                    className={`shop-card relative px-1 pb-2 pt-1.5 ring-1 active:scale-95 ${
                       selected
-                        ? 'ring-2 ring-solargold shadow-[0_0_18px_rgba(245,158,11,0.45)]'
-                        : 'ring-[var(--fallou-border)]'
+                        ? 'shop-card-selected ring-solargold'
+                        : g.lucky
+                          ? 'ring-solargold/50'
+                          : 'ring-[var(--fallou-border)]'
                     }`}
                   >
-                    {selected && (
-                      <span className="absolute right-1 top-1 z-10 rounded-md bg-solargold px-1.5 py-px text-[8px] font-black uppercase text-inkdeep">
-                        Selecionado
-                      </span>
-                    )}
-                    {!selected && g.badge && (
-                      <span className={`absolute right-1 top-1 z-10 rounded-md px-1.5 py-px text-[8px] font-black uppercase ${badgeCls(g.badge)}`}>
-                        {g.badge}
-                      </span>
-                    )}
+                    {selected ? (
+                      <span className="shop-check"><Icon name="check" size={12} /></span>
+                    ) : g.badge ? (
+                      <span className={`shop-badge ${badgeCls(g.badge)}`}>{g.badge}</span>
+                    ) : null}
                     <img
                       src={GIFT_ART[g.id]}
                       alt={g.name}
                       loading="lazy"
                       className={`h-14 w-14 rounded-xl object-cover ${isLocked ? 'opacity-55' : ''}`}
                     />
-                    <span className="mt-1 line-clamp-2 min-h-[26px] text-center text-[11px] font-black leading-tight text-paper">
+                    <span className="shop-name mt-1 line-clamp-2 flex min-h-[29px] w-full items-start justify-center">
                       {g.name}
                     </span>
-                    <span className="flex items-center gap-1 text-[10px] font-bold text-mist">
+                    <span className="shop-price shop-price-crystal mt-auto pt-1">
                       {fromBag ? (
                         <>×{bq} na mochila</>
                       ) : isLocked ? (
-                        <>
-                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.3+
-                        </>
+                        <span className="flex items-center gap-1 text-[11px] font-black text-amber-300">
+                          <Icon name="lock" size={11} /> Lv.3+
+                        </span>
                       ) : (
                         <>
-                          <CurrencyIcon kind="crystal" size={14} />
-                          {g.price.toLocaleString('pt-BR')} Cristais
+                          <CurrencyIcon kind="crystal" size={16} />
+                          {g.price.toLocaleString('pt-BR')}
                         </>
                       )}
                     </span>
@@ -434,9 +434,10 @@ export default function GiftShopSheet({
 
         {/* rodapé: saldo + Recarregar + quantidade + Combo/Enviar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--fallou-border)] px-4 py-2.5">
-          <span className="flex items-center gap-1.5 text-sm font-black text-paper">
-            <CurrencyIcon kind="crystal" size={21} />
-            {crystals.toLocaleString('pt-BR')} Cristais
+          <span className="shop-balance">
+            <CurrencyIcon kind="crystal" size={20} />
+            {crystals.toLocaleString('pt-BR')}
+            <span className="text-[11px] font-semibold text-faint">Cristais</span>
           </span>
           <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-bold text-solargoldsoft active:scale-95">
             Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />

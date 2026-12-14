@@ -305,7 +305,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
           </p>
         </div>
       </div>
-      <div className="ux-stagger mt-4 grid grid-cols-2 gap-3">
+      <div className="ux-stagger mt-4 grid auto-rows-fr grid-cols-2 items-stretch gap-3">
         {medals.map((m) => (
           <div
             key={m.name}
@@ -356,7 +356,9 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const [toast, showToast] = useToast(3000);
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
-  const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop');
+  const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
+    .slice()
+    .sort((a, b) => (a.unlock.type === 'shop' ? a.unlock.price : 0) - (b.unlock.type === 'shop' ? b.unlock.price : 0));
   const selected = items.find((i) => i.id === selectedId) ?? items[0];
 
   const buy = (item: AccessoryItem) => {
@@ -402,15 +404,15 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     <PanelShell title="Loja de Acessórios" onClose={onClose} testId="shop-back">
       {/* saldo + recarregar */}
       <div className="flex flex-wrap items-center gap-3">
-        <span className="flex items-center gap-1.5 text-sm font-bold text-paper">
-          <CurrencyIcon kind="crystal" size={21} />
+        <span className="shop-balance">
+          <CurrencyIcon kind="crystal" size={20} />
           {wallet.crystals.toLocaleString('pt-BR')}
-          <span className="text-xs font-semibold text-faint">Cristais</span>
+          <span className="text-[11px] font-semibold text-faint">Cristais</span>
         </span>
-        <span className="flex items-center gap-1.5 text-sm font-bold text-solargoldsoft">
-          <CurrencyIcon kind="gold" size={21} />
+        <span className="shop-balance">
+          <CurrencyIcon kind="gold" size={20} />
           {wallet.gold.toLocaleString('pt-BR')}
-          <span className="text-xs font-semibold text-faint">Ouros</span>
+          <span className="text-[11px] font-semibold text-faint">Ouros</span>
         </span>
         <button
           onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.')}
@@ -421,17 +423,13 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       </div>
 
       {/* abas */}
-      <div className="ux-snap-x mt-4 flex gap-2 overflow-x-auto pb-1">
+      <div className="shop-scroll mt-4 flex gap-2 overflow-x-auto pb-1">
         {shopCategories.map((c) => (
           <button
             key={c.id}
             onClick={() => { setTab(c.id); setSelectedId(''); }}
             data-testid={`shop-tab-${c.id}`}
-            className={`fallou-chip flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold ring-1 active:scale-95 ${
-              tab === c.id
-                ? 'fallou-chip-active text-white ring-brand/60'
-                : 'bg-panel text-mist ring-[var(--fallou-border)]'
-            }`}
+            className={`shop-tab ${tab === c.id ? 'shop-tab-active' : ''}`}
           >
             {c.id === 'pet' && <Icon name="paw" size={15} />}
             {SHOP_LABEL[c.id] ?? c.label}
@@ -441,7 +439,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
 
       {/* prévia em tempo real */}
       <section className="tab-card mt-4 rounded-[24px] p-4 ring-1 ring-[var(--fallou-border)]">
-        <p className="text-sm font-semibold text-mist">Prévia em Tempo Real</p>
+        <p className="text-sm font-semibold text-mist">Prévia em Tempo Real{selected ? <> — <span className="font-black text-paper">{selected.name}</span></> : null}</p>
         <div className="mt-2 grid grid-cols-2 gap-3 text-center">
           <div>
             <div className="shop-pedestal flex h-32 items-center justify-center">
@@ -486,10 +484,13 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
             <div
               key={item.id}
               onClick={() => setSelectedId(item.id)}
-              className={`relative flex cursor-pointer flex-col items-center rounded-[20px] bg-panel p-3 text-center ring-1 transition active:scale-[0.98] ${
-                selected?.id === item.id ? 'ring-brand shadow-[0_0_22px_rgba(139,92,246,0.35)]' : 'ring-[var(--fallou-border)]'
+              className={`shop-card relative cursor-pointer p-3 ring-1 active:scale-[0.98] ${
+                selected?.id === item.id ? 'shop-card-selected ring-solargold' : 'ring-[var(--fallou-border)]'
               }`}
             >
+              {owned && (
+                <span className="shop-badge shop-badge-owned">{isEquipped ? 'Vestido' : 'Comprado'}</span>
+              )}
               {tab === 'entry' ? (
                 <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-bold text-faint">Carregando prévia...</span>}>
                   <EntryEffectPreview effectId={item.id} />
@@ -515,37 +516,37 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   {item.badge}
                 </span>
               )}
-              <p className="mt-2 text-sm font-black leading-tight text-paper">{item.name}</p>
-              <p className="mt-0.5 text-[11px] leading-tight text-faint/70">{item.desc}</p>
+              <p className="shop-name mt-2 line-clamp-2 flex min-h-[29px] w-full items-start justify-center !text-[13px]">{item.name}</p>
+              <p className="shop-desc mt-0.5 line-clamp-2 min-h-[29px] w-full">{item.desc}</p>
               {owned && exp !== undefined && (
                 <p className="mt-1 text-[11px] font-bold text-mist">{remainingLabel(exp)}</p>
               )}
               {timed && (
-                <div className="mt-2.5 flex w-full overflow-hidden rounded-xl bg-inkdeep/70 p-1 ring-1 ring-[var(--fallou-border)]">
+                <div className="shop-duration mt-2.5">
                   {FRAME_DURATIONS.map((d) => (
                     <button
                       key={d.days}
                       onClick={(e) => { e.stopPropagation(); setDaysByItem((cur) => ({ ...cur, [item.id]: d.days })); setSelectedId(item.id); }}
-                      className={`flex-1 rounded-lg py-1.5 text-xs font-bold active:scale-95 ${
-                        days === d.days ? 'bg-panel2 text-white shadow' : 'text-faint'
-                      }`}
+                      className={days === d.days ? 'shop-duration-on' : ''}
                     >
                       {d.days}d
                     </button>
                   ))}
                 </div>
               )}
+              {!owned && (
+                <p className={`shop-price mt-2 ${tab === 'pet' ? '' : 'shop-price-crystal'}`}>
+                  <CurrencyIcon kind={tab === 'pet' ? 'gold' : 'crystal'} size={17} />
+                  {price.toLocaleString('pt-BR')} {tab === 'pet' ? 'Ouros' : 'Cristais'}
+                  {timed ? <span className="text-[11px] font-bold text-faint">/ {days} {days === 1 ? 'dia' : 'dias'}</span> : null}
+                </p>
+              )}
               <button
                 onClick={(e) => { e.stopPropagation(); owned ? equip(item) : buy(item); }}
-                className={`mt-2.5 w-full rounded-xl py-2.5 text-sm font-black text-white active:scale-95 ${
-                  isEquipped
-                    ? 'bg-neonemerald/80'
-                    : 'bg-gradient-to-r from-brand to-branddeep shadow-[0_8px_20px_rgba(124,58,237,0.4)]'
-                }`}
+                className={`shop-buy ${owned ? 'mt-2.5' : 'mt-2'} ${isEquipped ? 'shop-buy-worn' : ''}`}
+                style={{ marginTop: 'auto' }}
               >
-                {owned
-                  ? isEquipped ? 'Vestido — remover' : 'Vestir agora'
-                  : `Comprar • ${price.toLocaleString('pt-BR')} ${tab === 'pet' ? 'Ouros' : 'Cristais'}`}
+                {owned ? (isEquipped ? 'Vestido — remover' : 'Vestir agora') : 'Comprar e vestir'}
               </button>
             </div>
           );

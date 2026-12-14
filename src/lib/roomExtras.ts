@@ -120,13 +120,18 @@ export function roomLevelFromTotals(totalGiftValue: number): {
 export const DAILY_GIFT_GOAL = 100;
 export const DAILY_REWARD_GOLD = 100;
 
+function localToday(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
 export function dailyRewardClaimed(code: string): boolean {
   const all = store.getJson<Record<string, string>>(KEYS.dailyReward, {});
-  return all[code.toUpperCase()] === new Date().toISOString().slice(0, 10);
+  return all[code.toUpperCase()] === localToday();
 }
 
 export function claimDailyReward(code: string): void {
   const all = store.getJson<Record<string, string>>(KEYS.dailyReward, {});
-  all[code.toUpperCase()] = new Date().toISOString().slice(0, 10);
+  all[code.toUpperCase()] = localToday();
   store.setJson(KEYS.dailyReward, all);
 }
