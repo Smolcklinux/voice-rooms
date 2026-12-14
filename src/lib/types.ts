@@ -148,7 +148,7 @@ export interface ChatMessage {
   bubble?: string;
 }
 
-export type GiftCategoryId = 'casal' | 'lucky' | 'novos' | 'exclusivos' | 'vip' | 'aristocracia';
+export type GiftCategoryId = 'casal' | 'lucky' | 'novos' | 'exclusivos' | 'vip' | 'aristocracia' | 'pet';
 
 export interface GiftDef {
   id: string;
@@ -172,6 +172,8 @@ export interface GiftEvent {
   toName: string;
   toPeerId: string;
   at: number;
+  /** Combo Fallou 2026: quantidade enviada de uma vez (1, 10 ou 100). */
+  qty?: number;
 }
 
 export type WireMessage =

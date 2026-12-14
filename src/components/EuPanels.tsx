@@ -16,6 +16,7 @@ import {
   loadWallet,
   ownAccessory,
   spendCrystals,
+  toggleEquip,
   type Family,
 } from '../lib/social';
 import {
@@ -23,11 +24,14 @@ import {
   FRAME_DURATIONS,
   framePriceFor,
   isTimedCategory,
+  RARITY_LABEL,
+  rarityOf,
   remainingLabel,
   type AccessoryItem,
 } from '../lib/accessories';
 import { loadMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
+import Pet from './Pet';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
  * efeitos não pesarem no carregamento inicial. */
@@ -309,42 +313,44 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
 }
 
 /**
- * Loja: acessórios à venda por CRISTAIS (simulada, sem pagamento real).
- * Abas por categoria (Molduras, Ondas sonoras, Efeitos de Entrada,
- * Bolhas, Assentos, Cartões). Moldura e efeito de entrada têm prazo: na
- * hora da compra, escolhe 1, 3, 7 ou 31 dias — acabou o tempo, some da
- * mochila e compra de novo. O resto é permanente. Efeito de entrada tem
- * prévia animada: tocar na prévia toca a animação com o som.
+ * Loja Fallou 2026 (layout aprovado): saldo cristais/ouros, abas
+ * Molduras/Ondas/Bolhas/Entradas/Assentos/Cartões/Acessórios do Pet,
+ * prévia em tempo real com a foto real + manequim do pet, raridades,
+ * durações 1/3/7/31 dias no cartão e compra com cristais (simulada).
  */
+const SHOP_ORDER = ['frame', 'wave', 'bubble', 'entry', 'seat', 'card', 'pet'];
+const SHOP_LABEL: Record<string, string> = {
+  frame: 'Molduras', wave: 'Ondas', bubble: 'Bolhas', entry: 'Entradas',
+  seat: 'Assentos', card: 'Cartões', pet: 'Acessórios do Pet',
+};
+
 export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?: Profile }) {
-  const shopCategories = ACCESSORY_CATEGORIES.filter((c) =>
-    c.items.some((i) => i.unlock.type === 'shop'),
-  );
-  const [tab, setTab] = useState(shopCategories[0]?.id ?? 'frame');
-  const [crystals, setCrystals] = useState(() => loadWallet().crystals);
+  const shopCategories = ACCESSORY_CATEGORIES
+    .filter((c) => SHOP_ORDER.includes(c.id) && c.items.some((i) => i.unlock.type === 'shop'))
+    .sort((a, b) => SHOP_ORDER.indexOf(a.id) - SHOP_ORDER.indexOf(b.id));
+  const [tab, setTab] = useState('frame');
+  const [wallet, setWallet] = useState(() => loadWallet());
   const [expires, setExpires] = useState<Record<string, number>>(() => loadAccessories().expires ?? {});
+  const [equipped, setEquipped] = useState<Record<string, string>>(() => loadAccessories().equipped);
   const [bought, setBought] = useState<string[]>(() =>
     ACCESSORY_CATEGORIES.flatMap((c) =>
       c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
     ),
   );
-  // Item com prazo escolhido aguardando a escolha da duração.
-  const [durationItem, setDurationItem] = useState<(AccessoryItem & { category: string }) | null>(null);
+  const [selectedId, setSelectedId] = useState<string>('frame-luxo-dourada');
+  const [daysByItem, setDaysByItem] = useState<Record<string, number>>({});
   const [toast, showToast] = useToast(3000);
-
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop');
+  const selected = items.find((i) => i.id === selectedId) ?? items[0];
 
-  const confirmBuy = (item: AccessoryItem & { category: string }, days?: number) => {
+  const buy = (item: AccessoryItem) => {
     if (item.unlock.type !== 'shop') return;
-    if (isOwned(item.category, item.id) || bought.includes(item.id)) {
-      showToast('Você já tem este item — vista em Meus acessórios.');
-      return;
-    }
-    const timed = isTimedCategory(item.category);
-    const price = timed && days !== undefined ? framePriceFor(item, days) : item.unlock.price;
-    if (crystals < price) {
+    const timed = isTimedCategory(tab);
+    const days = daysByItem[item.id] ?? 7;
+    const price = timed ? framePriceFor(item, days) : item.unlock.price;
+    if (wallet.crystals < price) {
       showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
@@ -352,155 +358,187 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
-    const expiresAt = timed && days !== undefined ? Date.now() + days * 86_400_000 : undefined;
-    ownAccessory(item.category, item.id, expiresAt);
-    setCrystals(loadWallet().crystals);
+    ownAccessory(tab, item.id, timed ? Date.now() + days * 86_400_000 : undefined);
+    // Compra já veste: recompensa imediata na prévia e no perfil.
+    const next = toggleEquip(tab, item.id);
+    setEquipped(next.equipped);
+    setWallet(loadWallet());
     setExpires(loadAccessories().expires ?? {});
     setBought((cur) => [...cur, item.id]);
-    setDurationItem(null);
     showToast(
-      timed && days !== undefined
-        ? `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} — vista em Meus acessórios.`
-        : `${item.name} comprado — veja em Meus acessórios.`,
+      timed
+        ? `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} e já vestido.`
+        : `${item.name} comprado e já vestido no seu pet.`,
     );
   };
 
-  const buy = (item: AccessoryItem & { category: string }) => {
-    if (isTimedCategory(item.category)) {
-      setDurationItem(item);
-      return;
-    }
-    confirmBuy(item);
+  const equip = (item: AccessoryItem) => {
+    const next = toggleEquip(tab, item.id);
+    setEquipped(next.equipped);
+    showToast(next.equipped[tab] === item.id ? `${item.name} vestido.` : `${item.name} removido.`);
   };
 
   return (
-    <PanelShell title="Loja" onClose={onClose} testId="shop-back">
-      <p className="text-sm leading-relaxed text-faint/80">
-        Loja simulada: compre acessórios com cristais. Nenhum pagamento real acontece.
-      </p>
-      <p className="mt-2 flex items-center gap-1.5 text-sm font-bold text-paper">
-        <Icon name="gem" size={16} className="text-mist" />
-        Seus cristais: {crystals.toLocaleString('pt-BR')}
-      </p>
-      <div className="mt-3 flex gap-1 overflow-x-auto pb-1">
+    <PanelShell title="Loja de Acessórios" onClose={onClose} testId="shop-back">
+      {/* saldo + recarregar */}
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="flex items-center gap-1.5 text-sm font-bold text-paper">
+          <Icon name="gem" size={17} className="text-voicecyan" />
+          {wallet.crystals.toLocaleString('pt-BR')}
+          <span className="text-xs font-semibold text-faint">Cristais</span>
+        </span>
+        <span className="flex items-center gap-1.5 text-sm font-bold text-solargoldsoft">
+          <Icon name="coins" size={17} />
+          {wallet.gold.toLocaleString('pt-BR')}
+          <span className="text-xs font-semibold text-faint">Ouros</span>
+        </span>
+        <button
+          onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.')}
+          className="ml-auto rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-2 text-sm font-black text-white shadow-[0_8px_24px_rgba(124,58,237,0.45)] active:scale-95"
+        >
+          + Recarregar
+        </button>
+      </div>
+
+      {/* abas */}
+      <div className="ux-snap-x mt-4 flex gap-2 overflow-x-auto pb-1">
         {shopCategories.map((c) => (
           <button
             key={c.id}
-            onClick={() => setTab(c.id)}
+            onClick={() => { setTab(c.id); setSelectedId(''); }}
             data-testid={`shop-tab-${c.id}`}
-            className={`shrink-0 rounded-full px-3 py-2 text-sm font-bold active:scale-95 ${
-              tab === c.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
+            className={`fallou-chip flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold ring-1 active:scale-95 ${
+              tab === c.id
+                ? 'fallou-chip-active text-white ring-brand/60'
+                : 'bg-panel text-mist ring-[var(--fallou-border)]'
             }`}
           >
-            {c.label}
+            {c.id === 'pet' && <Icon name="paw" size={15} />}
+            {SHOP_LABEL[c.id] ?? c.label}
           </button>
         ))}
       </div>
-      <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
+
+      {/* prévia em tempo real */}
+      <section className="tab-card mt-4 rounded-[24px] p-4 ring-1 ring-[var(--fallou-border)]">
+        <p className="text-sm font-semibold text-mist">Prévia em Tempo Real</p>
+        <div className="mt-2 grid grid-cols-2 gap-3 text-center">
+          <div>
+            <div className="shop-pedestal flex h-32 items-center justify-center">
+              {profile ? (
+                <AvatarBadge
+                  name={profile.name}
+                  color={profile.color}
+                  size={88}
+                  fontSize={34}
+                  imageUrl={profile.avatarUrl}
+                  frameId={tab === 'frame' ? selected?.id : equipped['frame']}
+                />
+              ) : (
+                <span className="text-sm font-bold text-faint">Seu avatar</span>
+              )}
+            </div>
+            <p className="mt-1 font-black text-paper">Seu Avatar</p>
+            <p className="text-xs text-faint">{profile ? `${profile.name} • UID ${profile.uid}` : ''}</p>
+          </div>
+          <div>
+            <div className="shop-pedestal shop-pedestal-violet flex h-32 items-center justify-center">
+              <Pet size={96} accessoryId={tab === 'pet' ? selected?.id : undefined} />
+            </div>
+            <p className="mt-1 font-black text-paper">Manequim do Pet</p>
+            <p className="text-xs text-faint">Seu mascote, vestido na hora</p>
+          </div>
+        </div>
+      </section>
+
+      {/* grade */}
+      <div className="ux-stagger mt-4 grid grid-cols-2 gap-3">
         {items.map((item) => {
           const owned = bought.includes(item.id);
+          const isEquipped = equipped[tab] === item.id;
+          const timed = isTimedCategory(tab);
+          const days = daysByItem[item.id] ?? 7;
+          const price = item.unlock.type === 'shop'
+            ? (timed ? framePriceFor(item, days) : item.unlock.price)
+            : 0;
           const exp = expires[`${tab}:${item.id}`];
+          const rarity = rarityOf(item);
           return (
-            <div key={item.id} className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10">
+            <div
+              key={item.id}
+              onClick={() => setSelectedId(item.id)}
+              className={`relative flex cursor-pointer flex-col items-center rounded-[20px] bg-panel p-3 text-center ring-1 transition active:scale-[0.98] ${
+                selected?.id === item.id ? 'ring-brand shadow-[0_0_22px_rgba(139,92,246,0.35)]' : 'ring-[var(--fallou-border)]'
+              }`}
+            >
+              <span className={`rarity-badge rarity-${rarity} absolute left-2.5 top-2.5 z-10`}>
+                {RARITY_LABEL[rarity]}
+              </span>
               {tab === 'entry' ? (
-                <Suspense
-                  fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-bold text-faint/70">Carregando prévia...</span>}
-                >
+                <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-bold text-faint">Carregando prévia...</span>}>
                   <EntryEffectPreview effectId={item.id} />
                 </Suspense>
-              ) : tab === 'wave' ? (
-                <span className="relative flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
-                  <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-bold text-paper">
-                    Você
-                  </span>
-                  <span className={`wave-preview pointer-events-none absolute h-14 w-14 rounded-full ${item.animClass ?? ''}`} />
+              ) : tab === 'pet' && item.image ? (
+                <span className="shop-pedestal shop-pedestal-violet relative flex h-28 w-full items-center justify-center">
+                  <Pet size={82} accessoryId={item.id} />
                 </span>
               ) : tab === 'frame' && profile ? (
-                <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
-                  <AvatarBadge
-                    name={profile.name}
-                    color={profile.color}
-                    size={56}
-                    imageUrl={profile.avatarUrl}
-                    frameId={item.id}
-                  />
+                <span className="shop-pedestal flex h-28 w-full items-center justify-center">
+                  <AvatarBadge name={profile.name} color={profile.color} size={72} fontSize={28} imageUrl={profile.avatarUrl} frameId={item.id} />
+                </span>
+              ) : tab === 'wave' ? (
+                <span className="relative flex h-28 w-full items-center justify-center">
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-panel2 text-xs font-bold text-paper">Você</span>
+                  <span className={`wave-preview pointer-events-none absolute h-20 w-20 rounded-full ${item.animClass ?? ''}`} />
                 </span>
               ) : (
                 <span
-                  className={`flex h-20 w-full items-center justify-center rounded-xl text-sm font-bold ${
-                    tab === 'bubble' ? (item.animClass ?? '') : ''
-                  }`}
+                  className={`flex h-28 w-full items-center justify-center rounded-2xl px-2 text-sm font-bold ${tab === 'bubble' ? (item.animClass ?? '') : ''}`}
                   style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
                 >
                   {item.badge}
                 </span>
               )}
-              <p className="mt-3 text-sm font-bold text-paper">{item.name}</p>
-              <p className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</p>
+              <p className="mt-2 text-sm font-black leading-tight text-paper">{item.name}</p>
+              <p className="mt-0.5 text-[11px] leading-tight text-faint/70">{item.desc}</p>
               {owned && exp !== undefined && (
-                <p className="mt-1 text-xs font-bold text-mist">{remainingLabel(exp)}</p>
+                <p className="mt-1 text-[11px] font-bold text-mist">{remainingLabel(exp)}</p>
+              )}
+              {timed && (
+                <div className="mt-2.5 flex w-full overflow-hidden rounded-xl bg-inkdeep/70 p-1 ring-1 ring-[var(--fallou-border)]">
+                  {FRAME_DURATIONS.map((d) => (
+                    <button
+                      key={d.days}
+                      onClick={(e) => { e.stopPropagation(); setDaysByItem((cur) => ({ ...cur, [item.id]: d.days })); setSelectedId(item.id); }}
+                      className={`flex-1 rounded-lg py-1.5 text-xs font-bold active:scale-95 ${
+                        days === d.days ? 'bg-panel2 text-white shadow' : 'text-faint'
+                      }`}
+                    >
+                      {d.days}d
+                    </button>
+                  ))}
+                </div>
               )}
               <button
-                onClick={() => buy({ ...item, category: tab })}
-                disabled={owned}
-                className="mt-3 w-full rounded-full bg-brand py-2 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                onClick={(e) => { e.stopPropagation(); owned ? equip(item) : buy(item); }}
+                className={`mt-2.5 w-full rounded-xl py-2.5 text-sm font-black text-white active:scale-95 ${
+                  isEquipped
+                    ? 'bg-neonemerald/80'
+                    : 'bg-gradient-to-r from-brand to-branddeep shadow-[0_8px_20px_rgba(124,58,237,0.4)]'
+                }`}
               >
                 {owned
-                  ? 'Comprado'
-                  : isTimedCategory(tab)
-                    ? `Comprar • a partir de ${item.unlock.type === 'shop' ? item.unlock.price : ''} cristais`
-                    : `Comprar • ${item.unlock.type === 'shop' ? item.unlock.price : ''} cristais`}
+                  ? isEquipped ? 'Vestido — remover' : 'Vestir agora'
+                  : `Comprar • ${price.toLocaleString('pt-BR')} Cristais`}
               </button>
             </div>
           );
         })}
       </div>
-      {tab === 'frame' && (
-        <p className="mt-3 text-xs leading-relaxed text-faint/60">
-          Molduras têm prazo: na compra você escolhe 1, 3, 7 ou 31 dias. Quando expira, a moldura some da
-          mochila. Só a Moldura Fallou Oficial (ID 1) é permanente.
-        </p>
-      )}
-      {tab === 'entry' && (
-        <p className="mt-3 text-xs leading-relaxed text-faint/60">
-          Toque na prévia para ver e ouvir o efeito. Efeitos de entrada têm prazo: na compra você escolhe 1,
-          3, 7 ou 31 dias. Quando expira, o efeito some da mochila e você compra de novo se quiser. Vista o
-          efeito em Meus acessórios para ele tocar quando você entrar numa sala.
-        </p>
-      )}
-      {durationItem && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">{durationItem.name}</h3>
-            <p className="mt-1 text-sm text-faint/80">
-              Por quanto tempo você quer {durationItem.category === 'entry' ? 'o efeito' : 'a moldura'}?
-            </p>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              {FRAME_DURATIONS.map((d) => (
-                <button
-                  key={d.days}
-                  onClick={() => confirmBuy(durationItem, d.days)}
-                  className="rounded-xl bg-panel px-4 py-3 text-center ring-1 ring-paper/10 active:scale-95"
-                >
-                  <span className="block text-base font-bold text-paper">
-                    {d.days} {d.days === 1 ? 'dia' : 'dias'}
-                  </span>
-                  <span className="mt-0.5 flex items-center justify-center gap-1 text-sm font-bold text-mist">
-                    <Icon name="gem" size={13} />
-                    {durationItem.unlock.type === 'shop' ? framePriceFor(durationItem, d.days) : ''} cristais
-                  </span>
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => setDurationItem(null)}
-              className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
-            >
-              Cancelar
-            </button>
-          </div>
-        </div>
-      )}
+      <p className="mt-4 text-center text-xs leading-relaxed text-faint/60">
+        Loja simulada, sem pagamento real. Molduras e entradas têm prazo
+        (1, 3, 7 ou 31 dias); acessórios do pet são permanentes e vestem na hora.
+      </p>
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}

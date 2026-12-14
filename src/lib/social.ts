@@ -95,10 +95,18 @@ export function recordContact(c: Contact): void {
     // quando não vierem.
     coverPhotos: c.coverPhotos ?? prev?.coverPhotos,
     bio: c.bio ?? prev?.bio,
+    // Pet/idade/país também precisam sobreviver ao contato local: sem o
+    // petId, o filtro "Mesmo Pet" do Planeta nunca encontrava ninguém
+    // fora da consulta ao vivo da nuvem.
+    petId: c.petId ?? prev?.petId,
+    age: c.age ?? prev?.age,
+    hideAge: c.hideAge ?? prev?.hideAge,
+    country: c.country ?? prev?.country,
     tags: c.tags ?? prev?.tags,
     isAdmin: c.isAdmin ?? prev?.isAdmin,
     frameId: sanitizeFrameForUid(c.uid, c.frameId ?? prev?.frameId),
     bubbleId: c.bubbleId ?? prev?.bubbleId,
+    displayTag: c.displayTag ?? prev?.displayTag,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
     roomTopic: c.roomTopic ?? prev?.roomTopic,

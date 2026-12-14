@@ -7,13 +7,45 @@ import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db'
 import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
-import { AvatarBadge, Icon } from './icons';
+import { AvatarBadge, Icon, type IconName } from './icons';
 import { SkeletonGrid } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
 // O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
 // paga esse peso (otimização do bundle, fatia B).
 const Ludo = lazy(() => import('./Ludo'));
+
+type PartyCategory = 'em-alta' | 'musica' | 'bate-papo' | 'ludo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
+
+const PARTY_CATEGORIES: { key: PartyCategory; label: string; icon: IconName; topic?: string }[] = [
+  { key: 'em-alta', label: 'Em Alta', icon: 'flame' },
+  { key: 'musica', label: 'Música', icon: 'music', topic: 'Música' },
+  { key: 'bate-papo', label: 'Bate-papo', icon: 'chat', topic: 'Bate-papo' },
+  { key: 'ludo', label: 'Ludo', icon: 'dice' },
+  { key: 'cinema', label: 'Cinema', icon: 'film', topic: 'Filmes' },
+  { key: 'karaoke', label: 'Karaokê', icon: 'mic', topic: 'Karaokê' },
+  { key: 'namoro', label: 'Namoro', icon: 'heart', topic: 'Namoro' },
+  { key: 'festa', label: 'Festa', icon: 'sparkles', topic: 'Festa' },
+  { key: 'estudo', label: 'Estudo', icon: 'star', topic: 'Estudo' },
+];
+
+function topicIcon(topic: string): IconName {
+  return PARTY_CATEGORIES.find((c) => c.topic === topic)?.icon ?? 'users';
+}
+
+/**
+ * Calor da sala: pontuação calculada com dados reais — presentes
+ * recebidos na nuvem + pessoas na sala agora. Não é um número inventado
+ * da interface; a fórmula é explicada no rodapé da lista.
+ */
+function heatScore(room: RoomInfo, giftTotal: number): number {
+  return giftTotal + (room.participants ?? 1) * 25;
+}
+
+function formatHeat(value: number): string {
+  if (value >= 1000) return `${(value / 1000).toFixed(value >= 10000 ? 1 : 2).replace('.', ',')}k`;
+  return String(value);
+}
 
 interface FestaProps {
   profile: Profile;
@@ -31,7 +63,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<PartyCategory>(initialTab === 'jogos' ? 'ludo' : 'em-alta');
   const [filterInterest, setFilterInterest] = useState('Todas');
+  const searchRef = useRef<HTMLInputElement>(null);
   // Aba da Festa: salas por popularidade ou jogos.
   const [partyTab, setPartyTab] = useState<'popularidade' | 'jogos'>(initialTab ?? 'popularidade');
   // Ordenação das salas: riqueza (presentes recebidos), popular (ouvintes) ou novatos (mais recentes).
@@ -258,9 +292,16 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     lang === 'en' ? 'US' : lang === 'es' ? 'ES' : 'BR';
 
   const filterChip = (active: boolean) =>
-    `rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
-      active ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
+    `fallou-chip rounded-full px-3.5 py-2 text-xs font-bold ring-1 active:scale-95 ${
+      active
+        ? 'fallou-chip-active text-white ring-brand/60'
+        : 'bg-panel text-mist ring-[var(--fallou-border)]'
     }`;
+
+  // Fallou 2026: a sala mais quente vira destaque oficial no topo.
+  const featured =
+    !search && filterInterest === 'Todas' && filtered.length > 1 ? filtered[0] : null;
+  const gridRooms = featured ? filtered.slice(1) : filtered;
 
   return (
     <div className="tab-shell min-h-full pb-28">
@@ -313,6 +354,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               <Icon name="search" size={18} />
             </span>
             <input
+              ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar sala por nome ou tema..."
@@ -401,11 +443,25 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </button>
               ))}
             </div>
-            {/* filtro por tema */}
-            <div className="mt-3 flex flex-wrap gap-2">
-              {['Todas', ...ROOM_THEMES.map((t) => t.topic)].map((t) => (
-                <button key={t} onClick={() => setFilterInterest(t)} className={filterChip(filterInterest === t)}>
-                  {t}
+            {/* categorias Fallou 2026 */}
+            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+              {PARTY_CATEGORIES.map((c) => (
+                <button
+                  key={c.key}
+                  data-testid={`festa-cat-${c.key}`}
+                  onClick={() => {
+                    setCategory(c.key);
+                    if (c.key === 'ludo') {
+                      setPartyTab('jogos');
+                      return;
+                    }
+                    setFilterInterest(c.topic ?? 'Todas');
+                    if (c.key === 'em-alta') setSortFilter('riqueza');
+                  }}
+                  className={`${filterChip(category === c.key)} flex shrink-0 items-center gap-1.5`}
+                >
+                  <Icon name={c.icon} size={14} />
+                  {c.label}
                 </button>
               ))}
             </div>
@@ -425,8 +481,50 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </p>
               </div>
             ) : (
+              <>
+              {featured && (
+                <button
+                  onClick={() => onJoin(featured, featured.hostUid === profile.uid)}
+                  className="fallou-featured mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
+                >
+                  <div className="flex items-center gap-2">
+                    <span className="rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-inkdeep">
+                      Destaque
+                    </span>
+                    <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2.5 py-1 text-[11px] font-bold text-solargoldsoft ring-1 ring-solargold/30">
+                      <Icon name="flame" size={12} />
+                      {formatHeat(heatScore(featured, (featured.dbId ? giftTotals.get(featured.dbId)?.total : 0) ?? 0))} calor
+                    </span>
+                    <span className="fallou-eq ml-auto" aria-hidden="true">
+                      <span className="h-3" /><span className="h-5" /><span className="h-7" />
+                      <span className="h-4" /><span className="h-6" /><span className="h-3" />
+                    </span>
+                  </div>
+                  <p className="mt-3 truncate text-xl font-black text-paper">{featured.name}</p>
+                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                      style={{ background: featured.color ?? '#8b5cf6' }}
+                    >
+                      {featured.topic}
+                    </span>
+                    <span className="flex items-center gap-1">
+                      Host: {featured.hostName}
+                      <AdminBadges uid={featured.hostUid ?? ''} size={12} />
+                    </span>
+                    <span className="flex items-center gap-1 text-voicecyan">
+                      <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
+                      {(featured.participants ?? 1).toLocaleString('pt-BR')} ouvindo agora
+                    </span>
+                  </p>
+                  <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-2 text-sm font-black text-white shadow-[0_8px_24px_rgba(124,58,237,0.45)]">
+                    <Icon name="mic" size={15} />
+                    Entrar na sala
+                  </span>
+                </button>
+              )}
               <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
-                {filtered.map((room) => (
+                {gridRooms.map((room) => (
                   <button
                     key={room.code}
                     onClick={() => onJoin(room, room.hostUid === profile.uid)}
@@ -459,10 +557,15 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <p className="truncate font-bold text-paper">{room.name}</p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span
-                          className="rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
-                          style={{ background: room.color ?? '#a855f7' }}
+                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                          style={{ background: room.color ?? '#8b5cf6' }}
                         >
+                          <Icon name={topicIcon(room.topic)} size={11} />
                           {room.topic}
+                        </span>
+                        <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-bold text-solargoldsoft">
+                          <Icon name="flame" size={11} />
+                          {formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0))}
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-faint/60">
                           Host: {room.hostName}
@@ -474,6 +577,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   </button>
                 ))}
               </div>
+              </>
             )}
           </>
         )}

@@ -1442,6 +1442,33 @@ function toCloudContact(row: DbProfileRow): CloudContact {
   };
 }
 
+const VALID_PET_IDS = new Set(['astuto', 'carismatico', 'apaixonado', 'energetico', 'misterioso', 'ousado']);
+
+/**
+ * Anexa o pet de personalidade (migração 036) a uma lista de contatos.
+ * Consulta separada e best-effort de propósito: se a coluna ainda não
+ * existir num ambiente, só o pet some — a lista inteira continua vindo.
+ * Sem isto, o filtro "Mesmo Pet" do Planeta não tinha dado real da nuvem.
+ */
+async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
+  const sb = getSupabase();
+  if (!sb || contacts.length === 0) return contacts;
+  try {
+    const ids = [...new Set(contacts.map((c) => Number(c.uid)).filter(Number.isFinite))];
+    if (ids.length === 0) return contacts;
+    const { data, error } = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
+    if (error || !data) return contacts;
+    const petByUid = new Map<number, string>();
+    for (const row of data as { uid: number; pet_id?: string | null }[]) {
+      if (row.pet_id && VALID_PET_IDS.has(row.pet_id)) petByUid.set(row.uid, row.pet_id);
+    }
+    for (const c of contacts) c.petId = petByUid.get(Number(c.uid)) ?? c.petId;
+  } catch {
+    // migração 036 ainda não aplicada: segue sem pet
+  }
+  return contacts;
+}
+
 /* ---------------- presença online (migração 018) ---------------- */
 
 /**
@@ -1501,7 +1528,9 @@ async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>
   if (!sb || uids.length === 0) return map;
   try {
     const { data } = await sb.from('profiles').select(PROFILE_COLUMNS).in('uid', uids);
-    for (const p of (data ?? []) as DbProfileRow[]) map.set(p.uid, toCloudContact(p));
+    const contacts = ((data ?? []) as DbProfileRow[]).map(toCloudContact);
+    await attachPetIds(contacts);
+    for (const c of contacts) map.set(Number(c.uid), c);
   } catch {
     // segue sem nomes
   }
@@ -1901,7 +1930,7 @@ export async function searchProfilesOnCloud(query: string): Promise<CloudContact
       : req.ilike('display_name', `%${q}%`);
     const { data, error } = await req;
     if (error || !data) return null;
-    return (data as DbProfileRow[]).map(toCloudContact);
+    return attachPetIds((data as DbProfileRow[]).map(toCloudContact));
   } catch {
     return null;
   }
@@ -2105,7 +2134,7 @@ export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | n
       .order('created_at', { ascending: false })
       .limit(limit);
     if (error || !data) return null;
-    return (data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned);
+    return attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
   } catch {
     return null;
   }

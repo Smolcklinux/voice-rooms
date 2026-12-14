@@ -5,18 +5,27 @@ export default {
     extend: {
       colors: {
         // Tema principal: neutros cinza-azulados profundos (nunca preto/branco puros).
-        ink: '#141a24',
-        inkdeep: '#0b0f16',
-        panel: '#1c2534',
-        panel2: '#232f42',
+        ink: '#0b0e14',
+        inkdeep: '#070a10',
+        panel: '#131924',
+        panel2: '#1e273a',
         // Texto: off-white (nunca #eef1f6).
         paper: '#eef1f6',
         mist: '#b8c1d1',
         faint: '#93a1b5',
         // ÚNICA cor de destaque do app: roxo profundo.
         // Usada SOMENTE no botão principal de cada tela.
-        brand: '#7c3aed',
-        branddeep: '#6d28d9',
+        brand: '#8b5cf6',
+        branddeep: '#7c3aed',
+        // Fallou 2026 (Gemini, aprovado por Gabriel em 2026-12-13):
+        voicecyan: '#06b6d4',
+        neonemerald: '#10b981',
+        solargold: '#f59e0b',
+        solargoldsoft: '#fbbf24',
+        hotrose: '#ec4899',
+        hotrosedeep: '#f43f5e',
+        electricblue: '#2563eb',
+        petcream: '#f5efe6',
         // Tema próprio da recarga: tons quentes/dourados escuros.
         goldbg: '#1e1710',
         goldpanel: '#2b2113',

@@ -52,6 +52,8 @@ import { formatLastSeen, useFriendPresence } from '../lib/presence';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
+import { PET_IMAGES } from '../assets/pets';
+import { PETS, type PetId } from '../lib/personality';
 const UserProfile = lazy(() => import('./UserProfile'));
 
 type Tab = 'all' | 'friends' | 'official';
@@ -639,6 +641,7 @@ function ThreadView({
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
+  const [showStickers, setShowStickers] = useState(false);
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
   const [deletingOne, setDeletingOne] = useState(false);
@@ -905,6 +908,17 @@ function ThreadView({
     setText('');
   };
 
+  const sendSticker = (petId: PetId) => {
+    if (thread.kind !== 'dm' || !thread.contact) return;
+    const msg = sendDm(thread.contact.uid, `[pet-sticker:${petId}]`, profile.uid);
+    setMessages((cur) => [
+      ...cur,
+      { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at },
+    ]);
+    recordMessageSent();
+    setShowStickers(false);
+  };
+
   // Mensagem de voz na DM (item 7): o áudio sobe p/ o Cloudinary e só o link é guardado.
   const sendVoiceDm = async (blob: Blob, duration: number) => {
     if (uploadingVoice || !thread.contact) return;
@@ -1036,6 +1050,14 @@ function ThreadView({
                   )}
                   {m.audioUrl ? (
                     <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
+                  ) : /^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(m.text.trim()) ? (
+                    <img
+                      src={PET_IMAGES[m.text.trim().slice(13, -1)]}
+                      alt="Sticker do pet"
+                      className="pet-float h-28 w-28 rounded-3xl object-cover"
+                      loading="lazy"
+                      decoding="async"
+                    />
                   ) : (
                     m.text
                   )}
@@ -1055,10 +1077,36 @@ function ThreadView({
             {officialStatus}
           </p>
         )}
+        {thread.kind === 'dm' && showStickers && (
+          <div className="mx-auto max-w-3xl px-4 pt-3">
+            <p className="text-xs font-bold text-faint">Stickers do pet — toque para enviar</p>
+            <div className="mt-2 grid grid-cols-6 gap-2">
+              {PETS.map((pet) => (
+                <button
+                  key={pet.id}
+                  onClick={() => sendSticker(pet.id)}
+                  className="overflow-hidden rounded-2xl ring-1 ring-[var(--fallou-border)] transition active:scale-90"
+                  aria-label={`Enviar sticker do pet ${pet.name}`}
+                >
+                  <img src={PET_IMAGES[pet.id]} alt="" className="aspect-square w-full object-cover" loading="lazy" decoding="async" />
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
           {thread.kind === 'dm' ? (
             <>
               <VoiceRecorder onSend={sendVoiceDm} disabled={uploadingVoice} onActiveChange={setVoiceActive} />
+              {!voiceActive && (
+                <button
+                  onClick={() => setShowStickers((v) => !v)}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${showStickers ? 'bg-gradient-to-r from-brand to-branddeep text-white ring-brand' : 'bg-panel text-mist ring-[var(--fallou-border)]'}`}
+                  aria-label="Stickers do pet"
+                >
+                  <Icon name="paw" size={20} />
+                </button>
+              )}
               {!voiceActive && (
                 <>
                   <input

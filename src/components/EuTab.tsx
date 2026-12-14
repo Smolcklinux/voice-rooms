@@ -32,6 +32,7 @@ import { loadNotifPrefs, pushStatus } from '../lib/push';
 const ModerationPanel = lazy(() => import('./ModerationPanel'));
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
+import Pet from './Pet';
 import WalletPanel from './WalletPanel';
 import AvatarPicker from './AvatarPicker';
 import AccessoriesPanel from './AccessoriesPanel';
@@ -272,7 +273,9 @@ export default function EuTab({
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-5">
-        {/* identidade: foto, nome, UID e selos */}
+        {/* identidade: altar social Fallou 2026 — foto emoldurada,
+            pet companheiro ao lado e barras de nível */}
+        <div className="fallou-featured relative overflow-hidden rounded-[24px] p-4 ring-1 ring-brand/25">
         <div className="flex items-center gap-4">
           <button
             onClick={() => setPanel('avatar')}
@@ -282,8 +285,8 @@ export default function EuTab({
             <AvatarBadge
               name={profile.name}
               color={profile.color}
-              size={72}
-              fontSize={30}
+              size={84}
+              fontSize={34}
               imageUrl={profile.avatarUrl}
               frameId={myFrameId}
             />
@@ -306,21 +309,40 @@ export default function EuTab({
                 </span>
               )}
             </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button
-                onClick={() => setPanel('wealth')}
-                className="rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-mist ring-1 ring-paper/20 active:scale-95"
-              >
-                Riqueza Lv.{wealth.level}
-              </button>
-              <button
-                onClick={() => setPanel('wealth')}
-                className="rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-mist ring-1 ring-paper/20 active:scale-95"
-              >
-                Popularidade Lv.{level.level}
-              </button>
-            </div>
           </div>
+          <div className="shrink-0 text-center">
+            <Pet size={64} />
+            <p className="mt-1 text-[10px] font-black uppercase tracking-wide text-[#c4b5fd]">
+              Seu pet
+            </p>
+          </div>
+        </div>
+        <div className="mt-4 grid gap-2.5">
+          <button onClick={() => setPanel('wealth')} className="text-left active:scale-[0.99]">
+            <span className="flex items-center justify-between text-xs font-bold">
+              <span className="text-voicecyan">Nível Social Lv.{level.level}</span>
+              <span className="text-faint">{level.xpInto}/{level.xpNeeded} XP</span>
+            </span>
+            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-inkdeep/70">
+              <span
+                className="block h-full rounded-full bg-gradient-to-r from-voicecyan to-neonemerald shadow-[0_0_10px_rgba(6,182,212,0.55)]"
+                style={{ width: `${level.pct}%` }}
+              />
+            </span>
+          </button>
+          <button onClick={() => setPanel('wealth')} className="text-left active:scale-[0.99]">
+            <span className="flex items-center justify-between text-xs font-bold">
+              <span className="text-solargoldsoft">Riqueza Lv.{wealth.level}</span>
+              <span className="text-faint">{wealth.xpInto}/{wealth.xpNeeded}</span>
+            </span>
+            <span className="mt-1 block h-2 overflow-hidden rounded-full bg-inkdeep/70">
+              <span
+                className="block h-full rounded-full bg-gradient-to-r from-solargold to-solargoldsoft shadow-[0_0_10px_rgba(245,158,11,0.55)]"
+                style={{ width: `${wealth.pct}%` }}
+              />
+            </span>
+          </button>
+        </div>
         </div>
 
         {/* Amigos | Seguindo | Seguidores | Meus Visitantes */}

@@ -1,3 +1,4 @@
+import { MOLDURA_LUXO_DOURADA, MOLDURA_PET_CARISMATICO, MOLDURA_CASAMENTO, PET_HEADSET_DOURADO, PET_COROA_REAL, PET_OCULOS_CYBER, PET_ASAS_ANJO, PET_CAPUZ_MISTERIOSO } from '../assets/fallou2026';
 import type { CSSProperties } from 'react';
 import { svgFrameFor as svgFrameByKey } from './svgFrames';
 
@@ -64,6 +65,12 @@ export interface AccessoryItem {
    * carregada sob demanda por loadFrameImage(), fora do bundle inicial —
    * só quem vê a moldura vestida paga o download. */
   lazyImage?: boolean;
+  /** Fallou 2026: raridade exibida no selo da loja. */
+  rarity?: 'raro' | 'epico' | 'lendario';
+  /** Imagem transparente otimizada em public/ (molduras e pet). */
+  image?: string;
+  /** Preço-base de 7 dias (molduras novas): 1/3/31d derivam dele. */
+  price7?: number;
 }
 
 export interface AccessoryCategory {
@@ -91,6 +98,9 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
     label: 'Molduras',
     hint: 'Moldura ao redor do seu avatar. Toda moldura tem prazo — nenhuma é permanente, exceto a Oficial do ID 1.',
     items: [
+      { id: 'frame-luxo-dourada', name: 'Moldura Luxo Dourada', desc: 'Louros, coroa e diamante com cintilação dourada animada.', unlock: { type: 'shop', price: 38 }, price7: 150, rarity: 'lendario', image: MOLDURA_LUXO_DOURADA, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', animClass: 'frame-fx-luxo' },
+      { id: 'frame-pet-carismatico', name: 'Moldura Pet Carismático', desc: 'O pet abraça sua foto com partículas roxas animadas.', unlock: { type: 'shop', price: 30 }, price7: 120, rarity: 'lendario', image: MOLDURA_PET_CARISMATICO, badge: 'Você', bg: 'linear-gradient(135deg,#c4b5fd,#7c3aed)', animClass: 'frame-fx-pet' },
+      { id: 'frame-casamento', name: 'Moldura Casamento & Namoro', desc: 'Rosas e alianças entrelaçadas, corações subindo animados.', unlock: { type: 'shop', price: 25 }, price7: 100, rarity: 'epico', image: MOLDURA_CASAMENTO, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#be185d)', animClass: 'frame-fx-casamento' },
       { id: 'frame-purple', name: 'Moldura roxa', desc: 'Roxo profundo, a cor do app.', unlock: { type: 'level', level: 2 }, badge: 'Você', bg: '#7c3aed' },
       { id: 'frame-gold', name: 'Moldura dourada', desc: 'Dourada, para quem subiu de nível.', unlock: { type: 'level', level: 5 }, badge: 'Você', bg: '#e0a93e', fg: '#1e1710' },
       { id: 'frame-hearts', name: 'Moldura de corações', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Você', bg: '#ec4899' },
@@ -177,6 +187,18 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'bubble-natal', name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada.', unlock: { type: 'shop', price: 90 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
     ],
   },
+  {
+    id: 'pet',
+    label: 'Acessórios do Pet',
+    hint: 'Vista seu pet: o acessório aparece nele no perfil e nas prévias. Um por vez, permanente.',
+    items: [
+      { id: 'pet-headset-dourado', name: 'Headset Dourado VIP', desc: 'Headset de ouro com brilho animado para o seu pet.', unlock: { type: 'shop', price: 80 }, rarity: 'raro', image: PET_HEADSET_DOURADO, badge: 'Pet', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'pet-fx-brilho' },
+      { id: 'pet-coroa-real', name: 'Coroa Real', desc: 'Coroa roxo-dourada de realeza, cintilando no pet.', unlock: { type: 'shop', price: 120 }, rarity: 'lendario', image: PET_COROA_REAL, badge: 'Pet', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'pet-fx-brilho' },
+      { id: 'pet-oculos-cyber', name: 'Óculos Cyber', desc: 'Óculos neon roxo e ciano com pulso de luz.', unlock: { type: 'shop', price: 60 }, rarity: 'epico', image: PET_OCULOS_CYBER, badge: 'Pet', bg: 'linear-gradient(135deg,#06b6d4,#7c3aed)', animClass: 'pet-fx-pulso' },
+      { id: 'pet-asas-anjo', name: 'Asas de Anjo', desc: 'Asas brancas que flutuam atrás do seu pet.', unlock: { type: 'shop', price: 100 }, rarity: 'lendario', image: PET_ASAS_ANJO, badge: 'Pet', bg: 'linear-gradient(135deg,#e0f2fe,#a855f7)', animClass: 'pet-fx-flutua' },
+      { id: 'pet-capuz-misterioso', name: 'Capuz Misterioso', desc: 'Capuz roxo com runas brilhando para o pet Misterioso.', unlock: { type: 'shop', price: 70 }, rarity: 'epico', image: PET_CAPUZ_MISTERIOSO, badge: 'Pet', bg: 'linear-gradient(135deg,#312e81,#7c3aed)', animClass: 'pet-fx-pulso' },
+    ],
+  },
 ];
 
 /** Concede automaticamente os acessórios gratuitos, de ciclo ou de
@@ -231,6 +253,7 @@ export const LEVEL_FRAME_DAYS = 7;
 export function framePriceFor(item: AccessoryItem, days: number): number {
   if (item.unlock.type !== 'shop') return 0;
   const d = FRAME_DURATIONS.find((f) => f.days === days) ?? FRAME_DURATIONS[0];
+  if (item.price7) return Math.round((item.price7 * d.mult) / 4);
   return item.unlock.price * d.mult;
 }
 
@@ -258,7 +281,9 @@ let frameImagePromise: Promise<string> | null = null;
 
 /** Carrega (uma vez, sob demanda) a imagem da moldura-imagem. */
 export function loadFrameImage(frameId?: string | null): Promise<string | undefined> {
-  if (!frameId || !findAccessory('frame', frameId)?.lazyImage) {
+  const item = frameId ? findAccessory('frame', frameId) : null;
+  if (item?.image) return Promise.resolve(item.image);
+  if (!frameId || !item?.lazyImage) {
     return Promise.resolve(undefined);
   }
   if (frameImageCache) return Promise.resolve(frameImageCache);
@@ -301,7 +326,7 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
-  if (!item || item.svg || item.lazyImage) return '';
+  if (!item || item.svg || item.lazyImage || item.image) return '';
   return item.animClass ?? 'avatar-frame-static';
 }
 
@@ -349,3 +374,11 @@ export function remainingLabel(expiresAt: number, now = Date.now()): string {
   if (hours >= 1) return hours === 1 ? 'expira em 1 hora' : `expira em ${hours} horas`;
   return 'expira em menos de 1 hora';
 }
+
+/** Raridade do item (explícita ou derivada do preço) p/ selo da loja. */
+export function rarityOf(item: AccessoryItem): 'raro' | 'epico' | 'lendario' {
+  if (item.rarity) return item.rarity;
+  const price = item.price7 ?? (item.unlock.type === 'shop' ? item.unlock.price : 0);
+  return price >= 100 ? 'lendario' : price >= 60 ? 'epico' : 'raro';
+}
+export const RARITY_LABEL = { raro: 'RARO', epico: 'ÉPICO', lendario: 'LENDÁRIO' } as const;

@@ -7,7 +7,7 @@
  * O som (sintetizado) toca junto. Toque fecha. Presentes caros (499+) ganham
  * brilho dourado e ficam mais tempo na tela.
  */
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
@@ -22,6 +22,15 @@ export interface BigGift {
 
 export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose: () => void }) {
   const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
+  const [castleVideo, setCastleVideo] = useState('');
+  useEffect(() => {
+    if (gift.event.giftId !== 'castle') return;
+    let alive = true;
+    void import('../assets/casteloVideo').then((m) => {
+      if (alive) setCastleVideo(m.CASTELO_VIDEO);
+    });
+    return () => { alive = false; };
+  }, [gift.event.giftId]);
   const price = def?.price ?? gift.event.price;
   const isBig = price >= 499;
   useEffect(() => {
@@ -42,10 +51,22 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
         style={{ background: `radial-gradient(90% 62% at 50% 38%, ${def?.color ?? '#7c3aed'}33, transparent 68%), linear-gradient(180deg, rgba(28,37,52,.72), rgba(11,15,22,.92))` }}
         onClick={(e) => e.stopPropagation()}
       >
-        <GiftAnimation giftId={gift.event.giftId} />
+        {gift.event.giftId === 'castle' ? (
+          <video
+            src={castleVideo || undefined}
+            autoPlay
+            muted
+            playsInline
+            loop
+            className="absolute inset-0 h-full w-full object-cover"
+            aria-label="Castelo Fallou entregue pelo pet"
+          />
+        ) : (
+          <GiftAnimation giftId={gift.event.giftId} />
+        )}
         <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center px-6 pb-8 pt-16 text-center" style={{ background: 'linear-gradient(transparent, rgba(11,15,22,.88) 55%)' }}>
           <span className="rounded-full bg-inkdeep/60 px-4 py-1 text-xs font-bold tracking-wide text-mist ring-1 ring-paper/20">
-            {gift.event.giftName} • {price.toLocaleString('pt-BR')} ouros
+            {gift.event.giftName}{(gift.event.qty ?? 1) > 1 ? ` x${gift.event.qty}` : ''} • {(price * (gift.event.qty ?? 1)).toLocaleString('pt-BR')} ouros
           </span>
           <p className="mt-4 max-w-full truncate text-3xl font-black text-paper drop-shadow-[0_2px_8px_rgba(0,0,0,0.9)]">
             {gift.event.fromName}

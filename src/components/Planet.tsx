@@ -5,7 +5,7 @@ import { fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
 import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
-import { petCompatBonus } from '../lib/personality';
+import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
@@ -52,6 +52,7 @@ interface PlanetProps {
 }
 
 type PlanetTab = 'recommend' | 'newcomer';
+type QuickFilter = 'all' | 'same-pet' | 'online';
 type FilterType = 'compat' | 'nearby';
 type GenderFilter = 'todos' | 'masculino' | 'feminino';
 
@@ -151,6 +152,7 @@ export default function Planet({
   const [recent, setRecent] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [tab, setTab] = useState<PlanetTab>('recommend');
+  const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
   const [draft, setDraft] = useState<FilterState>(DEFAULT_FILTER);
@@ -218,6 +220,8 @@ export default function Planet({
               interests: c?.interests ?? [r.topic],
               vibe: c?.vibe ?? r.vibe,
               createdAt: c?.createdAt ?? r.createdAt,
+              petId: c?.petId,
+              frameId: c?.frameId,
               roomCode: r.code,
               roomName: r.name,
               roomTopic: r.topic,
@@ -337,10 +341,13 @@ export default function Planet({
     if (type === 'nearby' && nearby === 'unknown') requestLocation();
   };
 
-  /** Bolhas visíveis: aba + gênero + tipo de filtro, ordenadas. */
+  /** Bolhas visíveis: filtro rápido + aba + gênero + tipo de filtro, ordenadas. */
   const visible = useMemo(() => {
-    const base = tab === 'recommend' ? onlineVisible : recentVisible;
+    const base = quickFilter === 'online' || tab === 'recommend' ? onlineVisible : recentVisible;
     let list = base;
+    if (quickFilter === 'same-pet') {
+      list = profile.petId ? list.filter((u) => u.petId === profile.petId) : [];
+    }
     if (filter.gender !== 'todos') {
       list = list.filter((u) => u.gender === filter.gender);
     }
@@ -351,7 +358,7 @@ export default function Planet({
       list = [];
     }
     const sorted = [...list];
-    if (tab === 'recommend') {
+    if (tab === 'recommend' || quickFilter !== 'all') {
       sorted.sort((a, b) => compatForUser(b, profile) - compatForUser(a, profile));
     } else {
       sorted.sort(
@@ -360,7 +367,7 @@ export default function Planet({
     }
     return sorted.slice(0, 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, onlineVisible, recentVisible, filter]);
+  }, [tab, quickFilter, onlineVisible, recentVisible, filter, profile.petId]);
 
   const stars = useMemo(() => starField(70), []);
   const orbits = useMemo(() => orbitsFor(visible.length), [visible]);
@@ -426,27 +433,45 @@ export default function Planet({
     };
   }, [visible, orbits]);
 
-  const bestUid = tab === 'recommend' && visible.length > 0 ? visible[0].uid : null;
-  const filteredEmpty = !loading && visible.length === 0 && (onlineVisible.length > 0 || recentVisible.length > 0);
+  const featured = visible[0] ?? null;
+  const bestUid = featured?.uid ?? null;
+  const featuredRoom = featured?.roomCode
+    ? publicRooms.find((r) => r.code === featured.roomCode) ?? null
+    : null;
+  const myPet = PETS.find((p) => p.id === profile.petId) ?? null;
+  const samePetCount = profile.petId
+    ? (tab === 'recommend' ? onlineVisible : recentVisible).filter((u) => u.petId === profile.petId).length
+    : 0;
   const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
+  const filteredEmpty = !loading && visible.length === 0 && !totallyEmpty;
 
   return (
     <div className="tab-shell min-h-full pb-28">
       {/* topo */}
       <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-          <Pet size={40} />
+          <Pet size={42} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-xl font-bold leading-tight text-paper">Fallou Chat Voice</h1>
-            <p className="text-xs text-faint/60">Encontre sua turma ao vivo</p>
+            <h1 className="truncate text-2xl font-extrabold leading-tight text-paper">Planeta</h1>
+            <p className="truncate text-xs text-faint/70">
+              {myPet ? `Seu universo é o do pet ${myPet.name}` : 'Encontre sua turma ao vivo'}
+            </p>
           </div>
           <button
             onClick={() => setShowSearch((v) => !v)}
             data-testid="btn-search"
             aria-label="Buscar usuário por nome ou UID"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
           >
-            <Icon name="search" size={18} />
+            <Icon name="search" size={19} />
+          </button>
+          <button
+            onClick={openFilter}
+            data-testid="btn-filter"
+            aria-label="Filtrar usuários"
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+          >
+            <Icon name="filter" size={19} />
           </button>
         </div>
         {showSearch && (
@@ -516,13 +541,52 @@ export default function Planet({
             )}
           </div>
         )}
+        {/* filtros rápidos do Fallou 2026: todos, mesmo pet e online */}
+        <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1" aria-label="Filtros rápidos do Planeta">
+          {(
+            [
+              ['all', 'Todos', null],
+              ['same-pet', 'Mesmo Pet', 'paw'],
+              ['online', 'Online', null],
+            ] as const
+          ).map(([key, label, icon]) => {
+            const active = quickFilter === key;
+            const count = key === 'online' ? onlineVisible.length : key === 'same-pet' ? samePetCount : null;
+            return (
+              <button
+                key={key}
+                data-testid={`planet-quick-${key}`}
+                onClick={() => setQuickFilter(key)}
+                aria-pressed={active}
+                className={`fallou-chip flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold ring-1 active:scale-95 ${
+                  active
+                    ? 'fallou-chip-active text-paper ring-brand/60'
+                    : 'bg-panel text-mist ring-paper/15'
+                }`}
+              >
+                {icon ? <Icon name={icon} size={17} /> : null}
+                {key === 'online' && (
+                  <span className="fallou-online-dot h-2.5 w-2.5 rounded-full bg-neonemerald" aria-hidden="true" />
+                )}
+                {label}
+                {count !== null && (
+                  <span className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${active ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-faint'}`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
         {/* globo: céu estrelado + bolhas em órbita */}
         <div
           ref={globeRef}
-          className="relative h-[420px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
+          className="relative h-[430px] cursor-grab touch-pan-y select-none overflow-hidden rounded-[28px] ring-1 ring-paper/10 active:cursor-grabbing"
           style={{
             background:
-              'radial-gradient(ellipse 90% 70% at 50% 45%, #2a2140 0%, #1a1626 55%, #0b0f16 100%)',
+              'radial-gradient(circle at 50% 48%, rgba(139,92,246,0.28) 0%, rgba(37,99,235,0.12) 34%, transparent 62%), radial-gradient(ellipse 90% 70% at 50% 45%, #211a38 0%, #131924 58%, #0b0e14 100%)',
+            boxShadow: 'inset 0 0 70px rgba(6,182,212,0.08), 0 18px 42px rgba(0,0,0,0.34)',
           }}
           onPointerDown={(e) => {
             const spin = spinRef.current;
@@ -564,19 +628,19 @@ export default function Planet({
               style={{ left: s.left, top: s.top, width: s.size, height: s.size, opacity: s.opacity }}
             />
           ))}
-          {/* anéis de órbita */}
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[46%] w-[92%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border border-paper/5" />
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[66%] w-[70%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border border-paper/5" />
-
-          {/* botão de filtro */}
-          <button
-            onClick={openFilter}
-            data-testid="btn-filter"
-            aria-label="Filtrar usuários"
-            className="absolute right-3 top-3 z-40 flex h-10 w-10 items-center justify-center rounded-full bg-paper/10 text-paper ring-1 ring-paper/20 active:scale-90"
-          >
-            <Icon name="filter" size={20} />
-          </button>
+          {/* constelações e anéis de órbita */}
+          <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-70" viewBox="0 0 400 430" preserveAspectRatio="none" aria-hidden="true">
+            <polyline points="34,92 66,66 92,104 58,128 34,92" fill="none" stroke="rgba(139,92,246,0.35)" strokeWidth="1" />
+            <polyline points="318,58 352,82 382,54" fill="none" stroke="rgba(6,182,212,0.35)" strokeWidth="1" />
+            <polyline points="286,356 322,322 356,348 382,310" fill="none" stroke="rgba(139,92,246,0.3)" strokeWidth="1" />
+            <circle cx="34" cy="92" r="3" fill="#8b5cf6" />
+            <circle cx="92" cy="104" r="2.5" fill="#06b6d4" />
+            <circle cx="352" cy="82" r="3" fill="#06b6d4" />
+            <circle cx="322" cy="322" r="2.5" fill="#8b5cf6" />
+          </svg>
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[46%] w-[94%] -translate-x-1/2 -translate-y-1/2 rotate-[-8deg] rounded-[50%] border border-brand/25" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[66%] w-[72%] -translate-x-1/2 -translate-y-1/2 rotate-[10deg] rounded-[50%] border border-voicecyan/20" />
+          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[84%] w-[52%] -translate-x-1/2 -translate-y-1/2 rotate-[-18deg] rounded-[50%] border border-paper/10" />
 
           {loading ? (
             <p className="absolute inset-0 flex items-center justify-center text-sm text-faint/60">
@@ -602,15 +666,24 @@ export default function Planet({
               <Pet size={72} />
               <p className="mt-3 font-bold text-paper">Você está em um planeta árido</p>
               <p className="mt-1 text-sm leading-relaxed text-faint/60">
-                {filter.type === 'nearby'
-                  ? 'A busca por perto só mostra quem também compartilhou a região aproximada — ninguém fez isso ainda. Tente mudar os filtros ou volte mais tarde.'
-                  : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
+                {quickFilter === 'same-pet'
+                  ? profile.petId
+                    ? `Nenhum pet ${myPet?.name ?? ''} apareceu nesta lista agora. Quando alguém do seu universo entrar, ele surge aqui.`
+                    : 'Faça o teste de personalidade para descobrir seu pet e encontrar quem tem o mesmo.'
+                  : quickFilter === 'online'
+                    ? 'Ninguém está em uma sala pública agora. Crie a sua e seja a primeira pessoa do planeta.'
+                    : filter.type === 'nearby'
+                      ? 'A busca por perto só mostra quem também compartilhou a região aproximada — ninguém fez isso ainda. Tente mudar os filtros ou volte mais tarde.'
+                      : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
               </p>
               <button
-                onClick={openFilter}
+                onClick={() => {
+                  if (quickFilter !== 'all') setQuickFilter('all');
+                  else openFilter();
+                }}
                 className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
               >
-                Mudar filtros
+                {quickFilter !== 'all' ? 'Ver todos' : 'Mudar filtros'}
               </button>
             </div>
           ) : (
@@ -618,6 +691,8 @@ export default function Planet({
               const compat = compatForUser(u, profile);
               const orbit = orbits[i];
               const isBest = u.uid === bestUid;
+              const pet = PETS.find((p) => p.id === u.petId) ?? null;
+              const isOnline = onlineVisible.some((onlineUser) => onlineUser.uid === u.uid);
               return (
                 <button
                   key={u.uid}
@@ -628,25 +703,36 @@ export default function Planet({
                   data-testid={`globe-bubble-${u.uid}`}
                   className="absolute left-0 top-0 flex flex-col items-center gap-1 active:scale-95"
                   style={{ willChange: 'transform' }}
-                  aria-label={`Ver perfil de ${u.name}, compatibilidade ${compat}%`}
+                  aria-label={`Ver perfil de ${u.name}, compatibilidade ${compat}%${pet ? `, pet ${pet.name}` : ''}`}
                 >
-                  {isBest && (
-                    <span className="whitespace-nowrap rounded-full bg-brand px-2 py-0.5 text-[10px] font-bold text-paper">
-                      Melhor compatibilidade
-                    </span>
-                  )}
-                  <AvatarBadge
-                    name={u.name}
-                    color={u.color}
-                    size={orbit.size}
-                    imageUrl={u.avatarUrl}
-                  />
-                  <span className="flex max-w-[96px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">
+                  <span
+                    className="relative block rounded-full"
+                    style={{
+                      boxShadow: isBest
+                        ? '0 0 0 2px rgba(6,182,212,0.95), 0 0 0 5px rgba(139,92,246,0.55), 0 0 24px rgba(139,92,246,0.65)'
+                        : pet
+                          ? `0 0 0 2px ${pet.color}99, 0 0 16px ${pet.color}55`
+                          : '0 0 0 2px rgba(238,241,246,0.18)',
+                    }}
+                  >
+                    <AvatarBadge
+                      name={u.name}
+                      color={u.color}
+                      size={orbit.size}
+                      imageUrl={u.avatarUrl}
+                      frameId={u.frameId}
+                    />
+                    {isOnline && (
+                      <span className="fallou-online-dot absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-neonemerald" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">
                     <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
                     <AdminBadges uid={u.uid} size={11} />
                   </span>
-                  <span className="rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-paper">
-                    {compat}%
+                  <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-branddeep to-voicecyan px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-paper/20">
+                    <Icon name="sparkles" size={10} />
+                    {compat}%{pet ? ` ${pet.name}` : ''}
                   </span>
                 </button>
               );
@@ -656,6 +742,58 @@ export default function Planet({
             Arraste para girar o planeta • toque numa bolha para ver o perfil
           </p>
         </div>
+
+        {/* destaque do Planeta: perfil e entrada direta na sala real */}
+        {featured && (
+          <section className="tab-card mt-3 rounded-[24px] p-4 ring-1 ring-brand/25" aria-label="Pessoa em destaque no Planeta">
+            <div className="flex items-center gap-3">
+              <span className="relative shrink-0 rounded-full" style={{ boxShadow: '0 0 0 2px rgba(6,182,212,0.9), 0 0 20px rgba(6,182,212,0.35)' }}>
+                <AvatarBadge name={featured.name} color={featured.color} size={58} imageUrl={featured.avatarUrl} frameId={featured.frameId} />
+                {onlineVisible.some((u) => u.uid === featured.uid) && (
+                  <span className="fallou-online-dot absolute bottom-0 right-0 h-4 w-4 rounded-full bg-neonemerald" aria-hidden="true" />
+                )}
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="flex min-w-0 items-center gap-1.5 font-extrabold text-paper">
+                  <span className="truncate">{displayName(featured.uid, featured.name)}</span>
+                  <AdminBadges uid={featured.uid} size={14} />
+                  <span className="shrink-0 text-faint">•</span>
+                  <span className="flex shrink-0 items-center gap-1 text-brand">
+                    <Icon name="sparkles" size={15} />
+                    {compatForUser(featured, profile)}% compatível
+                  </span>
+                </p>
+                <p className="mt-1 flex items-center gap-2 truncate text-sm text-faint">
+                  <span className="fallou-eq" aria-hidden="true">
+                    {[14, 22, 10, 26, 16, 24, 12].map((h, i) => <span key={i} style={{ height: h }} />)}
+                  </span>
+                  <span className="truncate">
+                    {featured.roomName
+                      ? `Na sala: ${featured.roomName}`
+                      : featured.petId
+                        ? `Pet ${PETS.find((p) => p.id === featured.petId)?.name ?? ''} no Planeta`
+                        : 'Descoberto agora no Planeta'}
+                  </span>
+                </p>
+              </div>
+            </div>
+            <div className="mt-4 grid grid-cols-2 gap-3">
+              <button
+                onClick={() => setSelected(featured)}
+                className="rounded-2xl bg-panel2 py-3 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+              >
+                Perfil
+              </button>
+              <button
+                onClick={() => (featuredRoom ? joinRoom(featuredRoom) : onGoFesta())}
+                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-brand to-branddeep py-3 text-sm font-extrabold text-paper shadow-[0_8px_24px_rgba(139,92,246,0.35)] active:scale-95"
+              >
+                {featuredRoom ? 'Ir para Sala' : 'Ver salas'}
+                <Icon name="arrowRight" size={17} />
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* online agora: só com dado real */}
         <p className="mt-3 text-center text-sm text-mist/80">
@@ -681,8 +819,8 @@ export default function Planet({
               key={key}
               data-testid={`planet-tab-${key}`}
               onClick={() => setTab(key)}
-              className={`flex-1 rounded-full py-2 text-sm font-bold active:scale-95 ${
-                tab === key ? 'bg-paper/15 text-paper' : 'text-faint/60'
+              className={`fallou-chip flex-1 rounded-full py-2 text-sm font-bold active:scale-95 ${
+                tab === key ? 'fallou-chip-active text-paper' : 'text-faint/60'
               }`}
             >
               {label}
@@ -692,7 +830,7 @@ export default function Planet({
         <p className="mt-2 text-center text-[11px] leading-relaxed text-faint/50">
           {tab === 'newcomer'
             ? 'Novatos são as contas mais recentes do app.'
-            : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses e vibe — não é um dado do outro usuário.'}
+            : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e pet — não é um dado do outro usuário.'}
         </p>
 
         {/* cartões de matchmaking */}
@@ -701,7 +839,7 @@ export default function Planet({
             onClick={() => matchmake('voice')}
             className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-voicecyan/15 text-voicecyan ring-1 ring-voicecyan/25">
               <Icon name="globe" size={22} />
             </span>
             <span className="mt-3 block text-base font-bold text-paper">Chamada de Voz</span>
@@ -713,7 +851,7 @@ export default function Planet({
                 ? 'Nenhuma sala aberta'
                 : `${publicRooms.length} ${publicRooms.length === 1 ? 'sala aberta' : 'salas abertas'}`}
             </span>
-            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-2 inline-block rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-1.5 text-xs font-bold text-paper">
               Iniciar
             </span>
           </button>
@@ -721,7 +859,7 @@ export default function Planet({
             onClick={() => matchmake('soulmate')}
             className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
-            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-mist">
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-hotrose/15 ring-1 ring-hotrose/25">
               <GiftIcon icon="heart" color="#ec4899" size={24} />
             </span>
             <span className="mt-3 block text-base font-bold text-paper">Alma gêmea</span>
@@ -733,7 +871,7 @@ export default function Planet({
                 ? 'Nenhuma sala compatível'
                 : `${compatRooms} ${compatRooms === 1 ? 'sala compatível' : 'salas compatíveis'}`}
             </span>
-            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-2 inline-block rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-1.5 text-xs font-bold text-paper">
               Iniciar
             </span>
           </button>
@@ -779,8 +917,7 @@ export default function Planet({
         )}
 
         <p className="mt-8 text-center text-xs leading-relaxed text-faint/40">
-          Fallou Chat Voice • As salas usam conexão direta entre os participantes (WebRTC). Presentes e moedas
-          são simulados no seu aparelho.
+          Fallou Chat Voice • Entre como ouvinte, suba ao palco quando quiser e encontre sua turma ao vivo.
         </p>
       </main>
 

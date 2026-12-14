@@ -5,6 +5,8 @@ import {
   ACCESSORY_CATEGORIES,
   isTimedCategory,
   refreshUnlockedAccessories,
+  RARITY_LABEL,
+  rarityOf,
   remainingLabel,
   type AccessoryItem,
 } from '../lib/accessories';
@@ -20,6 +22,7 @@ import {
 import { levelFromXp } from '../lib/level';
 import { syncEquippedLook } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
+import Pet from './Pet';
 
 /** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
  * não pesarem no carregamento inicial. */
@@ -167,6 +170,10 @@ export default function AccessoriesPanel({
                     >
                       <EntryEffectPreview effectId={item.id} interactive={false} />
                     </Suspense>
+                  ) : tab === 'pet' ? (
+                    <span className="shop-pedestal shop-pedestal-violet relative flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
+                      <Pet size={72} accessoryId={item.id} />
+                    </span>
                   ) : tab === 'frame' ? (
                     <span className="flex h-20 w-full items-center justify-center rounded-xl bg-ink/40">
                       <AvatarBadge
@@ -193,7 +200,8 @@ export default function AccessoriesPanel({
                       {item.badge}
                     </span>
                   )}
-                  <span className="mt-3 text-sm font-bold text-paper">{item.name}</span>
+                  <span className={`rarity-badge rarity-${rarityOf(item)} mt-3`}>{RARITY_LABEL[rarityOf(item)]}</span>
+                  <span className="mt-1.5 text-sm font-bold text-paper">{item.name}</span>
                   <span className="mt-0.5 text-xs leading-tight text-faint/70">{item.desc}</span>
                   {isTimedCategory(tab) && state.expires?.[expiryKey(tab, item.id)] !== undefined && (
                     <span className="mt-1 text-xs font-bold text-mist">

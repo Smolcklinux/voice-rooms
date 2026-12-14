@@ -725,7 +725,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           peersRef.current.find((p) => p.meta.peerId === event.toPeerId)?.meta.uid ?? event.toPeerId;
         setGiftLog((cur) => [
           ...cur.slice(-199),
-          { toUid, toName: event.toName, fromName: event.fromName, price: event.price, at: event.at },
+          { toUid, toName: event.toName, fromName: event.fromName, price: event.price * (event.qty ?? 1), at: event.at },
         ]);
         // Presente recebido por mim: entra na galeria do perfil.
         if (event.toPeerId === engineRef.current?.myPeerId) {
@@ -734,7 +734,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             giftName: event.giftName,
             icon: event.icon,
             color: def?.color ?? '#a855f7',
-            price: event.price,
+            price: event.price * (event.qty ?? 1),
             fromName: event.fromName,
             at: event.at,
           });
@@ -743,10 +743,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         const key = `${event.giftId}|${event.fromName}|${event.toPeerId}`;
         const now = Date.now();
         const c = comboRef.current;
-        if (c.key === key && now - c.at < 5000) c.count += 1;
+        if (c.key === key && now - c.at < 5000) c.count += event.qty ?? 1;
         else {
           c.key = key;
-          c.count = 1;
+          c.count = event.qty ?? 1;
         }
         c.at = now;
         setBigGift({ event, combo: c.count, key: now });
@@ -1353,7 +1353,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine || !targetPeer) return;
-    const count = fromBag ? 1 : Math.max(1, Math.min(5, Math.floor(qty) || 1));
+    const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
     const recipients = giftToAll && !fromBag ? stage.filter((x) => x.meta.peerId !== snap?.selfId) : [targetPeer];
     if (recipients.length === 0) { showToast('Ninguém no palco para receber'); return; }
     const total = fromBag ? 0 : gift.price * count * recipients.length;
@@ -1369,7 +1369,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     onGoldChange(gold - total);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
-    for (const targetPeer of recipients) for (let i = 0; i < count; i++) {
+    for (const targetPeer of recipients) {
       const event: GiftEvent = {
         id: randomUid(),
         giftId: gift.id,
@@ -1382,6 +1382,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         toName: targetPeer.meta.name,
         toPeerId: targetPeer.meta.peerId,
         at: Date.now(),
+        qty: count,
       };
       engine.sendGift(event);
       void reportGift({
@@ -1389,11 +1390,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         giftId: gift.id,
         fromName: profile.name,
         toName: targetPeer.meta.name,
-        price: gift.price,
+        price: gift.price * count,
       });
       // Histórico compartilhado: registra o presente no Supabase quando a sala está no banco.
       if (room.dbId) {
-        void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price);
+        void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price * count);
       }
     }
     // Push (item 10): avisa quem recebeu o presente (best-effort).
@@ -1602,7 +1603,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </div>
           </div>
         )}
-        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 px-1 py-2">
+        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] bg-gradient-to-b from-panel/80 to-inkdeep/60 px-2 py-4 ring-1 ring-[var(--fallou-border)]">
           {Array.from({ length: cinemaMode ? 5 : seatCount + 1 }, (_, seat) => seat).filter((seat) => !cinemaMode || seat > 0).map((seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
@@ -1611,11 +1612,24 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'mx-auto flex w-[76px] max-w-full flex-col items-center'}
+                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'mx-auto flex w-[76px] max-w-full flex-col items-center'}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
                 >
+                  {seat === 0 && (
+                    <>
+                      <span aria-hidden="true" className="fallou-eq absolute -left-16 top-8 hidden sm:inline-flex">
+                        <span className="h-3" /><span className="h-5" /><span className="h-7" /><span className="h-4" /><span className="h-6" />
+                      </span>
+                      <span aria-hidden="true" className="fallou-eq absolute -right-16 top-8 hidden sm:inline-flex">
+                        <span className="h-6" /><span className="h-4" /><span className="h-7" /><span className="h-5" /><span className="h-3" />
+                      </span>
+                      <span className="absolute -top-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center rounded-full bg-gradient-to-b from-solargoldsoft to-solargold p-1 text-inkdeep shadow-[0_0_16px_rgba(245,158,11,0.65)]">
+                        <Icon name="crown" size={15} />
+                      </span>
+                    </>
+                  )}
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -1636,7 +1650,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                       <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[9px] font-black uppercase text-paper">Admin</span>
                     )}
                   </span>
-                  {seat === 0 && <span className="mt-0.5 text-[10px] font-bold text-mist">Dono(a)</span>}
+                  {seat === 0 && <span className="mt-0.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-2 py-px text-[10px] font-black text-inkdeep">Dono(a)</span>}
                 </div>
               );
             }
@@ -1650,26 +1664,66 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                   className={`relative flex aspect-square w-full items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${
                     locked
                       ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
-                      : 'border-paper/25 bg-panel/50 text-mist'
+                      : 'border-brand/35 bg-gradient-to-b from-white/10 to-white/[0.03] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
                   }`}
                   aria-label={locked ? `Assento Nº${seat} trancado` : `Assento Nº${seat} livre — tocar para subir`}
                 >
-                  <Icon name={locked ? 'lock' : 'armchair'} size={26} />
+                  <Icon name={locked ? 'lock' : 'plus'} size={26} />
                 </button>
-                <span className="mt-1.5 text-xs font-bold text-faint/70">{seat === 0 ? 'Dono(a)' : `Nº${seat}`}</span>
+                <span className="mt-1.5 text-center text-xs font-bold leading-tight text-faint/70">
+                  {seat === 0 ? 'Dono(a)' : locked ? 'Trancada' : `Cadeira ${seat}`}
+                  {seat !== 0 && !locked && <span className="block text-[10px] font-semibold text-faint/50">Subir</span>}
+                </span>
               </div>
             );
           })}
         </div>
 
+        {/* barra de eventos Fallou 2026: Baú, Roda da Sorte e PK */}
+        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+          <button
+            onClick={() => {
+              if (heat >= 100 && !treasureClaimed) {
+                setTreasureClaimed(true);
+                onGoldChange(gold + 50);
+                showToast('Baú do tesouro aberto: +50 ouros!');
+              } else if (treasureClaimed) showToast('Baú já aberto nesta sessão.');
+              else showToast(`Baú abre com 100 de calor — agora está em ${heat}.`);
+            }}
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-solargold/40 active:scale-95"
+          >
+            <Icon name="gift" size={16} className="text-solargoldsoft" />
+            Baú{heat < 100 && !treasureClaimed ? <span className="text-solargoldsoft">: {heat}/100</span> : ''}
+          </button>
+          <button
+            onClick={spinWheel}
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+          >
+            <Icon name="dice" size={16} className="text-[#c4b5fd]" />
+            Roda da Sorte
+          </button>
+          <button
+            onClick={() => setShowPk(true)}
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+          >
+            <span className="font-black italic text-voicecyan">PK</span>
+            Desafio de presentes
+          </button>
+        </div>
+
         {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
             contadores de online e membros à direita */}
-        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-full bg-inkdeep/60 py-2 pl-3 pr-2 ring-1 ring-paper/10`}>
+        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-[22px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1.5 py-1.5">
             {audienceShown.length === 0 && <span className="text-xs font-bold text-faint/60">Plateia vazia</span>}
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-mist">
+              <Icon name="users" size={15} className="text-voicecyan" />
+              Plateia • {audienceShown.length} ouvintes
+            </span>
             {audienceShown.map((p) => (
-              <button key={p.meta.peerId} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="shrink-0 active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
-                <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+              <button key={p.meta.peerId} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative shrink-0 active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
+                <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                <span aria-hidden="true" className="fallou-online-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
               </button>
             ))}
           </div>
@@ -3038,7 +3092,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </button>
             <button
               onClick={() => setShowGiftShop(true)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 bg-brand text-paper active:scale-90"
+              className="gift-send-gold flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-90"
               aria-label="Caixa de presentes"
             >
               <Icon name="gift" size={21} />
@@ -3089,7 +3143,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </button>
             <button
               onClick={() => setShowGiftShop(true)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+              className="gift-send-gold flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-90"
               aria-label="Caixa de presentes"
             >
               <Icon name="gift" size={18} />

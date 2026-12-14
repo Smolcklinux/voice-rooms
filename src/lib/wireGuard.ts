@@ -187,6 +187,7 @@ export function sanitizeGiftEvent(
     toName: target.name,
     toPeerId: target.peerId,
     at: clampAt(e.at),
+    qty: Math.max(1, Math.min(100, Math.floor(Number(e.qty)) || 1)),
   };
 }
 

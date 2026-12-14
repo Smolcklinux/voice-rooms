@@ -35,7 +35,7 @@ export default memo(function BottomNav({
               data-testid={t.testId}
               onClick={() => onTab(t.id)}
               className={`relative flex w-16 flex-col items-center gap-0.5 rounded-[20px] py-1.5 text-[11px] font-bold transition active:scale-95 ${
-                active ? 'bottom-nav-active text-paper' : 'text-faint/55'
+                active ? 'bottom-nav-active text-[#c4b5fd]' : 'text-faint/55'
               }`}
               aria-current={active ? 'page' : undefined}
             >
@@ -48,6 +48,9 @@ export default memo(function BottomNav({
                 )}
               </span>
               {t.label}
+              {active && (
+                <span className="absolute bottom-0.5 h-1 w-1 rounded-full bg-voicecyan shadow-[0_0_8px_rgba(6,182,212,0.9)]" />
+              )}
             </button>
           );
         })}
