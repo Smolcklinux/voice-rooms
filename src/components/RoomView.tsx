@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { ChatMessage, GiftEvent, Profile, RoomInfo } from '../lib/types';
+import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
 import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG, consumeBagGift } from '../lib/gifts';
@@ -61,6 +61,8 @@ import RoomLudo, { LUDO_BOTS, newLudoState, ludoRoll, ludoMove, ludoQuit, botTok
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
+import CinemaPlayer from './CinemaPlayer';
+import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive } from '../lib/pkCinema';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -361,8 +363,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   });
   const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
   const [showLucky, setShowLucky] = useState(false);
-  const [youtube, setYoutube] = useState<{ videoId: string; title: string } | null>(null);
   const [cinemaMode, setCinemaMode] = useState(false);
+  // Cinema sincronizado: estado autoritativo do controlador (dono/admin).
+  const [cinema, setCinema] = useState<CinemaState | null>(null);
+  const cinemaRef = useRef<CinemaState | null>(null);
+  cinemaRef.current = cinema;
+  const cinemaInfoRef = useRef({ currentTime: 0, duration: 0, playerState: -1 });
+  const [cinemaInfo, setCinemaInfo] = useState({ currentTime: 0, duration: 0, playerState: -1 });
+  const [ytQueueLink, setYtQueueLink] = useState('');
   const [mutedUids, setMutedUids] = useState<string[]>([]);
   const [inviteOnly, setInviteOnly] = useState(false);
   const [ludo, setLudo] = useState<LudoState | null>(null);
@@ -431,9 +439,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [bulletText, setBulletText] = useState('');
   const [seatTheme, setSeatTheme] = useState<string>(() => { try { return localStorage.getItem(`fallou.seatTheme.${room.code}`) ?? 'padrao'; } catch { return 'padrao'; } });
   const [treasureClaimed, setTreasureClaimed] = useState(false);
-  const [pkPunish, setPkPunish] = useState('');
-  const pkPunishRef = useRef('');
-  pkPunishRef.current = pkPunish;
+  const [pkPunish, setPkPunish] = useState<string>(PK_PUNISHMENTS[0]);
+  const [pkCustomPunish, setPkCustomPunish] = useState('');
+  const [pkDuration, setPkDuration] = useState<number>(5);
+  const [pkTeamA, setPkTeamA] = useState<string | null>(null);
+  const [pkTeamB, setPkTeamB] = useState<string | null>(null);
   const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
   // Quem mandou o saco da sorte vigente (só ele distribui o resultado).
   const luckyBagOwnerRef = useRef<{ id: string; fromUid: string } | null>(null);
@@ -443,17 +453,16 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
   useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); }, [isRoomAdmin]);
-  // PK local: desafio de presentes de 3 minutos entre dois participantes do palco.
+  // PK completo sincronizado: dono/admin inicia, o aparelho dele é a
+  // autoridade do relógio/placar e retransmite o estado (pk-state).
   const [showPk, setShowPk] = useState(false);
-  const [pkOpponent, setPkOpponent] = useState<string | null>(null);
-  const [pk, setPk] = useState<{
-    aName: string;
-    bName: string;
-    endsAt: number;
-    startTotals: Record<string, number>;
-  } | null>(null);
-  const [pkLeft, setPkLeft] = useState(0);
-  const [pkWinner, setPkWinner] = useState<string | null>(null);
+  const [pk, setPk] = useState<PkState | null>(null);
+  const pkRef = useRef<PkState | null>(null);
+  pkRef.current = pk;
+  const pkAuthorityRef = useRef<string | null>(null);
+  const pkGiftIdsRef = useRef<Set<string>>(new Set());
+  const [pkNow, setPkNow] = useState(Date.now());
+  const [pkResultDismissed, setPkResultDismissed] = useState<string | null>(null);
   // Perfil aberto a partir de um participante (para seguir/bloquear).
   const [profilePeer, setProfilePeer] = useState<Contact | null>(null);
   // Denúncia de um participante da sala (item 6 — reusa o ReportSheet).
@@ -626,7 +635,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         const senderIsHost = senderUid === room.hostUid || (isHostRef.current && senderUid === profile.uid);
         const senderIsRoomAdmin = senderIsHost || senderUid === '1' || roomAdminsRef.current.includes(senderUid);
         const hostOnly = ['room-admins', 'seat-count', 'seat-theme', 'ludo-state', 'ludo-close'];
-        const adminOnly = ['youtube', 'cinema', 'room-blacklist', 'room-mute', 'stage-mode'];
+        const adminOnly = ['youtube', 'cinema', 'cinema-state', 'pk-state', 'room-blacklist', 'room-mute', 'stage-mode'];
         if (hostOnly.includes(msg.kind) && !senderIsHost && senderUid !== '1') return;
         if (adminOnly.includes(msg.kind) && !senderIsRoomAdmin) return;
         if (msg.kind === 'lucky-result' && luckyBagOwnerRef.current?.fromUid !== senderUid) return;
@@ -685,8 +694,24 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           }
           showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
         } else if (msg.kind === 'youtube') {
-          setYoutube({ videoId: msg.videoId, title: msg.title });
+          // Compatibilidade com cliente antigo: vira estado de cinema.
+          setCinema({ videoId: msg.videoId, title: msg.title, playing: true, positionSec: 0, updatedAt: msg.startedAt, queue: [], controllerUid: senderUid });
           showToast('Vídeo/música tocando na sala');
+        } else if (msg.kind === 'cinema-state') {
+          setCinema(msg.state);
+        } else if (msg.kind === 'pk-state') {
+          if (pkAuthorityRef.current && msg.state && msg.state.id === pkAuthorityRef.current) {
+            // Sou a autoridade deste PK: meu estado manda.
+          } else {
+            const prevPk = pkRef.current;
+            setPk(msg.state);
+            if (msg.state && !msg.state.finished && prevPk?.id !== msg.state.id) {
+              showToast(`PK: ${msg.state.teamA.name} x ${msg.state.teamB.name} — presentes para os capitães valem pontos!`);
+            }
+            if (msg.state?.finished && !(prevPk?.id === msg.state.id && prevPk.finished)) {
+              setPkResultDismissed(null);
+            }
+          }
         } else if (msg.kind === 'wheel') {
           setWheel({ names: msg.names, winner: msg.winner, spinning: true });
           window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
@@ -717,6 +742,32 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         }
       },
       onGift: (event) => {
+        // PK completo: só a autoridade pontua, só com presente validado
+        // (preço do catálogo/remetente real vêm do wireGuard do motor).
+        const pkCur = pkRef.current;
+        if (pkCur && pkAuthorityRef.current === pkCur.id && !pkCur.finished) {
+          const giftKey = `${event.id}|${event.fromPeerId ?? event.fromName}|${event.toPeerId}`;
+          if (!pkGiftIdsRef.current.has(giftKey)) {
+            pkGiftIdsRef.current.add(giftKey);
+            const toUidPk = peersRef.current.find((x) => x.meta.peerId === event.toPeerId)?.meta.uid ?? '';
+            const fromPeer = event.fromPeerId
+              ? peersRef.current.find((x) => x.meta.peerId === event.fromPeerId)
+              : peersRef.current.find((x) => x.meta.name === event.fromName);
+            const next = applyGiftToPk(pkCur, {
+              toUid: toUidPk,
+              fromUid: fromPeer?.meta.uid ?? profile.uid,
+              fromName: event.fromName,
+              price: event.price,
+              qty: event.qty ?? 1,
+              at: Date.now(),
+            });
+            if (next !== pkCur) {
+              pkRef.current = next;
+              setPk(next);
+              engineRef.current?.sendCustom({ kind: 'pk-state', state: next });
+            }
+          }
+        }
         const def = GIFT_CATALOG.find((g) => g.id === event.giftId);
         // Rank "Riqueza por hora": registra quem recebeu, quanto e quando.
         // O evento traz peerId; o rank casa por UID — resolve aqui (antes
@@ -896,32 +947,48 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const sentSeatInvites = snap?.sentSeatInvites ?? [];
   
 
-  // Contagem regressiva do PK (3 minutos).
+  // Relógio do PK: contagem na tela de todos; a autoridade encerra no
+  // horário e retransmite o estado a cada 8s (quem entra no meio pega
+  // o placar atual). O mesmo vale para o cinema do controlador.
   useEffect(() => {
-    if (!pk) return;
+    if (!pk && !cinema) return;
     const id = window.setInterval(() => {
-      const left = Math.max(0, Math.ceil((pk.endsAt - Date.now()) / 1000));
-      setPkLeft(left);
-      if (left <= 0) {
-        window.clearInterval(id);
-        const totals: Record<string, number> = {};
-        for (const e of leaderboardRef.current) totals[e.name] = e.total;
-        const scoreA = (totals[pk.aName] ?? 0) - (pk.startTotals[pk.aName] ?? 0);
-        const scoreB = (totals[pk.bName] ?? 0) - (pk.startTotals[pk.bName] ?? 0);
-        const winner = scoreA === scoreB ? 'Empate!' : scoreA > scoreB ? pk.aName : pk.bName;
-        setPkWinner(winner);
-        setPk(null);
-        const loser = winner === 'Empate!' ? null : winner === pk.aName ? pk.bName : pk.aName;
-        showToast(
-          winner === 'Empate!'
-            ? 'PK terminou em empate!'
-            : `${winner} venceu o PK! (${Math.max(scoreA, scoreB)} ouros)${loser && pkPunishRef.current ? ` Punição de ${loser}: ${pkPunishRef.current}` : ''}`,
-        );
+      const now = Date.now();
+      setPkNow(now);
+      const cur = pkRef.current;
+      if (cur && pkAuthorityRef.current === cur.id) {
+        if (!cur.finished && now >= cur.endsAt) {
+          const done = finishPk(cur);
+          pkRef.current = done;
+          setPk(done);
+          setPkResultDismissed(null);
+          engineRef.current?.sendCustom({ kind: 'pk-state', state: done });
+        }
       }
     }, 500);
-    return () => window.clearInterval(id);
+    const rebroadcast = window.setInterval(() => {
+      const cur = pkRef.current;
+      if (cur && pkAuthorityRef.current === cur.id) {
+        engineRef.current?.sendCustom({ kind: 'pk-state', state: cur });
+      }
+      const cine = cinemaRef.current;
+      if (cine && cine.controllerUid === profile.uid) {
+        const info = cinemaInfoRef.current;
+        const fresh: CinemaState = {
+          ...cine,
+          positionSec: info.duration > 0 ? info.currentTime : expectedCinemaPosition(cine, Date.now()),
+          updatedAt: Date.now(),
+        };
+        cinemaRef.current = fresh;
+        engineRef.current?.sendCustom({ kind: 'cinema-state', state: fresh });
+      }
+    }, 8000);
+    return () => {
+      window.clearInterval(id);
+      window.clearInterval(rebroadcast);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pk]);
+  }, [pk?.id, cinema?.videoId]);
 
   const toggleSeatLock = (seat: number) => {
     if (!isRoomAdmin) {
@@ -1018,22 +1085,70 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     setShowLucky(false);
   };
 
-  /** YouTube/música junto na sala: host cola o link, todo mundo assiste. */
+  /** Cinema sincronizado: dono/admin coloca o vídeo e controla para todos. */
+  const broadcastCinema = (next: CinemaState | null) => {
+    cinemaRef.current = next;
+    setCinema(next);
+    engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
+  };
   const startYoutube = () => {
-    let videoId = '';
-    try {
-      const u = new URL(ytLink.trim());
-      const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
-      if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
-        videoId = u.searchParams.get('v') ?? u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
-      } else if (host === 'youtu.be') {
-        videoId = u.pathname.match(/^\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
-      }
-    } catch { videoId = ''; }
-    if (!/^[A-Za-z0-9_-]{6,20}$/.test(videoId)) { showToast('Cole um link válido do YouTube'); return; }
-    engineRef.current?.sendCustom({ kind: 'youtube', videoId, title: 'Vídeo da sala', startedAt: Date.now() });
+    const videoId = parseYoutubeId(ytLink);
+    if (!videoId) { showToast('Cole um link válido do YouTube'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala controla o Cinema'); return; }
+    broadcastCinema({
+      videoId,
+      title: 'Vídeo da sala',
+      playing: true,
+      positionSec: 0,
+      updatedAt: Date.now(),
+      queue: cinemaRef.current?.queue ?? [],
+      controllerUid: profile.uid,
+    });
+    setCinemaMode(true);
+    engineRef.current?.sendCustom({ kind: 'cinema', on: true });
     setShowYoutube(false);
     setYtLink('');
+  };
+  const cinemaControl = (patch: Partial<CinemaState>) => {
+    const cur = cinemaRef.current;
+    if (!cur || !isRoomAdmin) return;
+    broadcastCinema({
+      ...cur,
+      ...patch,
+      positionSec: patch.positionSec ?? expectedCinemaPosition(cur, Date.now()),
+      updatedAt: Date.now(),
+      controllerUid: profile.uid,
+    });
+  };
+  const cinemaNext = () => {
+    const cur = cinemaRef.current;
+    if (!cur || cur.queue.length === 0) return;
+    const [next, ...rest] = cur.queue;
+    broadcastCinema({
+      videoId: next.videoId,
+      title: next.title,
+      playing: true,
+      positionSec: 0,
+      updatedAt: Date.now(),
+      queue: rest,
+      controllerUid: profile.uid,
+    });
+    showToast('Próximo vídeo da fila do Cinema');
+  };
+  const addToCinemaQueue = () => {
+    const videoId = parseYoutubeId(ytQueueLink);
+    if (!videoId) { showToast('Cole um link válido do YouTube para a fila'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala monta a fila'); return; }
+    const cur = cinemaRef.current;
+    if (!cur) {
+      setYtLink(ytQueueLink);
+      setYtQueueLink('');
+      showToast('Nenhum vídeo tocando: use Colocar vídeo primeiro');
+      return;
+    }
+    broadcastCinema({ ...cur, queue: [...cur.queue, { videoId, title: `Vídeo ${cur.queue.length + 1} da fila` }].slice(0, 20), controllerUid: profile.uid, positionSec: expectedCinemaPosition(cur, Date.now()), updatedAt: Date.now() });
+    setYtQueueLink('');
+    showToast('Vídeo adicionado à fila do Cinema');
   };
 
   /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
@@ -1085,24 +1200,47 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   };
 
   const startPk = () => {
-    if (!pkOpponent) return;
-    const opp = peers.find((p) => p.meta.peerId === pkOpponent);
-    if (!opp) return;
-    const startTotals: Record<string, number> = {};
-    for (const e of leaderboard) startTotals[e.name] = e.total;
-    setPk({ aName: profile.name, bName: opp.meta.name, endsAt: Date.now() + 180_000, startTotals });
-    setPkWinner(null);
-    setPkLeft(180);
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala inicia o PK'); return; }
+    const a = peers.find((x) => x.meta.uid === pkTeamA);
+    const b = peers.find((x) => x.meta.uid === pkTeamB);
+    if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco'); return; }
+    const state = createPkState({
+      id: `${Date.now().toString(36)}-${randomUid()}`,
+      now: Date.now(),
+      durationMin: pkDuration,
+      punishment: (pkCustomPunish.trim() || pkPunish).slice(0, 80),
+      teamA: { uid: a.meta.uid, name: a.meta.name },
+      teamB: { uid: b.meta.uid, name: b.meta.name },
+    });
+    pkGiftIdsRef.current = new Set();
+    pkAuthorityRef.current = state.id;
+    pkRef.current = state;
+    setPk(state);
+    setPkResultDismissed(null);
+    engineRef.current?.sendCustom({ kind: 'pk-state', state });
     setShowPk(false);
-    showToast(`PK iniciado: você x ${opp.meta.name} — 3 minutos!`);
+    showToast(`PK iniciado: ${a.meta.name} x ${b.meta.name} — ${pkDuration} min!`);
   };
-
-  const pkScores = pk
-    ? {
-        a: (leaderboard.find((e) => e.name === pk.aName)?.total ?? 0) - (pk.startTotals[pk.aName] ?? 0),
-        b: (leaderboard.find((e) => e.name === pk.bName)?.total ?? 0) - (pk.startTotals[pk.bName] ?? 0),
-      }
-    : null;
+  const endPkNow = () => {
+    const cur = pkRef.current;
+    if (!cur || pkAuthorityRef.current !== cur.id) return;
+    const done = finishPk(cur);
+    pkRef.current = done;
+    setPk(done);
+    setPkResultDismissed(null);
+    engineRef.current?.sendCustom({ kind: 'pk-state', state: done });
+  };
+  const clearPk = () => {
+    if (pkRef.current && pkAuthorityRef.current === pkRef.current.id) {
+      engineRef.current?.sendCustom({ kind: 'pk-state', state: null });
+    }
+    pkAuthorityRef.current = null;
+    pkRef.current = null;
+    setPk(null);
+  };
+  const pkLeft = pk ? Math.max(0, Math.ceil((pk.endsAt - pkNow) / 1000)) : 0;
+  const pkLucky = pk ? pkLuckyActive(pk, pkNow) : false;
+  const pkLuckyIn = pk && !pk.finished && pkNow < pk.luckyStartsAt ? Math.ceil((pk.luckyStartsAt - pkNow) / 1000) : 0;
 
   const onStage = snap?.onStage ?? false;
   const selfMeta = peers.find((p) => p.meta.peerId === snap?.selfId)?.meta;
@@ -1562,7 +1700,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         })()}
         {cinemaMode && isRoomAdmin && (
           <button
-            onClick={() => { setCinemaMode(false); engineRef.current?.sendCustom({ kind: 'cinema', on: false }); showToast('Modo Cinema desligado'); }}
+            onClick={() => { setCinemaMode(false); broadcastCinema(null); engineRef.current?.sendCustom({ kind: 'cinema', on: false }); showToast('Modo Cinema desligado'); }}
             className="fixed left-3 top-1/3 z-40 flex flex-col items-center gap-1 rounded-2xl bg-panel2/95 px-3 py-3 text-paper shadow-xl ring-1 ring-paper/20 active:scale-95"
             aria-label="Fechar Modo Cinema"
           >
@@ -1571,16 +1709,36 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           </button>
         )}
         {cinemaMode && (
-          <div className="mt-4 overflow-hidden rounded-3xl bg-inkdeep ring-1 ring-paper/15">
-            {youtube ? (
-              <iframe
-                title="Cinema da sala"
-                src={`https://www.youtube-nocookie.com/embed/${youtube.videoId}?rel=0&autoplay=1`}
-                className="aspect-video w-full"
-                allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
-                referrerPolicy="strict-origin-when-cross-origin"
-                sandbox="allow-scripts allow-same-origin allow-presentation"
-                allowFullScreen
+          <div className="mt-4">
+            {/* cabeçalho do Cinema igual ao desenho aprovado */}
+            <div className="mb-3 flex items-end justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="truncate text-xl font-black text-paper">Cinema • {room.name}</h2>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold text-faint">
+                  <span className="rounded-md bg-panel px-2 py-0.5 ring-1 ring-[var(--fallou-border)]">ID: {room.code}</span>
+                  <span className="flex items-center gap-1">
+                    <Icon name="users" size={13} /> {(snap?.peers.length ?? 1).toLocaleString('pt-BR')} assistindo
+                  </span>
+                </p>
+              </div>
+              <div className="relative shrink-0">
+                <Pet size={56} />
+                <span className="absolute -bottom-1 -right-1 flex h-7 w-7 items-center justify-center rounded-full bg-gradient-to-b from-solargoldsoft to-solargold text-inkdeep shadow-[0_0_14px_rgba(245,158,11,0.55)]">
+                  <Icon name="popcorn" size={15} />
+                </span>
+              </div>
+            </div>
+          <div className="overflow-hidden rounded-[24px] bg-inkdeep shadow-[0_18px_44px_rgba(0,0,0,0.5),0_0_28px_rgba(124,58,237,0.22)] ring-1 ring-brand/40">
+            {cinema ? (
+              <CinemaPlayer
+                state={cinema}
+                onInfo={(info) => {
+                  cinemaInfoRef.current = info;
+                  setCinemaInfo((cur) => (Math.abs(cur.currentTime - info.currentTime) >= 1 || cur.duration !== info.duration ? info : cur));
+                }}
+                onEnded={() => {
+                  if (cinemaRef.current?.controllerUid === profile.uid) cinemaNext();
+                }}
               />
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand/60 via-panel2 to-inkdeep px-6 text-center">
@@ -1595,15 +1753,101 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 )}
               </div>
             )}
-            <div className="flex items-center justify-between px-4 py-2.5">
-              <span className="flex items-center gap-1.5 text-xs font-bold text-paper"><Icon name="play" size={13} /> Modo Cinema</span>
-              {isRoomAdmin && youtube && (
-                <button onClick={() => setShowYoutube(true)} className="text-xs font-bold text-mist underline">Trocar vídeo</button>
+            <div className="px-4 py-3">
+              {isRoomAdmin && (
+                <button
+                  onClick={() => setShowYoutube(true)}
+                  className="mb-2.5 flex w-full items-center gap-2.5 rounded-2xl bg-panel px-4 py-3 text-left text-sm font-semibold text-faint ring-1 ring-[var(--fallou-border)] active:scale-[0.99]"
+                >
+                  <Icon name="search" size={17} />
+                  Procurar vídeo ou colar link...
+                </button>
               )}
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-black text-mist ring-1 ring-[var(--fallou-border)]">
+                  <Icon name="share" size={12} className="text-voicecyan" /> Sincronizado • Todos assistem juntos
+                </span>
+                {cinema && (
+                  <span className="text-xs font-bold text-faint">
+                    {formatClock(cinemaInfo.currentTime)}{cinemaInfo.duration > 0 ? ` / ${formatClock(cinemaInfo.duration)}` : ''}
+                  </span>
+                )}
+              </div>
+              {cinema && isRoomAdmin && (
+                <div className="mt-2.5 flex items-center gap-2">
+                  <button
+                    onClick={() => cinemaControl({ playing: !cinema.playing })}
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-brand to-branddeep text-white shadow-[0_6px_20px_rgba(124,58,237,0.45)] active:scale-90"
+                    aria-label={cinema.playing ? 'Pausar para todos' : 'Tocar para todos'}
+                  >
+                    <Icon name={cinema.playing ? 'pause' : 'play'} size={18} />
+                  </button>
+                  <button onClick={() => cinemaControl({ positionSec: Math.max(0, expectedCinemaPosition(cinema, Date.now()) - 10) })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-black text-paper ring-1 ring-paper/15 active:scale-95">-10s</button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={Math.max(1, Math.floor(cinemaInfo.duration))}
+                    value={Math.min(Math.floor(cinemaInfo.currentTime), Math.max(1, Math.floor(cinemaInfo.duration)))}
+                    onChange={(e) => cinemaControl({ positionSec: Number(e.target.value) })}
+                    className="min-w-0 flex-1 accent-[#8b5cf6]"
+                    aria-label="Buscar posição do vídeo para todos"
+                  />
+                  <button onClick={() => cinemaControl({ positionSec: expectedCinemaPosition(cinema, Date.now()) + 10 })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-black text-paper ring-1 ring-paper/15 active:scale-95">+10s</button>
+                  <button
+                    onClick={cinemaNext}
+                    disabled={cinema.queue.length === 0}
+                    className="shrink-0 rounded-full bg-solargold/20 px-3 py-2 text-xs font-black text-solargoldsoft ring-1 ring-solargold/40 disabled:opacity-40 active:scale-95"
+                  >
+                    Próximo
+                  </button>
+                </div>
+              )}
+              {cinema && !isRoomAdmin && (
+                <p className="mt-1.5 text-xs text-faint/70">O dono/admin controla play, pausa e busca — seu vídeo acompanha sozinho.</p>
+              )}
+              {cinema && cinema.queue.length > 0 && (
+                <div className="mt-2.5 space-y-1">
+                  <p className="text-xs font-black text-mist">A seguir na fila</p>
+                  {cinema.queue.map((v, i) => (
+                    <div key={`${v.videoId}-${i}`} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 text-xs text-paper ring-1 ring-paper/10">
+                      <span className="font-black text-voicecyan">{i + 1}</span>
+                      <span className="min-w-0 flex-1 truncate font-bold">{v.title}</span>
+                      {isRoomAdmin && (
+                        <button
+                          onClick={() => cinemaControl({ queue: cinema.queue.filter((_, qi) => qi !== i) })}
+                          className="shrink-0 font-bold text-faint underline"
+                        >
+                          Tirar
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <div className="flex gap-1.5" aria-label="Reações rápidas do cinema">
+                  {([['heart', '❤️'], ['flame', '🔥'], ['zap', '⚡']] as const).map(([icon, emoji]) => (
+                    <button
+                      key={icon}
+                      onClick={() => sendReaction(emoji)}
+                      className="flex h-9 w-9 items-center justify-center rounded-full bg-panel text-hotrose ring-1 ring-paper/15 active:scale-90"
+                      aria-label="Reagir ao filme"
+                    >
+                      <Icon name={icon} size={16} />
+                    </button>
+                  ))}
+                </div>
+                {isRoomAdmin && (
+                  <button onClick={() => setShowYoutube(true)} className="text-xs font-bold text-mist underline">
+                    {cinema ? 'Trocar vídeo / fila' : 'Colocar vídeo'}
+                  </button>
+                )}
+              </div>
             </div>
           </div>
+          </div>
         )}
-        <div className="mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] bg-gradient-to-b from-panel/80 to-inkdeep/60 px-2 py-4 ring-1 ring-[var(--fallou-border)]">
+        <div className={`mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] px-2 py-4 ring-1 ${cinemaMode ? 'bg-transparent ring-transparent' : 'bg-gradient-to-b from-panel/80 to-inkdeep/60 ring-[var(--fallou-border)]'}`}>
           {Array.from({ length: cinemaMode ? 5 : seatCount + 1 }, (_, seat) => seat).filter((seat) => !cinemaMode || seat > 0).map((seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
@@ -1612,7 +1856,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'mx-auto flex w-[76px] max-w-full flex-col items-center'}
+                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-gradient-to-b from-white/[0.09] to-white/[0.02] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -1655,7 +1899,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : 'relative mx-auto flex w-[76px] max-w-full flex-col items-center'}>
+              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `relative mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-gradient-to-b from-white/[0.09] to-white/[0.02] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
@@ -1845,43 +2089,98 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           </div>
         )}
 
-        {pk && pkScores && (
-          <div className="mt-2 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/20">
-            <p className="flex items-center gap-2 text-sm font-bold text-paper">
-              <Icon name="zap" size={16} />
-              PK em andamento — {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}
+        {pk && !pk.finished && (
+          <div className={`mt-2 rounded-[22px] px-4 py-3 ring-1 ${pkLucky ? 'pk-lucky-glow bg-gradient-to-r from-solargold/25 via-panel to-hotrose/25 ring-solargold/60' : 'bg-panel ring-brand/40'}`}>
+            <p className="flex flex-wrap items-center gap-2 text-sm font-black text-paper">
+              <span className="rounded-full bg-gradient-to-r from-brand to-hotrose px-2.5 py-0.5 text-xs font-black italic text-white">PK</span>
+              {formatClock(pkLeft)}
+              {pkLucky ? (
+                <span className="pk-lucky-pulse rounded-full bg-solargold px-2.5 py-0.5 text-xs font-black text-inkdeep">
+                  MOMENTO DE SORTE — pontos em dobro!
+                </span>
+              ) : pkLuckyIn > 0 ? (
+                <span className="rounded-full bg-paper/10 px-2.5 py-0.5 text-xs font-bold text-solargoldsoft ring-1 ring-solargold/40">
+                  Momento de sorte em {formatClock(pkLuckyIn)} (x2)
+                </span>
+              ) : null}
+              {isRoomAdmin && pkAuthorityRef.current === pk.id && (
+                <button onClick={endPkNow} className="ml-auto text-xs font-bold text-mist underline">Encerrar</button>
+              )}
             </p>
-            <div className="mt-2 flex items-center justify-between text-sm">
-              <span className="font-bold text-paper">
-                {pk.aName}: {pkScores.a.toLocaleString('pt-BR')}
+            <div className="mt-2.5 flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0 truncate font-black text-voicecyan">
+                {pk.teamA.name}: {pk.scoreA.toLocaleString('pt-BR')}
               </span>
-              <span className="text-faint/60">x</span>
-              <span className="font-bold text-paper">
-                {pk.bName}: {pkScores.b.toLocaleString('pt-BR')}
+              <span className="shrink-0 text-xs font-black italic text-faint">VS</span>
+              <span className="min-w-0 truncate text-right font-black text-hotrose">
+                {pk.teamB.name}: {pk.scoreB.toLocaleString('pt-BR')}
               </span>
             </div>
-            <div className="mt-2 flex h-3 overflow-hidden rounded-full bg-inkdeep ring-1 ring-paper/15">
+            <div className="relative mt-2 flex h-4 overflow-hidden rounded-full bg-inkdeep ring-1 ring-paper/15" aria-label="Cabo de guerra do PK">
               <span
-                className="bg-brand transition-all duration-700"
-                style={{
-                  width: `${pkScores.a + pkScores.b === 0 ? 50 : Math.round((pkScores.a / (pkScores.a + pkScores.b)) * 100)}%`,
-                }}
+                className="bg-gradient-to-r from-voicecyan to-brand transition-all duration-700"
+                style={{ width: `${pk.scoreA + pk.scoreB === 0 ? 50 : Math.round((pk.scoreA / (pk.scoreA + pk.scoreB)) * 100)}%` }}
               />
-              <span className="flex-1 bg-red-500/80 transition-all duration-700" />
+              <span className="flex-1 bg-gradient-to-r from-hotrose to-hotrosedeep transition-all duration-700" />
+              <span className="absolute left-1/2 top-1/2 h-5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" />
             </div>
-            <p className="mt-1 text-xs text-faint/60">
-              Vale quem receber mais ouros em presentes até o fim do tempo.
+            <p className="mt-1.5 text-xs text-faint/70">
+              Presente para {pk.teamA.name} pontua para o time dele; para {pk.teamB.name}, para o dela.
+              {pk.punishment ? ` Quem perder: ${pk.punishment}.` : ''}
             </p>
+            {pk.contributors.length > 0 && (
+              <p className="mt-1 truncate text-xs text-mist">
+                Top: {pk.contributors.slice(0, 3).map((c) => `${c.name} (${c.points.toLocaleString('pt-BR')})`).join(' • ')}
+              </p>
+            )}
           </div>
         )}
-        {pkWinner && (
-          <div className="mt-2 rounded-2xl bg-brand/20 px-4 py-3 text-center ring-1 ring-paper/20">
-            <p className="font-bold text-paper">
-              {pkWinner === 'Empate!' ? 'PK terminou em empate!' : `${pkWinner} venceu o PK!`}
-            </p>
-            <button onClick={() => setPkWinner(null)} className="mt-1 text-xs font-bold text-mist underline">
-              Fechar
-            </button>
+        {pk?.finished && pkResultDismissed !== pk.id && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/80 p-4">
+            <div className="w-full max-w-md animate-pop-in rounded-[26px] bg-panel2 p-6 text-center ring-1 ring-solargold/50">
+              <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-b from-solargoldsoft to-solargold text-inkdeep shadow-[0_0_28px_rgba(245,158,11,0.55)]">
+                <Icon name="crown" size={28} />
+              </span>
+              <h3 className="mt-3 text-xl font-black text-paper">
+                {pk.winner === 'draw' ? 'PK terminou em empate!' : `${pk.winner === 'a' ? pk.teamA.name : pk.teamB.name} venceu o PK!`}
+              </h3>
+              <p className="mt-2 text-sm font-bold text-mist">
+                <span className="text-voicecyan">{pk.teamA.name}: {pk.scoreA.toLocaleString('pt-BR')}</span>
+                {' x '}
+                <span className="text-hotrose">{pk.teamB.name}: {pk.scoreB.toLocaleString('pt-BR')}</span>
+              </p>
+              {pk.winner !== 'draw' && pk.punishment && (
+                <p className="mt-3 rounded-2xl bg-hotrose/15 px-4 py-3 text-sm font-bold text-paper ring-1 ring-hotrose/40">
+                  Punição de {pk.winner === 'a' ? pk.teamB.name : pk.teamA.name}: {pk.punishment}
+                </p>
+              )}
+              {pk.contributors.length > 0 && (
+                <div className="mt-4 grid grid-cols-2 gap-3 text-left">
+                  {(['a', 'b'] as const).map((team) => (
+                    <div key={team} className="rounded-2xl bg-panel px-3 py-2.5 ring-1 ring-paper/10">
+                      <p className={`text-xs font-black ${team === 'a' ? 'text-voicecyan' : 'text-hotrose'}`}>
+                        Top do time {team === 'a' ? pk.teamA.name : pk.teamB.name}
+                      </p>
+                      {pk.contributors.filter((c) => c.team === team).slice(0, 3).map((c, i) => (
+                        <p key={c.uid} className="mt-1 flex justify-between gap-2 text-xs text-paper">
+                          <span className="truncate">{i + 1}. {c.name}</span>
+                          <b>{c.points.toLocaleString('pt-BR')}</b>
+                        </p>
+                      ))}
+                      {pk.contributors.filter((c) => c.team === team).length === 0 && (
+                        <p className="mt-1 text-xs text-faint/60">Ninguém pontuou</p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+              <button
+                onClick={() => { setPkResultDismissed(pk.id); if (pkAuthorityRef.current === pk.id) clearPk(); }}
+                className="mt-5 w-full rounded-full bg-gradient-to-r from-brand to-branddeep py-3 text-sm font-black text-white active:scale-95"
+              >
+                Fechar resultado
+              </button>
+            </div>
           </div>
         )}
 
@@ -2798,32 +3097,57 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         </button>
       )}
 
-      {youtube && !cinemaMode && (
+      {cinema && !cinemaMode && (
         <div className="mx-auto w-full max-w-3xl px-4 pt-3">
-          <div className="overflow-hidden rounded-3xl ring-1 ring-paper/15">
-            <iframe
-              title="YouTube da sala"
-              src={`https://www.youtube-nocookie.com/embed/${youtube.videoId}?rel=0`}
-              className="aspect-video w-full"
-              allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
-                referrerPolicy="strict-origin-when-cross-origin"
-                sandbox="allow-scripts allow-same-origin allow-presentation"
-              allowFullScreen
+          <div className="overflow-hidden rounded-[24px] ring-1 ring-brand/40">
+            <CinemaPlayer
+              state={cinema}
+              onInfo={(info) => { cinemaInfoRef.current = info; }}
+              onEnded={() => { if (cinemaRef.current?.controllerUid === profile.uid) cinemaNext(); }}
             />
           </div>
-          <button onClick={() => setYoutube(null)} className="mt-1 text-xs font-bold text-faint/70 underline">Fechar vídeo para mim</button>
+          <p className="mt-1 text-center text-xs font-bold text-faint/70">Cinema sincronizado da sala</p>
         </div>
       )}
       {showYoutube && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Modo Cinema</h3>
-            <p className="mt-1 text-sm text-faint/70">Cole o link do vídeo ou da música. Todo mundo na sala vê junto.</p>
+          <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px] bg-panel2 p-5 ring-1 ring-paper/15">
+            <h3 className="text-lg font-black text-paper">Cinema sincronizado</h3>
+            <p className="mt-1 text-sm text-faint/70">
+              Cole o link do vídeo. Você controla play, pausa e busca e todo mundo assiste no mesmo segundo.
+            </p>
             <input value={ytLink} onChange={(e) => setYtLink(e.target.value)} placeholder="https://youtube.com/watch?v=..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => setShowYoutube(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
-              <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Tocar na sala</button>
+            <div className="mt-3 flex gap-2">
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              >
+                <Icon name="search" size={15} /> Buscar no YouTube
+              </a>
+              <button onClick={startYoutube} className="flex-1 rounded-full bg-gradient-to-r from-brand to-branddeep py-2.5 text-sm font-black text-white active:scale-95">Tocar agora</button>
             </div>
+            <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
+            <div className="mt-5 border-t border-paper/10 pt-4">
+              <p className="text-sm font-black text-paper">Fila de próximos vídeos</p>
+              {cinema && cinema.queue.length > 0 ? (
+                <div className="mt-2 space-y-1">
+                  {cinema.queue.map((v, i) => (
+                    <p key={`${v.videoId}-${i}`} className="rounded-xl bg-panel px-3 py-2 text-xs font-bold text-paper ring-1 ring-paper/10">
+                      {i + 1}. {v.title}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-1 text-xs text-faint/60">Fila vazia. Ao terminar o vídeo, o próximo entra sozinho.</p>
+              )}
+              <input value={ytQueueLink} onChange={(e) => setYtQueueLink(e.target.value)} placeholder="Link do próximo vídeo..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+              <button onClick={addToCinemaQueue} className="mt-2 w-full rounded-full bg-solargold/20 py-2.5 text-sm font-black text-solargoldsoft ring-1 ring-solargold/40 active:scale-95">
+                Adicionar à fila
+              </button>
+            </div>
+            <button onClick={() => setShowYoutube(false)} className="mt-4 w-full rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Fechar</button>
           </div>
         </div>
       )}
@@ -3308,81 +3632,110 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         </div>
       )}
 
-      {/* PK: desafio local de presentes (3 minutos) */}
+      {/* PK completo: capitães, duração, punição e momento de sorte */}
       {showPk && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+          <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px] bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
-                <Icon name="zap" size={20} />
-                PK — desafio de presentes
+              <h3 className="flex items-center gap-2 text-lg font-black text-paper">
+                <span className="rounded-full bg-gradient-to-r from-brand to-hotrose px-2.5 py-0.5 text-xs font-black italic text-white">PK</span>
+                Desafio de presentes
               </h3>
-              <button
-                onClick={() => setShowPk(false)}
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-                aria-label="Fechar"
-              >
+              <button onClick={() => setShowPk(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
                 <Icon name="close" size={18} />
               </button>
             </div>
-            {pk ? (
-              <p className="mt-3 text-sm text-mist">
-                PK em andamento: {pk.aName} x {pk.bName} — termina em{' '}
-                {Math.floor(pkLeft / 60)}:{String(pkLeft % 60).padStart(2, '0')}. Vale quem
-                receber mais ouros em presentes.
-              </p>
-            ) : stage.filter((p) => p.meta.peerId !== snap?.selfId).length === 0 ? (
+            {pk && !pk.finished ? (
+              <div className="mt-3 text-sm text-mist">
+                <p>
+                  PK em andamento: <b className="text-voicecyan">{pk.teamA.name}</b> x{' '}
+                  <b className="text-hotrose">{pk.teamB.name}</b> — termina em {formatClock(pkLeft)}.
+                </p>
+                <p className="mt-1">Presente para um capitão pontua para o time dele. No momento de sorte, vale o dobro.</p>
+                {pkAuthorityRef.current === pk.id && (
+                  <button onClick={() => { endPkNow(); setShowPk(false); }} className="mt-4 w-full rounded-full bg-hotrose/20 py-3 text-sm font-black text-hotrose ring-1 ring-hotrose/50 active:scale-95">
+                    Encerrar PK agora
+                  </button>
+                )}
+              </div>
+            ) : !isRoomAdmin ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">
-                Para um PK é preciso outra pessoa no palco. No momento só você está no palco —
-                convide alguém para subir e tente de novo.
+                Só o dono ou admin da sala inicia o PK. Quando começar, envie presentes para o seu
+                capitão favorito: cada presente vira ponto para o time dele, e no momento de sorte vale o dobro.
+              </p>
+            ) : stage.length < 2 ? (
+              <p className="mt-3 text-sm leading-relaxed text-mist">
+                Para um PK são precisas duas pessoas no palco como capitães. Convide alguém para subir e tente de novo.
               </p>
             ) : (
               <>
                 <p className="mt-3 text-sm leading-relaxed text-mist">
-                  Escolha quem desafiar no palco. Durante 3 minutos, vale quem receber mais
-                  ouros em presentes — o placar usa os presentes reais da sala.
+                  Escolha os dois capitães no palco. Presente para um capitão pontua para o time dele;
+                  no momento de sorte (anunciado na tela) os pontos valem o dobro.
                 </p>
-                <div className="mt-3 space-y-2">
-                  {stage
-                    .filter((p) => p.meta.peerId !== snap?.selfId)
-                    .map((p) => (
-                      <button
-                        key={p.meta.peerId}
-                        onClick={() => setPkOpponent(p.meta.peerId)}
-                        className={`flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left ring-1 active:scale-[0.99] ${
-                          pkOpponent === p.meta.peerId
-                            ? 'bg-paper/15 ring-paper/40'
-                            : 'bg-panel ring-paper/10'
-                        }`}
-                      >
-                        <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
-                        <span className="flex-1 truncate font-bold text-paper">{p.meta.name}</span>
-                        {p.meta.isHost && <span className="text-xs font-bold text-mist">Host</span>}
-                      </button>
-                    ))}
+                {([['a', pkTeamA, setPkTeamA, 'Time A', 'text-voicecyan'], ['b', pkTeamB, setPkTeamB, 'Time B', 'text-hotrose']] as const).map(([side, selected, setter, label, color]) => (
+                  <div key={side} className="mt-4">
+                    <p className={`text-xs font-black uppercase tracking-wide ${color}`}>{label} — capitão</p>
+                    <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
+                      {stage.map((p) => (
+                        <button
+                          key={p.meta.peerId}
+                          onClick={() => setter(p.meta.uid)}
+                          className={`flex shrink-0 items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 ring-1 active:scale-95 ${
+                            selected === p.meta.uid ? 'bg-paper/15 ring-paper/50' : 'bg-panel ring-paper/10'
+                          }`}
+                        >
+                          <AvatarBadge name={p.meta.name} color={p.meta.color} size={28} fontSize={12} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                          <span className="max-w-24 truncate text-sm font-bold text-paper">{p.meta.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+                <p className="mt-4 text-xs font-black uppercase tracking-wide text-mist">Duração</p>
+                <div className="mt-2 flex gap-2">
+                  {PK_DURATIONS.map((d) => (
+                    <button
+                      key={d}
+                      onClick={() => setPkDuration(d)}
+                      className={`flex-1 rounded-full py-2.5 text-sm font-black ring-1 active:scale-95 ${
+                        pkDuration === d ? 'bg-gradient-to-r from-brand to-branddeep text-white ring-brand' : 'bg-panel text-mist ring-paper/10'
+                      }`}
+                    >
+                      {d} min
+                    </button>
+                  ))}
                 </div>
-                <input value={pkPunish} onChange={(e) => setPkPunish(e.target.value)} maxLength={80} placeholder="Punição de quem perder (opcional)" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+                <p className="mt-4 text-xs font-black uppercase tracking-wide text-mist">Punição de quem perder</p>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {PK_PUNISHMENTS.map((pun) => (
+                    <button
+                      key={pun}
+                      onClick={() => { setPkPunish(pun); setPkCustomPunish(''); }}
+                      className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${
+                        pkPunish === pun && !pkCustomPunish ? 'bg-hotrose/25 text-paper ring-hotrose/60' : 'bg-panel text-mist ring-paper/10'
+                      }`}
+                    >
+                      {pun}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  value={pkCustomPunish}
+                  onChange={(e) => setPkCustomPunish(e.target.value)}
+                  maxLength={80}
+                  placeholder="Ou escreva uma punição personalizada"
+                  className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40"
+                />
                 <button
                   onClick={startPk}
-                  disabled={!pkOpponent}
-                  className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95"
+                  disabled={!pkTeamA || !pkTeamB || pkTeamA === pkTeamB}
+                  className="mt-4 w-full rounded-full bg-gradient-to-r from-brand via-hotrose to-hotrosedeep py-3.5 text-sm font-black text-white shadow-[0_10px_28px_rgba(244,63,94,0.35)] disabled:opacity-40 active:scale-95"
                 >
-                  Iniciar PK (3 minutos)
+                  Iniciar PK de {pkDuration} minutos
                 </button>
               </>
             )}
-            {giftLog.length > 0 && (
-              <div className="mt-3 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
-                <p className="text-xs font-bold text-mist">Top contribuidores da sessão</p>
-                {Object.entries(giftLog.reduce<Record<string, number>>((acc, g) => { if (g.fromName) acc[g.fromName] = (acc[g.fromName] ?? 0) + g.price; return acc; }, {})).sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name, total], i) => (
-                  <p key={name} className="mt-1 flex justify-between text-sm text-paper"><span>{i + 1}. {name}</span><b>{total.toLocaleString('pt-BR')} ouros</b></p>
-                ))}
-              </div>
-            )}
-            <p className="mt-3 text-center text-xs text-faint/50">
-              O PK é local: o placar aparece neste aparelho e conta os presentes reais enviados
-              na sala.
-            </p>
           </div>
         </div>
       )}

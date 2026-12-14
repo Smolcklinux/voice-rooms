@@ -1,6 +1,6 @@
 import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
-import { avatarInitial, randomUid, type ChatMessage, type GiftEvent, type PeerMeta, type RoomCustomMessage } from './types';
+import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type GiftEvent, type PeerMeta, type PkState, type RoomCustomMessage } from './types';
 
 /**
  * Validação de tudo que chega pelo wire da sala (PeerJS/LiveKit) ou da
@@ -212,6 +212,91 @@ function boundedInt(raw: unknown, min: number, max: number): number | null {
   return Number.isInteger(n) && n >= min && n <= max ? n : null;
 }
 
+
+function boundedNum(raw: unknown, min: number, max: number): number | null {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= min && n <= max ? n : null;
+}
+
+/** Estado do PK vindo do wire: tudo limitado; placar absurdo é descartado. */
+function sanitizePkState(raw: unknown): PkState | null {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const team = (v: unknown) => {
+    if (!v || typeof v !== 'object') return null;
+    const t = v as Record<string, unknown>;
+    return isValidUid(t.uid) ? { uid: t.uid, name: cleanText(t.name, 20, 'Usuário') } : null;
+  };
+  const teamA = team(m.teamA);
+  const teamB = team(m.teamB);
+  const durationMin = boundedInt(m.durationMin, 1, 30);
+  const scoreA = boundedInt(m.scoreA, 0, 100_000_000);
+  const scoreB = boundedInt(m.scoreB, 0, 100_000_000);
+  if (!teamA || !teamB || teamA.uid === teamB.uid || durationMin === null || ![5, 10, 20, 30].includes(durationMin)) return null;
+  if (scoreA === null || scoreB === null || typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(m.id)) return null;
+  const now = Date.now();
+  const startedAt = boundedNum(m.startedAt, now - 2 * 3600_000, now + 5 * 60_000);
+  const endsAt = boundedNum(m.endsAt, now - 2 * 3600_000, now + 35 * 60_000);
+  const luckyStartsAt = boundedNum(m.luckyStartsAt, now - 2 * 3600_000, now + 35 * 60_000);
+  const luckyEndsAt = boundedNum(m.luckyEndsAt, now - 2 * 3600_000, now + 35 * 60_000);
+  if (startedAt === null || endsAt === null || luckyStartsAt === null || luckyEndsAt === null || endsAt <= startedAt) return null;
+  const contributors = Array.isArray(m.contributors)
+    ? m.contributors
+        .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object')
+        .filter((c) => isValidUid(c.uid) && (c.team === 'a' || c.team === 'b'))
+        .map((c) => ({
+          uid: c.uid as string,
+          name: cleanText(c.name, 20, 'Usuário'),
+          team: c.team as 'a' | 'b',
+          points: boundedInt(c.points, 0, 100_000_000) ?? 0,
+        }))
+        .slice(0, 20)
+    : [];
+  return {
+    id: m.id,
+    startedAt,
+    endsAt,
+    durationMin,
+    punishment: cleanText(m.punishment, 80),
+    teamA,
+    teamB,
+    scoreA,
+    scoreB,
+    contributors,
+    luckyStartsAt,
+    luckyEndsAt,
+    finished: m.finished === true,
+    winner: m.winner === 'a' || m.winner === 'b' || m.winner === 'draw' ? m.winner : null,
+  };
+}
+
+/** Estado do cinema vindo do wire: vídeo/fila só com IDs válidos do YouTube. */
+function sanitizeCinemaState(raw: unknown): CinemaState | null {
+  if (raw === null) return null;
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  if (typeof m.videoId !== 'string' || !YOUTUBE_ID_RE.test(m.videoId)) return null;
+  const positionSec = boundedNum(m.positionSec, 0, 12 * 3600);
+  if (positionSec === null || typeof m.playing !== 'boolean' || !isValidUid(m.controllerUid)) return null;
+  const queue = Array.isArray(m.queue)
+    ? m.queue
+        .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object')
+        .filter((v) => typeof v.videoId === 'string' && YOUTUBE_ID_RE.test(v.videoId))
+        .map((v) => ({ videoId: v.videoId as string, title: cleanText(v.title, 80, 'Vídeo da fila') }))
+        .slice(0, 20)
+    : [];
+  return {
+    videoId: m.videoId,
+    title: cleanText(m.title, 80, 'Vídeo da sala'),
+    playing: m.playing,
+    positionSec,
+    updatedAt: clampAt(m.updatedAt),
+    queue,
+    controllerUid: m.controllerUid,
+  };
+}
+
 /**
  * Mensagem "custom" da sala: antes era repassada crua para a tela —
  * qualquer participante mandava room-blacklist/room-mute/cinema/youtube
@@ -259,6 +344,16 @@ export function sanitizeCustomMessage(
         : null;
     case 'cinema':
       return typeof m.on === 'boolean' ? { kind: 'cinema', on: m.on } : null;
+    case 'pk-state': {
+      if (m.state === null) return { kind: 'pk-state', state: null };
+      const state = sanitizePkState(m.state);
+      return state ? { kind: 'pk-state', state } : null;
+    }
+    case 'cinema-state': {
+      if (m.state === null) return { kind: 'cinema-state', state: null };
+      const state = sanitizeCinemaState(m.state);
+      return state ? { kind: 'cinema-state', state } : null;
+    }
     case 'room-blacklist': {
       if (!Array.isArray(m.list)) return null;
       const now = Date.now();

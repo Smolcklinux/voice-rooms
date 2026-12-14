@@ -87,7 +87,9 @@ assert.match(wire, /sanitizeCustomMessage/, 'custom da sala é sanitizado');
 assert.match(wire, /YOUTUBE_ID_RE/, 'videoId do YouTube validado');
 const roomView = read('src/components/RoomView.tsx');
 assert.match(roomView, /senderIsRoomAdmin/, 'custom privilegiado exige dono/admin da sala');
-assert.match(roomView, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
+const cinemaPlayer = read('src/components/CinemaPlayer.tsx');
+assert.match(cinemaPlayer, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
+assert.doesNotMatch(cinemaPlayer, /youtube\.com\/iframe_api/, 'cinema não carrega script externo do YouTube');
 const signApi = read('api/upload-sign.ts');
 assert.match(signApi, /auth\.getUser\(accessToken\)/, 'assinatura de upload exige sessão verificada');
 for (const f of ['api/gifts.ts','api/leaderboard.ts','api/livekit-token.ts','api/push.ts','api/rooms.ts']) {

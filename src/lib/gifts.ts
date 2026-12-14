@@ -4,14 +4,14 @@ import type { GiftCategoryId, GiftDef } from './types';
 export const GIFT_CATALOG: GiftDef[] = [
   { id: 'rose', categories: ['casal', 'lucky', 'pet'], name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
   { id: 'heart', categories: ['casal', 'pet'], name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
-  { id: 'kiss', categories: ['casal', 'novos'], name: 'Beijo', icon: 'kiss', price: 40, color: '#f43f5e' },
-  { id: 'beer', categories: ['lucky', 'novos'], name: 'Cerveja', icon: 'beer', price: 60, color: '#f59e0b' },
+  { id: 'kiss', categories: ['casal', 'novos', 'pet'], name: 'Buquê Apaixonado', icon: 'rose', price: 40, color: '#f43f5e', video: true },
+  { id: 'beer', categories: ['lucky', 'novos', 'pet'], name: 'Pet DJ da Festa', icon: 'music', price: 60, color: '#f59e0b', video: true },
   { id: 'cake', categories: ['lucky', 'casal'], name: 'Bolo', icon: 'cake', price: 99, color: '#f472b6' },
   { id: 'crown', categories: ['vip', 'aristocracia', 'pet'], name: 'Coroa de Ouro', icon: 'crown', price: 199, color: '#fbbf24' },
   { id: 'car', categories: ['vip', 'novos'], name: 'Carro Esportivo', icon: 'car', price: 299, color: '#ef4444' },
   { id: 'rocket', categories: ['novos', 'exclusivos', 'pet'], name: 'Super Foguete', icon: 'rocket', price: 499, color: '#8b5cf6' },
-  { id: 'diamond', categories: ['exclusivos', 'aristocracia'], name: 'Diamante', icon: 'diamond', price: 999, color: '#38bdf8' },
-  { id: 'castle', categories: ['aristocracia', 'vip', 'exclusivos', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7' },
+  { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true },
+  { id: 'castle', categories: ['aristocracia', 'vip', 'exclusivos', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true },
 ];
 
 /** Ouros iniciais de uma conta nova. */

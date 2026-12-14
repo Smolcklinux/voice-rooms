@@ -22,12 +22,19 @@ export interface BigGift {
 
 export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose: () => void }) {
   const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
-  const [castleVideo, setCastleVideo] = useState('');
+  const [giftVideo, setGiftVideo] = useState('');
   useEffect(() => {
-    if (gift.event.giftId !== 'castle') return;
+    const loaders: Record<string, () => Promise<string>> = {
+      castle: () => import('../assets/casteloVideo').then((m) => m.CASTELO_VIDEO),
+      diamond: () => import('../assets/aliancasVideo').then((m) => m.ALIANCAS_VIDEO),
+      kiss: () => import('../assets/buqueVideo').then((m) => m.BUQUE_VIDEO),
+      beer: () => import('../assets/petDjVideo').then((m) => m.PET_DJ_VIDEO),
+    };
+    const load = loaders[gift.event.giftId];
+    if (!load) return;
     let alive = true;
-    void import('../assets/casteloVideo').then((m) => {
-      if (alive) setCastleVideo(m.CASTELO_VIDEO);
+    void load().then((src) => {
+      if (alive) setGiftVideo(src);
     });
     return () => { alive = false; };
   }, [gift.event.giftId]);
@@ -51,15 +58,15 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
         style={{ background: `radial-gradient(90% 62% at 50% 38%, ${def?.color ?? '#7c3aed'}33, transparent 68%), linear-gradient(180deg, rgba(28,37,52,.72), rgba(11,15,22,.92))` }}
         onClick={(e) => e.stopPropagation()}
       >
-        {gift.event.giftId === 'castle' ? (
+        {def?.video ? (
           <video
-            src={castleVideo || undefined}
+            src={giftVideo || undefined}
             autoPlay
             muted
             playsInline
             loop
             className="absolute inset-0 h-full w-full object-cover"
-            aria-label="Castelo Fallou entregue pelo pet"
+            aria-label={`${def?.name ?? 'Presente'} entregue pelo pet`}
           />
         ) : (
           <GiftAnimation giftId={gift.event.giftId} />

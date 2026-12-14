@@ -157,6 +157,8 @@ export interface GiftDef {
   price: number;
   color: string;
   categories: GiftCategoryId[];
+  /** Presente com vídeo em tela cheia ao enviar. */
+  video?: boolean;
 }
 
 export interface GiftEvent {
@@ -210,6 +212,38 @@ export type WireMessage =
   /** Funções da sala estilo SoulChill (admins, saco da sorte). */
   | { type: 'custom'; data: RoomCustomMessage };
 
+/** PK completo: estado autoritativo transmitido pelo dono/admin que iniciou. */
+export interface PkTeam { uid: string; name: string }
+export interface PkContributor { uid: string; name: string; team: 'a' | 'b'; points: number }
+export interface PkState {
+  id: string;
+  startedAt: number;
+  endsAt: number;
+  durationMin: number;
+  punishment: string;
+  teamA: PkTeam;
+  teamB: PkTeam;
+  scoreA: number;
+  scoreB: number;
+  contributors: PkContributor[];
+  luckyStartsAt: number;
+  luckyEndsAt: number;
+  finished: boolean;
+  winner: 'a' | 'b' | 'draw' | null;
+}
+
+/** Cinema sincronizado: posição é a do instante updatedAt (relógio do controlador). */
+export interface CinemaVideo { videoId: string; title: string }
+export interface CinemaState {
+  videoId: string;
+  title: string;
+  playing: boolean;
+  positionSec: number;
+  updatedAt: number;
+  queue: CinemaVideo[];
+  controllerUid: string;
+}
+
 /** Mensagens extras da sala (administradores + saco da sorte). */
 export type RoomCustomMessage =
   | { kind: 'room-admins'; uids: string[] }
@@ -219,6 +253,8 @@ export type RoomCustomMessage =
   | { kind: 'bullet'; text: string; name: string }
   | { kind: 'seat-theme'; theme: string }
   | { kind: 'cinema'; on: boolean }
+  | { kind: 'pk-state'; state: PkState | null }
+  | { kind: 'cinema-state'; state: CinemaState | null }
   | { kind: 'room-blacklist'; list: { uid: string; name: string; until: number }[] }
   | { kind: 'room-mute'; uid: string; muted: boolean }
   | { kind: 'stage-mode'; inviteOnly: boolean }

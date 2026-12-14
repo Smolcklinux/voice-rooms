@@ -166,6 +166,11 @@ export default function GiftShopSheet({
                 <span className={`rarity-badge ${rarity.cls} absolute left-0 top-0 z-10 rounded-br-xl rounded-tl-[18px]`}>
                   {rarity.label}
                 </span>
+                {g.video && (
+                  <span className="absolute right-0 top-0 z-10 flex items-center gap-1 rounded-bl-xl rounded-tr-[18px] bg-gradient-to-r from-brand to-branddeep px-2 py-1 text-[9px] font-black uppercase tracking-wide text-white shadow-[0_4px_14px_rgba(124,58,237,0.55)]">
+                    <Icon name="play" size={9} /> Vídeo
+                  </span>
+                )}
                 <span className="relative block h-[86px] w-full overflow-hidden">
                   <GiftAnimation giftId={g.id} preview />
                 </span>

@@ -68,6 +68,7 @@ export type IconName =
   | 'bell'
   | 'home'
   | 'armchair'
+  | 'popcorn'
   | 'flame'
   | 'smile'
   | 'menu'
@@ -388,6 +389,14 @@ const PATHS: Record<IconName, ReactElement> = {
     <>
       <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
       <polyline points="9 22 9 12 15 12 15 22" />
+    </>
+  ),
+  popcorn: (
+    <>
+      <path d="M6 10h12l-1.2 10a2 2 0 0 1-2 1.8H9.2a2 2 0 0 1-2-1.8L6 10Z" />
+      <path d="M6 10a3 3 0 0 1 1-5.8A3.5 3.5 0 0 1 12 3a3.5 3.5 0 0 1 5 1.2A3 3 0 0 1 18 10" />
+      <path d="M10 10l.8 11" />
+      <path d="M14 10l-.8 11" />
     </>
   ),
   armchair: (

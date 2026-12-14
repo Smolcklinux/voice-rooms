@@ -1,4 +1,5 @@
 import { Icon } from './icons';
+import Pet from './Pet';
 
 export interface LudoPlayer { uid: string; name: string; bot?: boolean; quit?: boolean }
 export interface LudoState {
@@ -31,7 +32,7 @@ const HOME: [number, number][][] = [
 ];
 const OFFSET = [0, 13, 26, 39];
 const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
-export const LUDO_COLORS = ['#a855f7', '#22d3ee', '#f59e0b', '#ec4899'];
+export const LUDO_COLORS = ['#ec4899', '#f59e0b', '#a855f7', '#06b6d4'];
 const BASE_CELLS: [number, number][][] = [
   [[1,1],[1,4],[4,1],[4,4]],
   [[1,10],[1,13],[4,10],[4,13]],
@@ -147,8 +148,9 @@ export default function RoomLudo({
   return (
     <div className="rounded-3xl bg-panel2 p-4 ring-1 ring-paper/15">
       <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
-          <Icon name="dice" size={20} /> Ludo da sala
+        <h3 className="flex items-center gap-2 text-lg font-black text-paper">
+          <Icon name="dice" size={20} /> Ludo da Galera
+          <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-[var(--fallou-border)]">Modo Ludo</span>
         </h3>
         <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
           <Icon name="close" size={18} />
@@ -183,16 +185,33 @@ export default function RoomLudo({
         </div>
       ) : (
         <>
-          <div className="mt-3 flex justify-around">
-            {state.players.map((p, i) => (
-              <div key={p.uid} className="text-center text-white">
-                <span className={`relative mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-[#171126] text-lg font-black ring-[3px] transition ${state.turn === i && state.winner === null ? 'scale-110 shadow-[0_0_18px_rgba(255,255,255,.45)]' : 'opacity-80'}`} style={{ ['--tw-ring-color' as string]: LUDO_COLORS[i], color: LUDO_COLORS[i] }}>
-                  {p.quit ? '—' : p.name.slice(0, 1)}
-                  <span className="absolute -bottom-1 -right-1 rounded-full bg-[#171126] px-1 text-[9px] font-bold text-paper ring-1 ring-paper/30">{state.tokens[i].filter((t) => t === 56).length}/4</span>
-                </span>
-                <span className="mt-1 block max-w-[64px] truncate text-xs font-bold">{p.name}</span>
-              </div>
-            ))}
+          <div className="mt-3 grid grid-cols-4 gap-2">
+            {state.players.map((p, i) => {
+              const active = state.turn === i && state.winner === null;
+              return (
+                <div
+                  key={p.uid}
+                  className={`rounded-[18px] px-1 py-2.5 text-center ring-1 transition ${active ? 'scale-[1.03]' : 'opacity-85'}`}
+                  style={{
+                    background: `linear-gradient(180deg, ${LUDO_COLORS[i]}2e, ${LUDO_COLORS[i]}12)`,
+                    ['--tw-ring-color' as string]: active ? LUDO_COLORS[i] : `${LUDO_COLORS[i]}55`,
+                    boxShadow: active ? `0 0 22px ${LUDO_COLORS[i]}66, inset 0 1px 0 rgba(255,255,255,.18)` : 'inset 0 1px 0 rgba(255,255,255,.1)',
+                  }}
+                >
+                  <span className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#171126] text-lg font-black ring-[3px]" style={{ ['--tw-ring-color' as string]: LUDO_COLORS[i], color: LUDO_COLORS[i] }}>
+                    {p.quit ? '—' : p.name.slice(0, 1)}
+                    <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep text-paper ring-1 ring-paper/30">
+                      <Icon name="mic" size={10} />
+                    </span>
+                    <span className="absolute -left-1 -top-1 rounded-full bg-inkdeep px-1 text-[9px] font-bold text-paper ring-1 ring-paper/30">{state.tokens[i].filter((t) => t === 56).length}/4</span>
+                  </span>
+                  <span className="mt-1.5 block truncate text-xs font-black text-paper">{p.name}</span>
+                  <span className="block text-[10px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
+                    {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : 'Jogando') : 'Aguardando'}
+                  </span>
+                </div>
+              );
+            })}
           </div>
           <div className="relative mx-auto mt-6 aspect-square w-full max-w-[360px] overflow-hidden rounded-[20px] bg-[radial-gradient(circle_at_center,#2b1d55,#120e24_72%)] shadow-2xl ring-1 ring-violet-400/50 [transform:perspective(700px)_rotateX(38deg)_rotateZ(-4deg)]">
             {LUDO_COLORS.map((color, p) => (
@@ -201,7 +220,7 @@ export default function RoomLudo({
                 width: '40%', height: '40%', background: `radial-gradient(circle at center, ${color}, transparent 78%)`,
               }} />
             ))}
-            <span className="absolute left-1/2 top-1/2 h-[13%] w-[13%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-md bg-[conic-gradient(#a855f7_0_25%,#22d3ee_0_50%,#f59e0b_0_75%,#ec4899_0)] shadow-lg ring-1 ring-white/40" />
+            <span className="absolute left-1/2 top-1/2 h-[13%] w-[13%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-md bg-[conic-gradient(#ec4899_0_25%,#f59e0b_0_50%,#a855f7_0_75%,#06b6d4_0)] shadow-lg ring-1 ring-white/40" />
             {PATH.map(([r, c], i) => (
               <span key={i} className={`absolute rounded-[3px] ${SAFE.has(i) ? 'bg-amber-300/50' : 'bg-paper/15'}`} style={{ left: `${(c / 15) * 100}%`, top: `${(r / 15) * 100}%`, width: '6.2%', height: '6.2%' }} />
             ))}
@@ -225,9 +244,14 @@ export default function RoomLudo({
               );
             }))}
           </div>
-          <p className="mt-3 text-center text-sm font-bold text-paper">{state.log}</p>
+          <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-bold text-mist ring-1 ring-[var(--fallou-border)]">
+            <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
+            {state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
+          </p>
+          <p className="mt-2.5 text-center text-sm font-bold text-paper">{state.log}</p>
           <div className="mt-3 flex items-center justify-center gap-3">
-            <span className="grid h-14 w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-2xl bg-paper p-2 shadow-lg">
+            <Pet size={52} />
+            <span className="grid h-14 w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-2xl bg-gradient-to-br from-white to-[#dbeafe] p-2 shadow-[0_10px_24px_rgba(0,0,0,0.45),0_0_20px_rgba(245,158,11,0.35)] ring-1 ring-solargold/50">
               {[1,2,3,4,5,6,7,8,9].map((n) => {
                 const pips: Record<number, number[]> = {1:[5],2:[1,9],3:[1,5,9],4:[1,3,7,9],5:[1,3,5,7,9],6:[1,3,4,6,7,9]};
                 return <span key={n} className={`rounded-full ${state.dice && pips[state.dice]?.includes(n) ? 'bg-ink' : 'bg-transparent'}`} />;
