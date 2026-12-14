@@ -942,6 +942,16 @@ button:active {
   z-index: 1;
 }
 
+/* Moldura-imagem/SVG/Lottie: sem o padding de 3px do anel CSS. Com
+   padding, a % da arte era calculada sobre avatar+6px e a moldura
+   mudava de escala conforme o tamanho (sala x perfil), deslocando o
+   encaixe na foto (Gabriel, 2026-12-14). Sem padding, % = foto. */
+.avatar-frame-image,
+.avatar-frame-svg,
+.avatar-frame-lottie {
+  padding: 0;
+}
+
 @keyframes frame-spin {
   to { transform: rotate(360deg); }
 }
@@ -1036,7 +1046,7 @@ button:active {
    todo filho como relative) e mantém o overlay absoluto. */
 .avatar-frame > .avatar-frame-lottie-anim {
   position: absolute;
-  inset: -12%;
+  inset: -20%;
   z-index: 2;
   pointer-events: none;
 }
@@ -1052,7 +1062,9 @@ button:active {
    overflow: visible e as animações no molduras-animadas.css. */
 .avatar-frame > .avatar-frame-svg-anim {
   position: absolute;
-  inset: -12%;
+  /* SVG centrado no viewBox (cx=cy no meio, furo ~65% da arte):
+     140% do avatar põe o aro abraçando a foto, centrado. */
+  inset: -20%;
   z-index: 2;
   pointer-events: none;
 }
@@ -1068,7 +1080,10 @@ button:active {
    partículas cintilarem. */
 .avatar-frame > .avatar-frame-img {
   position: absolute;
-  inset: -14%;
+  /* Tamanho real vem do frameScale de cada moldura (inline no
+     AvatarBadge); este é só o padrão sem escala definida. */
+  left: -14%;
+  top: -14%;
   width: 128%;
   height: 128%;
   max-width: none;
@@ -1665,16 +1680,20 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
   .gift-preview-float, .gift-preview-sparkles, .fx-gift-fly-sparkles, .gift-combo-btn, .gift-combo-banner { animation: none; }
 }
 
-/* Estúdio do Pet — camadas vestidas (asas/capa atrás, resto na frente).
+/* Pet pequeno (loja, Eu, sala, Planeta) — camadas vestidas.
+   Gabriel (2026-12-14): só a asa estava certa; os outros itens estavam
+   enormes para a cabecinha do pet no círculo (a cabeça ocupa ~50% do
+   círculo, olhos a ~44% da altura). Tamanhos/posições abaixo vestem
+   certinho na cabeça, conferidos renderizando os 8 itens nos 6 pets.
    Só transform/opacity: leve no celular fraco. */
 .pet-layer { position:absolute; left:0; right:0; margin-inline:auto; max-width:none; pointer-events:none; object-fit:contain; }
 .pet-layer-asas { top:-2%; width:137%; z-index:0; }
-.pet-layer-capa { top:58%; width:94%; z-index:2; opacity:.98; }
-.pet-layer-capuz { top:-9%; width:96%; z-index:3; }
-.pet-layer-fone { top:-16%; width:114%; z-index:4; }
-.pet-layer-coroa { top:-15%; width:46%; z-index:5; }
-.pet-layer-oculos { top:27%; width:80%; z-index:6; }
-.pet-layer-cachecol { top:66%; width:89%; z-index:7; transform:scaleY(.45); transform-origin:top center; }
+.pet-layer-capa { top:56%; width:68%; z-index:2; opacity:.98; }
+.pet-layer-capuz { top:9%; width:70%; z-index:3; }
+.pet-layer-fone { top:11%; width:70%; z-index:4; }
+.pet-layer-coroa { top:7%; width:34%; z-index:5; }
+.pet-layer-oculos { top:33%; width:56%; z-index:6; }
+.pet-layer-cachecol { top:58%; width:64%; z-index:7; transform:scaleY(.5); transform-origin:top center; }
 
 /* Pedestal do Estúdio: posição/tamanho de cada item vêm do PET_FIT
    (por pet e por equipamento, em Pet.tsx); aqui só a camada. */

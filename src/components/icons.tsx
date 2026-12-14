@@ -587,12 +587,24 @@ export const AvatarBadge = memo(function AvatarBadge({
     // por cima da foto, mesma geometria das SVG/Lottie, com brilho
     // pulsante no CSS (partículas cintilando).
     if (frameImage) {
+      // Escala + centro do furo por moldura (frameScale/frameCenter):
+      // o aro abraça a foto e o furo interno fica exatamente sobre o
+      // centro da foto. Nas temáticas o furo fica abaixo do centro da
+      // arte (ornamento no topo); centralizar pela imagem deslocava a
+      // foto (Gabriel, 2026-12-14). left/top colocam o centro do furo
+      // em 50%/50% do avatar, em qualquer tamanho.
+      const item = findAccessory('frame', frameId ?? '');
+      const scale = item?.frameScale ?? 128;
+      const [cx, cy] = item?.frameCenter ?? [50, 50];
+      const left = 50 - (cx * scale) / 100;
+      const top = 50 - (cy * scale) / 100;
+      const box = { left: `${left}%`, top: `${top}%`, width: `${scale}%`, height: `${scale}%` };
       return (
         <span className={`avatar-frame avatar-frame-image ${fill ? 'h-full w-full' : ''}`}>
           {badge}
-          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} />
-          {findAccessory('frame', frameId ?? '')?.animClass && (
-            <span aria-hidden="true" className={`frame-fx ${findAccessory('frame', frameId ?? '')?.animClass}`} />
+          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} />
+          {item?.animClass && (
+            <span aria-hidden="true" className={`frame-fx ${item.animClass}`} style={box} />
           )}
         </span>
       );
@@ -650,23 +662,20 @@ export const AvatarBadge = memo(function AvatarBadge({
     >
       <span aria-hidden="true">{initial}</span>
       {showPhoto && (
-        <>
-          {/* A foto de trás é SÓ fundo: desfocada e escurecida, atrás da foto
-              da frente. A foto da frente aparece inteira (object-contain) sem
-              cortar o rosto — fotos em retrato (como a do Google) perdiam a
-              testa e o queixo com object-cover. */}
-          <img src={safeImage} alt="" aria-hidden="true" loading="lazy" decoding="async" referrerPolicy="no-referrer" className="absolute inset-0 h-full w-full scale-125 object-cover blur-md" />
-          <span aria-hidden="true" className="absolute inset-0 bg-ink/45" />
-          <img
-            src={safeImage}
-            alt={safeName}
-            loading="lazy"
-            decoding="async"
-            referrerPolicy="no-referrer"
-            onError={() => setImgFailed(true)}
-            className="absolute inset-0 h-full w-full object-contain"
-          />
-        </>
+        // Foto centrada de verdade (Gabriel, 2026-12-14): object-cover
+        // com object-position center preenche o círculo sem distorcer e
+        // com o centro da foto no centro do avatar — é esse centro que
+        // o furo da moldura abraça. Sem fundo desfocado/contain, que
+        // deixava a foto menor e deslocada dentro do aro.
+        <img
+          src={safeImage}
+          alt={safeName}
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="absolute inset-0 h-full w-full object-cover object-center"
+        />
       )}
     </span>
   );
