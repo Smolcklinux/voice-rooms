@@ -10,6 +10,7 @@
  */
 import type React from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
+import { GIFT_ART } from '../assets/giftArt';
 import { Gift3DIcon } from './Gift3D';
 
 function reducedMotion(): boolean {
@@ -195,10 +196,51 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
     case 'diamond':
       return <Sparkles color="#7dd3fc" />;
     case 'castle':
+    case 'sovereign-throne':
       return (
         <>
+          <span className="fx-rays" />
           <span className="fx-glow" />
           <Sparkles color={color} />
+        </>
+      );
+    case 'pet-yacht':
+      return (
+        <>
+          <Bubbles />
+          <Sparkles color="#22d3ee" />
+        </>
+      );
+    case 'pet-island':
+      return (
+        <>
+          <span className="fx-mist fx-mist-a" />
+          <span className="fx-mist fx-mist-b" />
+          <Sparkles color={color} />
+        </>
+      );
+    case 'neon-limo':
+      return (
+        <>
+          <span className="fx-road" />
+          <span className="fx-speed fx-speed-1" />
+          <span className="fx-speed fx-speed-2" />
+          <span className="fx-speed fx-speed-3" />
+          <Sparkles color={color} />
+        </>
+      );
+    case 'gold-helicopter':
+      return (
+        <>
+          <Sparkles color="#fbbf24" />
+          <Stars />
+        </>
+      );
+    case 'fallou-planet':
+      return (
+        <>
+          <Stars />
+          <Sparkles color="#c4b5fd" />
         </>
       );
     default:
@@ -206,7 +248,18 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
   }
 }
 
+/** Entrada em cena dos 6 exclusivos (Gabriel, 2026-12-14, arte Gemini). */
+const EXCLUSIVE_ENTRANCE: Record<string, string> = {
+  'pet-yacht': 'excl-yacht',
+  'neon-limo': 'excl-limo',
+  'gold-helicopter': 'excl-heli',
+  'pet-island': 'excl-island',
+  'sovereign-throne': 'excl-throne',
+  'fallou-planet': 'excl-planet',
+};
+
 function tiltClass(giftId: string): string {
+  if (EXCLUSIVE_ENTRANCE[giftId]) return EXCLUSIVE_ENTRANCE[giftId];
   switch (giftId) {
     case 'heart':
     case 'kiss':
@@ -214,12 +267,17 @@ function tiltClass(giftId: string): string {
     case 'diamond':
       return 'gift3d-spin';
     case 'crown':
+    case 'sovereign-throne':
+    case 'fallou-planet':
       return 'gift3d-shine';
     case 'rocket':
+    case 'gold-helicopter':
       return 'gift3d-launch';
     case 'castle':
+    case 'pet-island':
       return 'gift3d-rise';
     case 'car':
+    case 'neon-limo':
       return 'gift3d-drive-bob';
     default:
       return 'gift3d-sway';
@@ -229,7 +287,8 @@ function tiltClass(giftId: string): string {
 export function GiftAnimation({ giftId, preview = false }: { giftId: string; preview?: boolean }) {
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
   if (!def) return null;
-  const size = preview ? 56 : 168;
+  const size = preview ? 56 : 216;
+  const art = GIFT_ART[def.id];
   const still = reducedMotion();
   return (
     <div
@@ -244,7 +303,22 @@ export function GiftAnimation({ giftId, preview = false }: { giftId: string; pre
       <span className="gift3d-orbit gift3d-orbit-b"><i /></span>
       <div className="gift3d-stage">
         <div className={`gift3d-body ${still ? '' : tiltClass(giftId)}`}>
-          <Gift3DIcon icon={def.icon} color={def.color} size={size} />
+          {/* Arte REAL do presente (a mesma da loja): antes a cena
+              desenhava um ícone genérico pelo campo icon — o Iate do
+              Pet virava um carro, o Helicóptero um foguete, a Ilha um
+              castelo e o Planeta Fallou uma caixa de presente. */}
+          {art ? (
+            <img
+              src={art}
+              alt=""
+              draggable={false}
+              width={size}
+              height={size}
+              className={`gift3d-art${EXCLUSIVE_ENTRANCE[def.id] ? ' gift3d-art-exclusive' : ''}`}
+            />
+          ) : (
+            <Gift3DIcon icon={def.icon} color={def.color} size={size} />
+          )}
           <span className="gift3d-sheen" />
         </div>
       </div>

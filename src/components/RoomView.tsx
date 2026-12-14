@@ -2,7 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
 import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
-import { GIFT_CATALOG, consumeBagGift, loadGiftBag } from '../lib/gifts';
+import {
+  GIFT_CATALOG,
+  consumeBagGift,
+  giftLockLevel,
+  isGiftLocked,
+  loadGiftBag,
+  recordGiftPopularity,
+} from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN, levelFromXp } from '../lib/level';
@@ -952,7 +959,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           toY: toPos.y,
         };
         setGiftFlies((cur) => [...cur.slice(-5), fly]);
-        if (def?.video) {
+        // Presente GRANDE abre a animação em tela cheia limpa depois do
+        // voo (Gabriel, 2026-12-13/14): os de vídeo e qualquer envio de
+        // 499+ cristais — inclusive os exclusivos novos sem vídeo
+        // (Iate 799 ... Planeta Fallou 4.999), que antes só voavam
+        // pequenininhos e nunca ganhavam a cena grande. O botão Combo
+        // flutuante fica por cima (z-80) para o combo continuar.
+        if (def?.video || event.price * (event.qty ?? 1) >= 499) {
           const comboCount = c.count;
           window.setTimeout(() => {
             const next: BigGift = { event, combo: comboCount, key: now };
@@ -961,12 +974,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               bigGiftRef.current = next;
               setBigGift(next);
             } else if (playing.event.giftId !== event.giftId) {
-              // Outro presente em vídeo: espera o atual rodar por
+              // Outro presente grande: espera o atual rodar por
               // completo e toca em seguida (fila de 1, o mais novo).
               bigGiftQueueRef.current = next;
             }
-            // Mesmo presente de novo: o vídeo atual NÃO corta nem
-            // reinicia (sem combo em presente com vídeo).
+            // Mesmo presente de novo (combo): a cena atual NÃO corta
+            // nem reinicia; o selo de combo mostra a contagem.
           }, 900);
         }
       },
@@ -1685,10 +1698,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // (mesma regra da galeria).
     if (
       !fromBag &&
-      gift.categories.includes('exclusivos') &&
-      levelFromXp(loadWallet().totalGiftSpent).level < 3
+      isGiftLocked(gift, levelFromXp(loadWallet().totalGiftSpent).level)
     ) {
-      showToast('Presente exclusivo: Aristocracia nível 3 ou mais.');
+      showToast(`Presente exclusivo: Aristocracia nível ${giftLockLevel(gift)} ou mais.`);
       return false;
     }
     // Valida TODOS os destinatários antes de registrar qualquer um no
@@ -1757,6 +1769,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     onCrystalsChange(crystals - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
+    recordGiftPopularity(profile.uid, gift.id, count * recipients.length);
     if (luckyMilestone > 0 && (luckyPaid > 0 || luckyPending > 0)) {
       const key = Date.now();
       setLuckyReturn({ amount: luckyPaid, pending: luckyPending, milestone: luckyMilestone, giftId: gift.id, name: profile.name, mine: true, key });
@@ -2830,8 +2843,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <span>— toque num participante no palco para trocar o destino.</span>
               </p>
               <div className="mt-3 grid grid-cols-5 gap-2">
-                {GIFT_CATALOG.map((g) => {
-                  const isLocked = g.categories.includes('exclusivos') && giftWealthLevel < 3;
+                {[...GIFT_CATALOG].sort((a, b) => a.price - b.price).map((g) => {
+                  const isLocked = isGiftLocked(g, giftWealthLevel);
                   return (
                   <button
                     key={g.id}
@@ -2846,12 +2859,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
                       {isLocked ? (
                         <>
-                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.3+
+                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.{giftLockLevel(g)}+
                         </>
                       ) : (
                         <>
-                          <Icon name="coins" size={11} />
-                          {g.price}
+                          <CurrencyIcon kind="crystal" size={13} />
+                          {g.price.toLocaleString('pt-BR')}
                         </>
                       )}
                     </span>
@@ -2861,8 +2874,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               </div>
               <p className="mt-3 text-xs leading-relaxed text-faint/50">
                 Cada presente tem sua própria animação e som — a prévia aparece no cartão.
-                Ao enviar, a animação toca em tela cheia para todo mundo na sala e conta no
-                ranking. Suas ouros ficam salvas neste aparelho.
+                Ao enviar, ele voa até quem recebeu, presente grande abre a animação em
+                tela cheia para todo mundo na sala e conta no ranking. Presente custa
+                cristal; seu saldo fica salvo neste aparelho.
               </p>
             </div>
           )}

@@ -1,38 +1,107 @@
 import type { GiftCategoryId, GiftDef } from './types';
 
-/** Preços dos presentes em CRISTAIS (Gabriel, 2026-12-14; números mantidos da época do ouro). Ouro é para a loja do pet e renovação de moldura expirada. */
+/**
+ * Preços dos presentes em CRISTAIS (Gabriel, 2026-12-14). Ouro é para
+ * a loja do pet, renovação de moldura expirada e jogos.
+ *
+ * Categorias (Gabriel, 2026-12-14 — cada presente na sua categoria):
+ * - 'casal'       = aba Interação (romance/festa para mandar junto)
+ * - 'lucky'       = aba Sorte (SÓ os Lucky de retorno fixo)
+ * - 'vip'         = aba VIP (status)
+ * - 'exclusivos'  = aba Exclusivo (só exclusivos, com trava de nível)
+ * - 'pet'         = aba Fã-Clube (pet é o protagonista do presente)
+ * - 'aristocracia'= marca interna dos presentes de riqueza alta
+ * A aba Popular não é categoria: mostra TODOS, mais mandados primeiro.
+ */
 export const GIFT_CATALOG: GiftDef[] = [
-  { id: 'rose', categories: ['casal', 'lucky', 'pet'], name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
-  { id: 'heart', categories: ['casal', 'pet'], name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
-  { id: 'kiss', categories: ['casal', 'novos', 'pet'], name: 'Buquê Apaixonado', icon: 'rose', price: 40, color: '#f43f5e', video: true, badge: 'Casal' },
-  { id: 'beer', categories: ['lucky', 'novos', 'pet'], name: 'Pet DJ da Festa', icon: 'music', price: 60, color: '#f59e0b', video: true, badge: 'Novo' },
-  { id: 'cake', categories: ['lucky', 'pet'], name: 'Estrela do Pet', icon: 'star', price: 99, color: '#fbbf24' },
-  { id: 'crown', categories: ['vip', 'aristocracia', 'pet'], name: 'Diamante', icon: 'diamond', price: 199, color: '#38bdf8', badge: 'VIP' },
-  { id: 'car', categories: ['lucky', 'novos', 'pet'], name: 'Foguete', icon: 'rocket', price: 299, color: '#fb923c' },
-  { id: 'rocket', categories: ['novos', 'exclusivos', 'pet'], name: 'Super Foguete', icon: 'rocket', price: 499, color: '#8b5cf6' },
-  { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true, badge: 'Casal' },
-  { id: 'castle', categories: ['aristocracia', 'vip', 'exclusivos', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true, badge: 'VIP' },
-  // Presentes criados a pedido de Gabriel (design do Gemini, 2026-12-14).
-  // Preços PROPOSTOS, aguardando confirmação: Pipoca 499, Coroa Real 1.999.
-  // O banco só aceita os IDs novos depois da migração 039 (não aplicada).
-  { id: 'popcorn', categories: ['lucky', 'novos', 'pet'], name: 'Pipoca de Ouro', icon: 'popcorn', price: 499, color: '#f59e0b', badge: 'Novo' },
-  { id: 'royal-crown', categories: ['vip', 'aristocracia', 'exclusivos', 'pet'], name: 'Coroa Real', icon: 'crown', price: 1999, color: '#fbbf24', badge: 'VIP' },
-  // Presentes novos pedidos por Gabriel (2026-12-14), arte própria do
-  // Fallou. Preços PROPOSTOS. O banco só aceita os IDs novos depois da
-  // migração 043 (preparada, não aplicada) — sem ela o envio mostra o
-  // erro real do banco e nada é debitado.
-  { id: 'heart-balloon', categories: ['casal', 'novos', 'pet'], name: 'Balão de Coração', icon: 'heart', price: 35, color: '#f43f5e', badge: 'Novo' },
-  { id: 'pet-cake', categories: ['lucky', 'novos', 'pet'], name: 'Bolo do Pet', icon: 'cake', price: 149, color: '#ec4899', badge: 'Novo' },
-  { id: 'shooting-star', categories: ['lucky', 'novos', 'pet'], name: 'Estrela Cadente', icon: 'star', price: 249, color: '#06b6d4', badge: 'Novo' },
-  { id: 'crystal-flower', categories: ['casal', 'vip', 'novos', 'pet'], name: 'Flor de Cristal', icon: 'diamond', price: 399, color: '#22d3ee', badge: 'Novo' },
-  { id: 'gold-trophy', categories: ['vip', 'novos', 'pet'], name: 'Troféu de Ouro', icon: 'crown', price: 599, color: '#f59e0b', badge: 'VIP' },
-  { id: 'gold-plane', categories: ['vip', 'aristocracia', 'exclusivos', 'novos', 'pet'], name: 'Aviãozinho de Ouro', icon: 'rocket', price: 1499, color: '#fbbf24', badge: 'VIP' },
+  { id: 'rose', categories: ['casal'], name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
+  { id: 'heart', categories: ['casal'], name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
+  { id: 'heart-balloon', categories: ['casal'], name: 'Balão de Coração', icon: 'heart', price: 35, color: '#f43f5e', badge: 'Novo' },
+  { id: 'kiss', categories: ['casal', 'pet'], name: 'Buquê Apaixonado', icon: 'rose', price: 40, color: '#f43f5e', video: true, badge: 'Casal' },
+  { id: 'beer', categories: ['casal', 'pet'], name: 'Pet DJ da Festa', icon: 'music', price: 60, color: '#f59e0b', video: true, badge: 'Novo' },
+  { id: 'cake', categories: ['pet'], name: 'Estrela do Pet', icon: 'star', price: 99, color: '#fbbf24' },
+  { id: 'pet-cake', categories: ['casal', 'pet'], name: 'Bolo do Pet', icon: 'cake', price: 149, color: '#ec4899', badge: 'Novo' },
+  { id: 'crown', categories: ['vip', 'aristocracia'], name: 'Diamante', icon: 'diamond', price: 199, color: '#38bdf8', badge: 'VIP' },
+  { id: 'shooting-star', categories: ['casal'], name: 'Estrela Cadente', icon: 'star', price: 249, color: '#06b6d4', badge: 'Novo' },
+  { id: 'car', categories: ['vip'], name: 'Foguete', icon: 'rocket', price: 299, color: '#fb923c' },
+  { id: 'crystal-flower', categories: ['casal', 'vip'], name: 'Flor de Cristal', icon: 'diamond', price: 399, color: '#22d3ee', badge: 'Novo' },
+  { id: 'rocket', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Super Foguete', icon: 'rocket', price: 499, color: '#8b5cf6', minWealthLevel: 3 },
+  { id: 'popcorn', categories: ['casal', 'vip', 'pet'], name: 'Pipoca de Ouro', icon: 'popcorn', price: 499, color: '#f59e0b', badge: 'Novo' },
+  { id: 'gold-trophy', categories: ['vip'], name: 'Troféu de Ouro', icon: 'crown', price: 599, color: '#f59e0b', badge: 'VIP' },
+  { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true, badge: 'Casal', minWealthLevel: 3 },
+  { id: 'gold-plane', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Aviãozinho de Ouro', icon: 'rocket', price: 1499, color: '#fbbf24', badge: 'VIP', minWealthLevel: 3 },
+  { id: 'castle', categories: ['exclusivos', 'vip', 'aristocracia', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true, badge: 'VIP', minWealthLevel: 3 },
+  { id: 'royal-crown', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Coroa Real', icon: 'crown', price: 1999, color: '#fbbf24', badge: 'VIP', minWealthLevel: 3 },
   // Presentes Lucky do Gemini (Gabriel, 2026-12-14): retorno FIXO
   // garantido por marcos de combo, sem sorte. Banco: migração 045.
-  { id: 'lucky-clover', categories: ['lucky', 'novos', 'pet'], name: 'Trevo de Cristal', icon: 'star', price: 10, color: '#22d3ee', badge: 'Lucky', lucky: true },
-  { id: 'lucky-star', categories: ['lucky', 'novos', 'pet'], name: 'Estrela da Sorte', icon: 'star', price: 50, color: '#f59e0b', badge: 'Lucky', lucky: true },
-  { id: 'lucky-chest', categories: ['lucky', 'novos', 'pet'], name: 'Baú Soberano', icon: 'castle', price: 250, color: '#a855f7', badge: 'Lucky', lucky: true },
+  { id: 'lucky-clover', categories: ['lucky'], name: 'Trevo de Cristal', icon: 'star', price: 10, color: '#22d3ee', badge: 'Lucky', lucky: true },
+  { id: 'lucky-star', categories: ['lucky', 'pet'], name: 'Estrela da Sorte', icon: 'star', price: 50, color: '#f59e0b', badge: 'Lucky', lucky: true },
+  { id: 'lucky-chest', categories: ['lucky', 'vip'], name: 'Baú Soberano', icon: 'castle', price: 250, color: '#a855f7', badge: 'Lucky', lucky: true },
+  // 6 presentes EXCLUSIVOS novos (Gabriel, 2026-12-14), arte do Gemini (Gabriel pediu, as SVG ficaram fracas). Preços PROPOSTOS em escada de status, aguardando confirmação.
+  // Trava: Aristocracia Lv.3+ nos quatro primeiros e Lv.5+ nos dois
+  // mais caros (proposta documentada). O banco só aceita os IDs novos
+  // depois da migração 046 (preparada, não aplicada) — sem ela o envio
+  // mostra o erro real do banco e nada é debitado.
+  { id: 'pet-yacht', categories: ['exclusivos', 'vip', 'pet'], name: 'Iate do Pet', icon: 'car', price: 799, color: '#06b6d4', badge: 'Novo', minWealthLevel: 3 },
+  { id: 'neon-limo', categories: ['exclusivos', 'vip'], name: 'Limousine Neon', icon: 'car', price: 1199, color: '#a855f7', badge: 'Novo', minWealthLevel: 3 },
+  { id: 'gold-helicopter', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Helicóptero de Ouro', icon: 'rocket', price: 1599, color: '#f59e0b', badge: 'Novo', minWealthLevel: 3 },
+  { id: 'pet-island', categories: ['exclusivos', 'vip', 'aristocracia', 'casal', 'pet'], name: 'Ilha do Pet', icon: 'castle', price: 2499, color: '#10b981', badge: 'Novo', minWealthLevel: 3 },
+  { id: 'sovereign-throne', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Trono do Soberano', icon: 'crown', price: 2999, color: '#fbbf24', badge: 'Novo', minWealthLevel: 5 },
+  { id: 'fallou-planet', categories: ['exclusivos', 'vip', 'aristocracia', 'pet'], name: 'Planeta Fallou', icon: 'star', price: 4999, color: '#8b5cf6', badge: 'Novo', minWealthLevel: 5 },
 ];
+
+/** Nível de Aristocracia exigido para enviar (0 = sem trava). */
+export function giftLockLevel(gift: GiftDef): number {
+  return gift.minWealthLevel ?? 0;
+}
+
+export function isGiftLocked(gift: GiftDef, wealthLevel: number): boolean {
+  return wealthLevel < giftLockLevel(gift);
+}
+
+/**
+ * Popularidade local: quantas unidades de cada presente ESTE usuário já
+ * mandou (neste aparelho). Alimenta a aba Popular — mais mandados
+ * primeiro; sem histórico, a ordem é a escada de preço.
+ */
+function popularityKey(uid: string): string {
+  return `fallou.giftSentCount.${uid}`;
+}
+
+export function loadGiftSendCounts(uid: string): Record<string, number> {
+  try {
+    const raw = localStorage.getItem(popularityKey(uid));
+    const parsed = raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+    const counts: Record<string, number> = {};
+    for (const g of GIFT_CATALOG) {
+      const n = Number(parsed[g.id]);
+      if (Number.isFinite(n) && n > 0) counts[g.id] = Math.floor(n);
+    }
+    return counts;
+  } catch {
+    return {};
+  }
+}
+
+export function recordGiftPopularity(uid: string, giftId: string, qty: number): void {
+  try {
+    const counts = loadGiftSendCounts(uid);
+    counts[giftId] = (counts[giftId] ?? 0) + Math.max(1, Math.floor(qty) || 1);
+    localStorage.setItem(popularityKey(uid), JSON.stringify(counts));
+  } catch {
+    // ignora — popularidade é só ordenação da aba Popular
+  }
+}
+
+/** Todos os presentes, mais mandados primeiro; empate/sem histórico = preço. */
+export function sortByPopularity(
+  gifts: GiftDef[],
+  counts: Record<string, number>,
+): GiftDef[] {
+  return [...gifts].sort(
+    (a, b) => (counts[b.id] ?? 0) - (counts[a.id] ?? 0) || a.price - b.price,
+  );
+}
 
 /** Ouros iniciais de uma conta nova. */
 export const STARTING_GOLD = 1000;
@@ -41,13 +110,12 @@ export const RECHARGE_OPTIONS = [100, 500, 1000, 5000];
 
 /** Categorias da caixa de presentes (ordem das abas; Bolsa é à parte). */
 export const GIFT_CATEGORIES: { id: GiftCategoryId; label: string }[] = [
-  { id: 'casal', label: 'Casal' },
-  { id: 'lucky', label: 'Lucky' },
-  { id: 'novos', label: 'Novos' },
-  { id: 'exclusivos', label: 'Exclusivos' },
+  { id: 'exclusivos', label: 'Exclusivo' },
+  { id: 'lucky', label: 'Sorte' },
+  { id: 'casal', label: 'Interação' },
   { id: 'vip', label: 'VIP' },
+  { id: 'pet', label: 'Fã-Clube' },
   { id: 'aristocracia', label: 'Aristocracia' },
-  { id: 'pet', label: 'Universo Pet' },
 ];
 
 /**

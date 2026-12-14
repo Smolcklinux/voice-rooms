@@ -271,6 +271,60 @@ const SOUNDS: Record<string, () => void> = {
       tone({ type: 'sine', freq: f, at: 0.3 + i * 0.12, dur: 0.45, vol: 0.28 }),
     );
   },
+  // Iate do Pet: buzina de navio + ondas + brilho.
+  'pet-yacht': () => {
+    tone({ type: 'sawtooth', freq: 174.61, at: 0, dur: 0.55, vol: 0.22 });
+    tone({ type: 'sawtooth', freq: 261.63, at: 0.05, dur: 0.5, vol: 0.16 });
+    noise({ at: 0.2, dur: 0.7, vol: 0.3, type: 'lowpass', freq: 900 });
+    [1567.98, 2093].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.55 + i * 0.12, dur: 0.45, vol: 0.26 }),
+    );
+  },
+  // Limousine Neon: motor grave subindo + buzina curta + neon.
+  'neon-limo': () => {
+    tone({ type: 'sawtooth', freq: 65.41, freqEnd: 196, at: 0, dur: 0.9, vol: 0.2 });
+    tone({ type: 'square', freq: 440, at: 0.75, dur: 0.16, vol: 0.14 });
+    tone({ type: 'square', freq: 554.37, at: 0.75, dur: 0.16, vol: 0.1 });
+    [1318.5, 1760].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.95 + i * 0.1, dur: 0.4, vol: 0.24 }),
+    );
+  },
+  // Helicóptero de Ouro: hélice ritmada subindo + fanfarra curta.
+  'gold-helicopter': () => {
+    for (let i = 0; i < 10; i++) {
+      noise({ at: i * 0.09, dur: 0.05, vol: 0.32, type: 'bandpass', freq: 500 + i * 160, q: 1.4 });
+    }
+    [783.99, 1046.5, 1318.5].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: 0.85 + i * 0.12, dur: 0.5, vol: 0.34 }),
+    );
+  },
+  // Ilha do Pet: mar calmo + ukulele alegre + passarinhos de cristal.
+  'pet-island': () => {
+    noise({ at: 0, dur: 1.1, vol: 0.26, type: 'lowpass', freq: 700 });
+    [523.25, 659.25, 783.99, 659.25, 1046.5].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: 0.15 + i * 0.16, dur: 0.42, vol: 0.32 }),
+    );
+    [2093, 2637, 2093].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.9 + i * 0.13, dur: 0.3, vol: 0.22 }),
+    );
+  },
+  // Trono do Soberano: fanfarra real grave + sinos.
+  'sovereign-throne': () => {
+    [261.63, 392, 523.25, 392, 659.25].forEach((f, i) =>
+      tone({ type: 'sawtooth', freq: f, at: i * 0.18, dur: 0.5, vol: 0.18 }),
+    );
+    [1046.5, 1318.5, 1567.98].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.9 + i * 0.14, dur: 0.6, vol: 0.3 }),
+    );
+  },
+  // Planeta Fallou: órbita espacial + coro de cristal subindo.
+  'fallou-planet': () => {
+    tone({ type: 'sine', freq: 196, freqEnd: 784, at: 0, dur: 1.2, vol: 0.3 });
+    noise({ at: 0.1, dur: 1.0, vol: 0.2, type: 'bandpass', freq: 400, freqEnd: 3200, q: 2 });
+    [1046.5, 1318.5, 1567.98, 2093, 2637].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: 0.55 + i * 0.14, dur: 0.65, vol: 0.32 }),
+    );
+  },
 };
 
 /**

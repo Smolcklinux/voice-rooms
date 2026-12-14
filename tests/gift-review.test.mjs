@@ -7,7 +7,7 @@ const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const gifts = read('src/lib/gifts.ts');
 const catalog = [...gifts.matchAll(/\{ id: '([\w-]+)', categories: \[([^\]]+)\].*?price: (\d+)/g)]
   .map((m) => ({ id: m[1], cats: m[2], price: Number(m[3]) }));
-assert.equal(catalog.length, 21, 'catálogo tem 21 presentes');
+assert.equal(catalog.length, 27, 'catálogo tem 27 presentes');
 
 const NEW = {
   'heart-balloon': 35, 'pet-cake': 149, 'shooting-star': 249,
@@ -17,19 +17,39 @@ for (const [id, price] of Object.entries(NEW)) {
   const def = catalog.find((g) => g.id === id);
   assert.ok(def, `${id} no catálogo`);
   assert.equal(def.price, price, `${id} custa ${price}`);
-  assert.match(def.cats, /'novos'/, `${id} aparece na aba Novos`);
-  assert.match(def.cats, /'pet'/, `${id} aparece em Universo Pet/Fã-Clube`);
+  assert.doesNotMatch(def.cats, /'novos'/, `${id} sem categoria genérica Novos`);
 }
-// Nenhum presente some de todas as abas (Exclusivo mostra todos; as
-// outras casam por categoria — todo presente tem categoria de aba).
+// Cada presente na sua categoria (Gabriel, 2026-12-14): Popular mostra
+// todos; Exclusivo só exclusivos; Sorte só Lucky de retorno fixo;
+// nenhum presente some de todas as abas de categoria.
 for (const g of catalog) {
-  assert.match(g.cats, /'(casal|lucky|novos|vip|aristocracia|pet)'/, `${g.id} tem aba`);
+  assert.match(g.cats, /'(casal|lucky|vip|exclusivos|pet)'/, `${g.id} tem aba de categoria`);
+  assert.doesNotMatch(g.cats, /'novos'/, `${g.id} sem Novos genérico`);
 }
+const exclusivos = catalog.filter((g) => g.cats.includes("'exclusivos'"));
+assert.equal(exclusivos.length, 11, 'aba Exclusivo tem 11 (5 antigos + 6 novos)');
+const sorte = catalog.filter((g) => g.cats.includes("'lucky'"));
+assert.deepEqual(sorte.map((g) => g.id).sort(), ['lucky-chest', 'lucky-clover', 'lucky-star'], 'Sorte só os 3 Lucky');
+// 6 exclusivos novos: preços propostos em escada e trava de nível.
+const EXCL = {
+  'pet-yacht': 799, 'neon-limo': 1199, 'gold-helicopter': 1599,
+  'pet-island': 2499, 'sovereign-throne': 2999, 'fallou-planet': 4999,
+};
+for (const [id, price] of Object.entries(EXCL)) {
+  const def = catalog.find((g) => g.id === id);
+  assert.ok(def, `${id} no catálogo`);
+  assert.equal(def.price, price, `${id} custa ${price}`);
+  assert.match(def.cats, /'exclusivos'/, `${id} na aba Exclusivo`);
+}
+assert.match(gifts, /'sovereign-throne'[^}]*minWealthLevel: 5/, 'Trono Lv.5+');
+assert.match(gifts, /'fallou-planet'[^}]*minWealthLevel: 5/, 'Planeta Lv.5+');
+assert.match(gifts, /export function sortByPopularity/, 'Popular ordena por envios');
+assert.match(gifts, /recordGiftPopularity/, 'histórico local de envios');
 // gold-plane é o exclusivo novo (Aristocracia Lv.3+); gold-trophy não.
 assert.match(catalog.find((g) => g.id === 'gold-plane').cats, /'exclusivos'/);
 assert.doesNotMatch(catalog.find((g) => g.id === 'gold-trophy').cats, /'exclusivos'/);
 
-// Arte e som para os 21
+// Arte e som para os 27
 const art = read('src/assets/giftArt.ts');
 const fx = read('src/lib/fx.ts');
 for (const g of catalog) {
@@ -45,8 +65,8 @@ const migCatalog = Object.fromEntries(
 );
 assert.deepEqual(
   migCatalog,
-  Object.fromEntries(catalog.filter((g) => !g.id.startsWith('lucky-')).map((g) => [g.id, g.price])),
-  'migração 043 bate com o catálogo sem os Lucky',
+  Object.fromEntries(catalog.filter((g) => !g.id.startsWith('lucky-') && !(g.id in EXCL)).map((g) => [g.id, g.price])),
+  'migração 043 bate com o catálogo sem Lucky e sem exclusivos novos',
 );
 const mig45 = read('supabase/migrations/045_presentes_lucky.sql');
 const mig45Catalog = Object.fromEntries(
@@ -54,9 +74,22 @@ const mig45Catalog = Object.fromEntries(
 );
 assert.deepEqual(
   mig45Catalog,
-  Object.fromEntries(catalog.map((g) => [g.id, g.price])),
-  'migração 045 bate com o catálogo inteiro',
+  Object.fromEntries(catalog.filter((g) => !(g.id in EXCL)).map((g) => [g.id, g.price])),
+  'migração 045 bate com o catálogo sem os exclusivos novos',
 );
+// Migração 046 (preparada, não aplicada): catálogo inteiro de 27;
+// rollback volta aos 21 da 045.
+const mig46 = read('supabase/migrations/046_presentes_exclusivos.sql');
+const mig46Catalog = Object.fromEntries(
+  [...mig46.matchAll(/"([\w-]+)": (\d+)/g)].map((m) => [m[1], Number(m[2])]),
+);
+assert.deepEqual(
+  mig46Catalog,
+  Object.fromEntries(catalog.map((g) => [g.id, g.price])),
+  'migração 046 bate com o catálogo inteiro',
+);
+const rollback46 = read('supabase/migrations/046_presentes_exclusivos_rollback.sql');
+assert.equal([...rollback46.matchAll(/"([\w-]+)": (\d+)/g)].length, 21, 'rollback 046 volta a 21');
 assert.match(mig, /NEW\.amount % \(catalog/, 'amount validado como múltiplo do preço');
 const rollback = read('supabase/migrations/043_mais_presentes_rollback.sql');
 assert.equal([...rollback.matchAll(/"([\w-]+)": (\d+)/g)].length, 12, 'rollback volta a 12');
@@ -83,8 +116,8 @@ assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'balão global no
 
 // Trava do exclusivo no ENVIO (não só na galeria): aba Presentes e
 // combo flutuante chamam sendGift direto.
-assert.match(room, /gift\.categories\.includes\('exclusivos'\) &&\s*\n?\s*levelFromXp\(loadWallet\(\)\.totalGiftSpent\)\.level < 3/, 'trava central no sendGift');
-assert.match(room, /Aristocracia Lv\.3\+/, 'aba Presentes mostra a trava');
+assert.match(room, /isGiftLocked\(gift, levelFromXp\(loadWallet\(\)\.totalGiftSpent\)\.level\)/, 'trava central no sendGift');
+assert.match(room, /Aristocracia Lv\.\{giftLockLevel\(g\)\}\+/, 'aba Presentes mostra a trava');
 // Destinatários validados antes de registrar qualquer um no banco.
 assert.match(room, /recipients\.some\(\(r\) => !validUid\(r\.meta\.uid\)\)/, 'valida todos antes do logGift');
 const sendGiftBody = room.slice(room.indexOf('const sendGift'));
@@ -117,5 +150,18 @@ assert.match(shop, /petGold \? spendGold\(price\) : spendCrystals\(price\)/, 'lo
 const backpack = read('src/components/AccessoriesPanel.tsx');
 assert.match(backpack, /frameRenewalGoldFor/, 'renovação de moldura em ouro');
 assert.match(read('src/lib/social.ts'), /category !== 'frame'/, 'moldura expirada fica na mochila');
+
+assert.match(sheet, /\{ id: 'popular', label: 'Popular', match: \(\) => true \}/, 'Popular mostra todos');
+assert.match(sheet, /label: 'Exclusivo', match: \(g\) => g\.categories\.includes\('exclusivos'\)/, 'Exclusivo só exclusivos');
+assert.match(sheet, /useState<TabId>\('popular'\)/, 'galeria abre na Popular');
+assert.match(sheet, /sortByPopularity\(inTab, loadGiftSendCounts\(myUid\)\)/, 'Popular por mais mandados');
+assert.match(room, /recordGiftPopularity\(profile\.uid, gift\.id/, 'envio alimenta a Popular');
+// Presente grande SEM vídeo também abre a cena em tela cheia depois do
+// voo (exclusivos novos 799..4.999 não podem só voar pequenininhos) e
+// a cena usa a arte real, nunca ícone genérico trocado.
+assert.match(room, /def\?\.video \|\| event\.price \* \(event\.qty \?\? 1\) >= 499/, 'grande sem vídeo abre tela cheia');
+const anim = read('src/components/GiftAnimation.tsx');
+assert.match(anim, /GIFT_ART\[def\.id\]/, 'cena grande usa a arte real do presente');
+assert.match(sheet, /\[tab, myUid, bagTotal, crystals\]/, 'Popular reordena ao mandar');
 
 console.log('gift-review: OK');

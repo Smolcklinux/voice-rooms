@@ -1,5 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { GIFT_CATALOG, loadGiftBag } from '../lib/gifts';
+import {
+  GIFT_CATALOG,
+  giftLockLevel,
+  isGiftLocked,
+  loadGiftBag,
+  loadGiftSendCounts,
+  sortByPopularity,
+} from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 import { loadGiftVideo } from '../lib/giftVideo';
 import { loadWallet } from '../lib/social';
@@ -12,8 +19,9 @@ import CurrencyIcon from './CurrencyIcon';
 /**
  * Galeria de presentes Fallou (design aprovado do Gemini, 2026-12-14):
  * abre na metade de baixo com a sala visível em cima, seletor "Para" com
- * fotos e seleção de várias pessoas, barra de nível real, abas Exclusivo/
- * Sorte/Interação/VIP/Fã-Clube/Mochila, mini prévia silenciosa, grade de
+ * fotos e seleção de várias pessoas, barra de nível real, abas Popular
+ * (todos, mais mandados primeiro)/Exclusivo (só exclusivos)/Sorte/
+ * Interação/VIP/Fã-Clube/Mochila, mini prévia silenciosa, grade de
  * 4 por linha com a foto bonita de cada presente, rodapé com saldo,
  * Recarregar, quantidade x1/x10/x100 e Enviar. Combo tocando (anel de
  * 3s) só em presente SEM vídeo — presente com vídeo envia uma vez e
@@ -42,10 +50,14 @@ interface GiftShopSheetProps {
   onClose: () => void;
 }
 
-type TabId = 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube' | 'mochila';
+type TabId = 'popular' | 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube' | 'mochila';
 
 const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
-  { id: 'exclusivo', label: 'Exclusivo', match: () => true },
+  // Popular (Gabriel, 2026-12-14): TODOS os presentes, mais mandados
+  // primeiro pelo histórico local; sem histórico, escada de preço.
+  { id: 'popular', label: 'Popular', match: () => true },
+  // Exclusivo: SÓ os exclusivos (antes mostrava todos).
+  { id: 'exclusivo', label: 'Exclusivo', match: (g) => g.categories.includes('exclusivos') },
   { id: 'sorte', label: 'Sorte', match: (g) => g.lucky === true },
   { id: 'interacao', label: 'Interação', match: (g) => g.categories.includes('casal') },
   {
@@ -80,7 +92,7 @@ export default function GiftShopSheet({
   onRecharge,
   onClose,
 }: GiftShopSheetProps) {
-  const [tab, setTab] = useState<TabId>('exclusivo');
+  const [tab, setTab] = useState<TabId>('popular');
   // Gabriel (2026-12-14): a mini prévia só aparece quando o usuário
   // seleciona um presente — nada de faixa fixa atrapalhando a loja.
   // Sem seleção, a galeria abre com a grade limpa.
@@ -102,7 +114,7 @@ export default function GiftShopSheet({
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
   const bagQty = gift ? (bag.find((b) => b.giftId === gift.id)?.qty ?? 0) : 0;
   const recipients = Math.max(0, selectedIds.length);
-  const locked = !!gift && !fromBag && gift.categories.includes('exclusivos') && wealthLevel < 3;
+  const locked = !!gift && !fromBag && isGiftLocked(gift, wealthLevel);
   const total = gift && !fromBag ? gift.price * qty * Math.max(1, recipients) : 0;
   const canSend =
     !!gift && recipients > 0 && !locked && !sending &&
@@ -115,11 +127,17 @@ export default function GiftShopSheet({
         .filter((b): b is { def: GiftDef; bagQty: number } => !!b.def);
     }
     const def = TABS.find((t) => t.id === tab);
-    return GIFT_CATALOG.filter((g) => def?.match(g))
-      .sort((a, b) => a.price - b.price)
-      .map((g) => ({ def: g, bagQty: 0 }));
+    const inTab = GIFT_CATALOG.filter((g) => def?.match(g));
+    const ordered =
+      tab === 'popular'
+        ? sortByPopularity(inTab, loadGiftSendCounts(myUid))
+        : inTab.sort((a, b) => a.price - b.price);
+    return ordered.map((g) => ({ def: g, bagQty: 0 }));
+    // crystals entra nas dependências: mandar um presente muda o saldo
+    // e a Popular reordena na hora (mais mandados primeiro), sem
+    // precisar fechar e reabrir a galeria.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, myUid, bagTotal]);
+  }, [tab, myUid, bagTotal, crystals]);
 
   // Mini prévia silenciosa: vídeo mudo em loop nos premium.
   useEffect(() => {
@@ -161,7 +179,7 @@ export default function GiftShopSheet({
       return;
     }
     if (locked) {
-      setNotice('Presente exclusivo: Aristocracia nível 3 ou mais.');
+      setNotice(`Presente exclusivo: Aristocracia nível ${giftLockLevel(gift)} ou mais.`);
       return;
     }
     if (!fromBag && crystals < total) {
@@ -368,7 +386,7 @@ export default function GiftShopSheet({
             <div className="grid auto-rows-fr grid-cols-4 items-stretch gap-2">
               {shown.map(({ def: g, bagQty: bq }) => {
                 const selected = selectedGift === g.id;
-                const isLocked = !fromBag && g.categories.includes('exclusivos') && wealthLevel < 3;
+                const isLocked = !fromBag && isGiftLocked(g, wealthLevel);
                 return (
                   <button
                     key={g.id}
@@ -408,7 +426,7 @@ export default function GiftShopSheet({
                         <>×{bq} na mochila</>
                       ) : isLocked ? (
                         <span className="flex items-center gap-1 text-[11px] font-black text-amber-300">
-                          <Icon name="lock" size={11} /> Lv.3+
+                          <Icon name="lock" size={11} /> Lv.{giftLockLevel(g)}+
                         </span>
                       ) : (
                         <>

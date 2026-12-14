@@ -170,6 +170,8 @@ export interface GiftDef {
   badge?: string;
   /** Presente Lucky de retorno fixo garantido por marcos de combo. */
   lucky?: boolean;
+  /** Nível de Aristocracia (riqueza) mínimo para enviar; ausente = sem trava. */
+  minWealthLevel?: number;
 }
 
 export interface GiftEvent {
