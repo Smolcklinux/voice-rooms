@@ -32,6 +32,7 @@ function loadCallModule(): Promise<CallModule> {
 import { formatVoiceDuration } from './components/VoicePlayer';
 import CallOverlay from './components/CallOverlay';
 import RoomInviteModal from './components/RoomInviteModal';
+import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
@@ -544,6 +545,32 @@ export default function App() {
       joinRoom(room, room.hostUid === profile?.uid);
     });
   };
+  /**
+   * Balão flutuante de presente grande: clique entra na sala onde o
+   * presente foi mandado (mesmo fluxo do convite/código). Sala privada
+   * de outra pessoa não entra e avisa; bloqueio/ban seguem no joinRoom.
+   */
+  const openAnnouncedRoom = (roomCode: string) => {
+    if (view.kind === 'room' && view.room.code === roomCode) {
+      setJoinNotice('Você já está nesta sala.');
+      window.setTimeout(() => setJoinNotice(''), 3000);
+      return;
+    }
+    void fetchRoomByCode(roomCode).then((room) => {
+      if (!room) {
+        setJoinNotice('Sala do presente não encontrada.');
+        window.setTimeout(() => setJoinNotice(''), 3000);
+        return;
+      }
+      if (room.isPrivate && room.hostUid !== profile?.uid && !isAppOwner(profile?.uid)) {
+        setJoinNotice('Essa sala é privada.');
+        window.setTimeout(() => setJoinNotice(''), 3000);
+        return;
+      }
+      joinRoom(room, room.hostUid === profile?.uid);
+    });
+  };
+
   const declineRoomInvite = () => {
     const inv = roomInvites[0];
     if (!inv) return;
@@ -993,6 +1020,12 @@ export default function App() {
             onJoinRoom={joinRoom}
           />
         </Suspense>
+        <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+        {joinNotice && (
+          <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+            {joinNotice}
+          </div>
+        )}
         <CallOverlay
           call={callUi}
           audioRef={remoteAudioRef}
@@ -1126,6 +1159,7 @@ export default function App() {
           <span className="toast-timer block h-1 bg-brand" />
         </div>
       )}
+      <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (
         <RoomInviteModal

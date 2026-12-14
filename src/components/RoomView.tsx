@@ -3,6 +3,7 @@ import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } 
 import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
 import { GIFT_CATALOG, consumeBagGift } from '../lib/gifts';
+import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
@@ -1534,6 +1535,25 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       if (room.dbId) {
         void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price * count);
       }
+    }
+    // Balão flutuante global (Gabriel, 2026-12-13): presente de animação
+    // maior anuncia em todo o app — foto/nome de quem mandou e de quem
+    // recebeu, clique entra nesta sala. Um anúncio por envio (o alvo
+    // principal), mesmo no presente para todos no palco.
+    if (isBigGiftAnnouncement(gift.id, count)) {
+      announceBigGift({
+        id: randomUid(),
+        fromUid: profile.uid,
+        fromName: profile.name,
+        fromAvatarUrl: profile.avatarUrl,
+        toUid: targetPeer.meta.uid,
+        toName: targetPeer.meta.name,
+        toAvatarUrl: targetPeer.meta.avatarUrl,
+        giftId: gift.id,
+        qty: count,
+        roomCode: room.code,
+        at: Date.now(),
+      });
     }
     // Push (item 10): avisa quem recebeu o presente (best-effort).
     void notifyUser(targetPeer.meta.uid, profile.uid, 'gift', {

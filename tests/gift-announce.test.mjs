@@ -1,0 +1,55 @@
+// Regressão balão flutuante global + presente em tela cheia limpa (2026-12-13).
+import { readFileSync, existsSync } from 'node:fs';
+import assert from 'node:assert';
+const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
+const lib = read('src/lib/giftAnnounce.ts');
+const balloon = read('src/components/GiftAnnounceBalloon.tsx');
+const overlay = read('src/components/GiftOverlay.tsx');
+const app = read('src/App.tsx');
+const room = read('src/components/RoomView.tsx');
+const css = read('src/index.css');
+
+// Critério: vídeo ou total 499+ anuncia; presente comum não
+assert.match(lib, /if \(def\.video\) return true/, 'presente em vídeo anuncia');
+assert.match(lib, /GIFT_ANNOUNCE_MIN_TOTAL = 499/, 'presente caro anuncia');
+assert.match(lib, /isBigGiftAnnouncement\(giftId, qty\)/, 'sanitização revalida o critério');
+
+// Sanitização do payload da nuvem
+assert.match(lib, /safeImageUrl\(m\.fromAvatarUrl\)/, 'foto de quem mandou validada');
+assert.match(lib, /safeImageUrl\(m\.toAvatarUrl\)/, 'foto de quem recebeu validada');
+assert.match(lib, /\^\[A-Z0-9\]\{4,8\}\$/, 'código da sala validado');
+assert.match(lib, /now - at > 120_000/, 'evento velho descartado');
+assert.match(lib, /cleanText\(m\.fromName, 24\)/, 'nome cortado');
+
+// Transporte: broadcast global, sem tabela nova, sem duplicar no remetente
+assert.match(lib, /'fallou-gift-announce'/, 'canal global próprio');
+assert.match(lib, /broadcast: \{ self: false \}/, 'remetente não recebe o próprio broadcast');
+assert.match(lib, /LOCAL_ANNOUNCE_EVENT/, 'remetente vê o balão local na hora');
+assert.doesNotMatch(lib, /\.from\(/, 'sem tabela nova, só broadcast');
+
+// Balão: fila, anti-spam, dedupe, clique entra na sala
+assert.match(balloon, /SENDER_COOLDOWN_MS = 15_000/, 'anti-spam por remetente');
+assert.match(balloon, /seenRef\.current\.has\(ann\.id\)/, 'evento repetido não mostra duas vezes');
+assert.match(balloon, /MAX_QUEUE = 5/, 'fila limitada');
+assert.match(balloon, /onOpenRoom\(current\.roomCode\)/, 'clique entra na sala do presente');
+assert.match(balloon, /mandou um/, 'texto do balão');
+assert.match(css, /@keyframes gift-announce-fly/, 'voo da direita para a esquerda');
+assert.match(css, /translateX\(100vw\)/, 'entra pela direita');
+assert.match(css, /prefers-reduced-motion: reduce/, 'movimento reduzido respeitado');
+
+// App: balão em todas as abas e dentro da sala; privada não entra
+assert.ok((app.match(/<GiftAnnounceBalloon/g) ?? []).length >= 2, 'balão no lobby e na sala');
+assert.match(app, /room\.isPrivate && room\.hostUid !== profile\?\.uid/, 'sala privada barrada com aviso');
+assert.match(app, /fetchRoomByCode\(roomCode\)/, 'clique busca a sala pelo código');
+
+// Sala: anuncia só presente grande, um anúncio por envio
+assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'só presente grande anuncia');
+assert.match(room, /announceBigGift\(/, 'anúncio disparado no envio');
+
+// Overlay: tela cheia limpa, sem janela e sem nada na frente
+assert.match(overlay, /fixed inset-0 z-\[80\] bg-black/, 'tela cheia de verdade');
+assert.doesNotMatch(overlay, /rounded-\[32px\]/, 'sem janela/cartão');
+assert.doesNotMatch(overlay, /enviou .* para/, 'sem nome feio por cima da animação');
+assert.doesNotMatch(overlay, /Combo x/, 'sem selo de combo por cima');
+assert.match(overlay, /object-cover/, 'vídeo cobre a tela inteira');
+console.log('gift-announce: OK');

@@ -1,0 +1,148 @@
+import { GIFT_CATALOG } from './gifts';
+import { getSupabase } from './supabase';
+import { cleanText, isValidUid, safeImageUrl } from './wireGuard';
+
+/**
+ * Balão flutuante global de presente grande (pedido do Gabriel, 2026-12-13):
+ * quando um presente de animação maior é enviado, um balão passa voando no
+ * topo da tela em TODO o app e em TODAS as salas — foto + nome de quem
+ * mandou, "mandou um {presente} para", foto + nome de quem recebeu — e o
+ * clique leva para a sala onde o presente foi mandado.
+ *
+ * Critério de "animação maior": os presentes em VÍDEO (Castelo, Alianças,
+ * Buquê, Pet DJ) e qualquer presente cujo total enviado seja 499+ ouros
+ * (Super Foguete, combos grandes). Presente comum não anuncia — é o que
+ * mantém o balão raro e especial, sem virar spam.
+ *
+ * Transporte: Supabase Realtime BROADCAST num canal global próprio
+ * (fallou-gift-announce), sem tabela nova. O tópico é o MESMO para todos
+ * (broadcast só chega em quem está no mesmo tópico); o canal é singleton
+ * neste módulo para nunca assinar duas vezes. Quem envia mostra o balão
+ * localmente na hora (evento local) e o broadcast usa self:false, então
+ * não duplica. Payload recebido é sanitizado e limitado aqui.
+ */
+
+export interface GiftAnnouncement {
+  id: string;
+  fromUid: string;
+  fromName: string;
+  fromAvatarUrl?: string;
+  toUid: string;
+  toName: string;
+  toAvatarUrl?: string;
+  giftId: string;
+  /** Nome vem do catálogo (nunca do payload) — quem recebe resolve. */
+  qty: number;
+  roomCode: string;
+  at: number;
+}
+
+export const GIFT_ANNOUNCE_MIN_TOTAL = 499;
+const CHANNEL_TOPIC = 'fallou-gift-announce';
+const EVENT_NAME = 'gift-announce';
+export const LOCAL_ANNOUNCE_EVENT = 'fallou:gift-announce-local';
+
+/** Presente de animação maior anuncia no balão global? */
+export function isBigGiftAnnouncement(giftId: string, qty = 1): boolean {
+  const def = GIFT_CATALOG.find((g) => g.id === giftId);
+  if (!def) return false;
+  if (def.video) return true;
+  const count = Math.max(1, Math.min(100, Math.floor(qty) || 1));
+  return def.price * count >= GIFT_ANNOUNCE_MIN_TOTAL;
+}
+
+/**
+ * Sanitiza um anúncio vindo da nuvem (ou local). Qualquer campo fora do
+ * padrão descarta o anúncio inteiro: presente fora do catálogo, presente
+ * que não é "grande", código de sala inválido, nome vazio, evento velho
+ * (mais de 2 min) ou do futuro. Fotos só dos hosts esperados.
+ */
+export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAnnouncement | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const m = raw as Record<string, unknown>;
+  const id = cleanText(m.id, 64);
+  if (!id) return null;
+  if (!isValidUid(m.fromUid) || !isValidUid(m.toUid)) return null;
+  const giftId = typeof m.giftId === 'string' ? m.giftId : '';
+  const qty =
+    typeof m.qty === 'number' && Number.isFinite(m.qty)
+      ? Math.max(1, Math.min(100, Math.floor(m.qty)))
+      : 1;
+  if (!isBigGiftAnnouncement(giftId, qty)) return null;
+  const roomCode = typeof m.roomCode === 'string' ? m.roomCode.trim().toUpperCase() : '';
+  if (!/^[A-Z0-9]{4,8}$/.test(roomCode)) return null;
+  const at = typeof m.at === 'number' && Number.isFinite(m.at) ? m.at : 0;
+  if (!at || now - at > 120_000 || at - now > 30_000) return null;
+  const fromName = cleanText(m.fromName, 24);
+  const toName = cleanText(m.toName, 24);
+  if (!fromName || !toName) return null;
+  return {
+    id,
+    fromUid: m.fromUid,
+    fromName,
+    fromAvatarUrl: safeImageUrl(m.fromAvatarUrl),
+    toUid: m.toUid,
+    toName,
+    toAvatarUrl: safeImageUrl(m.toAvatarUrl),
+    giftId,
+    qty,
+    roomCode,
+    at,
+  };
+}
+
+/* ---------------- canal global (singleton) ---------------- */
+
+type Listener = (ann: GiftAnnouncement) => void;
+
+let channel: ReturnType<NonNullable<ReturnType<typeof getSupabase>>['channel']> | null = null;
+let subscribed = false;
+const listeners = new Set<Listener>();
+
+function ensureChannel() {
+  const sb = getSupabase();
+  if (!sb) return null;
+  if (!channel) {
+    channel = sb.channel(CHANNEL_TOPIC, {
+      config: { broadcast: { self: false } },
+    });
+    channel.on('broadcast', { event: EVENT_NAME }, (msg) => {
+      const ann = sanitizeGiftAnnouncement((msg as { payload?: unknown }).payload);
+      if (!ann) return;
+      for (const fn of [...listeners]) fn(ann);
+    });
+  }
+  if (!subscribed) {
+    subscribed = true;
+    channel.subscribe();
+  }
+  return channel;
+}
+
+/** Assina os anúncios globais. Retorna a função para cancelar. */
+export function subscribeGiftAnnouncements(fn: Listener): () => void {
+  listeners.add(fn);
+  ensureChannel();
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/**
+ * Anuncia um presente grande: mostra o balão neste aparelho na hora
+ * (confirmação bonita para quem enviou) e transmite para todo o app.
+ * Sem Supabase configurado, fica só o balão local — nunca quebra.
+ */
+export function announceBigGift(ann: GiftAnnouncement): void {
+  const clean = sanitizeGiftAnnouncement(ann);
+  if (!clean) return;
+  try {
+    window.dispatchEvent(new CustomEvent(LOCAL_ANNOUNCE_EVENT, { detail: clean }));
+  } catch {
+    // ignora
+  }
+  const ch = ensureChannel();
+  if (ch) {
+    void ch.send({ type: 'broadcast', event: EVENT_NAME, payload: clean }).catch(() => undefined);
+  }
+}
