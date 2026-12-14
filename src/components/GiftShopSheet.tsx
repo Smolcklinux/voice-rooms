@@ -1,16 +1,20 @@
-import { useState } from 'react';
-import { GIFT_CATALOG, GIFT_CATEGORIES, loadGiftBag } from '../lib/gifts';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { GIFT_CATALOG, loadGiftBag } from '../lib/gifts';
+import { GIFT_ART } from '../assets/giftArt';
+import { loadGiftVideo } from '../lib/giftVideo';
 import { loadWallet } from '../lib/social';
 import { levelFromXp } from '../lib/level';
-import type { GiftCategoryId } from '../lib/types';
+import type { GiftDef } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
-import { GiftAnimation } from './GiftAnimation';
+import Pet from './Pet';
 
 /**
- * Caixa de presentes Fallou 2026 (layout aprovado): bottom sheet sobre a
- * sala, destinatário, abas Casal/Lucky/Novos/Exclusivos/VIP/Aristocracia/
- * Universo Pet/Bolsa, grade 3 colunas com raridade, combos x1/x10/x100
- * (multiplicam custo e envio), saldo de ouros e Enviar dourado pulsante.
+ * Galeria de presentes Fallou (design aprovado do Gemini, 2026-12-14):
+ * abre na metade de baixo com a sala visível em cima, seletor "Para" com
+ * fotos e seleção de várias pessoas, barra de nível real, abas Exclusivo/
+ * Sorte/Interação/VIP/Fã-Clube/Mochila, mini prévia silenciosa, grade de
+ * 4 por linha com a foto bonita de cada presente, rodapé com saldo,
+ * Recarregar, quantidade x1/x10/x100, Enviar e Combo tocando (anel de 3s).
  */
 export interface GiftTarget {
   peerId: string;
@@ -22,221 +26,436 @@ export interface GiftTarget {
 interface GiftShopSheetProps {
   gold: number;
   myUid: string;
-  target: GiftTarget | null;
+  /** XP real do usuário (barra de nível). */
+  xp: number;
   stagePeers: GiftTarget[];
-  onSelectTarget: (peerId: string) => void;
-  onSend: (giftId: string, qty: number, fromBag?: boolean) => void;
+  selectedIds: string[];
+  onToggleTarget: (peerId: string) => void;
+  onSelectAllTargets: () => void;
+  /** Devolve true se enviou (false = saldo/banco recusou, nada debitado). */
+  onSend: (giftId: string, qty: number, fromBag: boolean, comboTap: boolean) => Promise<boolean>;
   onRecharge: () => void;
   onClose: () => void;
 }
 
-const QUANTITIES = [1, 10, 100];
+type TabId = 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube' | 'mochila';
 
-function giftRarity(price: number): { label: string; cls: string } {
-  if (price >= 999) return { label: 'LUXO', cls: 'rarity-lendario' };
-  if (price >= 299) return { label: 'ÉPICO', cls: 'rarity-epico' };
-  if (price >= 99) return { label: 'RARO', cls: 'rarity-raro' };
-  return { label: 'COMUM', cls: 'bg-panel2 text-mist ring-1 ring-[var(--fallou-border)]' };
+const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
+  { id: 'exclusivo', label: 'Exclusivo', match: () => true },
+  { id: 'sorte', label: 'Sorte', match: (g) => g.categories.includes('lucky') },
+  { id: 'interacao', label: 'Interação', match: (g) => g.categories.includes('casal') },
+  {
+    id: 'vip',
+    label: 'VIP',
+    match: (g) => g.categories.includes('vip') || g.categories.includes('aristocracia'),
+  },
+  { id: 'fa-clube', label: 'Fã-Clube', match: (g) => g.categories.includes('pet') },
+  { id: 'mochila', label: 'Mochila', match: () => false },
+];
+
+const QUANTITIES = [1, 10, 100];
+const COMBO_WINDOW_MS = 3000;
+
+function badgeCls(badge: string): string {
+  if (badge === 'Novo') return 'bg-emerald-500 text-white';
+  if (badge === 'VIP') return 'bg-gradient-to-r from-solargold to-solargoldsoft text-inkdeep';
+  if (badge === 'Lendário') return 'bg-orange-500 text-white';
+  if (badge === 'Épico') return 'bg-brand text-white';
+  if (badge === 'Raro') return 'bg-sky-500 text-white';
+  if (badge === 'Casal') return 'bg-pink-500 text-white';
+  return 'bg-panel2 text-mist';
 }
 
 export default function GiftShopSheet({
   gold,
   myUid,
-  target,
+  xp,
   stagePeers,
-  onSelectTarget,
+  selectedIds,
+  onToggleTarget,
+  onSelectAllTargets,
   onSend,
   onRecharge,
   onClose,
 }: GiftShopSheetProps) {
-  const [selectedGift, setSelectedGift] = useState<string | null>('castle');
+  const [tab, setTab] = useState<TabId>('exclusivo');
+  const [selectedGift, setSelectedGift] = useState<string>('kiss');
   const [qty, setQty] = useState(1);
-  const [tab, setTab] = useState<GiftCategoryId | 'bolsa'>('pet');
+  const [notice, setNotice] = useState('');
+  const [sending, setSending] = useState(false);
+  const [combo, setCombo] = useState<{ count: number; endsAt: number } | null>(null);
+  const [comboLeft, setComboLeft] = useState(0);
+  const [previewVideo, setPreviewVideo] = useState('');
+  const comboRef = useRef(combo);
+  comboRef.current = combo;
+
   const bag = loadGiftBag(myUid);
+  const bagTotal = bag.reduce((a, b) => a + b.qty, 0);
+  const level = levelFromXp(xp);
   const wealthLevel = levelFromXp(loadWallet().totalGiftSpent).level;
-  const exclusiveLocked = (cats: string[]) => cats.includes('exclusivos') && wealthLevel < 3;
+  const fromBag = tab === 'mochila';
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
-  const fromBag = tab === 'bolsa';
-  const recipients = target?.peerId === 'all' ? Math.max(1, stagePeers.length) : 1;
-  const total = gift && !fromBag ? gift.price * qty * recipients : 0;
-  const shown =
-    tab === 'bolsa'
-      ? bag
-          .map((b) => ({ def: GIFT_CATALOG.find((g) => g.id === b.giftId), qty: b.qty, from: b.from }))
-          .filter((b) => b.def)
-      : GIFT_CATALOG.filter((g) => g.categories.includes(tab)).map((def) => ({
-          def,
-          qty: 0,
-          from: '',
+  const bagQty = gift ? (bag.find((b) => b.giftId === gift.id)?.qty ?? 0) : 0;
+  const recipients = Math.max(0, selectedIds.length);
+  const locked = !!gift && !fromBag && gift.categories.includes('exclusivos') && wealthLevel < 3;
+  const total = gift && !fromBag ? gift.price * qty * Math.max(1, recipients) : 0;
+  const canSend =
+    !!gift && recipients > 0 && !locked && !sending &&
+    (fromBag ? bagQty >= recipients : gold >= total);
+
+  const shown = useMemo(() => {
+    if (tab === 'mochila') {
+      return bag
+        .map((b) => ({ def: GIFT_CATALOG.find((g) => g.id === b.giftId), bagQty: b.qty }))
+        .filter((b): b is { def: GiftDef; bagQty: number } => !!b.def);
+    }
+    const def = TABS.find((t) => t.id === tab);
+    return GIFT_CATALOG.filter((g) => def?.match(g))
+      .sort((a, b) => a.price - b.price)
+      .map((g) => ({ def: g, bagQty: 0 }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, myUid, bagTotal]);
+
+  // Mini prévia silenciosa: vídeo mudo em loop nos premium.
+  useEffect(() => {
+    setPreviewVideo('');
+    if (!gift?.video) return;
+    const load = loadGiftVideo(gift.id);
+    if (!load) return;
+    let alive = true;
+    void load.then((src) => {
+      if (alive) setPreviewVideo(src);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [gift?.id, gift?.video]);
+
+  // Anel do Combo: conta 3s; zerar volta o botão para Enviar.
+  useEffect(() => {
+    if (!combo) return;
+    const tick = () => {
+      const left = comboRef.current ? comboRef.current.endsAt - Date.now() : 0;
+      setComboLeft(Math.max(0, left));
+      if (left <= 0) setCombo(null);
+    };
+    tick();
+    const t = window.setInterval(tick, 80);
+    return () => window.clearInterval(t);
+  }, [combo?.endsAt]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const resetCombo = () => setCombo(null);
+
+  const doSend = async (comboTap: boolean) => {
+    if (!gift || sending) return;
+    if (recipients === 0) {
+      setNotice('Escolha quem vai receber o presente.');
+      return;
+    }
+    if (locked) {
+      setNotice('Presente exclusivo: Aristocracia nível 3 ou mais.');
+      return;
+    }
+    if (!fromBag && gold < total) {
+      setNotice(`Ouros insuficientes: precisa de ${total.toLocaleString('pt-BR')} e você tem ${gold.toLocaleString('pt-BR')}.`);
+      return;
+    }
+    if (fromBag && bagQty < recipients) {
+      setNotice(`Sua mochila tem ${bagQty} deste presente e você escolheu ${recipients} pessoas.`);
+      return;
+    }
+    setSending(true);
+    try {
+      const ok = await onSend(gift.id, fromBag ? 1 : qty, fromBag, comboTap);
+      if (ok) {
+        setNotice('');
+        setCombo((cur) => ({
+          count: (comboTap && cur ? cur.count : 0) + (fromBag ? 1 : qty),
+          endsAt: Date.now() + COMBO_WINDOW_MS,
         }));
+      } else if (!comboTap) {
+        setNotice('Não consegui enviar agora — nada foi debitado.');
+      }
+    } finally {
+      setSending(false);
+    }
+  };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/70" onClick={onClose}>
-      <div
-        className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-t-[28px] bg-[#101623] px-4 pb-5 pt-2 ring-1 ring-[var(--fallou-border)]"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-paper/25" aria-hidden="true" />
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-sm text-mist">Enviar Presente para:</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {stagePeers.length === 0 && (
-                <span className="text-sm font-bold text-paper">Ninguém no palco ainda.</span>
-              )}
-              {stagePeers.length > 1 && (
-                <button
-                  onClick={() => onSelectTarget('all')}
-                  className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${target?.peerId === 'all' ? 'bg-gradient-to-r from-brand to-branddeep text-white ring-brand' : 'bg-panel text-paper ring-[var(--fallou-border)]'}`}
-                >
-                  Todos no palco
-                </button>
-              )}
-              {stagePeers.map((p) => (
-                <button
-                  key={p.peerId}
-                  onClick={() => onSelectTarget(p.peerId)}
-                  className={`flex items-center gap-2 rounded-full py-1.5 pl-1.5 pr-3 text-xs font-bold ring-1 active:scale-95 ${
-                    target?.peerId === p.peerId
-                      ? 'bg-panel2 text-white ring-brand shadow-[0_0_16px_rgba(139,92,246,0.4)]'
-                      : 'bg-panel text-paper ring-[var(--fallou-border)]'
-                  }`}
-                >
-                  <AvatarBadge name={p.name} color={p.color} size={26} fontSize={11} imageUrl={p.avatarUrl} />
-                  {p.name}
-                </button>
-              ))}
-            </div>
-          </div>
+    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-label="Galeria de presentes">
+      {/* topo transparente: a sala continua visível; tocar fecha */}
+      <button className="absolute inset-x-0 top-0 h-[42dvh] cursor-default" onClick={onClose} aria-label="Fechar galeria" />
+      <div className="relative flex h-[58dvh] w-full max-w-md animate-pop-in flex-col rounded-t-[24px] bg-[#0d1220]/97 shadow-[0_-18px_50px_rgba(0,0,0,0.65)] ring-1 ring-[var(--fallou-border)] backdrop-blur">
+        <div className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-paper/25" aria-hidden="true" />
+        <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-1.5">
+          <Pet size={30} />
+          <h2 className="text-[17px] font-black text-paper">Presentes Fallou</h2>
           <button
             onClick={onClose}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Fechar"
           >
-            <Icon name="close" size={18} />
+            <Icon name="close" size={16} />
           </button>
         </div>
 
-        {/* categorias */}
-        <div className="ux-snap-x -mx-1 mt-4 flex gap-2 overflow-x-auto px-1 pb-1">
-          {[...GIFT_CATEGORIES, { id: 'bolsa' as const, label: 'Bolsa' }].map((c) => (
+        {/* Para: fotos + seleção de várias pessoas */}
+        <div className="flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1.5">
+          <span className="shrink-0 text-xs font-bold text-mist">Para</span>
+          {stagePeers.length === 0 && (
+            <span className="text-xs font-bold text-paper">Ninguém no palco ainda.</span>
+          )}
+          {stagePeers.map((p) => {
+            const on = selectedIds.includes(p.peerId);
+            return (
+              <button
+                key={p.peerId}
+                onClick={() => {
+                  onToggleTarget(p.peerId);
+                  resetCombo();
+                }}
+                aria-pressed={on}
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl py-1 pl-1 pr-2.5 text-xs font-bold ring-1 active:scale-95 ${
+                  on
+                    ? 'bg-solargold/15 text-paper ring-solargold shadow-[0_0_14px_rgba(245,158,11,0.35)]'
+                    : 'bg-panel text-mist ring-[var(--fallou-border)]'
+                }`}
+              >
+                <span className={`flex h-4 w-4 items-center justify-center rounded-[5px] ${on ? 'bg-solargold text-inkdeep' : 'ring-1 ring-paper/35'}`}>
+                  {on && <Icon name="check" size={11} />}
+                </span>
+                <AvatarBadge name={p.name} color={p.color} size={22} fontSize={10} imageUrl={p.avatarUrl} />
+                <span className="max-w-[92px] truncate">{p.name}</span>
+              </button>
+            );
+          })}
+          {stagePeers.length > 1 && (
             <button
-              key={c.id}
               onClick={() => {
-                setTab(c.id);
-                setSelectedGift(null);
+                onSelectAllTargets();
+                resetCombo();
               }}
-              className={`fallou-chip flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-xs font-bold ring-1 active:scale-95 ${
-                tab === c.id
-                  ? 'fallou-chip-active text-white ring-brand/60'
-                  : 'bg-panel text-mist ring-[var(--fallou-border)]'
-              }`}
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-panel px-2.5 py-1.5 text-xs font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
             >
-              {c.id === 'pet' && <Icon name="paw" size={14} />}
-              {c.label}
-              {c.id === 'bolsa' && bag.length > 0 ? ` (${bag.reduce((a, b) => a + b.qty, 0)})` : ''}
+              <Icon name="plus" size={13} /> Selecionar Todos
+            </button>
+          )}
+        </div>
+
+        {/* barra de nível real */}
+        <div className="mx-4 flex shrink-0 items-center gap-2 rounded-xl bg-panel/80 px-2.5 py-1.5 ring-1 ring-[var(--fallou-border)]">
+          <span className="shrink-0 rounded-full bg-gradient-to-r from-brand to-voicecyan px-2 py-0.5 text-[10px] font-black text-white">
+            Nív. {level.level}
+          </span>
+          <span className="shrink-0 text-[11px] font-bold text-mist">
+            {level.xpInto.toLocaleString('pt-BR')} / {level.xpNeeded.toLocaleString('pt-BR')} EXP para Nív. {level.level + 1}
+          </span>
+          <span className="h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-inkdeep">
+            <span
+              className="block h-full rounded-full bg-gradient-to-r from-brand via-[#a855f7] to-voicecyan transition-all"
+              style={{ width: `${level.pct}%` }}
+            />
+          </span>
+        </div>
+
+        {/* abas */}
+        <div className="flex shrink-0 items-center gap-4 overflow-x-auto border-b border-[var(--fallou-border)] px-4 pt-2">
+          {TABS.map((t) => (
+            <button
+              key={t.id}
+              onClick={() => {
+                setTab(t.id);
+                resetCombo();
+                setNotice('');
+              }}
+              className={`relative flex shrink-0 items-center gap-1.5 pb-2 text-[13px] font-bold active:scale-95 ${
+                tab === t.id ? 'text-paper' : 'text-mist'
+              } ${t.id === 'mochila' ? 'ml-auto' : ''}`}
+            >
+              {t.id === 'mochila' && <Icon name="gift" size={15} />}
+              {t.label}
+              {t.id === 'mochila' && bagTotal > 0 ? ` (${bagTotal})` : ''}
+              {tab === t.id && (
+                <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-gradient-to-r from-solargold to-solargoldsoft" />
+              )}
             </button>
           ))}
         </div>
 
-        {tab === 'bolsa' && shown.length === 0 && (
-          <p className="mt-4 rounded-2xl bg-panel px-4 py-5 text-center text-sm leading-relaxed text-faint/70">
-            Sua bolsa está vazia. Presentes que você ganhar em eventos do app
-            caem aqui — e enviar da bolsa é de graça.
-          </p>
-        )}
-
-        {/* grade 3 colunas com raridade */}
-        <div className="mt-3 grid grid-cols-3 gap-2.5">
-          {shown.map(({ def: g, qty: bagQty }) => {
-            if (!g) return null;
-            const rarity = giftRarity(g.price);
-            const selected = selectedGift === g.id;
-            return (
-              <button
-                key={g.id}
-                onClick={() => setSelectedGift(g.id)}
-                disabled={!target || (!fromBag && exclusiveLocked(g.categories))}
-                className={`gift-card-3d relative flex flex-col items-center overflow-hidden rounded-[18px] pb-2.5 ring-1 transition active:scale-95 disabled:opacity-40 ${
-                  selected
-                    ? 'gift-card-3d-selected ring-solargold'
-                    : 'ring-[var(--fallou-border)]'
-                }`}
-              >
-                <span className={`rarity-badge ${rarity.cls} absolute left-0 top-0 z-10 rounded-br-xl rounded-tl-[18px]`}>
-                  {rarity.label}
+        {/* mini prévia silenciosa */}
+        {gift && (
+          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 items-center overflow-hidden rounded-2xl bg-gradient-to-r from-panel via-[#1a1430] to-solargold/20 ring-1 ring-solargold/35">
+            <span className="z-10 flex items-center gap-2 px-3">
+              <Icon name="volumeOff" size={18} className="text-mist" />
+              <span>
+                <span className="block text-[13px] font-black leading-tight text-paper">Mini Prévia (Silenciosa)</span>
+                <span className="block text-[11px] leading-tight text-mist">
+                  {gift.name} voa até quem receber
                 </span>
-                {g.video && (
-                  <span className="absolute right-0 top-0 z-10 flex items-center gap-1 rounded-bl-xl rounded-tr-[18px] bg-gradient-to-r from-brand to-branddeep px-2 py-1 text-[9px] font-black uppercase tracking-wide text-white shadow-[0_4px_14px_rgba(124,58,237,0.55)]">
-                    <Icon name="play" size={9} /> Vídeo
-                  </span>
-                )}
-                <span className="relative block h-[86px] w-full overflow-hidden">
-                  <GiftAnimation giftId={g.id} preview />
-                </span>
-                <span className="mt-1 px-1 text-center text-[12px] font-black leading-tight text-paper">{g.name}</span>
-                {!fromBag && exclusiveLocked(g.categories) && (
-                  <span className="text-[10px] font-bold text-amber-300">Aristocracia Lv.3+</span>
-                )}
-                <span className="mt-0.5 flex items-center gap-1 text-[11px] font-bold text-mist">
-                  {fromBag ? (
-                    <>×{bagQty} na bolsa</>
-                  ) : (
-                    <>
-                      <Icon name="coins" size={12} className="text-solargoldsoft" />
-                      {g.price.toLocaleString('pt-BR')} Ouros
-                    </>
-                  )}
-                </span>
-                {selected && rarity.label === 'LUXO' && (
-                  <span className="rarity-badge rarity-lendario mt-1.5">LUXO • Especial</span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* rodapé: saldo + combo + enviar dourado */}
-        <div className="mt-4 flex flex-wrap items-center gap-3 border-t border-[var(--fallou-border)] pt-4">
-          <div>
-            <p className="text-sm font-bold text-paper">
-              Saldo: <span className="text-solargoldsoft">{gold.toLocaleString('pt-BR')} Ouros</span>
-            </p>
-            <button onClick={onRecharge} className="text-xs font-semibold text-mist underline underline-offset-2 active:scale-95">
-              Recarregar Ouros
-            </button>
+              </span>
+            </span>
+            <span className="gift-preview-stage absolute inset-y-0 right-8 flex items-center">
+              {gift.video && previewVideo ? (
+                <video
+                  src={previewVideo}
+                  autoPlay
+                  muted
+                  loop
+                  playsInline
+                  className="h-[64px] w-[64px] rounded-xl object-cover ring-1 ring-paper/20"
+                  aria-label={`Prévia silenciosa de ${gift.name}`}
+                />
+              ) : (
+                <img
+                  src={GIFT_ART[gift.id]}
+                  alt={gift.name}
+                  className="gift-preview-float h-[62px] w-[62px] rounded-xl object-cover"
+                />
+              )}
+              <span className="gift-preview-sparkles" aria-hidden="true" />
+            </span>
+            <Icon name="play" size={16} className="absolute right-3 text-paper" />
           </div>
-          <span className="ml-auto flex items-center gap-1 rounded-2xl bg-inkdeep/70 p-1 ring-1 ring-[var(--fallou-border)]">
-            {QUANTITIES.map((q) => (
-              <button
-                key={q}
-                onClick={() => setQty(q)}
-                className={`rounded-xl px-3.5 py-2 text-sm font-black active:scale-95 ${
-                  qty === q ? 'bg-gradient-to-r from-brand to-branddeep text-white shadow-[0_6px_16px_rgba(124,58,237,0.45)]' : 'text-mist'
-                }`}
-              >
-                x{q}
-              </button>
-            ))}
-          </span>
-          <button
-            onClick={() => {
-              if (gift) onSend(gift.id, fromBag ? 1 : qty, fromBag);
-            }}
-            disabled={!gift || !target || (!fromBag && gold < total)}
-            className="gift-send-gold flex items-center gap-2 rounded-2xl px-6 py-3 text-base font-black disabled:opacity-40 active:scale-95"
-          >
-            Enviar
-            <Icon name="gift" size={18} />
-          </button>
-        </div>
-        {gift && !fromBag && (
-          <p className={`mt-2 text-center text-xs font-bold ${gold < total ? 'text-red-300' : 'text-faint'}`}>
-            {gold < total
-              ? `Ouros insuficientes para ${qty}x ${gift.name} (${total.toLocaleString('pt-BR')} ouros).`
-              : `Total: ${total.toLocaleString('pt-BR')} ouros${recipients > 1 ? ` para ${recipients} pessoas no palco` : ''}.`}
-          </p>
         )}
+
+        {/* grade 4 por linha */}
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
+          {shown.length === 0 ? (
+            <div className="flex flex-col items-center gap-2 py-8 text-center">
+              <Pet size={72} />
+              <p className="max-w-[260px] text-sm font-bold leading-relaxed text-mist">
+                {tab === 'mochila'
+                  ? 'Sua mochila está vazia. Presentes que você ganhar em eventos do app caem aqui — e enviar da mochila é de graça.'
+                  : 'Nenhum presente nesta aba ainda. O pet está preparando novidades.'}
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 gap-2">
+              {shown.map(({ def: g, bagQty: bq }) => {
+                const selected = selectedGift === g.id;
+                const isLocked = !fromBag && g.categories.includes('exclusivos') && wealthLevel < 3;
+                return (
+                  <button
+                    key={g.id}
+                    onClick={() => {
+                      setSelectedGift(g.id);
+                      resetCombo();
+                      setNotice('');
+                    }}
+                    aria-pressed={selected}
+                    className={`relative flex flex-col items-center rounded-2xl bg-panel/85 px-1 pb-1.5 pt-1 ring-1 transition active:scale-95 ${
+                      selected
+                        ? 'ring-2 ring-solargold shadow-[0_0_18px_rgba(245,158,11,0.45)]'
+                        : 'ring-[var(--fallou-border)]'
+                    }`}
+                  >
+                    {selected && (
+                      <span className="absolute right-1 top-1 z-10 rounded-md bg-solargold px-1.5 py-px text-[8px] font-black uppercase text-inkdeep">
+                        Selecionado
+                      </span>
+                    )}
+                    {!selected && g.badge && (
+                      <span className={`absolute right-1 top-1 z-10 rounded-md px-1.5 py-px text-[8px] font-black uppercase ${badgeCls(g.badge)}`}>
+                        {g.badge}
+                      </span>
+                    )}
+                    {g.video && (
+                      <span className="absolute left-1 top-1 z-10 flex items-center gap-0.5 rounded-md bg-brand px-1 py-px text-[8px] font-black uppercase text-white">
+                        <Icon name="play" size={7} /> Vídeo
+                      </span>
+                    )}
+                    <img
+                      src={GIFT_ART[g.id]}
+                      alt={g.name}
+                      loading="lazy"
+                      className={`h-14 w-14 rounded-xl object-cover ${isLocked ? 'opacity-55' : ''}`}
+                    />
+                    <span className="mt-1 line-clamp-2 min-h-[26px] text-center text-[11px] font-black leading-tight text-paper">
+                      {g.name}
+                    </span>
+                    <span className="flex items-center gap-1 text-[10px] font-bold text-mist">
+                      {fromBag ? (
+                        <>×{bq} na mochila</>
+                      ) : isLocked ? (
+                        <>
+                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.3+
+                        </>
+                      ) : (
+                        <>
+                          <Icon name="coins" size={11} className="text-solargoldsoft" />
+                          {g.price.toLocaleString('pt-BR')} Ouros
+                        </>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+          {notice && (
+            <p className="mt-2 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-bold text-red-200 ring-1 ring-red-400/30">
+              {notice}
+            </p>
+          )}
+        </div>
+
+        {/* rodapé: saldo + Recarregar + quantidade + Combo/Enviar */}
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--fallou-border)] px-4 py-2.5">
+          <span className="flex items-center gap-1.5 text-sm font-black text-paper">
+            <Icon name="coins" size={17} className="text-solargoldsoft" />
+            {gold.toLocaleString('pt-BR')} Ouros
+          </span>
+          <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-bold text-solargoldsoft active:scale-95">
+            Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />
+          </button>
+          {!fromBag && (
+            <span className="ml-auto flex items-center gap-0.5 rounded-xl bg-inkdeep/80 p-0.5 ring-1 ring-[var(--fallou-border)]">
+              {QUANTITIES.map((q) => (
+                <button
+                  key={q}
+                  onClick={() => {
+                    setQty(q);
+                    resetCombo();
+                  }}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-black active:scale-95 ${
+                    qty === q ? 'bg-gradient-to-r from-brand to-branddeep text-white' : 'text-mist'
+                  }`}
+                >
+                  x{q}
+                </button>
+              ))}
+            </span>
+          )}
+          {combo ? (
+            <button
+              onClick={() => void doSend(true)}
+              disabled={sending}
+              className="gift-combo-btn relative flex items-center gap-1.5 overflow-hidden rounded-2xl px-4 py-2.5 text-sm font-black text-solargoldsoft ring-1 ring-solargold/70 active:scale-95 disabled:opacity-60"
+              style={{
+                background: `conic-gradient(rgba(245,158,11,0.35) ${(comboLeft / COMBO_WINDOW_MS) * 360}deg, rgba(245,158,11,0.08) 0deg)`,
+              }}
+              aria-label={`Combo, já foram ${combo.count}`}
+            >
+              <Icon name="gift" size={16} />
+              Combo x{combo.count}
+            </button>
+          ) : (
+            <button
+              onClick={() => void doSend(false)}
+              disabled={!canSend}
+              className="rounded-2xl bg-gradient-to-r from-brand via-[#a855f7] to-solargold px-6 py-2.5 text-[15px] font-black text-white shadow-[0_8px_22px_rgba(168,85,247,0.45)] active:scale-95 disabled:opacity-40"
+            >
+              {sending ? 'Enviando…' : 'Enviar'}
+            </button>
+          )}
+          {gift && !fromBag && recipients > 0 && (
+            <span className="w-full text-center text-[11px] font-bold text-faint">
+              Total: {total.toLocaleString('pt-BR')} ouros
+              {recipients > 1 ? ` para ${recipients} pessoas` : ''}
+              {qty > 1 ? ` (${qty}× ${gift.name})` : ''}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

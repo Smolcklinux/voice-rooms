@@ -8,6 +8,7 @@ import { useEffect, useState } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
+import { loadGiftVideo } from '../lib/giftVideo';
 import { EntryBanner, EntryEffectScene } from './EntryEffect';
 
 export interface BigGift {
@@ -20,16 +21,10 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
   const [giftVideo, setGiftVideo] = useState('');
   useEffect(() => {
-    const loaders: Record<string, () => Promise<string>> = {
-      castle: () => import('../assets/casteloVideo').then((m) => m.CASTELO_VIDEO),
-      diamond: () => import('../assets/aliancasVideo').then((m) => m.ALIANCAS_VIDEO),
-      kiss: () => import('../assets/buqueVideo').then((m) => m.BUQUE_VIDEO),
-      beer: () => import('../assets/petDjVideo').then((m) => m.PET_DJ_VIDEO),
-    };
-    const load = loaders[gift.event.giftId];
+    const load = loadGiftVideo(gift.event.giftId);
     if (!load) return;
     let alive = true;
-    void load().then((src) => {
+    void load.then((src) => {
       if (alive) setGiftVideo(src);
     });
     return () => { alive = false; };
@@ -48,7 +43,7 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   // global. Toque em qualquer lugar fecha; o som toca na sala.
   return (
     <div
-      className="fixed inset-0 z-[80] bg-black"
+      className="fixed inset-0 z-[45] bg-black"
       onClick={onClose}
       role="button"
       aria-label="Fechar animação do presente"

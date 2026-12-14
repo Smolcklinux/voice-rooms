@@ -159,6 +159,8 @@ export interface GiftDef {
   categories: GiftCategoryId[];
   /** Presente com vídeo em tela cheia ao enviar. */
   video?: boolean;
+  /** Selinho da galeria (Novo, VIP, Casal...). */
+  badge?: string;
 }
 
 export interface GiftEvent {

@@ -4,14 +4,19 @@ import type { GiftCategoryId, GiftDef } from './types';
 export const GIFT_CATALOG: GiftDef[] = [
   { id: 'rose', categories: ['casal', 'lucky', 'pet'], name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
   { id: 'heart', categories: ['casal', 'pet'], name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
-  { id: 'kiss', categories: ['casal', 'novos', 'pet'], name: 'Buquê Apaixonado', icon: 'rose', price: 40, color: '#f43f5e', video: true },
-  { id: 'beer', categories: ['lucky', 'novos', 'pet'], name: 'Pet DJ da Festa', icon: 'music', price: 60, color: '#f59e0b', video: true },
-  { id: 'cake', categories: ['lucky', 'casal'], name: 'Bolo', icon: 'cake', price: 99, color: '#f472b6' },
-  { id: 'crown', categories: ['vip', 'aristocracia', 'pet'], name: 'Coroa de Ouro', icon: 'crown', price: 199, color: '#fbbf24' },
-  { id: 'car', categories: ['vip', 'novos'], name: 'Carro Esportivo', icon: 'car', price: 299, color: '#ef4444' },
-  { id: 'rocket', categories: ['novos', 'exclusivos', 'pet'], name: 'Super Foguete', icon: 'rocket', price: 499, color: '#8b5cf6' },
-  { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true },
-  { id: 'castle', categories: ['aristocracia', 'vip', 'exclusivos', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true },
+  { id: 'kiss', categories: ['casal', 'novos', 'pet'], name: 'Buquê Apaixonado', icon: 'rose', price: 40, color: '#f43f5e', video: true, badge: 'Casal' },
+  { id: 'beer', categories: ['lucky', 'novos', 'pet'], name: 'Pet DJ da Festa', icon: 'music', price: 60, color: '#f59e0b', video: true, badge: 'Novo' },
+  { id: 'cake', categories: ['lucky', 'pet'], name: 'Estrela do Pet', icon: 'star', price: 99, color: '#fbbf24' },
+  { id: 'crown', categories: ['vip', 'aristocracia', 'pet'], name: 'Diamante', icon: 'diamond', price: 199, color: '#38bdf8', badge: 'VIP' },
+  { id: 'car', categories: ['lucky', 'novos', 'pet'], name: 'Foguete', icon: 'rocket', price: 299, color: '#fb923c', badge: 'Raro' },
+  { id: 'rocket', categories: ['novos', 'exclusivos', 'pet'], name: 'Super Foguete', icon: 'rocket', price: 499, color: '#8b5cf6', badge: 'Épico' },
+  { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true, badge: 'Casal' },
+  { id: 'castle', categories: ['aristocracia', 'vip', 'exclusivos', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true, badge: 'Lendário' },
+  // Presentes criados a pedido de Gabriel (design do Gemini, 2026-12-14).
+  // Preços PROPOSTOS, aguardando confirmação: Pipoca 499, Coroa Real 1.999.
+  // O banco só aceita os IDs novos depois da migração 039 (não aplicada).
+  { id: 'popcorn', categories: ['lucky', 'novos', 'pet'], name: 'Pipoca de Ouro', icon: 'popcorn', price: 499, color: '#f59e0b', badge: 'Novo' },
+  { id: 'royal-crown', categories: ['vip', 'aristocracia', 'exclusivos', 'pet'], name: 'Coroa Real', icon: 'crown', price: 1999, color: '#fbbf24', badge: 'VIP' },
 ];
 
 /** Ouros iniciais de uma conta nova. */

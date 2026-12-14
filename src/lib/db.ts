@@ -895,18 +895,21 @@ export async function logGift(
   toUid: string,
   giftId: string,
   amount: number,
-): Promise<void> {
+): Promise<string | null> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return null;
   const from = Number(fromUid);
   const to = Number(toUid);
-  if (!Number.isFinite(from) || !Number.isFinite(to)) return;
+  if (!Number.isFinite(from) || !Number.isFinite(to)) return null;
   try {
-    await sb
+    const { error } = await sb
       .from('gifts_log')
       .insert({ room_id: roomId, from_uid: from, to_uid: to, gift_id: giftId, amount });
-  } catch {
-    // o presente já animou via PeerJS — o histórico é secundário
+    // Erro REAL devolvido: quem envia mostra na tela e não debita à toa
+    // (ex.: presente novo antes da migração do catálogo ser aplicada).
+    return error ? error.message : null;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'Não consegui registrar o presente.';
   }
 }
 

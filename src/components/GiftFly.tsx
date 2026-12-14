@@ -4,13 +4,15 @@
  * Quando alguém na cadeira 1 envia um presente para a cadeira 2, o ícone
  * do presente voa em arco da cadeira de quem enviou até a de quem recebeu
  * (por cima da animação grande em tela cheia, que continua existindo).
- * Se quem enviou ou quem recebeu não está no palco (plateia), não há voo
- * — só a animação grande. Com "reduzir movimento", o voo não aparece.
+ * Regra do Gabriel (2026-12-14): TODOS os presentes voam — da cadeira de
+ * quem enviou ou da base/chat (plateia) até o avatar de quem recebeu,
+ * com brilho na chegada; vídeo em tela cheia toca na chegada.
+ * Com "reduzir movimento", o voo não aparece.
  */
 import type { CSSProperties } from 'react';
 import { useEffect } from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
-import { GiftIcon } from './icons';
+import { GIFT_ART } from '../assets/giftArt';
 
 export interface GiftFlyItem {
   id: number;
@@ -56,8 +58,14 @@ export default function GiftFly({ fly, onDone }: { fly: GiftFlyItem; onDone: (id
       onAnimationEnd={() => onDone(fly.id)}
       aria-hidden
     >
-      <div className="fx-gift-fly-inner drop-shadow-[0_0_14px_rgba(251,191,36,0.75)]">
-        <GiftIcon icon={def.icon} color={def.color} size={46} />
+      <div className="fx-gift-fly-inner relative">
+        <img
+          src={GIFT_ART[def.id]}
+          alt=""
+          draggable={false}
+          className="h-14 w-14 rounded-2xl object-cover shadow-[0_0_22px_rgba(251,191,36,0.8)] ring-1 ring-solargold/70"
+        />
+        <span className="fx-gift-fly-sparkles" aria-hidden="true" />
       </div>
     </div>
   );

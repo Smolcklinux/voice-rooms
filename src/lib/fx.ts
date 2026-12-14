@@ -193,6 +193,22 @@ const SOUNDS: Record<string, () => void> = {
     );
     tone({ type: 'sine', freq: 1568, at: 0.6, dur: 0.6, vol: 0.2 });
   },
+  // Pipoca de Ouro: estouros curtinhos subindo.
+  popcorn: () => {
+    [0, 0.09, 0.17, 0.28, 0.38].forEach((at, i) =>
+      noise({ at, dur: 0.05, vol: 0.4, type: 'bandpass', freq: 900 + i * 350, q: 3 }),
+    );
+    tone({ type: 'triangle', freq: 1046.5, at: 0.42, dur: 0.4, vol: 0.3 });
+  },
+  // Coroa Real: fanfarra curta de realeza.
+  'royal-crown': () => {
+    [392, 523.25, 659.25, 783.99].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: i * 0.13, dur: 0.65, vol: 0.38 }),
+    );
+    [2093, 2637].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.52 + i * 0.09, dur: 0.4, vol: 0.22 }),
+    );
+  },
 };
 
 /** Toca o som do presente (só se a chave "Som dos presentes" estiver ligada). */

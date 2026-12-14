@@ -1560,3 +1560,25 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
     animation-duration: 6s;
   }
 }
+
+/* ===== Galeria de presentes (design Gemini, Gabriel 2026-12-14) ===== */
+/* Mini prévia silenciosa: arte flutuando com brilho e partículas. */
+.gift-preview-float { animation: gift-preview-float 1.6s ease-in-out infinite; filter: drop-shadow(0 8px 18px rgba(245,158,11,.45)); }
+@keyframes gift-preview-float { 0%,100% { transform: translateY(2px) scale(1) rotate(-2deg); } 50% { transform: translateY(-4px) scale(1.06) rotate(2deg); } }
+.gift-preview-stage { position: relative; }
+.gift-preview-sparkles, .fx-gift-fly-sparkles { position: absolute; inset: -10px; pointer-events: none; background:
+  radial-gradient(circle at 18% 22%, rgba(251,191,36,.95) 0 2px, transparent 3px),
+  radial-gradient(circle at 82% 18%, rgba(236,72,153,.9) 0 2px, transparent 3px),
+  radial-gradient(circle at 70% 84%, rgba(56,189,248,.9) 0 2px, transparent 3px),
+  radial-gradient(circle at 24% 80%, rgba(167,139,250,.95) 0 2px, transparent 3px);
+  animation: gift-sparkle-twinkle .7s ease-in-out infinite alternate; }
+@keyframes gift-sparkle-twinkle { from { opacity: .35; transform: scale(.92) rotate(-3deg); } to { opacity: 1; transform: scale(1.08) rotate(3deg); } }
+/* Combo tocando: pulso dourado a cada toque. */
+.gift-combo-btn { animation: gift-combo-pulse .45s ease-out; }
+@keyframes gift-combo-pulse { 0% { transform: scale(1.12); } 100% { transform: scale(1); } }
+/* Selo Combo xN voando na sala. */
+.gift-combo-banner { animation: gift-combo-banner-in .35s cubic-bezier(.2,1.6,.4,1); }
+@keyframes gift-combo-banner-in { 0% { transform: translateY(14px) scale(.7); opacity: 0; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .gift-preview-float, .gift-preview-sparkles, .fx-gift-fly-sparkles, .gift-combo-btn, .gift-combo-banner { animation: none; }
+}

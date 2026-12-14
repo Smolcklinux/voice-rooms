@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
 import { safeColor } from '../lib/wireGuard';
 import { randomUid } from '../lib/types';
-import { GIFT_CATALOG, consumeBagGift } from '../lib/gifts';
+import { GIFT_CATALOG, consumeBagGift, loadGiftBag } from '../lib/gifts';
+import { GIFT_ART } from '../assets/giftArt';
 import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
 import type { PeerState } from '../lib/voice';
@@ -42,7 +43,6 @@ import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOve
 import { isEntryEffect, preloadEntryImages } from './EntryEffect';
 import GiftFly, { type GiftFlyItem } from './GiftFly';
 import RoomInviteSheet from './RoomInviteSheet';
-import { GiftAnimation } from './GiftAnimation';
 import { AdminBadges } from './AdminBadge';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
@@ -222,6 +222,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
+  // Galeria nova: várias pessoas selecionadas no "Para".
+  const [giftTargets, setGiftTargets] = useState<string[]>([]);
+  // Combo tocando: selo dourado na sala + linha única no chat atualizando.
+  const [comboBanner, setComboBanner] = useState<{ count: number; giftId: string; key: number } | null>(null);
+  const [giftChatNotice, setGiftChatNotice] = useState<ChatMessage | null>(null);
   const [toast, setToast] = useState('');
   // Item 9 — efeitos da sala: chaves do usuário, presente grande em tela
   // cheia, efeito de entrada e folha de configurações.
@@ -237,6 +242,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // primeiro render, por isso o ref).
   const [giftFlies, setGiftFlies] = useState<GiftFlyItem[]>([]);
   const seatElsRef = useRef<Record<number, HTMLDivElement | null>>({});
+  // Avatares da plateia (destino/origem do voo quando fora do palco).
+  const peerElsRef = useRef<Record<string, HTMLElement | null>>({});
   const peersRef = useRef<PeerState[]>([]);
   const [showFxSettings, setShowFxSettings] = useState(false);
   // Combo: mesmo presente, do mesmo remetente p/ o mesmo destino, em até 5 s.
@@ -791,7 +798,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             at: event.at,
           });
         }
-        // Item 9 — animação grande em tela cheia + combo + som do presente.
+        // Combo + som + voo do presente (Gabriel, 2026-12-14): TODOS os
+        // presentes voam de quem enviou (cadeira ou base/chat da plateia)
+        // até o avatar de quem recebeu; o vídeo em tela cheia limpa toca
+        // na chegada. Linha única no chat atualiza com o combo.
         const key = `${event.giftId}|${event.fromName}|${event.toPeerId}`;
         const now = Date.now();
         const c = comboRef.current;
@@ -801,34 +811,58 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           c.count = event.qty ?? 1;
         }
         c.at = now;
-        setBigGift({ event, combo: c.count, key: now });
         playGiftSound(event.giftId);
-        // Fatia 4 — o presente voa da cadeira de quem enviou até a de quem
-        // recebeu. Só quando os dois estão no palco; na plateia não há
-        // cadeira para medir, aí fica só a animação grande.
+        if (c.count > 1) {
+          setComboBanner({ count: c.count, giftId: event.giftId, key: now });
+          window.setTimeout(() => {
+            setComboBanner((cur) => (cur && cur.key === now ? null : cur));
+          }, 3000);
+        }
+        setGiftChatNotice({
+          id: `gift-combo-${key}`,
+          from: event.fromName,
+          avatar: event.fromAvatar,
+          color: def?.color ?? '#a855f7',
+          text: `mandou ${c.count > 1 ? `${c.count}× ` : ''}${event.giftName} para ${event.toName}`,
+          at: now,
+          system: true,
+        });
         const all = peersRef.current;
         const from = event.fromPeerId
           ? all.find((p) => p.meta.peerId === event.fromPeerId)
           : all.find((p) => p.meta.name === event.fromName);
         const to = all.find((p) => p.meta.peerId === event.toPeerId);
-        const fromSeat = from && from.meta.onStage ? from.meta.seat : null;
-        const toSeat = to && to.meta.onStage ? to.meta.seat : null;
-        if (fromSeat !== null && toSeat !== null && fromSeat !== toSeat) {
-          const fromEl = seatElsRef.current[fromSeat];
-          const toEl = seatElsRef.current[toSeat];
-          if (fromEl && toEl) {
-            const fr = fromEl.getBoundingClientRect();
-            const tr = toEl.getBoundingClientRect();
-            const fly: GiftFlyItem = {
-              id: Date.now() + Math.random(),
-              giftId: event.giftId,
-              fromX: fr.left + fr.width / 2,
-              fromY: fr.top + fr.height * 0.35,
-              toX: tr.left + tr.width / 2,
-              toY: tr.top + tr.height * 0.35,
-            };
-            setGiftFlies((cur) => [...cur.slice(-2), fly]);
-          }
+        const centerOf = (peer: typeof from): { x: number; y: number } | null => {
+          if (!peer) return null;
+          const el =
+            (peer.meta.onStage ? seatElsRef.current[peer.meta.seat] : null) ??
+            peerElsRef.current[peer.meta.peerId];
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + r.height * 0.35 };
+        };
+        const fromPos = centerOf(from) ?? {
+          x: window.innerWidth / 2,
+          y: window.innerHeight - 150,
+        };
+        const toPos = centerOf(to) ?? {
+          x: window.innerWidth / 2,
+          y: window.innerHeight * 0.3,
+        };
+        const fly: GiftFlyItem = {
+          id: now + Math.random(),
+          giftId: event.giftId,
+          fromX: fromPos.x,
+          fromY: fromPos.y,
+          toX: toPos.x,
+          toY: toPos.y,
+        };
+        setGiftFlies((cur) => [...cur.slice(-5), fly]);
+        if (def?.video) {
+          const comboCount = c.count;
+          window.setTimeout(() => {
+            setBigGift({ event, combo: comboCount, key: now });
+          }, 900);
         }
       },
       onNotice: (msg) => {
@@ -910,7 +944,11 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         system: true,
       }
     : null;
-  const chat = [...(chatNotice ? [chatNotice] : []), ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid))];
+  const chat = [
+    ...(chatNotice ? [chatNotice] : []),
+    ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid)),
+    ...(giftChatNotice ? [giftChatNotice] : []),
+  ];
   const peersRaw = snap?.peers ?? [];
   const peersFiltered = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
   // Dono dentro da sala nunca conta 0: se o snapshot do motor ainda não
@@ -1488,27 +1526,66 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     engineRef.current?.sendChat(text.slice(0, 200));
   };
 
-  const sendGift = (giftId: string, qty = 1, fromBag = false) => {
+  const sendGift = async (
+    giftId: string,
+    qty = 1,
+    fromBag = false,
+    recipientIds?: string[],
+    comboTap = false,
+  ): Promise<boolean> => {
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
-    if (!gift || !engine || !targetPeer) return;
+    if (!gift || !engine) return false;
     const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
-    const recipients = giftToAll && !fromBag ? stage.filter((x) => x.meta.peerId !== snap?.selfId) : [targetPeer];
-    if (recipients.length === 0) { showToast('Ninguém no palco para receber'); return; }
+    const recipients = recipientIds?.length
+      ? otherPeers.filter((x) => recipientIds.includes(x.meta.peerId))
+      : giftToAll && !fromBag
+        ? stage.filter((x) => x.meta.peerId !== snap?.selfId)
+        : targetPeer
+          ? [targetPeer]
+          : [];
+    if (recipients.length === 0) {
+      showToast('Ninguém no palco para receber');
+      return false;
+    }
     const total = fromBag ? 0 : gift.price * count * recipients.length;
-    if (fromBag && !consumeBagGift(profile.uid, gift.id)) {
-      showToast('Esse presente não está mais na sua bolsa');
-      return;
+    if (fromBag) {
+      const have = loadGiftBag(profile.uid).find((b) => b.giftId === gift.id)?.qty ?? 0;
+      if (have < recipients.length) {
+        showToast('Esse presente não está mais na sua mochila');
+        return false;
+      }
     }
     if (gold < total) {
       showToast('Ouros insuficientes — recarregue para mandar esse presente');
-      setShowRecharge(true);
-      return;
+      if (!comboTap) setShowRecharge(true);
+      return false;
+    }
+    // Registro no banco ANTES de debitar/enviar: se a trigger recusar
+    // (ex.: Pipoca de Ouro/Coroa Real antes da migração 039), mostra o
+    // erro real e nada é debitado nem animado à toa.
+    if (room.dbId) {
+      for (const recipient of recipients) {
+        const err = await db.logGift(
+          room.dbId,
+          profile.uid,
+          recipient.meta.uid,
+          gift.id,
+          gift.price * count,
+        );
+        if (err) {
+          showToast(`O banco recusou o presente: ${err}`);
+          return false;
+        }
+      }
+    }
+    if (fromBag) {
+      for (let i = 0; i < recipients.length; i++) consumeBagGift(profile.uid, gift.id);
     }
     onGoldChange(gold - total);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
-    for (const targetPeer of recipients) {
+    for (const recipient of recipients) {
       const event: GiftEvent = {
         id: randomUid(),
         giftId: gift.id,
@@ -1518,8 +1595,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         fromName: profile.name,
         fromAvatar: profile.avatar,
         fromPeerId: engine.myPeerId,
-        toName: targetPeer.meta.name,
-        toPeerId: targetPeer.meta.peerId,
+        toName: recipient.meta.name,
+        toPeerId: recipient.meta.peerId,
         at: Date.now(),
         qty: count,
       };
@@ -1528,47 +1605,43 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         roomCode: room.code,
         giftId: gift.id,
         fromName: profile.name,
-        toName: targetPeer.meta.name,
+        toName: recipient.meta.name,
         price: gift.price * count,
       });
-      // Histórico compartilhado: registra o presente no Supabase quando a sala está no banco.
-      if (room.dbId) {
-        void db.logGift(room.dbId, profile.uid, targetPeer.meta.uid, gift.id, gift.price * count);
-      }
     }
-    // Balão flutuante global (Gabriel, 2026-12-13): presente de animação
-    // maior anuncia em todo o app — foto/nome de quem mandou e de quem
-    // recebeu, clique entra nesta sala. Um anúncio por envio (o alvo
-    // principal), mesmo no presente para todos no palco.
-    if (isBigGiftAnnouncement(gift.id, count)) {
+    // Balão flutuante global: só no envio inicial, nunca a cada toque do
+    // combo (sem spam). Um anúncio por envio, alvo principal.
+    if (!comboTap && isBigGiftAnnouncement(gift.id, count)) {
       announceBigGift({
         id: randomUid(),
         fromUid: profile.uid,
         fromName: profile.name,
         fromAvatarUrl: profile.avatarUrl,
-        toUid: targetPeer.meta.uid,
-        toName: targetPeer.meta.name,
-        toAvatarUrl: targetPeer.meta.avatarUrl,
+        toUid: recipients[0].meta.uid,
+        toName: recipients[0].meta.name,
+        toAvatarUrl: recipients[0].meta.avatarUrl,
         giftId: gift.id,
         qty: count,
         roomCode: room.code,
         at: Date.now(),
       });
     }
-    // Push (item 10): avisa quem recebeu o presente (best-effort).
-    void notifyUser(targetPeer.meta.uid, profile.uid, 'gift', {
-      actorName: profile.name,
-      giftName: gift.name,
-      count,
-      roomName: roomState.name,
-    });
-    showToast(
-      recipients.length > 1
-        ? `${gift.name} enviado para todos no palco (${recipients.length})!`
-        : count > 1
-          ? `${count}× ${gift.name} enviado para ${targetPeer.meta.name}!`
-          : `${gift.name} enviado para ${targetPeer.meta.name}!`,
-    );
+    if (!comboTap) {
+      void notifyUser(recipients[0].meta.uid, profile.uid, 'gift', {
+        actorName: profile.name,
+        giftName: gift.name,
+        count,
+        roomName: roomState.name,
+      });
+      showToast(
+        recipients.length > 1
+          ? `${gift.name} enviado para ${recipients.length} pessoas! Toque em Combo para mandar mais.`
+          : count > 1
+            ? `${count}× ${gift.name} enviado para ${recipients[0].meta.name}!`
+            : `${gift.name} enviado para ${recipients[0].meta.name}! Toque em Combo para mandar mais.`,
+      );
+    }
+    return true;
   };
 
   if (error) {
@@ -1985,7 +2058,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               Plateia • {audienceShown.length} ouvintes
             </span>
             {audienceShown.map((p) => (
-              <button key={p.meta.peerId} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative shrink-0 active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
+              <button key={p.meta.peerId} ref={(el) => { peerElsRef.current[p.meta.peerId] = el; }} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative shrink-0 active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
                 <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
                 <span aria-hidden="true" className="fallou-online-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
               </button>
@@ -2558,12 +2631,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 {GIFT_CATALOG.map((g) => (
                   <button
                     key={g.id}
-                    onClick={() => sendGift(g.id)}
+                    onClick={() => void sendGift(g.id)}
                     disabled={!targetPeer}
                     className="flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
                   >
                     <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
-                      <GiftAnimation giftId={g.id} preview />
+                      <img src={GIFT_ART[g.id]} alt={g.name} loading="lazy" className="h-full w-full object-cover" />
                     </span>
                     <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
                     <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
@@ -2599,6 +2672,14 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       </div>
 
       {/* item 9 — animação grande do presente + efeito de entrada */}
+      {comboBanner && (
+        <div className="pointer-events-none fixed inset-x-0 top-[30%] z-[65] flex justify-center" aria-live="polite">
+          <span key={comboBanner.key} className="gift-combo-banner flex items-center gap-2 rounded-full bg-inkdeep/85 px-5 py-2 text-xl font-black italic text-solargoldsoft shadow-[0_0_28px_rgba(245,158,11,0.55)] ring-1 ring-solargold/70">
+            <img src={GIFT_ART[comboBanner.giftId]} alt="" className="h-8 w-8 rounded-lg object-cover" />
+            Combo x{comboBanner.count}
+          </span>
+        </div>
+      )}
       {bigGift && <GiftOverlay gift={bigGift} onClose={() => setBigGift(null)} />}
       {giftFlies.map((fly) => (
         <GiftFly key={fly.id} fly={fly} onDone={(id) => setGiftFlies((cur) => cur.filter((f) => f.id !== id))} />
@@ -2760,30 +2841,53 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         <GiftShopSheet
           gold={gold}
           myUid={profile.uid}
-          target={
-            giftToAll
-              ? { peerId: 'all', name: 'Todos no palco', color: '#7c5cff' }
+          xp={profile.xp ?? 0}
+          stagePeers={stage
+            .filter((p) => p.meta.peerId !== snap?.selfId)
+            .map((p) => ({
+              peerId: p.meta.peerId,
+              name: p.meta.name,
+              color: p.meta.color,
+              avatarUrl: p.meta.avatarUrl,
+            }))}
+          selectedIds={
+            giftTargets.filter((id) => stage.some((p) => p.meta.peerId === id)).length > 0
+              ? giftTargets.filter((id) => stage.some((p) => p.meta.peerId === id))
               : targetPeer
-              ? {
-                  peerId: targetPeer.meta.peerId,
-                  name: targetPeer.meta.name,
-                  color: targetPeer.meta.color,
-                  avatarUrl: targetPeer.meta.avatarUrl,
-                }
-              : null
+                ? [targetPeer.meta.peerId]
+                : []
           }
-          stagePeers={stage.map((p) => ({
-            peerId: p.meta.peerId,
-            name: p.meta.name,
-            color: p.meta.color,
-            avatarUrl: p.meta.avatarUrl,
-          }))}
-          onSelectTarget={(peerId) => setGiftTarget(peerId)}
-          onSend={(giftId, qty, fromBag) => {
-            // Fecha a loja na hora: quem mandou vê a animação em tela cheia.
-            setShowGiftShop(false);
-            sendGift(giftId, qty, fromBag);
-          }}
+          onToggleTarget={(peerId) =>
+            setGiftTargets((cur) => {
+              const base =
+                cur.filter((id) => stage.some((p) => p.meta.peerId === id)).length > 0
+                  ? cur
+                  : targetPeer
+                    ? [targetPeer.meta.peerId]
+                    : [];
+              return base.includes(peerId)
+                ? base.filter((id) => id !== peerId)
+                : [...base, peerId];
+            })
+          }
+          onSelectAllTargets={() =>
+            setGiftTargets(
+              stage.filter((p) => p.meta.peerId !== snap?.selfId).map((p) => p.meta.peerId),
+            )
+          }
+          onSend={(giftId, qty, fromBag, comboTap) =>
+            sendGift(
+              giftId,
+              qty,
+              fromBag,
+              giftTargets.filter((id) => stage.some((p) => p.meta.peerId === id)).length > 0
+                ? giftTargets.filter((id) => stage.some((p) => p.meta.peerId === id))
+                : targetPeer
+                  ? [targetPeer.meta.peerId]
+                  : [],
+              comboTap,
+            )
+          }
           onRecharge={() => {
             setShowGiftShop(false);
             setShowRecharge(true);

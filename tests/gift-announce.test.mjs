@@ -47,7 +47,7 @@ assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'só presente gra
 assert.match(room, /announceBigGift\(/, 'anúncio disparado no envio');
 
 // Overlay: tela cheia limpa, sem janela e sem nada na frente
-assert.match(overlay, /fixed inset-0 z-\[80\] bg-black/, 'tela cheia de verdade');
+// z-45: tela cheia limpa, abaixo da galeria (z-50) para o Combo continuar tocável.\nassert.match(overlay, /fixed inset-0 z-\[45\] bg-black/, 'tela cheia de verdade');
 assert.doesNotMatch(overlay, /rounded-\[32px\]/, 'sem janela/cartão');
 assert.doesNotMatch(overlay, /enviou .* para/, 'sem nome feio por cima da animação');
 assert.doesNotMatch(overlay, /Combo x/, 'sem selo de combo por cima');
