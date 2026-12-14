@@ -1,37 +1,42 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { CinemaState } from '../lib/types';
 import { expectedCinemaPosition } from '../lib/pkCinema';
+import { Icon } from './icons';
 
 /**
  * Player do Cinema sincronizado.
  *
- * Usa o embed youtube-nocookie com enablejsapi=1 e conversa por
- * postMessage (sem carregar script externo do YouTube — a CSP do app
- * só permite frame do youtube-nocookie). O estado autoritativo vem do
- * controlador (dono/admin): posição + relógio. A cada 4s este aparelho
- * compara onde o vídeo está com onde deveria estar e corrige a deriva
- * com um seek suave; play/pause também acompanham o controlador.
+ * Embed youtube-nocookie com enablejsapi=1 via postMessage (sem script
+ * externo — a CSP só permite frame do youtube-nocookie). Estado
+ * autoritativo do controlador (dono/admin): posição + relógio; a cada
+ * 4s corrige a deriva com seek e acompanha play/pause.
  *
- * Autoplay com som pode ser bloqueado pelo navegador até a pessoa tocar
- * na tela — nesse caso o toque no próprio vídeo libera (controls=0,
- * mas o clique no player continua valendo como gesto).
+ * Som: o vídeo entra MUTADO (autoplay com som é bloqueado pelo
+ * navegador e o filme nem começava). Um botão discreto "Ativar som"
+ * sobre o telão libera o áudio com um toque, sem janela feia. Uma
+ * camada transparente impede o toque no vídeo de pausar localmente e
+ * dessincronizar — quem pausa é só o controlador.
  */
 export default function CinemaPlayer({
   state,
   onInfo,
   onEnded,
+  onError,
 }: {
   state: CinemaState;
-  /** Posição/duração reais deste player (o controlador retransmite). */
   onInfo?: (info: { currentTime: number; duration: number; playerState: number }) => void;
   onEnded?: () => void;
+  /** Vídeo não incorporável/removido (erro do player). */
+  onError?: (code: number) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const infoRef = useRef({ currentTime: 0, duration: 0, playerState: -1 });
   const stateRef = useRef(state);
   stateRef.current = state;
-  const callbacksRef = useRef({ onInfo, onEnded });
-  callbacksRef.current = { onInfo, onEnded };
+  const callbacksRef = useRef({ onInfo, onEnded, onError });
+  callbacksRef.current = { onInfo, onEnded, onError };
+  const [soundOn, setSoundOn] = useState(false);
+  const soundRef = useRef(false);
 
   const command = (func: string, args: unknown[] = []) => {
     frameRef.current?.contentWindow?.postMessage(
@@ -42,28 +47,39 @@ export default function CinemaPlayer({
   const commandRef = useRef(command);
   commandRef.current = command;
 
-  // Escuta as informações do player (posição, duração, estado).
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       if (e.origin !== 'https://www.youtube-nocookie.com') return;
-      let data: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } };
+      let data: { event?: string; info?: unknown };
       try {
         data = typeof e.data === 'string' ? JSON.parse(e.data) : e.data;
       } catch {
         return;
       }
-      if (data.event === 'infoDelivery' && data.info) {
+      if (data.event === 'infoDelivery' && data.info && typeof data.info === 'object') {
+        const raw = data.info as { currentTime?: number; duration?: number; playerState?: number; muted?: boolean };
         const info = {
-          currentTime: Number(data.info.currentTime) || 0,
-          duration: Number(data.info.duration) || 0,
-          playerState: Number(data.info.playerState ?? -1),
+          currentTime: Number(raw.currentTime) || 0,
+          duration: Number(raw.duration) || 0,
+          playerState: Number(raw.playerState ?? -1),
         };
         infoRef.current = info;
         callbacksRef.current.onInfo?.(info);
+        // O som é escolha do usuário (botão Ativar som): um vídeo novo
+        // da fila nasce mutado (mute=1 no src) e isso NÃO pode apagar a
+        // escolha nem fazer o botão reaparecer — o handshake desmuta.
+        // Só confirmamos "som ligado" quando o player diz que desmutou.
+        if (raw.muted === false && !soundRef.current) {
+          soundRef.current = true;
+          setSoundOn(true);
+        }
       }
       if (data.event === 'onStateChange') {
-        const st = Number((data as { info?: number }).info);
+        const st = Number(data.info);
         if (st === 0) callbacksRef.current.onEnded?.();
+      }
+      if (data.event === 'onError') {
+        callbacksRef.current.onError?.(Number(data.info) || 0);
       }
     };
     window.addEventListener('message', onMessage);
@@ -78,29 +94,37 @@ export default function CinemaPlayer({
         'https://www.youtube-nocookie.com',
       );
       const s = stateRef.current;
+      // Vídeo novo nasce mutado no src: se o usuário já tinha ativado o
+      // som, desmuta aqui no handshake (sem pedir o toque de novo).
+      if (soundRef.current) {
+        commandRef.current('unMute');
+        commandRef.current('setVolume', [100]);
+      } else {
+        commandRef.current('mute');
+      }
       commandRef.current('seekTo', [expectedCinemaPosition(s, Date.now()), true]);
       commandRef.current(s.playing ? 'playVideo' : 'pauseVideo');
     }, 900);
     return () => window.clearTimeout(t);
   }, [state.videoId]);
 
-  // Correção de deriva: acompanha o relógio do controlador.
+  // Correção de deriva + play/pause acompanhando o controlador.
   useEffect(() => {
     const id = window.setInterval(() => {
       const s = stateRef.current;
       const info = infoRef.current;
       const expected = expectedCinemaPosition(s, Date.now());
-      if (info.duration > 0 && Math.abs(info.currentTime - expected) > 2.5) {
+      if (info.duration > 0 && expected <= info.duration && Math.abs(info.currentTime - expected) > 2.5) {
         commandRef.current('seekTo', [expected, true]);
       }
-      // playerState: 1 = tocando, 2 = pausado, 0 = terminou.
-      if (s.playing && info.playerState === 2) commandRef.current('playVideo');
+      if (s.playing && (info.playerState === 2 || info.playerState === 5 || info.playerState === -1)) {
+        commandRef.current('playVideo');
+      }
       if (!s.playing && info.playerState === 1) commandRef.current('pauseVideo');
     }, 4000);
     return () => window.clearInterval(id);
   }, []);
 
-  // Play/pause imediato quando o controlador muda (sem esperar a deriva).
   const playingRef = useRef(state.playing);
   useEffect(() => {
     if (playingRef.current === state.playing) return;
@@ -111,16 +135,35 @@ export default function CinemaPlayer({
 
   const start = Math.floor(expectedCinemaPosition(state, Date.now()));
   return (
-    <iframe
-      ref={frameRef}
-      key={state.videoId}
-      title="Cinema da sala"
-      src={`https://www.youtube-nocookie.com/embed/${state.videoId}?rel=0&autoplay=${state.playing ? 1 : 0}&start=${start}&enablejsapi=1&playsinline=1&controls=0&modestbranding=1&origin=${encodeURIComponent(window.location.origin)}`}
-      className="aspect-video w-full"
-      allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
-      referrerPolicy="strict-origin-when-cross-origin"
-      sandbox="allow-scripts allow-same-origin allow-presentation"
-      allowFullScreen
-    />
+    <div className="relative">
+      <iframe
+        ref={frameRef}
+        key={state.videoId}
+        title="Cinema da sala"
+        src={`https://www.youtube-nocookie.com/embed/${state.videoId}?rel=0&autoplay=${state.playing ? 1 : 0}&mute=1&start=${start}&enablejsapi=1&playsinline=1&controls=0&modestbranding=1&origin=${encodeURIComponent(window.location.origin)}`}
+        className="aspect-video w-full"
+        allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
+        referrerPolicy="strict-origin-when-cross-origin"
+        sandbox="allow-scripts allow-same-origin allow-presentation"
+        allowFullScreen
+      />
+      {/* Escudo: toque no telão não pausa localmente nem dessincroniza. */}
+      <div className="absolute inset-0" aria-hidden="true" />
+      {!soundOn && (
+        <button
+          onClick={() => {
+            soundRef.current = true;
+            setSoundOn(true);
+            commandRef.current('unMute');
+            commandRef.current('setVolume', [100]);
+            if (stateRef.current.playing) commandRef.current('playVideo');
+          }}
+          className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-inkdeep/85 px-3.5 py-2 text-xs font-black text-paper shadow-xl ring-1 ring-paper/25 active:scale-95"
+          aria-label="Ativar som do cinema"
+        >
+          <Icon name="volume" size={15} /> Ativar som
+        </button>
+      )}
+    </div>
   );
 }

@@ -73,7 +73,7 @@ import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
-import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive } from '../lib/pkCinema';
+import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, cinemaAfterEnd, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive } from '../lib/pkCinema';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -455,10 +455,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Cinema sincronizado: estado autoritativo do controlador (dono/admin).
   const [cinema, setCinema] = useState<CinemaState | null>(null);
   const cinemaRef = useRef<CinemaState | null>(null);
+  const cinemaModeRef = useRef(false);
+  cinemaModeRef.current = cinemaMode;
   cinemaRef.current = cinema;
   const cinemaInfoRef = useRef({ currentTime: 0, duration: 0, playerState: -1 });
   const [cinemaInfo, setCinemaInfo] = useState({ currentTime: 0, duration: 0, playerState: -1 });
   const [ytQueueLink, setYtQueueLink] = useState('');
+  const [ytError, setYtError] = useState('');
+  const [cinemaScrub, setCinemaScrub] = useState<number | null>(null);
   const [mutedUids, setMutedUids] = useState<string[]>([]);
   const [inviteOnly, setInviteOnly] = useState(false);
   const [ludo, setLudo] = useState<LudoState | null>(null);
@@ -539,7 +543,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   roomAdminsRef.current = roomAdmins;
   const goldRef = useRef(gold);
   goldRef.current = gold;
-  const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
+  const isRoomAdmin = isHost || roomAdmins.includes(profile.uid) || isAppOwner(profile.uid);
   useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); engineRef.current?.setRoomAdmins(roomAdmins); }, [isRoomAdmin, roomAdmins]);
   // PK completo sincronizado: dono/admin inicia, o aparelho dele é a
   // autoridade do relógio/placar e retransmite o estado (pk-state).
@@ -774,6 +778,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }
         } else if (msg.kind === 'cinema') {
           setCinemaMode(msg.on);
+          if (!msg.on) { cinemaRef.current = null; setCinema(null); }
           if (msg.on) {
             const self = peersRef.current.find((x) => x.meta.uid === profile.uid);
             if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4)) {
@@ -782,13 +787,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast('Modo Cinema: você desceu para a plateia');
             }
           }
-          showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
+          if (cinemaModeRef.current !== msg.on) showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
         } else if (msg.kind === 'youtube') {
           // Compatibilidade com cliente antigo: vira estado de cinema.
           setCinema({ videoId: msg.videoId, title: msg.title, playing: true, positionSec: 0, updatedAt: msg.startedAt, queue: [], controllerUid: senderUid });
           showToast('Vídeo/música tocando na sala');
         } else if (msg.kind === 'cinema-state') {
+          cinemaRef.current = msg.state;
           setCinema(msg.state);
+          // Quem entra no meio do filme cai direto no Cinema.
+          if (msg.state) setCinemaMode(true);
         } else if (msg.kind === 'pk-state') {
           if (pkAuthorityRef.current && msg.state && msg.state.id === pkAuthorityRef.current) {
             // Sou a autoridade deste PK: meu estado manda.
@@ -1131,14 +1139,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         engineRef.current?.sendCustom({ kind: 'pk-state', state: cur });
       }
       const cine = cinemaRef.current;
-      if (cine && cine.controllerUid === profile.uid) {
+      const controllerHere = cine ? peersRef.current.some((x) => x.meta.uid === cine.controllerUid) : false;
+      const iControl = cine && (cine.controllerUid === profile.uid || (!controllerHere && (isHostRef.current || roomAdminsRef.current.includes(profile.uid) || profile.uid === '1')));
+      if (cine && iControl) {
         const info = cinemaInfoRef.current;
         const fresh: CinemaState = {
           ...cine,
           positionSec: info.duration > 0 ? info.currentTime : expectedCinemaPosition(cine, Date.now()),
           updatedAt: Date.now(),
+          controllerUid: profile.uid,
         };
         cinemaRef.current = fresh;
+        setCinema(fresh);
+        engineRef.current?.sendCustom({ kind: 'cinema', on: true });
         engineRef.current?.sendCustom({ kind: 'cinema-state', state: fresh });
       }
     }, 8000);
@@ -1271,9 +1284,24 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setCinema(next);
     engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
   };
+  const closeCinema = () => {
+    setCinemaMode(false);
+    broadcastCinema(null);
+    engineRef.current?.sendCustom({ kind: 'cinema', on: false });
+    showToast('Modo Cinema desligado');
+  };
+  const cinemaEnded = () => {
+    const cur = cinemaRef.current;
+    if (!cur || cur.controllerUid !== profile.uid) return;
+    const info = cinemaInfoRef.current;
+    const base = info.duration > 0 ? { ...cur, positionSec: info.duration } : cur;
+    broadcastCinema(cinemaAfterEnd(base, Date.now(), profile.uid));
+    if (cur.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+  };
   const startYoutube = () => {
     const videoId = parseYoutubeId(ytLink);
-    if (!videoId) { showToast('Cole um link válido do YouTube'); return; }
+    if (!videoId) { setYtError('Link inválido. Cole o link do vídeo do YouTube (watch, youtu.be, shorts ou live).'); return; }
+    setYtError('');
     if (!isRoomAdmin) { showToast('Só o dono ou admin da sala controla o Cinema'); return; }
     broadcastCinema({
       videoId,
@@ -1317,13 +1345,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const addToCinemaQueue = () => {
     const videoId = parseYoutubeId(ytQueueLink);
-    if (!videoId) { showToast('Cole um link válido do YouTube para a fila'); return; }
+    if (!videoId) { setYtError('Link da fila inválido. Cole o link do vídeo do YouTube.'); return; }
+    setYtError('');
     if (!isRoomAdmin) { showToast('Só o dono ou admin da sala monta a fila'); return; }
     const cur = cinemaRef.current;
     if (!cur) {
-      setYtLink(ytQueueLink);
+      // Sem vídeo tocando, o link da fila entra tocando na hora.
+      broadcastCinema({ videoId, title: 'Vídeo da sala', playing: true, positionSec: 0, updatedAt: Date.now(), queue: [], controllerUid: profile.uid });
+      setCinemaMode(true);
+      engineRef.current?.sendCustom({ kind: 'cinema', on: true });
       setYtQueueLink('');
-      showToast('Nenhum vídeo tocando: use Colocar vídeo primeiro');
+      setShowYoutube(false);
       return;
     }
     broadcastCinema({ ...cur, queue: [...cur.queue, { videoId, title: `Vídeo ${cur.queue.length + 1} da fila` }].slice(0, 20), controllerUid: profile.uid, positionSec: expectedCinemaPosition(cur, Date.now()), updatedAt: Date.now() });
@@ -2037,7 +2069,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         })()}
         {cinemaMode && isRoomAdmin && (
           <button
-            onClick={() => { setCinemaMode(false); broadcastCinema(null); engineRef.current?.sendCustom({ kind: 'cinema', on: false }); showToast('Modo Cinema desligado'); }}
+            onClick={closeCinema}
             className="fixed left-3 top-1/3 z-40 flex flex-col items-center gap-1 rounded-2xl bg-panel2/95 px-3 py-3 text-paper shadow-xl ring-1 ring-paper/20 active:scale-95"
             aria-label="Fechar Modo Cinema"
           >
@@ -2073,9 +2105,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   cinemaInfoRef.current = info;
                   setCinemaInfo((cur) => (Math.abs(cur.currentTime - info.currentTime) >= 1 || cur.duration !== info.duration ? info : cur));
                 }}
-                onEnded={() => {
-                  if (cinemaRef.current?.controllerUid === profile.uid) cinemaNext();
-                }}
+                onEnded={cinemaEnded}
+                onError={() => showToast('Este vídeo não pode ser exibido no Cinema. Tente outro link.')}
               />
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand/60 via-panel2 to-inkdeep px-6 text-center">
@@ -2124,8 +2155,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     type="range"
                     min={0}
                     max={Math.max(1, Math.floor(cinemaInfo.duration))}
-                    value={Math.min(Math.floor(cinemaInfo.currentTime), Math.max(1, Math.floor(cinemaInfo.duration)))}
-                    onChange={(e) => cinemaControl({ positionSec: Number(e.target.value) })}
+                    value={cinemaScrub ?? Math.min(Math.floor(cinemaInfo.currentTime), Math.max(1, Math.floor(cinemaInfo.duration)))}
+                    onChange={(e) => setCinemaScrub(Number(e.target.value))}
+                    onPointerUp={() => { if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub }); setCinemaScrub(null); }}
+                    onKeyUp={() => { if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub }); setCinemaScrub(null); }}
                     className="min-w-0 flex-1 accent-[#8b5cf6]"
                     aria-label="Buscar posição do vídeo para todos"
                   />
@@ -3526,7 +3559,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <CinemaPlayer
               state={cinema}
               onInfo={(info) => { cinemaInfoRef.current = info; }}
-              onEnded={() => { if (cinemaRef.current?.controllerUid === profile.uid) cinemaNext(); }}
+              onEnded={cinemaEnded}
             />
           </div>
           <p className="mt-1 text-center text-xs font-bold text-faint/70">Cinema sincronizado da sala</p>
@@ -3539,7 +3572,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <p className="mt-1 text-sm text-faint/70">
               Cole o link do vídeo. Você controla play, pausa e busca e todo mundo assiste no mesmo segundo.
             </p>
-            <input value={ytLink} onChange={(e) => setYtLink(e.target.value)} placeholder="https://youtube.com/watch?v=..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+            <input value={ytLink} onChange={(e) => { setYtLink(e.target.value); setYtError(''); }} placeholder="Cole o link: youtube.com/watch, youtu.be, shorts ou live" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
+            {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-bold text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
             <div className="mt-3 flex gap-2">
               <a
                 href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
@@ -3642,6 +3676,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   setShowFunCenter(false);
                   if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
                   const next = !cinemaMode;
+                  if (!next) { closeCinema(); return; }
                   setCinemaMode(next);
                   if (next) {
                     for (const p of peers) {

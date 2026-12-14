@@ -95,21 +95,46 @@ export function finishPk(state: PkState): PkState {
   };
 }
 
-/** Extrai o ID de um link do YouTube (watch/shorts/embed/live/youtu.be). */
+/** Extrai o ID de um link do YouTube em qualquer formato comum:
+ *  watch, youtu.be, shorts, live, embed, music, m., link dentro de
+ *  texto compartilhado ("olha esse vídeo https://...") e ID puro. */
 export function parseYoutubeId(raw: string): string {
+  const text = (raw ?? '').trim();
+  if (/^[A-Za-z0-9_-]{11}$/.test(text)) return text;
+  const found = text.match(/https?:\/\/[^\s"'<>]+/i)?.[0] ?? text;
   try {
-    const u = new URL(raw.trim());
-    const host = u.hostname.toLowerCase().replace(/^www\.|^m\./, '');
+    const u = new URL(found.startsWith('http') ? found : `https://${found}`);
+    const host = u.hostname.toLowerCase().replace(/^(?:www\.|m\.|music\.|gaming\.)/, '');
     let id = '';
     if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
-      id = u.searchParams.get('v') ?? u.pathname.match(/^\/(?:shorts|embed|live)\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
+      id =
+        u.searchParams.get('v') ??
+        u.pathname.match(/^\/(?:shorts|embed|live|v)\/([A-Za-z0-9_-]{6,20})\/?$/)?.[1] ??
+        '';
+      if (!id && u.pathname === '/attribution_link') {
+        const inner = u.searchParams.get('u') ?? '';
+        id = parseYoutubeId(`https://youtube.com${inner}`);
+      }
     } else if (host === 'youtu.be') {
-      id = u.pathname.match(/^\/([A-Za-z0-9_-]{6,20})$/)?.[1] ?? '';
+      id = u.pathname.match(/^\/([A-Za-z0-9_-]{6,20})\/?$/)?.[1] ?? '';
     }
     return /^[A-Za-z0-9_-]{6,20}$/.test(id) ? id : '';
   } catch {
     return '';
   }
+}
+
+/**
+ * Fim do vídeo: próximo da fila tocando, ou estado final pausado no fim
+ * (nunca continua "tocando" além da duração, senão a deriva fica
+ * buscando um ponto que não existe).
+ */
+export function cinemaAfterEnd(state: CinemaState, now: number, controllerUid: string): CinemaState {
+  const [next, ...rest] = state.queue;
+  if (next) {
+    return { videoId: next.videoId, title: next.title, playing: true, positionSec: 0, updatedAt: now, queue: rest, controllerUid };
+  }
+  return { ...state, playing: false, positionSec: Math.max(0, state.positionSec), updatedAt: now, controllerUid };
 }
 
 /** Onde o vídeo deveria estar agora, pelo relógio do controlador. */

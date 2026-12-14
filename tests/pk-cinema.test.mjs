@@ -29,3 +29,18 @@ assert.match(logic, /expectedCinemaPosition/, 'posição pelo relógio do contro
 assert.match(room, /addToCinemaQueue/, 'fila de próximos vídeos');
 assert.match(room, /cinemaNext/, 'avança para o próximo');
 console.log('pk-cinema: OK');
+
+// Regressão Cinema funcional (2026-12-14)
+assert.match(logic, /music\\.\|gaming/, 'link music.youtube.com aceito');
+assert.match(logic, /https\?:\\\/\\\/\[\^\\s/, 'link dentro de texto compartilhado');
+assert.match(logic, /cinemaAfterEnd/, 'fim do vídeo avança ou pausa no fim');
+assert.match(room, /const closeCinema/, 'fechar cinema unificado');
+assert.match(room, /if \(!msg\.on\) \{ cinemaRef\.current = null; setCinema\(null\); \}/, 'fechar limpa o vídeo para todos');
+assert.match(room, /if \(msg\.state\) setCinemaMode\(true\)/, 'quem entra no meio cai no Cinema');
+assert.match(room, /controllerHere/, 'admin assume se o controlador sair');
+assert.match(room, /isAppOwner\(profile\.uid\)/, 'UID 1 controla o Cinema em qualquer sala');
+assert.match(room, /ytError/, 'link inválido com erro claro na tela');
+assert.match(player, /mute=1/, 'entra mutado para o autoplay não travar');
+assert.match(player, /Ativar som/, 'botão de ativar som');
+assert.match(player, /onError/, 'vídeo não incorporável avisa');
+console.log('cinema-funcional: OK');
