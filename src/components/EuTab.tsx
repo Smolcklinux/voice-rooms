@@ -30,6 +30,8 @@ import PrivacyPanel from './PrivacyPanel';
 import { loadNotifPrefs, pushStatus } from '../lib/push';
 // Perf: painel de moderação (só staff) carrega ao abrir.
 const ModerationPanel = lazy(() => import('./ModerationPanel'));
+const InvitePanel = lazy(() => import('./InvitePanel'));
+import { FallouStarBadge } from './InvitePanel';
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
 import Pet from './Pet';
@@ -82,6 +84,7 @@ type Panel =
   | 'visitors'
   | 'calls'
   | 'invite'
+  | 'invite-earn'
   | 'feedback'
   | 'cp'
   | 'profile';
@@ -301,6 +304,7 @@ export default function EuTab({
             >
               <span className="truncate text-lg font-bold text-paper">{profile.name}</span>
               <AdminBadges uid={profile.uid} isAdmin={profile.isAdmin} />
+              <FallouStarBadge />
               <Icon name="chevronLeft" size={18} className="shrink-0 rotate-180 text-faint" />
             </button>
             <p className="mt-0.5 text-sm text-faint/70">
@@ -385,6 +389,24 @@ export default function EuTab({
             <span className="block font-bold text-paper">Minha carteira</span>
             <span className="block text-sm text-faint/70">
               {wallet.crystals.toLocaleString('pt-BR')} cristais • {wallet.gold.toLocaleString('pt-BR')} ouros
+            </span>
+          </span>
+          <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
+        </button>
+
+        {/* Convide e Ganhe (Gabriel, 2026-12-14) */}
+        <button
+          onClick={() => setPanel('invite-earn')}
+          data-testid="eu-invite-earn-card"
+          className="mt-4 flex w-full items-center gap-3 rounded-3xl bg-gradient-to-r from-violet-600/30 to-amber-500/20 p-4 text-left ring-1 ring-amber-400/40 active:scale-[0.99]"
+        >
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/20 text-amber-300">
+            <Icon name="gift" size={20} />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-black text-paper">Convide e Ganhe</span>
+            <span className="block text-sm text-faint">
+              Seu link, baús de recompensa e o selo Fallou Star
             </span>
           </span>
           <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
@@ -1047,6 +1069,11 @@ export default function EuTab({
         <ShopPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={() => setPanel('none')} />}
+      {panel === 'invite-earn' && (
+        <Suspense fallback={null}>
+          <InvitePanel profile={profile} onClose={() => setPanel('none')} />
+        </Suspense>
+      )}
       {panel === 'pet-studio' && (
         <PetStudio
           profile={profile}

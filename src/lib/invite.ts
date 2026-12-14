@@ -1,0 +1,257 @@
+import { getSupabase } from './supabase';
+import { addCrystals, expiryKey, loadAccessories, ownAccessory } from './social';
+import { cleanText, safeImageUrl } from './wireGuard';
+
+/**
+ * Convide e Ganhe (Gabriel, 2026-12-14).
+ *
+ * Cada usuário tem um código e um link personalizado
+ * (https://voice-rooms-nine.vercel.app/?convite=CÓDIGO). Quem cria a
+ * conta pelo link ganha 1.000 cristais e o convite conta para quem
+ * convidou. Com 5/10/20/35/50/75/100 convidados que criaram conta, a
+ * pessoa abre 7 baús de recompensa; o último dá o selo + medalha
+ * Fallou Star por 90 dias.
+ *
+ * A verdade (código, contagem, baús abertos, validade do selo) mora no
+ * banco (migração 042, RPCs invite_*). Sem a migração aplicada, a tela
+ * mostra o link com código derivado do UID e aviso honesto — nada é
+ * creditado localmente sem o servidor confirmar.
+ */
+
+export const INVITE_CRYSTALS = 1000;
+export const STAR_DAYS = 90;
+
+export interface InviteChest {
+  /** 1..7 */
+  n: number;
+  /** Convidados que criaram conta para abrir. */
+  goal: number;
+  rewardLabel: string;
+  crystals?: number;
+  item?: { category: string; id: string; days: number };
+  star?: boolean;
+}
+
+export const INVITE_CHESTS: InviteChest[] = [
+  { n: 1, goal: 5, rewardLabel: '200 cristais', crystals: 200 },
+  { n: 2, goal: 10, rewardLabel: 'Moldura Pulso Festa Neon por 7 dias', item: { category: 'frame', id: 'frame-pulso-neon', days: 7 } },
+  { n: 3, goal: 20, rewardLabel: '500 cristais', crystals: 500 },
+  { n: 4, goal: 35, rewardLabel: 'Efeito de entrada Meteoro Fallou por 7 dias', item: { category: 'entry', id: 'entry-meteoro', days: 7 } },
+  { n: 5, goal: 50, rewardLabel: 'Moldura Névoa Galáctica por 31 dias', item: { category: 'frame', id: 'frame-nevoa-galactica', days: 31 } },
+  { n: 6, goal: 75, rewardLabel: '2.000 cristais', crystals: 2000 },
+  { n: 7, goal: 100, rewardLabel: 'Selo e medalha Fallou Star por 90 dias + 3.000 cristais', crystals: 3000, star: true },
+];
+
+const PENDING_KEY = 'fallou.invite.pendingCode';
+const STAR_KEY = 'fallou.invite.starUntil';
+
+export function normalizeInviteCode(raw: string | null | undefined): string {
+  const code = (raw ?? '').trim().toUpperCase();
+  return /^[A-Z0-9]{6,12}$/.test(code) ? code : '';
+}
+
+/** Código de reserva (antes da migração): derivado do UID, estável. */
+export function fallbackInviteCode(uid: string): string {
+  const n = Number(uid);
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return `F${n.toString(36).toUpperCase().padStart(7, '0')}`;
+}
+
+export function inviteLink(code: string): string {
+  return `https://voice-rooms-nine.vercel.app/?convite=${encodeURIComponent(code)}`;
+}
+
+export function savePendingInviteCode(code: string): void {
+  const c = normalizeInviteCode(code);
+  if (!c) return;
+  try {
+    localStorage.setItem(PENDING_KEY, c);
+  } catch {
+    // ignora
+  }
+}
+
+export function loadPendingInviteCode(): string {
+  try {
+    return normalizeInviteCode(localStorage.getItem(PENDING_KEY));
+  } catch {
+    return '';
+  }
+}
+
+export function clearPendingInviteCode(): void {
+  try {
+    localStorage.removeItem(PENDING_KEY);
+  } catch {
+    // ignora
+  }
+}
+
+/** Validade local do selo Fallou Star (cache do valor do servidor). */
+export function saveStarUntil(untilMs: number): void {
+  try {
+    if (untilMs > Date.now()) localStorage.setItem(STAR_KEY, String(untilMs));
+    else localStorage.removeItem(STAR_KEY);
+  } catch {
+    // ignora
+  }
+}
+
+export function loadStarUntil(): number {
+  try {
+    const v = Number(localStorage.getItem(STAR_KEY));
+    return Number.isFinite(v) && v > Date.now() ? v : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export interface InviteProgress {
+  code: string;
+  invited: number;
+  openedChests: number[];
+  starUntil: number;
+  /** false = migração 042 ainda não aplicada / sem nuvem. */
+  fromServer: boolean;
+}
+
+interface ProgressRow {
+  code?: string;
+  invited?: number;
+  opened_chests?: number[];
+  star_until?: string | null;
+}
+
+function toProgress(row: ProgressRow | null, uid: string): InviteProgress | null {
+  if (!row || typeof row !== 'object') return null;
+  const starUntil = row.star_until ? Date.parse(row.star_until) || 0 : 0;
+  saveStarUntil(starUntil);
+  return {
+    code: normalizeInviteCode(row.code) || fallbackInviteCode(uid),
+    invited: Math.max(0, Math.floor(Number(row.invited) || 0)),
+    openedChests: Array.isArray(row.opened_chests)
+      ? row.opened_chests.filter((n) => Number.isInteger(n) && n >= 1 && n <= 7)
+      : [],
+    starUntil,
+    fromServer: true,
+  };
+}
+
+/** Meu código + progresso. Sem servidor, devolve o código de reserva. */
+export async function fetchInviteProgress(uid: string): Promise<InviteProgress> {
+  const fallback: InviteProgress = {
+    code: fallbackInviteCode(uid),
+    invited: 0,
+    openedChests: [],
+    starUntil: loadStarUntil(),
+    fromServer: false,
+  };
+  const sb = getSupabase();
+  if (!sb) return fallback;
+  try {
+    const { data, error } = await sb.rpc('invite_my_progress');
+    if (error) return fallback;
+    const row = (Array.isArray(data) ? data[0] : data) as ProgressRow | null;
+    return toProgress(row, uid) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+export interface InviterInfo {
+  name: string;
+  avatarUrl?: string;
+  petId?: string;
+}
+
+/** Quem convidou (só nome/foto/pet) para a tela do link. */
+export async function lookupInviter(code: string): Promise<InviterInfo | null> {
+  const c = normalizeInviteCode(code);
+  const sb = getSupabase();
+  if (!c || !sb) return null;
+  try {
+    const { data, error } = await sb.rpc('invite_lookup', { p_code: c });
+    if (error) return null;
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { display_name?: string; avatar_url?: string; pet_id?: string }
+      | null;
+    if (!row) return null;
+    return {
+      name: cleanText(row.display_name, 24, 'Um amigo'),
+      avatarUrl: safeImageUrl(row.avatar_url),
+      petId: typeof row.pet_id === 'string' ? row.pet_id : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export type RedeemResult =
+  | { ok: true; crystals: number }
+  | { ok: false; error: string };
+
+/**
+ * Registra o convite depois do cadastro completo. O servidor valida:
+ * sessão vinculada, conta nova, sem autoconvite, uma vez por conta.
+ * Os 1.000 cristais só entram se o servidor confirmar o registro novo.
+ */
+export async function redeemPendingInvite(myUid: string): Promise<RedeemResult | null> {
+  const code = loadPendingInviteCode();
+  if (!code) return null;
+  if (code === fallbackInviteCode(myUid)) {
+    clearPendingInviteCode();
+    return { ok: false, error: 'Convite para si mesmo não conta.' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem para validar o convite.' };
+  try {
+    const { data, error } = await sb.rpc('invite_redeem', { p_code: code });
+    if (error) {
+      const msg = error.message ?? '';
+      // Erros definitivos limpam o código; erro de rede mantém para tentar de novo.
+      if (/inválid|já|si mesmo|antiga|não encontrad/i.test(msg)) clearPendingInviteCode();
+      return { ok: false, error: msg || 'Não consegui validar o convite.' };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as { crystals?: number } | null;
+    const crystals = Math.max(0, Math.floor(Number(row?.crystals) || 0));
+    clearPendingInviteCode();
+    if (crystals > 0) addCrystals(crystals);
+    return { ok: true, crystals };
+  } catch {
+    return { ok: false, error: 'Não consegui validar o convite agora.' };
+  }
+}
+
+export type OpenChestResult =
+  | { ok: true; chest: InviteChest; starUntil: number }
+  | { ok: false; error: string };
+
+/**
+ * Abre um baú: o servidor confere a contagem e marca aberto (uma vez).
+ * Só depois da confirmação a recompensa entra na carteira/mochila.
+ */
+export async function openInviteChest(n: number): Promise<OpenChestResult> {
+  const chest = INVITE_CHESTS.find((c) => c.n === n);
+  if (!chest) return { ok: false, error: 'Baú inválido.' };
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem para abrir o baú.' };
+  try {
+    const { data, error } = await sb.rpc('invite_open_chest', { p_chest: n });
+    if (error) return { ok: false, error: error.message || 'Não consegui abrir o baú.' };
+    const row = (Array.isArray(data) ? data[0] : data) as { star_until?: string | null } | null;
+    const starUntil = row?.star_until ? Date.parse(row.star_until) || 0 : loadStarUntil();
+    if (chest.crystals) addCrystals(chest.crystals);
+    if (chest.item) {
+      // Os dias do baú somam em cima da validade que a pessoa já tem:
+      // quem comprou a moldura por 31 dias não perde tempo ao abrir o baú.
+      const current =
+        loadAccessories().expires?.[expiryKey(chest.item.category, chest.item.id)] ?? 0;
+      const base = Math.max(Date.now(), current);
+      ownAccessory(chest.item.category, chest.item.id, base + chest.item.days * 86_400_000);
+    }
+    if (chest.star && starUntil > 0) saveStarUntil(starUntil);
+    return { ok: true, chest, starUntil };
+  } catch {
+    return { ok: false, error: 'Não consegui abrir o baú agora.' };
+  }
+}

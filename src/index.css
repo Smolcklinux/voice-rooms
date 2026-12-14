@@ -1762,3 +1762,20 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
   .pet-celebrate, .pet-land-burst, .pet-equipped-badge, .pet-enter, .pet-approach-halo { animation:none !important; }
   .pet-equipped-badge, .pet-approach-halo { opacity:0; }
 }
+
+/* Convide e Ganhe: baú pronto pulsa, abrir celebra (transform/opacity). */
+@keyframes invite-chest-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+.invite-chest-ready { animation: invite-chest-pulse 1.4s ease-in-out infinite; }
+@keyframes invite-chest-open {
+  0% { transform: scale(1) rotate(0deg); }
+  30% { transform: scale(1.12) rotate(-2deg); }
+  60% { transform: scale(1.06) rotate(2deg); }
+  100% { transform: scale(1) rotate(0deg); }
+}
+.invite-chest-opening { animation: invite-chest-open 0.9s ease-in-out 2; }
+@media (prefers-reduced-motion: reduce) {
+  .invite-chest-ready, .invite-chest-opening { animation: none; }
+}

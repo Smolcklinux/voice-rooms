@@ -40,6 +40,11 @@ import { isAppOwner } from './lib/staff';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
+import {
+  loadPendingInviteCode,
+  normalizeInviteCode,
+  redeemPendingInvite,
+} from './lib/invite';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
 // quando o usuário entra numa sala — fora dela, o app inicial não paga
 // esse peso (otimização do bundle, fatia B).
@@ -62,6 +67,9 @@ const CompleteProfile = lazy(() => import('./components/CompleteProfile'));
 const PersonalityTest = lazy(() => import('./components/PersonalityTest'));
 const BannedScreen = lazy(() => import('./components/BannedScreen'));
 const TermsGate = lazy(() => import('./components/TermsGate'));
+const InviteLanding = lazy(() =>
+  import('./components/InvitePanel').then((m) => ({ default: m.InviteLanding })),
+);
 
 /** Tela de espera das telas lazy de abertura (mesmo visual do checkingGoogle). */
 function BootFallback({ text }: { text: string }) {
@@ -227,6 +235,36 @@ export default function App() {
     // só ao entrar/sair da conta
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
+
+  // Convide e Ganhe: link ?convite=CÓDIGO mostra o banner de convite
+  // para quem ainda não tem conta; o código fica guardado e o crédito
+  // de 1.000 cristais entra depois do cadastro completo (perfil + pet).
+  const [inviteCode] = useState<string>(() => {
+    try {
+      return normalizeInviteCode(new URLSearchParams(window.location.search).get('convite'));
+    } catch {
+      return '';
+    }
+  });
+  const [inviteDismissed, setInviteDismissed] = useState(false);
+  const inviteRedeemRef = useRef(false);
+  useEffect(() => {
+    if (!profile || !profile.petId || isProfileIncomplete(profile)) return;
+    if (inviteRedeemRef.current || !loadPendingInviteCode()) return;
+    inviteRedeemRef.current = true;
+    void redeemPendingInvite(profile.uid).then((result) => {
+      if (!result) return;
+      if (result.ok && result.crystals > 0) {
+        setGrantToast(
+          `Convite aceito: você ganhou ${result.crystals.toLocaleString('pt-BR')} cristais.`,
+        );
+        window.setTimeout(() => setGrantToast(''), 8000);
+      } else if (!result.ok) {
+        setGrantToast(result.error);
+        window.setTimeout(() => setGrantToast(''), 8000);
+      }
+    });
+  }, [profile]);
 
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
@@ -920,6 +958,17 @@ export default function App() {
           <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
           <p className="mt-2 text-sm text-faint/70">Verificando sua sessão...</p>
         </div>
+      );
+    }
+    if (inviteCode && !inviteDismissed) {
+      return (
+        <Suspense fallback={<BootFallback text="Carregando seu convite..." />}>
+          <InviteLanding
+            code={inviteCode}
+            onCreateAccount={() => setInviteDismissed(true)}
+            onSkip={() => setInviteDismissed(true)}
+          />
+        </Suspense>
       );
     }
     return (

@@ -1002,8 +1002,18 @@ export function ownAccessory(category: string, id: string, expiresAt?: number): 
     s.owned[category] = [...list, id];
   }
   const expires = { ...(s.expires ?? {}) };
-  if (expiresAt !== undefined) expires[expiryKey(category, id)] = expiresAt;
-  else delete expires[expiryKey(category, id)];
+  const key = expiryKey(category, id);
+  if (expiresAt === undefined) {
+    // Entrega permanente: some a validade.
+    delete expires[key];
+  } else if (list.includes(id) && expires[key] === undefined) {
+    // Já era permanente: uma entrega com prazo (baú, painel) nunca
+    // transforma item permanente em item que vence.
+  } else {
+    // Nunca encurta uma validade maior que a pessoa já tinha
+    // (ex.: comprou 31 dias e o baú entrega 7).
+    expires[key] = Math.max(expires[key] ?? 0, expiresAt);
+  }
   saveAccessories({ ...s, expires });
 }
 

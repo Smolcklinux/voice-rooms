@@ -30,6 +30,8 @@ import {
 import { loadMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
+import { FallouStarMedal } from './InvitePanel';
+import { loadStarUntil } from '../lib/invite';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
  * efeitos não pesarem no carregamento inicial. */
@@ -284,11 +286,23 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
     { name: 'Nível 5', desc: 'Chegou ao nível 5.', earned: level >= 5 },
   ];
   const earnedCount = medals.filter((m) => m.earned).length;
+  const starUntil = loadStarUntil();
   return (
     <PanelShell title="Medalha" onClose={onClose} testId="medals-back">
       <p className="text-sm text-faint/80">
         {earnedCount} de {medals.length} medalhas conquistadas.
       </p>
+      <div className={`mt-4 flex items-center gap-3 rounded-2xl p-4 ring-1 ${starUntil ? 'bg-amber-500/10 ring-amber-400/50' : 'bg-panel ring-paper/10 opacity-70'}`}>
+        <FallouStarMedal size={52} />
+        <div className="min-w-0 flex-1">
+          <p className="font-black text-paper">Fallou Star</p>
+          <p className="text-xs leading-tight text-faint">
+            {starUntil
+              ? `Selo e medalha ativos até ${new Date(starUntil).toLocaleDateString('pt-BR')}.`
+              : 'Convide 100 amigos pelo Convide e Ganhe para conquistar por 90 dias.'}
+          </p>
+        </div>
+      </div>
       <div className="ux-stagger mt-4 grid grid-cols-2 gap-3">
         {medals.map((m) => (
           <div
