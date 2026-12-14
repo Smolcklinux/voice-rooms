@@ -112,3 +112,22 @@ assert.ok(existsSync('supabase/migrations/038_fix_owner_bootstrap_ban_rollback.s
 assert.match(db, /export type BanResult/, 'ban devolve resultado com erro real');
 assert.doesNotMatch(read('src/components/AdminPanel.tsx'), /Não consegui banir\. A migração 020/, 'painel não esconde mais o erro do ban');
 console.log('fix-ban-painel: OK');
+
+// Molduras temáticas (2026-12-14): 4 na loja, 6 só do painel; migração
+// 041 amplia a lista branca do painel sem afrouxar as travas.
+{
+  const acc = read('src/lib/accessories.ts');
+  for (const id of ['frame-coroa-real-dourada','frame-coracoes-romance','frame-pulso-neon','frame-nevoa-galactica']) {
+    assert.match(acc, new RegExp(`id: '${id}'[^}]*unlock: \\{ type: 'shop'`), `${id} é da loja`);
+  }
+  for (const id of ['frame-cristal-gelo','frame-jardim-astral','frame-chamas-soberano','frame-ondas-som','frame-celebracao-fallou','frame-selo-oficial']) {
+    assert.match(acc, new RegExp(`id: '${id}'[^}]*unlock: \\{ type: 'panel' \\}`), `${id} é só do painel`);
+  }
+  const m041 = read('supabase/migrations/041_molduras_tematicas.sql');
+  assert.ok(m041, 'migração 041 existe');
+  assert.match(m041, /frame-selo-oficial/);
+  assert.match(m041, /falou_verified_actor_uid\(3\)/, 'trava de sessão verificada mantida');
+  assert.match(m041, /frame-oficial' and actor_uid <> 1/, 'Oficial continua só do UID 1');
+  assert.ok(existsSync('supabase/migrations/041_molduras_tematicas_rollback.sql'), 'rollback 041 existe');
+  console.log('molduras temáticas: OK');
+}

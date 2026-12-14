@@ -81,6 +81,9 @@ export interface AccessoryItem {
    * carregada sob demanda por loadFrameImage(), fora do bundle inicial —
    * só quem vê a moldura vestida paga o download. */
   lazyImage?: boolean;
+  /** Moldura temática animada (Gemini, 2026-12-14): arte no módulo lazy
+   * themedFrames2026, carregada por loadFrameImage() sob demanda. */
+  themedImage?: boolean;
   /** Imagem transparente otimizada em public/ (molduras e pet). */
   image?: string;
   /** Preço-base de 7 dias (molduras novas): 1/3/31d derivam dele. */
@@ -117,6 +120,10 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-luxo-dourada', name: 'Moldura Luxo Dourada', desc: 'Louros, coroa e diamante com cintilação dourada animada.', unlock: { type: 'shop', price: 38 }, price7: 150, image: MOLDURA_LUXO_DOURADA, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', animClass: 'frame-fx-luxo' },
       { id: 'frame-pet-carismatico', name: 'Moldura Pet Carismático', desc: 'O pet abraça sua foto com partículas roxas animadas.', unlock: { type: 'shop', price: 30 }, price7: 120, image: MOLDURA_PET_CARISMATICO, badge: 'Você', bg: 'linear-gradient(135deg,#c4b5fd,#7c3aed)', animClass: 'frame-fx-pet' },
       { id: 'frame-casamento', name: 'Moldura Casamento & Namoro', desc: 'Rosas e alianças entrelaçadas, corações subindo animados.', unlock: { type: 'shop', price: 25 }, price7: 100, image: MOLDURA_CASAMENTO, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#be185d)', animClass: 'frame-fx-casamento' },
+      { id: 'frame-coroa-real-dourada', name: 'Coroa Real Dourada', desc: 'Coroa e louros de ouro com faíscas douradas piscando. Animada.', unlock: { type: 'shop', price: 30 }, price7: 120, badge: 'Você', bg: 'linear-gradient(135deg,#fbbf24,#92400e)', fg: '#1e1710', animClass: 'frame-fx-coroa-real', themedImage: true },
+      { id: 'frame-coracoes-romance', name: 'Corações de Romance', desc: 'Corações pulsando com partículas rosadas subindo. Animada.', unlock: { type: 'shop', price: 23 }, price7: 90, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#be185d)', animClass: 'frame-fx-romance', themedImage: true },
+      { id: 'frame-pulso-neon', name: 'Pulso Festa Neon', desc: 'Equalizador neon e anel orbital roxo e ciano girando. Animada.', unlock: { type: 'shop', price: 25 }, price7: 100, badge: 'Você', bg: 'linear-gradient(135deg,#22d3ee,#a855f7)', animClass: 'frame-fx-pulso-neon', themedImage: true },
+      { id: 'frame-nevoa-galactica', name: 'Névoa Galáctica', desc: 'Trilha cósmica girando devagar com estrelas cintilando. Animada.', unlock: { type: 'shop', price: 28 }, price7: 110, badge: 'Você', bg: 'linear-gradient(135deg,#312e81,#06b6d4)', animClass: 'frame-fx-nevoa', themedImage: true },
       { id: 'frame-purple', name: 'Moldura roxa', desc: 'Roxo profundo, a cor do app.', unlock: { type: 'level', level: 2 }, badge: 'Você', bg: '#7c3aed' },
       { id: 'frame-gold', name: 'Moldura dourada', desc: 'Dourada, para quem subiu de nível.', unlock: { type: 'level', level: 5 }, badge: 'Você', bg: '#e0a93e', fg: '#1e1710' },
       { id: 'frame-hearts', name: 'Moldura de corações', desc: 'Ganhe completando o ciclo de tarefas.', unlock: { type: 'cycle' }, badge: 'Você', bg: '#ec4899' },
@@ -135,6 +142,12 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-svg-frost', name: 'Cristal Polar', desc: 'Gelo azul cristalino, Glacial. Animada em SVG.', unlock: { type: 'shop', price: 60 }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0284c7)', svg: 'natal-frost' },
       { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Anéis dourados girando, pet com fone no topo e placa Fallou Oficial embaixo. Não está à venda — o UID 1 pode enviar pelo painel. Permanente para o dono.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', svg: 'oficial' },
       { id: 'frame-constelacao', name: 'Moldura Constelação', desc: 'Anel rosa e roxo de constelação com partículas cintilantes. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', lazyImage: true },
+      { id: 'frame-cristal-gelo', name: 'Cristal de Gelo', desc: 'Cristais de gelo com flocos descendo e brilhos frios. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0369a1)', animClass: 'frame-fx-gelo', themedImage: true },
+      { id: 'frame-jardim-astral', name: 'Jardim Astral', desc: 'Flores roxas e douradas com pétalas flutuando. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#b45309)', animClass: 'frame-fx-jardim', themedImage: true },
+      { id: 'frame-chamas-soberano', name: 'Chamas do Soberano', desc: 'Anel de fogo com chamas tremulando sem parar. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ef4444,#f59e0b)', animClass: 'frame-fx-chamas', themedImage: true },
+      { id: 'frame-ondas-som', name: 'Ondas de Som', desc: 'Ondas ciano e douradas expandindo e recolhendo. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#06b6d4,#b45309)', animClass: 'frame-fx-ondas', themedImage: true },
+      { id: 'frame-celebracao-fallou', name: 'Celebração Fallou', desc: 'Estrelas, troféus e confetes saltando em festa. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'frame-fx-celebracao', themedImage: true },
+      { id: 'frame-selo-oficial', name: 'Selo Oficial Fallou', desc: 'Louros dourados e medalha com varrido de brilho. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#6d28d9,#f59e0b)', animClass: 'frame-fx-selo', themedImage: true },
     ],
   },
   {
@@ -296,17 +309,26 @@ export function sanitizeFrameForUid(
   return findAccessory('frame', frameId) ? frameId : undefined;
 }
 
-/** Imagem transparente da moldura (Constelação) — undefined nas outras. */
+/** Imagem transparente da moldura (Constelação/temáticas) — undefined nas outras. */
 let frameImageCache: string | undefined;
 let frameImagePromise: Promise<string> | null = null;
+let themedImages: Record<string, string> | null = null;
+let themedPromise: Promise<Record<string, string>> | null = null;
 
 /** Carrega (uma vez, sob demanda) a imagem da moldura-imagem. */
 export function loadFrameImage(frameId?: string | null): Promise<string | undefined> {
   const item = frameId ? findAccessory('frame', frameId) : null;
   if (item?.image) return Promise.resolve(item.image);
-  if (!frameId || !item?.lazyImage) {
-    return Promise.resolve(undefined);
+  if (!frameId || !item) return Promise.resolve(undefined);
+  if (item.themedImage) {
+    if (themedImages) return Promise.resolve(themedImages[frameId]);
+    themedPromise ??= import('../assets/themedFrames2026').then((m) => {
+      themedImages = m.THEMED_FRAME_IMAGES;
+      return themedImages;
+    });
+    return themedPromise.then((imgs) => imgs[frameId]);
   }
+  if (!item.lazyImage) return Promise.resolve(undefined);
   if (frameImageCache) return Promise.resolve(frameImageCache);
   frameImagePromise ??= import('../assets/constelacaoFrame').then((m) => {
     frameImageCache = m.CONSTELACAO_FRAME_IMAGE;
@@ -347,7 +369,7 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
-  if (!item || item.svg || item.lazyImage || item.image) return '';
+  if (!item || item.svg || item.lazyImage || item.themedImage || item.image) return '';
   return item.animClass ?? 'avatar-frame-static';
 }
 

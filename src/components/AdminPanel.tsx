@@ -244,7 +244,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   ).sort((a, b) => {
     const rank = (id: string) =>
       id === 'frame-oficial' ? 0 : id === 'frame-constelacao' ? 1 : 2;
-    return rank(a.id) - rank(b.id);
+    // Molduras só do painel (Constelação + temáticas) logo depois da Oficial.
+    const panelRank = (i: (typeof GRANTABLE_FRAMES)[number]) =>
+      i.unlock.type === 'panel' ? 0 : 1;
+    return rank(a.id) - rank(b.id) || panelRank(a) - panelRank(b);
   });
 
   const search = async () => {
@@ -822,7 +825,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     />
                   </span>
                   <span className="block text-sm font-bold text-paper">{item.name}</span>
-                  {(item.id === 'frame-oficial' || item.id === 'frame-constelacao') && (
+                  {(item.id === 'frame-oficial' || item.unlock.type === 'panel') && (
                     <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold text-mist ring-1 ring-paper/20">
                       {item.id === 'frame-oficial' ? 'Oficial — só você envia' : 'Só pelo painel'}
                     </span>
