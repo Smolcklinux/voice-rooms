@@ -3,6 +3,8 @@ import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   ACCESSORY_CATEGORIES,
+  FRAME_DURATIONS,
+  frameRenewalGoldFor,
   isTimedCategory,
   refreshUnlockedAccessories,
   remainingLabel,
@@ -12,6 +14,9 @@ import {
   expiryKey,
   isOwned,
   loadAccessories,
+  loadWallet,
+  ownAccessory,
+  spendGold,
   loadDayProgress,
   saveAccessories,
   toggleEquip,
@@ -21,6 +26,7 @@ import { levelFromXp } from '../lib/level';
 import { syncEquippedLook } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
+import CurrencyIcon from './CurrencyIcon';
 
 /** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
  * não pesarem no carregamento inicial. */
@@ -65,6 +71,23 @@ export default function AccessoriesPanel({
 
   // Mochila: só o que o usuário já tem. O que ele não tem fica na Loja.
   const ownedItems = category.items.filter((item) => isOwned(tab, item.id));
+
+  const [renewDays, setRenewDays] = useState<Record<string, number>>({});
+  const [gold, setGold] = useState(() => loadWallet().gold);
+
+  /** Renova moldura expirada pagando OURO (Gabriel, 2026-12-14). */
+  const renew = (item: AccessoryItem) => {
+    const days = renewDays[item.id] ?? 7;
+    const price = frameRenewalGoldFor(item, days);
+    if (!spendGold(price)) {
+      showToast(`Ouros insuficientes para renovar ${item.name} (${price} ouros). Ganhe ouros nas tarefas e metas da sala.`);
+      return;
+    }
+    ownAccessory('frame', item.id, Date.now() + days * 86_400_000);
+    setGold(loadWallet().gold);
+    setState(loadAccessories());
+    showToast(`${item.name} renovada por ${days} ${days === 1 ? 'dia' : 'dias'} com ${price} ouros. Toque para vestir.`);
+  };
 
   const tap = (item: AccessoryItem) => {
     const next = toggleEquip(tab, item.id);
@@ -128,7 +151,7 @@ export default function AccessoriesPanel({
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Itens de nível se coletam na aba de Nível; completando o ciclo de tarefas (60 corações em 3
               dias) ou comprando na loja com cristais. A loja é simulada: nenhum pagamento real acontece.
-              Molduras e efeitos de entrada têm prazo — quando expira, somem da mochila.
+              Molduras e efeitos de entrada têm prazo. Moldura expirada fica na mochila e pode ser renovada com ouros; efeito de entrada expirado some.
             </p>
             <h2 className="mt-4 font-bold text-paper">Como visto e removo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
@@ -150,10 +173,13 @@ export default function AccessoriesPanel({
           <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
             {ownedItems.map((item) => {
               const equipped = state.equipped[tab] === item.id;
+              const expAt = state.expires?.[expiryKey(tab, item.id)];
+              const expired = tab === 'frame' && expAt !== undefined && expAt <= Date.now();
+              const days = renewDays[item.id] ?? 7;
               return (
-                <button
+                <div
                   key={item.id}
-                  onClick={() => tap(item)}
+                  onClick={() => (expired ? showToast(`${item.name} expirou. Renove com ouros para vestir de novo.`) : tap(item))}
                   data-testid={`accessory-${item.id}`}
                   className={`flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 active:scale-95 ${
                     equipped ? 'ring-brand' : 'ring-paper/10'
@@ -209,14 +235,39 @@ export default function AccessoriesPanel({
                   {tab === 'frame' && item.id === 'frame-oficial' && (
                     <span className="mt-1 text-xs font-bold text-mist">Permanente</span>
                   )}
-                  <span
-                    className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
-                      equipped ? 'bg-brand text-paper' : 'bg-paper/10 text-paper ring-1 ring-paper/20'
-                    }`}
-                  >
-                    {equipped ? 'Vestido — toque para remover' : 'Vestir'}
-                  </span>
-                </button>
+                  {expired ? (
+                    <span className="mt-2 w-full" onClick={(e) => e.stopPropagation()}>
+                      <span className="flex w-full overflow-hidden rounded-xl bg-inkdeep/70 p-1 ring-1 ring-paper/15">
+                        {FRAME_DURATIONS.map((d) => (
+                          <button
+                            key={d.days}
+                            onClick={() => setRenewDays((cur) => ({ ...cur, [item.id]: d.days }))}
+                            className={`flex-1 rounded-lg py-1.5 text-xs font-bold active:scale-95 ${days === d.days ? 'bg-panel2 text-white shadow' : 'text-faint'}`}
+                          >
+                            {d.days}d
+                          </button>
+                        ))}
+                      </span>
+                      <button
+                        onClick={() => renew(item)}
+                        data-testid={`renew-${item.id}`}
+                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-solargold to-solargoldsoft py-2.5 text-sm font-black text-inkdeep active:scale-95"
+                      >
+                        <CurrencyIcon kind="gold" size={17} />
+                        Renovar • {frameRenewalGoldFor(item, days).toLocaleString('pt-BR')} Ouros
+                      </button>
+                      <span className="mt-1 block text-[11px] font-semibold text-faint">Seu saldo: {gold.toLocaleString('pt-BR')} ouros</span>
+                    </span>
+                  ) : (
+                    <span
+                      className={`mt-2 rounded-full px-3 py-1 text-xs font-bold ${
+                        equipped ? 'bg-brand text-paper' : 'bg-paper/10 text-paper ring-1 ring-paper/20'
+                      }`}
+                    >
+                      {equipped ? 'Vestido — toque para remover' : 'Vestir'}
+                    </span>
+                  )}
+                </div>
               );
             })}
           </div>

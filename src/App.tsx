@@ -96,6 +96,7 @@ export default function App() {
   // OUROS (moeda do jogo): saldo vive na carteira. Na primeira abertura
   // desta versão, as moedas antigas viram ouro (100 moedas = 10 ouros) e
   // conta realmente nova começa com STARTING_GOLD.
+  const [crystals, setCrystals] = useState<number>(() => loadWallet().crystals);
   const [gold, setGold] = useState<number>(() => {
     migrateCoinsToGold();
     const w = loadWallet();
@@ -491,6 +492,13 @@ export default function App() {
     try {
       if (p.petId) localStorage.setItem('fallou.myPet', p.petId);
     } catch { /* ignora */ }
+  };
+
+  const updateCrystals = (n: number) => {
+    const safe = Number.isFinite(n) ? Math.max(0, Math.floor(n)) : 0;
+    setCrystals(safe);
+    const w = loadWallet();
+    saveWallet({ ...w, crystals: safe, totalCrystalsSpent: w.totalCrystalsSpent + Math.max(0, w.crystals - safe) });
   };
 
   const updateGold = (n: number) => {
@@ -1062,8 +1070,10 @@ export default function App() {
             room={view.room}
             profile={profile}
             gold={gold}
+            crystals={crystals}
             isHost={view.isHost}
             onGoldChange={updateGold}
+            onCrystalsChange={updateCrystals}
             onAwardXp={awardXp}
             onLeave={() => setView({ kind: 'lobby' })}
             onJoinRoom={joinRoom}

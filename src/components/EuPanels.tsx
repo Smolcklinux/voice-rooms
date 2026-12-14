@@ -16,6 +16,7 @@ import {
   loadWallet,
   ownAccessory,
   spendCrystals,
+  spendGold,
   toggleEquip,
   type Family,
 } from '../lib/social';
@@ -224,7 +225,7 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
           Rank: <span className="font-bold text-paper">{rank}</span> • 1 membro
         </p>
         <p className="mt-1 text-xs text-faint/60">
-          Presentes recebidos: {giftsValue.toLocaleString('pt-BR')} ouros em valor
+          Presentes recebidos: {giftsValue.toLocaleString('pt-BR')} cristais em valor
         </p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
@@ -329,7 +330,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
  * Loja Fallou 2026 (layout aprovado): saldo cristais/ouros, abas
  * Molduras/Ondas/Bolhas/Entradas/Assentos/Cartões/Acessórios do Pet,
  * prévia em tempo real com a foto real + manequim do pet,
- * durações 1/3/7/31 dias no cartão e compra com cristais (simulada).
+ * durações 1/3/7/31 dias no cartão; compra com cristais, exceto a loja do pet, em ouros (simulada).
  */
 const SHOP_ORDER = ['frame', 'wave', 'bubble', 'entry', 'seat', 'card', 'pet'];
 const SHOP_LABEL: Record<string, string> = {
@@ -363,12 +364,15 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     const timed = isTimedCategory(tab);
     const days = daysByItem[item.id] ?? 7;
     const price = timed ? framePriceFor(item, days) : item.unlock.price;
-    if (wallet.crystals < price) {
-      showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+    // Loja do pet é em OUROS; o resto da loja continua em cristais
+    // (Gabriel, 2026-12-14).
+    const petGold = tab === 'pet';
+    if ((petGold ? wallet.gold : wallet.crystals) < price) {
+      showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
-    if (!spendCrystals(price)) {
-      showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+    if (!(petGold ? spendGold(price) : spendCrystals(price))) {
+      showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
     ownAccessory(tab, item.id, timed ? Date.now() + days * 86_400_000 : undefined);
@@ -541,7 +545,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               >
                 {owned
                   ? isEquipped ? 'Vestido — remover' : 'Vestir agora'
-                  : `Comprar • ${price.toLocaleString('pt-BR')} Cristais`}
+                  : `Comprar • ${price.toLocaleString('pt-BR')} ${tab === 'pet' ? 'Ouros' : 'Cristais'}`}
               </button>
             </div>
           );
@@ -549,7 +553,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       </div>
       <p className="mt-4 text-center text-xs leading-relaxed text-faint/60">
         Loja simulada, sem pagamento real. Molduras e entradas têm prazo
-        (1, 3, 7 ou 31 dias); acessórios do pet são permanentes e vestem na hora.
+        (1, 3, 7 ou 31 dias); acessórios do pet são permanentes, custam ouros e vestem na hora.
       </p>
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">

@@ -1,6 +1,6 @@
 import type { GiftCategoryId, GiftDef } from './types';
 
-/** Preços dos presentes em OUROS (a moeda do jogo). A loja usa cristais. */
+/** Preços dos presentes em CRISTAIS (Gabriel, 2026-12-14; números mantidos da época do ouro). Ouro é para a loja do pet e renovação de moldura expirada. */
 export const GIFT_CATALOG: GiftDef[] = [
   { id: 'rose', categories: ['casal', 'lucky', 'pet'], name: 'Rosa', icon: 'rose', price: 10, color: '#ef4444' },
   { id: 'heart', categories: ['casal', 'pet'], name: 'Coração', icon: 'heart', price: 25, color: '#ec4899' },
@@ -27,6 +27,11 @@ export const GIFT_CATALOG: GiftDef[] = [
   { id: 'crystal-flower', categories: ['casal', 'vip', 'novos', 'pet'], name: 'Flor de Cristal', icon: 'diamond', price: 399, color: '#22d3ee', badge: 'Novo' },
   { id: 'gold-trophy', categories: ['vip', 'novos', 'pet'], name: 'Troféu de Ouro', icon: 'crown', price: 599, color: '#f59e0b', badge: 'VIP' },
   { id: 'gold-plane', categories: ['vip', 'aristocracia', 'exclusivos', 'novos', 'pet'], name: 'Aviãozinho de Ouro', icon: 'rocket', price: 1499, color: '#fbbf24', badge: 'VIP' },
+  // Presentes Lucky do Gemini (Gabriel, 2026-12-14): retorno FIXO
+  // garantido por marcos de combo, sem sorte. Banco: migração 045.
+  { id: 'lucky-clover', categories: ['lucky', 'novos', 'pet'], name: 'Trevo de Cristal', icon: 'star', price: 10, color: '#22d3ee', badge: 'Lucky', lucky: true },
+  { id: 'lucky-star', categories: ['lucky', 'novos', 'pet'], name: 'Estrela da Sorte', icon: 'star', price: 50, color: '#f59e0b', badge: 'Lucky', lucky: true },
+  { id: 'lucky-chest', categories: ['lucky', 'novos', 'pet'], name: 'Baú Soberano', icon: 'castle', price: 250, color: '#a855f7', badge: 'Lucky', lucky: true },
 ];
 
 /** Ouros iniciais de uma conta nova. */

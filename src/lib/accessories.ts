@@ -295,6 +295,17 @@ export function isTimedCategory(category: string): boolean {
 export const LEVEL_FRAME_DAYS = 7;
 
 /** Preço em cristais de um item com prazo para a duração escolhida. */
+/**
+ * Renovação de moldura expirada em OUROS (Gabriel, 2026-12-14):
+ * metade do preço em cristais da mesma duração, arredondado.
+ * Moldura sem preço de loja (painel/nível) renova pela base de 7 dias
+ * de 100 cristais -> 50 ouros por 7 dias.
+ */
+export function frameRenewalGoldFor(item: AccessoryItem, days: number): number {
+  const base = item.unlock.type === 'shop' ? framePriceFor(item, days) : Math.round((100 * (FRAME_DURATIONS.find((f) => f.days === days)?.mult ?? 4)) / 4);
+  return Math.max(1, Math.round(base / 2));
+}
+
 export function framePriceFor(item: AccessoryItem, days: number): number {
   if (item.unlock.type !== 'shop') return 0;
   const d = FRAME_DURATIONS.find((f) => f.days === days) ?? FRAME_DURATIONS[0];

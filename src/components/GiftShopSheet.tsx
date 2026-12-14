@@ -28,7 +28,7 @@ export interface GiftTarget {
 }
 
 interface GiftShopSheetProps {
-  gold: number;
+  crystals: number;
   myUid: string;
   /** XP real do usuário (barra de nível). */
   xp: number;
@@ -46,7 +46,7 @@ type TabId = 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube' | 'mochila
 
 const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
   { id: 'exclusivo', label: 'Exclusivo', match: () => true },
-  { id: 'sorte', label: 'Sorte', match: (g) => g.categories.includes('lucky') },
+  { id: 'sorte', label: 'Sorte', match: (g) => g.lucky === true },
   { id: 'interacao', label: 'Interação', match: (g) => g.categories.includes('casal') },
   {
     id: 'vip',
@@ -64,11 +64,12 @@ function badgeCls(badge: string): string {
   if (badge === 'Novo') return 'bg-emerald-500 text-white';
   if (badge === 'VIP') return 'bg-gradient-to-r from-solargold to-solargoldsoft text-inkdeep';
   if (badge === 'Casal') return 'bg-pink-500 text-white';
+  if (badge === 'Lucky') return 'bg-gradient-to-r from-voicecyan to-solargold text-inkdeep';
   return 'bg-panel2 text-mist';
 }
 
 export default function GiftShopSheet({
-  gold,
+  crystals,
   myUid,
   xp,
   stagePeers,
@@ -105,7 +106,7 @@ export default function GiftShopSheet({
   const total = gift && !fromBag ? gift.price * qty * Math.max(1, recipients) : 0;
   const canSend =
     !!gift && recipients > 0 && !locked && !sending &&
-    (fromBag ? bagQty >= recipients : gold >= total);
+    (fromBag ? bagQty >= recipients : crystals >= total);
 
   const shown = useMemo(() => {
     if (tab === 'mochila') {
@@ -163,8 +164,8 @@ export default function GiftShopSheet({
       setNotice('Presente exclusivo: Aristocracia nível 3 ou mais.');
       return;
     }
-    if (!fromBag && gold < total) {
-      setNotice(`Ouros insuficientes: precisa de ${total.toLocaleString('pt-BR')} e você tem ${gold.toLocaleString('pt-BR')}.`);
+    if (!fromBag && crystals < total) {
+      setNotice(`Cristais insuficientes: precisa de ${total.toLocaleString('pt-BR')} e você tem ${crystals.toLocaleString('pt-BR')}.`);
       return;
     }
     if (fromBag && bagQty < recipients) {
@@ -306,7 +307,7 @@ export default function GiftShopSheet({
               <span>
                 <span className="block text-[13px] font-black leading-tight text-paper">Mini Prévia (Silenciosa)</span>
                 <span className="block text-[11px] leading-tight text-mist">
-                  {gift.name} voa até quem receber
+                  {gift.lucky ? 'Manda em combo e o retorno cai de surpresa' : `${gift.name} voa até quem receber`}
                 </span>
               </span>
             </span>
@@ -341,6 +342,13 @@ export default function GiftShopSheet({
               <Icon name="close" size={12} />
             </button>
           </div>
+        )}
+
+        {tab === 'sorte' && (
+          <p className="mx-4 mt-2 shrink-0 rounded-xl bg-solargold/10 px-3 py-2 text-center text-[11px] font-bold leading-relaxed text-solargoldsoft ring-1 ring-solargold/30">
+            Presentes Lucky: manda em combo e, de surpresa, cristais voltam para você
+            com explosão de moedas e o pet comemorando. Retorno garantido, sem sorte.
+          </p>
         )}
 
         {/* grade 4 por linha */}
@@ -404,8 +412,8 @@ export default function GiftShopSheet({
                         </>
                       ) : (
                         <>
-                          <CurrencyIcon kind="gold" size={14} />
-                          {g.price.toLocaleString('pt-BR')} Ouros
+                          <CurrencyIcon kind="crystal" size={14} />
+                          {g.price.toLocaleString('pt-BR')} Cristais
                         </>
                       )}
                     </span>
@@ -427,8 +435,8 @@ export default function GiftShopSheet({
         {/* rodapé: saldo + Recarregar + quantidade + Combo/Enviar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--fallou-border)] px-4 py-2.5">
           <span className="flex items-center gap-1.5 text-sm font-black text-paper">
-            <CurrencyIcon kind="gold" size={21} />
-            {gold.toLocaleString('pt-BR')} Ouros
+            <CurrencyIcon kind="crystal" size={21} />
+            {crystals.toLocaleString('pt-BR')} Cristais
           </span>
           <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-bold text-solargoldsoft active:scale-95">
             Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />
@@ -479,7 +487,7 @@ export default function GiftShopSheet({
           )}
           {gift && !fromBag && recipients > 0 && (
             <span className="w-full text-center text-[11px] font-bold text-faint">
-              Total: {total.toLocaleString('pt-BR')} ouros
+              Total: {total.toLocaleString('pt-BR')} cristais
               {recipients > 1 ? ` para ${recipients} pessoas` : ''}
               {qty > 1 ? ` (${qty}× ${gift.name})` : ''}
             </span>

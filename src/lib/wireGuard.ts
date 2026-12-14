@@ -407,6 +407,16 @@ export function sanitizeCustomMessage(
       if (amount === null || !isValidUid(m.uid)) return null;
       return { kind: 'lucky-result', bagId: cleanId(m.bagId), uid: m.uid, amount };
     }
+    case 'lucky-return': {
+      // Celebração do retorno fixo Lucky: só os 3 presentes, valor
+      // dentro do teto diário e marco válido; nome vem do remetente.
+      const amount = boundedInt(m.amount, 1, 3000);
+      const milestone = boundedInt(m.milestone, 10, 200);
+      const giftId = typeof m.giftId === 'string' ? m.giftId : '';
+      if (amount === null || milestone === null || milestone % 10 !== 0) return null;
+      if (!['lucky-clover', 'lucky-star', 'lucky-chest'].includes(giftId)) return null;
+      return { kind: 'lucky-return', giftId, amount, milestone, name };
+    }
     default:
       return null;
   }

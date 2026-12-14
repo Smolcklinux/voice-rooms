@@ -250,6 +250,27 @@ const SOUNDS: Record<string, () => void> = {
       tone({ type: 'sine', freq: f, at: 0.9 + i * 0.1, dur: 0.45, vol: 0.26 }),
     );
   },
+  // Trevo de Cristal: sininhos de cristal subindo.
+  'lucky-clover': () => {
+    [1318.5, 1567.98, 2093].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: i * 0.09, dur: 0.42, vol: 0.3 }),
+    );
+  },
+  // Estrela da Sorte: arpejo dourado com brilho.
+  'lucky-star': () => {
+    [1046.5, 1318.5, 1567.98, 2093].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: i * 0.1, dur: 0.5, vol: 0.34 }),
+    );
+    noise({ at: 0.35, dur: 0.3, vol: 0.22, type: 'highpass', freq: 5000 });
+  },
+  // Baú Soberano: tampa abrindo + moedas caindo.
+  'lucky-chest': () => {
+    tone({ type: 'triangle', freq: 392, freqEnd: 587.33, at: 0, dur: 0.35, vol: 0.36 });
+    noise({ at: 0.25, dur: 0.55, vol: 0.42, type: 'highpass', freq: 4200 });
+    [1567.98, 2093, 2637].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.3 + i * 0.12, dur: 0.45, vol: 0.28 }),
+    );
+  },
 };
 
 /**
@@ -275,6 +296,20 @@ function playWhenRunning(schedule: () => void): void {
 export function playGiftSound(giftId: string): void {
   if (!loadRoomFx().giftSound) return;
   playWhenRunning(() => (SOUNDS[giftId] ?? SOUNDS.rose)());
+}
+
+/** Som de vitória do retorno Lucky surpresa: fanfarra + chuva de moedas. */
+export function playLuckyReturnSound(): void {
+  if (!loadRoomFx().giftSound) return;
+  playWhenRunning(() => {
+    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: i * 0.11, dur: 0.55, vol: 0.42 }),
+    );
+    noise({ at: 0.35, dur: 0.8, vol: 0.4, type: 'highpass', freq: 4600 });
+    [1567.98, 2093, 2637, 3135.96].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.45 + i * 0.13, dur: 0.5, vol: 0.3 }),
+    );
+  });
 }
 
 /** Hélice de helicóptero: ruído grave cortado em pulsos (LFO no volume). */

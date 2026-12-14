@@ -10,7 +10,7 @@ import { cleanText, isValidUid, safeImageUrl } from './wireGuard';
  * clique leva para a sala onde o presente foi mandado.
  *
  * Critério de "animação maior": os presentes em VÍDEO (Castelo, Alianças,
- * Buquê, Pet DJ) e qualquer presente cujo total enviado seja 499+ ouros
+ * Buquê, Pet DJ) e qualquer presente cujo total enviado seja 499+ cristais
  * (Super Foguete, combos grandes). Presente comum não anuncia — é o que
  * mantém o balão raro e especial, sem virar spam.
  *

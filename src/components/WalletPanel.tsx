@@ -1,7 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
-import { loadWallet, saveWallet, type WalletState } from '../lib/social';
+import { addCrystals, addGold, loadWallet, saveWallet, spendCrystals, type WalletState } from '../lib/social';
+import {
+  DAILY_GOLD_EARN_CAP,
+  EXCHANGE_CRYSTALS,
+  EXCHANGE_GOLD,
+  PRICE_LADDER,
+  claimPendingLuckyReturn,
+  luckyProgress,
+  checkinStatus,
+  claimCheckin,
+  exchangeRemainingCrystals,
+  goldEarnRemaining,
+  loadLedger,
+  markExchanged,
+  recordLedger,
+} from '../lib/economy';
 import { Icon } from './icons';
 import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
@@ -12,8 +27,9 @@ const CRYSTAL_PACKS = [100, 500, 1000, 5000];
 const PAY_METHODS = ['PIX', 'Boleto', 'Google Pay'];
 
 /**
- * Minha carteira: só CRISTAL e OURO. Cristal é a moeda da loja (recarga
- * simulada); ouro é a moeda do jogo (presentes, tarefas e metas da sala).
+ * Minha carteira: só CRISTAL e OURO. Cristal é a moeda da loja e dos
+ * presentes da sala (recarga simulada); ouro é para a loja do pet e
+ * renovação de moldura expirada, ganho em tarefas e metas da sala.
  * A moeda de jogo antiga foi removida — o saldo virou ouro na migração.
  * A recarga continua SIMULADA e rotulada como tal — nenhum pagamento real.
  */
@@ -28,7 +44,22 @@ export default function WalletPanel({
   const [wallet, setWallet] = useState<WalletState>(() => loadWallet());
   const [method, setMethod] = useState('PIX');
   const [toast, showToast] = useToast(3000);
-  void profile;
+  const [ledger, setLedger] = useState(() => loadLedger());
+  const [checkin, setCheckin] = useState(() => checkinStatus());
+  const [lucky, setLucky] = useState(() => luckyProgress(profile.uid, 'lucky-clover', 10));
+
+  // Retorno Lucky que passou do teto ontem cai hoje ao abrir a carteira.
+  useEffect(() => {
+    const paid = claimPendingLuckyReturn(profile.uid);
+    if (paid > 0) {
+      addCrystals(paid, 'Retorno fixo Lucky pendente');
+      setWallet(loadWallet());
+      setLedger(loadLedger());
+      setLucky(luckyProgress(profile.uid, 'lucky-clover', 10));
+      showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.uid]);
 
 
   const update = (w: WalletState) => {
@@ -45,11 +76,39 @@ export default function WalletPanel({
       crystals: wallet.crystals + pack + bonus,
       firstRechargeDone: true,
     });
+    recordLedger('crystal', pack + bonus, 'Recarga simulada');
+    setLedger(loadLedger());
     showToast(
       first
         ? `Recarga simulada: +${pack + bonus} cristais (inclui bônus de primeira recarga)`
         : `Recarga simulada: +${pack} cristais`,
     );
+  };
+
+  const doCheckin = () => {
+    const gold = claimCheckin();
+    if (gold <= 0) return;
+    addGold(gold, 'Check-in diário');
+    setWallet(loadWallet());
+    setLedger(loadLedger());
+    setCheckin(checkinStatus());
+    showToast(`Check-in feito: +${gold} ouros`);
+  };
+
+  const doExchange = () => {
+    if (exchangeRemainingCrystals() < EXCHANGE_CRYSTALS) {
+      showToast('Limite de troca de hoje atingido');
+      return;
+    }
+    if (!spendCrystals(EXCHANGE_CRYSTALS)) {
+      showToast('Cristais insuficientes para trocar');
+      return;
+    }
+    markExchanged(EXCHANGE_CRYSTALS);
+    addGold(EXCHANGE_GOLD, 'Troca de cristais');
+    setWallet(loadWallet());
+    setLedger(loadLedger());
+    showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
   };
 
   const balance = tab === 'crystals' ? wallet.crystals : wallet.gold;
@@ -164,17 +223,103 @@ export default function WalletPanel({
         {tab === 'gold' && (
           <div className="mt-4">
             <p className="text-sm leading-relaxed text-faint/70">
-              Ouros são a moeda do jogo: você ganha nas tarefas diárias, nas metas da sala e recebendo
-              presentes. Use para enviar presentes nas salas.
+              Ouros você ganha nas tarefas diárias e nas metas da sala. Use na loja do pet e para
+              renovar molduras expiradas. Presentes da sala custam cristais.
             </p>
             <p className="mt-3 text-sm text-mist">
               Total já gasto em presentes:{' '}
               <span className="font-bold text-paper">
-                {wallet.totalGiftSpent.toLocaleString('pt-BR')} ouros
+                {wallet.totalGiftSpent.toLocaleString('pt-BR')} cristais
               </span>
             </p>
           </div>
         )}
+        <section className="mt-6 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <p className="font-bold text-paper">Como funciona</p>
+          <p className="mt-1 text-sm leading-relaxed text-faint/80">
+            Cristal é a moeda premium: presentes, molduras novas, entradas e loja.
+            Ouro é a moeda de jogo: loja do pet, renovação de moldura expirada, saco da sorte e megafone.
+            Ouro nunca vira cristal.
+          </p>
+          <div className="mt-3 space-y-1.5">
+            {PRICE_LADDER.map((row) => (
+              <p key={row.label} className="flex items-center justify-between gap-3 text-sm">
+                <span className="text-faint/80">{row.label}</span>
+                <span className="shrink-0 font-bold text-paper">{row.price}</span>
+              </p>
+            ))}
+          </div>
+        </section>
+
+        <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <p className="font-bold text-paper">Como ganhar mais</p>
+          <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-faint/80">
+            <li>Check-in diário e tarefas diárias pagam ouros (teto de {DAILY_GOLD_EARN_CAP} ouros/dia; hoje restam {goldEarnRemaining().toLocaleString('pt-BR')}).</li>
+            <li>Metas da sala, baú do tesouro e eventos pagam ouros.</li>
+            <li>Convide e Ganhe: quem entra pelo seu link ganha 1.000 cristais e você abre baús.</li>
+            <li>Cristais entram por recarga simulada e recompensas — não se fabricam jogando.</li>
+          </ul>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button
+              onClick={doCheckin}
+              disabled={checkin.claimedToday}
+              data-testid="wallet-checkin"
+              className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-2 text-sm font-black text-inkdeep active:scale-95 disabled:opacity-40"
+            >
+              <CurrencyIcon kind="gold" size={16} />
+              {checkin.claimedToday ? 'Check-in de hoje feito' : `Check-in: +${checkin.nextGold} ouros`}
+            </button>
+            <button
+              onClick={doExchange}
+              data-testid="wallet-exchange"
+              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/25 active:scale-95"
+            >
+              Trocar {EXCHANGE_CRYSTALS} cristais por {EXCHANGE_GOLD} ouros
+            </button>
+          </div>
+          <p className="mt-2 text-xs text-faint/60">
+            Troca desfavorável de propósito, com limite diário, para não quebrar a economia.
+            Sequência de check-in: {checkin.streak} dia(s).
+          </p>
+        </section>
+
+        <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-solargold/30">
+          <p className="font-bold text-paper">Presentes Lucky: retorno fixo garantido</p>
+          <p className="mt-1 text-sm leading-relaxed text-faint/80">
+            Manda presente Lucky em combo na sala e o retorno cai de surpresa,
+            com explosão de moedas. É garantido, sem sorte — só não tem contagem
+            regressiva: a emoção é o momento inesperado.
+          </p>
+          <p className="mt-3 text-xs leading-relaxed text-faint/60">
+            Tem um teto diário de retorno para a economia não quebrar; o que passar
+            fica guardado para amanhã{lucky.pending > 0 ? ` — pendente agora: ${lucky.pending.toLocaleString('pt-BR')} cristais` : ''}.
+            Troca cristal para ouro: restam {exchangeRemainingCrystals().toLocaleString('pt-BR')} cristais de troca hoje.
+          </p>
+        </section>
+
+        <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+          <p className="font-bold text-paper">Extrato</p>
+          {ledger.length === 0 ? (
+            <p className="mt-2 text-sm text-faint/70">Nenhuma movimentação ainda. Ganhos e gastos aparecem aqui com data e valor.</p>
+          ) : (
+            <div className="mt-2 space-y-2">
+              {ledger.slice(0, 30).map((e) => (
+                <p key={e.id} className="flex items-center justify-between gap-3 text-sm">
+                  <span className="min-w-0">
+                    <span className="block truncate text-paper">{e.label}</span>
+                    <span className="block text-xs text-faint/60">
+                      {new Date(e.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                    </span>
+                  </span>
+                  <span className={`flex shrink-0 items-center gap-1 font-bold ${e.amount > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                    <CurrencyIcon kind={e.kind} size={15} />
+                    {e.amount > 0 ? '+' : ''}{e.amount.toLocaleString('pt-BR')}
+                  </span>
+                </p>
+              ))}
+            </div>
+          )}
+        </section>
       </main>
 
       {toast && (

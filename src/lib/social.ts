@@ -5,6 +5,7 @@ import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
 import { isAppOwner } from './staff';
+import { recordLedger } from './economy';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -684,15 +685,40 @@ export function spendCrystals(n: number): boolean {
   w.crystals -= n;
   w.totalCrystalsSpent += n;
   saveWallet(w);
+  recordLedger('crystal', -n, 'Gasto em cristais');
   return true;
 }
 
 /** Soma cristais (entrega do painel /pn, migração 020). */
-export function addCrystals(n: number): void {
+/** Gasta ouros (loja do pet e renovação de moldura expirada — Gabriel, 2026-12-14). */
+export function spendGold(n: number): boolean {
+  if (!Number.isFinite(n) || n <= 0) return false;
+  n = Math.floor(n);
+  const w = loadWallet();
+  if (w.gold < n) return false;
+  w.gold -= n;
+  saveWallet(w);
+  recordLedger('gold', -n, 'Gasto em ouros');
+  return true;
+}
+
+export function addCrystals(n: number, label = 'Cristais recebidos'): void {
   if (!Number.isFinite(n) || n <= 0) return;
   const w = loadWallet();
   w.crystals = Math.max(0, w.crystals + Math.floor(n));
   saveWallet(w);
+  recordLedger('crystal', Math.floor(n), label);
+}
+
+/** Soma ouros (recompensa de jogo/tarefa, já com teto aplicado fora). */
+export function addGold(n: number, label = 'Ouros ganhos'): number {
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  const amount = Math.floor(n);
+  const w = loadWallet();
+  w.gold = Math.max(0, w.gold + amount);
+  saveWallet(w);
+  recordLedger('gold', amount, label);
+  return amount;
 }
 
 /* ---------------- tarefas diárias ---------------- */
@@ -869,9 +895,15 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
     if (expires[key] > now) continue;
     const [category, id] = key.split(':');
     if (!category || !id) continue;
-    const list = owned[category] ?? [];
-    if (list.includes(id)) {
-      owned[category] = list.filter((x) => x !== id);
+    // Moldura expirada FICA na mochila (Gabriel, 2026-12-14): ela só
+    // desequipa e pode ser renovada com ouro. O resto vencido sai.
+    if (category !== 'frame') {
+      const list = owned[category] ?? [];
+      if (list.includes(id)) {
+        owned[category] = list.filter((x) => x !== id);
+        changed = true;
+      }
+      delete nextExpires[key];
       changed = true;
     }
     if (equipped[category] === id) {
@@ -888,8 +920,6 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
         }
       }
     }
-    delete nextExpires[key];
-    changed = true;
   }
   const petEquipped = (s.petEquipped ?? []).filter((id) => (owned['pet'] ?? []).includes(id));
   if (petEquipped.length !== (s.petEquipped ?? []).length) changed = true;
@@ -968,8 +998,12 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
   } else {
     const item = findAccessory(category, id);
     const uid = loadSessionProfile()?.uid;
+    const expired =
+      category === 'frame' &&
+      s.expires?.[expiryKey(category, id)] !== undefined &&
+      s.expires[expiryKey(category, id)] <= Date.now();
     const canWear =
-      item !== null &&
+      item !== null && !expired &&
       ((s.owned[category] ?? []).includes(id) ||
         item.unlock.type === 'free' ||
         (item.unlock.type === 'exclusive' && item.unlock.uid === uid));

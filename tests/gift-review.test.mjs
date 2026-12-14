@@ -7,7 +7,7 @@ const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const gifts = read('src/lib/gifts.ts');
 const catalog = [...gifts.matchAll(/\{ id: '([\w-]+)', categories: \[([^\]]+)\].*?price: (\d+)/g)]
   .map((m) => ({ id: m[1], cats: m[2], price: Number(m[3]) }));
-assert.equal(catalog.length, 18, 'catálogo tem 18 presentes');
+assert.equal(catalog.length, 21, 'catálogo tem 21 presentes');
 
 const NEW = {
   'heart-balloon': 35, 'pet-cake': 149, 'shooting-star': 249,
@@ -29,7 +29,7 @@ for (const g of catalog) {
 assert.match(catalog.find((g) => g.id === 'gold-plane').cats, /'exclusivos'/);
 assert.doesNotMatch(catalog.find((g) => g.id === 'gold-trophy').cats, /'exclusivos'/);
 
-// Arte e som para os 18
+// Arte e som para os 21
 const art = read('src/assets/giftArt.ts');
 const fx = read('src/lib/fx.ts');
 for (const g of catalog) {
@@ -45,8 +45,17 @@ const migCatalog = Object.fromEntries(
 );
 assert.deepEqual(
   migCatalog,
+  Object.fromEntries(catalog.filter((g) => !g.id.startsWith('lucky-')).map((g) => [g.id, g.price])),
+  'migração 043 bate com o catálogo sem os Lucky',
+);
+const mig45 = read('supabase/migrations/045_presentes_lucky.sql');
+const mig45Catalog = Object.fromEntries(
+  [...mig45.matchAll(/"([\w-]+)": (\d+)/g)].map((m) => [m[1], Number(m[2])]),
+);
+assert.deepEqual(
+  mig45Catalog,
   Object.fromEntries(catalog.map((g) => [g.id, g.price])),
-  'migração 043 bate com o catálogo',
+  'migração 045 bate com o catálogo inteiro',
 );
 assert.match(mig, /NEW\.amount % \(catalog/, 'amount validado como múltiplo do preço');
 const rollback = read('supabase/migrations/043_mais_presentes_rollback.sql');
@@ -81,7 +90,7 @@ assert.match(room, /recipients\.some\(\(r\) => !validUid\(r\.meta\.uid\)\)/, 'va
 const sendGiftBody = room.slice(room.indexOf('const sendGift'));
 assert.ok(sendGiftBody.indexOf('validUid(r.meta.uid)') < sendGiftBody.indexOf('db.logGift'), 'validação antes do registro');
 // Registro antes de debitar.
-assert.ok(sendGiftBody.indexOf('db.logGift') < sendGiftBody.indexOf('onGoldChange(gold - total)'), 'registra antes de debitar');
+assert.ok(sendGiftBody.indexOf('db.logGift') < sendGiftBody.indexOf('onCrystalsChange(crystals - total + luckyPaid)'), 'registra antes de debitar');
 
 // Prévia só ao selecionar; Enviar desabilitado só sem seleção e o
 // aviso fora da grade rolável.
@@ -96,5 +105,17 @@ const studio = read('src/components/PetStudio.tsx');
 assert.match(studio, /pendingRef\.current\.size > 0 \|\| reflying\.length > 0/, 'salvar espera pousar');
 assert.match(studio, /gen !== reflyGenRef\.current/, 'troca dupla de pet não duplica');
 assert.match(studio, /flyItemToSlot\(item, displayPetRef\.current/, 'voo pousa no pet atual');
+
+// Economia (Gabriel, 2026-12-14): presente custa CRISTAL; loja do pet
+// e renovação de moldura expirada custam OURO.
+assert.match(sheet, /Cristais insuficientes/, 'galeria pede cristal');
+assert.doesNotMatch(sheet, /Ouros insuficientes/, 'galeria não pede ouro');
+assert.match(room, /onCrystalsChange\(crystals - total \+ luckyPaid\)/, 'presente debita cristal');
+assert.match(studio, /spendGold\(price\)/, 'estúdio do pet debita ouro');
+const shop = read('src/components/EuPanels.tsx');
+assert.match(shop, /petGold \? spendGold\(price\) : spendCrystals\(price\)/, 'loja: pet ouro, resto cristal');
+const backpack = read('src/components/AccessoriesPanel.tsx');
+assert.match(backpack, /frameRenewalGoldFor/, 'renovação de moldura em ouro');
+assert.match(read('src/lib/social.ts'), /category !== 'frame'/, 'moldura expirada fica na mochila');
 
 console.log('gift-review: OK');

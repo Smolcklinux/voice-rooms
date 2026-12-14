@@ -147,7 +147,7 @@ export default function RoomInfoPanel({
               <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
             </div>
             <span className="mt-1 block text-xs text-faint/60">
-              {level.into} / {level.needed} ouros em presentes
+              {level.into} / {level.needed} cristais em presentes
             </span>
           </div>
         </div>
@@ -164,7 +164,7 @@ export default function RoomInfoPanel({
             </span>
           </div>
           <p className="mt-2 text-sm text-mist/80">
-            Receba {DAILY_GIFT_GOAL} ouros em presentes na sala hoje
+            Receba {DAILY_GIFT_GOAL} cristais em presentes na sala hoje
           </p>
           <div className="mt-2 h-2 overflow-hidden rounded-full bg-paper/10">
             <div

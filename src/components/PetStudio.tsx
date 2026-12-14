@@ -8,7 +8,7 @@ import {
   loadWallet,
   ownAccessory,
   savePetEquipped,
-  spendCrystals,
+  spendGold,
 } from '../lib/social';
 import { useToast } from '../lib/useToast';
 import { syncPetLook } from '../lib/db';
@@ -60,7 +60,7 @@ export default function PetStudio({
   const [tab, setTab] = useState('todos');
   const [draft, setDraft] = useState<string[]>(() => loadAccessories().petEquipped ?? []);
   const [owned, setOwned] = useState<string[]>(() => loadAccessories().owned['pet'] ?? []);
-  const [crystals, setCrystals] = useState(() => loadWallet().crystals);
+  const [gold, setGold] = useState(() => loadWallet().gold);
   const [displayPet, setDisplayPet] = useState<string>(
     () => myDisplayPetId() ?? profile.petId ?? 'carismatico',
   );
@@ -328,16 +328,16 @@ export default function PetStudio({
       return;
     }
     if (!owned.includes(item.id)) {
-      // Não tem: compra pelo fluxo existente (cristais) e já veste.
+      // Não tem: loja do pet é em OUROS (Gabriel, 2026-12-14) e já veste.
       const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
-      if (crystals < price || !spendCrystals(price)) {
-        showToast(`Cristais insuficientes para ${item.name} (${price}). Recarregue na carteira.`);
+      if (gold < price || !spendGold(price)) {
+        showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
         return;
       }
       ownAccessory('pet', item.id);
       setOwned(loadAccessories().owned['pet'] ?? []);
-      setCrystals(loadWallet().crystals);
-      showToast(`${item.name} comprado por ${price} cristais.`);
+      setGold(loadWallet().gold);
+      showToast(`${item.name} comprado por ${price} ouros.`);
     }
     pendingRef.current.add(item.id);
     // Troca no mesmo lugar do corpo: o antigo sai na decolagem, não
@@ -562,7 +562,7 @@ export default function PetStudio({
                   <span className="mt-1 block truncate text-[11px] font-bold text-paper">{item.name}</span>
                   {!has && (
                     <span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] font-black text-voicecyan">
-                      <CurrencyIcon kind="crystal" size={14} /> {price}
+                      <CurrencyIcon kind="gold" size={14} /> {price}
                     </span>
                   )}
                 </button>
@@ -570,8 +570,8 @@ export default function PetStudio({
             })}
           </div>
           <p className="flex items-center gap-1.5 px-4 pb-3 text-xs font-semibold text-faint">
-            <CurrencyIcon kind="crystal" size={17} />
-            {crystals.toLocaleString('pt-BR')} Cristais — item sem preço já é seu; tocar veste, tocar de novo retira.
+            <CurrencyIcon kind="gold" size={17} />
+            {gold.toLocaleString('pt-BR')} Ouros — item sem preço já é seu; tocar veste, tocar de novo retira.
           </p>
         </section>
 

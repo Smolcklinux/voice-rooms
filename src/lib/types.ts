@@ -168,6 +168,8 @@ export interface GiftDef {
   video?: boolean;
   /** Selinho da galeria (Novo, VIP, Casal...). */
   badge?: string;
+  /** Presente Lucky de retorno fixo garantido por marcos de combo. */
+  lucky?: boolean;
 }
 
 export interface GiftEvent {
@@ -274,7 +276,8 @@ export type RoomCustomMessage =
   | { kind: 'ludo-close' }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
-  | { kind: 'lucky-result'; bagId: string; uid: string; amount: number };
+  | { kind: 'lucky-result'; bagId: string; uid: string; amount: number }
+  | { kind: 'lucky-return'; giftId: string; amount: number; milestone: number; name: string };
 
 export function avatarInitial(name: string): string {
   const letter = name.trim().charAt(0);

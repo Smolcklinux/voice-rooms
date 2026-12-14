@@ -31,7 +31,7 @@ import { chatTagFor, isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
-import { loadRoomFx, playEntryEffectSound, playGiftSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
+import { loadRoomFx, playEntryEffectSound, playGiftSound, playLuckyReturnSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
 import { notifyUser } from '../lib/push';
 import {
   followRoom,
@@ -52,6 +52,8 @@ import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedE
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
+import CurrencyIcon from './CurrencyIcon';
+import { claimPendingLuckyReturn, recordLedger, registerLuckyGift } from '../lib/economy';
 import DmSheet from './DmSheet';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
@@ -70,8 +72,10 @@ interface RoomViewProps {
   room: RoomInfo;
   profile: Profile;
   gold: number;
+  crystals: number;
   isHost: boolean;
   onGoldChange: (n: number) => void;
+  onCrystalsChange: (n: number) => void;
   onAwardXp: (n: number) => void;
   onLeave: () => void;
   /** Entrar noutra sala a partir da folha de mensagens privadas. */
@@ -203,7 +207,47 @@ function StaffChatTag({ uid, roomOwnerUid, displayTag }: { uid?: string; roomOwn
   );
 }
 
-export default function RoomView({ room, profile, gold, isHost, onGoldChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
+/** Celebração surpresa do retorno Lucky: explosão, contador subindo e pet comemorando. */
+function LuckyReturnBurst({ amount, pending, milestone, giftId, name, mine }: {
+  amount: number; pending: number; milestone: number; giftId: string; name: string; mine: boolean;
+}) {
+  const [shown, setShown] = useState(0);
+  useEffect(() => {
+    const start = performance.now();
+    let raf = 0;
+    const tick = (now: number) => {
+      const t = Math.min(1, (now - start) / 1100);
+      setShown(Math.round(amount * (1 - Math.pow(1 - t, 3))));
+      if (t < 1) raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [amount]);
+  return (
+    <div className="pointer-events-none fixed inset-x-0 top-[34%] z-[76] flex justify-center" aria-live="polite">
+      <span className="lucky-return-burst relative flex flex-col items-center rounded-[28px] bg-inkdeep/92 px-7 py-4 text-center shadow-[0_0_48px_rgba(245,158,11,0.7)] ring-2 ring-solargold">
+        <span className="lucky-coin-rain" aria-hidden="true" />
+        <span className="relative flex items-end justify-center">
+          <img src={GIFT_ART[giftId]} alt="" className="h-20 w-20 rounded-2xl object-contain" />
+          <span className="lucky-pet-party -ml-5"><Pet size={58} /></span>
+        </span>
+        <span className="mt-1 text-xs font-black uppercase tracking-wide text-solargoldsoft">
+          {mine ? 'Retorno Lucky surpresa!' : `${name} ganhou retorno no Lucky!`}
+        </span>
+        <span className="flex items-center gap-1.5 text-4xl font-black text-paper">
+          <CurrencyIcon kind="crystal" size={34} animated />
+          +{shown.toLocaleString('pt-BR')}
+        </span>
+        <span className="text-xs font-bold text-mist">
+          cristais de volta no combo x{milestone}
+          {pending > 0 ? ` • ${pending.toLocaleString('pt-BR')} guardados para amanhã` : ''}
+        </span>
+      </span>
+    </div>
+  );
+}
+
+export default function RoomView({ room, profile, gold, crystals, isHost, onGoldChange, onCrystalsChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
   const engineRef = useRef<VoiceSdk | null>(null);
   const startedRef = useRef(false);
   const awardedJoinRef = useRef(false);
@@ -227,6 +271,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const [giftTargets, setGiftTargets] = useState<string[]>([]);
   // Combo tocando: selo dourado na sala + linha única no chat atualizando.
   const [comboBanner, setComboBanner] = useState<{ count: number; giftId: string; key: number } | null>(null);
+  const [luckyReturn, setLuckyReturn] = useState<{ amount: number; pending: number; milestone: number; giftId: string; name: string; mine: boolean; key: number } | null>(null);
   const [giftChatNotice, setGiftChatNotice] = useState<ChatMessage | null>(null);
   const [toast, setToast] = useState('');
   // Item 9 — efeitos da sala: chaves do usuário, presente grande em tela
@@ -773,8 +818,25 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           engineRef.current?.sendCustom({ kind: 'lucky-result', bagId: bag.id, uid: msg.uid, amount });
         } else if (msg.kind === 'lucky-result' && msg.uid === profile.uid) {
           onGoldChange(goldRef.current + msg.amount);
+          recordLedger('gold', msg.amount, 'Saco da sorte da sala');
           showToast(`Você pegou ${msg.amount} ouros do saco da sorte!`);
           setLuckyBag(null);
+        } else if (msg.kind === 'lucky-return') {
+          // Surpresa para a sala inteira: quem ganhou retorno no Lucky
+          // é celebrado por todo mundo, com som de vitória.
+          const key = Date.now();
+          setLuckyReturn({ amount: msg.amount, pending: 0, milestone: msg.milestone, giftId: msg.giftId, name: msg.name, mine: false, key });
+          playLuckyReturnSound();
+          setGiftChatNotice({
+            id: `lucky-return-${key}`,
+            from: msg.name,
+            avatar: msg.name.charAt(0).toUpperCase(),
+            color: '#f59e0b',
+            text: `ganhou retorno de ${msg.amount.toLocaleString('pt-BR')} cristais no Lucky!`,
+            at: key,
+            system: true,
+          });
+          window.setTimeout(() => setLuckyReturn((cur) => (cur && cur.key === key ? null : cur)), 3400);
         }
       },
       onGift: (event) => {
@@ -1160,6 +1222,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   const sendLuckyBag = (total: number, parts: number) => {
     if (gold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
     onGoldChange(gold - total);
+    recordLedger('gold', -total, 'Saco da sorte da sala');
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     luckyRef.current = { id, total, parts, grabbedBy: new Set(), remaining: total };
     luckyBagOwnerRef.current = { id, fromUid: profile.uid };
@@ -1247,6 +1310,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     if (!text) return;
     if (gold < 500) { showToast('Megafone custa 500 ouros'); return; }
     onGoldChange(gold - 500);
+    recordLedger('gold', -500, 'Megafone');
     setShowTrumpet(false);
     setTrumpetText('');
     const all = await db.listRecentProfiles(100);
@@ -1634,8 +1698,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         return false;
       }
     }
-    if (gold < total) {
-      showToast('Ouros insuficientes — recarregue para mandar esse presente');
+    if (crystals < total) {
+      showToast('Cristais insuficientes — recarregue para mandar esse presente');
       if (!comboTap) setShowRecharge(true);
       return false;
     }
@@ -1660,9 +1724,42 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     if (fromBag) {
       for (let i = 0; i < recipients.length; i++) consumeBagGift(profile.uid, gift.id);
     }
-    onGoldChange(gold - total);
+    // Lucky de retorno fixo: só unidade PAGA conta (mochila grátis
+    // não gera retorno). O registro no banco já passou acima; aqui
+    // debita, credita o retorno garantido dentro do teto do dia e
+    // guarda o excedente para amanhã, tudo no extrato.
+    let luckyPaid = 0;
+    let luckyPending = 0;
+    let luckyMilestone = 0;
+    if (gift.lucky && !fromBag) {
+      const pendingPaid = claimPendingLuckyReturn(profile.uid);
+      if (pendingPaid > 0) recordLedger('crystal', pendingPaid, 'Retorno Lucky pendente');
+      const ret = registerLuckyGift(profile.uid, gift.id, gift.price, count * recipients.length);
+      luckyPaid = pendingPaid + ret.paid;
+      luckyPending = ret.pending;
+      luckyMilestone = ret.milestonesReached[ret.milestonesReached.length - 1] ?? 0;
+      if (ret.paid > 0) recordLedger('crystal', ret.paid, `Retorno fixo Lucky: ${gift.name}`);
+    }
+    if (total > 0) recordLedger('crystal', -total, `Presente: ${gift.name}`);
+    onCrystalsChange(crystals - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
+    if (luckyMilestone > 0 && luckyPaid > 0) {
+      const key = Date.now();
+      setLuckyReturn({ amount: luckyPaid, pending: luckyPending, milestone: luckyMilestone, giftId: gift.id, name: profile.name, mine: true, key });
+      playLuckyReturnSound();
+      setGiftChatNotice({
+        id: `lucky-return-${key}`,
+        from: profile.name,
+        avatar: profile.avatar,
+        color: '#f59e0b',
+        text: `ganhou retorno de ${luckyPaid.toLocaleString('pt-BR')} cristais no Lucky!`,
+        at: key,
+        system: true,
+      });
+      engine.sendCustom({ kind: 'lucky-return', giftId: gift.id, amount: luckyPaid, milestone: luckyMilestone, name: profile.name });
+      window.setTimeout(() => setLuckyReturn((cur) => (cur && cur.key === key ? null : cur)), 3400);
+    }
     for (const recipient of recipients) {
       const event: GiftEvent = {
         id: randomUid(),
@@ -1731,6 +1828,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           : count > 1
             ? `${count}× ${gift.name} enviado para ${recipients[0].meta.name}!`
             : `${gift.name} enviado para ${recipients[0].meta.name}!${comboHint}`,
+      );
+    }
+    if (luckyMilestone > 0) {
+      showToast(
+        luckyPaid > 0
+          ? `Surpresa! Retorno Lucky de +${luckyPaid.toLocaleString('pt-BR')} cristais!`
+          : 'Retorno Lucky guardado para amanhã pelo teto diário.',
       );
     }
     return true;
@@ -1808,7 +1912,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
-            <button onClick={() => { setTreasureClaimed(true); onGoldChange(gold + 50); showToast('Baú do tesouro aberto: +50 ouros!'); }} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
+            <button onClick={() => { setTreasureClaimed(true); onGoldChange(gold + 50); recordLedger('gold', 50, 'Baú do tesouro da sala'); showToast('Baú do tesouro aberto: +50 ouros!'); }} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
@@ -2115,6 +2219,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               if (heat >= 100 && !treasureClaimed) {
                 setTreasureClaimed(true);
                 onGoldChange(gold + 50);
+                recordLedger('gold', 50, 'Baú do tesouro da sala');
                 showToast('Baú do tesouro aberto: +50 ouros!');
               } else if (treasureClaimed) showToast('Baú já aberto nesta sessão.');
               else showToast(`Baú abre com 100 de calor — agora está em ${heat}.`);
@@ -2783,6 +2888,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           </span>
         </div>
       )}
+      {luckyReturn && <LuckyReturnBurst key={luckyReturn.key} amount={luckyReturn.amount} pending={luckyReturn.pending} milestone={luckyReturn.milestone} giftId={luckyReturn.giftId} name={luckyReturn.name} mine={luckyReturn.mine} />}
       {bigGift && (
         <GiftOverlay
           gift={bigGift}
@@ -2977,7 +3083,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {/* caixa de presentes (loja como folha, com saldo, quantidade e Enviar) */}
       {showGiftShop && (
         <GiftShopSheet
-          gold={gold}
+          crystals={crystals}
           myUid={profile.uid}
           xp={profile.xp ?? 0}
           stagePeers={stage
@@ -3748,11 +3854,12 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
       {/* modal recarga (tema próprio dourado) */}
       {showRecharge && (
         <RechargeModal
-          gold={gold}
+          gold={crystals}
+          kind="crystal"
           onRecharge={(amount) => {
-            onGoldChange(gold + amount);
+            onCrystalsChange(crystals + amount);
             setShowRecharge(false);
-            showToast(`+${amount} ouros adicionados (recarga simulada)`);
+            showToast(`+${amount} cristais adicionados (recarga simulada)`);
           }}
           onClose={() => setShowRecharge(false)}
         />

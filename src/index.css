@@ -1676,8 +1676,23 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 /* Selo Combo xN voando na sala. */
 .gift-combo-banner { animation: gift-combo-banner-in .35s cubic-bezier(.2,1.6,.4,1); }
 @keyframes gift-combo-banner-in { 0% { transform: translateY(14px) scale(.7); opacity: 0; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+/* Retorno fixo Lucky: explosão de moedas + contador subindo. */
+.lucky-return-burst { animation: lucky-return-in .55s cubic-bezier(.2,1.6,.4,1); overflow: visible; }
+@keyframes lucky-return-in { 0% { transform: translateY(18px) scale(.72); opacity: 0; } 60% { transform: translateY(-4px) scale(1.06); opacity: 1; } 100% { transform: translateY(0) scale(1); opacity: 1; } }
+.lucky-coin-rain { position: absolute; inset: -34px -18px; pointer-events: none; background:
+  radial-gradient(circle at 12% 18%, rgba(251,191,36,.98) 0 5px, transparent 6px),
+  radial-gradient(circle at 30% 4%, rgba(34,211,238,.95) 0 4px, transparent 5px),
+  radial-gradient(circle at 52% 12%, rgba(251,191,36,.98) 0 6px, transparent 7px),
+  radial-gradient(circle at 74% 2%, rgba(167,139,250,.95) 0 4px, transparent 5px),
+  radial-gradient(circle at 90% 20%, rgba(251,191,36,.98) 0 5px, transparent 6px),
+  radial-gradient(circle at 20% 88%, rgba(34,211,238,.9) 0 4px, transparent 5px),
+  radial-gradient(circle at 82% 90%, rgba(251,191,36,.95) 0 5px, transparent 6px);
+  animation: lucky-coin-rain .9s ease-out; }
+.lucky-pet-party { display: inline-flex; animation: lucky-pet-party .45s ease-in-out 6 alternate; }
+@keyframes lucky-pet-party { from { transform: translateY(0) rotate(-5deg); } to { transform: translateY(-12px) rotate(6deg); } }
+@keyframes lucky-coin-rain { 0% { opacity: 0; transform: translateY(-16px) scale(.8); } 35% { opacity: 1; } 100% { opacity: .9; transform: translateY(14px) scale(1.08); } }
 @media (prefers-reduced-motion: reduce) {
-  .gift-preview-float, .gift-preview-sparkles, .fx-gift-fly-sparkles, .gift-combo-btn, .gift-combo-banner { animation: none; }
+  .gift-preview-float, .gift-preview-sparkles, .fx-gift-fly-sparkles, .gift-combo-btn, .gift-combo-banner, .lucky-return-burst, .lucky-coin-rain, .lucky-pet-party { animation: none; }
 }
 
 /* Pet pequeno (loja, Eu, sala, Planeta) — camadas vestidas.

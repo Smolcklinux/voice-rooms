@@ -5,11 +5,14 @@ import {
   HEARTS_CYCLE_DAYS,
   HEARTS_GOAL,
   addHearts,
+  addGold,
   claimTask,
   loadDayProgress,
   type DayProgress,
 } from '../lib/social';
 import { Icon } from './icons';
+import { TASK_GOLD, cappedGoldReward, goldEarnRemaining } from '../lib/economy';
+import CurrencyIcon from './CurrencyIcon';
 
 interface TaskDef {
   id: string;
@@ -115,13 +118,18 @@ export default function TasksPanel({
     if (!done || progress.claimed[t.id]) return;
     if (!claimTask(t.id)) return;
     let next = loadDayProgress();
+    // Economia: tarefa paga ouro de jogo, com teto diário anti-farm.
+    const goldReward = cappedGoldReward(TASK_GOLD[t.id] ?? 0);
+    if (goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
     if (t.hearts > 0) next = addHearts(t.hearts);
     if (t.xp > 0) onAwardXp(t.xp);
     setProgress(next);
     showToast(
-      t.hearts > 0
-        ? `+${t.hearts} corações e +${t.xp} XP`
-        : `+${t.xp} XP`,
+      goldReward > 0
+        ? `+${goldReward} ouros e +${t.xp} XP`
+        : t.hearts > 0
+          ? `+${t.hearts} corações e +${t.xp} XP`
+          : `+${t.xp} XP`,
     );
   };
 
@@ -154,6 +162,11 @@ export default function TasksPanel({
               <span className="flex items-center gap-1 text-sm font-bold text-paper">
                 <Icon name="heart" size={16} />
                 ×{t.hearts}
+              </span>
+            )}
+            {(TASK_GOLD[t.id] ?? 0) > 0 && (
+              <span className="flex items-center gap-1 text-xs font-bold text-solargoldsoft">
+                <CurrencyIcon kind="gold" size={14} />+{TASK_GOLD[t.id]} ouros
               </span>
             )}
             <span className="text-xs font-bold text-faint">+{t.xp} XP</span>
@@ -237,6 +250,10 @@ export default function TasksPanel({
           </div>
         </div>
 
+        <p className="text-sm text-faint/70">
+          Tarefas pagam ouros para a loja do pet e renovação de moldura.
+          Hoje ainda dá para ganhar {goldEarnRemaining().toLocaleString('pt-BR')} ouros (teto diário anti-farm).
+        </p>
         <h2 className="pt-2 text-base font-bold text-paper">Tarefas de hoje</h2>
         {TASKS.map(renderTask)}
 
