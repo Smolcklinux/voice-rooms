@@ -1,7 +1,22 @@
 /* Service worker do Fallou Chat Voice — notificações push.
  * Segurança: o toque na notificação só abre caminho interno do app
  * ('/' ou '/?sala=ABC123'). URL externa vinda no payload é ignorada —
- * push nunca vira link de phishing. */
+ * push nunca vira link de phishing.
+ *
+ * Atualização para todos (Gabriel, 2026-12-14): este worker NÃO
+ * guarda cache de página/arquivos (sem handler de fetch, a rede
+ * sempre entrega a versão publicada) e se substitui sozinho assim
+ * que uma versão nova dele é publicada — skipWaiting + claim, sem
+ * esperar fechar todas as abas. Quem avisa/recarrega o app é o
+ * vigia de versão (src/components/AppUpdateWatcher.tsx). */
+
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
 
 function safeInternalUrl(raw) {
   if (typeof raw !== 'string') return '/';

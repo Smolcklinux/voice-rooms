@@ -369,6 +369,11 @@ export function sanitizeCustomMessage(
         .slice(0, 100);
       return { kind: 'room-blacklist', list };
     }
+    case 'locked-seats': {
+      if (!Array.isArray(m.seats)) return null;
+      const seats = [...new Set(m.seats.filter((s): s is number => Number.isInteger(s) && s >= 0 && s <= 14))].slice(0, 15);
+      return { kind: 'locked-seats', seats };
+    }
     case 'room-mute':
       return isValidUid(m.uid) && m.uid !== '1' && typeof m.muted === 'boolean'
         ? { kind: 'room-mute', uid: m.uid, muted: m.muted }

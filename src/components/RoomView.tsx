@@ -540,7 +540,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const goldRef = useRef(gold);
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid);
-  useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); }, [isRoomAdmin]);
+  useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); engineRef.current?.setRoomAdmins(roomAdmins); }, [isRoomAdmin, roomAdmins]);
   // PK completo sincronizado: dono/admin inicia, o aparelho dele é a
   // autoridade do relógio/placar e retransmite o estado (pk-state).
   const [showPk, setShowPk] = useState(false);
@@ -723,7 +723,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         const senderIsHost = senderUid === room.hostUid || (isHostRef.current && senderUid === profile.uid);
         const senderIsRoomAdmin = senderIsHost || senderUid === '1' || roomAdminsRef.current.includes(senderUid);
         const hostOnly = ['room-admins', 'seat-count', 'seat-theme', 'ludo-state', 'ludo-close'];
-        const adminOnly = ['youtube', 'cinema', 'cinema-state', 'pk-state', 'room-blacklist', 'room-mute', 'stage-mode'];
+        const adminOnly = ['youtube', 'cinema', 'cinema-state', 'pk-state', 'room-blacklist', 'room-mute', 'stage-mode', 'locked-seats'];
         if (hostOnly.includes(msg.kind) && !senderIsHost && senderUid !== '1') return;
         if (adminOnly.includes(msg.kind) && !senderIsRoomAdmin) return;
         if (msg.kind === 'lucky-result' && luckyBagOwnerRef.current?.fromUid !== senderUid) return;
@@ -759,6 +759,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
             else showToast('Você foi desmutado, pode falar');
           }
+        } else if (msg.kind === 'locked-seats') {
+          engineRef.current?.setLockedSeats(msg.seats);
         } else if (msg.kind === 'stage-mode') {
           setInviteOnly(msg.inviteOnly);
           engineRef.current?.setInviteOnly(msg.inviteOnly);
@@ -1159,12 +1161,32 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         engineRef.current?.removeFromStage(occupant.meta.peerId);
         showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
         engineRef.current?.lockSeat(seat, true);
+        engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
         return;
       }
     }
     engineRef.current?.lockSeat(seat, !locked);
+    engineRef.current?.sendCustom({
+      kind: 'locked-seats',
+      seats: locked ? lockedSeats.filter((s) => s !== seat) : [...new Set([...lockedSeats, seat])],
+    });
     showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`);
   };
+
+  // Cadeiras trancadas são estado da SALA: dono/admin retransmite para
+  // quem entrou depois (antes o cadeado era só local e usuário comum
+  // subia em cadeira que o dono tinha trancado no aparelho dele).
+  const lockedKey = lockedSeats.join(',');
+  const peerCount = snap?.peers.length ?? 0;
+  useEffect(() => {
+    if (!isRoomAdmin) return;
+    const send = () =>
+      engineRef.current?.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
+    send();
+    const id = window.setInterval(send, 8000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isRoomAdmin, lockedKey, peerCount]);
 
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
   // dentro da folha).
@@ -1700,7 +1722,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       !fromBag &&
       isGiftLocked(gift, levelFromXp(loadWallet().totalGiftSpent).level)
     ) {
-      showToast(`Presente exclusivo: Aristocracia nível ${giftLockLevel(gift)} ou mais.`);
+      showToast(`Presente exclusivo: libera na Aristocracia nível ${giftLockLevel(gift)}. Envie presentes para subir de nível e desbloquear.`);
       return false;
     }
     // Valida TODOS os destinatários antes de registrar qualquer um no
@@ -2329,7 +2351,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
         {/* convite do host para a cadeira — eu decido aceitar ou recusar */}
         {seatInvites.length > 0 && (
-          <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
+          <div className="fixed inset-0 z-[90] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" role="dialog" aria-label="Convite para a cadeira">
             <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
               <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
                 <Icon name="mic" size={20} />
@@ -2338,6 +2360,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <div className="mt-3 space-y-3">
                 {seatInvites.map((inv) => (
                   <div key={inv.id} className="rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+                    <div className="flex items-center gap-3">
+                      {(() => {
+                        const inviter = peers.find((x) => x.meta.uid === inv.fromUid);
+                        return (
+                          <AvatarBadge
+                            name={inv.fromName}
+                            color={inviter?.meta.color ?? '#a855f7'}
+                            size={44}
+                            fontSize={18}
+                            imageUrl={inviter?.meta.avatarUrl}
+                          />
+                        );
+                      })()}
                     <p className="text-sm leading-relaxed text-paper">
                       <span className="font-bold">{inv.fromName}</span> te convidou para subir{' '}
                       {inv.seat !== null ? (
@@ -2349,6 +2384,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       )}
                       . Você decide se quer subir ou não.
                     </p>
+                    </div>
                     <div className="mt-3 flex gap-2">
                       <button
                         onClick={async () => {
@@ -2969,8 +3005,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           sentSeatInvites={sentSeatInvites}
           onClose={() => setSeatSheet(null)}
           onGoUp={(seat) => {
-            if (lockedSeats.includes(seat) && !isAppOwner(profile.uid)) {
-              showToast('Este assento está trancado pelo host.');
+            if (lockedSeats.includes(seat) && !isRoomAdmin && !isAppOwner(profile.uid)) {
+              showToast('Esta cadeira está trancada pelo dono ou admin da sala.');
               return;
             }
             void engineRef.current?.takeSeat(seat);

@@ -19,6 +19,7 @@ export class PeerJSEngine implements MediaEngine {
   private cb: MediaEngineCallbacks;
   private profile: Profile;
   private lastSnap: RoomSnapshot | null = null;
+  setAdminUids(uids: string[]): void { this.engine.setAdminUids(uids); }
 
   constructor(roomCode: string, profile: Profile, isHost: boolean, cb: MediaEngineCallbacks) {
     this.cb = cb;

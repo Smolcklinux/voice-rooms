@@ -271,6 +271,7 @@ export type RoomCustomMessage =
   | { kind: 'room-blacklist'; list: { uid: string; name: string; until: number }[] }
   | { kind: 'room-mute'; uid: string; muted: boolean }
   | { kind: 'stage-mode'; inviteOnly: boolean }
+  | { kind: 'locked-seats'; seats: number[] }
   | { kind: 'ludo-state'; state: unknown }
   | { kind: 'ludo-roll'; uid: string }
   | { kind: 'ludo-move'; uid: string; token: number }

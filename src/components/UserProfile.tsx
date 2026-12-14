@@ -29,6 +29,7 @@ import { ageFromBirthDate } from '../lib/personality';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
 import { GIFT_CATALOG } from '../lib/gifts';
+import { GIFT_ART } from '../assets/giftArt';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
@@ -852,7 +853,20 @@ export default function UserProfile({
                 const got = gifts.some((g) => g.giftId === def.id);
                 return (
                   <div key={def.id} className={`flex flex-col items-center rounded-xl p-2 ring-1 ${got ? 'bg-panel ring-brand/50' : 'bg-panel/50 opacity-40 ring-paper/10'}`}>
-                    <GiftIcon icon={def.icon} color={def.color} size={26} />
+                    {/* Arte REAL do presente (a mesma da loja/animação): o
+                        ícone genérico fazia o Iate virar carro, o
+                        Helicóptero foguete e o Planeta estrela. */}
+                    {GIFT_ART[def.id] ? (
+                      <img
+                        src={GIFT_ART[def.id]}
+                        alt={def.name}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-11 w-11 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <GiftIcon icon={def.icon} color={def.color} size={26} />
+                    )}
                     <span className="mt-1 w-full truncate text-center text-[10px] font-bold text-paper">{def.name}</span>
                   </div>
                 );
@@ -870,7 +884,17 @@ export default function UserProfile({
                     key={`${g.giftId}-${g.at}-${i}`}
                     className="flex flex-col items-center rounded-xl bg-panel p-2 ring-1 ring-paper/10"
                   >
-                    <GiftIcon icon={g.icon} color={g.color} size={28} />
+                    {GIFT_ART[g.giftId] ? (
+                      <img
+                        src={GIFT_ART[g.giftId]}
+                        alt={g.giftName}
+                        loading="lazy"
+                        decoding="async"
+                        className="h-12 w-12 rounded-lg object-cover"
+                      />
+                    ) : (
+                      <GiftIcon icon={g.icon} color={g.color} size={28} />
+                    )}
                     <span className="mt-1 w-full truncate text-center text-[11px] font-bold text-paper">
                       {g.giftName}
                     </span>

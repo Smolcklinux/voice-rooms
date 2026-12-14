@@ -128,7 +128,9 @@ export interface VoiceSdk {
   removeFromStage(peerId: string): void;
   /** O host tranca/destranca um assento numerado (0-7). */
   lockSeat(seat: number, locked: boolean): void;
+  setLockedSeats(seats: number[]): void;
   setModerator(on: boolean): void;
+  setRoomAdmins(uids: string[]): void;
   setInviteOnly(on: boolean): void;
 
   sendChat(text: string): void;
@@ -226,6 +228,7 @@ export interface MediaEngine {
   playTestTone(): void;
   /** Envia um sinal de assento pelo transporte do motor (salas só locais). */
   sendSeatSignal(msg: SeatSignal): void;
+  setAdminUids?(uids: string[]): void;
 }
 
 export type { ChatMessage, GiftEvent, LeaderboardEntry, PeerState, Profile, RoomCustomMessage, RoomSnapshot };

@@ -646,6 +646,12 @@ export default function App() {
   useEffect(() => {
     callUiRef.current = callUi;
   }, [callUi]);
+  // Vigia de versão nova: dentro de sala ou em chamada, a atualização
+  // automática espera a pessoa sair (ninguém cai da voz no meio).
+  useEffect(() => {
+    document.body.dataset.fallouBusy =
+      view.kind === 'room' || callUi.status !== 'idle' ? '1' : '0';
+  }, [view.kind, callUi.status]);
   const callPeerRef = useRef<ReturnType<CallModule['createCallPeer']> | null>(null);
   const callConnRef = useRef<MediaConnection | null>(null);
   const callStreamRef = useRef<MediaStream | null>(null);

@@ -3,9 +3,30 @@ import { createRoot } from 'react-dom/client'
 import './index.css'
 import './molduras-animadas.css'
 import App from './App.tsx'
+import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    <AppUpdateWatcher />
   </StrictMode>,
 )
+
+// Service worker (push + atualização): registrado para todo mundo,
+// não só para quem ligou notificações. Ele não guarda cache de
+// página — só entrega push e se atualiza sozinho (skipWaiting no
+// sw.js), para nenhuma versão velha ficar presa no aparelho.
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    void navigator.serviceWorker
+      .register('/sw.js')
+      .then((reg) => {
+        const check = () => void reg.update().catch(() => undefined);
+        window.setInterval(check, 5 * 60 * 1000);
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'visible') check();
+        });
+      })
+      .catch(() => undefined);
+  });
+}

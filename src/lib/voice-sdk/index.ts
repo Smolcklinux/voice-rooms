@@ -47,6 +47,11 @@ import type {
  * muda de `livekit-client` web para o SDK do LiveKit para React Native).
  */
 
+// Troca de sala: a saída do motor anterior termina antes de a próxima
+// sala conectar (mesma identidade nos dois motores = presença fantasma
+// e cadeiras da sala anterior vazando para a nova).
+let lastLeave: Promise<void> = Promise.resolve();
+
 export function createVoiceSdk(opts: VoiceSdkOptions): VoiceSdk {
   return new FallouVoiceSdk(opts);
 }
@@ -88,6 +93,7 @@ class FallouVoiceSdk implements VoiceSdk {
       },
       occupiedSeats: () => this.stageSeats(),
       lockedSeats: () => [...this.locked],
+      canInvite: () => this.canModerate,
     });
   }
 
@@ -100,6 +106,8 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   async start(): Promise<void> {
+    await lastLeave;
+    if (this.destroyed) return;
     await this.seats.start();
     // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
     if (!quotaExhausted()) {
@@ -176,17 +184,14 @@ class FallouVoiceSdk implements VoiceSdk {
 
   leave(): void {
     this.destroyed = true;
+    const media = this.media;
+    lastLeave = (async () => {
+      try { this.seats.stop(); } catch { /* ignora */ }
+      try { media?.leave(); } catch { /* ignora */ }
+      // Respiro para o disconnect assíncrono do motor assentar.
+      await new Promise((r) => window.setTimeout(r, 350));
+    })();
     this.stopQuotaTimer();
-    try {
-      this.seats.stop();
-    } catch {
-      // ignora
-    }
-    try {
-      this.media?.leave();
-    } catch {
-      // ignora
-    }
     this.media = null;
     clearLiveKitToken(this.opts.roomCode);
   }
@@ -227,7 +232,7 @@ class FallouVoiceSdk implements VoiceSdk {
       return;
     }
     // Sala aberta: qualquer um sobe direto, sem ordem nem aprovação.
-    const seat = firstFreeSeat(this.stageSeats(), [...this.locked]);
+    const seat = firstFreeSeat(this.stageSeats(), this.canModerate ? [] : [...this.locked]);
     if (seat === null) { this.opts.cb.onStageDenied(); return; }
     await this.seats.setMySeat(seat);
     const ok = (await this.media?.enterStage()) ?? false;
@@ -249,7 +254,7 @@ class FallouVoiceSdk implements VoiceSdk {
       this.opts.cb.onNotice?.('A cadeira do dono é só do dono da sala.');
       return;
     }
-    if (this.locked.has(seat) && !isAppOwner(this.opts.profile.uid)) {
+    if (this.locked.has(seat) && !this.canModerate) {
       this.opts.cb.onNotice?.('Este assento está trancado pelo host.');
       return;
     }
@@ -333,9 +338,22 @@ class FallouVoiceSdk implements VoiceSdk {
 
   private moderator = false;
   setModerator(on: boolean): void { this.moderator = on; }
+  setRoomAdmins(uids: string[]): void {
+    this.moderator = uids.includes(this.opts.profile.uid);
+    this.media?.setAdminUids?.(uids);
+  }
   private inviteOnly = false;
   setInviteOnly(on: boolean): void { this.inviteOnly = on; }
   private get canModerate(): boolean { return this.opts.isHost || this.moderator || isAppOwner(this.opts.profile.uid); }
+
+  /** Cadeiras trancadas vindas do dono/admin (estado compartilhado). */
+  setLockedSeats(seats: number[]): void {
+    const next = new Set(seats.filter((s) => Number.isInteger(s) && s >= 0 && s <= 14));
+    if (next.size === this.locked.size && [...next].every((s) => this.locked.has(s))) return;
+    this.locked = next;
+    saveLockedSeats(this.opts.roomCode, [...this.locked]);
+    this.emit();
+  }
 
   lockSeat(seat: number, locked: boolean): void {
     if (!this.canModerate) return;
@@ -427,6 +445,7 @@ class FallouVoiceSdk implements VoiceSdk {
     return {
       onSnapshot: (snap) => {
         this.lastEngineSnap = snap;
+        this.seats.pruneToPresent(new Set(snap.peers.map((p) => p.meta.uid)));
         this.syncSeatsFromEngine(snap);
         this.emit();
       },

@@ -68,7 +68,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
             {info.xpInto} / {info.xpNeeded} exp — faltam {remaining} exp para o nível {info.level + 1}
           </p>
           <p className="mt-1 text-xs text-faint">
-            {wallet.totalGiftSpent.toLocaleString('pt-BR')} moedas já gastas em presentes • a riqueza sobe com
+            {wallet.totalGiftSpent.toLocaleString('pt-BR')} cristais já gastos em presentes • a riqueza sobe com
             presentes enviados
           </p>
         </div>

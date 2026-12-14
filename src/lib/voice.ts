@@ -94,6 +94,8 @@ export class VoiceEngine {
   private speakTimer: number | null = null;
   private connectTimer: number | null = null;
   private destroyed = false;
+  private adminUids = new Set<string>();
+  setAdminUids(uids: string[]): void { this.adminUids = new Set(uids); }
   /**
    * Assentos manuais (SDK de voz, estilo ZEGOCLOUD): quando true, o host
    * NÃO aprova subidas sozinho — o pedido vai para onStageRequest e a
@@ -546,8 +548,8 @@ export class VoiceEngine {
         break;
       }
       case 'seat-invite': {
-        if (fromId !== this.hostId) break;
-        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 7)) break;
+        if (fromId !== this.hostId && !this.adminUids.has(this.peers.get(fromId)?.meta.uid ?? '') && this.peers.get(fromId)?.meta.uid !== '1') break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 14)) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite', peerId: fromId, seat: msg.seat, fromName: this.peers.get(fromId)?.meta.name ?? 'Host' });
@@ -556,12 +558,12 @@ export class VoiceEngine {
       }
       case 'seat-invite-reply': {
         // Só o host recebe a resposta do convidado, dita por ele mesmo.
-        if (!this.isHost || fromId !== msg.peerId) break;
+        if ((!this.isHost && !this.adminUids.has(this.profile.uid)) || fromId !== msg.peerId) break;
         this.cb.onSeatInvite?.({ kind: 'invite-reply', peerId: msg.peerId, accepted: msg.accepted });
         break;
       }
       case 'seat-invite-cancel': {
-        if (fromId !== this.hostId) break;
+        if (fromId !== this.hostId && !this.adminUids.has(this.peers.get(fromId)?.meta.uid ?? '') && this.peers.get(fromId)?.meta.uid !== '1') break;
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite-cancel', peerId: fromId });
         }

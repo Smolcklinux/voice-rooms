@@ -63,6 +63,8 @@ export class LiveKitEngine implements MediaEngine {
   private isHost: boolean;
   private cb: MediaEngineCallbacks;
   private hostUid?: string;
+  private adminUids = new Set<string>();
+  setAdminUids(uids: string[]): void { this.adminUids = new Set(uids); }
 
   private room: Room | null = null;
   private selfIdentity = '';
@@ -581,7 +583,7 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'stage-request': {
-        if (!this.isHost || msg.peerId !== sender.identity) break;
+        if ((!this.isHost && !this.adminUids.has(this.profile.uid)) || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-request',
@@ -593,10 +595,10 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat-invite': {
-        if (!fromHost) break;
+        if (!fromHost && !this.adminUids.has(senderUid) && senderUid !== '1') break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId !== this.selfIdentity) break;
-        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 7)) break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 14)) break;
         const hostMeta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-invite',
@@ -622,7 +624,7 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat-invite-cancel': {
-        if (!fromHost) break;
+        if (!fromHost && !this.adminUids.has(senderUid) && senderUid !== '1') break;
         if (msg.peerId !== this.selfIdentity) break;
         this.cb.onSeatSignal?.({
           type: 'seat-invite-cancelled',

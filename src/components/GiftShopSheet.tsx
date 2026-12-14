@@ -179,7 +179,7 @@ export default function GiftShopSheet({
       return;
     }
     if (locked) {
-      setNotice(`Presente exclusivo: Aristocracia nível ${giftLockLevel(gift)} ou mais.`);
+      setNotice(`Presente exclusivo: libera na Aristocracia nível ${giftLockLevel(gift)} (você está no nível ${wealthLevel}). Envie presentes para subir de nível e desbloquear — ele aparece para todo mundo, só o envio é travado.`);
       return;
     }
     if (!fromBag && crystals < total) {
@@ -327,7 +327,11 @@ export default function GiftShopSheet({
               <span>
                 <span className="block text-[13px] font-black leading-tight text-paper">Mini Prévia (Silenciosa)</span>
                 <span className="block text-[11px] leading-tight text-mist">
-                  {gift.lucky ? 'Manda em combo e o retorno cai de surpresa' : `${gift.name} voa até quem receber`}
+                  {locked
+                    ? `Exclusivo da Aristocracia nível ${giftLockLevel(gift)} — você está no nível ${wealthLevel}`
+                    : gift.lucky
+                      ? 'Manda em combo e o retorno cai de surpresa'
+                      : `${gift.name} voa até quem receber`}
                 </span>
               </span>
             </span>
@@ -398,7 +402,7 @@ export default function GiftShopSheet({
                       setNotice('');
                     }}
                     aria-pressed={selected}
-                    aria-label={`${g.name}, ${g.price.toLocaleString('pt-BR')} cristais`}
+                    aria-label={`${g.name}, ${g.price.toLocaleString('pt-BR')} cristais${isLocked ? `, exclusivo da Aristocracia nível ${giftLockLevel(g)}` : ''}`}
                     className={`shop-card relative px-1 pb-2 pt-1.5 ring-1 active:scale-95 ${
                       selected
                         ? 'shop-card-selected ring-solargold'

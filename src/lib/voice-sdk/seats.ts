@@ -44,6 +44,8 @@ export interface SeatStoreOptions {
   occupiedSeats: () => number[];
   /** Assentos 0-7 trancados pelo host. */
   lockedSeats: () => number[];
+  /** Dono/admin da sala (ou UID 1) pode convidar — não só o dono. */
+  canInvite?: () => boolean;
 }
 
 interface SeatRequestRow {
@@ -91,6 +93,7 @@ export class SeatStore {
   private channel: { unsubscribe: () => void } | null = null;
   private deniedTimer: number | null = null;
   private repairTimer: number | null = null;
+  private inviteTimer: number | null = null;
   private stopped = false;
 
   constructor(opts: SeatStoreOptions) {
@@ -101,6 +104,8 @@ export class SeatStore {
     this.repairTimer = window.setInterval(() => {
       if (!this.stopped && this.mySeat !== null) void this.repairMySeatRow();
     }, 20_000);
+    // Convite para cadeira expira em 60 s: some da tela sozinho.
+    this.inviteTimer = window.setInterval(() => this.pruneExpiredInvites(), 5_000);
   }
 
   async start(): Promise<void> {
@@ -183,6 +188,24 @@ export class SeatStore {
     this.stopped = true;
     if (this.deniedTimer !== null) window.clearTimeout(this.deniedTimer);
     if (this.repairTimer !== null) window.clearInterval(this.repairTimer);
+    if (this.inviteTimer !== null) window.clearInterval(this.inviteTimer);
+    // Sair da sala limpa minha cadeira/convites/pedido na origem: nada
+    // de presença fantasma nem cadeira velha esperando na próxima sala.
+    void this.clearMySeatRow();
+    if (this.useSupabase) {
+      const sb = getSupabase();
+      const roomId = this.opts.roomDbId;
+      if (sb && roomId) {
+        void sb.from('seat_invites').delete().eq('room_id', roomId).eq('uid', Number(this.opts.profile.uid));
+        void sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(this.opts.profile.uid));
+      }
+    }
+    this.requests = [];
+    this.invites = [];
+    this.sentInvites = [];
+    this.seatByUid.clear();
+    this.mySeat = null;
+    this.myPending = false;
     try {
       this.channel?.unsubscribe();
     } catch {
@@ -323,7 +346,7 @@ export class SeatStore {
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
   ): Promise<void> {
-    if (!this.opts.isHost) return;
+    if (!this.opts.isHost && !this.opts.canInvite?.()) return;
     if (this.sentInvites.some((v) => v.uid === target.uid)) return;
     const inv: SeatInvite = {
       id: `local-${Date.now()}`,
@@ -386,7 +409,9 @@ export class SeatStore {
     if (!inv) return null;
     const occupied = this.opts.occupiedSeats();
     const locked = this.opts.lockedSeats();
-    let seat = inv.seat !== null && !occupied.includes(inv.seat) && !locked.includes(inv.seat) ? inv.seat : null;
+    // Cadeira convidada vale mesmo trancada ou sendo a do dono: quem
+    // convidou foi o dono/admin. Só não vale se já ocuparam.
+    let seat = inv.seat !== null && !occupied.includes(inv.seat) ? inv.seat : null;
     if (seat === null) seat = firstFreeSeat(occupied, locked);
     if (seat === null) return null;
     this.invites = this.invites.filter((v) => v.id !== id);
@@ -432,7 +457,7 @@ export class SeatStore {
 
   /** O host cancela um convite enviado que ainda aguarda resposta. */
   async cancelInvite(uid: string): Promise<void> {
-    if (!this.opts.isHost) return;
+    if (!this.opts.isHost && !this.opts.canInvite?.()) return;
     const inv = this.sentInvites.find((v) => v.uid === uid);
     if (!inv) return;
     this.sentInvites = this.sentInvites.filter((v) => v.uid !== uid);
@@ -537,6 +562,27 @@ export class SeatStore {
     } catch {
       // ignora
     }
+  }
+
+  /** Remove convites vencidos (60 s) dos dois lados. */
+  pruneExpiredInvites(now = Date.now()): void {
+    const fresh = (v: SeatInvite) => now - v.at < 60_000;
+    const before = this.invites.length + this.sentInvites.length;
+    this.invites = this.invites.filter(fresh);
+    this.sentInvites = this.sentInvites.filter(fresh);
+    if (this.invites.length + this.sentInvites.length !== before) this.opts.onChange();
+  }
+
+  /** Assento de quem não está mais na sala não vale: poda fantasmas. */
+  pruneToPresent(uids: Set<string>): void {
+    let changed = false;
+    for (const uid of [...this.seatByUid.keys()]) {
+      if (uid !== this.opts.profile.uid && !uids.has(uid)) {
+        this.seatByUid.delete(uid);
+        changed = true;
+      }
+    }
+    if (changed) this.opts.onChange();
   }
 
   /** Sinal de assento recebido pelo motor (salas só locais). */
