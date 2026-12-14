@@ -373,7 +373,10 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const equip = (item: AccessoryItem) => {
     const next = toggleEquip(tab, item.id);
     setEquipped(next.equipped);
-    showToast(next.equipped[tab] === item.id ? `${item.name} vestido.` : `${item.name} removido.`);
+    const wearing = tab === 'pet'
+      ? (next.petEquipped ?? []).includes(item.id)
+      : next.equipped[tab] === item.id;
+    showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`);
   };
 
   return (

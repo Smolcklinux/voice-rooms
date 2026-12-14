@@ -1,6 +1,6 @@
 import { KEYS, store } from './store';
 import { randomUid, type Gender, type Language } from './types';
-import { findAccessory, LEVEL_FRAME_DAYS, sanitizeFrameForUid } from './accessories';
+import { findAccessory, LEVEL_FRAME_DAYS, petItemsByIds, sanitizeFrameForUid } from './accessories';
 import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
@@ -833,6 +833,9 @@ export function claimTask(id: string): boolean {
 export interface AccessoriesState {
   owned: Record<string, string[]>;
   equipped: Record<string, string>;
+  /** Estúdio do Pet: itens vestidos no pet ao mesmo tempo (um por lugar
+   * do corpo). `equipped.pet` guarda o primeiro, por compatibilidade. */
+  petEquipped?: string[];
   /** Validade por item (`categoria:id` -> época em ms). Sem entrada = permanente.
    * Molduras sempre têm validade, exceto a Fallou Oficial do UID 1. */
   expires?: Record<string, number>;
@@ -878,7 +881,9 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
     delete nextExpires[key];
     changed = true;
   }
-  return changed ? { owned, equipped, expires: nextExpires } : s;
+  const petEquipped = (s.petEquipped ?? []).filter((id) => (owned['pet'] ?? []).includes(id));
+  if (petEquipped.length !== (s.petEquipped ?? []).length) changed = true;
+  return changed ? { owned, equipped, expires: nextExpires, petEquipped } : s;
 }
 
 export function loadAccessories(): AccessoriesState {
@@ -910,7 +915,13 @@ export function loadAccessories(): AccessoriesState {
   for (const [key, value] of Object.entries(raw.expires ?? {})) {
     if (Number.isFinite(value) && value > 0) expires[key] = value;
   }
-  const s: AccessoriesState = { owned, equipped, expires };
+  const petRaw = Array.isArray(raw.petEquipped) && raw.petEquipped.length
+    ? raw.petEquipped
+    : equipped['pet'] ? [equipped['pet']] : [];
+  const petEquipped = petItemsByIds(petRaw.filter((id) => (owned['pet'] ?? []).includes(id))).map((i) => i.id);
+  if (petEquipped.length) equipped['pet'] = petEquipped[0];
+  else delete equipped['pet'];
+  const s: AccessoriesState = { owned, equipped, expires, petEquipped };
   const pruned = pruneAccessories(s);
   if (JSON.stringify(pruned) !== JSON.stringify(raw)) saveAccessories(pruned);
   return pruned;
@@ -929,9 +940,19 @@ export function saveAccessories(s: AccessoriesState): void {
   }
 }
 
-/** Veste ou remove (tocar de novo remove) — um por categoria por vez. */
+/** Veste ou remove (tocar de novo remove) — um por categoria por vez.
+ * No pet combina vários itens (um por lugar do corpo): vestir um fone
+ * novo troca só o fone, o resto continua. */
 export function toggleEquip(category: string, id: string): AccessoriesState {
   const s = loadAccessories();
+  if (category === 'pet') {
+    const current = s.petEquipped ?? [];
+    if (current.includes(id)) return savePetEquipped(current.filter((x) => x !== id));
+    const item = findAccessory('pet', id);
+    if (!item || !(s.owned['pet'] ?? []).includes(id)) return s;
+    const next = current.filter((x) => findAccessory('pet', x)?.petSlot !== item.petSlot);
+    return savePetEquipped([...next, id]);
+  }
   if (s.equipped[category] === id) {
     delete s.equipped[category];
   } else {
@@ -947,6 +968,19 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
   }
   saveAccessories(s);
   return s;
+}
+
+/** Salva a combinação vestida no pet (Estúdio do Pet). Só itens que o
+ * usuário tem; um por lugar do corpo. */
+export function savePetEquipped(ids: readonly string[]): AccessoriesState {
+  const s = loadAccessories();
+  const valid = petItemsByIds(ids.filter((id) => (s.owned['pet'] ?? []).includes(id))).map((i) => i.id);
+  const equipped = { ...s.equipped };
+  if (valid.length) equipped['pet'] = valid[0];
+  else delete equipped['pet'];
+  const next: AccessoriesState = { ...s, equipped, petEquipped: valid };
+  saveAccessories(next);
+  return next;
 }
 
 export function ownAccessory(category: string, id: string, expiresAt?: number): void {

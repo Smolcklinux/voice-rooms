@@ -1578,3 +1578,71 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 @media (prefers-reduced-motion: reduce) {
   .gift-preview-float, .gift-preview-sparkles, .fx-gift-fly-sparkles, .gift-combo-btn, .gift-combo-banner { animation: none; }
 }
+
+/* Estúdio do Pet — camadas vestidas (asas/capa atrás, resto na frente).
+   Só transform/opacity: leve no celular fraco. */
+.pet-layer { position:absolute; max-width:none; pointer-events:none; object-fit:contain; }
+.pet-layer-asas { inset:-18% -27% auto; width:154%; height:104%; z-index:0; }
+.pet-layer-capa { inset:10% -15% auto; width:130%; height:118%; z-index:0; opacity:.96; }
+.pet-layer-capuz { inset:-13% -9% auto; width:118%; height:118%; z-index:2; }
+.pet-layer-fone { inset:-9% -9% auto; width:118%; height:118%; z-index:3; }
+.pet-layer-coroa { inset:-24% 15% auto; width:70%; height:70%; z-index:4; }
+.pet-layer-oculos { inset:10% 10% auto; width:80%; height:80%; z-index:5; }
+.pet-layer-cachecol { inset:46% 9% auto; width:82%; height:82%; z-index:6; }
+
+/* Pedestal do Estúdio: itens sobre o pet oficial de corpo inteiro
+   (pet com 78% da largura, topo em 16% do palco quadrado). */
+.pet-full-layer { position:absolute; left:0; right:0; margin-inline:auto; max-width:none; pointer-events:none; object-fit:contain; }
+.pet-full-layer-asas { top:20%; width:132%; z-index:0; }
+.pet-full-layer-capa { top:62%; width:80%; z-index:0; opacity:.96; }
+.pet-full-layer-capuz { top:8%; width:72%; z-index:2; }
+.pet-full-layer-fone { top:4%; width:84%; z-index:3; }
+.pet-full-layer-coroa { top:-4%; width:40%; z-index:4; }
+.pet-full-layer-oculos { top:33%; width:66%; z-index:5; }
+.pet-full-layer-cachecol { top:70%; width:56%; z-index:6; }
+
+/* Pedestal iluminado do Estúdio do Pet */
+.pet-studio-stage { position:relative; }
+.pet-studio-pedestal {
+  position:absolute; left:50%; bottom:2%; width:78%; height:15%;
+  transform:translateX(-50%); border-radius:50%;
+  background:radial-gradient(ellipse at center, rgba(245,158,11,.5), rgba(124,58,237,.35) 55%, transparent 72%);
+  box-shadow:0 0 0 2px rgba(245,158,11,.35), 0 18px 34px rgba(0,0,0,.55);
+}
+.pet-studio-ring {
+  position:absolute; left:50%; bottom:6%; width:92%; height:20%;
+  transform:translateX(-50%) rotate(-4deg); border-radius:50%;
+  border:2px solid transparent;
+  border-top-color:rgba(168,85,247,.75); border-bottom-color:rgba(6,182,212,.65);
+  animation:pet-studio-spin 9s linear infinite;
+}
+@keyframes pet-studio-spin { to { transform:translateX(-50%) rotate(356deg); } }
+.pet-studio-spark { position:absolute; width:5px; height:5px; border-radius:9999px; background:#fde68a; opacity:0; animation:pet-studio-spark 3.2s ease-in-out infinite; }
+@keyframes pet-studio-spark { 0%,100%{opacity:0; transform:translateY(6px) scale(.6)} 50%{opacity:.95; transform:translateY(-10px) scale(1.15)} }
+
+/* Equipagem (storyboard Gemini, ~1,5s): voo 0–0,7s, encaixe com
+   explosão de luz 0,7–0,9s, comemoração e selo 1,0–1,5s. */
+.pet-celebrate { animation:pet-celebrate .5s cubic-bezier(.34,1.56,.64,1) .3s both; }
+@keyframes pet-celebrate {
+  0%{transform:translateY(0) scale(1)} 35%{transform:translateY(-9%) scale(1.06)}
+  60%{transform:translateY(1%) scale(.98)} 100%{transform:translateY(0) scale(1)}
+}
+.pet-land-burst { position:absolute; inset:-12%; border-radius:9999px; pointer-events:none;
+  background:radial-gradient(circle, rgba(253,230,138,.85), rgba(168,85,247,.35) 55%, transparent 72%);
+  animation:pet-land-burst .35s ease-out forwards; }
+@keyframes pet-land-burst { 0%{opacity:0; transform:scale(.55)} 35%{opacity:1} 100%{opacity:0; transform:scale(1.25)} }
+.pet-equipped-badge { position:absolute; left:50%; top:-14%; z-index:7; transform:translateX(-50%);
+  padding:.3rem 1rem; border-radius:9999px; white-space:nowrap; pointer-events:none;
+  background:linear-gradient(135deg,#3b2a63,#241a45); color:#fde68a; font-weight:900; font-size:.95rem;
+  box-shadow:0 0 0 1.5px rgba(245,158,11,.8), 0 0 22px rgba(245,158,11,.55);
+  animation:pet-equipped-badge .8s cubic-bezier(.34,1.56,.64,1) .3s both; }
+@keyframes pet-equipped-badge {
+  0%{opacity:0; transform:translateX(-50%) translateY(10px) scale(.7)}
+  35%{opacity:1; transform:translateX(-50%) translateY(0) scale(1.08)}
+  55%{opacity:1; transform:translateX(-50%) scale(1)}
+  100%{opacity:0; transform:translateX(-50%) translateY(-8px) scale(1)}
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-studio-ring, .pet-studio-spark, .pet-celebrate, .pet-land-burst, .pet-equipped-badge { animation:none !important; }
+  .pet-equipped-badge { opacity:0; }
+}

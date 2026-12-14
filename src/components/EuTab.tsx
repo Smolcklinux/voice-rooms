@@ -36,6 +36,7 @@ import Pet from './Pet';
 import WalletPanel from './WalletPanel';
 import AvatarPicker from './AvatarPicker';
 import AccessoriesPanel from './AccessoriesPanel';
+import PetStudio from './PetStudio';
 import UserProfile from './UserProfile';
 import {
   AristocracyPanel,
@@ -70,6 +71,7 @@ type Panel =
   | 'shop'
   | 'medals'
   | 'accessories'
+  | 'pet-studio'
   | 'followers'
   | 'blocked'
   | 'notifications'
@@ -310,12 +312,17 @@ export default function EuTab({
               )}
             </p>
           </div>
-          <div className="shrink-0 text-center">
+          <button
+            onClick={() => setPanel('pet-studio')}
+            data-testid="eu-open-pet-studio"
+            aria-label="Editar seu pet"
+            className="shrink-0 text-center active:scale-95"
+          >
             <Pet size={64} />
             <p className="mt-1 text-[10px] font-black uppercase tracking-wide text-[#c4b5fd]">
               Seu pet
             </p>
-          </div>
+          </button>
         </div>
         <div className="mt-4 grid gap-2.5">
           <button onClick={() => setPanel('wealth')} className="text-left active:scale-[0.99]">
@@ -1040,6 +1047,13 @@ export default function EuTab({
         <ShopPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={() => setPanel('none')} />}
+      {panel === 'pet-studio' && (
+        <PetStudio
+          profile={profile}
+          onClose={() => setPanel('none')}
+          onOpenShop={() => setPanel('shop')}
+        />
+      )}
       {panel === 'accessories' && (
         <AccessoriesPanel profile={profile} onClose={() => setPanel('none')} />
       )}

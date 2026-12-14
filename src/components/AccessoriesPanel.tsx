@@ -71,9 +71,10 @@ export default function AccessoriesPanel({
     setState(next);
     // Nuvem (migração 015): o visual vestido aparece nos outros aparelhos.
     void syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']);
-    showToast(
-      next.equipped[tab] === item.id ? `${item.name} vestido.` : `${item.name} removido.`,
-    );
+    const wearing = tab === 'pet'
+      ? (next.petEquipped ?? []).includes(item.id)
+      : next.equipped[tab] === item.id;
+    showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`);
   };
 
   return (

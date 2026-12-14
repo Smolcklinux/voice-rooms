@@ -1,6 +1,16 @@
-import { MOLDURA_LUXO_DOURADA, MOLDURA_PET_CARISMATICO, MOLDURA_CASAMENTO, PET_HEADSET_DOURADO, PET_COROA_REAL, PET_OCULOS_CYBER, PET_ASAS_ANJO, PET_CAPUZ_MISTERIOSO } from '../assets/fallou2026';
+import { MOLDURA_LUXO_DOURADA, MOLDURA_PET_CARISMATICO, MOLDURA_CASAMENTO } from '../assets/fallou2026';
 import type { CSSProperties } from 'react';
 import { svgFrameFor as svgFrameByKey } from './svgFrames';
+import {
+  PET_HEADSET_DOURADO,
+  PET_COROA_REAL,
+  PET_OCULOS_CYBER,
+  PET_ASAS_ANJO,
+  PET_CAPUZ_MISTERIOSO,
+  PET_FONE_NEON,
+  PET_CAPA_ESTELAR,
+  PET_CACHECOL_VIP,
+} from '../assets/petItems2026';
 
 /**
  * Catálogo de acessórios (Parte 3) — arte original em CSS/SVG, nada copiado
@@ -39,6 +49,12 @@ export type Unlock =
    * nunca é coletável — só entra na mochila como entrega do painel. */
   | { type: 'panel' };
 
+/** Lugares do pet no Estúdio: dá para combinar um item de cada lugar. */
+export type PetSlot = 'asas' | 'capa' | 'capuz' | 'fone' | 'coroa' | 'oculos' | 'cachecol';
+
+/** Ordem de desenho das camadas do pet (atrás -> frente). */
+export const PET_LAYER_ORDER: PetSlot[] = ['asas', 'capa', 'capuz', 'fone', 'coroa', 'oculos', 'cachecol'];
+
 export interface AccessoryItem {
   id: string;
   name: string;
@@ -69,6 +85,8 @@ export interface AccessoryItem {
   image?: string;
   /** Preço-base de 7 dias (molduras novas): 1/3/31d derivam dele. */
   price7?: number;
+  /** Estúdio do Pet: lugar do corpo onde o item veste (camadas). */
+  petSlot?: PetSlot;
 }
 
 export interface AccessoryCategory {
@@ -188,13 +206,18 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
   {
     id: 'pet',
     label: 'Acessórios do Pet',
-    hint: 'Vista seu pet: o acessório aparece nele no perfil e nas prévias. Um por vez, permanente.',
+    hint: 'Vista seu pet no Estúdio do Pet (aba Eu > tocar no pet): dá para combinar vários itens ao mesmo tempo. Permanente.',
     items: [
-      { id: 'pet-headset-dourado', name: 'Headset Dourado VIP', desc: 'Headset de ouro com brilho animado para o seu pet.', unlock: { type: 'shop', price: 80 }, image: PET_HEADSET_DOURADO, badge: 'Pet', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'pet-fx-brilho' },
-      { id: 'pet-coroa-real', name: 'Coroa Real', desc: 'Coroa roxo-dourada de realeza, cintilando no pet.', unlock: { type: 'shop', price: 120 }, image: PET_COROA_REAL, badge: 'Pet', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'pet-fx-brilho' },
-      { id: 'pet-oculos-cyber', name: 'Óculos Cyber', desc: 'Óculos neon roxo e ciano com pulso de luz.', unlock: { type: 'shop', price: 60 }, image: PET_OCULOS_CYBER, badge: 'Pet', bg: 'linear-gradient(135deg,#06b6d4,#7c3aed)', animClass: 'pet-fx-pulso' },
-      { id: 'pet-asas-anjo', name: 'Asas de Anjo', desc: 'Asas brancas que flutuam atrás do seu pet.', unlock: { type: 'shop', price: 100 }, image: PET_ASAS_ANJO, badge: 'Pet', bg: 'linear-gradient(135deg,#e0f2fe,#a855f7)', animClass: 'pet-fx-flutua' },
-      { id: 'pet-capuz-misterioso', name: 'Capuz Misterioso', desc: 'Capuz roxo com runas brilhando para o pet Misterioso.', unlock: { type: 'shop', price: 70 }, image: PET_CAPUZ_MISTERIOSO, badge: 'Pet', bg: 'linear-gradient(135deg,#312e81,#7c3aed)', animClass: 'pet-fx-pulso' },
+      { id: 'pet-headset-dourado', name: 'Headset Dourado', desc: 'Headset de ouro com brilho animado para o seu pet.', unlock: { type: 'shop', price: 80 }, image: PET_HEADSET_DOURADO, badge: 'Pet', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'pet-fx-brilho', petSlot: 'fone' },
+      { id: 'pet-coroa-real', name: 'Coroa Real', desc: 'Coroa roxo-dourada de realeza, cintilando no pet.', unlock: { type: 'shop', price: 120 }, image: PET_COROA_REAL, badge: 'Pet', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'pet-fx-brilho', petSlot: 'coroa' },
+      { id: 'pet-oculos-cyber', name: 'Óculos Cyber', desc: 'Óculos neon roxo e ciano com pulso de luz.', unlock: { type: 'shop', price: 60 }, image: PET_OCULOS_CYBER, badge: 'Pet', bg: 'linear-gradient(135deg,#06b6d4,#7c3aed)', animClass: 'pet-fx-pulso', petSlot: 'oculos' },
+      { id: 'pet-asas-anjo', name: 'Asas Celestiais', desc: 'Asas que flutuam atrás do seu pet.', unlock: { type: 'shop', price: 100 }, image: PET_ASAS_ANJO, badge: 'Pet', bg: 'linear-gradient(135deg,#e0f2fe,#a855f7)', animClass: 'pet-fx-flutua', petSlot: 'asas' },
+      { id: 'pet-capuz-misterioso', name: 'Capuz Urbano', desc: 'Capuz roxo com runas brilhando para o seu pet.', unlock: { type: 'shop', price: 70 }, image: PET_CAPUZ_MISTERIOSO, badge: 'Pet', bg: 'linear-gradient(135deg,#312e81,#7c3aed)', animClass: 'pet-fx-pulso', petSlot: 'capuz' },
+      // Itens do design do Estúdio do Pet (Gemini, 2026-12-14) — preços
+      // PROPOSTOS pelo mini pudim, aguardando confirmação do Gabriel.
+      { id: 'pet-fone-neon', name: 'Fone Neon', desc: 'Fone roxo e ciano com anéis de luz neon pulsando.', unlock: { type: 'shop', price: 70 }, image: PET_FONE_NEON, badge: 'Pet', bg: 'linear-gradient(135deg,#7c3aed,#06b6d4)', animClass: 'pet-fx-pulso', petSlot: 'fone' },
+      { id: 'pet-capa-estelar', name: 'Capa Estelar', desc: 'Capa roxa bordada de estrelas douradas.', unlock: { type: 'shop', price: 110 }, image: PET_CAPA_ESTELAR, badge: 'Pet', bg: 'linear-gradient(135deg,#312e81,#f59e0b)', animClass: 'pet-fx-brilho', petSlot: 'capa' },
+      { id: 'pet-cachecol-vip', name: 'Cachecol VIP', desc: 'Cachecol dourado bordado, quentinho e luxuoso.', unlock: { type: 'shop', price: 90 }, image: PET_CACHECOL_VIP, badge: 'Pet', bg: 'linear-gradient(135deg,#fde68a,#b45309)', fg: '#1e1710', animClass: 'pet-fx-brilho', petSlot: 'cachecol' },
     ],
   },
 ];
@@ -373,3 +396,18 @@ export function remainingLabel(expiresAt: number, now = Date.now()): string {
   return 'expira em menos de 1 hora';
 }
 
+
+/** Itens do pet vestidos, já na ordem das camadas (atrás -> frente).
+ * Id inventado é ignorado; um item por lugar do corpo. */
+export function petItemsByIds(ids: readonly string[] | undefined | null): AccessoryItem[] {
+  if (!ids?.length) return [];
+  const bySlot = new Map<PetSlot, AccessoryItem>();
+  for (const id of ids) {
+    const item = findAccessory('pet', id);
+    if (item?.petSlot && !bySlot.has(item.petSlot)) bySlot.set(item.petSlot, item);
+  }
+  return PET_LAYER_ORDER.flatMap((slot) => {
+    const item = bySlot.get(slot);
+    return item ? [item] : [];
+  });
+}
