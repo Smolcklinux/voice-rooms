@@ -432,6 +432,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Funções estilo SoulChill: administradores da sala, lista negra da sala
   // e saco da sorte (lucky bag) — via canal custom da sala.
   const [roomAdmins, setRoomAdmins] = useState<string[]>([]);
+  // A lista só é "conhecida" depois de recebida do dono/UID 1 ou de o
+  // dono nomear alguém nesta sessão. Sem isso, retransmitir a lista
+  // vazia inicial apagaria os admins de todo mundo (ver retransmissão).
+  const [roomAdminsKnown, setRoomAdminsKnown] = useState(false);
   const [seatCount, setSeatCount] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem(`fallou.seatCount.${room.code}`));
@@ -458,7 +462,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const cinemaModeRef = useRef(false);
   cinemaModeRef.current = cinemaMode;
   cinemaRef.current = cinema;
-  const cinemaInfoRef = useRef({ currentTime: 0, duration: 0, playerState: -1 });
+  // videoId junto: posição/duração de um vídeo anterior nunca pode
+  // ser lida como "o vídeo atual acabou" na posse do Cinema.
+  const cinemaInfoRef = useRef({ currentTime: 0, duration: 0, playerState: -1, videoId: '' });
+  // Erro do player já tratado para esta instância do estado (sem
+  // queimar a fila inteira se o onError repetir para o mesmo vídeo).
+  const cinemaErrorHandledRef = useRef('');
   const [cinemaInfo, setCinemaInfo] = useState({ currentTime: 0, duration: 0, playerState: -1 });
   const [ytQueueLink, setYtQueueLink] = useState('');
   const [ytError, setYtError] = useState('');
@@ -781,7 +790,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           if (!msg.on) { cinemaRef.current = null; setCinema(null); }
           if (msg.on) {
             const self = peersRef.current.find((x) => x.meta.uid === profile.uid);
-            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4)) {
+            // Imunidade do UID 1: o Cinema nunca derruba o dono do app
+            // da cadeira, nem pelo próprio cliente dele.
+            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid)) {
               engineRef.current?.leaveSeat();
               setMicOn(false);
               showToast('Modo Cinema: você desceu para a plateia');
@@ -820,6 +831,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         } else if (msg.kind === 'seat-theme') {
           setSeatTheme(msg.theme);
         } else if (msg.kind === 'room-admins') {
+          // Só chega aqui de dono/UID 1 (hostOnly acima): admin forjado
+          // não se nomeia nem nomeia ninguém.
+          setRoomAdminsKnown(true);
           setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
         } else if (msg.kind === 'lucky-bag') {
           luckyBagOwnerRef.current = { id: msg.id, fromUid: msg.fromUid }; setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
@@ -1143,6 +1157,25 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const iControl = cine && (cine.controllerUid === profile.uid || (!controllerHere && (isHostRef.current || roomAdminsRef.current.includes(profile.uid) || profile.uid === '1')));
       if (cine && iControl) {
         const info = cinemaInfoRef.current;
+        // Posse perto do fim: o controlador saiu e o onEnded dele
+        // nunca veio. Se o vídeo já acabou (playerState 0 ou posição
+        // esperada além da duração DESTE vídeo), avança a fila ou
+        // pausa no fim — nunca retransmite "tocando" para sempre.
+        const expected = expectedCinemaPosition(cine, Date.now());
+        const ended =
+          cine.playing &&
+          info.videoId === cine.videoId &&
+          info.duration > 0 &&
+          (info.playerState === 0 || info.currentTime >= info.duration || expected >= info.duration);
+        if (ended) {
+          const next = cinemaAfterEnd({ ...cine, positionSec: info.duration }, Date.now(), profile.uid);
+          cinemaRef.current = next;
+          setCinema(next);
+          engineRef.current?.sendCustom({ kind: 'cinema', on: true });
+          engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
+          if (cine.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+          return;
+        }
         const fresh: CinemaState = {
           ...cine,
           positionSec: info.duration > 0 ? info.currentTime : expectedCinemaPosition(cine, Date.now()),
@@ -1201,6 +1234,28 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isRoomAdmin, lockedKey, peerCount]);
 
+  // Admins da sala são estado da SALA: dono/UID 1 retransmite a lista
+  // para quem entrou depois. Antes ela nascia vazia e nunca viajava:
+  // quem entrava no meio descartava o cinema-state de um admin (não
+  // reconhecia o remetente) e nunca caía no Cinema, e admin que
+  // voltava perdia os controles. Só dono/UID 1 manda (o receptor
+  // descarta room-admins de qualquer outro — hostOnly), e só com a
+  // lista conhecida, para a lista vazia inicial não apagar ninguém.
+  const roomAdminsKey = roomAdmins.join(',');
+  useEffect(() => {
+    if (!isHost && !isAppOwner(profile.uid)) return;
+    if (!roomAdminsKnown && roomAdminsKey === '') return;
+    const send = () =>
+      engineRef.current?.sendCustom({
+        kind: 'room-admins',
+        uids: roomAdminsKey ? roomAdminsKey.split(',') : [],
+      });
+    send();
+    const id = window.setInterval(send, 8000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isHost, roomAdminsKnown, roomAdminsKey, peerCount]);
+
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
   // dentro da folha).
   const [showInviteFriends, setShowInviteFriends] = useState(false);
@@ -1250,6 +1305,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const toggleRoomAdmin = (uid: string, name: string) => {
     if (!isHost) return;
     const next = roomAdmins.includes(uid) ? roomAdmins.filter((u) => u !== uid) : [...roomAdmins, uid];
+    setRoomAdminsKnown(true);
     setRoomAdmins(next);
     engineRef.current?.sendCustom({ kind: 'room-admins', uids: next });
     showToast(roomAdmins.includes(uid) ? `${name} não é mais admin da sala` : `${name} agora é admin da sala`);
@@ -1290,13 +1346,57 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendCustom({ kind: 'cinema', on: false });
     showToast('Modo Cinema desligado');
   };
+  /** Posso assumir o Cinema? Controlador presente manda; sem ele,
+   *  dono/admin/UID 1 assume. Comum nunca controla para os outros. */
+  const cinemaTakeover = (cur: CinemaState) => {
+    if (cur.controllerUid === profile.uid) return true;
+    const controllerHere = peersRef.current.some((x) => x.meta.uid === cur.controllerUid);
+    return !controllerHere && isRoomAdmin;
+  };
   const cinemaEnded = () => {
     const cur = cinemaRef.current;
-    if (!cur || cur.controllerUid !== profile.uid) return;
+    if (!cur || !cur.playing) return;
     const info = cinemaInfoRef.current;
-    const base = info.duration > 0 ? { ...cur, positionSec: info.duration } : cur;
-    broadcastCinema(cinemaAfterEnd(base, Date.now(), profile.uid));
-    if (cur.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+    if (cinemaTakeover(cur)) {
+      const base = info.duration > 0 && info.videoId === cur.videoId ? { ...cur, positionSec: info.duration } : cur;
+      broadcastCinema(cinemaAfterEnd(base, Date.now(), profile.uid));
+      if (cur.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+      return;
+    }
+    // Controlador presente: ele avança para todos, eu só aguardo.
+    if (peersRef.current.some((x) => x.meta.uid === cur.controllerUid)) return;
+    // Só restaram comuns e o filme acabou: pausa no fim NESTE aparelho
+    // (sem dar controle de fechar/avançar a comum e sem cinema zumbi
+    // "tocando" para sempre). A fila fica intacta para quando um
+    // dono/admin voltar e assumir.
+    const paused: CinemaState = {
+      ...cur,
+      playing: false,
+      positionSec: info.duration > 0 && info.videoId === cur.videoId ? info.duration : expectedCinemaPosition(cur, Date.now()),
+      updatedAt: Date.now(),
+    };
+    cinemaRef.current = paused;
+    setCinema(paused);
+  };
+  /** Vídeo não incorporável/removido: quem controla pula para o
+   *  próximo da fila (ou pausa no fim). Cada instância do estado só
+   *  trata um erro e cada pulo consome um item da fila (máx. 20),
+   *  então mesmo se todos errarem não há loop infinito. */
+  const cinemaPlayerError = () => {
+    const cur = cinemaRef.current;
+    if (!cur || !cinemaTakeover(cur)) {
+      showToast('Este vídeo não pode ser exibido no Cinema. Tente outro link.');
+      return;
+    }
+    const key = `${cur.videoId}:${cur.updatedAt}`;
+    if (cinemaErrorHandledRef.current === key) return;
+    cinemaErrorHandledRef.current = key;
+    broadcastCinema(cinemaAfterEnd(cur, Date.now(), profile.uid));
+    showToast(
+      cur.queue.length > 0
+        ? 'Este vídeo não pode ser exibido no Cinema. Pulando para o próximo da fila.'
+        : 'Este vídeo não pode ser exibido no Cinema. Tente outro link.',
+    );
   };
   const startYoutube = () => {
     const videoId = parseYoutubeId(ytLink);
@@ -1327,6 +1427,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       updatedAt: Date.now(),
       controllerUid: profile.uid,
     });
+  };
+  /** Soltar/cancelar/perder o foco da barra de busca confirma a
+   *  posição uma vez — sem travar a barra no valor arrastado. */
+  const commitCinemaScrub = () => {
+    if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub });
+    setCinemaScrub(null);
   };
   const cinemaNext = () => {
     const cur = cinemaRef.current;
@@ -2102,11 +2208,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <CinemaPlayer
                 state={cinema}
                 onInfo={(info) => {
-                  cinemaInfoRef.current = info;
+                  cinemaInfoRef.current = { ...info, videoId: cinema.videoId };
                   setCinemaInfo((cur) => (Math.abs(cur.currentTime - info.currentTime) >= 1 || cur.duration !== info.duration ? info : cur));
                 }}
                 onEnded={cinemaEnded}
-                onError={() => showToast('Este vídeo não pode ser exibido no Cinema. Tente outro link.')}
+                onError={cinemaPlayerError}
               />
             ) : (
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand/60 via-panel2 to-inkdeep px-6 text-center">
@@ -2157,8 +2263,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     max={Math.max(1, Math.floor(cinemaInfo.duration))}
                     value={cinemaScrub ?? Math.min(Math.floor(cinemaInfo.currentTime), Math.max(1, Math.floor(cinemaInfo.duration)))}
                     onChange={(e) => setCinemaScrub(Number(e.target.value))}
-                    onPointerUp={() => { if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub }); setCinemaScrub(null); }}
-                    onKeyUp={() => { if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub }); setCinemaScrub(null); }}
+                    onPointerUp={commitCinemaScrub}
+                    onPointerCancel={commitCinemaScrub}
+                    onBlur={commitCinemaScrub}
+                    onKeyUp={commitCinemaScrub}
                     className="min-w-0 flex-1 accent-[#8b5cf6]"
                     aria-label="Buscar posição do vídeo para todos"
                   />
@@ -2675,12 +2783,25 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           ) : (
                             <button
                               onClick={() => {
-                                void engineRef.current?.inviteToSeat({
-                                  uid: p.meta.uid,
-                                  name: p.meta.name,
-                                  avatarUrl: p.meta.avatarUrl,
-                                  color: p.meta.color,
-                                });
+                                // No Cinema só existem as cadeiras 1-4 na
+                                // tela: convite sem cadeira cairia na
+                                // primeira livre, inclusive invisível.
+                                const cinemaSeat = cinemaMode
+                                  ? [1, 2, 3, 4].find((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s))
+                                  : undefined;
+                                if (cinemaMode && cinemaSeat === undefined) {
+                                  showToast('As 4 cadeiras do Cinema estão ocupadas ou trancadas.');
+                                  return;
+                                }
+                                void engineRef.current?.inviteToSeat(
+                                  {
+                                    uid: p.meta.uid,
+                                    name: p.meta.name,
+                                    avatarUrl: p.meta.avatarUrl,
+                                    color: p.meta.color,
+                                  },
+                                  cinemaSeat,
+                                );
                                 showToast(`Convite enviado para ${p.meta.name}`);
                               }}
                               className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper active:scale-95"
@@ -2736,7 +2857,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     {isRoomAdmin && !isSelf && !p.meta.onStage && (
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-faint/70">Convidar para a cadeira:</span>
-                        {[0, 1, 2, 3, 4, 5, 6, 7]
+                        {(cinemaMode ? [1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7])
                           .filter((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s))
                           .map((s) => (
                             <button
@@ -3558,8 +3679,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           <div className="overflow-hidden rounded-[24px] ring-1 ring-brand/40">
             <CinemaPlayer
               state={cinema}
-              onInfo={(info) => { cinemaInfoRef.current = info; }}
+              onInfo={(info) => { cinemaInfoRef.current = { ...info, videoId: cinema.videoId }; }}
               onEnded={cinemaEnded}
+              onError={cinemaPlayerError}
             />
           </div>
           <p className="mt-1 text-center text-xs font-bold text-faint/70">Cinema sincronizado da sala</p>
@@ -3685,7 +3807,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       }
                     }
                     const self = peers.find((x) => x.meta.uid === profile.uid);
-                    if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4)) {
+                    // UID 1 nunca desce da cadeira pelo Cinema, nem
+                    // quando é ele quem liga pelo menu.
+                    if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid)) {
                       engineRef.current?.leaveSeat();
                       setMicOn(false);
                     }

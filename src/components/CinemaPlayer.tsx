@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { CinemaState } from '../lib/types';
 import { expectedCinemaPosition } from '../lib/pkCinema';
 import { Icon } from './icons';
@@ -30,7 +30,7 @@ export default function CinemaPlayer({
   onError?: (code: number) => void;
 }) {
   const frameRef = useRef<HTMLIFrameElement | null>(null);
-  const infoRef = useRef({ currentTime: 0, duration: 0, playerState: -1 });
+  const infoRef = useRef({ currentTime: 0, duration: 0, playerState: -1, muted: true });
   const stateRef = useRef(state);
   stateRef.current = state;
   const callbacksRef = useRef({ onInfo, onEnded, onError });
@@ -63,7 +63,7 @@ export default function CinemaPlayer({
           duration: Number(raw.duration) || 0,
           playerState: Number(raw.playerState ?? -1),
         };
-        infoRef.current = info;
+        infoRef.current = { ...info, muted: raw.muted ?? infoRef.current.muted };
         callbacksRef.current.onInfo?.(info);
         // O som é escolha do usuário (botão Ativar som): um vídeo novo
         // da fila nasce mutado (mute=1 no src) e isso NÃO pode apagar a
@@ -88,6 +88,8 @@ export default function CinemaPlayer({
 
   // Handshake + sincronização inicial ao trocar de vídeo.
   useEffect(() => {
+    // Posição/duração do vídeo anterior não valem para o novo.
+    infoRef.current = { currentTime: 0, duration: 0, playerState: -1, muted: true };
     const t = window.setTimeout(() => {
       frameRef.current?.contentWindow?.postMessage(
         JSON.stringify({ event: 'listening', id: 'fallou-cinema' }),
@@ -121,6 +123,12 @@ export default function CinemaPlayer({
         commandRef.current('playVideo');
       }
       if (!s.playing && info.playerState === 1) commandRef.current('pauseVideo');
+      // Se o desmute do handshake se perdeu (player ainda carregando),
+      // reaplica: som ativado pelo usuário não some na troca de vídeo.
+      if (soundRef.current && info.muted) {
+        commandRef.current('unMute');
+        commandRef.current('setVolume', [100]);
+      }
     }, 4000);
     return () => window.clearInterval(id);
   }, []);
@@ -133,14 +141,30 @@ export default function CinemaPlayer({
     commandRef.current(state.playing ? 'playVideo' : 'pauseVideo');
   }, [state]);
 
-  const start = Math.floor(expectedCinemaPosition(state, Date.now()));
+  // CRÍTICO (auditoria 2026-12-14): o src é CONGELADO por videoId.
+  // Antes, `start` era recalculado a cada render e o pai re-renderiza
+  // ~1x/s (posição do filme, relógio do PK, retransmissão) — o iframe
+  // recarregava ~1x/s, o vídeo nunca engrenava, o handshake se perdia
+  // e o som sumia. start/autoplay só valem na montagem/troca de
+  // vídeo; play/pause/seek depois disso são só via postMessage.
+  // Estado (não useMemo, cujo cache o React pode descartar e remontar
+  // o src com start novo): só troca quando o videoId troca.
+  const buildSrc = (s: CinemaState) => {
+    const start = Math.floor(expectedCinemaPosition(s, Date.now()));
+    return `https://www.youtube-nocookie.com/embed/${s.videoId}?rel=0&autoplay=${s.playing ? 1 : 0}&mute=1&start=${start}&enablejsapi=1&playsinline=1&controls=0&modestbranding=1&origin=${encodeURIComponent(window.location.origin)}`;
+  };
+  const [frozen, setFrozen] = useState(() => ({ videoId: state.videoId, src: buildSrc(state) }));
+  if (frozen.videoId !== state.videoId) {
+    setFrozen({ videoId: state.videoId, src: buildSrc(state) });
+  }
+  const frozenSrc = frozen.src;
   return (
     <div className="relative">
       <iframe
         ref={frameRef}
         key={state.videoId}
         title="Cinema da sala"
-        src={`https://www.youtube-nocookie.com/embed/${state.videoId}?rel=0&autoplay=${state.playing ? 1 : 0}&mute=1&start=${start}&enablejsapi=1&playsinline=1&controls=0&modestbranding=1&origin=${encodeURIComponent(window.location.origin)}`}
+        src={frozenSrc}
         className="aspect-video w-full"
         allow="accelerometer; autoplay; encrypted-media; picture-in-picture"
         referrerPolicy="strict-origin-when-cross-origin"

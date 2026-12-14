@@ -44,3 +44,36 @@ assert.match(player, /mute=1/, 'entra mutado para o autoplay não travar');
 assert.match(player, /Ativar som/, 'botão de ativar som');
 assert.match(player, /onError/, 'vídeo não incorporável avisa');
 console.log('cinema-funcional: OK');
+
+// Regressão auditoria do Cinema (2026-12-14, revisão local)
+// 1. src congelado por videoId: pai re-renderiza ~1x/s e o iframe não
+//    pode recarregar; start/autoplay só na montagem/troca de vídeo.
+assert.match(player, /const \[frozen, setFrozen\] = useState/, 'src congelado em estado');
+assert.match(player, /if \(frozen\.videoId !== state\.videoId\)/, 'src só troca com o videoId');
+assert.match(player, /src=\{frozenSrc\}/, 'iframe usa o src congelado');
+assert.doesNotMatch(player, /src=\{`https:\/\/www\.youtube-nocookie/, 'src não é recalculado no render');
+assert.match(player, /if \(soundRef\.current\) \{\s*\n\s*commandRef\.current\('unMute'\)/, 'som já ativado desmuta no handshake do próximo vídeo');
+assert.doesNotMatch(player, /raw\.muted === soundRef\.current/, 'vídeo novo mutado não apaga a escolha de som');
+// 2. room-admins retransmitido por dono/UID 1, só com lista conhecida;
+//    receptor continua descartando quem não é dono/UID 1 (hostOnly).
+assert.match(room, /hostOnly = \[[^\]]*'room-admins'/, 'room-admins só dono/UID 1 no receptor');
+assert.match(room, /roomAdminsKnown/, 'lista conhecida antes de retransmitir');
+assert.match(room, /if \(!isHost && !isAppOwner\(profile\.uid\)\) return;/, 'só dono/UID 1 retransmite admins');
+assert.match(room, /kind: 'room-admins',\s*\n\s*uids: roomAdminsKey/, 'retransmissão periódica da lista de admins');
+// 3. Posse perto do fim avança/pausa; comum sem controlador pausa no
+//    fim localmente, sem cinema zumbi e sem controle para os outros.
+assert.match(room, /info\.playerState === 0 \|\| info\.currentTime >= info\.duration \|\| expected >= info\.duration/, 'posse detecta vídeo acabado');
+assert.match(room, /info\.videoId === cine\.videoId/, 'fim só vale com duração deste vídeo');
+assert.match(room, /const cinemaTakeover/, 'posse só dono/admin/UID 1 sem o controlador');
+assert.match(room, /Só restaram comuns e o filme acabou/, 'comum pausa no fim, sem zumbi');
+// 4. UID 1 nunca desce da cadeira pelo Cinema (recebido ou pelo menu).
+assert.match(room, /self\.meta\.seat > 4\) && !isAppOwner\(profile\.uid\)/, 'UID 1 protegido ao receber cinema on');
+assert.equal((room.match(/seat > 4\) && !isAppOwner\(profile\.uid\)/g) ?? []).length >= 2, true, 'UID 1 protegido também no menu');
+// 5. Convite durante o Cinema só oferece as cadeiras visíveis 1-4.
+assert.match(room, /cinemaMode \? \[1, 2, 3, 4\] : \[0, 1, 2, 3, 4, 5, 6, 7\]/, 'convite limitado às cadeiras do Cinema');
+// Menores: erro pula a fila sem loop; scrub não trava no cancel/blur.
+assert.match(room, /const cinemaPlayerError/, 'erro do player tratado por quem controla');
+assert.match(room, /cinemaErrorHandledRef/, 'erro repetido não queima a fila');
+assert.match(room, /onPointerCancel=\{commitCinemaScrub\}/, 'scrub confirma no cancel');
+assert.match(room, /onBlur=\{commitCinemaScrub\}/, 'scrub confirma no blur');
+console.log('cinema-auditoria: OK');
