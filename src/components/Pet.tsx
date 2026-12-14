@@ -125,14 +125,35 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
 };
 
 const SLOT_ASPECT: Record<string, number> = {
-  asas: 0.54, capa: 0.64, capuz: 1.22, fone: 0.89, coroa: 0.92, oculos: 0.39, cachecol: 0.57,
+  asas: 0.536, capa: 0.643, capuz: 1.219, fone: 0.89, coroa: 0.919, oculos: 0.388, cachecol: 0.792,
+};
+
+/** Proporção real (altura/largura) da arte de CADA item — headset e
+ * fone neon dividem o lugar "fone", mas as artes têm alturas
+ * diferentes; pousar pelo lugar genérico errava o centro de um deles. */
+export const PET_ITEM_ASPECT: Record<string, number> = {
+  'pet-headset-dourado': 0.862, 'pet-fone-neon': 0.911,
+  'pet-coroa-real': 0.919, 'pet-oculos-cyber': 0.388,
+  'pet-asas-anjo': 0.536, 'pet-capuz-misterioso': 1.219,
+  'pet-capa-estelar': 0.643, 'pet-cachecol-vip': 0.792,
 };
 
 /** Centro exato onde o item pousa neste pet (% do palco) — a equipagem
- * animada de cada equipamento termina aqui, não num ponto genérico. */
-export function petSlotLanding(petId: string, slot: string): { x: number; y: number; width: number } {
+ * animada de cada equipamento termina aqui, não num ponto genérico.
+ * Leva em conta a proporção da arte DESTE item, o achatamento do
+ * cachecol e a coroa subindo sobre o capuz, igual ao item já vestido:
+ * sem isso o voo pousava fora do encaixe e dava um salto no fim. */
+export function petSlotLanding(
+  petId: string,
+  slot: string,
+  itemId?: string,
+  hasCapuz = false,
+): { x: number; y: number; width: number; squash: number } {
   const fit = (PET_FIT[petId] ?? PET_FIT.carismatico).slots[slot] ?? { top: 30, width: 50 };
-  return { x: 50, y: fit.top + (fit.width * (SLOT_ASPECT[slot] ?? 0.8)) / 2, width: fit.width };
+  const top = slot === 'coroa' && hasCapuz ? fit.top - 2 : fit.top;
+  const squash = fit.squash ?? 1;
+  const aspect = (itemId && PET_ITEM_ASPECT[itemId]) || SLOT_ASPECT[slot] || 0.8;
+  return { x: 50, y: top + (fit.width * aspect * squash) / 2, width: fit.width, squash };
 }
 
 function equippedPetItems(): string[] {
@@ -216,7 +237,15 @@ export default function Pet({
           style={{
             top: `${top}%`,
             width: `${slotFit.width}%`,
-            ...(slotFit.squash ? { transform: `scaleY(${slotFit.squash})`, transformOrigin: 'top center' } : {}),
+            // Achatamento (cachecol) pela ALTURA, não por transform: a
+            // animação de brilho do item anima transform e apagava o
+            // scaleY, deixando o cachecol alto cobrindo o corpo.
+            ...(slotFit.squash
+              ? {
+                  height: `${slotFit.width * (PET_ITEM_ASPECT[item.id] ?? 0.8) * slotFit.squash}%`,
+                  objectFit: 'fill' as const,
+                }
+              : {}),
           }}
         />
       );

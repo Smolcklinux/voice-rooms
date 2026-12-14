@@ -48,12 +48,17 @@ assert.match(room, /announceBigGift\(/, 'anúncio disparado no envio');
 
 // Overlay: tela cheia limpa, sem janela e sem nada na frente
 // z-70: acima da galeria (z-50) — Gabriel (2026-12-14): a galeria
-// recolhe ao enviar e o vídeo aparece limpo; combo segue no botão
-// flutuante. Vídeo roda por completo (onEnded, sem loop) com música.
+// recolhe ao enviar e o vídeo aparece limpo, SEM combo (combo só em
+// presente sem vídeo). Vídeo roda por completo (onEnded, sem loop)
+// com o SOM ORIGINAL dele, sem música inventada.
 assert.match(overlay, /fixed inset-0 z-\[70\] bg-black/, 'tela cheia de verdade');
 assert.match(overlay, /onEnded=\{onClose\}/, 'vídeo roda por completo');
 assert.doesNotMatch(overlay, /\bloop\b/, 'sem loop cortando o vídeo');
-assert.match(overlay, /playGiftVideoSound/, 'música junto com o vídeo');
+assert.doesNotMatch(overlay, /playGiftVideoSound/, 'sem música inventada no vídeo');
+assert.doesNotMatch(overlay, /^\s+muted$/m, 'vídeo não nasce mudo');
+assert.match(overlay, /v\.muted = false;/, 'tenta tocar com o som original');
+assert.match(overlay, /setSoundBlocked\(true\)/, 'autoplay bloqueado cai para mudo');
+assert.match(overlay, /soundBlocked && v/, 'primeiro toque libera o som');
 assert.doesNotMatch(overlay, /rounded-\[32px\]/, 'sem janela/cartão');
 assert.doesNotMatch(overlay, /enviou .* para/, 'sem nome feio por cima da animação');
 assert.doesNotMatch(overlay, /Combo x/, 'sem selo de combo por cima');

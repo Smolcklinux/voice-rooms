@@ -30,6 +30,7 @@ import {
 import { loadMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
+import CurrencyIcon from './CurrencyIcon';
 import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
 
@@ -398,12 +399,12 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       {/* saldo + recarregar */}
       <div className="flex flex-wrap items-center gap-3">
         <span className="flex items-center gap-1.5 text-sm font-bold text-paper">
-          <Icon name="gem" size={17} className="text-voicecyan" />
+          <CurrencyIcon kind="crystal" size={21} />
           {wallet.crystals.toLocaleString('pt-BR')}
           <span className="text-xs font-semibold text-faint">Cristais</span>
         </span>
         <span className="flex items-center gap-1.5 text-sm font-bold text-solargoldsoft">
-          <Icon name="coins" size={17} />
+          <CurrencyIcon kind="gold" size={21} />
           {wallet.gold.toLocaleString('pt-BR')}
           <span className="text-xs font-semibold text-faint">Ouros</span>
         </span>

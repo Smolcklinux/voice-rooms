@@ -17,6 +17,16 @@ export const GIFT_CATALOG: GiftDef[] = [
   // O banco só aceita os IDs novos depois da migração 039 (não aplicada).
   { id: 'popcorn', categories: ['lucky', 'novos', 'pet'], name: 'Pipoca de Ouro', icon: 'popcorn', price: 499, color: '#f59e0b', badge: 'Novo' },
   { id: 'royal-crown', categories: ['vip', 'aristocracia', 'exclusivos', 'pet'], name: 'Coroa Real', icon: 'crown', price: 1999, color: '#fbbf24', badge: 'VIP' },
+  // Presentes novos pedidos por Gabriel (2026-12-14), arte própria do
+  // Fallou. Preços PROPOSTOS. O banco só aceita os IDs novos depois da
+  // migração 043 (preparada, não aplicada) — sem ela o envio mostra o
+  // erro real do banco e nada é debitado.
+  { id: 'heart-balloon', categories: ['casal', 'novos', 'pet'], name: 'Balão de Coração', icon: 'heart', price: 35, color: '#f43f5e', badge: 'Novo' },
+  { id: 'pet-cake', categories: ['lucky', 'novos', 'pet'], name: 'Bolo do Pet', icon: 'cake', price: 149, color: '#ec4899', badge: 'Novo' },
+  { id: 'shooting-star', categories: ['lucky', 'novos', 'pet'], name: 'Estrela Cadente', icon: 'star', price: 249, color: '#06b6d4', badge: 'Novo' },
+  { id: 'crystal-flower', categories: ['casal', 'vip', 'novos', 'pet'], name: 'Flor de Cristal', icon: 'diamond', price: 399, color: '#22d3ee', badge: 'Novo' },
+  { id: 'gold-trophy', categories: ['vip', 'novos', 'pet'], name: 'Troféu de Ouro', icon: 'crown', price: 599, color: '#f59e0b', badge: 'VIP' },
+  { id: 'gold-plane', categories: ['vip', 'aristocracia', 'exclusivos', 'novos', 'pet'], name: 'Aviãozinho de Ouro', icon: 'rocket', price: 1499, color: '#fbbf24', badge: 'VIP' },
 ];
 
 /** Ouros iniciais de uma conta nova. */

@@ -5,7 +5,7 @@ import { randomUid } from '../lib/types';
 import { GIFT_CATALOG, consumeBagGift, loadGiftBag } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
-import { XP_PER_GIFT, XP_PER_ROOM_JOIN } from '../lib/level';
+import { XP_PER_GIFT, XP_PER_ROOM_JOIN, levelFromXp } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
 import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
@@ -14,6 +14,7 @@ import * as db from '../lib/db';
 import {
   loadAccessories,
   loadBlockedUids,
+  loadWallet,
   recordContact,
   recordGiftReceived,
   recordGiftSent,
@@ -237,9 +238,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // diferente espera na fila (no máximo 1) e toca quando o atual acaba.
   const bigGiftRef = useRef<BigGift | null>(null);
   const bigGiftQueueRef = useRef<BigGift | null>(null);
-  // Combo flutuante: a galeria recolhe ao enviar presente em vídeo/grande
-  // para o vídeo aparecer em tela cheia limpa, e sobra só este botão
-  // pequeno no canto para continuar o combo sem bloquear a visão.
+  // Combo flutuante: só para presente grande SEM vídeo (Gabriel,
+  // 2026-12-14) — a galeria recolhe e sobra este botão pequeno no canto
+  // para continuar o combo. Presente com vídeo não tem combo: roda
+  // completo em tela cheia limpa, sem botão por cima.
   const [floatCombo, setFloatCombo] = useState<{
     giftId: string;
     qty: number;
@@ -831,7 +833,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         const key = `${event.giftId}|${event.fromName}|${event.toPeerId}`;
         const now = Date.now();
         const c = comboRef.current;
-        if (c.key === key && now - c.at < 5000) c.count += event.qty ?? 1;
+        // Presente com vídeo não acumula combo (Gabriel, 2026-12-14):
+        // cada envio é único e nenhum selo de combo cobre o vídeo.
+        if (!def?.video && c.key === key && now - c.at < 5000) c.count += event.qty ?? 1;
         else {
           c.key = key;
           c.count = event.qty ?? 1;
@@ -840,7 +844,7 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         // Presente em vídeo: a música toca junto com o vídeo em tela
         // cheia (GiftOverlay), pelo vídeo inteiro — sem som curto dobrado.
         if (!def?.video) playGiftSound(event.giftId);
-        if (c.count > 1) {
+        if (!def?.video && c.count > 1) {
           setComboBanner({ count: c.count, giftId: event.giftId, key: now });
           window.setTimeout(() => {
             setComboBanner((cur) => (cur && cur.key === now ? null : cur));
@@ -899,8 +903,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
               // completo e toca em seguida (fila de 1, o mais novo).
               bigGiftQueueRef.current = next;
             }
-            // Mesmo presente (combo): o vídeo NÃO corta nem reinicia —
-            // só o contador do combo e o voo se repetem.
+            // Mesmo presente de novo: o vídeo atual NÃO corta nem
+            // reinicia (sem combo em presente com vídeo).
           }, 900);
         }
       },
@@ -1458,6 +1462,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // participante. Sozinho na sala não há destino — o envio fica desabilitado.
   const otherPeers = peers.filter((p) => p.meta.peerId !== snap?.selfId);
   const giftToAll = giftTarget === 'all';
+  // Nível de riqueza (Aristocracia) para a trava dos exclusivos na aba
+  // Presentes — mesma fonte da galeria e do sendGift.
+  const giftWealthLevel = levelFromXp(loadWallet().totalGiftSpent).level;
   const targetPeer =
     otherPeers.find((p) => p.meta.peerId === giftTarget) ??
     otherPeers.find((p) => p.meta.isHost) ??
@@ -1575,6 +1582,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine) return false;
+    // Presente com vídeo não tem combo (Gabriel, 2026-12-14): trava
+    // central, nenhum caminho (galeria, aba Presentes, flutuante)
+    // envia toque de combo nele.
+    if (comboTap && gift.video) return false;
     // Gesto do envio desbloqueia o áudio para a música do presente tocar.
     unlockFxAudio();
     const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
@@ -1587,6 +1598,32 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           : [];
     if (recipients.length === 0) {
       showToast('Ninguém no palco para receber');
+      return false;
+    }
+    // Trava do exclusivo AQUI, no envio — não só na galeria. A aba
+    // Presentes da sala e o combo flutuante chamam sendGift direto:
+    // sem isto, quem não tem Aristocracia Lv.3+ mandava Aviãozinho de
+    // Ouro (e Castelo/Alianças) por fora da trava. Da mochila continua
+    // liberado: presente ganho em evento é de graça e já é da pessoa
+    // (mesma regra da galeria).
+    if (
+      !fromBag &&
+      gift.categories.includes('exclusivos') &&
+      levelFromXp(loadWallet().totalGiftSpent).level < 3
+    ) {
+      showToast('Presente exclusivo: Aristocracia nível 3 ou mais.');
+      return false;
+    }
+    // Valida TODOS os destinatários antes de registrar qualquer um no
+    // banco (mesma regra da trigger falou_valid_uid): sem isto, um
+    // destinatário inválido no meio da lista deixava os anteriores
+    // registrados sem débito nem animação, e tentar de novo duplicava.
+    const validUid = (uid: string) => {
+      const n = Number(uid);
+      return Number.isInteger(n) && ((n >= 1 && n <= 50) || n >= 10000000);
+    };
+    if (!validUid(profile.uid) || recipients.some((r) => !validUid(r.meta.uid))) {
+      showToast('Um dos destinatários está com ID inválido — nada foi enviado nem debitado.');
       return false;
     }
     const total = fromBag ? 0 : gift.price * count * recipients.length;
@@ -1667,9 +1704,10 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         at: Date.now(),
       });
     }
-    // Presente em vídeo/grande: a galeria recolhe (fecha no GiftShopSheet)
-    // e fica só o botão Combo flutuante, sem nada na frente do vídeo.
-    if (!comboTap && (gift.video || gift.price * count >= 499)) {
+    // Presente grande SEM vídeo: a galeria recolhe (fecha no
+    // GiftShopSheet) e fica só o botão Combo flutuante na sala.
+    // Presente com vídeo: sem combo, vídeo limpo em tela cheia.
+    if (!comboTap && !gift.video && gift.price * count >= 499) {
       setFloatCombo({
         giftId: gift.id,
         qty: count,
@@ -1686,12 +1724,13 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         count,
         roomName: roomState.name,
       });
+      const comboHint = gift.video ? '' : ' Toque em Combo para mandar mais.';
       showToast(
         recipients.length > 1
-          ? `${gift.name} enviado para ${recipients.length} pessoas! Toque em Combo para mandar mais.`
+          ? `${gift.name} enviado para ${recipients.length} pessoas!${comboHint}`
           : count > 1
             ? `${count}× ${gift.name} enviado para ${recipients[0].meta.name}!`
-            : `${gift.name} enviado para ${recipients[0].meta.name}! Toque em Combo para mandar mais.`,
+            : `${gift.name} enviado para ${recipients[0].meta.name}!${comboHint}`,
       );
     }
     return true;
@@ -2681,7 +2720,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                 <span>— toque num participante no palco para trocar o destino.</span>
               </p>
               <div className="mt-3 grid grid-cols-5 gap-2">
-                {GIFT_CATALOG.map((g) => (
+                {GIFT_CATALOG.map((g) => {
+                  const isLocked = g.categories.includes('exclusivos') && giftWealthLevel < 3;
+                  return (
                   <button
                     key={g.id}
                     onClick={() => void sendGift(g.id)}
@@ -2689,15 +2730,24 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
                     className="flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
                   >
                     <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
-                      <img src={GIFT_ART[g.id]} alt={g.name} loading="lazy" className="h-full w-full object-cover" />
+                      <img src={GIFT_ART[g.id]} alt={g.name} loading="lazy" className={`h-full w-full object-cover ${isLocked ? 'opacity-55' : ''}`} />
                     </span>
                     <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
                     <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
-                      <Icon name="coins" size={11} />
-                      {g.price}
+                      {isLocked ? (
+                        <>
+                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.3+
+                        </>
+                      ) : (
+                        <>
+                          <Icon name="coins" size={11} />
+                          {g.price}
+                        </>
+                      )}
                     </span>
                   </button>
-                ))}
+                  );
+                })}
               </div>
               <p className="mt-3 text-xs leading-relaxed text-faint/50">
                 Cada presente tem sua própria animação e som — a prévia aparece no cartão.
@@ -2744,8 +2794,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           }}
         />
       )}
-      {/* Combo flutuante: galeria recolhida, vídeo limpo na tela e só
-          este botão pequeno no canto para continuar tocando o combo. */}
+      {/* Combo flutuante: só presente grande sem vídeo — galeria
+          recolhida e este botão pequeno no canto para tocar o combo. */}
       {floatCombo && (
         <button
           type="button"

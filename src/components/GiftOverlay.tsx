@@ -2,14 +2,15 @@
  * Presente grande na sala: TELA CHEIA limpa (Gabriel, 2026-12-13) — só a
  * animação/vídeo, sem janela e sem nada na frente. Quem mandou e quem
  * recebeu aparece no balão flutuante global (GiftAnnounceBalloon).
- * O som sintetizado toca na sala junto. Toque fecha.
+ * O vídeo toca com o SOM ORIGINAL dele (Gabriel, 2026-12-14), sem
+ * música inventada. Toque fecha.
  */
 import { useEffect, useRef, useState } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
 import { loadGiftVideo } from '../lib/giftVideo';
-import { playGiftVideoSound } from '../lib/fx';
+import { loadRoomFx } from '../lib/fx';
 import { EntryBanner, EntryEffectScene } from './EntryEffect';
 
 export interface BigGift {
@@ -32,7 +33,38 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   }, [gift.event.giftId]);
   const price = def?.price ?? gift.event.price;
   const isBig = price >= 499;
-  const soundStartedRef = useRef(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  // Som original do vídeo: quem enviou tem o gesto do envio e toca com
+  // som; quem recebe pode ter o autoplay com som bloqueado pelo
+  // navegador — aí toca mudo e o primeiro toque libera o som (sem
+  // janela por cima), o próximo fecha. A chave "Som dos presentes"
+  // continua valendo.
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !giftVideo) return;
+    if (!loadRoomFx().giftSound) {
+      v.muted = true;
+      void v.play().catch(() => undefined);
+      return;
+    }
+    v.muted = false;
+    v.play().catch(() => {
+      v.muted = true;
+      setSoundBlocked(true);
+      void v.play().catch(() => undefined);
+    });
+  }, [giftVideo]);
+  const handleTap = () => {
+    const v = videoRef.current;
+    if (def?.video && soundBlocked && v) {
+      v.muted = false;
+      setSoundBlocked(false);
+      void v.play().catch(() => undefined);
+      return;
+    }
+    onClose();
+  };
   // Gabriel (2026-12-14): o vídeo roda COMPLETO na sala e fecha no
   // onEnded; toque continua fechando antes. Sem vídeo, a animação
   // grande fica o tempo de sempre. O teto de segurança só existe para
@@ -54,26 +86,18 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   return (
     <div
       className="fixed inset-0 z-[70] bg-black"
-      onClick={onClose}
+      onClick={handleTap}
       role="button"
       aria-label="Fechar animação do presente"
     >
       {def?.video ? (
         <video
+          ref={videoRef}
           src={giftVideo || undefined}
           autoPlay
-          muted
           playsInline
           className="absolute inset-0 h-full w-full object-cover"
           aria-label={`${def?.name ?? 'Presente'} entregue pelo pet`}
-          onPlaying={(e) => {
-            // Música sintetizada junto com o vídeo, do começo ao fim,
-            // nos dois lados da sala (vídeo é mudo).
-            if (soundStartedRef.current) return;
-            soundStartedRef.current = true;
-            const dur = e.currentTarget.duration;
-            playGiftVideoSound(gift.event.giftId, Number.isFinite(dur) && dur > 0 ? dur : 10);
-          }}
           onEnded={onClose}
         />
       ) : (

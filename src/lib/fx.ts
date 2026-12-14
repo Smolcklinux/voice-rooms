@@ -209,6 +209,47 @@ const SOUNDS: Record<string, () => void> = {
       tone({ type: 'sine', freq: f, at: 0.52 + i * 0.09, dur: 0.4, vol: 0.22 }),
     );
   },
+  // Balão de Coração: batimento doce subindo.
+  'heart-balloon': () => {
+    tone({ type: 'sine', freq: 140, freqEnd: 60, at: 0, dur: 0.16, vol: 0.8 });
+    [783.99, 987.77, 1318.5].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.18 + i * 0.1, dur: 0.45, vol: 0.32 }),
+    );
+  },
+  // Bolo do Pet: confete + parabéns curtinho.
+  'pet-cake': () => {
+    noise({ at: 0, dur: 0.16, vol: 0.5, type: 'highpass', freq: 2500 });
+    [659.25, 659.25, 783.99, 659.25, 1046.5].forEach((f, i) =>
+      tone({ type: 'triangle', freq: f, at: 0.12 + i * 0.11, dur: 0.38, vol: 0.38 }),
+    );
+  },
+  // Estrela Cadente: assobio descendo com brilho no fim.
+  'shooting-star': () => {
+    tone({ type: 'sine', freq: 2400, freqEnd: 700, at: 0, dur: 0.7, vol: 0.3 });
+    [2093, 2637, 3136].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.62 + i * 0.08, dur: 0.4, vol: 0.28 }),
+    );
+  },
+  // Flor de Cristal: sininhos de cristal.
+  'crystal-flower': () => {
+    [1567.98, 2093, 2637, 2093].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: i * 0.12, dur: 0.55, vol: 0.3 }),
+    );
+  },
+  // Troféu de Ouro: fanfarra de campeão.
+  'gold-trophy': () => {
+    [523.25, 659.25, 783.99, 1046.5, 783.99, 1046.5].forEach((f, i) =>
+      tone({ type: 'sawtooth', freq: f, at: i * 0.12, dur: 0.34, vol: 0.15 }),
+    );
+  },
+  // Aviãozinho de Ouro: motorzinho subindo + brilho.
+  'gold-plane': () => {
+    noise({ at: 0, dur: 1.0, vol: 0.4, type: 'bandpass', freq: 300, freqEnd: 2400, q: 1.2 });
+    tone({ type: 'sawtooth', freq: 90, freqEnd: 220, at: 0, dur: 1.0, vol: 0.16 });
+    [1567.98, 2093].forEach((f, i) =>
+      tone({ type: 'sine', freq: f, at: 0.9 + i * 0.1, dur: 0.45, vol: 0.26 }),
+    );
+  },
 };
 
 /**
@@ -234,38 +275,6 @@ function playWhenRunning(schedule: () => void): void {
 export function playGiftSound(giftId: string): void {
   if (!loadRoomFx().giftSound) return;
   playWhenRunning(() => (SOUNDS[giftId] ?? SOUNDS.rose)());
-}
-
-/**
- * Acompanhamento sonoro do presente EM VÍDEO: os vídeos são mudos de
- * origem, então a música sintetizada toca junto pelo vídeo inteiro
- * (~10 s), em frases repetidas do tema do presente, para quem envia e
- * para quem recebe na sala (Gabriel, 2026-12-14: "o áudio não está
- * saindo" + "deixe ele rodar por completo").
- */
-export function playGiftVideoSound(giftId: string, durationSec = 10): void {
-  if (!loadRoomFx().giftSound) return;
-  playWhenRunning(() => {
-    const theme = SOUNDS[giftId] ?? SOUNDS.rose;
-    // Tema na abertura e repetido a cada ~2,5 s até o fim do vídeo,
-    // com brilho agudo entre as frases para não ficar buraco de silêncio.
-    const phrases = Math.max(1, Math.floor(durationSec / 2.5));
-    for (let i = 0; i < phrases; i++) {
-      window.setTimeout(() => {
-        theme();
-        if (i > 0) {
-          tone({ type: 'sine', freq: 2093, at: 0, dur: 0.5, vol: 0.16 });
-          tone({ type: 'sine', freq: 2637, at: 0.14, dur: 0.45, vol: 0.13 });
-        }
-      }, i * 2500);
-    }
-    // Fecho dourado no fim do vídeo.
-    window.setTimeout(() => {
-      [1046.5, 1318.5, 1567.98].forEach((f, i) =>
-        tone({ type: 'triangle', freq: f, at: i * 0.12, dur: 0.8, vol: 0.32 }),
-      );
-    }, Math.max(0, durationSec * 1000 - 700));
-  });
 }
 
 /** Hélice de helicóptero: ruído grave cortado em pulsos (LFO no volume). */

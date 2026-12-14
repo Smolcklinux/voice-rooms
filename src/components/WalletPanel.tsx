@@ -3,6 +3,7 @@ import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { loadWallet, saveWallet, type WalletState } from '../lib/social';
 import { Icon } from './icons';
+import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
 
 type Currency = 'crystals' | 'gold';
@@ -79,10 +80,11 @@ export default function WalletPanel({
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`wallet-tab-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+              className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
+              <CurrencyIcon kind={t.id === 'crystals' ? 'crystal' : 'gold'} size={18} />
               {t.label}
             </button>
           ))}
@@ -91,6 +93,14 @@ export default function WalletPanel({
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
         <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
+          <div className="mb-2 flex justify-center py-2">
+            <CurrencyIcon
+              key={tab}
+              kind={tab === 'crystals' ? 'crystal' : 'gold'}
+              size={104}
+              animated
+            />
+          </div>
           <p className="text-4xl font-bold text-paper"><RollingNumber value={balance} /></p>
           <p className="mt-1 text-sm font-bold text-faint">{label}</p>
           {tab === 'crystals' && wallet.voiceMatchVouchers > 0 && (
@@ -123,7 +133,7 @@ export default function WalletPanel({
                   className="rounded-xl bg-panel px-4 py-4 font-bold text-paper ring-1 ring-paper/10 active:scale-95"
                 >
                   <span className="flex items-center justify-center gap-1.5">
-                    <Icon name="gem" size={16} />
+                    <CurrencyIcon kind="crystal" size={22} />
                     {pack.toLocaleString('pt-BR')}
                   </span>
                   <span className="block text-xs font-normal text-faint">cristais</span>

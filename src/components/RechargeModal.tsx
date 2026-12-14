@@ -1,5 +1,5 @@
 import { RECHARGE_OPTIONS } from '../lib/gifts';
-import { Icon } from './icons';
+import CurrencyIcon from './CurrencyIcon';
 
 /**
  * Tela de recarga de ouros — TEMA PRÓPRIO, diferente do resto do app:
@@ -20,7 +20,7 @@ export default function RechargeModal({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/85 p-4 sm:items-center">
       <div className="w-full max-w-md animate-pop-in rounded-2xl bg-goldbg p-5 ring-1 ring-gold/30">
         <h3 className="flex items-center gap-2 text-lg font-bold text-goldtext">
-          <Icon name="coins" size={20} className="text-gold" />
+          <CurrencyIcon kind="gold" size={26} animated />
           Recarregar ouros
         </h3>
         <p className="mt-1 text-sm text-goldmist">
@@ -38,7 +38,7 @@ export default function RechargeModal({
               className="rounded-xl bg-gold px-4 py-4 font-bold text-goldbg ring-1 ring-goldsoft/50 active:scale-95"
             >
               <span className="flex items-center justify-center gap-1.5">
-                <Icon name="coins" size={16} />
+                <CurrencyIcon kind="gold" size={21} />
                 {amount.toLocaleString('pt-BR')}
               </span>
               <span className="block text-xs font-normal opacity-70">ouros</span>

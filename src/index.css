@@ -1693,7 +1693,7 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 .pet-layer-fone { top:11%; width:70%; z-index:4; }
 .pet-layer-coroa { top:7%; width:34%; z-index:5; }
 .pet-layer-oculos { top:33%; width:56%; z-index:6; }
-.pet-layer-cachecol { top:58%; width:64%; z-index:7; transform:scaleY(.5); transform-origin:top center; }
+.pet-layer-cachecol { top:58%; width:64%; height:25.3%; object-fit:fill; z-index:7; }
 
 /* Pedestal do Estúdio: posição/tamanho de cada item vêm do PET_FIT
    (por pet e por equipamento, em Pet.tsx); aqui só a camada. */

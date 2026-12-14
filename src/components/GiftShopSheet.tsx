@@ -7,6 +7,7 @@ import { levelFromXp } from '../lib/level';
 import type { GiftDef } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
+import CurrencyIcon from './CurrencyIcon';
 
 /**
  * Galeria de presentes Fallou (design aprovado do Gemini, 2026-12-14):
@@ -14,7 +15,10 @@ import Pet from './Pet';
  * fotos e seleção de várias pessoas, barra de nível real, abas Exclusivo/
  * Sorte/Interação/VIP/Fã-Clube/Mochila, mini prévia silenciosa, grade de
  * 4 por linha com a foto bonita de cada presente, rodapé com saldo,
- * Recarregar, quantidade x1/x10/x100, Enviar e Combo tocando (anel de 3s).
+ * Recarregar, quantidade x1/x10/x100 e Enviar. Combo tocando (anel de
+ * 3s) só em presente SEM vídeo — presente com vídeo envia uma vez e
+ * roda completo em tela cheia limpa, sem combo atrapalhando (Gabriel,
+ * 2026-12-14).
  */
 export interface GiftTarget {
   peerId: string;
@@ -76,7 +80,10 @@ export default function GiftShopSheet({
   onClose,
 }: GiftShopSheetProps) {
   const [tab, setTab] = useState<TabId>('exclusivo');
-  const [selectedGift, setSelectedGift] = useState<string>('kiss');
+  // Gabriel (2026-12-14): a mini prévia só aparece quando o usuário
+  // seleciona um presente — nada de faixa fixa atrapalhando a loja.
+  // Sem seleção, a galeria abre com a grade limpa.
+  const [selectedGift, setSelectedGift] = useState<string | null>(null);
   const [qty, setQty] = useState(1);
   const [notice, setNotice] = useState('');
   const [sending, setSending] = useState(false);
@@ -145,6 +152,9 @@ export default function GiftShopSheet({
 
   const doSend = async (comboTap: boolean) => {
     if (!gift || sending) return;
+    // Presente com vídeo não tem combo: nenhum caminho da galeria
+    // oferece toque repetido nele.
+    if (comboTap && gift.video) return;
     if (recipients === 0) {
       setNotice('Escolha quem vai receber o presente.');
       return;
@@ -166,9 +176,10 @@ export default function GiftShopSheet({
       const ok = await onSend(gift.id, fromBag ? 1 : qty, fromBag, comboTap);
       if (ok) {
         setNotice('');
-        // Gabriel (2026-12-14): presente em vídeo/grande toca em tela
-        // cheia limpa — a galeria recolhe na hora e sobra só o botão
-        // Combo flutuante na sala, sem nada na frente do vídeo.
+        // Gabriel (2026-12-14): presente com vídeo roda completo em
+        // tela cheia limpa, SEM combo — a galeria recolhe e nada fica
+        // na frente. Presente grande sem vídeo também recolhe, mas
+        // mantém o combo no botão flutuante da sala.
         if (gift.video || gift.price * (fromBag ? 1 : qty) >= 499) {
           onClose();
           return;
@@ -269,6 +280,7 @@ export default function GiftShopSheet({
               key={t.id}
               onClick={() => {
                 setTab(t.id);
+                setSelectedGift(null);
                 resetCombo();
                 setNotice('');
               }}
@@ -286,9 +298,9 @@ export default function GiftShopSheet({
           ))}
         </div>
 
-        {/* mini prévia silenciosa */}
+        {/* mini prévia silenciosa: só com presente selecionado */}
         {gift && (
-          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 items-center overflow-hidden rounded-2xl bg-gradient-to-r from-panel via-[#1a1430] to-solargold/20 ring-1 ring-solargold/35">
+          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 animate-pop-in items-center overflow-hidden rounded-2xl bg-gradient-to-r from-panel via-[#1a1430] to-solargold/20 ring-1 ring-solargold/35">
             <span className="z-10 flex items-center gap-2 px-3">
               <Icon name="volumeOff" size={18} className="text-mist" />
               <span>
@@ -318,7 +330,16 @@ export default function GiftShopSheet({
               )}
               <span className="gift-preview-sparkles" aria-hidden="true" />
             </span>
-            <Icon name="play" size={16} className="absolute right-3 text-paper" />
+            <button
+              onClick={() => {
+                setSelectedGift(null);
+                resetCombo();
+              }}
+              className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              aria-label="Fechar prévia"
+            >
+              <Icon name="close" size={12} />
+            </button>
           </div>
         )}
 
@@ -342,7 +363,9 @@ export default function GiftShopSheet({
                   <button
                     key={g.id}
                     onClick={() => {
-                      setSelectedGift(g.id);
+                      // Tocar de novo no mesmo presente desseleciona e a
+                      // prévia some, voltando a visão limpa da loja.
+                      setSelectedGift(selected ? null : g.id);
                       resetCombo();
                       setNotice('');
                     }}
@@ -381,7 +404,7 @@ export default function GiftShopSheet({
                         </>
                       ) : (
                         <>
-                          <Icon name="coins" size={11} className="text-solargoldsoft" />
+                          <CurrencyIcon kind="gold" size={14} />
                           {g.price.toLocaleString('pt-BR')} Ouros
                         </>
                       )}
@@ -391,17 +414,20 @@ export default function GiftShopSheet({
               })}
             </div>
           )}
-          {notice && (
-            <p className="mt-2 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-bold text-red-200 ring-1 ring-red-400/30">
-              {notice}
-            </p>
-          )}
         </div>
+
+        {/* aviso fora da grade rolável: dentro dela, o motivo (saldo,
+            trava, mochila) nascia abaixo da dobra e ninguém via */}
+        {notice && (
+          <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-bold text-red-200 ring-1 ring-red-400/30">
+            {notice}
+          </p>
+        )}
 
         {/* rodapé: saldo + Recarregar + quantidade + Combo/Enviar */}
         <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-[var(--fallou-border)] px-4 py-2.5">
           <span className="flex items-center gap-1.5 text-sm font-black text-paper">
-            <Icon name="coins" size={17} className="text-solargoldsoft" />
+            <CurrencyIcon kind="gold" size={21} />
             {gold.toLocaleString('pt-BR')} Ouros
           </span>
           <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-bold text-solargoldsoft active:scale-95">
@@ -425,7 +451,7 @@ export default function GiftShopSheet({
               ))}
             </span>
           )}
-          {combo ? (
+          {combo && gift && !gift.video ? (
             <button
               onClick={() => void doSend(true)}
               disabled={sending}
@@ -441,8 +467,12 @@ export default function GiftShopSheet({
           ) : (
             <button
               onClick={() => void doSend(false)}
-              disabled={!canSend}
-              className="rounded-2xl bg-gradient-to-r from-brand via-[#a855f7] to-solargold px-6 py-2.5 text-[15px] font-black text-white shadow-[0_8px_22px_rgba(168,85,247,0.45)] active:scale-95 disabled:opacity-40"
+              // Desabilitado só sem seleção (ou enviando): com presente
+              // selecionado, tocar explica o motivo no aviso (saldo,
+              // trava de nível, mochila, ninguém escolhido) em vez de
+              // um botão cinza mudo no celular.
+              disabled={!gift || sending}
+              className={`rounded-2xl bg-gradient-to-r from-brand via-[#a855f7] to-solargold px-6 py-2.5 text-[15px] font-black text-white shadow-[0_8px_22px_rgba(168,85,247,0.45)] active:scale-95 disabled:opacity-40 ${canSend ? '' : 'opacity-70'}`}
             >
               {sending ? 'Enviando…' : 'Enviar'}
             </button>
