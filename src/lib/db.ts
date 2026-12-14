@@ -1423,6 +1423,8 @@ export interface CloudContact {
   petEquipped?: string[];
   petAura?: string;
   petDisplayId?: string;
+  /** Selo Fallou Star válido até (epoch ms, migração 042). */
+  starUntil?: number;
   age?: number;
   hideAge?: boolean;
   country?: string;
@@ -1488,16 +1490,22 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
     if (ids.length === 0) return contacts;
     // Pet + visual vestido do Estúdio (migração 040). Se as colunas novas
     // ainda não existirem, cai para a consulta antiga (só pet_id).
-    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null };
+    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null };
     let rows: PetRow[] | null = null;
-    const full = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display').in('uid', ids);
-    if (!full.error && full.data) rows = full.data as PetRow[];
+    // Selo Fallou Star (042) junto: quem ganhou o último baú mostra a
+    // medalha para os outros, não só na própria aba Eu.
+    const withStar = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display,fallou_star_until').in('uid', ids);
+    if (!withStar.error && withStar.data) rows = withStar.data as PetRow[];
     else {
-      const mid = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura').in('uid', ids);
-      if (!mid.error && mid.data) rows = mid.data as PetRow[];
+      const full = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display').in('uid', ids);
+      if (!full.error && full.data) rows = full.data as PetRow[];
       else {
-        const basic = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
-        if (!basic.error && basic.data) rows = basic.data as PetRow[];
+        const mid = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura').in('uid', ids);
+        if (!mid.error && mid.data) rows = mid.data as PetRow[];
+        else {
+          const basic = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
+          if (!basic.error && basic.data) rows = basic.data as PetRow[];
+        }
       }
     }
     if (!rows) return contacts;
@@ -1508,6 +1516,8 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
       if (Array.isArray(row.pet_equipped)) c.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
       if (row.pet_aura && VALID_PET_AURAS.has(row.pet_aura)) c.petAura = row.pet_aura;
       if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) c.petDisplayId = row.pet_display;
+      const starUntil = row.fallou_star_until ? Date.parse(row.fallou_star_until) || 0 : 0;
+      if (starUntil > Date.now()) c.starUntil = starUntil;
     }
   } catch {
     // migração 036 ainda não aplicada: segue sem pet
@@ -1997,15 +2007,18 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
     // Colunas da migração 036 (pet/idade/país): consulta separada e
     // best-effort — antes da migração, falha em silêncio e o resto segue.
     try {
-      let extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display').eq('uid', Number(uid)).maybeSingle();
+      let extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display,fallou_star_until').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display').eq('uid', Number(uid)).maybeSingle();
       if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura').eq('uid', Number(uid)).maybeSingle();
       if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age').eq('uid', Number(uid)).maybeSingle();
-      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null } | null;
+      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null } | null;
       if (row) {
         contact.petId = row.pet_id && VALID_PET_IDS.has(row.pet_id) ? row.pet_id : undefined;
         if (Array.isArray(row.pet_equipped)) contact.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
         if (row.pet_aura && VALID_PET_AURAS.has(row.pet_aura)) contact.petAura = row.pet_aura;
         if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) contact.petDisplayId = row.pet_display;
+        const starUntil = row.fallou_star_until ? Date.parse(row.fallou_star_until) || 0 : 0;
+        if (starUntil > Date.now()) contact.starUntil = starUntil;
         contact.country = row.country ?? undefined;
         contact.hideAge = row.hide_age === true;
         if (row.birth_date && !contact.hideAge) {

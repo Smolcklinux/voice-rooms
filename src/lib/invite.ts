@@ -188,7 +188,10 @@ export async function lookupInviter(code: string): Promise<InviterInfo | null> {
 
 export type RedeemResult =
   | { ok: true; crystals: number }
-  | { ok: false; error: string };
+  // retry: sessão verificada ainda não pronta (ex.: confirmação de
+  // e-mail pendente) — código fica guardado e tenta na próxima abertura,
+  // sem mostrar erro para quem acabou de criar a conta.
+  | { ok: false; error: string; retry?: boolean };
 
 /**
  * Registra o convite depois do cadastro completo. O servidor valida:
@@ -208,8 +211,12 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
     const { data, error } = await sb.rpc('invite_redeem', { p_code: code });
     if (error) {
       const msg = error.message ?? '';
-      // Erros definitivos limpam o código; erro de rede mantém para tentar de novo.
-      if (/inválid|já|si mesmo|antiga|não encontrad/i.test(msg)) clearPendingInviteCode();
+      // Erros definitivos limpam o código (senão o aviso repetia em toda
+      // abertura do app); sessão pendente e rede mantêm para tentar de novo.
+      if (/inválid|já|si mesmo|antiga|conta nova|só vale|não encontrad/i.test(msg)) {
+        clearPendingInviteCode();
+      }
+      if (/sessão verificada/i.test(msg)) return { ok: false, error: msg, retry: true };
       return { ok: false, error: msg || 'Não consegui validar o convite.' };
     }
     const row = (Array.isArray(data) ? data[0] : data) as { crystals?: number } | null;

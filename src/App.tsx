@@ -259,7 +259,7 @@ export default function App() {
           `Convite aceito: você ganhou ${result.crystals.toLocaleString('pt-BR')} cristais.`,
         );
         window.setTimeout(() => setGrantToast(''), 8000);
-      } else if (!result.ok) {
+      } else if (!result.ok && !result.retry) {
         setGrantToast(result.error);
         window.setTimeout(() => setGrantToast(''), 8000);
       }

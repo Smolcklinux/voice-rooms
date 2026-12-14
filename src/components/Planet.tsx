@@ -9,6 +9,7 @@ import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
+import { FallouStarIcon } from './InvitePanel';
 import Pet, { PET_AURAS } from './Pet';
 // Perf: perfil de outro usuário só carrega ao tocar numa pessoa.
 const UserProfile = lazy(() => import('./UserProfile'));
@@ -531,6 +532,7 @@ export default function Planet({
                         <span className="flex items-center gap-1 truncate text-sm font-bold text-paper">
                           <span className="min-w-0 truncate">{displayName(c.uid, c.name)}</span>
                           <AdminBadges uid={c.uid} size={13} />
+                          <FallouStarIcon until={c.starUntil} size={15} />
                         </span>
                         <span className="block text-xs text-faint/60">UID {c.uid}</span>
                       </span>
@@ -734,6 +736,7 @@ export default function Planet({
                   <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">
                     <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
                     <AdminBadges uid={u.uid} size={11} />
+                    <FallouStarIcon until={u.starUntil} size={13} />
                   </span>
                   <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-branddeep to-voicecyan px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-paper/20">
                     <Icon name="sparkles" size={10} />
@@ -762,6 +765,7 @@ export default function Planet({
                 <p className="flex min-w-0 items-center gap-1.5 font-extrabold text-paper">
                   <span className="truncate">{displayName(featured.uid, featured.name)}</span>
                   <AdminBadges uid={featured.uid} size={14} />
+                  <FallouStarIcon until={featured.starUntil} size={16} />
                   <span className="shrink-0 text-faint">•</span>
                   <span className="flex shrink-0 items-center gap-1 text-brand">
                     <Icon name="sparkles" size={15} />

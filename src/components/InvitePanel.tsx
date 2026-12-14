@@ -50,6 +50,20 @@ export function FallouStarMedal({ size = 22 }: { size?: number }) {
   );
 }
 
+/** Medalhinha Fallou Star para listas (Planeta/busca), só enquanto válida. */
+export function FallouStarIcon({ until, size = 14 }: { until?: number; size?: number }) {
+  if (!until || until <= Date.now()) return null;
+  return (
+    <span
+      className="inline-flex shrink-0"
+      title={`Fallou Star até ${new Date(until).toLocaleDateString('pt-BR')}`}
+      data-testid="fallou-star-icon"
+    >
+      <FallouStarMedal size={size} />
+    </span>
+  );
+}
+
 /** Selo Fallou Star junto ao nome (só enquanto válido). */
 export function FallouStarBadge({ until }: { until?: number }) {
   const validUntil = until ?? loadStarUntil();
@@ -123,15 +137,18 @@ export default function InvitePanel({
   };
 
   const shareLink = async () => {
-    const text = `${profile.name} está te convidando para participar do Fallou. Entre com o link e ganhe ${INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais: ${link}`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: 'Convite Fallou', text, url: link });
-        return;
-      }
-      throw new Error('sem share');
-    } catch {
+    // Sem o link dentro do texto: o campo url já leva o link (senão ele
+    // aparecia duplicado no WhatsApp e afins).
+    const text = `${profile.name} está te convidando para participar do Fallou. Entre com o link e ganhe ${INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais.`;
+    if (!navigator.share) {
       await copyLink();
+      return;
+    }
+    try {
+      await navigator.share({ title: 'Convite Fallou', text, url: link });
+    } catch (err) {
+      // Cancelar a folha de compartilhar não é erro nem copia nada.
+      if ((err as { name?: string })?.name !== 'AbortError') await copyLink();
     }
   };
 

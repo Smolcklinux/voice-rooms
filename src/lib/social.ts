@@ -57,6 +57,8 @@ export interface Contact {
   bubbleId?: string;
   /** TAG escolhida para exibir (migração 016 — vem da nuvem). null = automática. */
   displayTag?: string | null;
+  /** Selo Fallou Star válido até (epoch ms, migração 042) — visível para os outros. */
+  starUntil?: number;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;

@@ -9,6 +9,9 @@ const app = read('src/App.tsx');
 const eu = read('src/components/EuTab.tsx');
 const sql = read('supabase/migrations/042_convide_e_ganhe.sql');
 const social = read('src/lib/social.ts');
+const db = read('src/lib/db.ts');
+const userProfile = read('src/components/UserProfile.tsx');
+const planet = read('src/components/Planet.tsx');
 
 // Escada 5/10/20/35/50/75/100 e recompensas reais do catálogo
 for (const goal of [5, 10, 20, 35, 50, 75, 100]) {
@@ -49,5 +52,17 @@ assert.match(panel, /navigator\.share/, 'compartilhar nativo');
 assert.match(eu, /eu-invite-earn-card/, 'botão Convide e Ganhe na aba Eu');
 assert.match(eu, /FallouStarBadge/, 'selo junto ao nome no Eu');
 assert.doesNotMatch(panel + lib, /épico|raro|lendário/i, 'sem raridade na UI');
+
+// Selo visível para os outros (perfil + Planeta), vindo da nuvem
+assert.match(db, /fallou_star_until/, 'validade do selo vem da nuvem');
+assert.match(userProfile, /FallouStarBadge until=\{person\.starUntil/, 'selo no perfil de qualquer pessoa');
+assert.match(planet, /FallouStarIcon until=\{u\.starUntil\}/, 'medalhinha no Planeta');
+// Erro definitivo de convite não repete em toda abertura; sessão pendente é silenciosa
+assert.match(lib, /conta nova\|só vale/, 'conta antiga limpa o código pendente');
+assert.match(lib, /retry: true/, 'sessão pendente tenta de novo sem assustar');
+assert.match(app, /!result\.ok && !result\.retry/, 'sem toast no retry silencioso');
+// Compartilhar sem link duplicado; cancelar não copia
+assert.doesNotMatch(panel, /cristais: \$\{link\}/, 'link não duplica no compartilhar');
+assert.match(panel, /AbortError/, 'cancelar compartilhar não copia');
 
 console.log('invite: ok');

@@ -32,6 +32,7 @@ import { GIFT_CATALOG } from '../lib/gifts';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { RoomCover } from './RoomCover';
 import { AdminBadges } from './AdminBadge';
+import { FallouStarBadge } from './InvitePanel';
 import ProfileMenu from './ProfileMenu';
 import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
@@ -486,6 +487,8 @@ export default function UserProfile({
             })()}
             {/* Verificado depois da TAG, não antes. */}
             <AdminBadges uid={person.uid} isAdmin={person.isAdmin} />
+            {/* Selo Fallou Star visível para todo mundo, não só no Eu. */}
+            <FallouStarBadge until={person.starUntil ?? (isMe ? undefined : 0)} />
             {isMe && (
               <button
                 onClick={() => {
