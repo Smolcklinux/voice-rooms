@@ -232,6 +232,32 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
   // cheia, efeito de entrada e folha de configurações.
   const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
   const [bigGift, setBigGift] = useState<BigGift | null>(null);
+  // Vídeo do presente rodando por completo (Gabriel, 2026-12-14): combo
+  // do mesmo presente não corta nem reinicia o vídeo; presente em vídeo
+  // diferente espera na fila (no máximo 1) e toca quando o atual acaba.
+  const bigGiftRef = useRef<BigGift | null>(null);
+  const bigGiftQueueRef = useRef<BigGift | null>(null);
+  // Combo flutuante: a galeria recolhe ao enviar presente em vídeo/grande
+  // para o vídeo aparecer em tela cheia limpa, e sobra só este botão
+  // pequeno no canto para continuar o combo sem bloquear a visão.
+  const [floatCombo, setFloatCombo] = useState<{
+    giftId: string;
+    qty: number;
+    fromBag: boolean;
+    recipientIds: string[];
+    count: number;
+    endsAt: number;
+  } | null>(null);
+  const floatComboRef = useRef(floatCombo);
+  floatComboRef.current = floatCombo;
+  useEffect(() => {
+    if (!floatCombo) return;
+    const t = window.setTimeout(
+      () => setFloatCombo(null),
+      Math.max(0, floatCombo.endsAt - Date.now()),
+    );
+    return () => window.clearTimeout(t);
+  }, [floatCombo?.endsAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const [entryFx, setEntryFx] = useState<EntryFx | null>(null);
   // Fila de efeitos de entrada (um de cada vez; no máximo 3 esperando).
   const entryQueueRef = useRef<EntryFx[]>([]);
@@ -811,7 +837,9 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
           c.count = event.qty ?? 1;
         }
         c.at = now;
-        playGiftSound(event.giftId);
+        // Presente em vídeo: a música toca junto com o vídeo em tela
+        // cheia (GiftOverlay), pelo vídeo inteiro — sem som curto dobrado.
+        if (!def?.video) playGiftSound(event.giftId);
         if (c.count > 1) {
           setComboBanner({ count: c.count, giftId: event.giftId, key: now });
           window.setTimeout(() => {
@@ -861,7 +889,18 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         if (def?.video) {
           const comboCount = c.count;
           window.setTimeout(() => {
-            setBigGift({ event, combo: comboCount, key: now });
+            const next: BigGift = { event, combo: comboCount, key: now };
+            const playing = bigGiftRef.current;
+            if (!playing) {
+              bigGiftRef.current = next;
+              setBigGift(next);
+            } else if (playing.event.giftId !== event.giftId) {
+              // Outro presente em vídeo: espera o atual rodar por
+              // completo e toca em seguida (fila de 1, o mais novo).
+              bigGiftQueueRef.current = next;
+            }
+            // Mesmo presente (combo): o vídeo NÃO corta nem reinicia —
+            // só o contador do combo e o voo se repetem.
           }, 900);
         }
       },
@@ -1536,6 +1575,8 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine) return false;
+    // Gesto do envio desbloqueia o áudio para a música do presente tocar.
+    unlockFxAudio();
     const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
     const recipients = recipientIds?.length
       ? otherPeers.filter((x) => recipientIds.includes(x.meta.peerId))
@@ -1624,6 +1665,18 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
         qty: count,
         roomCode: room.code,
         at: Date.now(),
+      });
+    }
+    // Presente em vídeo/grande: a galeria recolhe (fecha no GiftShopSheet)
+    // e fica só o botão Combo flutuante, sem nada na frente do vídeo.
+    if (!comboTap && (gift.video || gift.price * count >= 499)) {
+      setFloatCombo({
+        giftId: gift.id,
+        qty: count,
+        fromBag,
+        recipientIds: recipients.map((r) => r.meta.peerId),
+        count,
+        endsAt: Date.now() + 12000,
       });
     }
     if (!comboTap) {
@@ -2673,14 +2726,49 @@ export default function RoomView({ room, profile, gold, isHost, onGoldChange, on
 
       {/* item 9 — animação grande do presente + efeito de entrada */}
       {comboBanner && (
-        <div className="pointer-events-none fixed inset-x-0 top-[30%] z-[65] flex justify-center" aria-live="polite">
+        <div className="pointer-events-none fixed inset-x-0 top-[30%] z-[75] flex justify-center" aria-live="polite">
           <span key={comboBanner.key} className="gift-combo-banner flex items-center gap-2 rounded-full bg-inkdeep/85 px-5 py-2 text-xl font-black italic text-solargoldsoft shadow-[0_0_28px_rgba(245,158,11,0.55)] ring-1 ring-solargold/70">
             <img src={GIFT_ART[comboBanner.giftId]} alt="" className="h-8 w-8 rounded-lg object-cover" />
             Combo x{comboBanner.count}
           </span>
         </div>
       )}
-      {bigGift && <GiftOverlay gift={bigGift} onClose={() => setBigGift(null)} />}
+      {bigGift && (
+        <GiftOverlay
+          gift={bigGift}
+          onClose={() => {
+            const queued = bigGiftQueueRef.current;
+            bigGiftQueueRef.current = null;
+            bigGiftRef.current = queued;
+            setBigGift(queued);
+          }}
+        />
+      )}
+      {/* Combo flutuante: galeria recolhida, vídeo limpo na tela e só
+          este botão pequeno no canto para continuar tocando o combo. */}
+      {floatCombo && (
+        <button
+          type="button"
+          aria-label={`Combo x${floatCombo.count} — tocar para mandar mais`}
+          className="fixed bottom-24 right-4 z-[80] flex items-center gap-2 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-3 text-sm font-black text-inkdeep shadow-[0_10px_30px_rgba(245,158,11,0.55)] ring-2 ring-white/60 active:scale-90"
+          onClick={() => {
+            const fc = floatComboRef.current;
+            if (!fc) return;
+            unlockFxAudio();
+            void sendGift(fc.giftId, fc.qty, fc.fromBag, fc.recipientIds, true).then((ok) => {
+              if (!ok) return;
+              setFloatCombo((cur) =>
+                cur
+                  ? { ...cur, count: cur.count + (cur.fromBag ? 1 : cur.qty), endsAt: Date.now() + 12000 }
+                  : cur,
+              );
+            });
+          }}
+        >
+          <img src={GIFT_ART[floatCombo.giftId]} alt="" className="h-7 w-7 rounded-lg object-cover" />
+          Combo x{floatCombo.count}
+        </button>
+      )}
       {giftFlies.map((fly) => (
         <GiftFly key={fly.id} fly={fly} onDone={(id) => setGiftFlies((cur) => cur.filter((f) => f.id !== id))} />
       ))}

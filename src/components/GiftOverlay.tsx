@@ -4,11 +4,12 @@
  * recebeu aparece no balão flutuante global (GiftAnnounceBalloon).
  * O som sintetizado toca na sala junto. Toque fecha.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
 import { loadGiftVideo } from '../lib/giftVideo';
+import { playGiftVideoSound } from '../lib/fx';
 import { EntryBanner, EntryEffectScene } from './EntryEffect';
 
 export interface BigGift {
@@ -31,7 +32,16 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   }, [gift.event.giftId]);
   const price = def?.price ?? gift.event.price;
   const isBig = price >= 499;
+  const soundStartedRef = useRef(false);
+  // Gabriel (2026-12-14): o vídeo roda COMPLETO na sala e fecha no
+  // onEnded; toque continua fechando antes. Sem vídeo, a animação
+  // grande fica o tempo de sempre. O teto de segurança só existe para
+  // vídeo que nunca carrega/começa.
   useEffect(() => {
+    if (def?.video) {
+      const t = window.setTimeout(onClose, 16000);
+      return () => window.clearTimeout(t);
+    }
     const t = window.setTimeout(onClose, isBig ? 4600 : 3600);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -43,7 +53,7 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   // global. Toque em qualquer lugar fecha; o som toca na sala.
   return (
     <div
-      className="fixed inset-0 z-[45] bg-black"
+      className="fixed inset-0 z-[70] bg-black"
       onClick={onClose}
       role="button"
       aria-label="Fechar animação do presente"
@@ -54,9 +64,17 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
           autoPlay
           muted
           playsInline
-          loop
           className="absolute inset-0 h-full w-full object-cover"
           aria-label={`${def?.name ?? 'Presente'} entregue pelo pet`}
+          onPlaying={(e) => {
+            // Música sintetizada junto com o vídeo, do começo ao fim,
+            // nos dois lados da sala (vídeo é mudo).
+            if (soundStartedRef.current) return;
+            soundStartedRef.current = true;
+            const dur = e.currentTarget.duration;
+            playGiftVideoSound(gift.event.giftId, Number.isFinite(dur) && dur > 0 ? dur : 10);
+          }}
+          onEnded={onClose}
         />
       ) : (
         <div

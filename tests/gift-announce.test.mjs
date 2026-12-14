@@ -47,7 +47,13 @@ assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'só presente gra
 assert.match(room, /announceBigGift\(/, 'anúncio disparado no envio');
 
 // Overlay: tela cheia limpa, sem janela e sem nada na frente
-// z-45: tela cheia limpa, abaixo da galeria (z-50) para o Combo continuar tocável.\nassert.match(overlay, /fixed inset-0 z-\[45\] bg-black/, 'tela cheia de verdade');
+// z-70: acima da galeria (z-50) — Gabriel (2026-12-14): a galeria
+// recolhe ao enviar e o vídeo aparece limpo; combo segue no botão
+// flutuante. Vídeo roda por completo (onEnded, sem loop) com música.
+assert.match(overlay, /fixed inset-0 z-\[70\] bg-black/, 'tela cheia de verdade');
+assert.match(overlay, /onEnded=\{onClose\}/, 'vídeo roda por completo');
+assert.doesNotMatch(overlay, /\bloop\b/, 'sem loop cortando o vídeo');
+assert.match(overlay, /playGiftVideoSound/, 'música junto com o vídeo');
 assert.doesNotMatch(overlay, /rounded-\[32px\]/, 'sem janela/cartão');
 assert.doesNotMatch(overlay, /enviou .* para/, 'sem nome feio por cima da animação');
 assert.doesNotMatch(overlay, /Combo x/, 'sem selo de combo por cima');

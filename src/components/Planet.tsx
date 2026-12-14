@@ -9,7 +9,7 @@ import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
-import Pet from './Pet';
+import Pet, { PET_AURAS } from './Pet';
 // Perf: perfil de outro usuário só carrega ao tocar numa pessoa.
 const UserProfile = lazy(() => import('./UserProfile'));
 
@@ -724,6 +724,11 @@ export default function Planet({
                     />
                     {isOnline && (
                       <span className="fallou-online-dot absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-neonemerald" aria-hidden="true" />
+                    )}
+                    {u.petId && u.uid !== profile.uid && (
+                      <span className="absolute -bottom-1 -left-1" aria-hidden="true">
+                        <Pet size={26} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
+                      </span>
                     )}
                   </span>
                   <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">

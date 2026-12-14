@@ -35,6 +35,8 @@ import { AdminBadges } from './AdminBadge';
 import ProfileMenu from './ProfileMenu';
 import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
+import Pet, { PET_AURAS } from './Pet';
+import { PETS } from '../lib/personality';
 
 function timeAgo(at: number): string {
   const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
@@ -529,6 +531,17 @@ export default function UserProfile({
                 aria-label={isOnline(presence.lastSeenAt, presence.now) ? 'Online' : 'Offline'}
               />
               <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />
+            </p>
+          )}
+          {person.petId && (
+            <p className="mt-3 flex items-center gap-2 rounded-full bg-panel px-3 py-1.5 text-sm font-bold text-paper ring-1 ring-paper/15" data-testid="userprofile-pet">
+              <Pet
+                size={34}
+                petId={isMe ? undefined : (person.petDisplayId ?? person.petId)}
+                accessoryIds={isMe ? undefined : (person.petEquipped ?? [])}
+                aura={person.petAura ? PET_AURAS[person.petAura] : undefined}
+              />
+              Pet {PETS.find((p) => p.id === person.petId)?.name ?? ''}
             </p>
           )}
           <p className="mt-2 flex items-center gap-2 text-sm">

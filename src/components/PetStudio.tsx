@@ -11,19 +11,25 @@ import {
   spendCrystals,
 } from '../lib/social';
 import { useToast } from '../lib/useToast';
+import { syncPetLook } from '../lib/db';
 import { Icon } from './icons';
-import Pet, { PET_AURAS } from './Pet';
+import Pet, { PET_AURAS, myDisplayPetId, petSlotLanding } from './Pet';
+import { PET_IMAGES } from '../assets/pets';
 
 /**
  * Estúdio do Pet (design Gemini aprovado por Gabriel, 2026-12-14):
- * clicar no pet na aba Eu abre esta página. O pet grande fica no
- * pedestal iluminado; tocar num item faz ele VOAR até o pet e pousar
- * com brilho e comemoração. Dá para combinar vários itens (um por
- * lugar do corpo). Salvar grava a combinação e reflete no app inteiro
- * (aba Eu, perfil, sala e Planeta leem o mesmo visual vestido).
+ * clicar no pet na aba Eu abre esta página. O pet oficial grande e
+ * limpo fica sobre fundo escuro elegante, com pedestal discreto de
+ * brilho dourado estático (sem anel girando roxo/ciano — Gabriel
+ * pediu para tirar em 2026-12-14); tocar num item faz ele VOAR até
+ * o pet e pousar com brilho e comemoração. Dá para combinar vários
+ * itens (um por lugar do corpo). Salvar grava a combinação e reflete
+ * no app inteiro (aba Eu, perfil, sala e Planeta leem o mesmo visual).
  *
- * Chips de humor têm função real: mudam a aura (anel/brilho) do pet,
- * salva junto no botão Salvar e Equipar.
+ * A fileira de pets mostra os 6 pets oficiais: clicar troca o pet do
+ * pedestal na hora, com entrada animada e os itens voando e pousando
+ * nele de novo. Salvar grava o pet de EXIBIÇÃO (separado do pet de
+ * personalidade do teste, que nunca é apagado), itens e aura.
  */
 
 const TABS: { id: string; label: string; slots: PetSlot[] | null }[] = [
@@ -34,12 +40,10 @@ const TABS: { id: string; label: string; slots: PetSlot[] | null }[] = [
   { id: 'roupas', label: 'Roupas', slots: ['capa', 'cachecol'] },
 ];
 
-const MOODS: { id: string; label: string; icon: 'sparkles' | 'heart' | 'zap' | 'eye' }[] = [
-  { id: 'carismatico', label: 'Carismático', icon: 'sparkles' },
-  { id: 'apaixonado', label: 'Apaixonado', icon: 'heart' },
-  { id: 'energetico', label: 'Energético', icon: 'zap' },
-  { id: 'calmo', label: 'Calmo', icon: 'eye' },
-];
+const PET_ORDER = ['carismatico', 'astuto', 'apaixonado', 'energetico', 'misterioso', 'ousado'];
+const STUDIO_PETS = PET_ORDER
+  .map((id) => PETS.find((pet) => pet.id === id))
+  .filter((pet): pet is (typeof PETS)[number] => Boolean(pet));
 
 const PET_ITEMS = ACCESSORY_CATEGORIES.find((c) => c.id === 'pet')?.items ?? [];
 
@@ -56,78 +60,175 @@ export default function PetStudio({
   const [draft, setDraft] = useState<string[]>(() => loadAccessories().petEquipped ?? []);
   const [owned, setOwned] = useState<string[]>(() => loadAccessories().owned['pet'] ?? []);
   const [crystals, setCrystals] = useState(() => loadWallet().crystals);
-  const [mood, setMood] = useState<string>(() => {
-    try {
-      const saved = localStorage.getItem('fallou.petAura');
-      return saved && PET_AURAS[saved] ? saved : 'carismatico';
-    } catch {
-      return 'carismatico';
-    }
-  });
+  const [displayPet, setDisplayPet] = useState<string>(
+    () => myDisplayPetId() ?? profile.petId ?? 'carismatico',
+  );
+  const [petEntrance, setPetEntrance] = useState(0);
   const [celebrating, setCelebrating] = useState(0);
-  const [burst, setBurst] = useState(0);
+  // Explosão do Quadro 3 no ponto de encaixe do item neste pet (% do palco).
+  const [burst, setBurst] = useState<{ n: number; x: number; y: number } | null>(null);
+  // Halo do Quadro 2 esperando no ponto de encaixe durante a aproximação.
+  const [halo, setHalo] = useState<{ x: number; y: number } | null>(null);
   const [equippedBadge, setEquippedBadge] = useState(0);
   const [toast, showToast] = useToast(3000);
   const petRef = useRef<HTMLDivElement>(null);
   const flyingRef = useRef(false);
 
-  const myPet = PETS.find((p) => p.id === profile.petId);
-  const aura = PET_AURAS[mood];
+  const shownPet = PETS.find((p) => p.id === displayPet) ?? PETS[0];
+  const aura = PET_AURAS[displayPet] ?? shownPet.color;
   const items = useMemo(() => {
     const slots = TABS.find((t) => t.id === tab)?.slots;
     return slots ? PET_ITEMS.filter((i) => i.petSlot && slots.includes(i.petSlot)) : PET_ITEMS;
   }, [tab]);
 
   /**
-   * Equipagem nos tempos do storyboard do Gemini (~1,5s no total):
-   * 0,0–0,3s decolagem e trajetória em arco; 0,4–0,6s aproximação e
-   * brilho sobre o pet; 0,7s pouso/encaixe com explosão de luz;
-   * 1,0–1,5s comemoração do pet e selo "Equipado!".
-   * Só transform/opacity; movimento reduzido equipa na hora.
+   * Equipagem IGUAL ao storyboard do Gemini, para CADA equipamento e
+   * para CADA pet (Gabriel, 2026-12-14): Quadro 1 (0,0–0,3s) o item
+   * decola do cartão em arco curvo com rastro de partículas douradas;
+   * Quadro 2 (0,4–0,6s) ele se aproxima e se alinha ao ponto de encaixe
+   * DELE neste pet, com halo de brilho esperando no encaixe; Quadro 3
+   * (0,7–0,9s) pouso com explosão de partículas e anel de luz no
+   * encaixe; Quadro 4 (1,0–1,5s) o pet comemora com pulo, faíscas na
+   * cor do universo dele e selo "Equipado!". Só transform/opacity;
+   * movimento reduzido equipa na hora, sem voo nem partículas.
    */
-  const flyToPet = (item: AccessoryItem, fromEl: HTMLElement, done: () => void) => {
+  const landBurst = (x: number, y: number) => setBurst((cur) => ({ n: (cur?.n ?? 0) + 1, x, y }));
+
+  const spawnTrail = (x: number, y: number, color: string) => {
+    const spark = document.createElement('span');
+    spark.className = 'pet-trail-spark';
+    const size = 7 + Math.random() * 9;
+    spark.style.cssText = `left:${x - size / 2}px;top:${y - size / 2}px;width:${size}px;height:${size}px;box-shadow:0 0 12px ${color}`;
+    document.body.appendChild(spark);
+    const anim = spark.animate(
+      [
+        { transform: 'scale(1)', opacity: 0.95 },
+        { transform: `translate(${(Math.random() - 0.5) * 26}px,${14 + Math.random() * 18}px) scale(0.15)`, opacity: 0 },
+      ],
+      { duration: 420, easing: 'ease-out' },
+    );
+    anim.onfinish = () => spark.remove();
+  };
+
+  /** Voo de UM item até o encaixe dele NESTE pet, com rastro e halo. */
+  const flyItemToSlot = (
+    item: AccessoryItem,
+    petId: string,
+    from: { left: number; top: number; width: number; height: number },
+    delay: number,
+    onLand: () => void,
+  ) => {
     const petEl = petRef.current;
+    if (!petEl || !item.image || !item.petSlot) { onLand(); return; }
+    const to = petEl.getBoundingClientRect();
+    const landing = petSlotLanding(petId, item.petSlot);
+    const targetX = to.left + (landing.x / 100) * to.width;
+    const targetY = to.top + (landing.y / 100) * to.height;
+    const finalW = (landing.width / 100) * to.width;
+    const img = document.createElement('img');
+    img.src = item.image;
+    img.alt = '';
+    img.style.cssText = `position:fixed;left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px;object-fit:contain;z-index:90;pointer-events:none;filter:drop-shadow(0 10px 22px rgba(245,158,11,.65))`;
+    document.body.appendChild(img);
+    const dx = targetX - (from.left + from.width / 2);
+    const dy = targetY - (from.top + from.height / 2);
+    const endScale = Math.max(0.35, finalW / from.width);
+    const color = PET_AURAS[petId] ?? '#f59e0b';
+    // Quadro 2: halo esperando no encaixe a partir da aproximação.
+    const haloTimer = window.setTimeout(() => setHalo({ x: landing.x, y: landing.y }), delay + 380);
+    // Quadro 1: rastro de partículas seguindo o arco do item.
+    let trailTimer = 0;
+    const startTrail = window.setTimeout(() => {
+      trailTimer = window.setInterval(() => {
+        const rect = img.getBoundingClientRect();
+        spawnTrail(rect.left + rect.width / 2, rect.top + rect.height / 2, color);
+      }, 45);
+    }, delay);
+    const anim = img.animate(
+      [
+        // 0,0s seleção e voo do item: sai do cartão
+        { transform: 'translate(0,0) scale(1) rotate(0deg)', opacity: 1, offset: 0 },
+        // 0,3s decolagem e trajetória: arco curvo com rastro
+        { transform: `translate(${dx * 0.45}px,${dy * 0.45 - 96}px) scale(${1.18}) rotate(-10deg)`, opacity: 1, offset: 0.43 },
+        // 0,6s aproximação e brilho: alinhado sobre o encaixe dele
+        { transform: `translate(${dx}px,${dy - 30}px) scale(${endScale * 1.08}) rotate(0deg)`, opacity: 1, offset: 0.86 },
+        // 0,7s pouso e explosão de luz: encaixa no tamanho final
+        { transform: `translate(${dx}px,${dy}px) scale(${endScale}) rotate(0deg)`, opacity: 1, offset: 1 },
+      ],
+      { duration: 700, delay, easing: 'cubic-bezier(.34,1.2,.64,1)', fill: 'backwards' },
+    );
+    anim.onfinish = () => {
+      window.clearTimeout(haloTimer);
+      window.clearTimeout(startTrail);
+      window.clearInterval(trailTimer);
+      img.remove();
+      setHalo(null);
+      landBurst(landing.x, landing.y);
+      onLand();
+    };
+  };
+
+  const flyToPet = (item: AccessoryItem, fromEl: HTMLElement, done: () => void) => {
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (!petEl || !item.image || flyingRef.current || reduced) {
+    if (!petRef.current || !item.image || flyingRef.current || reduced) {
       done();
       if (!reduced) {
-        setBurst((n) => n + 1);
+        const landing = item.petSlot ? petSlotLanding(displayPet, item.petSlot) : { x: 50, y: 42 };
+        landBurst(landing.x, landing.y);
         setCelebrating((n) => n + 1);
         setEquippedBadge((n) => n + 1);
       }
       return;
     }
     flyingRef.current = true;
-    const from = fromEl.getBoundingClientRect();
-    const to = petEl.getBoundingClientRect();
-    const img = document.createElement('img');
-    img.src = item.image;
-    img.alt = '';
-    img.style.cssText = `position:fixed;left:${from.left}px;top:${from.top}px;width:${from.width}px;height:${from.height}px;object-fit:contain;z-index:90;pointer-events:none;filter:drop-shadow(0 10px 22px rgba(168,85,247,.65))`;
-    document.body.appendChild(img);
-    const dx = to.left + to.width / 2 - (from.left + from.width / 2);
-    const dy = to.top + to.height * 0.42 - (from.top + from.height / 2);
-    const anim = img.animate(
-      [
-        // 0,0s seleção: sai do cartão
-        { transform: 'translate(0,0) scale(1) rotate(0deg)', opacity: 1, offset: 0 },
-        // 0,3s decolagem/trajetória: arco curvo subindo
-        { transform: `translate(${dx * 0.45}px,${dy * 0.45 - 90}px) scale(1.15) rotate(-8deg)`, opacity: 1, offset: 0.43 },
-        // 0,6s aproximação: alinhado sobre o pet, brilhando
-        { transform: `translate(${dx}px,${dy - 26}px) scale(1.05) rotate(0deg)`, opacity: 1, offset: 0.86 },
-        // 0,7s pouso e encaixe
-        { transform: `translate(${dx}px,${dy}px) scale(0.9) rotate(0deg)`, opacity: 0.95, offset: 1 },
-      ],
-      { duration: 700, easing: 'cubic-bezier(.34,1.2,.64,1)' },
-    );
-    anim.onfinish = () => {
-      img.remove();
+    flyItemToSlot(item, displayPet, fromEl.getBoundingClientRect(), 0, () => {
       flyingRef.current = false;
       done();
-      setBurst((n) => n + 1);
+      // Quadro 4: comemoração e pose final com selo.
       setCelebrating((n) => n + 1);
       setEquippedBadge((n) => n + 1);
-    };
+    });
+  };
+
+  /**
+   * Trocar de pet: o novo pet surge no pedestal e CADA item equipado
+   * voa e pousa no encaixe dele NESTE pet, um a um, com rastro, halo e
+   * explosão — a equipagem do storyboard vale para cada pet também.
+   */
+  const choosePet = (petId: string) => {
+    if (petId === displayPet) {
+      setPetEntrance((n) => n + 1);
+      landBurst(50, 42);
+      setCelebrating((n) => n + 1);
+      return;
+    }
+    setDisplayPet(petId);
+    setPetEntrance((n) => n + 1);
+    landBurst(50, 42);
+    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const petEl = petRef.current;
+    const worn = PET_ITEMS.filter((i) => draft.includes(i.id) && i.image);
+    if (reduced || !petEl || worn.length === 0) {
+      if (!reduced) setCelebrating((n) => n + 1);
+      return;
+    }
+    const to = petEl.getBoundingClientRect();
+    worn.forEach((item, idx) => {
+      const size = 64;
+      const fromLeft = idx % 2 === 0;
+      flyItemToSlot(
+        item,
+        petId,
+        { left: fromLeft ? to.left - 90 : to.right + 26, top: to.top + 30 + idx * 34, width: size, height: size },
+        180 + idx * 160,
+        () => {
+          if (idx === worn.length - 1) {
+            setCelebrating((n) => n + 1);
+            setEquippedBadge((n) => n + 1);
+          }
+        },
+      );
+    });
   };
 
   const toggleDraft = (item: AccessoryItem) => {
@@ -162,12 +263,16 @@ export default function PetStudio({
   const save = () => {
     savePetEquipped(draft);
     try {
-      localStorage.setItem('fallou.petAura', mood);
+      localStorage.setItem('fallou.petDisplay', displayPet);
+      localStorage.setItem('fallou.petAura', displayPet);
     } catch { /* ignora */ }
     window.dispatchEvent(new CustomEvent('fallou:equipped-changed'));
-    setBurst((n) => n + 1);
+    // Nuvem (migração 040): os outros passam a ver o pet vestido assim
+    // no perfil dela e no Planeta. Sem a migração, fica só neste aparelho.
+    void syncPetLook(profile.uid, draft, displayPet, displayPet);
+    landBurst(50, 42);
     setCelebrating((n) => n + 1);
-    showToast('Pet salvo e equipado. Ele já aparece assim no app inteiro.');
+    showToast(`${shownPet.name} salvo e equipado. Ele já aparece assim no app inteiro.`);
   };
 
   return (
@@ -196,52 +301,121 @@ export default function PetStudio({
           </button>
         </header>
 
-        {/* palco do pet */}
-        <section className="pet-studio-stage mt-2 flex flex-col items-center pt-4">
+        {/* palco do pet: limpo, igual à grade aprovada — fundo escuro
+            elegante, só um brilho discreto e estático atrás do pet */}
+        <section className="pet-studio-stage mt-3 flex flex-col items-center overflow-hidden rounded-[28px] px-4 pb-5 pt-6 ring-1 ring-paper/10">
           <div
-            className="pointer-events-none absolute inset-x-6 top-0 h-56 rounded-full opacity-70 blur-3xl"
-            style={{ background: `radial-gradient(circle, ${aura}55, transparent 70%)` }}
+            className="pointer-events-none absolute inset-x-10 top-2 h-48 rounded-full opacity-40 blur-3xl"
+            style={{ background: `radial-gradient(circle, ${aura}2e, transparent 70%)` }}
           />
-          {[12, 26, 70, 84, 45].map((left, i) => (
-            <span
-              key={left}
-              className="pet-studio-spark"
-              style={{ left: `${left}%`, top: `${18 + (i % 3) * 16}%`, animationDelay: `${i * 0.55}s` }}
-            />
-          ))}
           <div ref={petRef} className="relative">
-            {burst > 0 && <span key={burst} className="pet-land-burst" />}
+            {halo && (
+              <span className="pet-approach-halo" style={{ left: `${halo.x}%`, top: `${halo.y}%` }} />
+            )}
+            {burst && (
+              <span key={burst.n}>
+                <span className="pet-land-burst" style={{ left: `${burst.x}%`, top: `${burst.y}%` }} />
+                {Array.from({ length: 12 }).map((_, i) => {
+                  const angle = (i / 12) * Math.PI * 2;
+                  return (
+                    <span
+                      key={i}
+                      className="pet-land-spark"
+                      ref={(el) => {
+                        el?.animate(
+                          [
+                            { transform: 'translate(-50%,-50%) scale(1)', opacity: 1 },
+                            {
+                              transform: `translate(calc(-50% + ${Math.cos(angle) * 74}px), calc(-50% + ${Math.sin(angle) * 74}px)) scale(0.2)`,
+                              opacity: 0,
+                            },
+                          ],
+                          { duration: 380, easing: 'ease-out', fill: 'forwards' },
+                        );
+                      }}
+                      style={{ left: `${burst.x}%`, top: `${burst.y}%` }}
+                    />
+                  );
+                })}
+              </span>
+            )}
+            {celebrating > 0 && (
+              <span key={`victory-${celebrating}`}>
+                {Array.from({ length: 10 }).map((_, i) => {
+                  const angle = (i / 10) * Math.PI * 2 + 0.3;
+                  return (
+                    <span
+                      key={i}
+                      className="pet-victory-spark"
+                      ref={(el) => {
+                        el?.animate(
+                          [
+                            { transform: 'translate(-50%,-50%) scale(0.4)', opacity: 0 },
+                            { transform: 'translate(-50%,-50%) scale(1.2)', opacity: 1, offset: 0.35 },
+                            {
+                              transform: `translate(calc(-50% + ${Math.cos(angle) * 96}px), calc(-50% + ${Math.sin(angle) * 82 - 26}px)) scale(0.2)`,
+                              opacity: 0,
+                            },
+                          ],
+                          { duration: 560, delay: 300, easing: 'ease-out', fill: 'both' },
+                        );
+                      }}
+                      style={{
+                        left: '50%',
+                        top: '42%',
+                        background: `radial-gradient(circle, #fff7d6 0%, ${aura} 55%, transparent 75%)`,
+                        boxShadow: `0 0 14px ${aura}`,
+                      }}
+                    />
+                  );
+                })}
+              </span>
+            )}
             {equippedBadge > 0 && (
               <span key={equippedBadge} className="pet-equipped-badge">Equipado!</span>
             )}
-            <div key={celebrating} className={celebrating ? 'pet-celebrate' : ''}>
-              <Pet size={216} accessoryIds={draft} aura={aura} fullBody petId={profile.petId} />
+            <div key={`${displayPet}-${petEntrance}`} className={petEntrance ? 'pet-enter' : ''}>
+              <div key={celebrating} className={celebrating ? 'pet-celebrate' : ''}>
+                <Pet size={216} accessoryIds={draft} aura={aura} fullBody petId={displayPet} />
+              </div>
             </div>
           </div>
-          <div className="pet-studio-ring" />
           <div className="pet-studio-pedestal" />
-          <p className="relative z-[1] mt-7 rounded-full bg-panel/90 px-4 py-1.5 text-sm font-bold text-paper ring-1 ring-paper/15">
-            Mascote Oficial{myPet ? <> • <span style={{ color: myPet.color }}>{myPet.name}</span></> : null}
+          <p className="relative z-[1] mt-6 rounded-full bg-panel/90 px-4 py-1.5 text-sm font-bold text-paper ring-1 ring-paper/15">
+            Mascote Oficial • <span style={{ color: shownPet.color }}>{shownPet.name}</span>
           </p>
         </section>
 
-        {/* humor/aura */}
-        <div className="ux-snap-x mt-4 flex gap-2 overflow-x-auto pb-1">
-          {MOODS.map((m) => (
-            <button
-              key={m.id}
-              onClick={() => setMood(m.id)}
-              data-testid={`pet-mood-${m.id}`}
-              className={`flex shrink-0 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold ring-1 active:scale-95 ${
-                mood === m.id ? 'text-white ring-white/40' : 'bg-panel text-mist ring-paper/10'
-              }`}
-              style={mood === m.id ? { background: PET_AURAS[m.id] } : undefined}
-            >
-              <Icon name={m.icon} size={15} /> {m.label}
-              {mood === m.id && <Icon name="check" size={14} />}
-            </button>
-          ))}
+        {/* os 6 pets oficiais: clicar troca o pet do pedestal na hora */}
+        <div className="ux-snap-x mt-4 flex gap-2 overflow-x-auto pb-1" data-testid="pet-studio-pets">
+          {STUDIO_PETS.map((pet) => {
+            const active = displayPet === pet.id;
+            return (
+              <button
+                key={pet.id}
+                onClick={() => choosePet(pet.id)}
+                data-testid={`pet-studio-pet-${pet.id}`}
+                aria-pressed={active}
+                className={`flex w-[76px] shrink-0 flex-col items-center gap-1 rounded-2xl px-2 py-2.5 ring-1 transition active:scale-95 ${
+                  active ? 'bg-panel ring-2' : 'bg-panel/60 ring-paper/10'
+                }`}
+                style={active ? { ['--tw-ring-color' as string]: pet.color, boxShadow: `0 0 16px ${pet.color}55` } : undefined}
+              >
+                <span
+                  className="block h-12 w-12 overflow-hidden rounded-full"
+                  style={{ boxShadow: `0 0 0 2px ${pet.color}88, 0 0 12px ${pet.color}44` }}
+                >
+                  <img src={PET_IMAGES[pet.id]} alt="" draggable={false} className="h-full w-full object-cover" />
+                </span>
+                <span className={`text-[11px] font-bold ${active ? 'text-paper' : 'text-mist'}`}>{pet.name}</span>
+                {active && <Icon name="check" size={13} style={{ color: pet.color }} />}
+              </button>
+            );
+          })}
         </div>
+        <p className="mt-1.5 text-center text-xs font-semibold text-faint">
+          Toque num pet para ele entrar no pedestal vestido com seus itens.
+        </p>
 
         {/* guarda-roupa */}
         <section className="mt-3 rounded-[24px] bg-panel/70 ring-1 ring-paper/10">
@@ -310,7 +484,7 @@ export default function PetStudio({
           <p className="text-xs font-semibold text-faint">Onde seu pet aparece:</p>
           {(['Perfil', 'Sala', 'Planeta'] as const).map((where) => (
             <span key={where} className="flex items-center gap-1.5 text-sm font-bold text-paper">
-              <Pet size={30} accessoryIds={draft} aura={aura} /> {where}
+              <Pet size={30} accessoryIds={draft} aura={aura} petId={displayPet} /> {where}
             </span>
           ))}
         </section>

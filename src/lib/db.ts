@@ -2,7 +2,7 @@ import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
 import { baseAdminPanelAccess, canManageAdminPanel, isAppOwner, type AdminPanelAccess } from './staff';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
-import { findAccessory, sanitizeFrameForUid } from './accessories';
+import { findAccessory, petItemsByIds, sanitizeFrameForUid } from './accessories';
 import { cleanText, safeAudioUrl, safeColor, safeImageUrl } from './wireGuard';
 import { findWallpaperPreset, wallpaperPresetId } from './wallpapers';
 import { levelFromXp } from './level';
@@ -1163,6 +1163,30 @@ export async function syncEquippedLook(uid: string, frameId?: string, bubbleId?:
   }
 }
 
+const VALID_PET_AURAS = new Set(['carismatico', 'astuto', 'apaixonado', 'energetico', 'misterioso', 'ousado', 'calmo']);
+const VALID_PET_DISPLAY_IDS = new Set(['carismatico', 'astuto', 'apaixonado', 'energetico', 'misterioso', 'ousado']);
+
+/** Sincroniza o pet vestido (Estúdio do Pet) na nuvem para os OUTROS
+ * verem: itens combinados + aura. Best-effort: sem a migração 040,
+ * nada quebra; o visual local continua valendo. Id inventado ou
+ * repetido no mesmo lugar do corpo é descartado aqui e na leitura. */
+export async function syncPetLook(uid: string, itemIds: readonly string[], aura?: string, displayPetId?: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) return;
+  try {
+    await sb
+      .from('profiles')
+      .update({
+        pet_equipped: petItemsByIds(itemIds).map((i) => i.id),
+        pet_aura: aura && VALID_PET_AURAS.has(aura) ? aura : null,
+        pet_display: displayPetId && VALID_PET_DISPLAY_IDS.has(displayPetId) ? displayPetId : null,
+      })
+      .eq('uid', Number(uid));
+  } catch {
+    // ignora — migração 040 ainda não aplicada
+  }
+}
+
 /** Sincroniza nome/cor/foto/dados do perfil editado (chamado ao salvar o perfil). */
 export async function syncProfileFields(profile: Profile): Promise<void> {
   const sb = getSupabase();
@@ -1396,6 +1420,9 @@ export interface CloudContact {
   panelRevokedBy?: string;
   panelRevokedReason?: string;
   petId?: string;
+  petEquipped?: string[];
+  petAura?: string;
+  petDisplayId?: string;
   age?: number;
   hideAge?: boolean;
   country?: string;
@@ -1459,13 +1486,29 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
   try {
     const ids = [...new Set(contacts.map((c) => Number(c.uid)).filter(Number.isFinite))];
     if (ids.length === 0) return contacts;
-    const { data, error } = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
-    if (error || !data) return contacts;
-    const petByUid = new Map<number, string>();
-    for (const row of data as { uid: number; pet_id?: string | null }[]) {
-      if (row.pet_id && VALID_PET_IDS.has(row.pet_id)) petByUid.set(row.uid, row.pet_id);
+    // Pet + visual vestido do Estúdio (migração 040). Se as colunas novas
+    // ainda não existirem, cai para a consulta antiga (só pet_id).
+    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null };
+    let rows: PetRow[] | null = null;
+    const full = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display').in('uid', ids);
+    if (!full.error && full.data) rows = full.data as PetRow[];
+    else {
+      const mid = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura').in('uid', ids);
+      if (!mid.error && mid.data) rows = mid.data as PetRow[];
+      else {
+        const basic = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
+        if (!basic.error && basic.data) rows = basic.data as PetRow[];
+      }
     }
-    for (const c of contacts) c.petId = petByUid.get(Number(c.uid)) ?? c.petId;
+    if (!rows) return contacts;
+    for (const row of rows) {
+      const c = contacts.find((x) => Number(x.uid) === row.uid);
+      if (!c) continue;
+      if (row.pet_id && VALID_PET_IDS.has(row.pet_id)) c.petId = row.pet_id;
+      if (Array.isArray(row.pet_equipped)) c.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
+      if (row.pet_aura && VALID_PET_AURAS.has(row.pet_aura)) c.petAura = row.pet_aura;
+      if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) c.petDisplayId = row.pet_display;
+    }
   } catch {
     // migração 036 ainda não aplicada: segue sem pet
   }
@@ -1954,10 +1997,15 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
     // Colunas da migração 036 (pet/idade/país): consulta separada e
     // best-effort — antes da migração, falha em silêncio e o resto segue.
     try {
-      const extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age').eq('uid', Number(uid)).maybeSingle();
-      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean } | null;
+      let extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age').eq('uid', Number(uid)).maybeSingle();
+      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null } | null;
       if (row) {
-        contact.petId = row.pet_id ?? undefined;
+        contact.petId = row.pet_id && VALID_PET_IDS.has(row.pet_id) ? row.pet_id : undefined;
+        if (Array.isArray(row.pet_equipped)) contact.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
+        if (row.pet_aura && VALID_PET_AURAS.has(row.pet_aura)) contact.petAura = row.pet_aura;
+        if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) contact.petDisplayId = row.pet_display;
         contact.country = row.country ?? undefined;
         contact.hideAge = row.hide_age === true;
         if (row.birth_date && !contact.hideAge) {

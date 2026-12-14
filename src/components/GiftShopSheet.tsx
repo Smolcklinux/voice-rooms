@@ -166,6 +166,13 @@ export default function GiftShopSheet({
       const ok = await onSend(gift.id, fromBag ? 1 : qty, fromBag, comboTap);
       if (ok) {
         setNotice('');
+        // Gabriel (2026-12-14): presente em vídeo/grande toca em tela
+        // cheia limpa — a galeria recolhe na hora e sobra só o botão
+        // Combo flutuante na sala, sem nada na frente do vídeo.
+        if (gift.video || gift.price * (fromBag ? 1 : qty) >= 499) {
+          onClose();
+          return;
+        }
         setCombo((cur) => ({
           count: (comboTap && cur ? cur.count : 0) + (fromBag ? 1 : qty),
           endsAt: Date.now() + COMBO_WINDOW_MS,

@@ -61,7 +61,7 @@ function ac(): AudioContext | null {
     if (!AC) return null;
     ctx = new AC();
     master = ctx.createGain();
-    master.gain.value = 0.22; // volume baixo
+    master.gain.value = 0.42; // audível sem estourar (0.22 ficava mudo na prática)
     master.connect(ctx.destination);
   }
   if (ctx.state === 'suspended') void ctx.resume();
@@ -211,16 +211,61 @@ const SOUNDS: Record<string, () => void> = {
   },
 };
 
+/**
+ * Agenda um som só DEPOIS que o AudioContext estiver rodando de verdade.
+ * Antes, com o contexto suspenso (autoplay), os tons eram agendados num
+ * relógio parado e o presente em vídeo ficava mudo (Gabriel, 2026-12-14).
+ */
+function playWhenRunning(schedule: () => void): void {
+  const c = ac();
+  if (!c) return;
+  const run = () => {
+    try {
+      schedule();
+    } catch {
+      // sem áudio — a animação continua
+    }
+  };
+  if (c.state === 'running') run();
+  else void c.resume().then(run).catch(() => undefined);
+}
+
 /** Toca o som do presente (só se a chave "Som dos presentes" estiver ligada). */
 export function playGiftSound(giftId: string): void {
   if (!loadRoomFx().giftSound) return;
-  const c = ac();
-  if (!c) return;
-  try {
-    (SOUNDS[giftId] ?? SOUNDS.rose)();
-  } catch {
-    // sem áudio — a animação continua
-  }
+  playWhenRunning(() => (SOUNDS[giftId] ?? SOUNDS.rose)());
+}
+
+/**
+ * Acompanhamento sonoro do presente EM VÍDEO: os vídeos são mudos de
+ * origem, então a música sintetizada toca junto pelo vídeo inteiro
+ * (~10 s), em frases repetidas do tema do presente, para quem envia e
+ * para quem recebe na sala (Gabriel, 2026-12-14: "o áudio não está
+ * saindo" + "deixe ele rodar por completo").
+ */
+export function playGiftVideoSound(giftId: string, durationSec = 10): void {
+  if (!loadRoomFx().giftSound) return;
+  playWhenRunning(() => {
+    const theme = SOUNDS[giftId] ?? SOUNDS.rose;
+    // Tema na abertura e repetido a cada ~2,5 s até o fim do vídeo,
+    // com brilho agudo entre as frases para não ficar buraco de silêncio.
+    const phrases = Math.max(1, Math.floor(durationSec / 2.5));
+    for (let i = 0; i < phrases; i++) {
+      window.setTimeout(() => {
+        theme();
+        if (i > 0) {
+          tone({ type: 'sine', freq: 2093, at: 0, dur: 0.5, vol: 0.16 });
+          tone({ type: 'sine', freq: 2637, at: 0.14, dur: 0.45, vol: 0.13 });
+        }
+      }, i * 2500);
+    }
+    // Fecho dourado no fim do vídeo.
+    window.setTimeout(() => {
+      [1046.5, 1318.5, 1567.98].forEach((f, i) =>
+        tone({ type: 'triangle', freq: f, at: i * 0.12, dur: 0.8, vol: 0.32 }),
+      );
+    }, Math.max(0, durationSec * 1000 - 700));
+  });
 }
 
 /** Hélice de helicóptero: ruído grave cortado em pulsos (LFO no volume). */

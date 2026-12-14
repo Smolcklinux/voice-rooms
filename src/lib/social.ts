@@ -39,6 +39,11 @@ export interface Contact {
   /** Assinatura do perfil. */
   bio?: string;
   petId?: string;
+  /** Itens vestidos no pet dela (Estúdio, migração 040). */
+  petEquipped?: string[];
+  /** Aura/humor do pet dela (Estúdio, migração 040). */
+  petAura?: string;
+  petDisplayId?: string;
   age?: number;
   hideAge?: boolean;
   country?: string;
@@ -99,6 +104,9 @@ export function recordContact(c: Contact): void {
     // petId, o filtro "Mesmo Pet" do Planeta nunca encontrava ninguém
     // fora da consulta ao vivo da nuvem.
     petId: c.petId ?? prev?.petId,
+    petEquipped: c.petEquipped ?? prev?.petEquipped,
+    petAura: c.petAura ?? prev?.petAura,
+    petDisplayId: c.petDisplayId ?? prev?.petDisplayId,
     age: c.age ?? prev?.age,
     hideAge: c.hideAge ?? prev?.hideAge,
     country: c.country ?? prev?.country,

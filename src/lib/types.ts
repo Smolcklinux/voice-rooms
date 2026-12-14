@@ -51,6 +51,13 @@ export interface Profile {
   bio?: string;
   /** Pet de personalidade (teste obrigatório): astuto|carismatico|apaixonado|energetico|misterioso|ousado. */
   petId?: string;
+  /** Itens vestidos no pet (Estúdio) — viajam na nuvem (migração 040). */
+  petEquipped?: string[];
+  /** Aura/humor do pet (Estúdio) — viaja na nuvem (migração 040). */
+  petAura?: string;
+  /** Pet escolhido para exibição no Estúdio (migração 040). Separado do
+   * pet de personalidade (petId), que nunca é apagado pela troca. */
+  petDisplayId?: string;
   /** Data de nascimento (AAAA-MM-DD). Nunca exibida; só a idade calculada. */
   birthDate?: string;
   country?: string;
