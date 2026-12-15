@@ -23,3 +23,13 @@ O que o cliente NÃO consegue provar, e só a Fase 2 fecha:
    tem identidade do token).
 5. **Megafone**: cooldown/débito são do aparelho; servidor deve
    limitar fan-out e debitar na mesma transação da entrega.
+
+## Nota de operação (2026-12-15)
+
+- `SUPABASE_SERVICE_ROLE_KEY` configurada na Vercel (Production,
+  Preview e Development; valor fora do repositório e do chat).
+  Este commit dispara o deployment que faz a variável valer.
+- Migrações 047 (cadeiras até 15) e 049 (apagar Momento/Convide)
+  aplicadas no Supabase em 2026-12-14/15 e verificadas.
+- Migração 048 (dados pessoais/RLS) preparada no repo, pendente
+  de aplicação após este deployment.
