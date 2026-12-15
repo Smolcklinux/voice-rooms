@@ -94,6 +94,8 @@ export class SeatStore {
   private deniedTimer: number | null = null;
   private repairTimer: number | null = null;
   private inviteTimer: number | null = null;
+  /** Limpeza externa de cadeira alheia aguardando confirmação (carência). */
+  private pendingSeatClears = new Map<string, number>();
   private stopped = false;
 
   constructor(opts: SeatStoreOptions) {
@@ -203,6 +205,8 @@ export class SeatStore {
     this.requests = [];
     this.invites = [];
     this.sentInvites = [];
+    for (const t of this.pendingSeatClears.values()) window.clearTimeout(t);
+    this.pendingSeatClears.clear();
     this.seatByUid.clear();
     this.mySeat = null;
     this.myPending = false;
@@ -750,11 +754,36 @@ export class SeatStore {
     const row = payload.new as MemberRow;
     const uid = String(row.uid);
     const prev = this.seatByUid.get(uid) ?? null;
-    this.seatByUid.set(uid, row.seat);
     if (uid !== this.opts.profile.uid) {
+      // Carência contra queda fantasma (Gabriel, 2026-12-14): cliente
+      // antigo/transitório pode zerar a cadeira de quem está sentado
+      // (ex.: snapshot do motor piscando durante presente em vídeo).
+      // O dono da cadeira repara a própria linha na hora; se o assento
+      // voltar dentro da carência, a limpeza é cancelada e ninguém
+      // vê a pessoa cair. Descida de verdade continua valendo — só
+      // aparece alguns segundos depois.
+      if (row.seat === null && prev !== null) {
+        if (!this.pendingSeatClears.has(uid)) {
+          const timer = window.setTimeout(() => {
+            this.pendingSeatClears.delete(uid);
+            if (this.stopped) return;
+            this.seatByUid.set(uid, null);
+            this.opts.onChange();
+          }, 8000);
+          this.pendingSeatClears.set(uid, timer);
+        }
+        return;
+      }
+      const pending = this.pendingSeatClears.get(uid);
+      if (pending !== undefined) {
+        window.clearTimeout(pending);
+        this.pendingSeatClears.delete(uid);
+      }
+      this.seatByUid.set(uid, row.seat);
       if (prev !== row.seat) this.opts.onChange();
       return;
     }
+    this.seatByUid.set(uid, row.seat);
     // Assento chegou para mim sem eu ter pedido para subir: é assento
     // velho de sessão anterior (o app fechado sem sair limpo deixa a
     // linha com seat no banco). Nunca me puxa para o palco sozinho —

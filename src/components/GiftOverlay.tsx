@@ -5,7 +5,7 @@
  * O vídeo toca com o SOM ORIGINAL dele (Gabriel, 2026-12-14), sem
  * música inventada. Toque fecha.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
@@ -55,7 +55,22 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
       void v.play().catch(() => undefined);
     });
   }, [giftVideo]);
-  const handleTap = () => {
+  // Ao fechar, solta o vídeo na hora (pausa + libera o decodificador e
+  // o foco de áudio): o microfone de quem está na cadeira volta sem
+  // brigar com o presente, e nenhum toque vaza para a sala atrás.
+  useEffect(() => {
+    return () => {
+      const v = videoRef.current;
+      if (v) {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      }
+    };
+  }, []);
+  const handleTap = (e: MouseEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
     const v = videoRef.current;
     if (def?.video && soundBlocked && v) {
       v.muted = false;

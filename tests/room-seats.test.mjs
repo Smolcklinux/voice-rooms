@@ -29,4 +29,18 @@ assert.match(seats, /pruneToPresent/, 'assento fantasma podado');
 assert.match(sdk, /await lastLeave/, 'sala nova espera a saída da anterior');
 assert.match(seats, /seatByUid\.clear\(\)/, 'sair limpa assentos locais');
 
+// Regressão 2026-12-14: receber presente em vídeo não derruba da cadeira.
+// Snapshot transitório do motor (mic some durante o vídeo) nunca limpa
+// cadeira; sentado recupera a mídia na mesma cadeira; limpeza externa
+// de cadeira alheia tem carência e é cancelada pelo reparo do dono.
+assert.match(sdk, /guardMySeat\(snap\)/, 'guarda da cadeira roda a cada snapshot');
+assert.match(sdk, /snapshot NUNCA derruba/, 'snapshot não limpa cadeira');
+assert.doesNotMatch(sdk, /setMySeat\(self\.meta\.onStage \? self\.meta\.seat : null\)/, 'PeerJS não espelha descida transitória');
+assert.doesNotMatch(sdk, /setSeatRemote\(p\.meta\.uid, p\.meta\.onStage \? p\.meta\.seat : null\)/, 'terceiro não zera cadeira alheia por snapshot');
+assert.match(seats, /pendingSeatClears/, 'limpeza externa tem carência');
+assert.match(seats, /Carência contra queda fantasma/, 'carência documentada');
+const overlay = read('src/components/GiftOverlay.tsx');
+assert.match(overlay, /stopPropagation/, 'toque no vídeo não vaza para a sala');
+assert.match(overlay, /removeAttribute\('src'\)/, 'fechar solta decodificador/foco de áudio');
+
 console.log('room-seats: OK');

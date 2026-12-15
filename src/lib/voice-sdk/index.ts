@@ -447,6 +447,7 @@ class FallouVoiceSdk implements VoiceSdk {
         this.lastEngineSnap = snap;
         this.seats.pruneToPresent(new Set(snap.peers.map((p) => p.meta.uid)));
         this.syncSeatsFromEngine(snap);
+        this.guardMySeat(snap);
         this.emit();
       },
       onError: (msg) => this.opts.cb.onError(msg),
@@ -503,20 +504,53 @@ class FallouVoiceSdk implements VoiceSdk {
     }
   }
 
+  private seatRecoveryAt = 0;
+  private seatRecovering = false;
+
   /**
-   * No modo PeerJS, o motor é a fonte dos assentos: espelha no SeatStore
-   * (que persiste na nuvem). No modo LiveKit, o SeatStore manda — aqui
-   * não se faz nada.
+   * Guarda da cadeira (Gabriel, 2026-12-14): quem está sentado não cai
+   * porque o motor piscou. Durante um presente em vídeo (tela cheia com
+   * som, decodificador pesado), o microfone pode sumir por um instante
+   * do snapshot do motor (foco de áudio do Android, track encerrada,
+   * roster transitório). Antes, esse snapshot era espelhado no banco
+   * como "desceu" e a pessoa caía da cadeira ao receber o presente.
+   * Agora snapshot NUNCA derruba: só descida explícita (leaveSeat,
+   * remoção pelo dono/admin, Cinema) limpa a cadeira. Se estou sentado
+   * e o motor diz que saí do palco, recupero a mídia na mesma cadeira.
+   */
+  private guardMySeat(snap: RoomSnapshot): void {
+    if (this.destroyed || this.seats.mySeat === null || !this.media) return;
+    const self = snap.peers.find((p) => p.meta.peerId === snap.selfId);
+    if (!self || self.meta.onStage) return;
+    const now = Date.now();
+    if (this.seatRecovering || now - this.seatRecoveryAt < 5000) return;
+    this.seatRecovering = true;
+    this.seatRecoveryAt = now;
+    void this.media
+      .enterStage()
+      .catch(() => false)
+      .finally(() => {
+        this.seatRecovering = false;
+      });
+  }
+
+  /**
+   * No modo PeerJS, espelha no SeatStore (que persiste na nuvem) só os
+   * assentos POSITIVOS do motor. Snapshot dizendo "plateia" não limpa
+   * cadeira de ninguém — nem a minha, nem a dos outros: descida de
+   * verdade chega pelo caminho explícito (a própria pessoa escreve
+   * seat null ao descer; remoção idem). No modo LiveKit, o SeatStore
+   * manda — aqui não se faz nada.
    */
   private syncSeatsFromEngine(snap: RoomSnapshot): void {
     if (this.engine !== 'peerjs') return;
     const self = snap.peers.find((p) => p.meta.peerId === snap.selfId);
-    if (self) {
-      void this.seats.setMySeat(self.meta.onStage ? self.meta.seat : null);
+    if (self?.meta.onStage) {
+      void this.seats.setMySeat(self.meta.seat);
     }
     for (const p of snap.peers) {
-      if (p.meta.peerId === snap.selfId) continue;
-      void this.seats.setSeatRemote(p.meta.uid, p.meta.onStage ? p.meta.seat : null);
+      if (p.meta.peerId === snap.selfId || !p.meta.onStage) continue;
+      void this.seats.setSeatRemote(p.meta.uid, p.meta.seat);
     }
   }
 
