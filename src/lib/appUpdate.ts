@@ -7,17 +7,38 @@
  * (ou na tela inicial do celular) fica dias na versão antiga. O
  * Gabriel via tudo porque fecha e reabre a cada publicação.
  *
- * Correção: o app compara, de tempos em tempos, os arquivos da
- * versão publicada (lidos do index.html fresco, sem cache) com os
- * que estão rodando. Mudou, avisa e atualiza sozinho — na sala ou
- * em chamada, espera sair (ou a pessoa toca em "Atualizar agora").
+ * Correção: o app compara, de tempos em tempos, a versão publicada
+ * (lida do index.html fresco, sem cache) com a que está rodando.
+ * Mudou, avisa e atualiza sozinho — na sala ou em chamada, espera
+ * sair (ou a pessoa toca em "Atualizar agora").
+ *
+ * Loop corrigido (Gabriel, 2026-12-15): o banner aparecia toda
+ * hora e tocar recarregava para o mesmo banner. Causa: a
+ * assinatura da versão rodando era montada de TODOS os
+ * script/link /assets da página — mas o app injeta links dos
+ * pedaços preguiçosos (Festa, Eu, Momento...) conforme navega, e
+ * esses não estão no index.html publicado. Assinatura rodando
+ * nunca batia com a publicada, nem depois de recarregar.
+ * Correção em duas camadas:
+ * 1. Assinatura estável: só os arquivos de entrada
+ *    (index-*.js / index-*.css), iguais dos dois lados. O hash da
+ *    entrada muda em qualquer publicação, porque ela referencia
+ *    os pedaços preguiçosos pelo nome.
+ * 2. Versão já aplicada fica guardada no aparelho: depois de
+ *    atualizar uma vez para uma versão, ela nunca avisa de novo —
+ *    nem se o HTML velho voltar do cache.
  */
 
-/** Extrai os nomes dos arquivos /assets/* de um HTML ou lista de URLs. */
+/**
+ * Assinatura estável de uma versão: só os arquivos de entrada
+ * index-*.js/css de um HTML ou lista de URLs. Pedaços preguiçosos
+ * injetados na página ficam fora — eles variam com a navegação e
+ * quebravam a comparação (loop do banner).
+ */
 export function assetSignature(source: string | string[]): string {
   const text = Array.isArray(source) ? source.join('\n') : source;
   const names = new Set<string>();
-  for (const m of text.matchAll(/\/assets\/([\w.-]+\.(?:js|css))/g)) {
+  for (const m of text.matchAll(/\/assets\/(index-[\w-]+\.(?:js|css))/g)) {
     names.add(m[1]);
   }
   return [...names].sort().join('|');
@@ -55,32 +76,48 @@ export async function fetchPublishedSignature(): Promise<string> {
   }
 }
 
-const RELOAD_GUARD_KEY = 'fallou.updateReloadGuard';
+const APPLIED_KEY = 'fallou.updateAppliedSignature';
 
-/**
- * Trava anti-loop: se já recarregamos para esta mesma assinatura há
- * menos de 2 minutos e ela continua diferente (CDN inconsistente no
- * meio do deploy), não recarrega sozinho de novo — só pelo botão.
- */
-export function autoReloadAllowed(signature: string): boolean {
+/** Versão para a qual este aparelho já atualizou (se alguma). */
+export function appliedSignature(): string {
   try {
-    const raw = sessionStorage.getItem(RELOAD_GUARD_KEY);
-    if (!raw) return true;
-    const guard = JSON.parse(raw) as { sig?: string; at?: number };
-    if (guard.sig !== signature) return true;
-    return Date.now() - (guard.at ?? 0) > 2 * 60 * 1000;
+    return localStorage.getItem(APPLIED_KEY) ?? '';
   } catch {
-    return true;
+    return '';
   }
 }
 
-export function markAutoReload(signature: string): void {
+/** Guarda a versão aplicada: ela nunca avisa de novo neste aparelho. */
+export function markAppliedSignature(signature: string): void {
   try {
-    sessionStorage.setItem(
-      RELOAD_GUARD_KEY,
-      JSON.stringify({ sig: signature, at: Date.now() }),
-    );
+    localStorage.setItem(APPLIED_KEY, signature);
   } catch {
-    // ignora — sem a trava, o pior caso é um recarregamento a mais
+    // ignora — sem guardar, a assinatura estável já evita o loop
   }
+}
+
+/**
+ * Só avisa quando a publicada é diferente da rodando E diferente
+ * da que já foi aplicada uma vez. Mesma versão nunca avisa duas
+ * vezes, mesmo se o HTML velho voltar do cache depois do reload.
+ */
+export function shouldNotifyUpdate(
+  current: string,
+  published: string,
+  applied: string,
+): boolean {
+  return Boolean(published) && published !== current && published !== applied;
+}
+
+/**
+ * Trava anti-loop: recarregar sozinho só para versão ainda não
+ * aplicada neste aparelho. Aplicou uma vez, nunca mais sozinho
+ * pela mesma versão.
+ */
+export function autoReloadAllowed(signature: string): boolean {
+  return appliedSignature() !== signature;
+}
+
+export function markAutoReload(signature: string): void {
+  markAppliedSignature(signature);
 }

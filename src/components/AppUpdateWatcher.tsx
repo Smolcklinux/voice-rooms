@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import {
+  appliedSignature,
   autoReloadAllowed,
   currentAssetSignature,
   fetchPublishedSignature,
   markAutoReload,
+  shouldNotifyUpdate,
 } from '../lib/appUpdate';
 
 /**
@@ -45,10 +47,29 @@ export default function AppUpdateWatcher() {
     return el.isContentEditable;
   };
 
+  // Atualizar é uma vez só por versão: trava de clique duplo,
+  // guarda a versão aplicada antes de sair (ela nunca avisa de
+  // novo) e navega furando o cache do HTML — recarregar simples
+  // podia voltar o index.html velho e o banner junto (loop).
+  const applyingRef = useRef(false);
   const applyUpdate = (signature: string) => {
+    if (applyingRef.current || !signature) return;
+    applyingRef.current = true;
     markAutoReload(signature);
-    window.location.reload();
+    const url = new URL(window.location.href);
+    url.searchParams.set('fallou-versao', String(Date.now()));
+    window.location.replace(url.toString());
   };
+
+  // Chegou de uma atualização: limpa o parâmetro da barra de
+  // endereço, sem recarregar de novo.
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has('fallou-versao')) {
+      url.searchParams.delete('fallou-versao');
+      window.history.replaceState(null, '', url.toString());
+    }
+  }, []);
 
   useEffect(() => {
     const current = currentAssetSignature();
@@ -56,10 +77,16 @@ export default function AppUpdateWatcher() {
     if (!current) return;
     let alive = true;
     const check = async () => {
-      if (signatureRef.current) return;
       const published = await fetchPublishedSignature();
-      if (!alive || !published || published === current) return;
-      setNewSignature(published);
+      if (!alive || !published) return;
+      // Mesma versão rodando, ou versão já aplicada uma vez neste
+      // aparelho: nada de banner — e limpa um banner antigo se a
+      // publicada voltou a ser a que está rodando.
+      if (!shouldNotifyUpdate(current, published, appliedSignature())) {
+        if (signatureRef.current) setNewSignature('');
+        return;
+      }
+      if (published !== signatureRef.current) setNewSignature(published);
       // Ninguém olhando: atualiza já, sem incomodar ninguém.
       if (document.visibilityState === 'hidden' && autoReloadAllowed(published)) {
         applyUpdate(published);
