@@ -32,7 +32,7 @@ export function FallouStarMedal({ size = 22 }: { size?: number }) {
         </linearGradient>
         <linearGradient id="fs-ribbon" x1="0" y1="0" x2="1" y2="1">
           <stop offset="0" stopColor="#8b5cf6" />
-          <stop offset="1" stopColor="#6d28d9" />
+          <stop offset="1" stopColor="#7c3aed" />
         </linearGradient>
       </defs>
       <path d="M22 40 L16 60 L26 54 L30 62 L34 44 Z" fill="url(#fs-ribbon)" />
@@ -71,7 +71,7 @@ export function FallouStarBadge({ until }: { until?: number }) {
   if (!validUntil || validUntil <= Date.now()) return null;
   return (
     <span
-      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-gradient-to-r from-amber-500/25 to-violet-600/25 px-2 py-0.5 text-[11px] font-black text-amber-300 ring-1 ring-amber-400/50"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-amber-300 ring-1 ring-amber-400/50"
       title={`Fallou Star até ${new Date(validUntil).toLocaleDateString('pt-BR')}`}
     >
       <FallouStarMedal size={14} />
@@ -206,7 +206,7 @@ export default function InvitePanel({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h2 className="text-lg font-bold text-paper">Convide e Ganhe</h2>
+          <h2 className="text-lg font-semibold text-paper">Convide e Ganhe</h2>
         </div>
       </header>
 
@@ -216,7 +216,7 @@ export default function InvitePanel({
           <div className="flex items-center gap-4">
             <Pet size={84} fullBody />
             <div className="min-w-0 flex-1">
-              <p className="text-xl font-black leading-tight text-paper">
+              <p className="text-xl font-bold leading-tight text-paper">
                 Convide amigos e ganhe recompensas
               </p>
               <p className="mt-1 text-sm leading-snug text-faint">
@@ -229,16 +229,16 @@ export default function InvitePanel({
             </div>
           </div>
           <div className="mt-4 rounded-2xl bg-inkdeep/70 p-3 ring-1 ring-paper/10">
-            <p className="text-[11px] font-black uppercase tracking-wide text-faint">
+            <p className="text-[11px] font-medium text-faint">
               Seu código: <span className="text-paper">{code || '...'}</span>
             </p>
-            <p className="mt-1 break-all text-sm font-bold text-voicecyan">{link || 'Gerando seu link...'}</p>
+            <p className="mt-1 break-all text-sm font-medium text-voicecyan">{link || 'Gerando seu link...'}</p>
           </div>
           <div className="mt-3 flex gap-2">
             <button
               onClick={() => void shareLink()}
               data-testid="invite-share"
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-fuchsia-600 py-3 text-sm font-black text-white active:scale-95"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white active:scale-95"
             >
               <Icon name="share" size={17} />
               Compartilhar
@@ -246,7 +246,7 @@ export default function InvitePanel({
             <button
               onClick={() => void copyLink()}
               data-testid="invite-copy"
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-black text-paper ring-1 ring-paper/20 active:scale-95"
+              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
             >
               <Icon name="copy" size={17} />
               Copiar link
@@ -263,7 +263,7 @@ export default function InvitePanel({
         {/* progresso */}
         <div className="tab-card mt-4 rounded-3xl p-4">
           <div className="flex items-center justify-between">
-            <p className="font-black text-paper">
+            <p className="font-bold text-paper">
               {invited.toLocaleString('pt-BR')} amigo{invited === 1 ? '' : 's'} entraram pelo seu link
             </p>
             <FallouStarBadge until={progress?.starUntil} />
@@ -272,7 +272,7 @@ export default function InvitePanel({
             <>
               <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-inkdeep/70">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-violet-500 to-amber-400 transition-all"
+                  className="h-full rounded-full bg-solargold transition-[background-color,border-color,color,opacity,transform]"
                   style={{ width: `${Math.min(100, (invited / nextChest.goal) * 100)}%` }}
                 />
               </div>
@@ -297,7 +297,7 @@ export default function InvitePanel({
                 key={chest.n}
                 className={`relative flex flex-col items-center rounded-3xl p-4 text-center ring-1 ${
                   ready
-                    ? 'invite-chest-ready bg-violet-600/15 ring-amber-400/60'
+                    ? 'invite-chest-ready bg-brand/15 ring-amber-400/60'
                     : 'tab-card ring-paper/10'
                 } ${justOpened === chest.n ? 'invite-chest-opening' : ''}`}
               >
@@ -306,13 +306,13 @@ export default function InvitePanel({
                 ) : (
                   <ChestArt state={state} />
                 )}
-                <p className="mt-2 text-sm font-black text-paper">Baú {chest.n}</p>
-                <p className="text-xs font-bold text-faint">
+                <p className="mt-2 text-sm font-semibold text-paper">Baú {chest.n}</p>
+                <p className="text-xs font-medium text-faint">
                   {chest.goal} convidados
                 </p>
                 <p className="mt-1 min-h-8 text-xs leading-tight text-mist">{chest.rewardLabel}</p>
                 {isOpened ? (
-                  <span className="mt-2 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-black text-emerald-300 ring-1 ring-emerald-400/40">
+                  <span className="mt-2 rounded-full bg-emerald-500/20 px-3 py-1 text-xs font-semibold text-emerald-300 ring-1 ring-emerald-400/40">
                     Aberto
                   </span>
                 ) : ready ? (
@@ -320,12 +320,12 @@ export default function InvitePanel({
                     onClick={() => void openChest(chest.n)}
                     disabled={opening === chest.n}
                     data-testid={`invite-open-chest-${chest.n}`}
-                    className="mt-2 rounded-full bg-gradient-to-r from-amber-500 to-amber-400 px-4 py-1.5 text-xs font-black text-amber-950 active:scale-95 disabled:opacity-60"
+                    className="mt-2 rounded-full bg-solargold px-4 py-1.5 text-xs font-semibold text-amber-950 active:scale-95 disabled:opacity-60"
                   >
                     {opening === chest.n ? 'Abrindo...' : 'Abrir baú'}
                   </button>
                 ) : (
-                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-faint">
+                  <span className="mt-2 inline-flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1 text-xs font-medium text-faint">
                     <Icon name="lock" size={12} />
                     {invited}/{chest.goal}
                   </span>
@@ -349,14 +349,14 @@ export default function InvitePanel({
         {feedback && (
           <p
             role="status"
-            className="mt-4 rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm font-bold leading-relaxed text-emerald-200 ring-1 ring-emerald-400/40"
+            className="mt-4 rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm font-medium leading-relaxed text-emerald-200 ring-1 ring-emerald-400/40"
           >
             {feedback}
           </p>
         )}
       </main>
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}
@@ -393,15 +393,15 @@ export function InviteLanding({
   const name = inviter?.name ?? 'Um amigo';
   return (
     <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 py-10 text-center">
-      <div className="fallou-featured w-full max-w-md overflow-hidden rounded-[28px] p-6 ring-1 ring-brand/30">
-        <p className="text-sm font-black uppercase tracking-[0.2em] text-voicecyan">Fallou Chat Voice</p>
+      <div className="fallou-featured w-full max-w-md overflow-hidden rounded-3xl p-6 ring-1 ring-brand/30">
+        <p className="text-sm font-semibold text-voicecyan">Fallou Chat Voice</p>
         <div className="mt-4 flex items-end justify-center gap-3">
           <Pet size={120} fullBody petId={inviter?.petId ?? 'carismatico'} />
           {inviter?.avatarUrl && (
             <AvatarBadge name={name} color="#7c3aed" size={64} fontSize={26} imageUrl={inviter.avatarUrl} />
           )}
         </div>
-        <h1 className="mt-4 text-2xl font-black leading-tight text-paper">
+        <h1 className="mt-4 text-2xl font-bold leading-tight text-paper">
           {name} está te convidando para participar do Fallou
         </h1>
         <p className="mt-2 text-base leading-snug text-faint">
@@ -417,13 +417,13 @@ export function InviteLanding({
             onCreateAccount();
           }}
           data-testid="invite-create-account"
-          className="mt-6 w-full rounded-2xl bg-gradient-to-r from-violet-600 to-fuchsia-600 py-4 text-base font-black text-white active:scale-95"
+          className="mt-6 w-full rounded-2xl bg-brand py-4 text-base font-semibold text-white active:scale-95"
         >
           Criar conta e ganhar
         </button>
         <button
           onClick={onSkip}
-          className="mt-3 w-full rounded-2xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+          className="mt-3 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
         >
           Já tenho conta
         </button>

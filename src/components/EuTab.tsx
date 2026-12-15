@@ -310,7 +310,7 @@ export default function EuTab({
             <p className="mt-0.5 text-sm text-faint/70">
               UID: <span className="font-bold text-paper">{profile.uid}</span>
               {profile.isAdmin && (
-                <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-paper/20">
+                <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-paper/20">
                   Administrador
                 </span>
               )}
@@ -323,32 +323,32 @@ export default function EuTab({
             className="shrink-0 text-center active:scale-95"
           >
             <Pet size={64} />
-            <p className="mt-1 text-[10px] font-black uppercase tracking-wide text-[#c4b5fd]">
+            <p className="mt-1 text-[11px] font-medium text-[#c4b5fd]">
               Seu pet
             </p>
           </button>
         </div>
         <div className="mt-4 grid gap-2.5">
           <button onClick={() => setPanel('wealth')} className="text-left active:scale-[0.99]">
-            <span className="flex items-center justify-between text-xs font-bold">
+            <span className="flex items-center justify-between text-xs font-semibold">
               <span className="text-voicecyan">Nível Social Lv.{level.level}</span>
               <span className="text-faint">{level.xpInto}/{level.xpNeeded} XP</span>
             </span>
             <span className="mt-1 block h-2 overflow-hidden rounded-full bg-inkdeep/70">
               <span
-                className="block h-full rounded-full bg-gradient-to-r from-voicecyan to-neonemerald shadow-[0_0_10px_rgba(6,182,212,0.55)]"
+                className="block h-full rounded-full bg-voicecyan"
                 style={{ width: `${level.pct}%` }}
               />
             </span>
           </button>
           <button onClick={() => setPanel('wealth')} className="text-left active:scale-[0.99]">
-            <span className="flex items-center justify-between text-xs font-bold">
+            <span className="flex items-center justify-between text-xs font-semibold">
               <span className="text-solargoldsoft">Riqueza Lv.{wealth.level}</span>
               <span className="text-faint">{wealth.xpInto}/{wealth.xpNeeded}</span>
             </span>
             <span className="mt-1 block h-2 overflow-hidden rounded-full bg-inkdeep/70">
               <span
-                className="block h-full rounded-full bg-gradient-to-r from-solargold to-solargoldsoft shadow-[0_0_10px_rgba(245,158,11,0.55)]"
+                className="block h-full rounded-full bg-solargold"
                 style={{ width: `${wealth.pct}%` }}
               />
             </span>
@@ -371,7 +371,7 @@ export default function EuTab({
               className="tab-card rounded-3xl px-2 py-3 active:scale-95"
             >
               <p className="text-lg font-bold text-paper">{s.value.toLocaleString('pt-BR')}</p>
-              <p className="mt-0.5 text-[11px] font-bold leading-tight text-faint">{s.label}</p>
+              <p className="mt-0.5 text-[11px] font-medium leading-tight text-faint">{s.label}</p>
             </button>
           ))}
         </div>
@@ -386,7 +386,7 @@ export default function EuTab({
             <Icon name="wallet" size={20} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-bold text-paper">Minha carteira</span>
+            <span className="block font-medium text-paper">Minha carteira</span>
             <span className="block text-sm text-faint/70">
               {wallet.crystals.toLocaleString('pt-BR')} cristais • {wallet.gold.toLocaleString('pt-BR')} ouros
             </span>
@@ -398,13 +398,13 @@ export default function EuTab({
         <button
           onClick={() => setPanel('invite-earn')}
           data-testid="eu-invite-earn-card"
-          className="mt-4 flex w-full items-center gap-3 rounded-3xl bg-gradient-to-r from-violet-600/30 to-amber-500/20 p-4 text-left ring-1 ring-amber-400/40 active:scale-[0.99]"
+          className="mt-4 flex w-full items-center gap-3 rounded-3xl bg-panel p-4 text-left ring-1 ring-amber-400/40 active:scale-[0.99]"
         >
           <span className="flex h-11 w-11 items-center justify-center rounded-full bg-amber-400/20 text-amber-300">
             <Icon name="gift" size={20} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-black text-paper">Convide e Ganhe</span>
+            <span className="block font-semibold text-paper">Convide e Ganhe</span>
             <span className="block text-sm text-faint">
               Seu link, baús de recompensa e o selo Fallou Star
             </span>
@@ -424,7 +424,7 @@ export default function EuTab({
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-paper/10 text-mist">
                 <Icon name={s.icon} size={22} />
               </span>
-              <span className="text-[11px] font-bold leading-tight text-paper">{s.label}</span>
+              <span className="text-[11px] font-medium leading-tight text-paper">{s.label}</span>
             </button>
           ))}
         </div>
@@ -452,7 +452,7 @@ export default function EuTab({
               <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-paper/10 text-mist">
                 <Icon name={s.icon} size={22} />
               </span>
-              <span className="text-[11px] font-bold leading-tight text-paper">{s.label}</span>
+              <span className="text-[11px] font-medium leading-tight text-paper">{s.label}</span>
             </button>
           ))}
         </div>
@@ -467,7 +467,7 @@ export default function EuTab({
               className="h-28 w-full text-3xl"
             />
             <div className="p-4">
-              <p className="flex items-center gap-2 font-bold text-paper">
+              <p className="flex items-center gap-2 font-medium text-paper">
                 <Icon name="music" size={18} />
                 Minha sala
               </p>
@@ -477,13 +477,13 @@ export default function EuTab({
               <div className="mt-3 flex gap-2">
                 <button
                   onClick={() => onJoinRoom(myRoom!, true)}
-                  className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+                  className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
                 >
                   Entrar na sala
                 </button>
                 <button
                   onClick={() => setShowEditRoom(true)}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                 >
                   <Icon name="edit" size={16} />
                   Editar sala
@@ -504,7 +504,7 @@ export default function EuTab({
               <Icon name="phone" size={18} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-bold text-paper">Histórico de chamadas</span>
+              <span className="block font-medium text-paper">Histórico de chamadas</span>
               <span className="block text-sm text-faint/70">Suas chamadas de voz 1 a 1</span>
             </span>
             <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
@@ -518,7 +518,7 @@ export default function EuTab({
               <Icon name="send" size={18} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-bold text-paper">Meu convite</span>
+              <span className="block font-medium text-paper">Meu convite</span>
               <span className="block text-sm text-faint/70">Convide amigos para o Fallou Chat Voice</span>
             </span>
             <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
@@ -532,7 +532,7 @@ export default function EuTab({
               <Icon name="chat" size={18} />
             </span>
             <span className="min-w-0 flex-1">
-              <span className="block font-bold text-paper">Perguntas &amp; Feedback</span>
+              <span className="block font-medium text-paper">Perguntas &amp; Feedback</span>
               <span className="block text-sm text-faint/70">Dúvidas e sugestões sobre o app</span>
             </span>
             <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
@@ -549,7 +549,7 @@ export default function EuTab({
             <Icon name="users" size={20} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-bold text-paper">Família</span>
+            <span className="block font-medium text-paper">Família</span>
             <span className="block text-sm text-faint/70">
               {family ? family.name : 'Você ainda não tem família — crie a sua'}
             </span>
@@ -559,7 +559,7 @@ export default function EuTab({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}
@@ -583,14 +583,14 @@ export default function EuTab({
             className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">Configurações</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Configurações</p>
             <button
               onClick={() => setPanel('blocked')}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
             >
               <Icon name="shield" size={20} className="text-mist" />
               <span className="flex-1">
-                <span className="block font-bold text-paper">Usuários bloqueados</span>
+                <span className="block font-medium text-paper">Usuários bloqueados</span>
                 <span className="block text-sm text-faint/70">
                   {loadBlocked().length === 0
                     ? 'Ninguém bloqueado'
@@ -604,7 +604,7 @@ export default function EuTab({
             >
               <Icon name="bell" size={20} className="text-mist" />
               <span className="flex-1">
-                <span className="block font-bold text-paper">Não perturbe</span>
+                <span className="block font-medium text-paper">Não perturbe</span>
                 <span className="block text-sm text-faint/70">{localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1' ? 'Ativado — sem aviso de mensagem nova e sem tocar chamada (fica registrada como perdida)' : 'Desativado — mensagens e chamadas avisam normalmente'}</span>
               </span>
             </button>
@@ -614,10 +614,10 @@ export default function EuTab({
             >
               <Icon name="shield" size={20} className="text-mist" />
               <span className="flex-1">
-                <span className="block font-bold text-paper">Mostrar minha idade no perfil</span>
+                <span className="block font-medium text-paper">Mostrar minha idade no perfil</span>
                 <span className="block text-sm text-faint/70">{profile.hideAge ? 'Oculta para outros usuários' : 'Visível para outros usuários'}</span>
               </span>
-              <span className={`rounded-full px-3 py-1 text-xs font-black ${profile.hideAge ? 'bg-paper/10 text-faint' : 'bg-brand text-paper'}`}>
+              <span className={`rounded-full px-3 py-1 text-xs font-semibold ${profile.hideAge ? 'bg-paper/10 text-faint' : 'bg-brand text-paper'}`}>
                 {profile.hideAge ? 'Oculta' : 'Visível'}
               </span>
             </button>
@@ -627,7 +627,7 @@ export default function EuTab({
             >
               <Icon name="bell" size={20} className="text-mist" />
               <span className="flex-1">
-                <span className="block font-bold text-paper">Notificações</span>
+                <span className="block font-medium text-paper">Notificações</span>
                 <span className="block text-sm text-faint/70">
                   {pushStatus() === 'on'
                     ? 'Ativadas'
@@ -645,7 +645,7 @@ export default function EuTab({
             >
               <Icon name="shield" size={20} className="text-mist" />
               <span className="flex-1">
-                <span className="block font-bold text-paper">Privacidade e seus dados</span>
+                <span className="block font-medium text-paper">Privacidade e seus dados</span>
                 <span className="block text-sm text-faint/70">
                   Baixar meus dados, empresas parceiras e contato
                 </span>
@@ -658,27 +658,27 @@ export default function EuTab({
               >
                 <Icon name="flag" size={20} className="text-mist" />
                 <span className="flex-1">
-                  <span className="block font-bold text-paper">Moderação</span>
+                  <span className="block font-medium text-paper">Moderação</span>
                   <span className="block text-sm text-faint/70">Analisar denúncias de usuários</span>
                 </span>
               </button>
             )}
             <button
               onClick={onLogout}
-              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Sair da conta
             </button>
             <button
               onClick={openDeleteAccount}
               data-testid="eu-delete-account-btn"
-              className="mt-2 w-full rounded-xl bg-red-500/10 py-3 text-sm font-bold text-red-400 ring-1 ring-red-500/30 active:scale-95"
+              className="mt-2 w-full rounded-xl bg-red-500/10 py-3 text-sm font-semibold text-red-400 ring-1 ring-red-500/30 active:scale-95"
             >
               Excluir minha conta
             </button>
             <button
               onClick={() => setPanel('none')}
-              className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+              className="mt-2 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95"
             >
               Fechar
             </button>
@@ -700,24 +700,24 @@ export default function EuTab({
           >
             {accountDeletionBlockReason(profile.uid) ? (
               <>
-                <p className="text-base font-bold text-paper">Excluir minha conta</p>
+                <p className="text-base font-semibold text-paper">Excluir minha conta</p>
                 <p className="mt-3 text-sm leading-relaxed text-mist/80">
                   {accountDeletionBlockReason(profile.uid)}
                 </p>
                 <button
                   onClick={() => setDeleteOpen(false)}
                   data-testid="eu-delete-close"
-                  className="mt-5 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                  className="mt-5 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
                 >
                   Entendi
                 </button>
               </>
             ) : deleteStep === 1 ? (
               <>
-                <p className="text-base font-bold text-paper">Excluir minha conta</p>
+                <p className="text-base font-semibold text-paper">Excluir minha conta</p>
                 <p className="mt-2 text-sm leading-relaxed text-mist/80">
                   Você está prestes a apagar sua conta do Fallou Chat Voice{' '}
-                  <span className="font-bold text-paper">para sempre</span>. Some tudo, sem volta:
+                  <span className="font-semibold text-paper">para sempre</span>. Some tudo, sem volta:
                 </p>
                 <ul className="mt-3 space-y-1.5 text-sm leading-relaxed text-mist/80">
                   <li>• Seu perfil, foto, nome e UID {profile.uid}</li>
@@ -734,25 +734,25 @@ export default function EuTab({
                 <button
                   onClick={() => setDeleteStep(2)}
                   data-testid="eu-delete-continue"
-                  className="mt-5 w-full rounded-xl bg-red-500/10 py-3 text-sm font-bold text-red-400 ring-1 ring-red-500/40 active:scale-95"
+                  className="mt-5 w-full rounded-xl bg-red-500/10 py-3 text-sm font-semibold text-red-400 ring-1 ring-red-500/40 active:scale-95"
                 >
                   Continuar para excluir
                 </button>
                 <button
                   onClick={() => setDeleteOpen(false)}
                   data-testid="eu-delete-cancel"
-                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
                 >
                   Cancelar, manter minha conta
                 </button>
               </>
             ) : (
               <>
-                <p className="text-base font-bold text-paper">Tem certeza absoluta?</p>
+                <p className="text-base font-semibold text-paper">Tem certeza absoluta?</p>
                 <p className="mt-2 text-sm leading-relaxed text-mist/80">
                   Ao tocar em "Excluir para sempre", sua conta e seus dados são apagados dos servidores e
                   deste aparelho na hora. Essa ação{' '}
-                  <span className="font-bold text-paper">não pode ser desfeita</span>.
+                  <span className="font-semibold text-paper">não pode ser desfeita</span>.
                 </p>
                 <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-ink/40 px-4 py-3 ring-1 ring-paper/10">
                   <input
@@ -775,7 +775,7 @@ export default function EuTab({
                   onClick={() => void confirmDeleteAccount()}
                   data-testid="eu-delete-confirm"
                   disabled={!deleteUnderstood || deleteBusy}
-                  className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-40"
+                  className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-40"
                 >
                   {deleteBusy ? 'Excluindo sua conta...' : 'Excluir para sempre'}
                 </button>
@@ -785,7 +785,7 @@ export default function EuTab({
                     setDeleteError('');
                   }}
                   disabled={deleteBusy}
-                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-40"
+                  className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95 disabled:opacity-40"
                 >
                   Voltar
                 </button>
@@ -793,7 +793,7 @@ export default function EuTab({
                   onClick={() => setDeleteOpen(false)}
                   data-testid="eu-delete-cancel"
                   disabled={deleteBusy}
-                  className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95 disabled:opacity-40"
+                  className="mt-2 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95 disabled:opacity-40"
                 >
                   Cancelar, manter minha conta
                 </button>
@@ -810,7 +810,7 @@ export default function EuTab({
             className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">Meus Visitantes</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Meus Visitantes</p>
             {visitors.length === 0 ? (
               <p className="px-2 py-6 text-center text-sm text-faint/70">
                 Ninguém visitou seu perfil ainda. Quando alguém abrir seu perfil, a visita aparece aqui.
@@ -818,7 +818,7 @@ export default function EuTab({
             ) : (
               visitors.map((v) => (
                 <div key={`${v.uid}-${v.at}`} className="flex items-center gap-3 rounded-2xl p-2">
-                  <AvatarBadge name={v.name} color={v.color ?? '#a855f7'} size={44} imageUrl={v.avatarUrl} />
+                  <AvatarBadge name={v.name} color={v.color ?? '#8b5cf6'} size={44} imageUrl={v.avatarUrl} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold text-paper">{v.name}</span>
                     <span className="block text-xs text-faint/70">UID {v.uid}</span>
@@ -829,7 +829,7 @@ export default function EuTab({
             )}
             <button
               onClick={() => setPanel('none')}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Fechar
             </button>
@@ -844,7 +844,7 @@ export default function EuTab({
             className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">Histórico de chamadas</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Histórico de chamadas</p>
             {calls.length === 0 ? (
               <p className="px-2 py-6 text-center text-sm text-faint/70">
                 Nenhuma chamada de voz 1 a 1 ainda. Ligue para alguém pelo perfil ou pela DM.
@@ -873,7 +873,7 @@ export default function EuTab({
             )}
             <button
               onClick={() => setPanel('none')}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Fechar
             </button>
@@ -888,30 +888,30 @@ export default function EuTab({
             className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">Meu convite</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Meu convite</p>
             <p className="px-2 text-sm text-faint/70">
               {myRoom
                 ? `Convide amigos para a sua sala “${myRoom.name}”.`
                 : 'Convide amigos para o Fallou Chat Voice.'}
             </p>
             <div className="mt-3 rounded-2xl bg-panel2 p-3 ring-1 ring-paper/10">
-              <p className="break-all text-sm font-bold text-paper">{inviteLink}</p>
+              <p className="break-all text-sm font-semibold text-paper">{inviteLink}</p>
             </div>
             <button
               onClick={() => void copyText(inviteLink, 'Link copiado!')}
-              className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Copiar link do convite
             </button>
             <button
               onClick={() => void copyText(profile.uid, 'UID copiado!')}
-              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Copiar meu UID ({profile.uid})
             </button>
             <button
               onClick={() => setPanel('none')}
-              className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+              className="mt-2 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95"
             >
               Fechar
             </button>
@@ -926,25 +926,25 @@ export default function EuTab({
             className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">Perguntas &amp; Feedback</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Perguntas &amp; Feedback</p>
             <div className="space-y-3 px-2 text-sm leading-relaxed text-faint/80">
               <p>
-                <span className="font-bold text-paper">Como entro numa sala?</span>
+                <span className="font-semibold text-paper">Como entro numa sala?</span>
                 <br />
                 Na aba Festa, toque numa sala ao vivo ou digite o código da sala.
               </p>
               <p>
-                <span className="font-bold text-paper">Por que não escuto ninguém?</span>
+                <span className="font-semibold text-paper">Por que não escuto ninguém?</span>
                 <br />
                 Só quem está no palco fala. Peça para subir ou toque em “Ativar som” se aparecer.
               </p>
               <p>
-                <span className="font-bold text-paper">Como mando presentes?</span>
+                <span className="font-semibold text-paper">Como mando presentes?</span>
                 <br />
                 Dentro da sala, toque no presente e escolha um. Presentes da sala custam cristais; ouros são para a loja do pet, renovação de moldura e jogos.
               </p>
             </div>
-            <label className="mt-4 block px-2 text-xs font-bold text-faint/70">
+            <label className="mt-4 block px-2 text-xs font-medium text-faint/70">
               Mande sua dúvida ou sugestão
             </label>
             <textarea
@@ -956,7 +956,7 @@ export default function EuTab({
             />
             <button
               onClick={sendFeedback}
-              className="mt-2 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-2 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Enviar feedback
             </button>
@@ -967,7 +967,7 @@ export default function EuTab({
             )}
             <button
               onClick={() => setPanel('none')}
-              className="mt-2 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+              className="mt-2 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95"
             >
               Fechar
             </button>
@@ -982,10 +982,10 @@ export default function EuTab({
             className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="px-2 pb-2 pt-1 text-base font-bold text-paper">CP — Parceiro</p>
+            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">CP — Parceiro</p>
             {cp ? (
               <p className="px-2 text-sm leading-relaxed text-faint/80">
-                Seu CP é <span className="font-bold text-paper">{cp.name}</span> — quem mais enviou
+                Seu CP é <span className="font-medium text-paper">{cp.name}</span> — quem mais enviou
                 presentes para você ({cp.total.toLocaleString('pt-BR')} cristais em presentes).
               </p>
             ) : (
@@ -996,7 +996,7 @@ export default function EuTab({
             )}
             <button
               onClick={() => setPanel('none')}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Fechar
             </button>

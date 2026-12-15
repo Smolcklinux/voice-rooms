@@ -27,7 +27,7 @@ interface RoomEditProps {
  */
 export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
   const extras = loadRoomExtras(room.code);
-  const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#a855f7');
+  const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#8b5cf6');
   const [coverUrl, setCoverUrl] = useState<string | undefined>(extras.coverUrl ?? room.coverUrl);
   const [coverPreview, setCoverPreview] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -119,7 +119,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-paper">Informações da sala</h3>
+          <h3 className="text-lg font-semibold text-paper">Informações da sala</h3>
           <button
             onClick={onClose}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
@@ -129,7 +129,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </button>
         </div>
 
-        <label className="mt-4 block text-xs font-bold text-faint/70">Capa da sala</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Capa da sala</label>
         {(coverPreview || (coverUrl && coverUrl.startsWith('http'))) && (
           <img
             src={coverPreview || coverUrl}
@@ -145,7 +145,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         )}
         <div className="mt-2 flex gap-2">
           <label
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium ring-1 active:scale-95 ${
               cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint/50 ring-paper/10'
             }`}
           >
@@ -165,7 +165,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
                 setCoverUrl(undefined);
                 setCoverPreview('');
               }}
-              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               {coverUrl.startsWith('preset:') ? 'Remover fundo' : 'Remover foto'}
             </button>
@@ -178,7 +178,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </p>
         )}
         {coverError && (
-          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-bold leading-relaxed text-red-300 ring-1 ring-red-500/30">
+          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium leading-relaxed text-red-300 ring-1 ring-red-500/30">
             {coverError}
           </p>
         )}
@@ -187,7 +187,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             <button
               key={c}
               onClick={() => setCover(c)}
-              className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg font-bold text-white ring-2 active:scale-90 ${
+              className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg font-medium text-white ring-2 active:scale-90 ${
                 cover === c && !coverUrl ? 'ring-paper' : 'ring-transparent'
               }`}
               style={{ background: `linear-gradient(135deg, ${c}, #141a24)` }}
@@ -198,7 +198,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           ))}
         </div>
 
-        <label className="mt-4 block text-xs font-bold text-faint/70">Papel de parede da sala</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Papel de parede da sala</label>
         <p className="mt-1 text-xs leading-relaxed text-faint/60">
           O fundo que todo mundo vê ao entrar na sala. A foto da capa, quando enviada, vira o papel de
           parede; sem foto, vale um fundo pronto.
@@ -206,7 +206,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         <div className="mt-2 flex flex-wrap gap-2">
           <button
             onClick={() => setCoverUrl(undefined)}
-            className={`flex h-14 w-14 flex-col items-center justify-center rounded-xl text-[11px] font-bold ring-2 active:scale-90 ${
+            className={`flex h-14 w-14 flex-col items-center justify-center rounded-xl text-[11px] font-medium ring-2 active:scale-90 ${
               !coverUrl ? 'ring-paper' : 'ring-transparent'
             }`}
             style={{ background: '#141a24' }}
@@ -220,7 +220,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
               <button
                 key={p.id}
                 onClick={() => setCoverUrl(wallpaperPresetValue(p.id))}
-                className={`flex h-14 w-14 items-end justify-center rounded-xl pb-1 text-[11px] font-bold text-white ring-2 active:scale-90 ${
+                className={`flex h-14 w-14 items-end justify-center rounded-xl pb-1 text-[11px] font-medium text-white ring-2 active:scale-90 ${
                   selected ? 'ring-paper' : 'ring-transparent'
                 }`}
                 style={{ background: p.css }}
@@ -238,7 +238,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </p>
         )}
 
-        <label className="mt-4 block text-xs font-bold text-faint/70">Título</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Título</label>
         <input
           value={title}
           onChange={(e) => setTitle(e.target.value.slice(0, 60))}
@@ -246,7 +246,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
 
-        <label className="mt-4 block text-xs font-bold text-faint/70">Tema</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Tema</label>
         <div className="mt-2 flex flex-wrap gap-2">
           {ROOM_THEMES.map((t) => (
             <button
@@ -255,7 +255,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
                 setTopic(t.topic);
                 if (!tags.includes(t.topic)) setTags((cur) => [t.topic, ...cur.filter((x) => x !== t.topic)].slice(0, 3));
               }}
-              className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+              className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                 topic === t.topic ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
               }`}
             >
@@ -265,13 +265,13 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           ))}
         </div>
 
-        <label className="mt-4 block text-xs font-bold text-faint/70">Etiquetas (até 3)</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Etiquetas (até 3)</label>
         <div className="mt-2 flex flex-wrap gap-2">
           {ROOM_THEMES.map((t) => (
             <button
               key={t.topic}
               onClick={() => toggleTag(t.topic)}
-              className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+              className={`rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                 tags.includes(t.topic) ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
               }`}
             >
@@ -280,7 +280,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           ))}
         </div>
 
-        <label className="mt-4 flex items-center justify-between text-xs font-bold text-faint/70">
+        <label className="mt-4 flex items-center justify-between text-xs font-medium text-faint/70">
           <span>Mensagem automática de boas-vindas</span>
           <span className={welcomeMessage.length >= 200 ? 'text-paper' : ''}>
             {welcomeMessage.length}/200
@@ -299,7 +299,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
         />
 
-        <label className="mt-4 flex items-center justify-between text-xs font-bold text-faint/70">
+        <label className="mt-4 flex items-center justify-between text-xs font-medium text-faint/70">
           <span>Anúncio da sala</span>
           <span className={announcement.length >= 100 ? 'text-paper' : ''}>
             {announcement.length}/100
@@ -317,12 +317,12 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         <button
           onClick={() => void save()}
           disabled={saving || uploadingCover}
-          className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+          className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
         >
           {uploadingCover ? 'Enviando foto...' : saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
         </button>
         {saveError && (
-          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-bold leading-relaxed text-red-300 ring-1 ring-red-500/30">
+          <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium leading-relaxed text-red-300 ring-1 ring-red-500/30">
             {saveError}
           </p>
         )}

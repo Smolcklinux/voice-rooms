@@ -4,11 +4,11 @@
    aura respirando; as lágrimas caem num canvas (BannedScreen.tsx). */
 
 .banned-screen {
-  background: radial-gradient(circle at 50% 10%, #261224 0%, #101420 55%, #080a12 100%);
+  background: radial-gradient(circle at 50% 10%, #171c28 0%, #0d1119 55%, #080a12 100%);
 }
 
 .banned-stage {
-  background: linear-gradient(to bottom, #1e132b, #151728 55%, #121722);
+  background: linear-gradient(to bottom, #161c28, #121722 55%, #0e1219);
 }
 
 .banned-card {

@@ -109,14 +109,14 @@ export default function CompleteProfile({
           className="h-28 w-full rounded-2xl object-cover"
         />
         <div className="mt-5 flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-black text-paper">Complete seu cadastro</h1>
+          <h1 className="text-2xl font-bold text-paper">Complete seu cadastro</h1>
           <MusicToggle muted={musicMuted} toggle={toggleMusic} />
         </div>
         <p className="mt-1 text-sm text-faint/70">
           Falta pouco para entrar: confirme seus dados. O gênero, depois de salvo, não pode ser alterado.
         </p>
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">Nome ou apelido</label>
+        <label className="mt-5 block text-xs font-medium text-faint/70">Nome ou apelido</label>
         <input
           data-testid="complete-name"
           value={name}
@@ -126,7 +126,7 @@ export default function CompleteProfile({
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">
+        <label className="mt-5 block text-xs font-medium text-faint/70">
           Gênero{' '}
           <span className="font-normal">
             {genderLocked ? '(escolhido no cadastro — não pode ser alterado)' : '(obrigatório — não pode ser alterado depois)'}
@@ -134,7 +134,7 @@ export default function CompleteProfile({
         </label>
         <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" disabled={genderLocked} />
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">
+        <label className="mt-5 block text-xs font-medium text-faint/70">
           Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
         </label>
         <input
@@ -147,7 +147,7 @@ export default function CompleteProfile({
         />
 
         <OptionalSection title="Foto, país e bio (opcional)">
-          <label className="mt-3 block text-xs font-bold text-faint/70">
+          <label className="mt-3 block text-xs font-medium text-faint/70">
             Foto de perfil <span className="font-normal">(se não escolher, usamos a foto do Google)</span>
           </label>
           <div className="mt-2 flex items-center gap-3">
@@ -162,7 +162,7 @@ export default function CompleteProfile({
             />
             <div className="flex flex-1 flex-col gap-2">
               <label
-                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium ring-1 active:scale-95 ${
                   photo.cloudConfigured ? 'bg-ink text-paper ring-paper/10' : 'bg-ink text-faint/50 ring-paper/10'
                 }`}
               >
@@ -179,7 +179,7 @@ export default function CompleteProfile({
                 <button
                   type="button"
                   onClick={photo.removePhoto}
-                  className="rounded-xl bg-ink py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
+                  className="rounded-xl bg-ink py-2 text-xs font-medium text-faint/70 ring-1 ring-paper/10 active:scale-95"
                 >
                   Remover foto
                 </button>
@@ -200,9 +200,9 @@ export default function CompleteProfile({
             <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
           )}
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
+          <label className="mt-5 block text-xs font-medium text-faint/70">País</label>
           <CountrySelect testId="complete-country" value={country} onChange={setCountry} />
-          <label className="mt-5 block text-xs font-bold text-faint/70">
+          <label className="mt-5 block text-xs font-medium text-faint/70">
             Bio <span className="font-normal">(opcional)</span>
           </label>
           <textarea
@@ -232,7 +232,7 @@ export default function CompleteProfile({
           data-testid="complete-save"
           onClick={save}
           disabled={busy}
-          className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+          className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
         >
           {busy ? 'Salvando...' : 'Salvar e entrar'}
         </button>

@@ -213,7 +213,7 @@ export class SeatStore {
         this.requests.push({
           uid: String(r.uid),
           name: r.display_name,
-          color: '#a855f7',
+          color: '#8b5cf6',
           seat: isStageSeat(r.requested_seat) ? r.requested_seat : null,
           at: new Date(r.created_at).getTime(),
         });
@@ -226,7 +226,7 @@ export class SeatStore {
           id: v.id,
           uid: String(v.uid),
           name: v.display_name,
-          color: '#a855f7',
+          color: '#8b5cf6',
           seat: isStageSeat(v.seat) ? v.seat : null,
           fromUid: String(v.invited_by_uid),
           fromName: v.invited_by_name,
@@ -858,7 +858,7 @@ export class SeatStore {
         id: row.id,
         uid: String(row.uid),
         name: row.display_name,
-        color: '#a855f7',
+        color: '#8b5cf6',
         seat: isStageSeat(row.seat) ? row.seat : null,
         fromUid: String(row.invited_by_uid),
         fromName: row.invited_by_name,
@@ -899,7 +899,7 @@ export class SeatStore {
         this.requests.push({
           uid: String(row.uid),
           name: row.display_name,
-          color: '#a855f7',
+          color: '#8b5cf6',
           seat: isStageSeat(row.requested_seat) ? row.requested_seat : null,
           at: new Date(row.created_at).getTime(),
         });

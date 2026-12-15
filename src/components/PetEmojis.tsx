@@ -46,7 +46,7 @@ export function PetEmojiButton({
           {def.emoji}
         </span>
       </span>
-      <span className="text-[11px] font-bold text-mist">{def.label}</span>
+      <span className="text-[11px] font-medium text-mist">{def.label}</span>
     </button>
   );
 }

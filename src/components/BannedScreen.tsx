@@ -130,7 +130,7 @@ export default function BannedScreen({
   )}&body=${appealText}`;
 
   const appealButtonClass =
-    'flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 py-3 text-sm font-bold text-white shadow-lg shadow-purple-600/25 transition-all active:scale-95';
+    'flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition-[background-color,border-color,color,opacity,transform] active:scale-95';
 
   return (
     <div className="banned-screen fixed inset-0 z-[90] overflow-y-auto text-paper">
@@ -144,8 +144,8 @@ export default function BannedScreen({
           <span
             className={
               permanent
-                ? 'rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 text-[10px] font-bold text-rose-300'
-                : 'rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-[10px] font-bold text-amber-300'
+                ? 'rounded-full border border-rose-400/40 bg-rose-500/25 px-2.5 py-0.5 text-[11px] font-medium text-rose-300'
+                : 'rounded-full border border-amber-400/35 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-medium text-amber-300'
             }
           >
             {banBadgeLabel(ban)}
@@ -161,7 +161,7 @@ export default function BannedScreen({
               <img
                 src={petSrc}
                 alt="Pet Fallou triste"
-                className="banned-sniffle h-auto w-[165px] drop-shadow-[0_12px_24px_rgba(0,0,0,0.75)]"
+                className="banned-sniffle h-auto w-[164px] drop-shadow-[0_12px_24px_rgba(0,0,0,0.75)]"
               />
             ) : (
               <Pet size={140} />
@@ -171,12 +171,12 @@ export default function BannedScreen({
 
         <main className="space-y-4 px-6 pb-8 pt-2 text-center">
           <div>
-            <h1 className="text-xl font-extrabold tracking-tight text-white">
+            <h1 className="text-xl font-bold tracking-tight text-white">
               {permanent ? 'Conta banida permanentemente' : 'Sua conta foi suspensa'}
             </h1>
             <p className="mt-1.5 text-xs leading-relaxed text-slate-400">
               Detectamos uma violação às regras da comunidade nas salas de voz do{' '}
-              <strong className="text-purple-300">Fallou</strong>.
+              <strong className="text-[#c4b5fd]">Fallou</strong>.
             </p>
           </div>
 
@@ -228,14 +228,14 @@ export default function BannedScreen({
                       href={whatsappHref}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-bold text-white active:scale-95"
+                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-semibold text-white active:scale-95"
                     >
                       <Icon name="chat" size={14} />
                       WhatsApp
                     </a>
                     <a
                       href={emailHref}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-white/10 py-2.5 text-xs font-bold text-slate-100 ring-1 ring-white/15 active:scale-95"
+                      className="flex items-center justify-center gap-2 rounded-xl bg-white/10 py-2.5 text-xs font-medium text-slate-100 ring-1 ring-white/15 active:scale-95"
                     >
                       <Icon name="send" size={14} />
                       Gmail

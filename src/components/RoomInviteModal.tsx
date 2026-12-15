@@ -21,7 +21,7 @@ export default function RoomInviteModal({
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-brand/20 text-mist ring-1 ring-brand/40">
           <Icon name="share" size={26} />
         </div>
-        <h3 className="mt-3 text-lg font-bold text-paper">Convite para a sala</h3>
+        <h3 className="mt-3 text-lg font-semibold text-paper">Convite para a sala</h3>
         <p className="mt-2 text-sm leading-relaxed text-faint/80">
           <span className="font-bold text-paper">{invite.fromName}</span> te convidou para a sala{' '}
           <span className="font-bold text-paper">{invite.roomName}</span>.
@@ -29,13 +29,13 @@ export default function RoomInviteModal({
         <div className="mt-5 flex gap-2">
           <button
             onClick={onDecline}
-            className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
           >
             Recusar
           </button>
           <button
             onClick={onAccept}
-            className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+            className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
           >
             Entrar na sala
           </button>

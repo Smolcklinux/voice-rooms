@@ -97,7 +97,7 @@ const InviteLanding = lazy(() =>
 function BootFallback({ text }: { text: string }) {
   return (
     <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
-      <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+      <p className="text-lg font-semibold text-paper">Fallou Chat Voice</p>
       <p className="mt-2 text-sm text-faint/70">{text}</p>
     </div>
   );
@@ -1233,7 +1233,7 @@ export default function App() {
     if (checkingGoogle) {
       return (
         <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
-          <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+          <p className="text-lg font-semibold text-paper">Fallou Chat Voice</p>
           <p className="mt-2 text-sm text-faint/70">Verificando sua sessão...</p>
         </div>
       );
@@ -1337,7 +1337,7 @@ export default function App() {
         <Suspense
           fallback={
             <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-ink">
-              <p className="text-base font-bold text-paper">Entrando na sala…</p>
+              <p className="text-base font-semibold text-paper">Entrando na sala…</p>
               <p className="text-sm text-faint/60">Carregando a sala e a voz.</p>
             </div>
           }
@@ -1367,7 +1367,7 @@ export default function App() {
           </Suspense>
         )}
         {joinNotice && (
-          <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+          <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
             {joinNotice}
           </div>
         )}
@@ -1391,7 +1391,7 @@ export default function App() {
   return (
     <div className="min-h-full">
       {joinNotice && (
-        <div className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {joinNotice}
         </div>
       )}
@@ -1400,7 +1400,7 @@ export default function App() {
           onClick={() => setGrantToast('')}
           className="fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98]"
         >
-          <span className="block text-xs font-bold opacity-60">Fallou Oficial</span>
+          <span className="block text-xs font-medium opacity-60">Fallou Oficial</span>
           <span className="block text-sm">{grantToast}</span>
         </button>
       )}
@@ -1490,10 +1490,10 @@ export default function App() {
               </span>
             </span>
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-brand">
+              <span className="flex items-center gap-1.5 text-[11px] font-semibold text-brand">
                 Nova mensagem
                 {dmToast.fromUid === OFFICIAL_UID && (
-                  <span className="rounded-full bg-brand px-1.5 py-px text-[9px] font-bold normal-case tracking-normal text-paper">
+                  <span className="rounded-full bg-brand px-1.5 py-px text-[11px] font-medium normal-case tracking-normal text-paper">
                     Oficial
                   </span>
                 )}
@@ -1503,7 +1503,7 @@ export default function App() {
                 {dmToast.text || 'Mensagem de voz'}
               </span>
             </span>
-            <span className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-paper">
+            <span className="shrink-0 rounded-full bg-brand px-3 py-1.5 text-xs font-medium text-paper">
               Abrir
             </span>
           </button>

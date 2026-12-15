@@ -97,7 +97,7 @@ export default function RoomInviteSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+          <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
             <Icon name="share" size={20} />
             Convidar amigos
           </h3>
@@ -115,7 +115,7 @@ export default function RoomInviteSheet({
 
         <button
           onClick={() => void copyLink()}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-[0.99]"
         >
           <Icon name="share" size={16} />
           {copied ? 'Link copiado!' : 'Copiar link da sala'}
@@ -129,7 +129,7 @@ export default function RoomInviteSheet({
         )}
 
         {inviteError && (
-          <p className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-center text-xs font-bold text-red-300 ring-1 ring-red-500/30">
+          <p className="mt-3 rounded-xl bg-red-500/10 px-3 py-2 text-center text-xs font-medium text-red-300 ring-1 ring-red-500/30">
             Não consegui enviar o convite agora (sem conexão com a nuvem). Copie o link da sala acima e mande para seu amigo.
           </p>
         )}
@@ -154,7 +154,7 @@ export default function RoomInviteSheet({
                   <button
                     onClick={() => void inviteFriend(f)}
                     disabled={wasInvited}
-                    className={`shrink-0 rounded-full px-4 py-2 text-xs font-bold active:scale-95 ${
+                    className={`shrink-0 rounded-full px-4 py-2 text-xs font-medium active:scale-95 ${
                       wasInvited
                         ? 'bg-paper/10 text-mist ring-1 ring-paper/20'
                         : 'bg-brand text-paper'

@@ -11,7 +11,7 @@ import { isAdminUid } from '../lib/types';
  * Fallou Oficial, com esse emblema do lado do nome. */
 export function OfficialBadge() {
   return (
-    <span className="shrink-0 rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold leading-none text-mist ring-1 ring-paper/20">
+    <span className="shrink-0 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium leading-none text-mist ring-1 ring-paper/20">
       Oficial
     </span>
   );
@@ -56,7 +56,7 @@ export function AdminBadges({
         />
       </svg>
       {showAdminPill && (
-        <span className="rounded-full bg-[#3b82f6]/20 px-2 py-0.5 text-[10px] font-bold leading-none text-[#7cb3ff] ring-1 ring-[#3b82f6]/40">
+        <span className="rounded-full bg-[#3b82f6]/20 px-2 py-0.5 text-[11px] font-medium leading-none text-[#7cb3ff] ring-1 ring-[#3b82f6]/40">
           Admin
         </span>
       )}

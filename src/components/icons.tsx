@@ -653,7 +653,7 @@ export const AvatarBadge = memo(function AvatarBadge({
   };
   return wrapWithFrame(
     <span
-      className="relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-bold text-paper"
+      className="relative flex shrink-0 select-none items-center justify-center overflow-hidden rounded-full font-medium text-paper"
       style={
         fill
           ? { background: bg, width: '100%', height: '100%', fontSize: fontSize ?? '2rem' }

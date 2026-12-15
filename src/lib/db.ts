@@ -294,7 +294,7 @@ function langCode(value: string | null | undefined): Language {
 }
 
 function themeColor(topic: string): string {
-  return ROOM_THEMES.find((t) => t.topic === topic)?.color ?? '#a855f7';
+  return ROOM_THEMES.find((t) => t.topic === topic)?.color ?? '#8b5cf6';
 }
 
 function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): RoomInfo {
@@ -3673,7 +3673,7 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
       .map((row) => ({
         uid: String(row.uid),
         name: safeDisplayName(row.display_name, String(row.uid), 20),
-        color: row.avatar_color ?? '#a855f7',
+        color: row.avatar_color ?? '#8b5cf6',
         avatarUrl: safeImageUrl(row.avatar_url),
         bannedAt: Date.parse(row.banned_at) || 0,
         bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
@@ -3892,7 +3892,7 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
     return (data as SlotRow[]).map((row) => ({
       uid: String(row.uid),
       name: safeDisplayName(row.display_name, String(row.uid), 20),
-      color: row.avatar_color ?? '#a855f7',
+      color: row.avatar_color ?? '#8b5cf6',
       avatarUrl: safeImageUrl(row.avatar_url),
       panelRevokedAt: row.panel_revoked_at
         ? Date.parse(row.panel_revoked_at) || undefined

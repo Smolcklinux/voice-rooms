@@ -119,7 +119,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">Notificações</h1>
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Notificações</h1>
         </div>
       </header>
 
@@ -138,7 +138,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
             <Icon name="bell" size={20} />
           </span>
           <span className="min-w-0 flex-1">
-            <span className="block font-bold text-paper">Notificações push</span>
+            <span className="block font-medium text-paper">Notificações push</span>
             <span className="block text-sm text-faint/70">Receba avisos mesmo com o app fechado.</span>
           </span>
           <button
@@ -153,15 +153,15 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
             }`}
           >
             <span
-              className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${
-                prefs.enabled ? 'left-[22px]' : 'left-0.5'
+              className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-[background-color,border-color,color,opacity,transform] ${
+                prefs.enabled ? 'left-[20px]' : 'left-0.5'
               }`}
             />
           </button>
         </div>
 
         {/* tipos */}
-        <p className="mt-5 text-xs font-bold text-faint/70">AVISAR QUANDO</p>
+        <p className="mt-5 text-xs font-medium text-faint/70">AVISAR QUANDO</p>
         <div className="mt-2 space-y-2">
           {NOTIF_TYPES.map((t) => (
             <div
@@ -169,7 +169,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
               className="flex items-center gap-3 rounded-2xl bg-panel p-4 ring-1 ring-paper/10"
             >
               <span className="min-w-0 flex-1">
-                <span className="block font-bold text-paper">{t.label}</span>
+                <span className="block font-medium text-paper">{t.label}</span>
                 <span className="block text-sm text-faint/70">{t.desc}</span>
               </span>
               <button
@@ -184,8 +184,8 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
                 }`}
               >
                 <span
-                  className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-all ${
-                    prefs[t.id] ? 'left-[22px]' : 'left-0.5'
+                  className={`absolute top-0.5 h-6 w-6 rounded-full bg-white shadow transition-[background-color,border-color,color,opacity,transform] ${
+                    prefs[t.id] ? 'left-[20px]' : 'left-0.5'
                   }`}
                 />
               </button>
@@ -197,7 +197,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
           onClick={() => void sendTest()}
           disabled={busy}
           data-testid="notif-test"
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-40"
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-40"
         >
           <Icon name="bell" size={16} />
           Enviar notificação de teste
@@ -210,7 +210,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
       </main>
 
       {notice && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-center text-sm font-medium text-ink shadow-xl">
           {notice}
         </div>
       )}

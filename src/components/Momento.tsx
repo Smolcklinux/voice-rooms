@@ -151,16 +151,16 @@ export function MomentCard({
       </div>
       {isMine && confirmDelete && (
         <div className="mt-3 flex items-center gap-2 rounded-2xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
-          <p className="flex-1 text-sm font-bold text-paper">Apagar este momento?</p>
+          <p className="flex-1 text-sm font-medium text-paper">Apagar este momento?</p>
           <button
             onClick={() => setConfirmDelete(false)}
-            className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+            className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper active:scale-95"
           >
             Cancelar
           </button>
           <button
             onClick={() => void deletePost()}
-            className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+            className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
           >
             Apagar
           </button>
@@ -175,7 +175,7 @@ export function MomentCard({
       <div className="mt-3 flex items-center gap-5 text-sm text-faint">
         <button
           onClick={() => onLike(post)}
-          className={`flex items-center gap-1.5 active:scale-95 ${post.likedByMe ? 'font-bold text-paper' : ''}`}
+          className={`flex items-center gap-1.5 active:scale-95 ${post.likedByMe ? 'font-medium text-paper' : ''}`}
           aria-label="Curtir"
         >
           <Icon name="heart" size={18} />
@@ -270,7 +270,7 @@ function FollowButton({
   return (
     <button
       onClick={() => void toggle()}
-      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
+      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium ring-1 active:scale-95 ${
         following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-transparent'
       }`}
     >
@@ -391,7 +391,7 @@ export default function Momento({ profile }: { profile: Profile }) {
           <button
             onClick={() => setComposing((v) => !v)}
             data-testid="momento-new"
-            className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper active:scale-95"
+            className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95"
           >
             <Icon name="plus" size={16} />
             Publicar
@@ -416,7 +416,7 @@ export default function Momento({ profile }: { profile: Profile }) {
             )}
             <div className="mt-3 flex items-center gap-2">
               <label
-                className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                   cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint/50 ring-paper/10'
                 }`}
               >
@@ -438,7 +438,7 @@ export default function Momento({ profile }: { profile: Profile }) {
                 onClick={() => void publish()}
                 disabled={uploading || (!text.trim() && !photo)}
                 data-testid="momento-publish"
-                className="rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                className="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
               >
                 {uploading ? 'Enviando...' : 'Publicar'}
               </button>
@@ -452,7 +452,7 @@ export default function Momento({ profile }: { profile: Profile }) {
             <div className="mx-auto flex justify-center">
               <Pet size={88} />
             </div>
-            <p className="mt-3 text-base font-bold text-paper">Nenhum momento ainda</p>
+            <p className="mt-3 text-base font-semibold text-paper">Nenhum momento ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Seja o primeiro a publicar: toque em Publicar e conte o que está acontecendo.
             </p>
@@ -474,7 +474,7 @@ export default function Momento({ profile }: { profile: Profile }) {
         {posts.length > visibleCount && (
           <button
             onClick={() => setVisibleCount((n) => n + 20)}
-            className="mx-auto block rounded-full bg-paper/10 px-5 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+            className="mx-auto block rounded-full bg-paper/10 px-5 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
           >
             Ver mais momentos
           </button>
@@ -482,7 +482,7 @@ export default function Momento({ profile }: { profile: Profile }) {
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

@@ -148,7 +148,7 @@ export default function WalletPanel({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">Minha carteira</h1>
+          <h1 className="min-w-0 flex-1 text-lg font-semibold text-paper">Minha carteira</h1>
         </div>
         <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-3">
           {(
@@ -161,7 +161,7 @@ export default function WalletPanel({
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`wallet-tab-${t.id}`}
-              className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+              className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
@@ -195,7 +195,7 @@ export default function WalletPanel({
           <div className="mt-4">
             {!wallet.firstRechargeDone && (
               <div className="mb-3 rounded-2xl bg-goldbg p-4 ring-1 ring-gold/30">
-                <p className="flex items-center gap-2 font-bold text-goldtext">
+                <p className="flex items-center gap-2 font-medium text-goldtext">
                   <Icon name="gift" size={18} className="text-gold" />
                   Bônus de primeira recarga
                 </p>
@@ -204,14 +204,14 @@ export default function WalletPanel({
                 </p>
               </div>
             )}
-            <p className="text-sm font-bold text-paper">Recarregar cristais</p>
+            <p className="text-sm font-medium text-paper">Recarregar cristais</p>
             <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
               {CRYSTAL_PACKS.map((pack) => (
                 <button
                   key={pack}
                   onClick={() => recharge(pack)}
                   data-testid={`wallet-recharge-${pack}`}
-                  className="rounded-xl bg-panel px-4 py-4 font-bold text-paper ring-1 ring-paper/10 active:scale-95"
+                  className="rounded-xl bg-panel px-4 py-4 font-medium text-paper ring-1 ring-paper/10 active:scale-95"
                 >
                   <span className="flex items-center justify-center gap-1.5">
                     <CurrencyIcon kind="crystal" size={22} />
@@ -221,13 +221,13 @@ export default function WalletPanel({
                 </button>
               ))}
             </div>
-            <p className="mt-4 text-sm font-bold text-paper">Forma de pagamento (simulada)</p>
+            <p className="mt-4 text-sm font-medium text-paper">Forma de pagamento (simulada)</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {PAY_METHODS.map((m) => (
                 <button
                   key={m}
                   onClick={() => setMethod(m)}
-                  className={`rounded-full px-4 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                  className={`rounded-full px-4 py-2 text-sm font-medium ring-1 active:scale-95 ${
                     method === m ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
@@ -257,7 +257,7 @@ export default function WalletPanel({
           </div>
         )}
         <section className="mt-6 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="font-bold text-paper">Como funciona</p>
+          <p className="font-medium text-paper">Como funciona</p>
           <p className="mt-1 text-sm leading-relaxed text-faint/80">
             Cristal é a moeda premium: presentes, molduras novas, entradas e loja.
             Ouro é a moeda de jogo: loja do pet, renovação de moldura expirada, saco da sorte e megafone.
@@ -274,7 +274,7 @@ export default function WalletPanel({
         </section>
 
         <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="font-bold text-paper">Como ganhar mais</p>
+          <p className="font-medium text-paper">Como ganhar mais</p>
           <ul className="mt-2 space-y-1.5 text-sm leading-relaxed text-faint/80">
             <li>Check-in diário e tarefas diárias pagam ouros (teto de {DAILY_GOLD_EARN_CAP} ouros/dia; hoje restam {goldEarnRemaining().toLocaleString('pt-BR')}).</li>
             <li>Metas da sala, baú do tesouro e eventos pagam ouros.</li>
@@ -286,7 +286,7 @@ export default function WalletPanel({
               onClick={doCheckin}
               disabled={checkin.claimedToday}
               data-testid="wallet-checkin"
-              className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-2 text-sm font-black text-inkdeep active:scale-95 disabled:opacity-40"
+              className="flex items-center gap-1.5 rounded-full bg-solargold px-4 py-2 text-sm font-semibold text-inkdeep active:scale-95 disabled:opacity-40"
             >
               <CurrencyIcon kind="gold" size={16} />
               {checkin.claimedToday
@@ -296,7 +296,7 @@ export default function WalletPanel({
             <button
               onClick={doExchange}
               data-testid="wallet-exchange"
-              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/25 active:scale-95"
+              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/25 active:scale-95"
             >
               Trocar {EXCHANGE_CRYSTALS} cristais por {EXCHANGE_GOLD} ouros
             </button>
@@ -308,7 +308,7 @@ export default function WalletPanel({
         </section>
 
         <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-solargold/30">
-          <p className="font-bold text-paper">Presentes Lucky: retorno fixo garantido</p>
+          <p className="font-medium text-paper">Presentes Lucky: retorno fixo garantido</p>
           <p className="mt-1 text-sm leading-relaxed text-faint/80">
             Manda presente Lucky em combo na sala e o retorno cai de surpresa,
             com explosão de cristais. É garantido, sem sorte — só não tem contagem
@@ -322,7 +322,7 @@ export default function WalletPanel({
         </section>
 
         <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="font-bold text-paper">Extrato</p>
+          <p className="font-medium text-paper">Extrato</p>
           {ledger.length === 0 ? (
             <p className="mt-2 text-sm text-faint/70">Nenhuma movimentação ainda. Ganhos e gastos aparecem aqui com data e valor.</p>
           ) : (
@@ -347,7 +347,7 @@ export default function WalletPanel({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

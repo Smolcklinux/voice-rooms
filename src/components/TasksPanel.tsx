@@ -168,7 +168,7 @@ export default function TasksPanel({
       <div key={t.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <div className="flex items-start justify-between gap-3">
           <div className="min-w-0">
-            <p className="font-bold text-paper">
+            <p className="font-medium text-paper">
               {t.title}{' '}
               <span className="text-sm font-normal text-faint">{t.format(value, t.goal)}</span>
             </p>
@@ -179,17 +179,17 @@ export default function TasksPanel({
           </div>
           <div className="flex shrink-0 flex-col items-end gap-2">
             {t.hearts > 0 && (
-              <span className="flex items-center gap-1 text-sm font-bold text-paper">
+              <span className="flex items-center gap-1 text-sm font-medium text-paper">
                 <Icon name="heart" size={16} />
                 ×{t.hearts}
               </span>
             )}
             {(TASK_GOLD[t.id] ?? 0) > 0 && (
-              <span className="flex items-center gap-1 text-xs font-bold text-solargoldsoft">
+              <span className="flex items-center gap-1 text-xs font-semibold text-solargoldsoft">
                 <CurrencyIcon kind="gold" size={14} />+{TASK_GOLD[t.id]} ouros
               </span>
             )}
-            <span className="text-xs font-bold text-faint">+{t.xp} XP</span>
+            <span className="text-xs font-medium text-faint">+{t.xp} XP</span>
             <button
               onClick={() => {
                 if (claimed) return;
@@ -200,7 +200,7 @@ export default function TasksPanel({
               }}
               disabled={claimed}
               data-testid={`task-claim-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+              className={`rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 claimed
                   ? 'bg-paper/10 text-faint/60'
                   : done
@@ -228,8 +228,8 @@ export default function TasksPanel({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">Tarefas diárias</h1>
-          <span className="rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-mist ring-1 ring-paper/20">
+          <h1 className="min-w-0 flex-1 text-lg font-semibold text-paper">Tarefas diárias</h1>
+          <span className="rounded-full bg-paper/10 px-3 py-1 text-xs font-medium text-mist ring-1 ring-paper/20">
             Dia {cycleDay} de {HEARTS_CYCLE_DAYS}
           </span>
         </div>
@@ -238,7 +238,7 @@ export default function TasksPanel({
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
         {/* meta de corações */}
         <div className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="flex items-center gap-2 text-base font-bold text-paper">
+          <p className="flex items-center gap-2 text-base font-semibold text-paper">
             <Icon name="heart" size={20} />
             Ainda precisa: ×{remaining} corações
           </p>
@@ -262,7 +262,7 @@ export default function TasksPanel({
             {['Match de Voz ×1', '50 cristais'].map((r) => (
               <span
                 key={r}
-                className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/20"
+                className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/20"
               >
                 {r}
               </span>
@@ -274,10 +274,10 @@ export default function TasksPanel({
           Tarefas pagam ouros para a loja do pet e renovação de moldura.
           Hoje ainda dá para ganhar {goldEarnRemaining().toLocaleString('pt-BR')} ouros (teto diário anti-farm).
         </p>
-        <h2 className="pt-2 text-base font-bold text-paper">Tarefas de hoje</h2>
+        <h2 className="pt-2 text-base font-semibold text-paper">Tarefas de hoje</h2>
         {TASKS.map(renderTask)}
 
-        <h2 className="pt-2 text-base font-bold text-paper">Upgrade Tips — tarefas bônus</h2>
+        <h2 className="pt-2 text-base font-semibold text-paper">Upgrade Tips — tarefas bônus</h2>
         <p className="text-sm leading-relaxed text-faint/70">
           Exp extra todos os dias. O limite de exp por dia é de 50 XP nas tarefas bônus, e tudo reinicia
           à meia-noite.
@@ -286,7 +286,7 @@ export default function TasksPanel({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

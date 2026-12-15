@@ -73,7 +73,7 @@ export default function CallOverlay({
           <AdminBadges uid={call.peerUid} size={20} />
         </p>
         <p className="mt-1 text-sm text-faint/70">UID {call.peerUid}</p>
-        <p className="mt-3 text-base font-bold text-mist">{statusText}</p>
+        <p className="mt-3 text-base font-semibold text-mist">{statusText}</p>
         {call.status === 'calling' && (
           <p className="mt-1 text-xs text-faint/60">
             Sem resposta em 30 s, a chamada encerra sozinha.
@@ -92,7 +92,7 @@ export default function CallOverlay({
             >
               <Icon name="close" size={26} />
             </button>
-            <span className="text-xs font-bold text-faint">Recusar</span>
+            <span className="text-xs font-medium text-faint">Recusar</span>
           </div>
           <div className="flex flex-col items-center gap-2">
             <button
@@ -103,7 +103,7 @@ export default function CallOverlay({
             >
               <Icon name="phone" size={26} />
             </button>
-            <span className="text-xs font-bold text-faint">Aceitar</span>
+            <span className="text-xs font-medium text-faint">Aceitar</span>
           </div>
         </div>
       ) : (
@@ -119,7 +119,7 @@ export default function CallOverlay({
             >
               <Icon name={call.muted ? 'micOff' : 'mic'} size={22} />
             </button>
-            <span className="text-xs font-bold text-faint">{call.muted ? 'Mudo' : 'Microfone'}</span>
+            <span className="text-xs font-medium text-faint">{call.muted ? 'Mudo' : 'Microfone'}</span>
           </div>
           <div className="flex flex-col items-center gap-2">
             <button
@@ -130,7 +130,7 @@ export default function CallOverlay({
             >
               <Icon name="close" size={26} />
             </button>
-            <span className="text-xs font-bold text-faint">Encerrar</span>
+            <span className="text-xs font-medium text-faint">Encerrar</span>
           </div>
           <div className="flex flex-col items-center gap-2">
             <button
@@ -143,7 +143,7 @@ export default function CallOverlay({
             >
               <Icon name={call.speaker ? 'volume' : 'volumeOff'} size={22} />
             </button>
-            <span className="text-xs font-bold text-faint">{call.speaker ? 'Volume alto' : 'Volume baixo'}</span>
+            <span className="text-xs font-medium text-faint">{call.speaker ? 'Volume alto' : 'Volume baixo'}</span>
           </div>
         </div>
       )}

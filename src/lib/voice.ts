@@ -879,7 +879,7 @@ export class VoiceEngine {
       name: event.toName,
       avatar: this.peers.get(key)?.meta.avatar ?? event.toName.charAt(0).toUpperCase(),
       avatarUrl: this.peers.get(key)?.meta.avatarUrl,
-      color: this.peers.get(key)?.meta.color ?? '#a855f7',
+      color: this.peers.get(key)?.meta.color ?? '#8b5cf6',
       total: 0,
       count: 0,
     };
@@ -1232,7 +1232,7 @@ export class VoiceEngine {
       id: randomUid(),
       from: 'Fallou',
       avatar: '',
-      color: '#a855f7',
+      color: '#8b5cf6',
       text,
       at: Date.now(),
       system: true,

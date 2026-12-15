@@ -104,7 +104,7 @@ export default function PrivacyPanel({
         className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-5 pb-8"
         onClick={(e) => e.stopPropagation()}
       >
-        <p className="text-base font-bold text-paper">Privacidade e seus dados</p>
+        <p className="text-base font-semibold text-paper">Privacidade e seus dados</p>
         <p className="mt-1 text-sm text-faint/80">
           Seus direitos pela LGPD: acessar, baixar, corrigir e apagar seus dados.
         </p>
@@ -113,7 +113,7 @@ export default function PrivacyPanel({
           onClick={exportData}
           disabled={exporting}
           data-testid="privacy-export-btn"
-          className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-50"
+          className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95 disabled:opacity-50"
         >
           {exporting ? 'Preparando arquivo…' : 'Baixar meus dados (JSON)'}
         </button>
@@ -127,7 +127,7 @@ export default function PrivacyPanel({
           corrigir dados do perfil, edite na aba Eu.
         </p>
 
-        <h3 className="mt-6 text-sm font-bold text-paper">Empresas que recebem dados</h3>
+        <h3 className="mt-6 text-sm font-semibold text-paper">Empresas que recebem dados</h3>
         <p className="mt-1 text-xs text-faint/70">
           Provedores que processam dados só para o app funcionar. Não vendemos dados pessoais.
         </p>
@@ -141,14 +141,14 @@ export default function PrivacyPanel({
           ))}
         </ul>
 
-        <h3 className="mt-6 text-sm font-bold text-paper">Mensagens de divulgação (marketing)</h3>
+        <h3 className="mt-6 text-sm font-semibold text-paper">Mensagens de divulgação (marketing)</h3>
         <label className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/5 p-3">
           <input
             type="checkbox"
             data-testid="privacy-marketing-consent"
             checked={marketing.granted}
             onChange={toggleMarketing}
-            className="mt-0.5 h-5 w-5 shrink-0 accent-violet-500"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-[#8b5cf6]"
           />
           <span className="text-sm leading-relaxed text-paper">
             Quero receber novidades e divulgações do Fallou.
@@ -161,7 +161,7 @@ export default function PrivacyPanel({
           </span>
         </label>
 
-        <h3 className="mt-6 text-sm font-bold text-paper">Denúncia de direitos autorais</h3>
+        <h3 className="mt-6 text-sm font-semibold text-paper">Denúncia de direitos autorais</h3>
         <p className="mt-1 text-xs leading-relaxed text-faint/80">
           Se alguém publicou sua foto, música, texto ou outra obra sem permissão, denuncie pelo
           perfil ou pela publicação (opção "Denunciar" → "Direitos autorais") ou fale com o
@@ -169,7 +169,7 @@ export default function PrivacyPanel({
           removemos o conteúdo que violar direitos de terceiros.
         </p>
 
-        <h3 className="mt-6 text-sm font-bold text-paper">Responsável e contato de privacidade</h3>
+        <h3 className="mt-6 text-sm font-semibold text-paper">Responsável e contato de privacidade</h3>
         <div className="mt-2 space-y-1 rounded-2xl bg-paper/5 p-3 text-sm text-paper/90">
           {rows([
             ['Empresa', COMPANY_LEGAL_NAME],
@@ -200,7 +200,7 @@ export default function PrivacyPanel({
 
         <button
           onClick={onClose}
-          className="mt-5 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+          className="mt-5 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95"
         >
           Fechar
         </button>

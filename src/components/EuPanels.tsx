@@ -69,7 +69,7 @@ function PanelShell({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">{title}</h1>
+          <h1 className="min-w-0 flex-1 text-lg font-semibold text-paper">{title}</h1>
         </div>
       </header>
       <main className="mx-auto max-w-3xl px-4 pt-4">{children}</main>
@@ -100,7 +100,7 @@ function TierRow({
       <span className="min-w-0 flex-1">
         <span className="block font-bold text-paper">
           {name}
-          {current && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold">Atual</span>}
+          {current && <span className="ml-2 rounded-full bg-brand px-2 py-0.5 text-[11px] font-medium">Atual</span>}
         </span>
         <span className="block text-sm text-faint/80">{desc}</span>
       </span>
@@ -129,7 +129,7 @@ export function SvipPanel({ profile, onClose }: { profile: Profile; onClose: () 
         status nesta tela — não há cobrança real, benefício pago nem item prometido pelo SVIP.
         Molduras, efeitos e selos vêm da loja, dos itens de nível e do Convide e Ganhe.
       </p>
-      <p className="mt-3 text-sm font-bold text-paper">
+      <p className="mt-3 text-sm font-medium text-paper">
         Seu nível: {level} • Tier atual: SVIP {current}
       </p>
       <div className="mt-4 space-y-3">
@@ -166,7 +166,7 @@ export function AristocracyPanel({ profile, onClose }: { profile: Profile; onClo
         Seu título de aristocracia sobe com o Nível de Riqueza — ou seja, com os presentes que você envia nas
         salas. Sem cobrança real.
       </p>
-      <p className="mt-3 text-sm font-bold text-paper">
+      <p className="mt-3 text-sm font-medium text-paper">
         Nível de Riqueza: {wealth} • Título atual: {current > 0 ? ranks[current - 1].name : 'Nenhum ainda'}
       </p>
       <div className="mt-4 space-y-3">
@@ -199,7 +199,7 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
           tarefas diárias da família pagam ouros. Membros de verdade, em outros aparelhos,
           ainda não existem — por enquanto é só você.
         </p>
-        <label className="mt-5 block text-xs font-bold text-faint/70">Nome da família</label>
+        <label className="mt-5 block text-xs font-medium text-faint/70">Nome da família</label>
         <input
           value={name}
           onChange={(e) => setName(e.target.value.slice(0, 30))}
@@ -213,7 +213,7 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
             setFamily(createFamily(name));
           }}
           disabled={name.trim().length < 2}
-          className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+          className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
         >
           Criar família
         </button>
@@ -229,14 +229,14 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
       <div className="rounded-2xl bg-panel p-5 text-center ring-1 ring-paper/10">
         <p className="text-xl font-bold text-paper">{family.name}</p>
         <p className="mt-1 text-sm text-faint/70">
-          Rank: <span className="font-bold text-paper">{rank}</span> • 1 membro
+          Rank: <span className="font-medium text-paper">{rank}</span> • 1 membro
         </p>
         <p className="mt-1 text-xs text-faint/60">
           Presentes recebidos: {giftsValue.toLocaleString('pt-BR')} cristais em valor
         </p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-        <p className="font-bold text-paper">Membros</p>
+        <p className="font-medium text-paper">Membros</p>
         <p className="mt-2 text-sm text-mist">
           {profile.name} (você) — UID {profile.uid}
         </p>
@@ -284,23 +284,23 @@ function FamilyExtras({ uid }: { uid: string }) {
   return (
     <>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-        <p className="font-bold text-paper">Anúncio da família</p>
+        <p className="font-semibold text-paper">Anúncio da família</p>
         <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem(`fallou.family.announce:${uid}`, e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
         <p className="mt-1 text-xs text-faint/60">Por enquanto o anúncio fica só neste aparelho.</p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-        <p className="font-bold text-paper">Tarefas da família de hoje</p>
+        <p className="font-medium text-paper">Tarefas da família de hoje</p>
         <p className="mt-1 text-xs text-faint/70">Medidas pelo seu uso real de hoje — complete as 3 e abra o baú de 30 ouros.</p>
         {tasks.map((t) => (
           <div key={t.label} className="mt-2 flex w-full items-center gap-3 rounded-xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${t.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{t.done ? '✓' : ''}</span>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${t.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{t.done ? '✓' : ''}</span>
             <span className="min-w-0 flex-1">
-              <span className={`block text-sm font-bold ${t.done ? 'text-faint line-through' : 'text-paper'}`}>{t.label}</span>
+              <span className={`block text-sm font-medium ${t.done ? 'text-faint line-through' : 'text-paper'}`}>{t.label}</span>
               <span className="block text-xs text-faint/70">{t.hint}</span>
             </span>
           </div>
         ))}
-        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
+        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-40 active:scale-95">
           {claimed ? 'Baú da família aberto hoje' : `Abrir baú da família: 30 ouros (${doneCount}/${tasks.length})`}
         </button>
         {feedback && <p role="status" className="mt-2 text-sm font-bold text-emerald-300">{feedback}</p>}
@@ -335,7 +335,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
       <div className={`mt-4 flex items-center gap-3 rounded-2xl p-4 ring-1 ${starUntil ? 'bg-amber-500/10 ring-amber-400/50' : 'bg-panel ring-paper/10 opacity-70'}`}>
         <FallouStarMedal size={52} />
         <div className="min-w-0 flex-1">
-          <p className="font-black text-paper">Fallou Star</p>
+          <p className="font-semibold text-paper">Fallou Star</p>
           <p className="text-xs leading-tight text-faint">
             {starUntil
               ? `Selo e medalha ativos até ${new Date(starUntil).toLocaleDateString('pt-BR')}.`
@@ -356,7 +356,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
             </span>
             <p className="mt-2 text-sm font-bold text-paper">{m.name}</p>
             <p className="mt-0.5 text-xs leading-tight text-faint/70">{m.desc}</p>
-            <p className="mt-2 text-xs font-bold text-faint">{m.earned ? 'Conquistada' : 'Bloqueada'}</p>
+            <p className="mt-2 text-xs font-medium text-faint">{m.earned ? 'Conquistada' : 'Bloqueada'}</p>
           </div>
         ))}
       </div>
@@ -509,7 +509,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         </span>
         <button
           onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.')}
-          className="ml-auto rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-2 text-sm font-black text-white shadow-[0_8px_24px_rgba(124,58,237,0.45)] active:scale-95"
+          className="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white active:scale-95"
         >
           + Recarregar
         </button>
@@ -532,7 +532,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
 
       {/* prévia em tempo real */}
       <section className="tab-card mt-4 rounded-[24px] p-4 ring-1 ring-[var(--fallou-border)]">
-        <p className="text-sm font-semibold text-mist">Prévia em Tempo Real{selected ? <> — <span className="font-black text-paper">{selected.name}</span></> : null}</p>
+        <p className="text-sm font-semibold text-mist">Prévia em Tempo Real{selected ? <> — <span className="font-bold text-paper">{selected.name}</span></> : null}</p>
         <div className="mt-2 grid grid-cols-2 gap-3 text-center">
           <div>
             <div className="shop-pedestal flex h-32 items-center justify-center">
@@ -546,17 +546,17 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   frameId={tab === 'frame' ? selected?.id : equipped['frame']}
                 />
               ) : (
-                <span className="text-sm font-bold text-faint">Seu avatar</span>
+                <span className="text-sm font-medium text-faint">Seu avatar</span>
               )}
             </div>
-            <p className="mt-1 font-black text-paper">Seu Avatar</p>
+            <p className="mt-1 font-semibold text-paper">Seu Avatar</p>
             <p className="text-xs text-faint">{profile ? `${profile.name} • UID ${profile.uid}` : ''}</p>
           </div>
           <div>
             <div className="shop-pedestal shop-pedestal-violet flex h-32 items-center justify-center">
               <Pet size={96} accessoryId={tab === 'pet' ? selected?.id : undefined} />
             </div>
-            <p className="mt-1 font-black text-paper">Manequim do Pet</p>
+            <p className="mt-1 font-semibold text-paper">Manequim do Pet</p>
             <p className="text-xs text-faint">Seu mascote, vestido na hora</p>
           </div>
         </div>
@@ -585,7 +585,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 <span className="shop-badge shop-badge-owned">{isEquipped ? 'Vestido' : 'Comprado'}</span>
               )}
               {tab === 'entry' ? (
-                <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-bold text-faint">Carregando prévia...</span>}>
+                <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-medium text-faint">Carregando prévia...</span>}>
                   <EntryEffectPreview effectId={item.id} />
                 </Suspense>
               ) : tab === 'pet' && item.image ? (
@@ -598,21 +598,21 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 </span>
               ) : tab === 'wave' ? (
                 <span className="relative flex h-28 w-full items-center justify-center">
-                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-panel2 text-xs font-bold text-paper">Você</span>
+                  <span className="flex h-12 w-12 items-center justify-center rounded-full bg-panel2 text-xs font-medium text-paper">Você</span>
                   <span className={`wave-preview pointer-events-none absolute h-20 w-20 rounded-full ${item.animClass ?? ''}`} />
                 </span>
               ) : (
                 <span
-                  className={`flex h-28 w-full items-center justify-center rounded-2xl px-2 text-sm font-bold ${tab === 'bubble' ? (item.animClass ?? '') : ''}`}
+                  className={`flex h-28 w-full items-center justify-center rounded-2xl px-2 text-sm font-medium ${tab === 'bubble' ? (item.animClass ?? '') : ''}`}
                   style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
                 >
                   {item.badge}
                 </span>
               )}
-              <p className="shop-name mt-2 line-clamp-2 flex min-h-[29px] w-full items-start justify-center !text-[13px]">{item.name}</p>
-              <p className="shop-desc mt-0.5 line-clamp-2 min-h-[29px] w-full">{item.desc}</p>
+              <p className="shop-name mt-2 line-clamp-2 flex min-h-[28px] w-full items-start justify-center !text-[13px]">{item.name}</p>
+              <p className="shop-desc mt-0.5 line-clamp-2 min-h-[28px] w-full">{item.desc}</p>
               {owned && exp !== undefined && (
-                <p className="mt-1 text-[11px] font-bold text-mist">{remainingLabel(exp)}</p>
+                <p className="mt-1 text-[11px] font-medium text-mist">{remainingLabel(exp)}</p>
               )}
               {timed && (
                 <div className="shop-duration mt-2.5">
@@ -631,7 +631,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 <p className={`shop-price mt-2 ${tab === 'pet' ? '' : 'shop-price-crystal'}`}>
                   <CurrencyIcon kind={tab === 'pet' ? 'gold' : 'crystal'} size={17} />
                   {price.toLocaleString('pt-BR')} {tab === 'pet' ? 'Ouros' : 'Cristais'}
-                  {timed ? <span className="text-[11px] font-bold text-faint">/ {days} {days === 1 ? 'dia' : 'dias'}</span> : null}
+                  {timed ? <span className="text-[11px] font-medium text-faint">/ {days} {days === 1 ? 'dia' : 'dias'}</span> : null}
                 </p>
               )}
               <button
@@ -659,7 +659,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         (1, 3, 7 ou 31 dias); acessórios do pet são permanentes, custam ouros e vestem na hora.
       </p>
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

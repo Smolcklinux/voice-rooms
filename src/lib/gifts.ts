@@ -30,20 +30,20 @@ export const GIFT_CATALOG: GiftDef[] = [
   { id: 'gold-trophy', categories: ['vip'], name: 'Troféu de Ouro', icon: 'crown', price: 599, color: '#f59e0b', badge: 'VIP' },
   { id: 'diamond', categories: ['exclusivos', 'aristocracia', 'casal', 'pet'], name: 'Alianças do Pet', icon: 'diamond', price: 999, color: '#ec4899', video: true, badge: 'Casal', minWealthLevel: 3 },
   { id: 'gold-plane', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Aviãozinho de Ouro', icon: 'rocket', price: 1499, color: '#fbbf24', badge: 'VIP', minWealthLevel: 3 },
-  { id: 'castle', categories: ['exclusivos', 'vip', 'aristocracia', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#a855f7', video: true, badge: 'VIP', minWealthLevel: 3 },
+  { id: 'castle', categories: ['exclusivos', 'vip', 'aristocracia', 'pet'], name: 'Castelo Fallou', icon: 'castle', price: 1999, color: '#8b5cf6', video: true, badge: 'VIP', minWealthLevel: 3 },
   { id: 'royal-crown', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Coroa Real', icon: 'crown', price: 1999, color: '#fbbf24', badge: 'VIP', minWealthLevel: 3 },
   // Presentes Lucky do Gemini (Gabriel, 2026-12-14): retorno FIXO
   // garantido por marcos de combo, sem sorte. Banco: migração 045.
   { id: 'lucky-clover', categories: ['lucky'], name: 'Trevo de Cristal', icon: 'star', price: 10, color: '#22d3ee', badge: 'Lucky', lucky: true },
   { id: 'lucky-star', categories: ['lucky', 'pet'], name: 'Estrela da Sorte', icon: 'star', price: 50, color: '#f59e0b', badge: 'Lucky', lucky: true },
-  { id: 'lucky-chest', categories: ['lucky', 'vip'], name: 'Baú Soberano', icon: 'castle', price: 250, color: '#a855f7', badge: 'Lucky', lucky: true },
+  { id: 'lucky-chest', categories: ['lucky', 'vip'], name: 'Baú Soberano', icon: 'castle', price: 250, color: '#8b5cf6', badge: 'Lucky', lucky: true },
   // 6 presentes EXCLUSIVOS novos (Gabriel, 2026-12-14), arte do Gemini (Gabriel pediu, as SVG ficaram fracas). Preços PROPOSTOS em escada de status, aguardando confirmação.
   // Trava: Aristocracia Lv.3+ nos quatro primeiros e Lv.5+ nos dois
   // mais caros (proposta documentada). O banco só aceita os IDs novos
   // depois da migração 046 (preparada, não aplicada) — sem ela o envio
   // mostra o erro real do banco e nada é debitado.
   { id: 'pet-yacht', categories: ['exclusivos', 'vip', 'pet'], name: 'Iate do Pet', icon: 'car', price: 799, color: '#06b6d4', badge: 'Novo', minWealthLevel: 3 },
-  { id: 'neon-limo', categories: ['exclusivos', 'vip'], name: 'Limousine Neon', icon: 'car', price: 1199, color: '#a855f7', badge: 'Novo', minWealthLevel: 3 },
+  { id: 'neon-limo', categories: ['exclusivos', 'vip'], name: 'Limousine Neon', icon: 'car', price: 1199, color: '#8b5cf6', badge: 'Novo', minWealthLevel: 3 },
   { id: 'gold-helicopter', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Helicóptero de Ouro', icon: 'rocket', price: 1599, color: '#f59e0b', badge: 'Novo', minWealthLevel: 3 },
   { id: 'pet-island', categories: ['exclusivos', 'vip', 'aristocracia', 'casal', 'pet'], name: 'Ilha do Pet', icon: 'castle', price: 2499, color: '#10b981', badge: 'Novo', minWealthLevel: 3 },
   { id: 'sovereign-throne', categories: ['exclusivos', 'vip', 'aristocracia'], name: 'Trono do Soberano', icon: 'crown', price: 2999, color: '#fbbf24', badge: 'Novo', minWealthLevel: 5 },

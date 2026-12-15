@@ -59,14 +59,14 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">Nível de Riqueza</h1>
+          <h1 className="min-w-0 flex-1 text-lg font-semibold text-paper">Nível de Riqueza</h1>
         </div>
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-5">
         <div className="border-b border-paper/10 pb-5 text-center">
           <p className="text-5xl font-bold leading-none text-paper">{info.level}</p>
-          <p className="mt-1.5 text-xs font-bold text-faint">Nível de Riqueza</p>
+          <p className="mt-1.5 text-xs font-medium text-faint">Nível de Riqueza</p>
           <div className="mt-4 h-2 overflow-hidden rounded-full bg-paper/10">
             <div className="h-full rounded-full bg-paper/70" style={{ width: `${info.pct}%` }} />
           </div>
@@ -79,7 +79,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
           </p>
         </div>
 
-        <h2 className="mt-5 text-base font-bold text-paper">Marcos por nível</h2>
+        <h2 className="mt-5 text-base font-semibold text-paper">Marcos por nível</h2>
         <div className="mt-3 grid grid-cols-3 gap-2">
           {MILESTONES.map((p) => {
             const unlocked = info.level >= p.level;
@@ -98,7 +98,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                     </span>
                   )}
                 </span>
-                <p className="mt-2 text-xs font-bold leading-tight text-paper">{p.name}</p>
+                <p className="mt-2 text-xs font-semibold leading-tight text-paper">{p.name}</p>
                 <p className="mt-1 text-[11px] leading-tight text-faint/70">
                   {unlocked ? 'Desbloqueado' : `Desbloqueia Lv${p.level}`}
                 </p>
@@ -112,7 +112,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
           títulos da Aristocracia. Não há cobrança real nem benefício pago nesta versão.
         </p>
 
-        <h2 className="mt-6 text-base font-bold text-paper">Itens de nível</h2>
+        <h2 className="mt-6 text-base font-semibold text-paper">Itens de nível</h2>
         <p className="mt-1 text-xs leading-relaxed text-faint/70">
           Seu nível de atividade: {xpLevel}. Colete aqui — depois de coletar, o item vai para a mochila.
           Moldura coletada vale {LEVEL_FRAME_DAYS} dias.
@@ -127,7 +127,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                 className="flex flex-col items-center rounded-2xl bg-panel p-4 text-center ring-1 ring-paper/10"
               >
                 <span
-                  className="flex h-14 w-full items-center justify-center rounded-xl text-sm font-bold"
+                  className="flex h-14 w-full items-center justify-center rounded-xl text-sm font-medium"
                   style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
                 >
                   {item.badge}
@@ -150,7 +150,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                     }
                   }}
                   disabled={!canCollect}
-                  className="mt-3 w-full rounded-full bg-brand py-2 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                  className="mt-3 w-full rounded-full bg-brand py-2 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                 >
                   {owned ? 'Coletado' : canCollect ? 'Coletar' : `Bloqueado — Nível ${item.unlock.type === 'level' ? item.unlock.level : '?'}`}
                 </button>
@@ -162,7 +162,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
 
       <Celebration data={party} onDone={() => setParty(null)} />
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

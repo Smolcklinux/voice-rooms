@@ -62,14 +62,12 @@ button:active {
   transition: transform 120ms ease, background-color 180ms ease, box-shadow 180ms ease;
 }
 .fallou-chip-active {
-  background: linear-gradient(135deg, var(--fallou-violet), var(--fallou-violet-deep));
-  box-shadow: 0 6px 20px rgba(139, 92, 246, 0.38);
+  background: var(--fallou-violet);
 }
 .fallou-featured {
   background:
     radial-gradient(120% 160% at 0% 0%, rgba(245, 158, 11, 0.2), transparent 52%),
-    radial-gradient(120% 160% at 100% 0%, rgba(139, 92, 246, 0.28), transparent 55%),
-    linear-gradient(135deg, #1a2232, #131924 58%, #171126);
+    linear-gradient(135deg, #1a2232, #131924 58%);
   box-shadow: 0 14px 36px rgba(0, 0, 0, 0.42), 0 0 24px rgba(245, 158, 11, 0.12);
 }
 .fallou-eq {
@@ -81,8 +79,7 @@ button:active {
 .fallou-eq span {
   width: 3px;
   border-radius: 999px;
-  background: linear-gradient(180deg, #22d3ee, var(--fallou-voice));
-  box-shadow: 0 0 8px rgba(6, 182, 212, 0.45);
+  background: var(--fallou-voice);
   animation: fallou-eq-bounce 0.9s ease-in-out infinite alternate;
   transform-origin: center;
 }
@@ -98,7 +95,7 @@ button:active {
   to { transform: scaleY(1); opacity: 1; }
 }
 .fallou-online-dot {
-  box-shadow: 0 0 0 2px #0b0e14, 0 0 10px rgba(16, 185, 129, 0.8);
+  box-shadow: 0 0 0 2px #0b0e14;
 }
 @media (prefers-reduced-motion: reduce) {
   .fallou-eq span {
@@ -194,7 +191,7 @@ button:active {
 }
 .wave-ring-arco-iris {
   border: 3px solid transparent;
-  background: conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #a855f7, #ef4444) border-box;
+  background: conic-gradient(#ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444) border-box;
   -webkit-mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#fff 0 0) padding-box, linear-gradient(#fff 0 0);
@@ -441,7 +438,7 @@ button:active {
   width: 90%;
   aspect-ratio: 1.6;
   transform: translate(-50%, -50%);
-  background: radial-gradient(ellipse, rgba(168, 85, 247, 0.45), transparent 70%);
+  background: radial-gradient(ellipse, rgba(139, 92, 246, 0.45), transparent 70%);
 }
 
 .fx-road {
@@ -968,7 +965,7 @@ button:active {
 
 /* Moldura estática (molduras antigas sem animação): anel na cor do item. */
 .avatar-frame-static {
-  box-shadow: 0 0 0 3px var(--frame-color, #a855f7);
+  box-shadow: 0 0 0 3px var(--frame-color, #8b5cf6);
 }
 
 /* Moldura fofa: rosa, pulsa como coração. */
@@ -1013,7 +1010,7 @@ button:active {
   position: absolute;
   inset: 0;
   border-radius: 9999px;
-  background: conic-gradient(from 0deg, #ef4444, #f59e0b, #10b981, #3b82f6, #a855f7, #ef4444);
+  background: conic-gradient(from 0deg, #ef4444, #f59e0b, #10b981, #3b82f6, #8b5cf6, #ef4444);
   animation: frame-spin 4s linear infinite;
 }
 
@@ -1194,7 +1191,7 @@ button {
 /* TAG do Oficial/Dono: gradiente dourado + cores do app, mudando de cor
    + brilho forte pulsando — a TAG mais chamativa da sala. */
 .chat-tag-dono {
-  background: linear-gradient(90deg, #f59e0b, #a855f7, #ec4899, #22d3ee, #f59e0b);
+  background: linear-gradient(90deg, #f59e0b, #8b5cf6, #ec4899, #22d3ee, #f59e0b);
   background-size: 200% 100%;
   animation: chat-tag-shift 2.5s linear infinite, chat-tag-glow-strong 1.6s ease-in-out infinite;
 }
@@ -1289,7 +1286,7 @@ button {
 .gift3d-halo {
   position: absolute; left: 50%; top: 44%; width: 72%; aspect-ratio: 1;
   transform: translate(-50%, -50%);
-  background: radial-gradient(circle, var(--gift-color, #a855f7) 0%, transparent 62%);
+  background: radial-gradient(circle, var(--gift-color, #8b5cf6) 0%, transparent 62%);
   opacity: .34; filter: blur(6px);
   animation: gift3d-halo-pulse 2.6s ease-in-out infinite;
 }
@@ -1306,16 +1303,16 @@ button {
 }
 .gift3d-orbit {
   position: absolute; left: 50%; top: 46%; border-radius: 999px;
-  border: 2px solid color-mix(in srgb, var(--gift-color, #a855f7) 72%, white);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--gift-color, #a855f7) 55%, transparent);
+  border: 2px solid color-mix(in srgb, var(--gift-color, #8b5cf6) 72%, white);
+  box-shadow: 0 0 14px color-mix(in srgb, var(--gift-color, #8b5cf6) 55%, transparent);
   transform-style: preserve-3d; pointer-events: none;
 }
 .gift3d-orbit-a { width: min(62%, 340px); aspect-ratio: 1; animation: gift3d-orbit-a 5.2s linear infinite; }
 .gift3d-orbit-b { width: min(76%, 420px); aspect-ratio: 1; opacity: .55; animation: gift3d-orbit-b 7.6s linear infinite reverse; }
 .gift3d-orbit i {
   position: absolute; top: -6px; left: 50%; width: 11px; height: 11px; border-radius: 999px;
-  background: radial-gradient(circle at 32% 30%, #fff, var(--gift-color, #a855f7) 62%, rgba(0,0,0,.45));
-  box-shadow: 0 0 12px var(--gift-color, #a855f7);
+  background: radial-gradient(circle at 32% 30%, #fff, var(--gift-color, #8b5cf6) 62%, rgba(0,0,0,.45));
+  box-shadow: 0 0 12px var(--gift-color, #8b5cf6);
 }
 @keyframes gift3d-orbit-a {
   from { transform: translate(-50%, -50%) rotateX(72deg) rotateZ(0deg); }
@@ -1331,11 +1328,11 @@ button {
 }
 .gift3d-body {
   position: relative; transform-style: preserve-3d; will-change: transform;
-  filter: drop-shadow(0 14px 16px rgba(0,0,0,.5)) drop-shadow(0 0 22px color-mix(in srgb, var(--gift-color, #a855f7) 45%, transparent));
+  filter: drop-shadow(0 14px 16px rgba(0,0,0,.5)) drop-shadow(0 0 22px color-mix(in srgb, var(--gift-color, #8b5cf6) 45%, transparent));
 }
 .gift3d-art {
   display: block; object-fit: cover; border-radius: 28px;
-  box-shadow: 0 24px 44px rgba(0,0,0,.55), 0 0 0 1px color-mix(in srgb, var(--gift-color, #a855f7) 55%, white);
+  box-shadow: 0 24px 44px rgba(0,0,0,.55), 0 0 0 1px color-mix(in srgb, var(--gift-color, #8b5cf6) 55%, white);
 }
 .gift3d-sheen {
   position: absolute; inset: -6% -14%; pointer-events: none; mix-blend-mode: screen;
@@ -1348,7 +1345,7 @@ button {
   transform: translate(-50%, -50%); border-radius: 999px;
   background:
     radial-gradient(ellipse at 50% 32%, rgba(255,255,255,.5), transparent 55%),
-    linear-gradient(color-mix(in srgb, var(--gift-color, #a855f7) 62%, #1c2534), #101623 78%);
+    linear-gradient(color-mix(in srgb, var(--gift-color, #8b5cf6) 62%, #1c2534), #101623 78%);
   box-shadow: 0 10px 22px rgba(0,0,0,.55), inset 0 2px 3px rgba(255,255,255,.45), inset 0 -6px 10px rgba(0,0,0,.55);
 }
 .gift3d-shadow {
@@ -1606,7 +1603,7 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
   radial-gradient(circle at 88% 40%, rgba(244,114,182,.8) 0 2px, transparent 3px);
   animation: fx-hearts-rise 2.4s ease-in-out infinite; }
 .frame-fx-pulso-neon::before { content:''; position:absolute; inset:6%; border-radius:50%;
-  background: conic-gradient(from 0deg, transparent 0 70%, rgba(34,211,238,.85) 82%, transparent 92%, rgba(168,85,247,.85) 100%);
+  background: conic-gradient(from 0deg, transparent 0 70%, rgba(34,211,238,.85) 82%, transparent 92%, rgba(139,92,246,.85) 100%);
   -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   mask: radial-gradient(farthest-side, transparent calc(100% - 3px), #000 calc(100% - 2px));
   animation: frame-spin 7s linear infinite; }
@@ -1913,7 +1910,7 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 .shop-badge {
   position: absolute; top: 6px; right: 6px; z-index: 10;
   border-radius: 7px; padding: 2px 6px;
-  font-size: 8px; font-weight: 900; letter-spacing: .04em; text-transform: uppercase; line-height: 1.25;
+  font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; line-height: 1.25;
 }
 .shop-badge-owned { right: auto; left: 6px; background: rgba(16,185,129,.92); color: #fff; }
 .shop-check {
@@ -1923,18 +1920,18 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
   background: linear-gradient(135deg, #fbbf24, #f59e0b); color: #0b0e14;
   box-shadow: 0 4px 12px rgba(245,158,11,.55);
 }
-.shop-name { font-size: 12px; font-weight: 900; line-height: 1.2; color: #eef1f6; }
+.shop-name { font-size: 12px; font-weight: 700; line-height: 1.2; color: #eef1f6; }
 .shop-desc { font-size: 11px; line-height: 1.3; color: rgba(180,190,205,.78); }
 .shop-price {
   display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  min-height: 20px; font-size: 12px; font-weight: 900; color: #fde68a; white-space: nowrap;
+  min-height: 20px; font-size: 12px; font-weight: 700; color: #fde68a; white-space: nowrap;
 }
 .shop-price-crystal { color: #a5f3fc; }
 .shop-buy {
   display: flex; align-items: center; justify-content: center; gap: 6px;
   width: 100%; margin-top: auto; border-radius: 14px; padding: 10px 8px;
-  font-size: 13px; font-weight: 900; color: #fff;
-  background: linear-gradient(90deg, #7c3aed, #6d28d9);
+  font-size: 13px; font-weight: 600; color: #fff;
+  background: linear-gradient(90deg, #7c3aed, #7c3aed);
   box-shadow: 0 8px 20px rgba(124,58,237,.4);
   transition: transform .14s ease;
 }
@@ -1942,27 +1939,27 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 .shop-buy-worn { background: rgba(16,185,129,.85); box-shadow: 0 8px 20px rgba(16,185,129,.32); }
 .shop-tab {
   flex-shrink: 0; display: inline-flex; align-items: center; gap: 6px;
-  border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 800;
+  border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 500;
   color: #aeb9ca; background: rgba(19,25,36,.85);
   box-shadow: inset 0 0 0 1px var(--fallou-border);
   transition: transform .14s ease;
 }
 .shop-tab:active { transform: scale(.95); }
 .shop-tab-active {
-  color: #fff; background: linear-gradient(90deg, #7c3aed, #6d28d9);
+  color: #fff; background: linear-gradient(90deg, #7c3aed, #7c3aed);
   box-shadow: 0 8px 20px rgba(124,58,237,.42), inset 0 1px 0 rgba(255,255,255,.22);
 }
 .shop-balance {
   display: inline-flex; align-items: center; gap: 6px;
   border-radius: 999px; padding: 6px 12px 6px 8px;
   background: rgba(19,25,36,.9); box-shadow: inset 0 0 0 1px var(--fallou-border);
-  font-size: 13px; font-weight: 900; color: #eef1f6; white-space: nowrap;
+  font-size: 13px; font-weight: 700; color: #eef1f6; white-space: nowrap;
 }
 .shop-duration {
   display: flex; width: 100%; overflow: hidden; border-radius: 12px; padding: 4px;
   background: rgba(7,10,16,.72); box-shadow: inset 0 0 0 1px var(--fallou-border);
 }
-.shop-duration button { flex: 1; border-radius: 9px; padding: 6px 0; font-size: 12px; font-weight: 800; color: #8b97ab; }
+.shop-duration button { flex: 1; border-radius: 9px; padding: 6px 0; font-size: 12px; font-weight: 500; color: #8b97ab; }
 .shop-duration button.shop-duration-on { background: #26334a; color: #fff; box-shadow: 0 4px 10px rgba(0,0,0,.35); }
 @media (prefers-reduced-motion: reduce) {
   .shop-card, .shop-buy, .shop-tab { transition: none; }

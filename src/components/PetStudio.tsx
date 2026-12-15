@@ -386,13 +386,13 @@ export default function PetStudio({
             <Icon name="chevronLeft" size={26} />
           </button>
           <div className="text-center">
-            <h1 className="text-2xl font-black text-paper">Editar Pet</h1>
+            <h1 className="text-2xl font-bold text-paper">Editar Pet</h1>
             <p className="mt-0.5 text-sm text-faint">Personalize o seu mascote oficial</p>
           </div>
           <button
             onClick={onOpenShop}
             data-testid="pet-studio-shop"
-            className="flex items-center gap-1.5 rounded-full bg-solargold/15 px-3.5 py-2 text-sm font-black text-solargoldsoft ring-1 ring-solargold/50 active:scale-95"
+            className="flex items-center gap-1.5 rounded-full bg-solargold/15 px-3.5 py-2 text-sm font-semibold text-solargoldsoft ring-1 ring-solargold/50 active:scale-95"
           >
             <Icon name="store" size={16} /> Loja
           </button>
@@ -400,7 +400,7 @@ export default function PetStudio({
 
         {/* palco do pet: limpo, igual à grade aprovada — fundo escuro
             elegante, só um brilho discreto e estático atrás do pet */}
-        <section className="pet-studio-stage mt-3 flex flex-col items-center overflow-hidden rounded-[28px] px-4 pb-5 pt-6 ring-1 ring-paper/10">
+        <section className="pet-studio-stage mt-3 flex flex-col items-center overflow-hidden rounded-3xl px-4 pb-5 pt-6 ring-1 ring-paper/10">
           <div
             className="pointer-events-none absolute inset-x-10 top-2 h-48 rounded-full opacity-40 blur-3xl"
             style={{ background: `radial-gradient(circle, ${aura}2e, transparent 70%)` }}
@@ -478,7 +478,7 @@ export default function PetStudio({
             </div>
           </div>
           <div className="pet-studio-pedestal" />
-          <p className="relative z-[1] mt-6 rounded-full bg-panel/90 px-4 py-1.5 text-sm font-bold text-paper ring-1 ring-paper/15">
+          <p className="relative z-[1] mt-6 rounded-full bg-panel/90 px-4 py-1.5 text-sm font-semibold text-paper ring-1 ring-paper/15">
             Mascote Oficial • <span style={{ color: shownPet.color }}>{shownPet.name}</span>
           </p>
         </section>
@@ -504,7 +504,7 @@ export default function PetStudio({
                 >
                   <img src={PET_IMAGES[pet.id]} alt="" draggable={false} className="h-full w-full object-cover" />
                 </span>
-                <span className={`text-[11px] font-bold ${active ? 'text-paper' : 'text-mist'}`}>{pet.name}</span>
+                <span className={`text-[11px] font-semibold ${active ? 'text-paper' : 'text-mist'}`}>{pet.name}</span>
                 {active && <Icon name="check" size={13} style={{ color: pet.color }} />}
               </button>
             );
@@ -555,10 +555,10 @@ export default function PetStudio({
                     decoding="async"
                     className={`mx-auto h-14 w-14 object-contain ${item.animClass ?? ''}`}
                   />
-                  <span className="shop-name mt-1 line-clamp-2 flex min-h-[29px] w-full items-start justify-center">{item.name}</span>
+                  <span className="shop-name mt-1 line-clamp-2 flex min-h-[28px] w-full items-start justify-center">{item.name}</span>
                   <span className="shop-price mt-auto pt-1">
                     {has ? (
-                      <span className="text-[11px] font-bold text-faint">{equipped ? 'Equipado' : 'Toque para vestir'}</span>
+                      <span className="text-[11px] font-semibold text-faint">{equipped ? 'Equipado' : 'Toque para vestir'}</span>
                     ) : (
                       <><CurrencyIcon kind="gold" size={16} /> {price.toLocaleString('pt-BR')}</>
                     )}
@@ -581,7 +581,7 @@ export default function PetStudio({
         <section className="mt-3 flex items-center gap-3 rounded-2xl bg-panel/70 px-4 py-3 ring-1 ring-paper/10">
           <p className="text-xs font-semibold text-faint">Onde seu pet aparece:</p>
           {(['Perfil', 'Sala', 'Planeta'] as const).map((where) => (
-            <span key={where} className="flex items-center gap-1.5 text-sm font-bold text-paper">
+            <span key={where} className="flex items-center gap-1.5 text-sm font-medium text-paper">
               <Pet size={30} accessoryIds={draft} aura={aura} petId={displayPet} /> {where}
             </span>
           ))}
@@ -590,13 +590,13 @@ export default function PetStudio({
         <button
           onClick={save}
           data-testid="pet-studio-save"
-          className="mt-4 w-full rounded-2xl bg-gradient-to-r from-solargold to-[#d97706] py-4 text-base font-black text-white shadow-[0_12px_30px_rgba(245,158,11,0.45)] active:scale-[0.98]"
+          className="mt-4 w-full rounded-2xl bg-solargold py-4 text-base font-semibold text-white active:scale-[0.98]"
         >
           Salvar e Equipar
         </button>
       </div>
       {toast && (
-        <p className="fixed inset-x-4 bottom-6 z-[60] mx-auto max-w-md rounded-2xl bg-panel px-4 py-3 text-center text-sm font-bold text-paper shadow-2xl ring-1 ring-brand/40">
+        <p className="fixed inset-x-4 bottom-6 z-[60] mx-auto max-w-md rounded-2xl bg-panel px-4 py-3 text-center text-sm font-medium text-paper shadow-2xl ring-1 ring-brand/40">
           {toast}
         </p>
       )}

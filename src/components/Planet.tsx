@@ -407,7 +407,7 @@ export default function Planet({
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <Pet size={42} />
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-2xl font-extrabold leading-tight text-paper">Planeta</h1>
+            <h1 className="truncate text-2xl font-bold leading-tight text-paper">Planeta</h1>
             <p className="truncate text-xs text-faint/70">
               {myPet ? `Seu universo é o do pet ${myPet.name}` : 'Encontre sua turma ao vivo'}
             </p>
@@ -439,7 +439,7 @@ export default function Planet({
                 placeholder="Buscar por nome ou UID"
                 autoFocus
                 enterKeyHint="search"
-                className="min-w-0 flex-1 bg-transparent text-sm font-bold text-paper outline-none placeholder:text-faint/50"
+                className="min-w-0 flex-1 bg-transparent text-sm font-medium text-paper outline-none placeholder:text-faint/50"
                 aria-label="Buscar usuário por nome ou UID"
               />
               {searchQuery && (
@@ -460,7 +460,7 @@ export default function Planet({
         {/* Fatia 6 — resultados da busca: foto, nome e UID; tocar abre o perfil. */}
         {showSearch && searchQuery.trim().length >= 2 && (
           <div className="mb-4 rounded-3xl bg-panel p-3 ring-1 ring-paper/10">
-            <p className="px-2 pb-2 pt-1 text-xs font-bold uppercase tracking-wide text-faint/60">
+            <p className="px-2 pb-2 pt-1 text-xs font-medium text-faint/60">
               Usuários
             </p>
             {searching ? (
@@ -483,7 +483,7 @@ export default function Planet({
                     >
                       <AvatarBadge name={c.name} color={c.color} size={44} imageUrl={c.avatarUrl} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center gap-1 truncate text-sm font-bold text-paper">
+                        <span className="flex items-center gap-1 truncate text-sm font-medium text-paper">
                           <span className="min-w-0 truncate">{displayName(c.uid, c.name)}</span>
                           <AdminBadges uid={c.uid} size={13} />
                           <FallouStarIcon until={c.starUntil} size={15} />
@@ -514,7 +514,7 @@ export default function Planet({
                 data-testid={`planet-quick-${key}`}
                 onClick={() => setQuickFilter(key)}
                 aria-pressed={active}
-                className={`fallou-chip flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-bold ring-1 active:scale-95 ${
+                className={`fallou-chip flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium ring-1 active:scale-95 ${
                   active
                     ? 'fallou-chip-active text-paper ring-brand/60'
                     : 'bg-panel text-mist ring-paper/15'
@@ -526,7 +526,7 @@ export default function Planet({
                 )}
                 {label}
                 {count !== null && (
-                  <span className={`rounded-full px-1.5 py-0.5 text-[10px] leading-none ${active ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-faint'}`}>
+                  <span className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none ${active ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-faint'}`}>
                     {count}
                   </span>
                 )}
@@ -538,10 +538,10 @@ export default function Planet({
         {/* globo: céu estrelado + bolhas em órbita */}
         <div
           ref={globeRef}
-          className="relative h-[430px] cursor-grab touch-pan-y select-none overflow-hidden rounded-[28px] ring-1 ring-paper/10 active:cursor-grabbing"
+          className="relative h-[430px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
           style={{
             background:
-              'radial-gradient(circle at 50% 48%, rgba(139,92,246,0.28) 0%, rgba(37,99,235,0.12) 34%, transparent 62%), radial-gradient(ellipse 90% 70% at 50% 45%, #211a38 0%, #131924 58%, #0b0e14 100%)',
+              'radial-gradient(circle at 50% 48%, rgba(139,92,246,0.14) 0%, transparent 58%), radial-gradient(ellipse 90% 70% at 50% 45%, #171e2c 0%, #131924 58%, #0b0e14 100%)',
             boxShadow: 'inset 0 0 70px rgba(6,182,212,0.08), 0 18px 42px rgba(0,0,0,0.34)',
           }}
           onPointerDown={(e) => {
@@ -605,14 +605,14 @@ export default function Planet({
           ) : totallyEmpty ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
               <Pet size={72} />
-              <p className="mt-3 font-bold text-paper">Ninguém por aqui ainda</p>
+              <p className="mt-3 font-medium text-paper">Ninguém por aqui ainda</p>
               <p className="mt-1 text-sm text-faint/60">
                 Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a
                 primeira.
               </p>
               <button
                 onClick={onGoFesta}
-                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
               >
                 Criar minha sala
               </button>
@@ -620,7 +620,7 @@ export default function Planet({
           ) : filteredEmpty ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
               <Pet size={72} />
-              <p className="mt-3 font-bold text-paper">Você está em um planeta árido</p>
+              <p className="mt-3 font-medium text-paper">Você está em um planeta árido</p>
               <p className="mt-1 text-sm leading-relaxed text-faint/60">
                 {quickFilter === 'same-pet'
                   ? profile.petId
@@ -635,7 +635,7 @@ export default function Planet({
                   if (quickFilter !== 'all') setQuickFilter('all');
                   else openFilter();
                 }}
-                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
               >
                 {quickFilter !== 'all' ? 'Ver todos' : 'Mudar filtros'}
               </button>
@@ -685,12 +685,12 @@ export default function Planet({
                       </span>
                     )}
                   </span>
-                  <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-bold text-paper">
+                  <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-medium text-paper">
                     <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
                     <AdminBadges uid={u.uid} size={11} />
                     <FallouStarIcon until={u.starUntil} size={13} />
                   </span>
-                  <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-gradient-to-r from-branddeep to-voicecyan px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-paper/20">
+                  <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-paper ring-1 ring-paper/20">
                     <Icon name="sparkles" size={10} />
                     {compat}%{pet ? ` ${pet.name}` : ''}
                   </span>
@@ -714,7 +714,7 @@ export default function Planet({
                 )}
               </span>
               <div className="min-w-0 flex-1">
-                <p className="flex min-w-0 items-center gap-1.5 font-extrabold text-paper">
+                <p className="flex min-w-0 items-center gap-1.5 font-bold text-paper">
                   <span className="truncate">{displayName(featured.uid, featured.name)}</span>
                   <AdminBadges uid={featured.uid} size={14} />
                   <FallouStarIcon until={featured.starUntil} size={16} />
@@ -741,13 +741,13 @@ export default function Planet({
             <div className="mt-4 grid grid-cols-2 gap-3">
               <button
                 onClick={() => setSelected(featured)}
-                className="rounded-2xl bg-panel2 py-3 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+                className="rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
               >
                 Perfil
               </button>
               <button
                 onClick={() => (featuredRoom ? joinRoom(featuredRoom) : onGoFesta())}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-brand to-branddeep py-3 text-sm font-extrabold text-paper shadow-[0_8px_24px_rgba(139,92,246,0.35)] active:scale-95"
+                className="flex items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
               >
                 {featuredRoom ? 'Ir para Sala' : 'Ver salas'}
                 <Icon name="arrowRight" size={17} />
@@ -763,7 +763,7 @@ export default function Planet({
           ) : (
             <>
               Online agora{' '}
-              <span className="text-base font-bold text-paper">{onlineVisible.length}</span>
+              <span className="text-base font-semibold text-paper">{onlineVisible.length}</span>
             </>
           )}
         </p>
@@ -780,7 +780,7 @@ export default function Planet({
               key={key}
               data-testid={`planet-tab-${key}`}
               onClick={() => setTab(key)}
-              className={`fallou-chip flex-1 rounded-full py-2 text-sm font-bold active:scale-95 ${
+              className={`fallou-chip flex-1 rounded-full py-2 text-sm font-medium active:scale-95 ${
                 tab === key ? 'fallou-chip-active text-paper' : 'text-faint/60'
               }`}
             >
@@ -803,16 +803,16 @@ export default function Planet({
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-voicecyan/15 text-voicecyan ring-1 ring-voicecyan/25">
               <Icon name="globe" size={22} />
             </span>
-            <span className="mt-3 block text-base font-bold text-paper">Chamada de Voz</span>
+            <span className="mt-3 block text-base font-semibold text-paper">Chamada de Voz</span>
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Entrar numa sala pública aberta
             </span>
-            <span className="mt-3 block text-xs font-bold text-mist">
+            <span className="mt-3 block text-xs font-medium text-mist">
               {liveRooms.length === 0
                 ? 'Nenhuma sala com gente agora'
                 : `${liveRooms.length} ${liveRooms.length === 1 ? 'sala com gente agora' : 'salas com gente agora'}`}
             </span>
-            <span className="mt-2 inline-block rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">
               Iniciar
             </span>
           </button>
@@ -823,16 +823,16 @@ export default function Planet({
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-hotrose/15 ring-1 ring-hotrose/25">
               <GiftIcon icon="heart" color="#ec4899" size={24} />
             </span>
-            <span className="mt-3 block text-base font-bold text-paper">Alma gêmea</span>
+            <span className="mt-3 block text-base font-semibold text-paper">Alma gêmea</span>
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Fale com a sala mais compatível com você
             </span>
-            <span className="mt-3 block text-xs font-bold text-mist">
+            <span className="mt-3 block text-xs font-medium text-mist">
               {compatRooms === 0
                 ? 'Nenhuma sala compatível'
                 : `${compatRooms} ${compatRooms === 1 ? 'sala compatível' : 'salas compatíveis'}`}
             </span>
-            <span className="mt-2 inline-block rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-1.5 text-xs font-bold text-paper">
+            <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">
               Iniciar
             </span>
           </button>
@@ -845,7 +845,7 @@ export default function Planet({
             <Icon name="users" size={22} />
           </span>
           <span className="flex-1">
-            <span className="block text-base font-bold text-paper">Sala de Voz</span>
+            <span className="block text-base font-semibold text-paper">Sala de Voz</span>
             <span className="block text-xs text-faint/70">Ver todas as salas e criar a sua</span>
           </span>
         </button>
@@ -859,10 +859,10 @@ export default function Planet({
             <Icon name="dice" size={22} />
           </span>
           <span className="flex-1">
-            <span className="block text-base font-bold text-paper">Games</span>
+            <span className="block text-base font-semibold text-paper">Games</span>
             <span className="block text-xs text-faint/70">Ludo e mais jogos na Festa</span>
           </span>
-          <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-bold text-paper">Jogar</span>
+          <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">Jogar</span>
         </button>
 
         {notice && (
@@ -870,7 +870,7 @@ export default function Planet({
             <p className="text-sm leading-relaxed text-paper">{notice}</p>
             <button
               onClick={onGoFesta}
-              className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
             >
               Ir para a Festa
             </button>
@@ -895,7 +895,7 @@ export default function Planet({
             className="absolute bottom-0 left-0 right-0 mx-auto max-h-[85vh] max-w-3xl overflow-y-auto rounded-t-3xl bg-panel px-5 pb-8 pt-4 animate-pop-in"
           >
             <div className="flex items-center justify-between">
-              <h2 className="text-lg font-bold text-paper">Filtrar usuário(a)</h2>
+              <h2 className="text-lg font-semibold text-paper">Filtrar usuário(a)</h2>
               <button
                 onClick={() => setShowFilter(false)}
                 aria-label="Fechar filtros"
@@ -905,15 +905,15 @@ export default function Planet({
               </button>
             </div>
 
-            <p className="mt-5 text-sm font-bold text-faint/80">Tipos de filtro</p>
+            <p className="mt-5 text-sm font-medium text-faint/80">Tipos de filtro</p>
             <div className="mt-2 flex gap-2">
-              <span className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/15 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/40">
+              <span className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/15 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/40">
                 <Icon name="heart" size={16} />
                 Compatibilidade
               </span>
             </div>
 
-            <p className="mt-5 text-sm font-bold text-faint/80">Gênero</p>
+            <p className="mt-5 text-sm font-medium text-faint/80">Gênero</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
               {(
                 [
@@ -933,7 +933,7 @@ export default function Planet({
                   }`}
                 >
                   <Icon name={icon} size={22} />
-                  <span className="text-sm font-bold">{label}</span>
+                  <span className="text-sm font-medium">{label}</span>
                 </button>
               ))}
             </div>
@@ -947,7 +947,7 @@ export default function Planet({
                 setShowFilter(false);
               }}
               data-testid="filter-apply"
-              className="mt-6 w-full rounded-full bg-brand py-3.5 text-sm font-bold uppercase tracking-wide text-paper active:scale-95"
+              className="mt-6 w-full rounded-2xl bg-brand py-3.5 text-sm font-semibold text-paper active:scale-95"
             >
               Concluído
             </button>
@@ -969,7 +969,7 @@ export default function Planet({
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

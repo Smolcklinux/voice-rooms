@@ -153,7 +153,7 @@ function VideoTile({
     <div className="relative w-full">
       {peer.speaking && (
         <span
-          className="pointer-events-none absolute inset-0 transition-all duration-150 ease-linear"
+          className="pointer-events-none absolute inset-0 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-linear"
           style={{
             transform: `scale(${1 + (peer.audioLevel ?? 0) * 0.18})`,
             opacity: 0.45 + (peer.audioLevel ?? 0) * 0.55,
@@ -169,7 +169,7 @@ function VideoTile({
       <button
         onClick={onSelect}
         aria-label={peer.meta.name}
-        className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-all duration-300 ${
+        className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-[background-color,border-color,color,opacity,transform] duration-300 ${
           peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
         } ${selected ? 'ring-brand' : ''}`}
         style={{ background: peer.meta.color + '33' }}
@@ -218,7 +218,7 @@ function StaffChatTag({ uid, roomOwnerUid, displayTag }: { uid?: string; roomOwn
   if (!tag) return null;
   return (
     <span
-      className={`${tag.tagClass} mr-1.5 inline-flex items-center rounded-full px-1.5 py-px align-middle text-[10px] font-black uppercase tracking-wide text-white`}
+      className={`${tag.tagClass} mr-1.5 inline-flex items-center rounded-full px-1.5 py-px align-middle text-[11px] font-semibold uppercase tracking-wide text-white`}
     >
       <Icon name={tag.medal} size={10} className="mr-0.5 shrink-0" />
       {tag.label}
@@ -244,7 +244,7 @@ function LuckyReturnBurst({ amount, pending, milestone, giftId, name, mine }: {
   }, [amount]);
   return (
     <div className="pointer-events-none fixed inset-x-0 top-[34%] z-[76] flex justify-center" aria-live="polite">
-      <span className="lucky-return-burst relative flex flex-col items-center rounded-[28px] bg-inkdeep/92 px-7 py-4 text-center shadow-[0_0_48px_rgba(245,158,11,0.7)] ring-2 ring-solargold">
+      <span className="lucky-return-burst relative flex flex-col items-center rounded-3xl bg-inkdeep/92 px-7 py-4 text-center shadow-[0_0_48px_rgba(245,158,11,0.7)] ring-2 ring-solargold">
         <span className="lucky-coin-rain" aria-hidden="true" />
         <span className="relative flex items-end justify-center">
           <img src={GIFT_ART[giftId]} alt="" className="h-20 w-20 rounded-2xl object-contain" />
@@ -1212,7 +1212,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             giftId: event.giftId,
             giftName: event.giftName,
             icon: event.icon,
-            color: def?.color ?? '#a855f7',
+            color: def?.color ?? '#8b5cf6',
             price: event.price * (event.qty ?? 1),
             fromName: event.fromName,
             at: event.at,
@@ -1250,7 +1250,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           id: `gift-combo-${key}`,
           from: event.fromName,
           avatar: event.fromAvatar,
-          color: def?.color ?? '#a855f7',
+          color: def?.color ?? '#8b5cf6',
           text: `mandou ${c.count > 1 ? `${c.count}× ` : ''}${event.giftName} para ${event.toName}`,
           at: now,
           system: true,
@@ -2296,7 +2296,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const cur = byUid.get(g.toUid) ?? {
         uid: g.toUid,
         name: g.toName,
-        color: '#a855f7',
+        color: '#8b5cf6',
         total: 0,
         count: 0,
       };
@@ -2635,11 +2635,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="flex h-14 w-14 items-center justify-center rounded-full bg-paper/10 text-paper">
           <Icon name="close" size={28} />
         </div>
-        <h2 className="mt-4 text-xl font-bold text-paper">Não foi possível entrar na sala</h2>
+        <h2 className="mt-4 text-xl font-semibold text-paper">Não foi possível entrar na sala</h2>
         <p className="mt-2 max-w-sm text-sm text-faint/70">{error}</p>
         <button
           onClick={onLeave}
-          className="mt-6 rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95"
+          className="mt-6 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95"
         >
           Voltar ao lobby
         </button>
@@ -2676,7 +2676,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={toggleFollow}
-            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${
+            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium ring-1 active:scale-95 ${
               following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-brand'
             }`}
             aria-label={following ? 'Deixar de seguir esta sala' : 'Seguir esta sala'}
@@ -2686,22 +2686,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={() => setShowRank(true)}
-            className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/20 active:scale-95"
+            className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/20 active:scale-95"
             aria-label={`Calor da sala: ${heat} (${heatLabel}) — tocar para ver o rank`}
           >
             <Icon name="flame" size={14} className="text-orange-400" />
             {heat.toLocaleString('pt-BR')}
           </button>
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 py-1.5 text-xs font-black text-paper ring-1 ring-brand/50" title="Nível da sala">
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 py-1.5 text-xs font-semibold text-paper ring-1 ring-brand/50" title="Nível da sala">
             Lv.{Math.min(10, 1 + Math.floor(giftCoinsSession / 500))}
           </span>
           {wealthHour[0] && (
-            <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-bold text-amber-200 ring-1 ring-amber-400/50" title="Top 1 da hora">
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50" title="Top 1 da hora">
               <Icon name="crown" size={13} /> {wealthHour[0].name}
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
-            <button onClick={claimTreasure} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-black text-inkdeep active:scale-95">
+            <button onClick={claimTreasure} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-semibold text-inkdeep active:scale-95">
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
@@ -2729,7 +2729,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <Icon name="mic" size={20} />
             </div>
             <div>
-              <p className="font-bold text-paper">Entrando na sala...</p>
+              <p className="font-medium text-paper">Entrando na sala...</p>
               <p className="text-sm text-faint/60">Conectando com os participantes.</p>
             </div>
           </div>
@@ -2739,7 +2739,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {audioBlocked.size > 0 && (
           <button
             onClick={unlockAllAudio}
-            className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-bold text-mist ring-1 ring-paper/30 active:scale-[0.99]"
+            className="mt-3 flex w-full items-center justify-center gap-2 rounded-2xl bg-paper/10 px-4 py-3 text-sm font-medium text-mist ring-1 ring-paper/30 active:scale-[0.99]"
           >
             <Icon name="volume" size={18} />
             O navegador bloqueou o som — toque aqui para ativar o áudio
@@ -2754,7 +2754,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             aria-label="Fechar Modo Cinema"
           >
             <Icon name="close" size={20} />
-            <span className="text-[10px] font-bold leading-tight">Fechar<br />cinema</span>
+            <span className="text-[11px] font-medium leading-tight">Fechar<br />cinema</span>
           </button>
         )}
         {cinemaMode && (
@@ -2762,8 +2762,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             {/* cabeçalho do Cinema igual ao desenho aprovado */}
             <div className="mb-3 flex items-end justify-between gap-3">
               <div className="min-w-0">
-                <h2 className="truncate text-xl font-black text-paper">Cinema • {room.name}</h2>
-                <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-bold text-faint">
+                <h2 className="truncate text-xl font-semibold text-paper">Cinema • {room.name}</h2>
+                <p className="mt-1 flex flex-wrap items-center gap-2 text-xs font-medium text-faint">
                   <span className="rounded-md bg-panel px-2 py-0.5 ring-1 ring-[var(--fallou-border)]">ID: {room.code}</span>
                   <span className="flex items-center gap-1">
                     <Icon name="users" size={13} /> {(snap?.peers.length ?? 1).toLocaleString('pt-BR')} assistindo
@@ -2789,11 +2789,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 onError={cinemaPlayerError}
               />
             ) : (
-              <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-gradient-to-br from-brand/60 via-panel2 to-inkdeep px-6 text-center">
+              <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-panel px-6 text-center">
                 <Icon name="play" size={44} className="text-paper/80" />
-                <p className="text-lg font-black text-paper">Cinema</p>
+                <p className="text-lg font-semibold text-paper">Cinema</p>
                 {isRoomAdmin ? (
-                  <button onClick={() => setShowYoutube(true)} className="rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95">
+                  <button onClick={() => setShowYoutube(true)} className="rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">
                     Colocar vídeo do YouTube
                   </button>
                 ) : (
@@ -2812,11 +2812,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </button>
               )}
               <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-black text-mist ring-1 ring-[var(--fallou-border)]">
+                <span className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-semibold text-mist ring-1 ring-[var(--fallou-border)]">
                   <Icon name="share" size={12} className="text-voicecyan" /> Sincronizado • Todos assistem juntos
                 </span>
                 {cinema && (
-                  <span className="text-xs font-bold text-faint">
+                  <span className="text-xs font-medium text-faint">
                     {formatClock(cinemaInfo.currentTime)}{cinemaInfo.duration > 0 ? ` / ${formatClock(cinemaInfo.duration)}` : ''}
                   </span>
                 )}
@@ -2825,12 +2825,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <div className="mt-2.5 flex items-center gap-2">
                   <button
                     onClick={() => cinemaControl({ playing: !cinema.playing })}
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-brand to-branddeep text-white shadow-[0_6px_20px_rgba(124,58,237,0.45)] active:scale-90"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-white active:scale-90"
                     aria-label={cinema.playing ? 'Pausar para todos' : 'Tocar para todos'}
                   >
                     <Icon name={cinema.playing ? 'pause' : 'play'} size={18} />
                   </button>
-                  <button onClick={() => cinemaControl({ positionSec: Math.max(0, expectedCinemaPosition(cinema, Date.now()) - 10) })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-black text-paper ring-1 ring-paper/15 active:scale-95">-10s</button>
+                  <button onClick={() => cinemaControl({ positionSec: Math.max(0, expectedCinemaPosition(cinema, Date.now()) - 10) })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95">-10s</button>
                   <input
                     type="range"
                     min={0}
@@ -2844,11 +2844,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     className="min-w-0 flex-1 accent-[#8b5cf6]"
                     aria-label="Buscar posição do vídeo para todos"
                   />
-                  <button onClick={() => cinemaControl({ positionSec: expectedCinemaPosition(cinema, Date.now()) + 10 })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-black text-paper ring-1 ring-paper/15 active:scale-95">+10s</button>
+                  <button onClick={() => cinemaControl({ positionSec: expectedCinemaPosition(cinema, Date.now()) + 10 })} className="shrink-0 rounded-full bg-paper/10 px-2.5 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95">+10s</button>
                   <button
                     onClick={cinemaNext}
                     disabled={cinema.queue.length === 0}
-                    className="shrink-0 rounded-full bg-solargold/20 px-3 py-2 text-xs font-black text-solargoldsoft ring-1 ring-solargold/40 disabled:opacity-40 active:scale-95"
+                    className="shrink-0 rounded-full bg-solargold/20 px-3 py-2 text-xs font-semibold text-solargoldsoft ring-1 ring-solargold/40 disabled:opacity-40 active:scale-95"
                   >
                     Próximo
                   </button>
@@ -2859,15 +2859,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               )}
               {cinema && cinema.queue.length > 0 && (
                 <div className="mt-2.5 space-y-1">
-                  <p className="text-xs font-black text-mist">A seguir na fila</p>
+                  <p className="text-xs font-semibold text-mist">A seguir na fila</p>
                   {cinema.queue.map((v, i) => (
                     <div key={`${v.videoId}-${i}`} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 text-xs text-paper ring-1 ring-paper/10">
-                      <span className="font-black text-voicecyan">{i + 1}</span>
-                      <span className="min-w-0 flex-1 truncate font-bold">{v.title}</span>
+                      <span className="font-semibold text-voicecyan">{i + 1}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium">{v.title}</span>
                       {isRoomAdmin && (
                         <button
                           onClick={() => cinemaControl({ queue: cinema.queue.filter((_, qi) => qi !== i) })}
-                          className="shrink-0 font-bold text-faint underline"
+                          className="shrink-0 font-medium text-faint underline"
                         >
                           Tirar
                         </button>
@@ -2890,7 +2890,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   ))}
                 </div>
                 {isRoomAdmin && (
-                  <button onClick={() => setShowYoutube(true)} className="text-xs font-bold text-mist underline">
+                  <button onClick={() => setShowYoutube(true)} className="text-xs font-medium text-mist underline">
                     {cinema ? 'Trocar vídeo / fila' : 'Colocar vídeo'}
                   </button>
                 )}
@@ -2899,7 +2899,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
           </div>
         )}
-        <div className={`mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] px-2 py-4 ring-1 ${cinemaMode ? 'bg-transparent ring-transparent' : 'bg-gradient-to-b from-panel/80 to-inkdeep/60 ring-[var(--fallou-border)]'}`}>
+        <div className={`mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] px-2 py-4 ring-1 ${cinemaMode ? 'bg-transparent ring-transparent' : 'bg-panel/80 ring-[var(--fallou-border)]'}`}>
           {/* seatCount é o TOTAL de cadeiras (4/8/12/15): dono no índice
               0 e as demais em 1..seatCount-1 (máx. 14). Antes era
               seatCount+1 e desenhava uma cadeira a mais (ex.: índice 15
@@ -2912,7 +2912,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-gradient-to-b from-white/[0.09] to-white/[0.02] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}
+                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-white/[0.05] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -2943,19 +2943,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
                   />
-                  <span className="mt-1.5 flex w-full items-center justify-center gap-1 text-center text-xs font-bold text-paper">
+                  <span className="mt-1.5 flex w-full items-center justify-center gap-1 text-center text-xs font-semibold text-paper">
                     <span className="min-w-0 truncate">{p.meta.name}</span>
                     <AdminBadges uid={p.meta.uid} size={14} />
                     {roomAdmins.includes(p.meta.uid) && (
-                      <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[9px] font-black uppercase text-paper">Admin</span>
+                      <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[11px] font-semibold uppercase text-paper">Admin</span>
                     )}
                   </span>
-                  {seat === 0 && <span className="mt-0.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-2 py-px text-[10px] font-black text-inkdeep">Dono(a)</span>}
+                  {seat === 0 && <span className="mt-0.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-2 py-px text-[11px] font-semibold text-inkdeep">Dono(a)</span>}
                 </div>
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `relative mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-gradient-to-b from-white/[0.09] to-white/[0.02] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}>
+              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `relative mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-white/[0.05] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
@@ -2964,15 +2964,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   className={`relative flex aspect-square w-full items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${
                     locked
                       ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
-                      : 'border-brand/35 bg-gradient-to-b from-white/10 to-white/[0.03] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                      : 'border-brand/35 bg-white/[0.06] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
                   }`}
                   aria-label={locked ? `Assento Nº${seat} trancado` : `Assento Nº${seat} livre — tocar para subir`}
                 >
                   <Icon name={locked ? 'lock' : 'plus'} size={26} />
                 </button>
-                <span className="mt-1.5 text-center text-xs font-bold leading-tight text-faint/70">
+                <span className="mt-1.5 text-center text-xs font-medium leading-tight text-faint/70">
                   {seat === 0 ? 'Dono(a)' : locked ? 'Trancada' : `Cadeira ${seat}`}
-                  {seat !== 0 && !locked && <span className="block text-[10px] font-semibold text-faint/50">Subir</span>}
+                  {seat !== 0 && !locked && <span className="block text-[11px] font-semibold text-faint/50">Subir</span>}
                 </span>
               </div>
             );
@@ -2983,33 +2983,33 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           <button
             onClick={claimTreasure}
-            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-solargold/40 active:scale-95"
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-solargold/40 active:scale-95"
           >
             <Icon name="gift" size={16} className="text-solargoldsoft" />
             Baú{heat < 100 && !treasureClaimed ? <span className="text-solargoldsoft">: {heat}/100</span> : ''}
           </button>
           <button
             onClick={spinWheel}
-            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
           >
             <Icon name="dice" size={16} className="text-[#c4b5fd]" />
             Roda da Sorte
           </button>
           <button
             onClick={() => setShowPk(true)}
-            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+            className="flex shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
           >
-            <span className="font-black italic text-voicecyan">PK</span>
+            <span className="font-semibold italic text-voicecyan">PK</span>
             Desafio de presentes
           </button>
         </div>
 
         {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
             contadores de online e membros à direita */}
-        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-[22px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]`}>
+        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-[20px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1.5 py-1.5">
-            {audienceShown.length === 0 && <span className="text-xs font-bold text-faint/60">Plateia vazia</span>}
-            <span className="flex shrink-0 items-center gap-1.5 text-xs font-bold text-mist">
+            {audienceShown.length === 0 && <span className="text-xs font-medium text-faint/60">Plateia vazia</span>}
+            <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-mist">
               <Icon name="users" size={15} className="text-voicecyan" />
               Plateia • {audienceShown.length} ouvintes
             </span>
@@ -3021,19 +3021,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             ))}
           </div>
           <button onClick={() => { setAudienceTab('online'); setShowAudience(true); }} className="flex shrink-0 flex-col items-center rounded-full bg-panel px-3 py-1.5 ring-1 ring-paper/20 active:scale-95" aria-label="Quem está online">
-            <span className="text-sm font-black leading-none text-paper">{peers.length}</span>
-            <span className="text-[9px] font-bold leading-none text-faint/70">online</span>
+            <span className="text-sm font-bold leading-none text-paper">{peers.length}</span>
+            <span className="text-[11px] font-medium leading-none text-faint/70">online</span>
           </button>
           <button onClick={() => { setAudienceTab('membros'); setShowAudience(true); }} className="flex shrink-0 flex-col items-center rounded-full bg-panel px-3 py-1.5 ring-2 ring-amber-400/70 active:scale-95" aria-label="Membros da sala">
-            <span className="text-sm font-black leading-none text-amber-300">{new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size}</span>
-            <span className="text-[9px] font-bold leading-none text-faint/70">membros</span>
+            <span className="text-sm font-bold leading-none text-amber-300">{new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size}</span>
+            <span className="text-[11px] font-medium leading-none text-faint/70">membros</span>
           </button>
         </div>
 
         {/* pedidos para subir no palco (só o host vê) */}
         {isRoomAdmin && seatRequests.length > 0 && (
           <div className="mt-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/15">
-            <p className="flex items-center gap-2 text-sm font-bold text-paper">
+            <p className="flex items-center gap-2 text-sm font-medium text-paper">
               <Icon name="users" size={16} />
               Pedidos para subir ({seatRequests.length})
             </p>
@@ -3050,14 +3050,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <span className="flex-1 truncate text-sm font-bold text-paper">{r.name}</span>
                   <button
                     onClick={() => void engineRef.current?.approveSeat(r.uid)}
-                    className="rounded-full bg-brand px-4 py-2 text-xs font-bold text-paper active:scale-95"
+                    className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-paper active:scale-95"
                   >
                     Aprovar
                   </button>
                   {!isAppOwner(r.uid) && (
                   <button
                     onClick={() => void engineRef.current?.rejectSeat(r.uid)}
-                    className="rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                    className="rounded-full bg-paper/10 px-4 py-2 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                   >
                     Recusar
                   </button>
@@ -3072,7 +3072,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {seatInvites.length > 0 && (
           <div className="fixed inset-0 z-[90] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" role="dialog" aria-label="Convite para a cadeira">
             <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="mic" size={20} />
                 Convite para a cadeira
               </h3>
@@ -3085,7 +3085,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         return (
                           <AvatarBadge
                             name={inv.fromName}
-                            color={inviter?.meta.color ?? '#a855f7'}
+                            color={inviter?.meta.color ?? '#8b5cf6'}
                             size={44}
                             fontSize={18}
                             imageUrl={inviter?.meta.avatarUrl}
@@ -3096,7 +3096,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       <span className="font-bold">{inv.fromName}</span> te convidou para subir{' '}
                       {inv.seat !== null ? (
                         <>
-                          na cadeira <span className="font-bold">Nº{inv.seat + 1}</span>
+                          na cadeira <span className="font-medium">Nº{inv.seat + 1}</span>
                         </>
                       ) : (
                         'no palco'
@@ -3115,7 +3115,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             showToast('Não foi possível subir no palco. Tente de novo.');
                           }
                         }}
-                        className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+                        className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
                       >
                         Aceitar e subir
                       </button>
@@ -3124,7 +3124,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           engineRef.current?.declineSeatInvite(inv.id);
                           showToast('Você recusou o convite.');
                         }}
-                        className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                        className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         Recusar
                       </button>
@@ -3153,7 +3153,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {pk && !pk.finished && (
-          <div className={`mt-2 rounded-[22px] px-4 py-3 ring-1 ${pkLucky ? 'pk-lucky-glow bg-gradient-to-r from-solargold/25 via-panel to-hotrose/25 ring-solargold/60' : 'bg-panel ring-brand/40'}`}>
+          <div className={`mt-2 rounded-[20px] px-4 py-3 ring-1 ${pkLucky ? 'pk-lucky-glow bg-gradient-to-r from-solargold/25 via-panel to-hotrose/25 ring-solargold/60' : 'bg-panel ring-brand/40'}`}>
             <p className="flex flex-wrap items-center gap-2 text-sm font-black text-paper">
               <span className="rounded-full bg-gradient-to-r from-brand to-hotrose px-2.5 py-0.5 text-xs font-black italic text-white">PK</span>
               {formatClock(pkLeft)}
@@ -3167,7 +3167,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </span>
               ) : null}
               {isRoomAdmin && (
-                <button onClick={endPkNow} className="ml-auto text-xs font-bold text-mist underline">Encerrar</button>
+                <button onClick={endPkNow} className="ml-auto text-xs font-medium text-mist underline">Encerrar</button>
               )}
             </p>
             <div className="mt-2.5 flex items-center justify-between gap-2 text-sm">
@@ -3181,10 +3181,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </div>
             <div className="relative mt-2 flex h-4 overflow-hidden rounded-full bg-inkdeep ring-1 ring-paper/15" aria-label="Cabo de guerra do PK">
               <span
-                className="bg-gradient-to-r from-voicecyan to-brand transition-all duration-700"
+                className="bg-gradient-to-r from-voicecyan to-brand transition-[background-color,border-color,color,opacity,transform] duration-700"
                 style={{ width: `${pk.scoreA + pk.scoreB === 0 ? 50 : Math.round((pk.scoreA / (pk.scoreA + pk.scoreB)) * 100)}%` }}
               />
-              <span className="flex-1 bg-gradient-to-r from-hotrose to-hotrosedeep transition-all duration-700" />
+              <span className="flex-1 bg-gradient-to-r from-hotrose to-hotrosedeep transition-[background-color,border-color,color,opacity,transform] duration-700" />
               <span className="absolute left-1/2 top-1/2 h-5 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white shadow" />
             </div>
             <p className="mt-1.5 text-xs text-faint/70">
@@ -3200,14 +3200,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
         {pk?.finished && pkResultDismissed !== pk.id && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/80 p-4">
-            <div className="w-full max-w-md animate-pop-in rounded-[26px] bg-panel2 p-6 text-center ring-1 ring-solargold/50">
+            <div className="w-full max-w-md animate-pop-in rounded-3xl bg-panel2 p-6 text-center ring-1 ring-solargold/50">
               <span className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-gradient-to-b from-solargoldsoft to-solargold text-inkdeep shadow-[0_0_28px_rgba(245,158,11,0.55)]">
                 <Icon name="crown" size={28} />
               </span>
               <h3 className="mt-3 text-xl font-black text-paper">
                 {pk.winner === 'draw' ? 'PK terminou em empate!' : `${pk.winner === 'a' ? pk.teamA.name : pk.teamB.name} venceu o PK!`}
               </h3>
-              <p className="mt-2 text-sm font-bold text-mist">
+              <p className="mt-2 text-sm font-medium text-mist">
                 <span className="text-voicecyan">{pk.teamA.name}: {pk.scoreA.toLocaleString('pt-BR')}</span>
                 {' x '}
                 <span className="text-hotrose">{pk.teamB.name}: {pk.scoreB.toLocaleString('pt-BR')}</span>
@@ -3239,7 +3239,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               )}
               <button
                 onClick={() => { setPkResultDismissed(pk.id); if (pkAuthorityRef.current === pk.id) clearPk(); }}
-                className="mt-5 w-full rounded-full bg-gradient-to-r from-brand to-branddeep py-3 text-sm font-black text-white active:scale-95"
+                className="mt-5 w-full rounded-2xl bg-brand py-3 text-sm font-semibold text-white active:scale-95"
               >
                 Fechar resultado
               </button>
@@ -3263,7 +3263,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       <p className="flex items-center gap-1.5 truncate font-bold text-paper">
                         {displayName(p.meta.uid, p.meta.name)}
                         {p.meta.isHost && (
-                          <span className="flex items-center gap-1 text-xs font-bold text-mist">
+                          <span className="flex items-center gap-1 text-xs font-medium text-mist">
                             <Icon name="home" size={12} />
                             Dono da sala
                           </span>
@@ -3279,7 +3279,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         onClick={() => {
                           setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl });
                         }}
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         <Icon name="user" size={16} />
                         Perfil
@@ -3292,7 +3292,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           setTab('gifts');
                           setSelectedPeer(null);
                         }}
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         <Icon name="gift" size={16} />
                         Presentear
@@ -3305,14 +3305,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           setSelectedPeer(null);
                         }}
                         data-testid="room-report-participant-btn"
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         <Icon name="flag" size={16} />
                         Denunciar
                       </button>
                     )}
                     {isHost && !isSelf && isAppOwner(p.meta.uid) && (
-                      <span className="rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-mist ring-1 ring-paper/20">
+                      <span className="rounded-full bg-paper/10 px-4 py-2 text-xs font-medium text-mist ring-1 ring-paper/20">
                         {OWNER_IMMUNITY_NOTICE}
                       </span>
                     )}
@@ -3328,7 +3328,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             if (muted) engineRef.current?.hostMute(p.meta.peerId);
                             showToast(muted ? `${p.meta.name} foi mutado` : `${p.meta.name} foi desmutado`);
                           }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold active:scale-95"
+                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium active:scale-95"
                         >
                           <Icon name="micOff" size={15} />
                           {mutedUids.includes(p.meta.uid) ? 'Desmutar' : 'Mutar'}
@@ -3341,7 +3341,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                               setSelectedPeer(null);
                               showToast(`${p.meta.name} desceu do palco`);
                             }}
-                            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                           >
                             <Icon name="leave" size={15} />
                             Descer do palco
@@ -3354,7 +3354,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                                 engineRef.current?.cancelSeatInvite(p.meta.uid);
                                 showToast('Convite cancelado');
                               }}
-                              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                             >
                               <Icon name="close" size={15} />
                               Cancelar convite
@@ -3383,7 +3383,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                                 );
                                 showToast(`Convite enviado para ${p.meta.name}`);
                               }}
-                              className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper active:scale-95"
+                              className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95"
                             >
                               <Icon name="mic" size={15} />
                               Convidar p/ cadeira
@@ -3396,7 +3396,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             setSelectedPeer(null);
                             showToast(`${p.meta.name} foi expulso`);
                           }}
-                          className="rounded-full bg-paper/15 px-4 py-2 text-sm font-bold text-paper active:scale-95"
+                          className="rounded-full bg-paper/15 px-4 py-2 text-sm font-medium text-paper active:scale-95"
                         >
                           Expulsar
                         </button>
@@ -3411,7 +3411,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             setSelectedPeer(null);
                             showToast('Você desceu do palco');
                           }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                         >
                           <Icon name="leave" size={15} />
                           Descer do palco
@@ -3421,7 +3421,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             toggleMic();
                             setSelectedPeer(null);
                           }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                         >
                           <Icon name={micOn ? 'micOff' : 'mic'} size={15} />
                           {micOn ? 'Me mutar' : 'Desmutar'}
@@ -3435,7 +3435,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     )}
                     {isRoomAdmin && !isSelf && !p.meta.onStage && (
                       <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-bold text-faint/70">Convidar para a cadeira:</span>
+                        <span className="text-xs font-semibold text-faint/70">Convidar para a cadeira:</span>
                         {(cinemaMode ? [1, 2, 3, 4] : Array.from({ length: seatCount }, (_, s) => s))
                           .filter((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s) && (s !== 0 || isHost || isAppOwner(profile.uid)))
                           .map((s) => (
@@ -3454,7 +3454,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                                 setSelectedPeer(null);
                                 showToast(`Convite enviado para ${p.meta.name} — cadeira Nº${s + 1}`);
                               }}
-                              className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper active:scale-90"
+                              className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-xs font-semibold text-paper active:scale-90"
                               aria-label={`Convidar ${p.meta.name} para a cadeira Nº${s + 1}`}
                             >
                               {s + 1}
@@ -3464,7 +3464,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     )}
                     <button
                       onClick={() => setSelectedPeer(null)}
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-paper/5 text-sm font-bold active:scale-95"
+                      className="flex h-8 w-8 items-center justify-center rounded-full bg-paper/5 text-sm font-medium active:scale-95"
                       aria-label="Fechar"
                     >
                       <Icon name="close" size={16} />
@@ -3472,7 +3472,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   </div>
                   {!isSelf && (
                     <div className="mt-3 border-t border-paper/10 pt-3">
-                      <p className="text-xs font-bold text-faint/70">
+                      <p className="text-xs font-medium text-faint/70">
                         Volume de {p.meta.name}
                       </p>
                       <div className="mt-2 flex items-center gap-3">
@@ -3497,7 +3497,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           className="flex-1 accent-paper disabled:opacity-40"
                           aria-label={`Volume de ${p.meta.name}`}
                         />
-                        <span className="w-10 text-right text-xs font-bold text-faint/80">
+                        <span className="w-10 text-right text-xs font-medium text-faint/80">
                           {setting.muted ? 'Mudo' : `${Math.round(setting.volume * 100)}%`}
                         </span>
                       </div>
@@ -3521,7 +3521,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`flex flex-1 items-center justify-center gap-2 border-b-2 py-3 text-sm font-bold ${
+                className={`flex flex-1 items-center justify-center gap-2 border-b-2 py-3 text-sm font-medium ${
                   tab === key ? 'border-paper text-paper' : 'border-transparent text-faint/60'
                 }`}
               >
@@ -3624,8 +3624,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
                       <img src={GIFT_ART[g.id]} alt={g.name} loading="lazy" className={`h-full w-full object-cover ${isLocked ? 'opacity-55' : ''}`} />
                     </span>
-                    <span className="mt-1.5 text-[11px] font-bold text-paper">{g.name}</span>
-                    <span className="flex items-center gap-1 text-[11px] font-bold text-mist">
+                    <span className="mt-1.5 text-[11px] font-semibold text-paper">{g.name}</span>
+                    <span className="flex items-center gap-1 text-[11px] font-medium text-mist">
                       {isLocked ? (
                         <>
                           <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.{giftLockLevel(g)}+
@@ -3829,7 +3829,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="smile" size={20} />
                 Emojis
               </h3>
@@ -3841,13 +3841,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <Icon name="close" size={18} />
               </button>
             </div>
-            <p className="mt-3 text-xs font-bold text-faint/70">
+            <p className="mt-3 text-xs font-medium text-faint/70">
               Pet do Fallou — toque para soltar na sala e aquecer um pouco:
             </p>
             <div className="mt-2">
               <PetEmojiCard onTap={sendPetReaction} />
             </div>
-            <p className="mt-4 text-xs font-bold text-faint/70">
+            <p className="mt-4 text-xs font-medium text-faint/70">
               Emojis animados — toque para soltar na sala, todo mundo vê:
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -3855,10 +3855,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <AnimatedEmojiButton key={def.id} def={def} onTap={sendAnimatedReaction} />
               ))}
             </div>
-            <p className="mt-2 text-[10px] text-faint/50">
+            <p className="mt-2 text-[11px] text-faint/50">
               Emojis animados: Animated Noto Emoji © Google, licenciado CC BY 4.0.
             </p>
-            <p className="mt-4 text-xs font-bold text-faint/70">Reações — todo mundo na sala vê:</p>
+            <p className="mt-4 text-xs font-medium text-faint/70">Reações — todo mundo na sala vê:</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {REACTION_EMOJIS.map((emoji) => (
                 <button
@@ -3957,7 +3957,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="settings" size={20} />
                 Efeitos da sala
               </h3>
@@ -3989,7 +3989,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
                 >
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-bold text-paper">{label}</span>
+                    <span className="block text-sm font-medium text-paper">{label}</span>
                     <span className="block text-xs leading-relaxed text-faint/70">{desc}</span>
                   </span>
                   <span
@@ -4010,7 +4010,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 }
                 playGiftSound('crown');
               }}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-[0.99]"
             >
               <Icon name="volume" size={16} />
               Ouvir exemplo de som de presente
@@ -4030,7 +4030,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     : 'entry-meteoro',
                 );
               }}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-[0.99]"
             >
               <Icon name="volume" size={16} />
               Ouvir exemplo de som de efeito de entrada
@@ -4047,7 +4047,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" onClick={() => setShowGearMenu(false)}>
           <div className="max-h-[92vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="settings" size={20} />
                 Menu da sala
               </h3>
@@ -4069,7 +4069,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               >
                 <Icon name="share" size={18} className="text-mist" />
                 <span>
-                  <span className="block text-sm font-bold text-paper">Convidar</span>
+                  <span className="block text-sm font-medium text-paper">Convidar</span>
                   <span className="block text-xs text-faint/70">Chame seus amigos para esta sala.</span>
                 </span>
               </button>
@@ -4083,7 +4083,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 >
                   <Icon name="home" size={18} className="text-mist" />
                   <span>
-                    <span className="block text-sm font-bold text-paper">Sala</span>
+                    <span className="block text-sm font-medium text-paper">Sala</span>
                     <span className="block text-xs text-faint/70">Tema, papel de parede e mensagem de boas-vindas.</span>
                   </span>
                 </button>
@@ -4097,7 +4097,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               >
                 <Icon name="sparkles" size={18} className="text-mist" />
                 <span>
-                  <span className="block text-sm font-bold text-paper">Efeitos da sala</span>
+                  <span className="block text-sm font-medium text-paper">Efeitos da sala</span>
                   <span className="block text-xs text-faint/70">Efeito de entrada e som dos presentes.</span>
                 </span>
               </button>
@@ -4108,7 +4108,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 >
                   <Icon name="shield" size={18} className="text-mist" />
                   <span>
-                    <span className="block text-sm font-bold text-paper">Gerenciar sala</span>
+                    <span className="block text-sm font-medium text-paper">Gerenciar sala</span>
                     <span className="block text-xs text-faint/70">Administradores, lista negra e silenciar todos.</span>
                   </span>
                 </button>
@@ -4119,7 +4119,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               >
                 <Icon name="gift" size={18} className="text-mist" />
                 <span>
-                  <span className="block text-sm font-bold text-paper">Saco da sorte</span>
+                  <span className="block text-sm font-medium text-paper">Saco da sorte</span>
                   <span className="block text-xs text-faint/70">Mande ouros para a sala pegar.</span>
                 </span>
               </button>
@@ -4131,7 +4131,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <button key={item.label} onClick={() => { setShowGearMenu(false); item.fn(); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
                   <Icon name={item.icon} size={18} className="text-mist" />
                   <span>
-                    <span className="block text-sm font-bold text-paper">{item.label}</span>
+                    <span className="block text-sm font-medium text-paper">{item.label}</span>
                     <span className="block text-xs text-faint/70">{item.desc}</span>
                   </span>
                 </button>
@@ -4142,7 +4142,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               >
                 <Icon name="leave" size={18} className="text-mist" />
                 <span>
-                  <span className="block text-sm font-bold text-paper">Sair</span>
+                  <span className="block text-sm font-medium text-paper">Sair</span>
                   <span className="block text-xs text-faint/70">Sair desta sala.</span>
                 </span>
               </button>
@@ -4156,12 +4156,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper"><Icon name="shield" size={20} /> Gerenciar sala</h3>
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper"><Icon name="shield" size={20} /> Gerenciar sala</h3>
               <button onClick={() => setShowRoomManage(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar"><Icon name="close" size={18} /></button>
             </div>
             <button onClick={muteAllOnStage} className="mt-4 flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
               <Icon name="micOff" size={18} className="text-mist" />
-              <span className="text-sm font-bold text-paper">Mutar todos no palco</span>
+              <span className="text-sm font-medium text-paper">Mutar todos no palco</span>
             </button>
             {isHost && (
               <button
@@ -4169,7 +4169,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="mt-2 flex w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <span>
-                  <span className="block text-sm font-bold text-paper">Só convidados sobem no palco</span>
+                  <span className="block text-sm font-medium text-paper">Só convidados sobem no palco</span>
                   <span className="block text-xs text-faint/70">{inviteOnly ? 'Ligado: dono/admin convida quem sobe.' : 'Desligado: qualquer um pode subir.'}</span>
                 </span>
                 <span className={`flex h-7 w-12 shrink-0 items-center rounded-full px-1 ${inviteOnly ? 'justify-end bg-brand' : 'justify-start bg-paper/15'}`}>
@@ -4179,10 +4179,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             )}
             {isHost && (
               <>
-                <p className="mt-5 text-sm font-bold text-paper">Número de cadeiras</p>
+                <p className="mt-5 text-sm font-medium text-paper">Número de cadeiras</p>
                 <div className="mt-2 flex gap-2">
                   {[4, 8, 12, 15].map((n) => (
-                    <button key={n} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras`); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}</button>
+                    <button key={n} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras`); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}</button>
                   ))}
                 </div>
                 <p className="mt-1 text-xs text-faint/60">12 e 15 são o modo Festa. Quem já está no palco continua.</p>
@@ -4190,27 +4190,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             )}
             {isHost && (
               <>
-                <p className="mt-5 text-sm font-bold text-paper">Tema das cadeiras</p>
+                <p className="mt-5 text-sm font-medium text-paper">Tema das cadeiras</p>
                 <div className="mt-2 flex gap-2">
                   {[['padrao','Padrão'],['ouro','Ouro'],['neon','Neon'],['rosa','Rosa']].map(([id,label]) => (
-                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
                   ))}
                 </div>
               </>
             )}
-            <p className="mt-5 text-sm font-bold text-paper">Participantes</p>
+            <p className="mt-5 text-sm font-medium text-paper">Participantes</p>
             <div className="mt-2 space-y-2">
               {peers.filter((x) => x.meta.uid !== profile.uid).map((x) => (
                 <div key={x.meta.peerId} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <AvatarBadge name={x.meta.name} color={x.meta.color} size={32} fontSize={14} imageUrl={x.meta.avatarUrl} />
                   <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{x.meta.name}{roomAdmins.includes(x.meta.uid) ? ' • Admin' : ''}</span>
                   {isHost && !isAppOwner(x.meta.uid) && (
-                    <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">
+                    <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                       {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
                     </button>
                   )}
                   {canModerateUid(x.meta.uid) && (
-                    <button onClick={() => banFromRoom(x.meta.uid, x.meta.name, x.meta.peerId, 24)} className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-300 ring-1 ring-red-500/40 active:scale-95">
+                    <button onClick={() => banFromRoom(x.meta.uid, x.meta.name, x.meta.peerId, 24)} className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-300 ring-1 ring-red-500/40 active:scale-95">
                       Banir 24h
                     </button>
                   )}
@@ -4218,13 +4218,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               ))}
               {peers.length <= 1 && <p className="text-sm text-faint/60">Só você na sala agora.</p>}
             </div>
-            <p className="mt-5 text-sm font-bold text-paper">Lista negra da sala</p>
+            <p className="mt-5 text-sm font-medium text-paper">Lista negra da sala</p>
             <div className="mt-2 space-y-2">
               {blacklist.filter((b) => b.until > Date.now()).map((b) => (
                 <div key={b.uid} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{b.name}</span>
                   <span className="text-xs text-faint/60">até {new Date(b.until).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
                 </div>
               ))}
               {blacklist.filter((b) => b.until > Date.now()).length === 0 && <p className="text-sm text-faint/60">Ninguém banido desta sala.</p>}
@@ -4238,7 +4238,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper"><Icon name="gift" size={20} /> Saco da sorte</h3>
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper"><Icon name="gift" size={20} /> Saco da sorte</h3>
               <button onClick={() => setShowLucky(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar"><Icon name="close" size={18} /></button>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-faint/70">Você paga em ouros e quem estiver na sala pega partes aleatórias. Saldo: <b className="text-paper">{gold.toLocaleString('pt-BR')} ouros</b></p>
@@ -4266,7 +4266,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         >
           <Icon name="gift" size={26} />
           <span className="text-xs font-black">Pegar!</span>
-          <span className="text-[10px] font-bold opacity-80">{luckyBag.total} ouros de {luckyBag.fromName}</span>
+          <span className="text-[11px] font-bold opacity-80">{luckyBag.total} ouros de {luckyBag.fromName}</span>
         </button>
       )}
 
@@ -4280,36 +4280,36 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               onError={cinemaPlayerError}
             />
           </div>
-          <p className="mt-1 text-center text-xs font-bold text-faint/70">Cinema sincronizado da sala</p>
+          <p className="mt-1 text-center text-xs font-medium text-faint/70">Cinema sincronizado da sala</p>
         </div>
       )}
       {showYoutube && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px] bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-black text-paper">Cinema sincronizado</h3>
+            <h3 className="text-lg font-semibold text-paper">Cinema sincronizado</h3>
             <p className="mt-1 text-sm text-faint/70">
               Cole o link do vídeo. Você controla play, pausa e busca e todo mundo assiste no mesmo segundo.
             </p>
             <input value={ytLink} onChange={(e) => { setYtLink(e.target.value); setYtError(''); }} placeholder="Cole o link: youtube.com/watch, youtu.be, shorts ou live" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
-            {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-bold text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
+            {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-medium text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
             <div className="mt-3 flex gap-2">
               <a
                 href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
                 target="_blank"
                 rel="noreferrer"
-                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
               >
                 <Icon name="search" size={15} /> Buscar no YouTube
               </a>
-              <button onClick={startYoutube} className="flex-1 rounded-full bg-gradient-to-r from-brand to-branddeep py-2.5 text-sm font-black text-white active:scale-95">Tocar agora</button>
+              <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95">Tocar agora</button>
             </div>
             <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
             <div className="mt-5 border-t border-paper/10 pt-4">
-              <p className="text-sm font-black text-paper">Fila de próximos vídeos</p>
+              <p className="text-sm font-semibold text-paper">Fila de próximos vídeos</p>
               {cinema && cinema.queue.length > 0 ? (
                 <div className="mt-2 space-y-1">
                   {cinema.queue.map((v, i) => (
-                    <p key={`${v.videoId}-${i}`} className="rounded-xl bg-panel px-3 py-2 text-xs font-bold text-paper ring-1 ring-paper/10">
+                    <p key={`${v.videoId}-${i}`} className="rounded-xl bg-panel px-3 py-2 text-xs font-medium text-paper ring-1 ring-paper/10">
                       {i + 1}. {v.title}
                     </p>
                   ))}
@@ -4318,18 +4318,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <p className="mt-1 text-xs text-faint/60">Fila vazia. Ao terminar o vídeo, o próximo entra sozinho.</p>
               )}
               <input value={ytQueueLink} onChange={(e) => setYtQueueLink(e.target.value)} placeholder="Link do próximo vídeo..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
-              <button onClick={addToCinemaQueue} className="mt-2 w-full rounded-full bg-solargold/20 py-2.5 text-sm font-black text-solargoldsoft ring-1 ring-solargold/40 active:scale-95">
+              <button onClick={addToCinemaQueue} className="mt-2 w-full rounded-full bg-solargold/20 py-2.5 text-sm font-semibold text-solargoldsoft ring-1 ring-solargold/40 active:scale-95">
                 Adicionar à fila
               </button>
             </div>
-            <button onClick={() => setShowYoutube(false)} className="mt-4 w-full rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Fechar</button>
+            <button onClick={() => setShowYoutube(false)} className="mt-4 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">Fechar</button>
           </div>
         </div>
       )}
       {wheel && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/80 p-4" onClick={() => !wheel.spinning && setWheel(null)}>
           <div className="w-full max-w-xs animate-pop-in rounded-3xl bg-panel2 p-6 text-center ring-1 ring-paper/15">
-            <p className="text-sm font-bold text-mist">Roleta da sorte</p>
+            <p className="text-sm font-medium text-mist">Roleta da sorte</p>
             <div className={`mx-auto mt-4 flex h-36 w-36 items-center justify-center rounded-full bg-brand/20 ring-4 ring-brand ${wheel.spinning ? 'animate-spin' : ''}`} style={{ animationDuration: '0.7s' }}>
               <span className="px-3 text-lg font-black text-paper">{wheel.spinning ? '...' : wheel.winner}</span>
             </div>
@@ -4340,30 +4340,30 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {showTrumpet && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Megafone • 500 ouros</h3>
+            <h3 className="text-lg font-semibold text-paper">Megafone • 500 ouros</h3>
             <p className="mt-1 text-sm text-faint/70">Seu anúncio chega na DM de todos os usuários do Fallou.</p>
             <input value={trumpetText} onChange={(e) => setTrumpetText(e.target.value)} maxLength={120} placeholder="Vem pra minha sala!" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             <div className="mt-4 flex gap-2">
-              <button onClick={() => setShowTrumpet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
-              <button onClick={() => void sendTrumpet()} disabled={trumpetSending} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-40">{trumpetSending ? 'Enviando...' : 'Anunciar'}</button>
+              <button onClick={() => setShowTrumpet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
+              <button onClick={() => void sendTrumpet()} disabled={trumpetSending} className="flex-1 rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-40">{trumpetSending ? 'Enviando...' : 'Anunciar'}</button>
             </div>
           </div>
         </div>
       )}
 
       {bullets.map((b) => (
-        <div key={b.id} className="bullet-fly pointer-events-none fixed left-0 z-40 whitespace-nowrap rounded-full bg-brand/90 px-4 py-1.5 text-sm font-bold text-paper shadow-xl" style={{ top: `${b.top}%` }}>
+        <div key={b.id} className="bullet-fly pointer-events-none fixed left-0 z-40 whitespace-nowrap rounded-full bg-brand/90 px-4 py-1.5 text-sm font-semibold text-paper shadow-xl" style={{ top: `${b.top}%` }}>
           {b.name}: {b.text}
         </div>
       ))}
       {showBullet && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Comentário voador</h3>
+            <h3 className="text-lg font-semibold text-paper">Comentário voador</h3>
             <input value={bulletText} onChange={(e) => setBulletText(e.target.value)} maxLength={60} placeholder="Escreva algo para voar na sala" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             <div className="mt-4 flex gap-2">
-              <button onClick={() => setShowBullet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
-              <button onClick={() => { if (bulletText.trim()) engineRef.current?.sendCustom({ kind: 'bullet', text: bulletText.trim(), name: profile.name }); setBulletText(''); setShowBullet(false); }} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Voar!</button>
+              <button onClick={() => setShowBullet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
+              <button onClick={() => { if (bulletText.trim()) engineRef.current?.sendCustom({ kind: 'bullet', text: bulletText.trim(), name: profile.name }); setBulletText(''); setShowBullet(false); }} className="flex-1 rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95">Voar!</button>
             </div>
           </div>
         </div>
@@ -4376,7 +4376,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="gamepad" size={20} />
                 Centro de Diversão
               </h3>
@@ -4416,7 +4416,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="play" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">{cinemaMode ? 'Sair do Cinema' : 'Modo Cinema'}</span>
+                <span className="text-sm font-medium text-paper">{cinemaMode ? 'Sair do Cinema' : 'Modo Cinema'}</span>
               </button>
               <button
                 onClick={() => {
@@ -4426,7 +4426,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="store" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">Loja</span>
+                <span className="text-sm font-medium text-paper">Loja</span>
               </button>
               <button
                 onClick={() => {
@@ -4436,7 +4436,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="sparkles" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">Meus acessórios</span>
+                <span className="text-sm font-medium text-paper">Meus acessórios</span>
               </button>
               <button
                 onClick={() => {
@@ -4446,7 +4446,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="calendar" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">Tarefas diárias</span>
+                <span className="text-sm font-medium text-paper">Tarefas diárias</span>
               </button>
               <button
                 onClick={() => {
@@ -4456,7 +4456,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="dice" size={24} className="text-mist" />
-                <span className="text-sm font-bold text-paper">Sala de games</span>
+                <span className="text-sm font-medium text-paper">Sala de games</span>
               </button>
             </div>
           </div>
@@ -4494,7 +4494,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
       <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-ink via-ink/95 to-transparent pb-2 pt-4 backdrop-blur-sm">
         {seatPending && (
-          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-bold text-mist">
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-medium text-mist">
             Aguardando o host aprovar...
           </p>
         )}
@@ -4590,7 +4590,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="PK — desafio de presentes"
             >
-              <span className="text-base font-black italic text-mist">PK</span>
+              <span className="text-base font-semibold italic text-mist">PK</span>
             </button>
             <button
               onClick={() => setShowGiftShop(true)}
@@ -4641,7 +4641,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
               aria-label="PK — desafio de presentes"
             >
-              <span className="text-sm font-black italic text-mist">PK</span>
+              <span className="text-sm font-semibold italic text-mist">PK</span>
             </button>
             <button
               onClick={() => setShowGiftShop(true)}
@@ -4676,7 +4676,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}
@@ -4714,7 +4714,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="dice" size={20} />
                 Sala de games
               </h3>
@@ -4736,10 +4736,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               >
                 <Icon name="dice" size={22} className="text-mist" />
                 <span className="flex-1">
-                  <span className="block text-sm font-bold text-paper">Ludo</span>
+                  <span className="block text-sm font-medium text-paper">Ludo</span>
                   <span className="block text-xs text-faint/70">Jogue agora com a sala.</span>
                 </span>
-                <span className="rounded-full bg-brand px-3 py-1 text-xs font-bold text-paper">Jogar</span>
+                <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Jogar</span>
               </button>
             </div>
           </div>
@@ -4805,8 +4805,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px] bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-black text-paper">
-                <span className="rounded-full bg-gradient-to-r from-brand to-hotrose px-2.5 py-0.5 text-xs font-black italic text-white">PK</span>
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
+                <span className="rounded-full bg-gradient-to-r from-brand to-hotrose px-2.5 py-0.5 text-xs font-semibold italic text-white">PK</span>
                 Desafio de presentes
               </h3>
               <button onClick={() => setShowPk(false)} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
@@ -4821,7 +4821,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </p>
                 <p className="mt-1">Presente para um capitão pontua para o time dele. No momento de sorte, vale o dobro.</p>
                 {isRoomAdmin && (
-                  <button onClick={() => { endPkNow(); setShowPk(false); }} className="mt-4 w-full rounded-full bg-hotrose/20 py-3 text-sm font-black text-hotrose ring-1 ring-hotrose/50 active:scale-95">
+                  <button onClick={() => { endPkNow(); setShowPk(false); }} className="mt-4 w-full rounded-2xl bg-hotrose/20 py-3 text-sm font-semibold text-hotrose ring-1 ring-hotrose/50 active:scale-95">
                     Encerrar PK agora
                   </button>
                 )}
@@ -4843,7 +4843,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </p>
                 {([['a', pkTeamA, setPkTeamA, 'Time A', 'text-voicecyan'], ['b', pkTeamB, setPkTeamB, 'Time B', 'text-hotrose']] as const).map(([side, selected, setter, label, color]) => (
                   <div key={side} className="mt-4">
-                    <p className={`text-xs font-black uppercase tracking-wide ${color}`}>{label} — capitão</p>
+                    <p className={`text-xs font-medium ${color}`}>{label} — capitão</p>
                     <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
                       {stage.map((p) => (
                         <button
@@ -4860,27 +4860,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     </div>
                   </div>
                 ))}
-                <p className="mt-4 text-xs font-black uppercase tracking-wide text-mist">Duração</p>
+                <p className="mt-4 text-xs font-medium text-mist">Duração</p>
                 <div className="mt-2 flex gap-2">
                   {PK_DURATIONS.map((d) => (
                     <button
                       key={d}
                       onClick={() => setPkDuration(d)}
-                      className={`flex-1 rounded-full py-2.5 text-sm font-black ring-1 active:scale-95 ${
-                        pkDuration === d ? 'bg-gradient-to-r from-brand to-branddeep text-white ring-brand' : 'bg-panel text-mist ring-paper/10'
+                      className={`flex-1 rounded-full py-2.5 text-sm font-semibold ring-1 active:scale-95 ${
+                        pkDuration === d ? 'bg-brand text-white ring-brand' : 'bg-panel text-mist ring-paper/10'
                       }`}
                     >
                       {d} min
                     </button>
                   ))}
                 </div>
-                <p className="mt-4 text-xs font-black uppercase tracking-wide text-mist">Punição de quem perder</p>
+                <p className="mt-4 text-xs font-medium text-mist">Punição de quem perder</p>
                 <div className="mt-2 flex flex-wrap gap-2">
                   {PK_PUNISHMENTS.map((pun) => (
                     <button
                       key={pun}
                       onClick={() => { setPkPunish(pun); setPkCustomPunish(''); }}
-                      className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${
+                      className={`rounded-full px-3 py-2 text-xs font-medium ring-1 active:scale-95 ${
                         pkPunish === pun && !pkCustomPunish ? 'bg-hotrose/25 text-paper ring-hotrose/60' : 'bg-panel text-mist ring-paper/10'
                       }`}
                     >
@@ -4898,7 +4898,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <button
                   onClick={startPk}
                   disabled={!pkTeamA || !pkTeamB || pkTeamA === pkTeamB}
-                  className="mt-4 w-full rounded-full bg-gradient-to-r from-brand via-hotrose to-hotrosedeep py-3.5 text-sm font-black text-white shadow-[0_10px_28px_rgba(244,63,94,0.35)] disabled:opacity-40 active:scale-95"
+                  className="mt-4 w-full rounded-2xl bg-gradient-to-r from-brand via-hotrose to-hotrosedeep py-3.5 text-sm font-semibold text-white shadow-[0_10px_28px_rgba(244,63,94,0.35)] disabled:opacity-40 active:scale-95"
                 >
                   Iniciar PK de {pkDuration} minutos
                 </button>
@@ -4913,7 +4913,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="users" size={20} />
                 {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size})` : 'Administradores'}
               </h3>
@@ -4927,7 +4927,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </div>
             <div className="mt-3 flex gap-2">
               {([['online','Online'],['membros','Membros'],['admins','Administradores']] as const).map(([id,label]) => (
-                <button key={id} onClick={() => setAudienceTab(id)} className={`rounded-full px-3.5 py-1.5 text-xs font-bold ring-1 active:scale-95 ${audienceTab === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+                <button key={id} onClick={() => setAudienceTab(id)} className={`rounded-full px-3.5 py-1.5 text-xs font-medium ring-1 active:scale-95 ${audienceTab === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
               ))}
             </div>
             {audienceTab === 'membros' ? (
@@ -4937,7 +4937,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <button key={m.uid} onClick={() => { setProfilePeer(m); setShowAudience(false); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]">
                     <AvatarBadge name={m.name} color={m.color} size={36} fontSize={15} imageUrl={m.avatarUrl} />
                     <span className="flex-1 truncate font-bold text-paper">{m.name}</span>
-                    <span className="text-xs font-bold text-faint/60">UID {m.uid}</span>
+                    <span className="text-xs font-semibold text-faint/60">UID {m.uid}</span>
                   </button>
                 ))}
               </div>
@@ -4962,11 +4962,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       imageUrl={p.meta.avatarUrl}
                       frameId={p.meta.frame}
                     />
-                    <span className="flex flex-1 items-center gap-1.5 truncate font-bold text-paper">
+                    <span className="flex flex-1 items-center gap-1.5 truncate font-medium text-paper">
                       <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>
                       <AdminBadges uid={p.meta.uid} size={14} />
                     </span>
-                    <span className="flex items-center gap-1 text-xs font-bold text-faint/60">
+                    <span className="flex items-center gap-1 text-xs font-medium text-faint/60">
                       <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} />
                       {p.meta.micOn ? 'Mic ligado' : 'Ouvindo'}
                     </span>

@@ -235,7 +235,7 @@ export default function Ludo({
   const baseTokens = (p: number) => tokens[p].map((pos, i) => (pos === -1 ? i : -1)).filter((i) => i >= 0);
 
   const cellBg = (r: number, c: number): string => {
-    if (r === 7 && c === 7) return '#a855f7';
+    if (r === 7 && c === 7) return '#8b5cf6';
     if (r < 6 && c < 6) return '#ef444433';
     if (r < 6 && c > 8) return '#22c55e33';
     if (r > 8 && c < 6) return '#3b82f633';
@@ -258,7 +258,7 @@ export default function Ludo({
   return (
     <div className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
       <div className="flex items-center justify-between gap-2">
-        <h3 className="flex items-center gap-2 text-base font-bold text-paper">
+        <h3 className="flex items-center gap-2 text-base font-semibold text-paper">
           <Icon name="dice" size={20} />
           Ludo
         </h3>
@@ -272,7 +272,7 @@ export default function Ludo({
             <button
               key={m}
               onClick={() => reset(m)}
-              className={`rounded-full px-3 py-1 text-xs font-bold active:scale-95 ${
+              className={`rounded-full px-3 py-1 text-xs font-medium active:scale-95 ${
                 mode === m ? 'bg-paper/15 text-paper' : 'text-faint/60'
               }`}
             >
@@ -308,7 +308,7 @@ export default function Ludo({
                       onClick={() => moveToken(player, idx)}
                       disabled={!isMovable}
                       aria-label={`Peça ${idx + 1} de ${playerLabel(player)}`}
-                      className={`flex h-[78%] w-[78%] items-center justify-center rounded-full text-[9px] font-bold text-white ring-1 ring-white/60 ${
+                      className={`flex h-[78%] w-[78%] items-center justify-center rounded-full text-[11px] font-medium text-white ring-1 ring-white/60 ${
                         isMovable ? 'animate-pulse ring-2 ring-white' : ''
                       }`}
                       style={{ background: PLAYER_COLORS[player] }}
@@ -318,7 +318,7 @@ export default function Ludo({
                   );
                 })}
                 {isCenter && here.length === 0 && (
-                  <span className="text-[8px] font-bold text-white">FIM</span>
+                  <span className="text-[11px] font-semibold leading-none text-white">FIM</span>
                 )}
               </div>
             );
@@ -330,7 +330,7 @@ export default function Ludo({
       <div className="mt-3 grid grid-cols-2 gap-2">
         {[0, 1].map((p) => (
           <div key={p} className="rounded-xl bg-ink px-3 py-2 ring-1 ring-paper/10">
-            <p className="flex items-center gap-2 text-xs font-bold" style={{ color: PLAYER_COLORS[p] }}>
+            <p className="flex items-center gap-2 text-xs font-medium" style={{ color: PLAYER_COLORS[p] }}>
               <span className="h-2.5 w-2.5 rounded-full" style={{ background: PLAYER_COLORS[p] }} />
               {playerLabel(p)}
               {turn === p && winner === null && <span className="text-paper">• sua vez</span>}
@@ -350,7 +350,7 @@ export default function Ludo({
           className="flex h-14 w-14 shrink-0 flex-col items-center justify-center rounded-2xl bg-brand text-paper ring-1 ring-paper/20 disabled:opacity-40 active:scale-95"
         >
           <Icon name="dice" size={22} />
-          <span className="text-[10px] font-bold">Rolar</span>
+          <span className="text-[11px] font-medium">Rolar</span>
         </button>
         <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-ink text-2xl font-bold text-paper ring-1 ring-paper/15">
           {dice || '–'}
@@ -360,12 +360,12 @@ export default function Ludo({
 
       {movableNow.length > 0 && (
         <div className="mt-3 flex flex-wrap gap-2">
-          <span className="self-center text-xs font-bold text-faint/70">Mover peça:</span>
+          <span className="self-center text-xs font-medium text-faint/70">Mover peça:</span>
           {movableNow.map((i) => (
             <button
               key={i}
               onClick={() => moveToken(turn, i)}
-              className="rounded-full px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+              className="rounded-full px-3 py-1.5 text-xs font-medium text-white active:scale-95"
               style={{ background: PLAYER_COLORS[turn] }}
             >
               Peça {i + 1}
@@ -379,7 +379,7 @@ export default function Ludo({
           <p className="font-bold text-paper">{playerLabel(winner)} venceu o Ludo!</p>
           <button
             onClick={() => reset(mode)}
-            className="mt-2 rounded-full bg-brand px-4 py-2 text-sm font-bold text-paper active:scale-95"
+            className="mt-2 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95"
           >
             Jogar de novo
           </button>

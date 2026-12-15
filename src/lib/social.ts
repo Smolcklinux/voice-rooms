@@ -103,7 +103,7 @@ export function recordContact(
   all[c.uid] = {
     uid: c.uid,
     name: c.name,
-    color: c.color || prev?.color || '#a855f7',
+    color: c.color || prev?.color || '#8b5cf6',
     avatarUrl: clearPhoto ? c.avatarUrl : (c.avatarUrl ?? prev?.avatarUrl),
     xp: c.xp ?? prev?.xp,
     gender: c.gender ?? prev?.gender,
@@ -463,7 +463,7 @@ export async function listVisitors(myUid: string): Promise<ProfileVisitor[]> {
       // Retrato do visitante zerado na nuvem (remoção pela staff) limpa
       // o contato local; sem isto o merge mantinha a foto removida.
       recordContact(
-        { uid: v.uid, name: v.name, color: '#a855f7', avatarUrl: v.avatarUrl },
+        { uid: v.uid, name: v.name, color: '#8b5cf6', avatarUrl: v.avatarUrl },
         { authoritativePhoto: true },
       );
     }
@@ -502,7 +502,7 @@ export function listCallHistory(): CallHistoryEntry[] {
       out.push({
         uid,
         name: c?.name ?? `UID ${uid}`,
-        color: c?.color ?? '#a855f7',
+        color: c?.color ?? '#8b5cf6',
         avatarUrl: c?.avatarUrl,
         text: m.text,
         at: m.at,

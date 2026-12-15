@@ -44,7 +44,7 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">
             Usuários bloqueados · {blocked.length}
           </h1>
         </div>
@@ -57,7 +57,7 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
         </p>
         {blocked.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Ninguém bloqueado</p>
+            <p className="text-base font-semibold text-paper">Ninguém bloqueado</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Para bloquear alguém, abra o perfil da pessoa e toque na engrenagem no canto
               superior direito.
@@ -68,7 +68,7 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           <div key={b.uid} className="flex items-center gap-3 border-b border-paper/5 py-3">
             <AvatarBadge name={b.name} color={b.color} size={52} imageUrl={b.avatarUrl} />
             <span className="min-w-0 flex-1">
-              <span className="flex items-center gap-1 truncate font-bold text-paper">
+              <span className="flex items-center gap-1 truncate font-medium text-paper">
                 <span className="min-w-0 truncate">{getRemark(b.uid) ?? b.name}</span>
                 <AdminBadges uid={b.uid} size={13} />
               </span>
@@ -80,7 +80,7 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
             <button
               onClick={() => void doUnblock(b.uid)}
               data-testid={`unblock-btn-${b.uid}`}
-              className="shrink-0 rounded-full bg-paper/10 px-4 py-2 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="shrink-0 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Desbloquear
             </button>

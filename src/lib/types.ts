@@ -297,10 +297,10 @@ export function avatarInitial(name: string): string {
   return letter ? letter.toUpperCase() : 'F';
 }
 
-export const AVATAR_COLORS = ['#a855f7', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6', '#f97316'];
+export const AVATAR_COLORS = ['#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#3b82f6', '#ef4444', '#14b8a6', '#f97316'];
 
 export const ROOM_THEMES = [
-  { topic: 'Música', color: '#a855f7' },
+  { topic: 'Música', color: '#8b5cf6' },
   { topic: 'Bate-papo', color: '#3b82f6' },
   { topic: 'Jogos', color: '#10b981' },
   { topic: 'Namoro', color: '#ec4899' },

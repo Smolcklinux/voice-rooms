@@ -71,7 +71,7 @@ function ActionButton({
       >
         <Icon name={icon} size={26} />
       </span>
-      <span className="text-center text-xs font-bold leading-tight text-paper">{label}</span>
+      <span className="text-center text-xs font-medium leading-tight text-paper">{label}</span>
     </button>
   );
 }
@@ -105,7 +105,7 @@ export default function SeatSheet(props: SeatSheetProps) {
             </span>
           )}
           <div className="min-w-0 flex-1">
-            <p className="truncate text-base font-bold text-paper">{title}</p>
+            <p className="truncate text-base font-semibold text-paper">{title}</p>
             <p className="text-xs text-faint/70">
               {subtitle} • Cadeira Nº{seat}
             </p>
@@ -121,7 +121,7 @@ export default function SeatSheet(props: SeatSheetProps) {
 
         {pickingInvite ? (
           <div className="mt-5">
-            <p className="text-sm font-bold text-paper">
+            <p className="text-sm font-medium text-paper">
               Convidar alguém da plateia para a cadeira Nº{seat}
             </p>
             {audience.length === 0 ? (
@@ -138,14 +138,14 @@ export default function SeatSheet(props: SeatSheetProps) {
                       className="flex items-center gap-3 rounded-xl bg-panel px-3 py-2.5 ring-1 ring-paper/10"
                     >
                       <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} imageUrl={p.meta.avatarUrl} />
-                      <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-bold text-paper">
+                      <span className="flex min-w-0 flex-1 items-center gap-1 truncate font-medium text-paper">
                         <span className="min-w-0 truncate">{p.meta.name}</span>
                         <AdminBadges uid={p.meta.uid} size={13} />
                       </span>
                       {invited ? (
                         <button
                           onClick={() => props.onCancelInvite(p.meta.uid)}
-                          className="shrink-0 rounded-full bg-paper/10 px-4 py-2 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                          className="shrink-0 rounded-full bg-paper/10 px-4 py-2 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                         >
                           Cancelar convite
                         </button>
@@ -155,7 +155,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                             void props.onInvite(p, seat);
                             props.onClose();
                           }}
-                          className="shrink-0 rounded-full bg-brand px-4 py-2 text-xs font-bold text-paper active:scale-95"
+                          className="shrink-0 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-paper active:scale-95"
                         >
                           Convidar
                         </button>
@@ -167,7 +167,7 @@ export default function SeatSheet(props: SeatSheetProps) {
             )}
             <button
               onClick={() => setPickingInvite(false)}
-              className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="mt-4 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Voltar
             </button>
@@ -175,7 +175,7 @@ export default function SeatSheet(props: SeatSheetProps) {
         ) : (
           <>
           {peerProtected && (
-            <p className="mt-4 rounded-xl bg-paper/10 px-3 py-2.5 text-xs font-bold leading-relaxed text-mist ring-1 ring-paper/20">
+            <p className="mt-4 rounded-xl bg-paper/10 px-3 py-2.5 text-xs font-medium leading-relaxed text-mist ring-1 ring-paper/20">
               {peerIsOwner
                 ? OWNER_IMMUNITY_NOTICE
                 : 'O dono da sala só pode ser mutado ou descido pelo dono do app.'}

@@ -86,7 +86,7 @@ export default function AvatarPicker({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-paper">Configurar avatar</h3>
+          <h3 className="text-lg font-semibold text-paper">Configurar avatar</h3>
           <button
             onClick={onClose}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
@@ -108,10 +108,10 @@ export default function AvatarPicker({
           />
         </div>
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">Foto do avatar</label>
+        <label className="mt-5 block text-xs font-medium text-faint/70">Foto do avatar</label>
         <div className="mt-2 flex gap-2">
           <label
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95 ${
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95 ${
               uploading ? 'pointer-events-none opacity-60' : ''
             }`}
           >
@@ -137,19 +137,19 @@ export default function AvatarPicker({
                 setPhotoUrl(undefined);
                 setPreview('');
               }}
-              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Remover foto
             </button>
           )}
         </div>
         {error && (
-          <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-3 py-2.5 text-sm font-bold leading-relaxed text-red-200 ring-1 ring-red-400/40">
+          <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-3 py-2.5 text-sm font-medium leading-relaxed text-red-200 ring-1 ring-red-400/40">
             {error}
           </p>
         )}
 
-        <label className="mt-5 block text-xs font-bold text-faint/70">Selo com inicial</label>
+        <label className="mt-5 block text-xs font-medium text-faint/70">Selo com inicial</label>
         <p className="mt-1 text-xs text-faint/60">
           A foto, quando houver, aparece no lugar do selo.
         </p>
@@ -172,14 +172,14 @@ export default function AvatarPicker({
         <button
           onClick={() => void save()}
           disabled={uploading || saving}
-          className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
+          className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-60"
         >
           {uploading ? 'Enviando foto...' : saving ? 'Salvando na nuvem...' : 'Salvar avatar'}
         </button>
       </div>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

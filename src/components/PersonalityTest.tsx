@@ -60,7 +60,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
               type="button"
               data-testid="personality-back"
               onClick={goBack}
-              className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+              className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95"
             >
               <Icon name="chevronLeft" size={16} />
               Voltar
@@ -68,8 +68,8 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
           ) : (
             <span />
           )}
-          <p className="text-xs font-bold uppercase tracking-wide text-faint/70">Teste de personalidade</p>
-          <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
+          <p className="text-xs font-medium text-faint/70">Teste de personalidade</p>
+          <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/10 active:scale-95">
             <Icon name={muted ? 'micOff' : 'music'} size={14} />
             {muted ? 'Música desligada' : 'Música calma'}
           </button>
@@ -78,9 +78,9 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
         {!pet ? (
           <div key={step} className="animate-pop-in">
             <div className="mt-5 h-2 overflow-hidden rounded-full bg-panel">
-              <div className="h-full rounded-full bg-brand transition-all duration-500" style={{ width: `${((step + 1) / total) * 100}%` }} />
+              <div className="h-full rounded-full bg-brand transition-[background-color,border-color,color,opacity,transform] duration-500" style={{ width: `${((step + 1) / total) * 100}%` }} />
             </div>
-            <p className="mt-2 text-xs font-bold text-faint/60">Pergunta {step + 1} de {total}</p>
+            <p className="mt-2 text-xs font-semibold text-faint/60">Pergunta {step + 1} de {total}</p>
             <h1 className="mt-4 text-2xl font-bold leading-snug text-paper">{PET_QUESTIONS[step].q}</h1>
             <p className="mt-1 text-sm text-faint/70">Responda do seu jeito: no fim, seu pet e o seu universo aparecem.</p>
             <div className="mt-6 flex flex-col gap-2.5">
@@ -88,7 +88,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
                 <button
                   key={o.label}
                   onClick={() => answer(o.pet)}
-                  className="rounded-2xl bg-panel px-4 py-3.5 text-left text-sm font-bold text-paper ring-1 ring-paper/10 transition active:scale-[0.98] active:ring-brand/60"
+                  className="rounded-2xl bg-panel px-4 py-3.5 text-left text-sm font-medium text-paper ring-1 ring-paper/10 transition active:scale-[0.98] active:ring-brand/60"
                 >
                   {o.label}
                 </button>
@@ -100,11 +100,11 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
             {/* progresso completo, como na referência aprovada */}
             <div className="mt-5 flex items-center gap-3">
               <div className="h-2.5 flex-1 overflow-hidden rounded-full bg-panel">
-                <div className="h-full w-full rounded-full bg-gradient-to-r from-brand to-[#c4b5fd] shadow-[0_0_14px_rgba(139,92,246,0.7)]" />
+                <div className="h-full w-full rounded-full bg-brand" />
               </div>
-              <span className="text-sm font-bold text-mist">{total}/{total} completo</span>
+              <span className="text-sm font-semibold text-mist">{total}/{total} completo</span>
             </div>
-            <span className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-brand/15 px-4 py-1.5 text-sm font-bold text-[#c4b5fd] ring-1 ring-brand/40">
+            <span className="mt-6 inline-flex items-center gap-1.5 rounded-full bg-brand/15 px-4 py-1.5 text-sm font-medium text-[#c4b5fd] ring-1 ring-brand/40">
               <Icon name="sparkles" size={15} />
               Seu Mascote Oficial
             </span>
@@ -127,14 +127,14 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
             <p className="mx-auto mt-2 max-w-sm text-[15px] leading-relaxed text-mist">{pet.desc}</p>
             <div className="mt-4 flex flex-wrap justify-center gap-2">
               {PET_TRAITS[pet.id].map((t) => (
-                <span key={t.label} className="flex items-center gap-1.5 rounded-full bg-panel px-3.5 py-2 text-sm font-bold text-mist ring-1 ring-[var(--fallou-border)]">
+                <span key={t.label} className="flex items-center gap-1.5 rounded-full bg-panel px-3.5 py-2 text-sm font-medium text-mist ring-1 ring-[var(--fallou-border)]">
                   <span style={{ color: pet.color }}><Icon name={t.icon} size={15} /></span>
                   {t.label}
                 </span>
               ))}
             </div>
             {/* sintonia real: calculada das suas 6 respostas */}
-            <section className="tab-card mt-6 rounded-[22px] p-4 text-left ring-1 ring-[var(--fallou-border)]">
+            <section className="tab-card mt-6 rounded-[20px] p-4 text-left ring-1 ring-[var(--fallou-border)]">
               <h2 className="flex items-center gap-2 font-black text-paper">
                 <span className="text-voicecyan"><Icon name="globe" size={18} /></span>
                 Maior sintonia no Planeta
@@ -167,7 +167,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
             </section>
             <button
               onClick={() => onDone(pet.id)}
-              className="mt-6 flex w-full items-center justify-center gap-2 rounded-full bg-gradient-to-r from-brand to-branddeep py-4 text-base font-black text-white shadow-[0_12px_32px_rgba(124,58,237,0.5)] active:scale-95"
+              className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-brand py-4 text-base font-semibold text-white active:scale-95"
             >
               Entrar no Fallou
               <Icon name="chevronLeft" size={18} className="rotate-180" />

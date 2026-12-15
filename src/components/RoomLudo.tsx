@@ -42,7 +42,7 @@ const HOME: [number, number][][] = [
 ];
 const OFFSET = [0, 13, 26, 39];
 const SAFE = new Set([0, 8, 13, 21, 26, 34, 39, 47]);
-export const LUDO_COLORS = ['#ec4899', '#f59e0b', '#a855f7', '#06b6d4'];
+export const LUDO_COLORS = ['#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4'];
 const BASE_CELLS: [number, number][][] = [
   [[1,1],[1,4],[4,1],[4,4]],
   [[1,10],[1,13],[4,10],[4,13]],
@@ -289,9 +289,9 @@ export default function RoomLudo({
   return (
     <div className="rounded-3xl bg-panel2 p-4 ring-1 ring-paper/15">
       <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-2 text-lg font-black text-paper">
+        <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
           <Icon name="dice" size={20} /> Ludo da Galera
-          <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-[var(--fallou-border)]">Modo Ludo</span>
+          <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-[var(--fallou-border)]">Modo Ludo</span>
         </h3>
         <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
           <Icon name="close" size={18} />
@@ -308,17 +308,17 @@ export default function RoomLudo({
             <>
               {invitees.length > 0 && (
                 <div className="mt-3">
-                  <p className="text-xs font-bold text-faint/70">Convidar quem está na sala:</p>
+                  <p className="text-xs font-medium text-faint/70">Convidar quem está na sala:</p>
                   <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                     {invitees.map((u) => (
-                      <button key={u.uid} onClick={() => onInvite(u.uid)} className={`rounded-full px-3 py-1.5 text-xs font-bold active:scale-95 ${invited.includes(u.uid) ? 'bg-brand text-paper' : 'bg-paper/10 text-mist'}`}>
+                      <button key={u.uid} onClick={() => onInvite(u.uid)} className={`rounded-full px-3 py-1.5 text-xs font-medium active:scale-95 ${invited.includes(u.uid) ? 'bg-brand text-paper' : 'bg-paper/10 text-mist'}`}>
                         {invited.includes(u.uid) ? 'Convidado: ' : 'Convidar '}{u.name}
                       </button>
                     ))}
                   </div>
                 </div>
               )}
-              <button onClick={onStart} className="mt-4 rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95">
+              <button onClick={onStart} className="mt-4 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95">
                 Iniciar Ludo
               </button>
             </>
@@ -332,36 +332,36 @@ export default function RoomLudo({
               return (
                 <div
                   key={p.uid}
-                  className={`rounded-[18px] px-1 py-2.5 text-center ring-1 transition ${active ? 'scale-[1.03]' : 'opacity-85'}`}
+                  className={`rounded-2xl px-1 py-2.5 text-center ring-1 transition ${active ? 'scale-[1.03]' : 'opacity-85'}`}
                   style={{
                     background: `linear-gradient(180deg, ${LUDO_COLORS[i]}2e, ${LUDO_COLORS[i]}12)`,
                     ['--tw-ring-color' as string]: active ? LUDO_COLORS[i] : `${LUDO_COLORS[i]}55`,
                     boxShadow: active ? `0 0 22px ${LUDO_COLORS[i]}66, inset 0 1px 0 rgba(255,255,255,.18)` : 'inset 0 1px 0 rgba(255,255,255,.1)',
                   }}
                 >
-                  <span className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#171126] text-lg font-black ring-[3px]" style={{ ['--tw-ring-color' as string]: LUDO_COLORS[i], color: LUDO_COLORS[i] }}>
+                  <span className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#171126] text-lg font-bold ring-[3px]" style={{ ['--tw-ring-color' as string]: LUDO_COLORS[i], color: LUDO_COLORS[i] }}>
                     {p.quit ? '—' : p.name.slice(0, 1)}
                     <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep text-paper ring-1 ring-paper/30">
                       <Icon name="mic" size={10} />
                     </span>
-                    <span className="absolute -left-1 -top-1 rounded-full bg-inkdeep px-1 text-[9px] font-bold text-paper ring-1 ring-paper/30">{state.tokens[i].filter((t) => t === 56).length}/4</span>
+                    <span className="absolute -left-1 -top-1 rounded-full bg-inkdeep px-1 text-[11px] font-medium text-paper ring-1 ring-paper/30">{state.tokens[i].filter((t) => t === 56).length}/4</span>
                   </span>
-                  <span className="mt-1.5 block truncate text-xs font-black text-paper">{p.name}</span>
-                  <span className="block text-[10px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
+                  <span className="mt-1.5 block truncate text-xs font-bold text-paper">{p.name}</span>
+                  <span className="block text-[11px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
                     {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : 'Jogando') : 'Aguardando'}
                   </span>
                 </div>
               );
             })}
           </div>
-          <div className="relative mx-auto mt-6 aspect-square w-full max-w-[360px] overflow-hidden rounded-[20px] bg-[radial-gradient(circle_at_center,#2b1d55,#120e24_72%)] shadow-2xl ring-1 ring-violet-400/50 [transform:perspective(700px)_rotateX(38deg)_rotateZ(-4deg)]">
+          <div className="relative mx-auto mt-6 aspect-square w-full max-w-[360px] overflow-hidden rounded-[20px] bg-[radial-gradient(circle_at_center,#2b1d55,#120e24_72%)] shadow-2xl ring-1 ring-brand/50 [transform:perspective(700px)_rotateX(38deg)_rotateZ(-4deg)]">
             {LUDO_COLORS.map((color, p) => (
               <span key={p} className="absolute rounded-2xl opacity-35 ring-1 ring-white/20" style={{
                 left: p === 1 || p === 2 ? '60%' : '0%', top: p >= 2 ? '60%' : '0%',
                 width: '40%', height: '40%', background: `radial-gradient(circle at center, ${color}, transparent 78%)`,
               }} />
             ))}
-            <span className="absolute left-1/2 top-1/2 h-[13%] w-[13%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-md bg-[conic-gradient(#ec4899_0_25%,#f59e0b_0_50%,#a855f7_0_75%,#06b6d4_0)] shadow-lg ring-1 ring-white/40" />
+            <span className="absolute left-1/2 top-1/2 h-[13%] w-[13%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-md bg-[conic-gradient(#ec4899_0_25%,#f59e0b_0_50%,#8b5cf6_0_75%,#06b6d4_0)] shadow-lg ring-1 ring-white/40" />
             {PATH.map(([r, c], i) => (
               <span key={i} className={`absolute rounded-[3px] ${SAFE.has(i) ? 'bg-amber-300/50' : 'bg-paper/15'}`} style={{ left: `${(c / 15) * 100}%`, top: `${(r / 15) * 100}%`, width: '6.2%', height: '6.2%' }} />
             ))}
@@ -376,7 +376,7 @@ export default function RoomLudo({
                   key={`${p}-${i}`}
                   disabled={!mine}
                   onClick={() => onMove(i)}
-                  className={`absolute z-10 flex items-center justify-center rounded-full text-[10px] font-black text-white shadow-[0_3px_6px_rgba(0,0,0,.55),inset_0_2px_3px_rgba(255,255,255,.65)] ring-2 transition-all duration-500 ${mine ? 'animate-bounce ring-paper' : 'ring-black/40'}`}
+                  className={`absolute z-10 flex items-center justify-center rounded-full text-[11px] font-semibold text-white shadow-[0_3px_6px_rgba(0,0,0,.55),inset_0_2px_3px_rgba(255,255,255,.65)] ring-2 transition-[background-color,border-color,color,opacity,transform] duration-500 ${mine ? 'animate-bounce ring-paper' : 'ring-black/40'}`}
                   style={{ left: `${(c / 15) * 100 + 0.4}%`, top: `${(r / 15) * 100 + 0.4}%`, width: '5.6%', height: '5.6%', background: `radial-gradient(circle at 35% 30%, #ffffff88, transparent 42%), ${LUDO_COLORS[p]}` }}
                   aria-label={`Peça ${i + 1} de ${state.players[p].name}`}
                 >
@@ -385,11 +385,11 @@ export default function RoomLudo({
               );
             }))}
           </div>
-          <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-bold text-mist ring-1 ring-[var(--fallou-border)]">
+          <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-medium text-mist ring-1 ring-[var(--fallou-border)]">
             <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
             {state.finished || state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
           </p>
-          <p className="mt-2.5 text-center text-sm font-bold text-paper">{state.log}</p>
+          <p className="mt-2.5 text-center text-sm font-medium text-paper">{state.log}</p>
           <div className="mt-3 flex items-center justify-center gap-3">
             <Pet size={52} />
             <span className="grid h-14 w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-2xl bg-gradient-to-br from-white to-[#dbeafe] p-2 shadow-[0_10px_24px_rgba(0,0,0,0.45),0_0_20px_rgba(245,158,11,0.35)] ring-1 ring-solargold/50">
@@ -402,23 +402,23 @@ export default function RoomLudo({
               <button
                 disabled={!myTurn || state.rolled}
                 onClick={onRoll}
-                className="rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-40"
+                className="rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-40"
               >
                 {myTurn ? 'Rolar dado' : `Vez de ${state.players[state.turn]?.name}`}
               </button>
             )}
             {(state.finished || state.winner !== null) && (canManage ?? isHost) && (
               <>
-                <button onClick={onStart} className="rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95">
+                <button onClick={onStart} className="rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95">
                   Jogar de novo
                 </button>
-                <button onClick={onClose} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-bold text-paper active:scale-95">
+                <button onClick={onClose} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-medium text-paper active:scale-95">
                   Fechar jogo
                 </button>
               </>
             )}
             {!state.finished && state.winner === null && state.players.some((p) => p.uid === myUid && !p.quit) && (
-              <button onClick={onQuit} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-bold text-paper active:scale-95">
+              <button onClick={onQuit} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-medium text-paper active:scale-95">
                 Sair da partida
               </button>
             )}

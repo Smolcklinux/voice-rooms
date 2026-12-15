@@ -52,7 +52,7 @@ export function cleanText(raw: unknown, max: number, fallback = ''): string {
   return clean || fallback;
 }
 
-export function safeColor(raw: unknown, fallback = '#a855f7'): string {
+export function safeColor(raw: unknown, fallback = '#8b5cf6'): string {
   return typeof raw === 'string' && COLOR_RE.test(raw.trim()) ? raw.trim() : fallback;
 }
 

@@ -182,7 +182,7 @@ export default function CinemaPlayer({
             commandRef.current('setVolume', [100]);
             if (stateRef.current.playing) commandRef.current('playVideo');
           }}
-          className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-inkdeep/85 px-3.5 py-2 text-xs font-black text-paper shadow-xl ring-1 ring-paper/25 active:scale-95"
+          className="absolute bottom-3 right-3 z-10 flex items-center gap-1.5 rounded-full bg-inkdeep/85 px-3.5 py-2 text-xs font-semibold text-paper shadow-xl ring-1 ring-paper/25 active:scale-95"
           aria-label="Ativar som do cinema"
         >
           <Icon name="volume" size={15} /> Ativar som

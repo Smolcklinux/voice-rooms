@@ -348,7 +348,7 @@ export default function Mensagem({
           // conversa mesmo assim com o UID, em vez de falhar em silêncio.
           uid: openDmUid,
           name: `Usuário ${openDmUid}`,
-          color: '#a855f7',
+          color: '#8b5cf6',
         };
       if (!alive) {
         onDmOpened?.();
@@ -426,7 +426,7 @@ export default function Mensagem({
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`msg-tab-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+              className={`rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
@@ -442,21 +442,21 @@ export default function Mensagem({
             className="ux-pop w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="text-base font-bold text-paper">Excluir todas as conversas?</p>
+            <p className="text-base font-semibold text-paper">Excluir todas as conversas?</p>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Isso apaga as mensagens para você e para a outra pessoa. Não dá para desfazer.
             </p>
             <div className="mt-4 flex gap-2">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={() => void confirmDeleteAllDMs()}
                 disabled={deleting}
-                className="flex-1 rounded-full bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-50"
+                className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50"
               >
                 {deleting ? 'Excluindo...' : 'Excluir todas'}
               </button>
@@ -472,7 +472,7 @@ export default function Mensagem({
             <div className="mx-auto flex justify-center">
               <Pet size={88} />
             </div>
-            <p className="mt-3 text-base font-bold text-paper">Nenhum contato ainda</p>
+            <p className="mt-3 text-base font-semibold text-paper">Nenhum contato ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Conheça pessoas nas salas e no feed Momento — quem você seguir ou quem seguir você aparece aqui.
             </p>
@@ -483,7 +483,7 @@ export default function Mensagem({
             <div className="mx-auto flex justify-center">
               <Pet size={88} />
             </div>
-            <p className="mt-3 text-base font-bold text-paper">Nenhuma conversa ainda</p>
+            <p className="mt-3 text-base font-semibold text-paper">Nenhuma conversa ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Entre numa sala e converse no chat — a conversa da sala aparece aqui depois.
             </p>
@@ -561,7 +561,7 @@ export default function Mensagem({
                   )}
                   {t.kind === 'dm' && t.contact?.uid === '1' && <OfficialBadge />}
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
-                    <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[10px] font-bold text-paper ring-1 ring-brand/40">
+                    <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-paper ring-1 ring-brand/40">
                       Família {family.name}
                     </span>
                   )}
@@ -572,7 +572,7 @@ export default function Mensagem({
               <span className="flex shrink-0 flex-col items-end gap-1">
                 <span className="text-[11px] text-faint/50">{formatThreadTime(t.at)}</span>
                 {(unread[t.key] ?? 0) > 0 && (
-                  <span className="ux-badge-pulse flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
+                  <span className="ux-badge-pulse flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-semibold text-paper">
                     {unread[t.key]}
                   </span>
                 )}
@@ -1040,7 +1040,7 @@ function ThreadView({
               <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />
             </span>
             <span className="min-w-0">
-              <span className="flex items-center gap-1.5 font-bold text-paper">
+              <span className="flex items-center gap-1.5 font-medium text-paper">
                 <span className="block truncate">
                   {thread.kind === 'dm' && thread.contact
                     ? displayName(thread.contact.uid, thread.title)
@@ -1099,7 +1099,7 @@ function ThreadView({
             <div className="mx-auto flex justify-center">
               <Pet size={80} />
             </div>
-            <p className="mt-3 text-base font-bold text-paper">Nenhuma mensagem ainda</p>
+            <p className="mt-3 text-base font-semibold text-paper">Nenhuma mensagem ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               {thread.kind === 'room'
                 ? 'Ninguém escreveu no chat desta sala ainda. Entre na sala e seja o primeiro.'
@@ -1121,7 +1121,7 @@ function ThreadView({
                   style={bubbleStyleFor(bubbleId)}
                 >
                   {!mine && thread.kind !== 'official' && (
-                    <p className="mb-0.5 text-xs font-bold text-faint">
+                    <p className="mb-0.5 text-xs font-semibold text-faint">
                       {senderNames.get(m.fromUid ?? '') ?? m.from}
                     </p>
                   )}
@@ -1149,7 +1149,7 @@ function ThreadView({
                         <span className="font-bold text-red-300">Não enviado</span>
                         <button
                           onClick={() => thread.contact && retryDm(thread.contact.uid, m.id, profile.uid)}
-                          className="font-bold text-paper underline active:scale-95"
+                          className="font-medium text-paper underline active:scale-95"
                         >
                           Reenviar
                         </button>
@@ -1168,13 +1168,13 @@ function ThreadView({
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs text-red-300">{voiceError}</p>
         )}
         {thread.kind === 'official' && officialStatus && (
-          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs font-bold text-faint/80">
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs font-medium text-faint/80">
             {officialStatus}
           </p>
         )}
         {thread.kind === 'dm' && showStickers && (
           <div className="mx-auto max-w-3xl px-4 pt-3">
-            <p className="text-xs font-bold text-faint">Stickers do pet — toque para enviar</p>
+            <p className="text-xs font-medium text-faint">Stickers do pet — toque para enviar</p>
             <div className="mt-2 grid grid-cols-6 gap-2">
               {PETS.map((pet) => (
                 <button
@@ -1196,7 +1196,7 @@ function ThreadView({
               {!voiceActive && (
                 <button
                   onClick={() => setShowStickers((v) => !v)}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${showStickers ? 'bg-gradient-to-r from-brand to-branddeep text-white ring-brand' : 'bg-panel text-mist ring-[var(--fallou-border)]'}`}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${showStickers ? 'bg-brand text-white ring-brand' : 'bg-panel text-mist ring-[var(--fallou-border)]'}`}
                   aria-label="Stickers do pet"
                 >
                   <Icon name="paw" size={20} />
@@ -1226,7 +1226,7 @@ function ThreadView({
           ) : thread.kind === 'room' && thread.room ? (
             <button
               onClick={() => onJoinRoom(thread.room!, thread.room!.hostUid === profile.uid)}
-              className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              className="w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Entrar na sala para conversar
             </button>
@@ -1268,21 +1268,21 @@ function ThreadView({
             className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="text-base font-bold text-paper">Excluir esta conversa?</p>
+            <p className="text-base font-semibold text-paper">Excluir esta conversa?</p>
             <p className="mt-1 text-sm leading-relaxed text-faint/70">
               Isso apaga as mensagens com {thread.title} para você e para a outra pessoa. Não dá para desfazer.
             </p>
             <div className="mt-4 flex gap-2">
               <button
                 onClick={() => setShowDeleteOneConfirm(false)}
-                className="flex-1 rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+                className="flex-1 rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={confirmDeleteOneDm}
                 disabled={deletingOne}
-                className="flex-1 rounded-xl bg-red-500 py-3 text-sm font-bold text-white active:scale-95 disabled:opacity-60"
+                className="flex-1 rounded-xl bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-60"
               >
                 {deletingOne ? 'Excluindo...' : 'Excluir conversa'}
               </button>

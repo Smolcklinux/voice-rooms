@@ -319,7 +319,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     lang === 'en' ? 'US' : lang === 'es' ? 'ES' : 'BR';
 
   const filterChip = (active: boolean) =>
-    `fallou-chip rounded-full px-3.5 py-2 text-xs font-bold ring-1 active:scale-95 ${
+    `fallou-chip rounded-full px-3.5 py-2 text-xs font-medium ring-1 active:scale-95 ${
       active
         ? 'fallou-chip-active text-white ring-brand/60'
         : 'bg-panel text-mist ring-[var(--fallou-border)]'
@@ -362,14 +362,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <button
             data-testid="btn-create-room"
             onClick={() => void openCreate()}
-            className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+            className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
           >
             <Icon name="plus" size={16} />
             Criar sala
           </button>
           <button
             onClick={() => void load()}
-            className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-bold ring-1 ring-paper/15 active:scale-95"
+            className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95"
           >
             <Icon name="switchCamera" size={16} />
             Atualizar lista
@@ -396,11 +396,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               onChange={(e) => setCode(e.target.value.toUpperCase())}
               placeholder="Código"
               maxLength={6}
-              className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+              className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-semibold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
             />
             <button
               onClick={() => void joinByCode()}
-              className="rounded-xl bg-panel2 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="rounded-xl bg-panel2 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Entrar
             </button>
@@ -420,7 +420,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               key={key}
               data-testid={`festa-tab-${key}`}
               onClick={() => setPartyTab(key)}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-full py-2 text-sm font-bold active:scale-95 ${
+              className={`flex flex-1 items-center justify-center gap-2 rounded-full py-2 text-sm font-medium active:scale-95 ${
                 partyTab === key ? 'bg-paper/15 text-paper' : 'text-faint/60'
               }`}
             >
@@ -485,7 +485,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             </div>
 
             {/* cartões de sala */}
-            <h2 className="mt-6 text-base font-bold text-mist">Salas</h2>
+            <h2 className="mt-6 text-base font-semibold text-mist">Salas</h2>
             {loading ? (
               <SkeletonGrid cards={4} />
             ) : filtered.length === 0 ? (
@@ -493,7 +493,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 <div className="mx-auto flex justify-center">
                   <Pet size={88} />
                 </div>
-                <p className="mt-3 font-bold text-paper">
+                <p className="mt-3 font-semibold text-paper">
                   {search ? 'Nenhuma sala encontrada' : 'Nenhuma sala por aqui ainda'}
                 </p>
                 <p className="mt-1 text-sm text-faint/60">
@@ -510,10 +510,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   className="fallou-featured mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
                 >
                   <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-2.5 py-1 text-[11px] font-black uppercase tracking-wide text-inkdeep">
+                    <span className="rounded-full bg-solargold px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-inkdeep">
                       Destaque
                     </span>
-                    <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2.5 py-1 text-[11px] font-bold text-solargoldsoft ring-1 ring-solargold/30">
+                    <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2.5 py-1 text-[11px] font-semibold text-solargoldsoft ring-1 ring-solargold/30">
                       <Icon name="flame" size={12} />
                       {formatHeat(heatScore(featured, (featured.dbId ? giftTotals.get(featured.dbId)?.total : 0) ?? 0))} calor
                     </span>
@@ -522,10 +522,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <span className="h-4" /><span className="h-6" /><span className="h-3" />
                     </span>
                   </div>
-                  <p className="mt-3 truncate text-xl font-black text-paper">{featured.name}</p>
+                  <p className="mt-3 truncate text-xl font-bold text-paper">{featured.name}</p>
                   <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
                     <span
-                      className="rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                      className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                       style={{ background: featured.color ?? '#8b5cf6' }}
                     >
                       {featured.topic}
@@ -539,7 +539,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       {(featured.participants ?? 0).toLocaleString('pt-BR')} ouvindo agora
                     </span>
                   </p>
-                  <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-2 text-sm font-black text-white shadow-[0_8px_24px_rgba(124,58,237,0.45)]">
+                  <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white">
                     <Icon name="mic" size={15} />
                     Entrar na sala
                   </span>
@@ -556,13 +556,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                     <div
                       className="relative flex h-24 items-center justify-center"
                       style={{
-                        background: `linear-gradient(135deg, ${room.cover ?? room.color ?? '#a855f7'}, #141a24)`,
+                        background: `linear-gradient(135deg, ${room.cover ?? room.color ?? '#8b5cf6'}, #141a24)`,
                       }}
                     >
                       <span className="text-4xl font-bold text-white/90">
                         {(room.name.trim().charAt(0) || 'F').toUpperCase()}
                       </span>
-                      <span className="absolute left-2 top-2 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-bold text-paper">
+                      <span className="absolute left-2 top-2 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
                         {countryCode(room.language)}
                       </span>
                       {room.isPrivate && (
@@ -570,7 +570,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                           <Icon name="lock" size={12} />
                         </span>
                       )}
-                      <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-bold text-paper">
+                      <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
                         {(room.participants ?? 0) > 0 ? (
                           <>
                             <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
@@ -585,13 +585,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <p className="truncate font-bold text-paper">{room.name}</p>
                       <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span
-                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-bold text-white"
+                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                           style={{ background: room.color ?? '#8b5cf6' }}
                         >
                           <Icon name={topicIcon(room.topic)} size={11} />
                           {room.topic}
                         </span>
-                        <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-bold text-solargoldsoft">
+                        <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-solargoldsoft">
                           <Icon name="flame" size={11} />
                           {formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0))}
                         </span>
@@ -620,8 +620,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Criar sua sala</h3>
-            <label className="mt-4 block text-xs font-bold text-faint/70">Nome da sala</label>
+            <h3 className="text-lg font-semibold text-paper">Criar sua sala</h3>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Nome da sala</label>
             <input
               value={roomName}
               onChange={(e) => setRoomName(e.target.value)}
@@ -629,13 +629,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               maxLength={40}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-faint/70">Tema</label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Tema</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {ROOM_THEMES.map((t) => (
                 <button
                   key={t.topic}
                   onClick={() => setRoomTopic(t.topic)}
-                  className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                  className={`flex items-center gap-2 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                     roomTopic === t.topic ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
@@ -644,13 +644,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">Idioma da sala</label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Idioma da sala</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {LANGUAGES.map((l) => (
                 <button
                   key={l.code}
                   onClick={() => setRoomLanguage(l.code)}
-                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                  className={`rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                     roomLanguage === l.code ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
@@ -658,13 +658,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </button>
               ))}
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">Vibe da sala</label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Vibe da sala</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {VIBES.map((v) => (
                 <button
                   key={v}
                   onClick={() => setRoomVibe(v)}
-                  className={`rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+                  className={`rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
                     roomVibe === v ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
@@ -673,7 +673,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               ))}
             </div>
             <label className="mt-4 flex cursor-pointer items-center justify-between border-t border-paper/10 py-3">
-              <span className="flex items-center gap-2 text-sm font-bold">
+              <span className="flex items-center gap-2 text-sm font-medium">
                 <Icon name="lock" size={16} />
                 Sala privada (só entra com o código)
               </span>
@@ -687,14 +687,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             <div className="mt-5 flex gap-2">
               <button
                 onClick={() => setShowCreate(false)}
-                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold active:scale-95"
+                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={() => void createRoom()}
                 disabled={creating}
-                className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
               >
                 {creating ? 'Criando...' : 'Criar e entrar'}
               </button>
@@ -707,7 +707,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {showProfile && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Seu perfil</h3>
+            <h3 className="text-lg font-semibold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
               <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
               <div>
@@ -719,7 +719,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 <p className="mt-1 text-sm text-faint/70">
                   UID: <span className="font-bold text-paper">{profile.uid}</span>
                   {profile.isAdmin && (
-                    <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-bold text-mist ring-1 ring-paper/20">
+                    <span className="ml-2 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-paper/20">
                       Administrador
                     </span>
                   )}
@@ -729,7 +729,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             {/* nível e progresso: número GRANDE, legenda pequena embaixo */}
             <div className="mt-4 border-y border-paper/10 py-5 text-center">
               <p className="text-5xl font-bold leading-none text-paper">{level.level}</p>
-              <p className="mt-1.5 text-xs font-bold text-faint">Nível</p>
+              <p className="mt-1.5 text-xs font-medium text-faint">Nível</p>
               <div className="mt-4 h-2 overflow-hidden rounded-full bg-paper/10">
                 <div className="h-full rounded-full bg-paper/70" style={{ width: `${level.pct}%` }} />
               </div>
@@ -741,14 +741,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 {level.totalXp} XP no total • +20 XP por sala, +10 XP por presente enviado
               </p>
             </div>
-            <label className="mt-4 block text-xs font-bold text-faint/70">Nome</label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Nome</label>
             <input
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value.slice(0, 20))}
               maxLength={20}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <label className="mt-4 block text-xs font-bold text-faint/70">Cor</label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">Cor</label>
             <div className="mt-2 flex gap-2">
               {AVATAR_COLORS.map((c) => (
                 <button
@@ -775,13 +775,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 void syncProfile(next);
                 showToast('Perfil salvo');
               }}
-              className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Salvar perfil
             </button>
             <button
               onClick={onLogout}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Sair da conta
             </button>
@@ -793,7 +793,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {showMyRoom && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-bold text-paper">Você já tem uma sala</h3>
+            <h3 className="text-lg font-semibold text-paper">Você já tem uma sala</h3>
             <p className="mt-1 text-sm text-faint/70">
               Cada usuário tem 1 sala, com ID permanente. Você pode entrar nela ou resetar as
               configurações — o ID e a privacidade continuam os mesmos.
@@ -813,19 +813,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   setShowMyRoom(null);
                   onJoin(room, true);
                 }}
-                className="w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+                className="w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
               >
                 Entrar na minha sala
               </button>
               <button
                 onClick={() => void resetMyRoom()}
-                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/30 active:scale-95"
+                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/30 active:scale-95"
               >
                 Resetar configurações da sala (o ID continua o mesmo)
               </button>
               <button
                 onClick={() => setShowMyRoom(null)}
-                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold active:scale-95"
+                className="w-full rounded-xl bg-paper/10 py-3 text-sm font-medium active:scale-95"
               >
                 Fechar
               </button>
@@ -835,7 +835,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       )}
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

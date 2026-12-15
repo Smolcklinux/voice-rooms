@@ -235,7 +235,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return (
       <div className="pn-root fixed inset-0 z-[80] flex flex-col">
         <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-16 text-center">
-          <p className="text-base font-bold text-paper">
+          <p className="text-base font-semibold text-paper">
             {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
           </p>
           <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
@@ -742,7 +742,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       <main className="pn-main mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4">
         {needsGoogle && access === 'full' && (
           <div className="pn-alert">
-            <p className="text-sm font-bold leading-relaxed text-amber-200">
+            <p className="text-sm font-medium leading-relaxed text-amber-200">
               Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar
               diamantes/moldura e banir só funcionam com ela (trava de segurança do banco) —
               sem ela, essas ações são recusadas.
@@ -868,7 +868,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   </span>
                   <span className="block text-sm font-bold text-paper">{item.name}</span>
                   {(item.id === 'frame-oficial' || item.unlock.type === 'panel') && (
-                    <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[10px] font-bold text-mist ring-1 ring-paper/20">
+                    <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-paper/20">
                       {item.id === 'frame-oficial' ? 'Oficial — só você envia' : 'Só pelo painel'}
                     </span>
                   )}
@@ -997,7 +997,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             )}
             {banned !== null && banned.length === 0 && (
               <div className="pn-empty">
-                <p className="text-base font-bold text-paper">Ninguém banido</p>
+                <p className="text-base font-semibold text-paper">Ninguém banido</p>
                 <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
                   Suspensões vencidas somem daqui sozinhas. Quando você banir alguém na aba
                   Banir, a pessoa aparece aqui com motivo, duração e protocolo.
@@ -1208,7 +1208,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               app, o aparelho dela adota o ID novo sem perder a conta.
             </p>
             {target && !target.hasEmail && (
-              <p className="pn-alert pn-alert-inline mt-3 text-xs font-bold leading-relaxed text-amber-200">
+              <p className="pn-alert pn-alert-inline mt-3 text-xs font-medium leading-relaxed text-amber-200">
                 Atenção: {target.name} não tem e-mail na conta. A adoção do ID novo no aparelho
                 dele vai pelo ID antigo — peça para ele fechar e abrir o app logo depois da
                 troca. Se não adotar, ele deve sair e entrar de novo e avisar você.
@@ -1236,7 +1236,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     className={`pn-slot ${slot ? 'pn-slot-occupied' : selected ? 'pn-slot-selected' : ''}`}
                   >
                     <span className="block text-sm font-bold">{uid}</span>
-                    <span className="block truncate text-[10px] text-faint/70">
+                    <span className="block truncate text-[11px] text-faint/70">
                       {slot ? slot.name : adminRoleLabel(uid)}
                     </span>
                   </button>
@@ -1371,7 +1371,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 )}
                 {!panelStateLoading && panelState && !panelState.known && (
                   <>
-                    <p className="pn-alert pn-alert-inline text-sm font-bold leading-relaxed text-amber-200">
+                    <p className="pn-alert pn-alert-inline text-sm font-medium leading-relaxed text-amber-200">
                       Não consegui confirmar o estado do painel de {target.name} na nuvem
                       (internet ou migração 024 ainda não aplicada). Nada foi mudado.
                     </p>
@@ -1386,7 +1386,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 {!panelStateLoading && panelState?.known && panelState.revoked && (
                   <>
                     <div className="pn-info">
-                      <p className="font-bold text-paper">
+                      <p className="font-semibold text-paper">
                         Painel de {target.name} (UID {target.uid}): RETIRADO
                       </p>
                       <p className="mt-1 text-sm leading-relaxed text-faint/80">
@@ -1417,7 +1417,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 {!panelStateLoading && panelState?.known && !panelState.revoked && (
                   <>
                     <div className="pn-info">
-                      <p className="font-bold text-paper">
+                      <p className="font-semibold text-paper">
                         Painel de {target.name} (UID {target.uid}): ATIVO
                       </p>
                       <p className="mt-1 text-xs leading-relaxed text-faint/60">

@@ -22,7 +22,7 @@ export default function RechargeModal({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/85 p-4 sm:items-center">
       <div className="w-full max-w-md animate-pop-in rounded-2xl bg-goldbg p-5 ring-1 ring-gold/30">
-        <h3 className="flex items-center gap-2 text-lg font-bold text-goldtext">
+        <h3 className="flex items-center gap-2 text-lg font-semibold text-goldtext">
           <CurrencyIcon kind={kind} size={26} animated />
           Recarregar {label}
         </h3>
@@ -38,7 +38,7 @@ export default function RechargeModal({
             <button
               key={amount}
               onClick={() => onRecharge(amount)}
-              className="rounded-xl bg-gold px-4 py-4 font-bold text-goldbg ring-1 ring-goldsoft/50 active:scale-95"
+              className="rounded-xl bg-gold px-4 py-4 font-medium text-goldbg ring-1 ring-goldsoft/50 active:scale-95"
             >
               <span className="flex items-center justify-center gap-1.5">
                 <CurrencyIcon kind={kind} size={21} />
@@ -50,7 +50,7 @@ export default function RechargeModal({
         </div>
         <button
           onClick={onClose}
-          className="mt-4 w-full rounded-xl bg-goldpanel py-3 text-sm font-bold text-goldtext ring-1 ring-gold/25 active:scale-95"
+          className="mt-4 w-full rounded-xl bg-goldpanel py-3 text-sm font-medium text-goldtext ring-1 ring-gold/25 active:scale-95"
         >
           Fechar
         </button>

@@ -131,14 +131,14 @@ export default function AccessoriesPanel({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 text-lg font-bold text-paper">Meus acessórios</h1>
+          <h1 className="min-w-0 flex-1 text-lg font-semibold text-paper">Meus acessórios</h1>
           <button
             onClick={() => setShowFaq((v) => !v)}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Ajuda"
             data-testid="accessories-faq"
           >
-            <span className="text-base font-bold">?</span>
+            <span className="text-base font-semibold">?</span>
           </button>
         </div>
         <div className="shop-scroll mx-auto flex max-w-3xl gap-2 overflow-x-auto px-4 pb-3">
@@ -158,19 +158,19 @@ export default function AccessoriesPanel({
       <main className="mx-auto max-w-3xl px-4 pt-4">
         {showFaq && (
           <div className="mb-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-            <h2 className="font-bold text-paper">O que são os acessórios?</h2>
+            <h2 className="font-semibold text-paper">O que são os acessórios?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Acessórios são itens visuais do seu perfil e das salas: selos atrás do nome, molduras do avatar,
               animações de entrada, molduras do assento no palco, faixas da sala e bolhas de chat. Eles não
               mudam o áudio nem dão vantagem no jogo — são só estilo.
             </p>
-            <h2 className="mt-4 font-bold text-paper">Onde consigo?</h2>
+            <h2 className="mt-4 font-semibold text-paper">Onde consigo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Itens de nível se coletam na aba de Nível; completando o ciclo de tarefas (60 corações em 3
               dias) ou comprando na loja com cristais. A loja é simulada: nenhum pagamento real acontece.
               Molduras e efeitos de entrada têm prazo. Moldura expirada fica na mochila e pode ser renovada com ouros; efeito de entrada expirado some.
             </p>
-            <h2 className="mt-4 font-bold text-paper">Como visto e removo?</h2>
+            <h2 className="mt-4 font-semibold text-paper">Como visto e removo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Toque num acessório que você já tem para vestir. Toque de novo para remover. Só dá para vestir
               um acessório por categoria por vez.
@@ -181,7 +181,7 @@ export default function AccessoriesPanel({
         <p className="text-sm text-faint/70">{category.hint}</p>
         {ownedItems.length === 0 ? (
           <div className="mt-6 rounded-2xl bg-panel p-6 text-center ring-1 ring-paper/10">
-            <p className="font-bold text-paper">Você ainda não tem nada aqui.</p>
+            <p className="font-medium text-paper">Você ainda não tem nada aqui.</p>
             <p className="mt-2 text-sm leading-relaxed text-faint/70">
               Colete itens de nível na aba de Nível, complete o ciclo de tarefas ou compre na Loja.
             </p>
@@ -210,7 +210,7 @@ export default function AccessoriesPanel({
                       texto dentro do balão; o resto usa o fundo. */}
                   {tab === 'entry' ? (
                     <Suspense
-                      fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-bold text-faint/70">Carregando prévia...</span>}
+                      fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-medium text-faint/70">Carregando prévia...</span>}
                     >
                       <EntryEffectPreview effectId={item.id} interactive={false} />
                     </Suspense>
@@ -231,29 +231,29 @@ export default function AccessoriesPanel({
                     </span>
                   ) : tab === 'wave' ? (
                     <span className="relative flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
-                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-bold text-paper">
+                      <span className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-xs font-medium text-paper">
                         Você
                       </span>
                       <span className={`wave-preview pointer-events-none absolute h-14 w-14 rounded-full ${item.animClass ?? ''}`} />
                     </span>
                   ) : (
                     <span
-                      className={`flex h-24 w-full items-center justify-center rounded-xl text-sm font-bold ${item.animClass ?? ''}`}
+                      className={`flex h-24 w-full items-center justify-center rounded-xl text-sm font-medium ${item.animClass ?? ''}`}
                       style={{ background: item.bg, color: item.fg ?? '#eef1f6' }}
                     >
                       {item.badge}
                     </span>
                   )}
                   {equipped && <span className="shop-check"><Icon name="check" size={12} /></span>}
-                  <span className="shop-name mt-2 line-clamp-2 flex min-h-[29px] w-full items-start justify-center !text-[13px]">{item.name}</span>
-                  <span className="shop-desc mt-0.5 line-clamp-2 min-h-[29px] w-full">{item.desc}</span>
+                  <span className="shop-name mt-2 line-clamp-2 flex min-h-[28px] w-full items-start justify-center !text-[13px]">{item.name}</span>
+                  <span className="shop-desc mt-0.5 line-clamp-2 min-h-[28px] w-full">{item.desc}</span>
                   {isTimedCategory(tab) && state.expires?.[expiryKey(tab, item.id)] !== undefined && (
-                    <span className="mt-1 text-xs font-bold text-mist">
+                    <span className="mt-1 text-xs font-medium text-mist">
                       {remainingLabel(state.expires[expiryKey(tab, item.id)])}
                     </span>
                   )}
                   {tab === 'frame' && item.id === 'frame-oficial' && (
-                    <span className="mt-1 text-xs font-bold text-mist">Permanente</span>
+                    <span className="mt-1 text-xs font-medium text-mist">Permanente</span>
                   )}
                   {expired ? (
                     <span className="mt-2 w-full" onClick={(e) => e.stopPropagation()}>
@@ -262,7 +262,7 @@ export default function AccessoriesPanel({
                           <button
                             key={d.days}
                             onClick={() => setRenewDays((cur) => ({ ...cur, [item.id]: d.days }))}
-                            className={`flex-1 rounded-lg py-1.5 text-xs font-bold active:scale-95 ${days === d.days ? 'bg-panel2 text-white shadow' : 'text-faint'}`}
+                            className={`flex-1 rounded-lg py-1.5 text-xs font-medium active:scale-95 ${days === d.days ? 'bg-panel2 text-white shadow' : 'text-faint'}`}
                           >
                             {d.days}d
                           </button>
@@ -271,7 +271,7 @@ export default function AccessoriesPanel({
                       <button
                         onClick={() => renew(item)}
                         data-testid={`renew-${item.id}`}
-                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-solargold to-solargoldsoft py-2.5 text-sm font-black text-inkdeep active:scale-95"
+                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-solargold py-2.5 text-sm font-semibold text-inkdeep active:scale-95"
                       >
                         <CurrencyIcon kind="gold" size={17} />
                         Renovar • {frameRenewalGoldFor(item, days).toLocaleString('pt-BR')} Ouros
@@ -297,7 +297,7 @@ export default function AccessoriesPanel({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

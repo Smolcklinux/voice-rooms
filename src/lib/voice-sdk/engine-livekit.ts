@@ -450,7 +450,7 @@ export class LiveKitEngine implements MediaEngine {
       name: event.toName,
       avatar: event.toName.charAt(0).toUpperCase(),
       avatarUrl: peer?.avatarUrl,
-      color: peer?.color ?? '#a855f7',
+      color: peer?.color ?? '#8b5cf6',
       total: 0,
       count: 0,
     };
@@ -827,7 +827,7 @@ export class LiveKitEngine implements MediaEngine {
     const p = all.find((x) => x.identity === peerId);
     if (!p) return null;
     const meta = this.parseMeta(p);
-    return { avatarUrl: safeImageUrl(meta.avatarUrl), color: meta.color ?? '#a855f7' };
+    return { avatarUrl: safeImageUrl(meta.avatarUrl), color: meta.color ?? '#8b5cf6' };
   }
 
   /** Reconstrói o MediaStream do participante (só áudio). */
@@ -928,7 +928,7 @@ export class LiveKitEngine implements MediaEngine {
       id: randomUid(),
       from: 'Fallou',
       avatar: '',
-      color: '#a855f7',
+      color: '#8b5cf6',
       text,
       at: Date.now(),
       system: true,

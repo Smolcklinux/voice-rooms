@@ -183,7 +183,7 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
           />
           {videoError && (
             <div className="absolute inset-x-0 bottom-0 flex justify-center px-6 pb-10" role="alert">
-              <p className="rounded-2xl bg-black/75 px-5 py-3 text-center text-sm font-bold leading-relaxed text-white ring-1 ring-white/25">
+              <p className="rounded-2xl bg-black/75 px-5 py-3 text-center text-sm font-semibold leading-relaxed text-white ring-1 ring-white/25">
                 Não consegui carregar o vídeo de {def?.name ?? 'presente'}.
                 <span className="block text-xs font-semibold text-white/75">Toque para fechar.</span>
               </p>

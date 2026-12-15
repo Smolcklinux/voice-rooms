@@ -83,7 +83,7 @@ export default function VoicePlayer({
           style={{ width: `${pct}%` }}
         />
       </span>
-      <span className="shrink-0 text-xs font-bold text-paper/80">
+      <span className="shrink-0 text-xs font-semibold text-paper/80">
         {formatVoiceDuration(current)} / {formatVoiceDuration(total)}
       </span>
     </span>

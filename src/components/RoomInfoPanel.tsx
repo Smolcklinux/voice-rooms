@@ -92,7 +92,7 @@ export default function RoomInfoPanel({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-start gap-3">
-          <AvatarBadge name={room.name} color={room.cover ?? room.color ?? '#a855f7'} size={56} fontSize={24} />
+          <AvatarBadge name={room.name} color={room.cover ?? room.color ?? '#8b5cf6'} size={56} fontSize={24} />
           <div className="min-w-0 flex-1">
             <p className="truncate text-lg font-bold text-paper">{room.name}</p>
             <p className="mt-0.5 text-sm text-faint/70">
@@ -128,7 +128,7 @@ export default function RoomInfoPanel({
             }}
             className="rounded-2xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.98]"
           >
-            <span className="flex items-center gap-2 text-sm font-bold text-paper">
+            <span className="flex items-center gap-2 text-sm font-medium text-paper">
               <Icon name="heart" size={18} className={fav ? 'text-paper' : ''} />
               Favoritos
             </span>
@@ -138,7 +138,7 @@ export default function RoomInfoPanel({
             <span className="text-xs text-faint/60">{fav ? 'Você favoritou' : 'Toque para favoritar'}</span>
           </button>
           <div className="rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
-            <span className="flex items-center gap-2 text-sm font-bold text-paper">
+            <span className="flex items-center gap-2 text-sm font-medium text-paper">
               <Icon name="trophy" size={18} />
               Nível da sala
             </span>
@@ -155,11 +155,11 @@ export default function RoomInfoPanel({
         {/* tarefas diárias */}
         <div className="mt-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
           <div className="flex items-center justify-between">
-            <span className="flex items-center gap-2 font-bold text-paper">
+            <span className="flex items-center gap-2 font-medium text-paper">
               <Icon name="calendar" size={18} />
               Tarefas diárias
             </span>
-            <span className="text-xs font-bold text-mist">
+            <span className="text-xs font-medium text-mist">
               {dailyDone ? 'Concluída' : 'Em progresso'}
             </span>
           </div>
@@ -179,7 +179,7 @@ export default function RoomInfoPanel({
             <button
               onClick={claimReward}
               disabled={!dailyDone || claimed}
-              className="rounded-full bg-brand px-3 py-1.5 text-xs font-bold text-paper disabled:opacity-40 active:scale-95"
+              className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-paper disabled:opacity-40 active:scale-95"
             >
               {claimed ? 'Resgatada' : 'Resgatar'}
             </button>
@@ -188,7 +188,7 @@ export default function RoomInfoPanel({
 
         {/* supporters */}
         <div className="mt-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-paper/10">
-          <span className="flex items-center gap-2 font-bold text-paper">
+          <span className="flex items-center gap-2 font-medium text-paper">
             <Icon name="star" size={18} />
             Supporters
           </span>
@@ -201,13 +201,13 @@ export default function RoomInfoPanel({
               {topLocal.map((s, i) => (
                 <div key={s.uid || s.name} className="flex items-center gap-3">
                   <span
-                    className={`w-12 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] font-bold ${
+                    className={`w-12 shrink-0 rounded-full px-2 py-0.5 text-center text-[11px] font-medium ${
                       i === 0 ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-mist'
                     }`}
                   >
                     TOP{i + 1}
                   </span>
-                  <AvatarBadge name={s.name} color="#a855f7" size={32} fontSize={14} />
+                  <AvatarBadge name={s.name} color="#8b5cf6" size={32} fontSize={14} />
                   <span className="min-w-0 flex-1 truncate font-bold text-paper">{s.name}</span>
                   <span className="flex items-center gap-1 text-sm font-bold text-mist">
                     <Icon name="coins" size={14} />
@@ -221,7 +221,7 @@ export default function RoomInfoPanel({
 
         {/* membros */}
         <div className="mt-4">
-          <p className="text-sm font-bold text-faint/80">
+          <p className="text-sm font-semibold text-faint/80">
             Membros {peers.length}
             {peers.length > 0 && <span className="font-normal text-faint/50"> — quem está na sala agora</span>}
           </p>
@@ -234,7 +234,7 @@ export default function RoomInfoPanel({
                   <AvatarBadge name={p.meta.name} color={p.meta.color} size={36} fontSize={15} />
                   <span className="min-w-0 flex-1 truncate font-bold text-paper">{p.meta.name}</span>
                   {p.meta.isHost && (
-                    <span className="rounded-full bg-paper/15 px-2 py-0.5 text-[11px] font-bold text-paper">
+                    <span className="rounded-full bg-paper/15 px-2 py-0.5 text-[11px] font-medium text-paper">
                       Dono(a)
                     </span>
                   )}

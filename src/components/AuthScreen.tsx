@@ -434,7 +434,7 @@ export default function AuthScreen({
   };
 
   const chip = (selected: boolean) =>
-    `rounded-full px-3 py-2 text-sm font-bold ring-1 active:scale-95 ${
+    `rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
       selected ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
     }`;
 
@@ -467,7 +467,7 @@ export default function AuthScreen({
         type="button"
         data-testid="link-terms"
         onClick={() => openLegal('terms')}
-        className="font-bold underline underline-offset-4"
+        className="font-medium underline underline-offset-4"
       >
         Termos de Uso
       </button>{' '}
@@ -476,7 +476,7 @@ export default function AuthScreen({
         type="button"
         data-testid="link-privacy"
         onClick={() => openLegal('privacy')}
-        className="font-bold underline underline-offset-4"
+        className="font-medium underline underline-offset-4"
       >
         Política de Privacidade
       </button>
@@ -491,7 +491,7 @@ export default function AuthScreen({
       return (
         <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
           <p className="text-sm text-faint/70">Abrindo o texto...</p>
-          <button onClick={closeLegal} className="mt-4 text-sm font-bold text-paper active:scale-95">
+          <button onClick={closeLegal} className="mt-4 text-sm font-medium text-paper active:scale-95">
             Voltar
           </button>
         </div>
@@ -500,7 +500,7 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={closeLegal} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+          <button onClick={closeLegal} className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95">
             <Icon name="chevronLeft" size={16} />
             Voltar
           </button>
@@ -509,7 +509,7 @@ export default function AuthScreen({
           <p className="mt-4 text-sm leading-relaxed text-mist/90">{doc.intro}</p>
           {doc.sections.map((section) => (
             <section key={section.heading} className="mt-6">
-              <h2 className="text-sm font-bold text-paper">{section.heading}</h2>
+              <h2 className="text-sm font-semibold text-paper">{section.heading}</h2>
               {section.paragraphs.map((paragraph, i) => (
                 <p key={i} className="mt-2 text-sm leading-relaxed text-mist/80">
                   {paragraph}
@@ -519,7 +519,7 @@ export default function AuthScreen({
           ))}
           <button
             onClick={closeLegal}
-            className="mt-8 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            className="mt-8 w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
           >
             Voltar
           </button>
@@ -533,7 +533,7 @@ export default function AuthScreen({
       <Suspense
         fallback={
           <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
-            <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+            <p className="text-lg font-semibold text-paper">Fallou Chat Voice</p>
             <p className="mt-2 text-sm text-faint/70">Carregando seu teste...</p>
           </div>
         }
@@ -556,7 +556,7 @@ export default function AuthScreen({
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
           <div className="flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-black text-paper">Crie seu perfil</h1>
+            <h1 className="text-2xl font-bold text-paper">Crie seu perfil</h1>
             <MusicToggle muted={musicMuted} toggle={toggleMusic} />
           </div>
           <p className="mt-1 text-sm text-faint/70">
@@ -571,7 +571,7 @@ export default function AuthScreen({
             </p>
           )}
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">Nome ou apelido</label>
+          <label className="mt-5 block text-xs font-medium text-faint/70">Nome ou apelido</label>
           <input
             data-testid="input-name"
             value={name}
@@ -581,7 +581,7 @@ export default function AuthScreen({
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">
+          <label className="mt-5 block text-xs font-medium text-faint/70">
             Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
           </label>
           <input
@@ -593,16 +593,16 @@ export default function AuthScreen({
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
           />
           {birthDate && ageFromBirthDate(birthDate) != null && (
-            <p className="mt-1.5 text-xs font-bold text-faint/70">Você tem {ageFromBirthDate(birthDate)} anos.</p>
+            <p className="mt-1.5 text-xs font-medium text-faint/70">Você tem {ageFromBirthDate(birthDate)} anos.</p>
           )}
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">
+          <label className="mt-5 block text-xs font-medium text-faint/70">
             Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
           </label>
           <GenderPicker value={gender} onChange={setGender} testPrefix="gender" />
 
           <OptionalSection title="Foto, país, bio e interesses (opcional)">
-            <label className="mt-3 block text-xs font-bold text-faint/70">
+            <label className="mt-3 block text-xs font-medium text-faint/70">
               Foto de perfil <span className="font-normal">(se não escolher, fica sem foto ou a do Google)</span>
             </label>
             <div className="mt-2 flex items-center gap-3">
@@ -617,7 +617,7 @@ export default function AuthScreen({
               />
               <div className="flex flex-1 flex-col gap-2">
                 <label
-                  className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+                  className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium ring-1 active:scale-95 ${
                     photo.cloudConfigured ? 'bg-ink text-paper ring-paper/10' : 'bg-ink text-faint/50 ring-paper/10'
                   }`}
                 >
@@ -634,7 +634,7 @@ export default function AuthScreen({
                   <button
                     type="button"
                     onClick={photo.removePhoto}
-                    className="rounded-xl bg-ink py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
+                    className="rounded-xl bg-ink py-2 text-xs font-medium text-faint/70 ring-1 ring-paper/10 active:scale-95"
                   >
                     Remover foto
                   </button>
@@ -655,10 +655,10 @@ export default function AuthScreen({
               <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
             )}
 
-            <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
+            <label className="mt-5 block text-xs font-medium text-faint/70">País</label>
             <CountrySelect testId="select-country" value={country} onChange={setCountry} />
 
-            <label className="mt-5 block text-xs font-bold text-faint/70">Bio</label>
+            <label className="mt-5 block text-xs font-medium text-faint/70">Bio</label>
             <textarea
               data-testid="input-bio"
               value={bio}
@@ -668,7 +668,7 @@ export default function AuthScreen({
               className="mt-1 w-full rounded-xl bg-ink px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
 
-            <label className="mt-5 block text-xs font-bold text-faint/70">
+            <label className="mt-5 block text-xs font-medium text-faint/70">
               Interesses <span className="font-normal">(opcional)</span>
             </label>
             <div className="mt-2 flex flex-wrap gap-2">
@@ -684,7 +684,7 @@ export default function AuthScreen({
               ))}
             </div>
 
-            <label className="mt-5 block text-xs font-bold text-faint/70">Idioma</label>
+            <label className="mt-5 block text-xs font-medium text-faint/70">Idioma</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {LANGUAGES.map((l) => (
                 <button
@@ -698,7 +698,7 @@ export default function AuthScreen({
               ))}
             </div>
 
-            <label className="mt-5 block text-xs font-bold text-faint/70">Vibe da sala que você procura</label>
+            <label className="mt-5 block text-xs font-medium text-faint/70">Vibe da sala que você procura</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {VIBES.map((v) => (
                 <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
@@ -719,11 +719,11 @@ export default function AuthScreen({
             data-testid="btn-finish-onboarding"
             onClick={() => void finishOnboarding()}
             disabled={busy}
-            className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
           >
             Continuar para o teste de personalidade
           </button>
-          <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-faint/70 active:scale-95">
+          <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-medium text-faint/70 active:scale-95">
             Voltar
           </button>
         </div>
@@ -738,7 +738,7 @@ export default function AuthScreen({
         <div className="mx-auto max-w-md px-5 py-6">
           <button
             onClick={() => { setForgotSent(false); setEmailError(''); setStep('email'); }}
-            className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+            className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95"
           >
             <Icon name="chevronLeft" size={16} />
             Voltar
@@ -747,7 +747,7 @@ export default function AuthScreen({
           <p className="mt-1 text-sm text-faint/70">
             Digite o e-mail da sua conta. Enviamos um link para você criar uma senha nova.
           </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">E-mail</label>
+          <label className="mt-5 block text-xs font-medium text-faint/70">E-mail</label>
           <input
             data-testid="input-forgot-email"
             type="email"
@@ -759,7 +759,7 @@ export default function AuthScreen({
           />
           {emailError && <p className="mt-3 text-sm text-paper">{emailError}</p>}
           {forgotSent && (
-            <p data-testid="forgot-sent" className="mt-3 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-brand/50">
+            <p data-testid="forgot-sent" className="mt-3 rounded-xl bg-panel px-4 py-3 text-sm font-medium text-paper ring-1 ring-brand/50">
               Se este e-mail tiver conta no Fallou, o link de recuperação já foi enviado. Confira a caixa de entrada e o spam, toque no link e crie sua senha nova.
             </p>
           )}
@@ -767,7 +767,7 @@ export default function AuthScreen({
             data-testid="btn-forgot-send"
             onClick={() => void sendPasswordReset()}
             disabled={busy}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Enviando...' : 'Enviar link de recuperação'}
           </button>
@@ -785,7 +785,7 @@ export default function AuthScreen({
           <p className="mt-1 text-sm text-faint/70">
             Recuperação da conta {email}. Escolha uma senha nova para entrar.
           </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">Senha nova</label>
+          <label className="mt-5 block text-xs font-medium text-faint/70">Senha nova</label>
           <input
             data-testid="input-new-password"
             type="password"
@@ -795,7 +795,7 @@ export default function AuthScreen({
             placeholder="Mínimo de 6 caracteres"
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          <label className="mt-4 block text-xs font-bold text-faint/70">Repita a senha nova</label>
+          <label className="mt-4 block text-xs font-medium text-faint/70">Repita a senha nova</label>
           <input
             data-testid="input-new-password2"
             type="password"
@@ -810,13 +810,13 @@ export default function AuthScreen({
             data-testid="btn-reset-save"
             onClick={() => void saveNewPassword()}
             disabled={busy}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Salvando...' : 'Salvar senha e entrar'}
           </button>
           <button
             onClick={() => { setResetError(''); setStep('forgot'); }}
-            className="mt-3 w-full py-2 text-sm font-bold text-faint/70 underline underline-offset-4 active:scale-95"
+            className="mt-3 w-full py-2 text-sm font-medium text-faint/70 underline underline-offset-4 active:scale-95"
           >
             Pedir um novo link de recuperação
           </button>
@@ -830,7 +830,7 @@ export default function AuthScreen({
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
+          <button onClick={goBack} className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95">
             <Icon name="chevronLeft" size={16} />
             Voltar
           </button>
@@ -838,7 +838,7 @@ export default function AuthScreen({
           <p className="mt-1 text-sm text-faint/70">
             Se o e-mail já tiver conta, validamos a senha. Se não tiver, criamos a conta na hora.
           </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">E-mail</label>
+          <label className="mt-5 block text-xs font-medium text-faint/70">E-mail</label>
           <input
             data-testid="input-email"
             type="email"
@@ -848,7 +848,7 @@ export default function AuthScreen({
             placeholder="voce@exemplo.com"
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          <label className="mt-4 block text-xs font-bold text-faint/70">Senha</label>
+          <label className="mt-4 block text-xs font-medium text-faint/70">Senha</label>
           <input
             data-testid="input-password"
             type="password"
@@ -864,7 +864,7 @@ export default function AuthScreen({
               data-testid="btn-resend-confirmation"
               onClick={() => void resendConfirmation()}
               disabled={busy}
-              className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
+              className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
             >
               Reenviar e-mail de confirmação
             </button>
@@ -873,14 +873,14 @@ export default function AuthScreen({
             data-testid="btn-email-continue"
             onClick={() => void continueWithEmail()}
             disabled={busy}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Verificando...' : 'Continuar'}
           </button>
           <button
             data-testid="link-forgot-password"
             onClick={() => { setEmailError(''); setForgotSent(false); setStep('forgot'); }}
-            className="mt-3 w-full py-2 text-center text-sm font-bold text-faint/80 underline underline-offset-4 active:scale-95"
+            className="mt-3 w-full py-2 text-center text-sm font-medium text-faint/80 underline underline-offset-4 active:scale-95"
           >
             Esqueci minha senha
           </button>
@@ -907,10 +907,10 @@ export default function AuthScreen({
           />
         </div>
         <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
-          <p className="text-center text-lg font-bold text-paper">Fallou Chat Voice</p>
+          <p className="text-center text-lg font-semibold text-paper">Fallou Chat Voice</p>
           <p className="mt-1 text-center text-sm text-faint/70">Salas de voz ao vivo</p>
           {reloginNotice && (
-            <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-center text-sm font-bold text-paper ring-1 ring-brand/50">
+            <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-brand/50">
               {reloginNotice}
             </p>
           )}
@@ -920,7 +920,7 @@ export default function AuthScreen({
               data-testid="btn-google"
               onClick={() => void continueWithSocial('google')}
               disabled={busy}
-              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-[0.98]"
+              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-[0.98]"
             >
               <GoogleMark />
               {busy ? 'Abrindo o Google...' : 'Continuar com Google'}
@@ -929,7 +929,7 @@ export default function AuthScreen({
             <button
               data-testid="btn-apple"
               onClick={() => void continueWithSocial('apple')}
-              className="flex items-center justify-center gap-3 rounded-xl bg-panel py-3.5 text-sm font-bold text-paper ring-1 ring-paper/25 active:scale-[0.98]"
+              className="flex items-center justify-center gap-3 rounded-xl bg-panel py-3.5 text-sm font-medium text-paper ring-1 ring-paper/25 active:scale-[0.98]"
             >
               <AppleMark />
               Continuar com Apple
@@ -943,7 +943,7 @@ export default function AuthScreen({
           <button
             data-testid="link-email"
             onClick={() => setStep('email')}
-            className="mt-5 text-center text-sm font-bold text-faint/80 underline underline-offset-4 active:scale-95"
+            className="mt-5 text-center text-sm font-medium text-faint/80 underline underline-offset-4 active:scale-95"
           >
             Continuar com e-mail
           </button>

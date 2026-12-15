@@ -121,7 +121,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">{title}</h1>
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">{title}</h1>
         </div>
         <div className="mx-auto flex max-w-3xl gap-1 px-4 pb-2">
           {TABS.map((t) => (
@@ -129,7 +129,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`follow-tab-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-bold active:scale-95 ${
+              className={`rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
@@ -162,7 +162,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
         )}
         {showingSearch && !searching && results !== null && results.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Ninguém encontrado</p>
+            <p className="text-base font-semibold text-paper">Ninguém encontrado</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Não achei nenhum usuário com esse nome ou UID. Confira os dígitos e tente de novo —
               a busca só encontra pessoas reais do app.
@@ -171,7 +171,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
         )}
         {!showingSearch && list.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">
+            <p className="text-base font-semibold text-paper">
               {tab === 'friends'
                 ? 'Nenhum amigo ainda'
                 : tab === 'following'
@@ -218,7 +218,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     onClick={() => void toggleFollow(c)}
                     data-testid={`follow-btn-${c.uid}`}
-                    className="rounded-full bg-brand px-3 py-2 text-xs font-bold text-paper active:scale-95"
+                    className="rounded-full bg-brand px-3 py-2 text-xs font-semibold text-paper active:scale-95"
                   >
                     Seguir de volta
                   </button>
@@ -226,7 +226,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
                   <button
                     onClick={() => void toggleFollow(c)}
                     data-testid={`follow-btn-${c.uid}`}
-                    className={`rounded-full px-3 py-2 text-xs font-bold ring-1 active:scale-95 ${
+                    className={`rounded-full px-3 py-2 text-xs font-medium ring-1 active:scale-95 ${
                       following
                         ? 'bg-paper/10 text-paper ring-paper/20'
                         : 'bg-brand text-paper ring-transparent'

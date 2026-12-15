@@ -35,7 +35,7 @@ export function PresenceLabel({
   if (!text) return null;
   const online = isOnline(lastSeenAt, now);
   return (
-    <span className={className ?? `block text-xs ${online ? 'font-bold text-green-500' : 'text-faint/60'}`}>
+    <span className={className ?? `block text-xs ${online ? 'font-medium text-green-500' : 'text-faint/60'}`}>
       {text}
     </span>
   );

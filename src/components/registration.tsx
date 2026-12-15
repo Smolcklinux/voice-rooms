@@ -11,13 +11,13 @@ import {
 import type { LegalDoc } from '../lib/legal';
 import { Icon } from './icons';
 
-export const RAINBOW = 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#a855f7)';
+export const RAINBOW = 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#8b5cf6)';
 
 export function genderStyle(g: Gender, selected: boolean): React.CSSProperties {
   if (!selected) return {};
-  if (g === 'masculino') return { background: 'linear-gradient(145deg,#2563eb,#0ea5e9)', color: '#fff', boxShadow: '0 8px 24px rgba(37,99,235,.45)' };
-  if (g === 'feminino') return { background: 'linear-gradient(145deg,#db2777,#ec4899)', color: '#fff', boxShadow: '0 8px 24px rgba(219,39,119,.45)' };
-  if (g === 'outro') return { background: RAINBOW, color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', boxShadow: '0 8px 24px rgba(168,85,247,.45)' };
+  if (g === 'masculino') return { background: '#2563eb', color: '#fff' };
+  if (g === 'feminino') return { background: '#db2777', color: '#fff' };
+  if (g === 'outro') return { background: RAINBOW, color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', boxShadow: '0 8px 24px rgba(139,92,246,.45)' };
   return { background: 'rgba(255,255,255,.16)', color: '#fff' };
 }
 
@@ -33,7 +33,7 @@ export function GenderPicker({ value, onChange, testPrefix, disabled = false }: 
           aria-disabled={disabled}
           onClick={() => { if (!disabled) onChange(g.value); }}
           style={genderStyle(g.value, value === g.value)}
-          className={`rounded-2xl px-3 py-3.5 text-sm font-black ring-1 transition ${disabled ? 'cursor-not-allowed opacity-70' : 'active:scale-95'} ${value === g.value ? 'ring-white/50' : 'bg-panel text-mist ring-paper/10'}`}
+          className={`rounded-2xl px-3 py-3.5 text-sm font-semibold ring-1 transition ${disabled ? 'cursor-not-allowed opacity-70' : 'active:scale-95'} ${value === g.value ? 'ring-white/50' : 'bg-panel text-mist ring-paper/10'}`}
         >
           {g.label}
         </button>
@@ -88,7 +88,7 @@ export function CountryFlag({ country, size = 34 }: { country: string; size?: nu
       className="relative inline-flex shrink-0 items-end justify-end overflow-hidden rounded-md ring-1 ring-white/30"
       style={{ width: size, height: Math.round(size * 0.72), background: FLAGS[code] ?? 'linear-gradient(135deg,#334155,#64748b)' }}
     >
-      <span className="bg-black/55 px-0.5 text-[8px] font-black leading-tight text-white">{code}</span>
+      <span className="bg-black/55 px-0.5 text-[11px] font-bold leading-tight text-white">{code}</span>
     </span>
   );
 }
@@ -101,7 +101,7 @@ export function CountrySelect({ value, onChange, testId }: { value: string; onCh
         data-testid={testId}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="min-w-0 flex-1 bg-transparent py-2 text-sm font-bold text-paper outline-none [&>option]:bg-panel"
+        className="min-w-0 flex-1 bg-transparent py-2 text-sm font-medium text-paper outline-none [&>option]:bg-panel"
       >
         {COUNTRIES.map((c) => (
           <option key={c} value={c}>{c}</option>
@@ -113,7 +113,7 @@ export function CountrySelect({ value, onChange, testId }: { value: string; onCh
 
 export function MusicToggle({ muted, toggle }: { muted: boolean; toggle: () => void }) {
   return (
-    <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
+    <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/10 active:scale-95">
       <Icon name={muted ? 'micOff' : 'music'} size={14} />
       {muted ? 'Música desligada' : 'Música calma'}
     </button>
@@ -239,17 +239,17 @@ export function LegalAcceptance({
         <button
           type="button"
           onClick={() => setDoc(null)}
-          className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+          className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95"
         >
           <Icon name="chevronLeft" size={16} />
           Voltar ao cadastro
         </button>
-        <h2 className="mt-3 text-base font-bold text-paper">{doc.title}</h2>
+        <h2 className="mt-3 text-base font-semibold text-paper">{doc.title}</h2>
         <p className="mt-1 text-xs text-faint/60">Última atualização: {doc.updatedAt}</p>
         <p className="mt-3 text-sm leading-relaxed text-mist/90">{doc.intro}</p>
         {doc.sections.map((section) => (
           <section key={section.heading} className="mt-4">
-            <h3 className="text-sm font-bold text-paper">{section.heading}</h3>
+            <h3 className="text-sm font-semibold text-paper">{section.heading}</h3>
             {section.paragraphs.map((paragraph, i) => (
               <p key={i} className="mt-1.5 text-sm leading-relaxed text-mist/80">
                 {paragraph}
@@ -260,7 +260,7 @@ export function LegalAcceptance({
         <button
           type="button"
           onClick={() => setDoc(null)}
-          className="mt-6 w-full rounded-xl bg-ink py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+          className="mt-6 w-full rounded-xl bg-ink py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
         >
           Voltar ao cadastro
         </button>
@@ -286,7 +286,7 @@ export function LegalAcceptance({
             e.preventDefault();
             void openDoc('terms');
           }}
-          className="font-bold text-paper underline underline-offset-4"
+          className="font-medium text-paper underline underline-offset-4"
         >
           Termos de Uso
         </button>{' '}
@@ -298,13 +298,13 @@ export function LegalAcceptance({
             e.preventDefault();
             void openDoc('privacy');
           }}
-          className="font-bold text-paper underline underline-offset-4"
+          className="font-medium text-paper underline underline-offset-4"
         >
           Política de Privacidade
         </button>
         . Declaro que tenho 18 anos ou mais. O Fallou Chat Voice é um aplicativo somente para
         maiores de idade.
-        {loadingDoc && <span className="mt-1 block font-bold text-paper">Abrindo o texto...</span>}
+        {loadingDoc && <span className="mt-1 block font-medium text-paper">Abrindo o texto...</span>}
       </span>
     </label>
   );
@@ -330,10 +330,10 @@ export function OptionalSection({
         data-testid="btn-optional-section"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center justify-between gap-3 text-left text-sm font-bold text-paper active:scale-[0.99]"
+        className="flex w-full items-center justify-between gap-3 text-left text-sm font-medium text-paper active:scale-[0.99]"
       >
         {title}
-        <span className="text-xs font-bold text-faint/70">{open ? 'Fechar' : 'Abrir'}</span>
+        <span className="text-xs font-medium text-faint/70">{open ? 'Fechar' : 'Abrir'}</span>
       </button>
       {open && <div className="pb-2">{children}</div>}
     </div>

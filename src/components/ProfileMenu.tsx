@@ -122,7 +122,7 @@ export default function ProfileMenu({
       <div className="fixed inset-0 z-[70] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
         <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
           <div className="flex items-center justify-between">
-            <h3 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">{display}</h3>
+            <h3 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">{display}</h3>
             <button
               onClick={onClose}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
@@ -138,7 +138,7 @@ export default function ProfileMenu({
 
           {view === 'nickname' ? (
             <div className="mt-4">
-              <label className="text-xs font-bold text-faint/70">
+              <label className="text-xs font-medium text-faint/70">
                 Apelido — só você vê este nome
               </label>
               <input
@@ -157,13 +157,13 @@ export default function ProfileMenu({
                   onClick={() => void saveNickname()}
                   disabled={savingNick}
                   data-testid="profilemenu-nickname-save"
-                  className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                  className="flex-1 rounded-full bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                 >
                   {savingNick ? 'Salvando...' : 'Salvar apelido'}
                 </button>
                 <button
                   onClick={() => setView('menu')}
-                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
                 >
                   Voltar
                 </button>
@@ -172,7 +172,7 @@ export default function ProfileMenu({
                 <button
                   onClick={() => void removeNickname()}
                   data-testid="profilemenu-nickname-remove"
-                  className="mt-2 w-full rounded-full py-2.5 text-sm font-bold text-red-300/90 active:scale-95"
+                  className="mt-2 w-full rounded-full py-2.5 text-sm font-semibold text-red-300/90 active:scale-95"
                 >
                   Remover apelido
                 </button>
@@ -180,21 +180,21 @@ export default function ProfileMenu({
             </div>
           ) : view === 'block-confirm' ? (
             <div className="mt-4">
-              <p className="text-sm font-bold text-paper">Bloquear {display}?</p>
+              <p className="text-sm font-medium text-paper">Bloquear {display}?</p>
               <p className="mt-1 text-sm leading-relaxed text-faint/80">
                 Você não verá mais os posts e mensagens dele, e ele não poderá entrar na sua sala.
               </p>
               <div className="mt-4 flex gap-2">
                 <button
                   onClick={() => setView('menu')}
-                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
                 >
                   Cancelar
                 </button>
                 <button
                   onClick={() => void doBlock()}
                   data-testid="profilemenu-block-confirm"
-                  className="flex-1 rounded-full bg-red-500 py-3 text-sm font-bold text-paper active:scale-95"
+                  className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-paper active:scale-95"
                 >
                   Bloquear
                 </button>
@@ -211,7 +211,7 @@ export default function ProfileMenu({
                   <Icon name="edit" size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-paper">Definir apelido</span>
+                  <span className="block text-sm font-medium text-paper">Definir apelido</span>
                   <span className="block truncate text-xs text-faint/70">
                     {getRemark(contact.uid)
                       ? `Apelido atual: ${getRemark(contact.uid)}`
@@ -229,7 +229,7 @@ export default function ProfileMenu({
                     <Icon name="unlock" size={17} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-bold text-paper">Desbloquear</span>
+                    <span className="block text-sm font-medium text-paper">Desbloquear</span>
                     <span className="block text-xs text-faint/70">Voltar a ver os posts e mensagens</span>
                   </span>
                 </button>
@@ -244,7 +244,7 @@ export default function ProfileMenu({
                     <Icon name="shield" size={17} />
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-bold text-red-300">Bloquear</span>
+                    <span className="block text-sm font-medium text-red-300">Bloquear</span>
                     <span className="block text-xs text-faint/70">
                       {isAppOwner(contact.uid)
                         ? 'O dono do app não pode ser bloqueado'
@@ -262,7 +262,7 @@ export default function ProfileMenu({
                   <Icon name="flag" size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-paper">Denunciar</span>
+                  <span className="block text-sm font-medium text-paper">Denunciar</span>
                   <span className="block text-xs text-faint/70">Spam, assédio ou conteúdo impróprio</span>
                 </span>
               </button>
@@ -275,7 +275,7 @@ export default function ProfileMenu({
                   <Icon name="share" size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-paper">Compartilhar perfil</span>
+                  <span className="block text-sm font-medium text-paper">Compartilhar perfil</span>
                   <span className="block text-xs text-faint/70">Copia o nome e o UID para enviar</span>
                 </span>
               </button>
@@ -288,7 +288,7 @@ export default function ProfileMenu({
                   <Icon name="copy" size={17} />
                 </span>
                 <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-bold text-paper">Copiar UID</span>
+                  <span className="block text-sm font-medium text-paper">Copiar UID</span>
                   <span className="block text-xs text-faint/70">UID {contact.uid}</span>
                 </span>
               </button>
@@ -296,7 +296,7 @@ export default function ProfileMenu({
           )}
 
           {notice && (
-            <p className="mt-3 text-center text-sm font-bold text-mist" role="status">
+            <p className="mt-3 text-center text-sm font-medium text-mist" role="status">
               {notice}
             </p>
           )}

@@ -71,7 +71,7 @@ export default function PhotoSourceSheet({
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-bold text-paper">
+          <h3 className="text-lg font-semibold text-paper">
             {view === 'existing' ? 'Foto existente' : 'Trocar foto do perfil'}
           </h3>
           <button
@@ -93,7 +93,7 @@ export default function PhotoSourceSheet({
                 <Icon name="image" size={22} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-base font-bold text-paper">Carregar foto existente</span>
+                <span className="block text-base font-semibold text-paper">Carregar foto existente</span>
                 <span className="block text-xs text-faint/70">
                   Escolher uma foto que você já tem no app
                 </span>
@@ -108,7 +108,7 @@ export default function PhotoSourceSheet({
                 <Icon name="plus" size={22} />
               </span>
               <span className="min-w-0 flex-1">
-                <span className="block text-base font-bold text-paper">Carregar da galeria</span>
+                <span className="block text-base font-semibold text-paper">Carregar da galeria</span>
                 <span className="block text-xs text-faint/70">
                   Escolher uma foto nova da galeria do celular
                 </span>
@@ -128,7 +128,7 @@ export default function PhotoSourceSheet({
           <div className="mt-4">
             <button
               onClick={() => setView('options')}
-              className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               <Icon name="chevronLeft" size={14} />
               Voltar
@@ -137,13 +137,13 @@ export default function PhotoSourceSheet({
               <p className="py-8 text-center text-sm text-faint/60">Procurando suas fotos...</p>
             ) : total === 0 ? (
               <div className="py-6 text-center">
-                <p className="font-bold text-paper">Você ainda não tem fotos no app.</p>
+                <p className="font-medium text-paper">Você ainda não tem fotos no app.</p>
                 <p className="mt-1 text-sm text-faint/60">
                   Fotos de capa, de Momento e avatares anteriores aparecem aqui quando você tiver.
                 </p>
                 <button
                   onClick={onPickGallery}
-                  className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-bold text-paper active:scale-95"
+                  className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
                 >
                   Carregar da galeria
                 </button>
@@ -153,7 +153,7 @@ export default function PhotoSourceSheet({
                 .filter((s) => s.urls.length > 0)
                 .map((s) => (
                   <div key={s.label} className="mt-4">
-                    <p className="px-1 text-xs font-bold uppercase tracking-wide text-faint/60">
+                    <p className="px-1 text-xs font-medium text-faint/60">
                       {s.label}
                     </p>
                     <div className="mt-2 grid grid-cols-3 gap-2">

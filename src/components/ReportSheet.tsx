@@ -49,7 +49,7 @@ export default function ReportSheet({
     <div className="fixed inset-0 z-[80] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-center justify-between">
-          <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+          <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
             <Icon name="flag" size={20} />
             Denunciar {targetName}
           </h3>
@@ -64,7 +64,7 @@ export default function ReportSheet({
 
         {sent ? (
           <div className="mt-4">
-            <p className="flex items-center gap-2 text-sm font-bold text-paper">
+            <p className="flex items-center gap-2 text-sm font-medium text-paper">
               <Icon name="check" size={18} className="text-mist" />
               Denúncia enviada.
             </p>
@@ -76,7 +76,7 @@ export default function ReportSheet({
             <button
               onClick={onClose}
               data-testid="report-done-btn"
-              className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+              className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Fechar
             </button>
@@ -104,7 +104,7 @@ export default function ReportSheet({
                     {reason === r.value && <Icon name="check" size={12} className="text-paper" />}
                   </span>
                   <span>
-                    <span className="block text-sm font-bold text-paper">{r.label}</span>
+                    <span className="block text-sm font-medium text-paper">{r.label}</span>
                     <span className="block text-xs text-faint/70">{r.hint}</span>
                   </span>
                 </button>
@@ -122,7 +122,7 @@ export default function ReportSheet({
               onClick={() => void send()}
               disabled={sending}
               data-testid="report-submit-btn"
-              className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+              className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
             >
               {sending ? 'Enviando...' : 'Enviar denúncia'}
             </button>

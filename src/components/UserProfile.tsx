@@ -151,7 +151,7 @@ export default function UserProfile({
           giftId: g.giftId,
           giftName: def?.name ?? g.giftName,
           icon: def?.icon ?? 'gift',
-          color: def?.color ?? '#a855f7',
+          color: def?.color ?? '#8b5cf6',
           price: g.price,
           fromName: g.fromName,
           at: g.at,
@@ -202,7 +202,7 @@ export default function UserProfile({
   const shownAge = isMe
     ? (ageFromBirthDate(me.birthDate) ?? me.age ?? null)
     : (person.hideAge ? null : (person.age ?? null));
-  const ageColor = person.gender === 'feminino' ? '#ec4899' : person.gender === 'masculino' ? '#3b82f6' : '#a855f7';
+  const ageColor = person.gender === 'feminino' ? '#ec4899' : person.gender === 'masculino' ? '#3b82f6' : '#8b5cf6';
   const ageRainbow = person.gender === 'outro';
 
   /** Salva uma edição do próprio perfil: aplica já na tela e avisa com o
@@ -326,7 +326,7 @@ export default function UserProfile({
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">Perfil</h1>
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Perfil</h1>
           {!isMe && (
             <button
               onClick={() => setShowMenu(true)}
@@ -355,7 +355,7 @@ export default function UserProfile({
             <img src={cover} alt="" className="relative h-full w-full object-contain" />
           </>
         ) : (
-          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#3b0764] via-[#1e1b4b] to-[#0f172a]">
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-panel2 to-ink">
             <span className="text-4xl font-bold text-white/30">
               {(person.name.trim().charAt(0) || 'F').toUpperCase()}
             </span>
@@ -393,7 +393,7 @@ export default function UserProfile({
         {isMe && (
           <button
             onClick={() => setEditingCover((v) => !v)}
-            className="absolute right-3 top-3 rounded-full bg-black/50 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+            className="absolute right-3 top-3 rounded-full bg-black/50 px-3 py-1.5 text-xs font-medium text-paper active:scale-95"
           >
             {editingCover ? 'Concluir' : 'Editar capa'}
           </button>
@@ -406,7 +406,7 @@ export default function UserProfile({
                 <button
                   onClick={() => removeCover(i)}
                   aria-label="Remover foto de capa"
-                  className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-xs font-bold text-paper"
+                  className="absolute right-0.5 top-0.5 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-xs font-medium text-paper"
                 >
                   ×
                 </button>
@@ -416,11 +416,11 @@ export default function UserProfile({
               <button
                 onClick={() => fileRef.current?.click()}
                 disabled={uploadingCover}
-                className="flex h-12 w-12 flex-col items-center justify-center rounded-xl bg-black/50 text-paper ring-1 ring-paper/40 active:scale-95 disabled:opacity-60"
+                className="flex h-12 min-w-12 flex-col items-center justify-center rounded-xl bg-black/50 px-1.5 text-paper ring-1 ring-paper/40 active:scale-95 disabled:opacity-60"
                 aria-label="Adicionar foto de capa"
               >
                 <Icon name="plus" size={18} />
-                <span className="text-[9px] font-bold">{uploadingCover ? 'Enviando...' : 'Adicionar'}</span>
+                <span className="whitespace-nowrap text-[11px] font-medium leading-tight">{uploadingCover ? 'Enviando...' : 'Adicionar'}</span>
               </button>
             )}
           </div>
@@ -481,7 +481,7 @@ export default function UserProfile({
                 return canPickTag ? (
                   <button
                     onClick={() => setShowTagPicker(true)}
-                    className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-bold text-faint/60 ring-1 ring-paper/20 active:scale-95"
+                    className="inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-medium text-faint/60 ring-1 ring-paper/20 active:scale-95"
                   >
                     Escolher TAG
                   </button>
@@ -496,13 +496,13 @@ export default function UserProfile({
               return canPickTag ? (
                 <button
                   onClick={() => setShowTagPicker(true)}
-                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-black uppercase tracking-wide text-white active:scale-95`}
+                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white active:scale-95`}
                 >
                   {inner}
                 </button>
               ) : (
                 <span
-                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-black uppercase tracking-wide text-white`}
+                  className={`${staffTag.tagClass} inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide text-white`}
                 >
                   {inner}
                 </span>
@@ -535,14 +535,14 @@ export default function UserProfile({
             </span>
             {shownAge != null && (
               <span
-                className="rounded-full px-2.5 py-0.5 text-xs font-black ring-2"
-                style={ageRainbow ? { color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', background: 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#a855f7)', ['--tw-ring-color' as string]: '#a855f7' } : { color: ageColor, ['--tw-ring-color' as string]: ageColor, background: `${ageColor}22` }}
+                className="rounded-full px-2.5 py-0.5 text-xs font-semibold ring-2"
+                style={ageRainbow ? { color: '#fff', textShadow: '0 1px 3px rgba(0,0,0,.55)', background: 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#8b5cf6)', ['--tw-ring-color' as string]: '#8b5cf6' } : { color: ageColor, ['--tw-ring-color' as string]: ageColor, background: `${ageColor}22` }}
               >
                 {shownAge} anos
               </span>
             )}
             {person.country && (
-              <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-bold text-mist">
+              <span className="rounded-full bg-paper/10 px-2 py-0.5 text-xs font-medium text-mist">
                 {person.country}
               </span>
             )}
@@ -560,7 +560,7 @@ export default function UserProfile({
             </p>
           )}
           {person.petId && (
-            <p className="mt-3 flex items-center gap-2 rounded-full bg-panel px-3 py-1.5 text-sm font-bold text-paper ring-1 ring-paper/15" data-testid="userprofile-pet">
+            <p className="mt-3 flex items-center gap-2 rounded-full bg-panel px-3 py-1.5 text-sm font-semibold text-paper ring-1 ring-paper/15" data-testid="userprofile-pet">
               <Pet
                 size={34}
                 petId={isMe ? undefined : (person.petDisplayId ?? person.petId)}
@@ -571,19 +571,19 @@ export default function UserProfile({
             </p>
           )}
           <p className="mt-2 flex items-center gap-2 text-sm">
-            <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
+            <span className="rounded-full bg-paper/10 px-3 py-1 font-semibold text-mist ring-1 ring-paper/20">
               Riqueza Lv.{wealth ? wealth.level : '—'}
             </span>
-            <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
+            <span className="rounded-full bg-paper/10 px-3 py-1 font-semibold text-mist ring-1 ring-paper/20">
               Popularidade Lv.{level.level}
             </span>
             {following && follower && (
-              <span className="rounded-full bg-brand/20 px-3 py-1 font-bold text-paper ring-1 ring-brand/40">
+              <span className="rounded-full bg-brand/20 px-3 py-1 font-semibold text-paper ring-1 ring-brand/40">
                 Vocês são amigos
               </span>
             )}
             {follower && !following && (
-              <span className="rounded-full bg-paper/10 px-3 py-1 font-bold text-mist ring-1 ring-paper/20">
+              <span className="rounded-full bg-paper/10 px-3 py-1 font-semibold text-mist ring-1 ring-paper/20">
                 Segue você
               </span>
             )}
@@ -601,7 +601,7 @@ export default function UserProfile({
                   <button
                     onClick={() => void toggleFollow()}
                     data-testid="userprofile-follow-btn"
-                    className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-bold active:scale-95 ${
+                    className={`mt-5 w-full max-w-xs rounded-xl py-3 text-sm font-medium active:scale-95 ${
                       following ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-brand text-paper'
                     }`}
                   >
@@ -610,7 +610,7 @@ export default function UserProfile({
                   <button
                     onClick={() => requestDm(person)}
                     data-testid="userprofile-message-btn"
-                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                   >
                     <Icon name="chat" size={17} />
                     Mandar mensagem
@@ -625,7 +625,7 @@ export default function UserProfile({
                       }))
                     }
                     data-testid="userprofile-call-btn"
-                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                    className="mt-3 flex w-full max-w-xs items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                   >
                     <Icon name="phone" size={17} />
                     Ligar
@@ -641,7 +641,7 @@ export default function UserProfile({
             <button
               onClick={() => onJoinRoom(room)}
               data-testid="userprofile-join-room-btn"
-              className="mt-3 w-full max-w-xs rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="mt-3 w-full max-w-xs rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
             >
               Entrar na sala “{room.name}”
             </button>
@@ -654,19 +654,19 @@ export default function UserProfile({
             <p className="text-xl font-bold text-paper">
               {friendsCount != null ? friendsCount.toLocaleString('pt-BR') : '—'}
             </p>
-            <p className="mt-0.5 text-xs font-bold text-faint">Amigos</p>
+            <p className="mt-0.5 text-xs font-medium text-faint">Amigos</p>
           </div>
           <div className="rounded-2xl bg-panel px-2 py-4 ring-1 ring-paper/10">
             <p className="text-xl font-bold text-paper">
               {counts ? counts.following.toLocaleString('pt-BR') : '—'}
             </p>
-            <p className="mt-0.5 text-xs font-bold text-faint">Seguindo</p>
+            <p className="mt-0.5 text-xs font-medium text-faint">Seguindo</p>
           </div>
           <div className="rounded-2xl bg-panel px-2 py-4 ring-1 ring-paper/10">
             <p className="text-xl font-bold text-paper">
               {counts ? counts.followers.toLocaleString('pt-BR') : '—'}
             </p>
-            <p className="mt-0.5 text-xs font-bold text-faint">Seguidores</p>
+            <p className="mt-0.5 text-xs font-medium text-faint">Seguidores</p>
           </div>
         </div>
         {!counts && (
@@ -687,7 +687,7 @@ export default function UserProfile({
               key={t.id}
               onClick={() => setSubTab(t.id)}
               data-testid={`userprofile-tab-${t.id}`}
-              className={`px-4 py-2.5 text-sm font-bold active:scale-95 ${
+              className={`px-4 py-2.5 text-sm font-medium active:scale-95 ${
                 subTab === t.id ? 'border-b-2 border-paper text-paper' : 'text-faint/70'
               }`}
             >
@@ -721,16 +721,16 @@ export default function UserProfile({
                 </div>
                 {isMe && confirmDeleteMoment === m.id && (
                   <div className="mt-3 flex items-center gap-2 rounded-2xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
-                    <p className="flex-1 text-sm font-bold text-paper">Apagar este momento?</p>
+                    <p className="flex-1 text-sm font-semibold text-paper">Apagar este momento?</p>
                     <button
                       onClick={() => setConfirmDeleteMoment(null)}
-                      className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+                      className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper active:scale-95"
                     >
                       Cancelar
                     </button>
                     <button
                       onClick={() => void deleteMoment(m)}
-                      className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+                      className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
                     >
                       Apagar
                     </button>
@@ -743,7 +743,7 @@ export default function UserProfile({
                 <div className="mt-3 flex items-center gap-5 text-sm text-faint">
                   <button
                     onClick={() => void like(m)}
-                    className={`flex items-center gap-1.5 active:scale-95 ${m.likedByMe ? 'font-bold text-paper' : ''}`}
+                    className={`flex items-center gap-1.5 active:scale-95 ${m.likedByMe ? 'font-medium text-paper' : ''}`}
                     aria-label="Curtir"
                   >
                     <Icon name="heart" size={18} />
@@ -765,7 +765,7 @@ export default function UserProfile({
           <div className="pt-5">
             {/* assinatura */}
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-bold text-paper">Assinatura</h2>
+              <h2 className="text-base font-semibold text-paper">Assinatura</h2>
               {isMe && !editingBio && (
                 <button
                   onClick={() => {
@@ -792,13 +792,13 @@ export default function UserProfile({
                 <div className="mt-2 flex gap-2">
                   <button
                     onClick={confirmBio}
-                    className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-bold text-paper active:scale-95"
+                    className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-semibold text-paper active:scale-95"
                   >
                     Salvar
                   </button>
                   <button
                     onClick={() => setEditingBio(false)}
-                    className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper active:scale-95"
+                    className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper active:scale-95"
                   >
                     Cancelar
                   </button>
@@ -811,12 +811,12 @@ export default function UserProfile({
             )}
 
             {/* tags */}
-            <h2 className="mt-6 text-base font-bold text-paper">Tags</h2>
+            <h2 className="mt-6 text-base font-semibold text-paper">Tags</h2>
             <div className="mt-2 flex flex-wrap gap-2">
               {(person.tags ?? []).map((t) => (
                 <span
                   key={t}
-                  className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20"
+                  className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20"
                 >
                   {t}
                   {isMe && (
@@ -839,7 +839,7 @@ export default function UserProfile({
                       if (e.key === 'Enter') addTag();
                     }}
                     placeholder="Adicionar tag"
-                    className="w-24 bg-transparent text-xs font-bold text-paper outline-none placeholder:text-faint/50"
+                    className="w-24 bg-transparent text-xs font-medium text-paper outline-none placeholder:text-faint/50"
                   />
                   <button onClick={addTag} aria-label="Adicionar tag" className="text-mist">
                     <Icon name="plus" size={14} />
@@ -852,24 +852,24 @@ export default function UserProfile({
             </div>
 
             {/* meu nível */}
-            <h2 className="mt-6 text-base font-bold text-paper">Meu nível</h2>
+            <h2 className="mt-6 text-base font-semibold text-paper">Meu nível</h2>
             <div className="mt-2 grid grid-cols-3 gap-2">
               <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
                 <p className="text-lg font-bold text-paper">Lv.{wealth ? wealth.level : '—'}</p>
-                <p className="mt-0.5 text-xs font-bold text-faint">Riqueza</p>
+                <p className="mt-0.5 text-xs font-medium text-faint">Riqueza</p>
               </div>
               <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
                 <p className="text-lg font-bold text-paper">Lv.{level.level}</p>
-                <p className="mt-0.5 text-xs font-bold text-faint">Popularidade</p>
+                <p className="mt-0.5 text-xs font-medium text-faint">Popularidade</p>
               </div>
               <div className="rounded-2xl bg-panel p-3 text-center ring-1 ring-paper/10">
-                <p className="text-lg font-bold text-paper">{gifts.length}</p>
-                <p className="mt-0.5 text-xs font-bold text-faint">Presentes</p>
+                <p className="text-lg font-semibold text-paper">{gifts.length}</p>
+                <p className="mt-0.5 text-xs font-medium text-faint">Presentes</p>
               </div>
             </div>
 
             {/* sala de bate-papo */}
-            <h2 className="mt-6 text-base font-bold text-paper">Sala de bate-papo</h2>
+            <h2 className="mt-6 text-base font-semibold text-paper">Sala de bate-papo</h2>
             {room ? (
               <button
                 onClick={() => onJoinRoom?.(room)}
@@ -897,7 +897,7 @@ export default function UserProfile({
             )}
 
             {/* parede de presentes: acende conforme recebe cada um */}
-            <h2 className="mt-6 text-base font-bold text-paper">Parede de presentes</h2>
+            <h2 className="mt-6 text-base font-semibold text-paper">Parede de presentes</h2>
             <p className="mt-1 text-xs text-faint/70">{new Set(gifts.map((g) => g.giftId)).size} de {GIFT_CATALOG.length} presentes acesos</p>
             <div className="mt-2 grid grid-cols-5 gap-2">
               {GIFT_CATALOG.map((def) => {
@@ -918,12 +918,12 @@ export default function UserProfile({
                     ) : (
                       <GiftIcon icon={def.icon} color={def.color} size={26} />
                     )}
-                    <span className="mt-1 w-full truncate text-center text-[10px] font-bold text-paper">{def.name}</span>
+                    <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-paper">{def.name}</span>
                   </div>
                 );
               })}
             </div>
-            <h2 className="mt-6 text-base font-bold text-paper">Presentes recebidos</h2>
+            <h2 className="mt-6 text-base font-semibold text-paper">Presentes recebidos</h2>
             {gifts.length === 0 ? (
               <p className="mt-2 text-sm text-faint/70">
                 Nenhum presente recebido ainda.
@@ -946,10 +946,10 @@ export default function UserProfile({
                     ) : (
                       <GiftIcon icon={g.icon} color={g.color} size={28} />
                     )}
-                    <span className="mt-1 w-full truncate text-center text-[11px] font-bold text-paper">
+                    <span className="mt-1 w-full truncate text-center text-[11px] font-semibold text-paper">
                       {g.giftName}
                     </span>
-                    <span className="w-full truncate text-center text-[10px] text-faint/70">
+                    <span className="w-full truncate text-center text-[11px] text-faint/70">
                       de {g.fromName}
                     </span>
                   </div>
@@ -960,9 +960,9 @@ export default function UserProfile({
             {/* dados travados (só no próprio perfil) */}
             {isMe && (
               <div className="mt-6">
-                <p className="mt-4 text-xs font-bold text-faint/70">Cor do avatar</p>
+                <p className="mt-4 text-xs font-medium text-faint/70">Cor do avatar</p>
                 <div className="mt-2 flex gap-2">
-                  {(['#a855f7', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'] as const).map((c) => (
+                  {(['#8b5cf6', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'] as const).map((c) => (
                     <button
                       key={c}
                       onClick={() => saveMyProfile({ ...me, color: c })}
@@ -987,25 +987,25 @@ export default function UserProfile({
             className="w-full max-w-sm rounded-3xl bg-panel p-5"
             onClick={(e) => e.stopPropagation()}
           >
-            <h2 className="text-lg font-bold text-paper">Editar o nome de exibição</h2>
+            <h2 className="text-lg font-semibold text-paper">Editar o nome de exibição</h2>
             <input
               value={nameDraft}
               onChange={(e) => setNameDraft(e.target.value.slice(0, 20))}
               maxLength={20}
               autoFocus
-              className="mt-4 w-full rounded-xl bg-panel2 px-4 py-3 text-sm font-bold text-paper outline-none ring-1 ring-paper/20 focus:ring-paper/50"
+              className="mt-4 w-full rounded-xl bg-panel2 px-4 py-3 text-sm font-medium text-paper outline-none ring-1 ring-paper/20 focus:ring-paper/50"
             />
             <p className="mt-1 text-right text-xs text-faint/60">{nameDraft.length}/20</p>
             <div className="mt-4 flex gap-3">
               <button
                 onClick={() => setEditingName(false)}
-                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
               >
                 CANCELAR
               </button>
               <button
                 onClick={confirmName}
-                className="flex-1 rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+                className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
               >
                 CONFIRMAR
               </button>
@@ -1015,7 +1015,7 @@ export default function UserProfile({
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-[90] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-[90] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}
@@ -1073,7 +1073,7 @@ export default function UserProfile({
             className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="text-base font-bold text-paper">Qual TAG mostrar?</p>
+            <p className="text-base font-semibold text-paper">Qual TAG mostrar?</p>
             <p className="mt-1 text-sm leading-relaxed text-faint/70">
               Todo mundo vê a TAG que você escolher — no seu perfil e no chat da sala.
             </p>
@@ -1096,7 +1096,7 @@ export default function UserProfile({
                             : `TAG "${opt.label}" ativada para todo mundo.`,
                       );
                     }}
-                    className={`w-full rounded-xl px-4 py-3 text-left text-sm font-bold active:scale-[0.98] ${
+                    className={`w-full rounded-xl px-4 py-3 text-left text-sm font-medium active:scale-[0.98] ${
                       active ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/15'
                     }`}
                   >

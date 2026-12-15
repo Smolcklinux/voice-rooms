@@ -27,7 +27,7 @@ export default function DmSheet({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="sticky top-0 z-10 flex items-center justify-between border-b border-paper/10 bg-ink/95 px-4 py-3 backdrop-blur">
-          <h3 className="flex items-center gap-2 text-lg font-bold text-paper">
+          <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
             <Icon name="chat" size={20} />
             Mensagens privadas
           </h3>

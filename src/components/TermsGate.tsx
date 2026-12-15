@@ -20,15 +20,15 @@ export default function TermsGate({
   if (doc) {
     return (
       <div className="min-h-full bg-ink px-5 py-6">
-        <button onClick={() => setDoc(null)} className="text-sm font-bold text-faint">
+        <button onClick={() => setDoc(null)} className="text-sm font-medium text-faint">
           ← Voltar
         </button>
-        <h1 className="mt-3 text-xl font-extrabold text-paper">{doc.title}</h1>
+        <h1 className="mt-3 text-xl font-bold text-paper">{doc.title}</h1>
         <p className="text-xs text-faint/70">Última atualização: {doc.updatedAt}</p>
         <p className="mt-4 text-sm leading-relaxed text-paper/90">{doc.intro}</p>
         {doc.sections.map((s) => (
           <section key={s.heading} className="mt-5">
-            <h2 className="text-base font-bold text-paper">{s.heading}</h2>
+            <h2 className="text-base font-semibold text-paper">{s.heading}</h2>
             {s.paragraphs.map((p, i) => (
               <p key={i} className="mt-2 text-sm leading-relaxed text-paper/90">
                 {p}
@@ -38,7 +38,7 @@ export default function TermsGate({
         ))}
         <button
           onClick={() => setDoc(null)}
-          className="mt-8 w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper active:scale-95"
+          className="mt-8 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
         >
           Voltar
         </button>
@@ -49,7 +49,7 @@ export default function TermsGate({
   return (
     <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 py-10">
       <div className="w-full max-w-md">
-        <h1 className="text-center text-xl font-extrabold text-paper">Termos e Privacidade</h1>
+        <h1 className="text-center text-xl font-bold text-paper">Termos e Privacidade</h1>
         <p className="mt-3 text-center text-sm leading-relaxed text-faint">
           Para continuar usando o Fallou Chat Voice, confirme que você leu e concorda com os
           nossos Termos de Uso e a Política de Privacidade. O aplicativo é somente para maiores
@@ -58,13 +58,13 @@ export default function TermsGate({
         <div className="mt-5 flex justify-center gap-3">
           <button
             onClick={() => setDoc(TERMS_DOC)}
-            className="rounded-xl bg-paper/10 px-4 py-2.5 text-sm font-bold text-paper active:scale-95"
+            className="rounded-xl bg-paper/10 px-4 py-2.5 text-sm font-medium text-paper active:scale-95"
           >
             Ler os Termos de Uso
           </button>
           <button
             onClick={() => setDoc(PRIVACY_DOC)}
-            className="rounded-xl bg-paper/10 px-4 py-2.5 text-sm font-bold text-paper active:scale-95"
+            className="rounded-xl bg-paper/10 px-4 py-2.5 text-sm font-medium text-paper active:scale-95"
           >
             Ler a Política de Privacidade
           </button>
@@ -75,7 +75,7 @@ export default function TermsGate({
             data-testid="checkbox-accept-terms-gate"
             checked={checked}
             onChange={(e) => setChecked(e.target.checked)}
-            className="mt-0.5 h-5 w-5 shrink-0 accent-violet-500"
+            className="mt-0.5 h-5 w-5 shrink-0 accent-[#8b5cf6]"
           />
           <span className="text-sm leading-relaxed text-paper">
             Li e concordo com os Termos de Uso e a Política de Privacidade. Declaro que tenho 18
@@ -85,13 +85,13 @@ export default function TermsGate({
         <button
           onClick={onAccept}
           disabled={!checked}
-          className="mt-4 w-full rounded-xl bg-violet-600 py-3.5 text-base font-bold text-white active:scale-95 disabled:opacity-40"
+          className="mt-4 w-full rounded-xl bg-brand py-3.5 text-base font-medium text-white active:scale-95 disabled:opacity-40"
         >
           Aceitar e continuar
         </button>
         <button
           onClick={onLogout}
-          className="mt-3 w-full rounded-xl py-3 text-sm font-bold text-faint active:scale-95"
+          className="mt-3 w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95"
         >
           Não concordo — sair da conta
         </button>

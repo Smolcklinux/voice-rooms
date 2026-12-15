@@ -18,7 +18,7 @@ export interface RoomExtras {
 }
 
 export const ROOM_COVERS = [
-  '#a855f7',
+  '#8b5cf6',
   '#ec4899',
   '#f59e0b',
   '#10b981',

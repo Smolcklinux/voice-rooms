@@ -133,7 +133,7 @@ export default function VoiceRecorder({
   if (state === 'recording') {
     return (
       <span className="flex items-center gap-2">
-        <span className="flex items-center gap-1.5 rounded-full bg-red-500/20 px-3 py-2 text-sm font-bold text-red-300 ring-1 ring-red-500/40">
+        <span className="flex items-center gap-1.5 rounded-full bg-red-500/20 px-3 py-2 text-sm font-medium text-red-300 ring-1 ring-red-500/40">
           <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-red-500" />
           Gravando {formatVoiceDuration(seconds)}
         </span>

@@ -101,7 +101,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     return (
       <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
         <main className="mx-auto max-w-3xl px-4 pt-16 text-center">
-          <p className="text-base font-bold text-paper">
+          <p className="text-base font-semibold text-paper">
             {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
           </p>
           <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
@@ -111,7 +111,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
           </p>
           <button
             onClick={onClose}
-            className="mt-6 rounded-xl bg-paper/10 px-6 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+            className="mt-6 rounded-xl bg-paper/10 px-6 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
           >
             Voltar
           </button>
@@ -132,7 +132,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <h1 className="min-w-0 flex-1 truncate text-lg font-bold text-paper">
+          <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">
             Moderação · {pendingCount} {pendingCount === 1 ? 'pendente' : 'pendentes'}
           </h1>
         </div>
@@ -164,7 +164,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
               key={f.id}
               onClick={() => setFilter(f.id)}
               data-testid={`moderation-filter-${f.id}`}
-              className={`shrink-0 rounded-full px-4 py-2 text-sm font-bold ring-1 active:scale-95 ${
+              className={`shrink-0 rounded-full px-4 py-2 text-sm font-medium ring-1 active:scale-95 ${
                 filter === f.id ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
               }`}
             >
@@ -175,7 +175,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
 
         {visible.length === 0 ? (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Nenhuma denúncia por aqui</p>
+            <p className="text-base font-semibold text-paper">Nenhuma denúncia por aqui</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               {filter === 'todas'
                 ? 'Quando alguém denunciar um usuário ou uma sala, a denúncia aparece nesta tela.'
@@ -196,10 +196,10 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                   <div className="flex items-start gap-3">
                     <AvatarBadge name={r.targetName} color="#7C5CFF" size={44} fontSize={18} />
                     <div className="min-w-0 flex-1">
-                      <p className="flex flex-wrap items-center gap-2 font-bold text-paper">
+                      <p className="flex flex-wrap items-center gap-2 font-medium text-paper">
                         <span className="truncate">{r.targetName}</span>
                         <span
-                          className={`rounded-full px-2 py-0.5 text-[11px] font-bold ring-1 ${
+                          className={`rounded-full px-2 py-0.5 text-[11px] font-medium ring-1 ${
                             r.status === 'pendente'
                               ? 'bg-paper/15 text-paper ring-paper/30'
                               : 'bg-paper/5 text-faint ring-paper/10'
@@ -217,7 +217,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                         })}
                       </p>
                       <p className="mt-2 text-sm text-paper">
-                        <span className="font-bold">{reason?.label ?? r.reason}</span>
+                        <span className="font-medium">{reason?.label ?? r.reason}</span>
                         {r.details ? <span className="text-faint/80"> — {r.details}</span> : null}
                       </p>
                       <p className="mt-1 text-xs text-faint/60">
@@ -233,7 +233,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                           onClick={() => void dismiss(r)}
                           disabled={busy}
                           data-testid={`moderation-dismiss-${r.id}`}
-                          className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
+                          className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
                         >
                           {busy ? 'Salvando...' : 'Dispensar'}
                         </button>
@@ -243,14 +243,14 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                             onClick={() => void blockTarget(r)}
                             disabled={busy}
                             data-testid={`moderation-block-confirm-${r.id}`}
-                            className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                            className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                           >
                             {busy ? 'Bloqueando...' : 'Confirmar bloqueio'}
                           </button>
                           <button
                             onClick={() => setConfirmBlockId(null)}
                             disabled={busy}
-                            className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+                            className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                           >
                             Cancelar
                           </button>
@@ -261,7 +261,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                             onClick={() => setConfirmBlockId(r.id)}
                             disabled={busy}
                             data-testid={`moderation-block-${r.id}`}
-                            className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+                            className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                           >
                             Bloquear usuário
                           </button>
@@ -269,7 +269,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                             onClick={() => void dismiss(r)}
                             disabled={busy}
                             data-testid={`moderation-dismiss-${r.id}`}
-                            className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
+                            className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
                           >
                             {busy ? 'Salvando...' : 'Dispensar'}
                           </button>
@@ -285,7 +285,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

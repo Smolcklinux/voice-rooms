@@ -74,9 +74,9 @@ const QUANTITIES = [1, 10, 100];
 
 function badgeCls(badge: string): string {
   if (badge === 'Novo') return 'bg-emerald-500 text-white';
-  if (badge === 'VIP') return 'bg-gradient-to-r from-solargold to-solargoldsoft text-inkdeep';
+  if (badge === 'VIP') return 'bg-solargold text-inkdeep';
   if (badge === 'Casal') return 'bg-pink-500 text-white';
-  if (badge === 'Lucky') return 'bg-gradient-to-r from-voicecyan to-solargold text-inkdeep';
+  if (badge === 'Lucky') return 'bg-voicecyan text-inkdeep';
   return 'bg-panel2 text-mist';
 }
 
@@ -202,7 +202,7 @@ export default function GiftShopSheet({
         <div className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-paper/25" aria-hidden="true" />
         <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-1.5">
           <Pet size={30} />
-          <h2 className="text-[17px] font-black text-paper">Presentes Fallou</h2>
+          <h2 className="text-[17px] font-semibold text-paper">Presentes Fallou</h2>
           <button
             onClick={onClose}
             className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
@@ -214,9 +214,9 @@ export default function GiftShopSheet({
 
         {/* Para: fotos + seleção de várias pessoas */}
         <div className="shop-scroll flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1.5">
-          <span className="shrink-0 text-xs font-bold text-mist">Para</span>
+          <span className="shrink-0 text-xs font-semibold text-mist">Para</span>
           {stagePeers.length === 0 && (
-            <span className="text-xs font-bold text-paper">Ninguém no palco ainda.</span>
+            <span className="text-xs font-medium text-paper">Ninguém no palco ainda.</span>
           )}
           {stagePeers.map((p) => {
             const on = selectedIds.includes(p.peerId);
@@ -227,13 +227,13 @@ export default function GiftShopSheet({
                   onToggleTarget(p.peerId);
                 }}
                 aria-pressed={on}
-                className={`flex shrink-0 items-center gap-1.5 rounded-xl py-1 pl-1 pr-2.5 text-xs font-bold ring-1 active:scale-95 ${
+                className={`flex shrink-0 items-center gap-1.5 rounded-xl py-1 pl-1 pr-2.5 text-xs font-medium ring-1 active:scale-95 ${
                   on
                     ? 'bg-solargold/15 text-paper ring-solargold shadow-[0_0_14px_rgba(245,158,11,0.35)]'
                     : 'bg-panel text-mist ring-[var(--fallou-border)]'
                 }`}
               >
-                <span className={`flex h-4 w-4 items-center justify-center rounded-[5px] ${on ? 'bg-solargold text-inkdeep' : 'ring-1 ring-paper/35'}`}>
+                <span className={`flex h-4 w-4 items-center justify-center rounded ${on ? 'bg-solargold text-inkdeep' : 'ring-1 ring-paper/35'}`}>
                   {on && <Icon name="check" size={11} />}
                 </span>
                 <AvatarBadge name={p.name} color={p.color} size={22} fontSize={10} imageUrl={p.avatarUrl} />
@@ -246,7 +246,7 @@ export default function GiftShopSheet({
               onClick={() => {
                 onSelectAllTargets();
               }}
-              className="flex shrink-0 items-center gap-1 rounded-xl bg-panel px-2.5 py-1.5 text-xs font-bold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+              className="flex shrink-0 items-center gap-1 rounded-xl bg-panel px-2.5 py-1.5 text-xs font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
             >
               <Icon name="plus" size={13} /> Selecionar Todos
             </button>
@@ -255,15 +255,15 @@ export default function GiftShopSheet({
 
         {/* barra de nível real */}
         <div className="mx-4 flex shrink-0 items-center gap-2 rounded-xl bg-panel/80 px-2.5 py-1.5 ring-1 ring-[var(--fallou-border)]">
-          <span className="shrink-0 rounded-full bg-gradient-to-r from-brand to-voicecyan px-2 py-0.5 text-[10px] font-black text-white">
+          <span className="shrink-0 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white">
             Nív. {level.level}
           </span>
-          <span className="min-w-0 truncate text-[11px] font-bold text-mist">
+          <span className="min-w-0 truncate text-[11px] font-semibold text-mist">
             {level.xpInto.toLocaleString('pt-BR')} / {level.xpNeeded.toLocaleString('pt-BR')} EXP para Nív. {level.level + 1}
           </span>
           <span className="h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-inkdeep">
             <span
-              className="block h-full rounded-full bg-gradient-to-r from-brand via-[#a855f7] to-voicecyan transition-all"
+              className="block h-full rounded-full bg-brand transition-[background-color,border-color,color,opacity,transform]"
               style={{ width: `${level.pct}%` }}
             />
           </span>
@@ -279,17 +279,17 @@ export default function GiftShopSheet({
                 setSelectedGift(null);
                 setNotice('');
               }}
-              className={`relative flex shrink-0 items-center gap-1.5 pb-2 text-[13px] font-bold active:scale-95 ${
+              className={`relative flex shrink-0 items-center gap-1.5 pb-2 text-[13px] font-medium active:scale-95 ${
                 tab === t.id ? 'text-paper' : 'text-mist'
               }`}
             >
               {t.id === 'mochila' && <Icon name="gift" size={15} />}
               {t.label}
               {t.id === 'mochila' && bagTotal > 0 && (
-                <span className="rounded-full bg-solargold px-1.5 py-px text-[10px] font-black text-inkdeep">{bagTotal}</span>
+                <span className="rounded-full bg-solargold px-1.5 py-px text-[11px] font-bold text-inkdeep">{bagTotal}</span>
               )}
               {tab === t.id && (
-                <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-gradient-to-r from-solargold to-solargoldsoft" />
+                <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-solargold" />
               )}
             </button>
           ))}
@@ -297,11 +297,11 @@ export default function GiftShopSheet({
 
         {/* mini prévia silenciosa: só com presente selecionado */}
         {gift && (
-          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 animate-pop-in items-center overflow-hidden rounded-2xl bg-gradient-to-r from-panel via-[#1a1430] to-solargold/20 ring-1 ring-solargold/35">
+          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 animate-pop-in items-center overflow-hidden rounded-2xl bg-panel ring-1 ring-solargold/35">
             <span className="z-10 flex items-center gap-2 px-3">
               <Icon name="volumeOff" size={18} className="text-mist" />
               <span>
-                <span className="block text-[13px] font-black leading-tight text-paper">Mini Prévia (Silenciosa)</span>
+                <span className="block text-[13px] font-semibold leading-tight text-paper">Mini Prévia (Silenciosa)</span>
                 <span className="block text-[11px] leading-tight text-mist">
                   {locked
                     ? `Exclusivo da Aristocracia nível ${giftLockLevel(gift)} — você está no nível ${wealthLevel}`
@@ -328,7 +328,7 @@ export default function GiftShopSheet({
                 <img
                   src={GIFT_ART[gift.id]}
                   alt={gift.name}
-                  className="gift-preview-float h-[62px] w-[62px] rounded-xl object-cover"
+                  className="gift-preview-float h-[60px] w-[60px] rounded-xl object-cover"
                 />
               )}
               <span className="gift-preview-sparkles" aria-hidden="true" />
@@ -357,7 +357,7 @@ export default function GiftShopSheet({
           {shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Pet size={72} />
-              <p className="max-w-[260px] text-sm font-bold leading-relaxed text-mist">
+              <p className="max-w-[260px] text-sm font-medium leading-relaxed text-mist">
                 {tab === 'mochila'
                   ? 'Sua mochila está vazia. Presentes que você ganhar em eventos do app caem aqui — e enviar da mochila é de graça.'
                   : 'Nenhum presente nesta aba ainda. O pet está preparando novidades.'}
@@ -398,14 +398,14 @@ export default function GiftShopSheet({
                       loading="lazy"
                       className={`h-14 w-14 rounded-xl object-cover ${isLocked ? 'opacity-55' : ''}`}
                     />
-                    <span className="shop-name mt-1 line-clamp-2 flex min-h-[29px] w-full items-start justify-center">
+                    <span className="shop-name mt-1 line-clamp-2 flex min-h-[28px] w-full items-start justify-center">
                       {g.name}
                     </span>
                     <span className="shop-price shop-price-crystal mt-auto pt-1">
                       {fromBag ? (
                         <>×{bq} na mochila</>
                       ) : isLocked ? (
-                        <span className="flex items-center gap-1 text-[11px] font-black text-amber-300">
+                        <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-300">
                           <Icon name="lock" size={11} /> Lv.{giftLockLevel(g)}+
                         </span>
                       ) : (
@@ -425,7 +425,7 @@ export default function GiftShopSheet({
         {/* aviso fora da grade rolável: dentro dela, o motivo (saldo,
             trava, mochila) nascia abaixo da dobra e ninguém via */}
         {notice && (
-          <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-bold text-red-200 ring-1 ring-red-400/30">
+          <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-medium text-red-200 ring-1 ring-red-400/30">
             {notice}
           </p>
         )}
@@ -437,7 +437,7 @@ export default function GiftShopSheet({
             {crystals.toLocaleString('pt-BR')}
             <span className="text-[11px] font-semibold text-faint">Cristais</span>
           </span>
-          <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-bold text-solargoldsoft active:scale-95">
+          <button onClick={onRecharge} className="flex items-center gap-0.5 text-sm font-medium text-solargoldsoft active:scale-95">
             Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />
           </button>
           {!fromBag && (
@@ -448,8 +448,8 @@ export default function GiftShopSheet({
                   onClick={() => {
                     setQty(q);
                   }}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-black active:scale-95 ${
-                    qty === q ? 'bg-gradient-to-r from-brand to-branddeep text-white' : 'text-mist'
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold active:scale-95 ${
+                    qty === q ? 'bg-brand text-white' : 'text-mist'
                   }`}
                 >
                   x{q}
@@ -464,12 +464,12 @@ export default function GiftShopSheet({
             // trava de nível, mochila, ninguém escolhido) em vez de
             // um botão cinza mudo no celular.
             disabled={!gift || sending}
-            className={`rounded-2xl bg-gradient-to-r from-brand via-[#a855f7] to-solargold px-6 py-2.5 text-[15px] font-black text-white shadow-[0_8px_22px_rgba(168,85,247,0.45)] active:scale-95 disabled:opacity-40 ${canSend ? '' : 'opacity-70'}`}
+            className={`rounded-2xl bg-brand px-6 py-2.5 text-[15px] font-semibold text-white active:scale-95 disabled:opacity-40 ${canSend ? '' : 'opacity-70'}`}
           >
             {sending ? 'Enviando…' : 'Enviar'}
           </button>
           {gift && !fromBag && recipients > 0 && (
-            <span className="w-full text-center text-[11px] font-bold text-faint">
+            <span className="w-full text-center text-[11px] font-semibold text-faint">
               Total: {total.toLocaleString('pt-BR')} cristais
               {recipients > 1 ? ` para ${recipients} pessoas` : ''}
               {qty > 1 ? ` (${qty}× ${gift.name})` : ''}

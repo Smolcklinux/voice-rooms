@@ -146,11 +146,11 @@ export default function AppUpdateWatcher() {
       role="status"
       className="fixed left-1/2 top-3 z-[96] flex w-[calc(100%-2rem)] max-w-md -translate-x-1/2 items-center gap-3 rounded-2xl bg-paper px-4 py-3 text-ink shadow-2xl ring-1 ring-black/10 animate-pop-in"
     >
-      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-brand to-voicecyan text-white">
+      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-white">
         <Icon name="sparkles" size={18} />
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-black leading-tight">Nova versão do Fallou</span>
+        <span className="block text-sm font-semibold leading-tight">Nova versão do Fallou</span>
         <span className="block text-xs font-semibold leading-snug opacity-70">
           {blocked
             ? 'Atualiza sozinho quando você sair da sala — ou toque para atualizar agora.'
@@ -161,7 +161,7 @@ export default function AppUpdateWatcher() {
       </span>
       <button
         onClick={() => applyUpdate(newSignature)}
-        className="flex shrink-0 items-center gap-1 rounded-full bg-ink px-3 py-2 text-xs font-black text-paper active:scale-95"
+        className="flex shrink-0 items-center gap-1 rounded-full bg-ink px-3 py-2 text-xs font-semibold text-paper active:scale-95"
       >
         <Icon name="refresh" size={13} />
         Atualizar agora
