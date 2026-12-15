@@ -58,7 +58,8 @@ export type AuthErrorCode =
   | 'network'
   | 'not-configured'
   | 'link-failed'
-  | 'weak-password';
+  | 'weak-password'
+  | 'rate-limited';
 
 export class AuthFlowError extends Error {
   code: AuthErrorCode;
@@ -246,6 +247,7 @@ function classifyAuthError(message: string): AuthErrorCode {
   if (/already registered|already exists|user already/.test(m)) return 'email-already-registered';
   if (/invalid login credentials|invalid credentials|wrong password/.test(m)) return 'wrong-password';
   if (/password should|weak password|at least 6/.test(m)) return 'weak-password';
+  if (/rate limit|too many|only request this after/.test(m)) return 'rate-limited';
   if (/fetch|network|failed to fetch|timeout/.test(m)) return 'network';
   return 'network';
 }
@@ -262,6 +264,7 @@ const AUTH_MESSAGES: Record<AuthErrorCode, string> = {
   'link-failed':
     'Você entrou, mas não consegui vincular a sessão verificada à conta. Saia e entre de novo; se continuar, avise o suporte.',
   'weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
+  'rate-limited': 'Muitas tentativas seguidas. Espere um minuto e tente de novo.',
 };
 
 /** Vincula profiles.auth_id à sessão atual (migração 028), com erro visível. */
@@ -666,28 +669,50 @@ async function createEmailAccountOnce(
       if (!password || password.length < 6) {
         throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
       }
-      let signUp;
+      // Quem já confirmou o e-mail (ex.: clicou no link em outro
+      // navegador) não tem sessão neste aparelho: entra com a senha
+      // em vez de tentar signUp de novo, que o Auth recusa para
+      // usuário já confirmado e virava erro de "sem conexão".
+      let signIn;
       try {
-        signUp = await sb.auth.signUp({ email: normEmail, password });
+        signIn = await sb.auth.signInWithPassword({ email: normEmail, password });
       } catch {
         throw new AuthFlowError('network', AUTH_MESSAGES.network);
       }
-      if (signUp.error) {
-        const code = classifyAuthError(signUp.error.message);
-        throw new AuthFlowError(code, AUTH_MESSAGES[code]);
-      }
-      if (!signUp.data.session) {
-        const identities = signUp.data.user?.identities ?? [];
-        if (identities.length === 0) {
-          throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+      if (signIn.data.session) {
+        // Sessão verificada: segue para restaurar ou criar o perfil.
+      } else {
+        const signInCode = classifyAuthError(signIn.error?.message ?? '');
+        if (signInCode === 'email-confirmation-required') {
+          savePendingRegistration(normEmail, profile);
+          throw new AuthFlowError(signInCode, AUTH_MESSAGES[signInCode]);
         }
-        // Confirmação ligada no painel: guarda o cadastro (sem senha)
-        // e pede a confirmação. Nenhuma conta/UID nasce antes disso.
-        savePendingRegistration(normEmail, profile);
-        throw new AuthFlowError(
-          'email-confirmation-required',
-          AUTH_MESSAGES['email-confirmation-required'],
-        );
+        if (signInCode === 'network' && !/invalid/.test((signIn.error?.message ?? '').toLowerCase())) {
+          throw new AuthFlowError('network', AUTH_MESSAGES.network);
+        }
+        let signUp;
+        try {
+          signUp = await sb.auth.signUp({ email: normEmail, password });
+        } catch {
+          throw new AuthFlowError('network', AUTH_MESSAGES.network);
+        }
+        if (signUp.error) {
+          const code = classifyAuthError(signUp.error.message);
+          throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+        }
+        if (!signUp.data.session) {
+          const identities = signUp.data.user?.identities ?? [];
+          if (identities.length === 0) {
+            throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+          }
+          // Confirmação ligada no painel: guarda o cadastro (sem senha)
+          // e pede a confirmação. Nenhuma conta/UID nasce antes disso.
+          savePendingRegistration(normEmail, profile);
+          throw new AuthFlowError(
+            'email-confirmation-required',
+            AUTH_MESSAGES['email-confirmation-required'],
+          );
+        }
       }
     }
     // Perfil já existe na nuvem para este e-mail (ex.: cadastro feito

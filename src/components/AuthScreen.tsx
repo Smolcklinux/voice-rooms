@@ -272,9 +272,11 @@ export default function AuthScreen({
     try {
       await resendConfirmationEmail(em);
       setEmailError('Confirmação reenviada. Confira sua caixa de entrada e o spam.');
+      setOnboardingError('Confirmação reenviada. Confira sua caixa de entrada e o spam.');
       setNeedsConfirmation(false);
     } catch (e) {
       setEmailError(authErrorMessage(e));
+      setOnboardingError(authErrorMessage(e));
     } finally {
       endBusy();
     }
@@ -422,7 +424,14 @@ export default function AuthScreen({
     } catch (e) {
       // Erro visível e específico (e-mail já cadastrado, confirmação
       // pendente, sem conexão): volta ao cadastro sem perder os dados.
-      setOnboardingError(authErrorMessage(e));
+      const message = authErrorMessage(e);
+      setOnboardingError(message);
+      if (/Confirme seu e-mail/.test(message) && pending.kind === 'email') {
+        // A mensagem manda tocar em reenviar: o botão precisa existir
+        // nesta tela também, não só na tela de e-mail.
+        setEmail(pending.email);
+        setNeedsConfirmation(true);
+      }
       setStep('onboarding');
     } finally {
       endBusy();
@@ -715,6 +724,16 @@ export default function AuthScreen({
           />
 
           {onboardingError && <p className="mt-4 text-sm text-paper">{onboardingError}</p>}
+          {needsConfirmation && (
+            <button
+              data-testid="btn-resend-confirmation-onboarding"
+              onClick={() => void resendConfirmation()}
+              disabled={busy}
+              className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
+            >
+              Reenviar e-mail de confirmação
+            </button>
+          )}
           <button
             data-testid="btn-finish-onboarding"
             onClick={() => void finishOnboarding()}
@@ -935,8 +954,7 @@ export default function AuthScreen({
               Continuar com Apple
             </button>
             <p className="text-center text-xs leading-relaxed text-faint/50">
-              O login com Apple é local por enquanto (exige conta paga de desenvolvedor). O login com Google é
-              feito com a sua conta Google quando o Supabase está configurado.
+              Entre com sua conta Google, Apple ou e-mail. Seu perfil e suas salas ficam salvos na nuvem.
             </p>
           </div>
 

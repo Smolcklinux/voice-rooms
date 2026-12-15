@@ -68,7 +68,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
           ) : (
             <span />
           )}
-          <p className="text-xs font-medium text-faint/70">Teste de personalidade</p>
+          <p className="flex-1 text-center text-xs font-medium text-faint/70">Teste de personalidade</p>
           <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/10 active:scale-95">
             <Icon name={muted ? 'micOff' : 'music'} size={14} />
             {muted ? 'Música desligada' : 'Música calma'}
@@ -77,10 +77,10 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
 
         {!pet ? (
           <div key={step} className="animate-pop-in">
-            <div className="mt-5 h-2 overflow-hidden rounded-full bg-panel">
+            <div className="mt-6 h-2 overflow-hidden rounded-full bg-panel">
               <div className="h-full rounded-full bg-brand transition-[background-color,border-color,color,opacity,transform] duration-500" style={{ width: `${((step + 1) / total) * 100}%` }} />
             </div>
-            <p className="mt-2 text-xs font-semibold text-faint/60">Pergunta {step + 1} de {total}</p>
+            <p className="mt-3 text-xs font-semibold text-faint/60">Pergunta {step + 1} de {total}</p>
             <h1 className="mt-4 text-2xl font-bold leading-snug text-paper">{PET_QUESTIONS[step].q}</h1>
             <p className="mt-1 text-sm text-faint/70">Responda do seu jeito: no fim, seu pet e o seu universo aparecem.</p>
             <div className="mt-6 flex flex-col gap-2.5">
