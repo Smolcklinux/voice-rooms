@@ -3,7 +3,7 @@ import { useToast } from '../lib/useToast';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
-import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
+import { listKnownContacts, loadBlockedUids, recordCloudContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
 import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
@@ -191,7 +191,7 @@ export default function Planet({
       if (!alive) return;
       if (cloudOnline) {
         const mine = cloudOnline.filter((c) => c.uid !== profile.uid);
-        for (const c of mine) recordContact(c);
+        for (const c of mine) recordCloudContact(c);
         setOnline(mine);
       } else if (!silent) {
         setOnline([]);
@@ -203,7 +203,7 @@ export default function Planet({
       if (!alive) return;
       if (cloudRecent) {
         const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
-        for (const c of mine) recordContact(c);
+        for (const c of mine) recordCloudContact(c);
         setRecent(mine);
       } else if (!silent) {
         setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));

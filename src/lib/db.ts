@@ -55,14 +55,23 @@ function rpcMissing(error: unknown): boolean {
   return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
 }
 
-/* ---------------- remoção de foto pela staff (migração 020) ----------------
+/* ---------------- remoção de foto pela staff (migrações 020/051) ----------------
  * Quando a staff remove a foto, a nuvem zera avatar_url/cover_photos e
- * marca photo_removed_at. O aparelho da pessoa ainda guarda a foto local
- * e, sem trava, o próximo sync (boot/edição de perfil) mandaria a foto de
- * volta. A trava: enquanto este aparelho não "aplicou" aquela remoção
- * (limpou a foto local e registrou o ack), ensureProfile/syncProfileFields
- * NÃO escrevem avatar/capa por cima da remoção. Depois do ack, uma foto
- * nova escolhida pela pessoa sincroniza e limpa a marca na nuvem. */
+ * marca photo_removed_at (a "lápide" da remoção). O aparelho da pessoa
+ * ainda guarda a foto local e, sem trava, o próximo sync mandaria a foto
+ * de volta. Regras (causa raiz de "remove e a foto volta", 2026-12-15):
+ * - Sync AUTOMÁTICO (boot/ensureProfile, foto do Google, restauração de
+ *   conta) nunca escreve avatar/capa enquanto a lápide estiver ativa,
+ *   mesmo depois do ack deste aparelho. O ack só diz "este aparelho já
+ *   limpou a foto local"; ele NÃO libera a foto antiga nem a foto
+ *   automática do Google de voltar. Era o ack que reabria a porta.
+ * - Foto NOVA escolhida pela pessoa (syncProfileFields, salvar perfil)
+ *   só sincroniza depois que este aparelho aplicou a remoção (ack, com a
+ *   foto local limpa): aí a foto presente foi escolhida depois da
+ *   remoção. Sem ack, salvar com foto é recusado com erro visível, em
+ *   vez de "salvar" em silêncio e a foto voltar (ou sumir) depois.
+ * - A migração 051 fecha no banco: a URL removida nunca volta (nem de
+ *   aparelho velho/cache) e uma foto diferente limpa a lápide. */
 export interface PhotoRemovalStatus {
   removedAt: number;
   removedBy?: string;
@@ -76,6 +85,12 @@ function photoRemovalAcks(): Record<string, number> {
 
 export function photoRemovalAcknowledged(uid: string, removedAt: number): boolean {
   return photoRemovalAcks()[String(uid)] === removedAt;
+}
+
+/** Lápide ativa: remoção marcada e nuvem ainda sem foto/capa. Com foto
+ * nova na nuvem, a remoção já foi superada e a lápide não trava nada. */
+export function isPhotoRemovalActive(status: PhotoRemovalStatus | null): status is PhotoRemovalStatus {
+  return status !== null && !status.avatarUrl && status.coverPhotos.length === 0;
 }
 
 export function acknowledgePhotoRemoval(uid: string, removedAt: number): void {
@@ -119,22 +134,54 @@ export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalSt
  * Momento e na lista de visitantes — senão a foto "removida" continuaria
  * aparecendo nesses lugares. O arquivo no Cloudinary não é apagado (o
  * preset sem assinatura não permite delete): a remoção é do app.
+ * Hierarquia: UID 1 intocável (ninguém tira a foto dele), staff limitada
+ * (4–50) não remove foto de UID 1–3, ninguém remove a própria pelo painel.
+ * Devolve o erro REAL (antes era só true/false e o painel culpava a
+ * migração 020 até quando faltava a sessão Google da staff) e só diz
+ * sucesso depois de reler a nuvem e confirmar avatar/capa zerados.
  */
-export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promise<boolean> {
-  if (isAppOwner(uid)) return false; // foto do dono do app não se remove
-  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
+export type RemovePhotosResult =
+  | { ok: true; removedAt: number }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promise<RemovePhotosResult> {
+  if (isAppOwner(uid)) return { ok: false, error: 'A foto do UID 1 não pode ser removida.' };
+  if (String(uid) === String(byUid)) {
+    return { ok: false, error: 'Você não remove a própria foto pelo painel; use o seu perfil.' };
+  }
+  const access = await resolveAdminPanelAccess(byUid);
+  if (!access) return { ok: false, error: 'Seu acesso ao painel foi retirado. Esta ação não foi feita.' };
+  if (access === 'limited' && Number(uid) >= 1 && Number(uid) <= 3) {
+    return { ok: false, error: 'A staff não remove foto do UID 1, 2 ou 3.' };
+  }
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
   try {
-    // Migração 025: remoção só pela função com sessão Google verificada
-    // da staff. Sem a migração, cai para o caminho antigo (compatível).
+    // Migração 025/051: remoção só pela função com sessão verificada da
+    // staff. Fail-closed: sem a RPC, NÃO escreve direto na tabela — o
+    // caminho antigo furava a sessão verificada.
     const rpc = await sb.rpc('admin_remove_user_photos', { p_target_uid: Number(uid) });
-    if (!rpc.error) return rpc.data === true;
-    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
-    // na tabela — o caminho antigo furava a sessão verificada da staff.
-    return false;
-  } catch {
-    return false;
+    if (rpc.error) {
+      const msg = rpc.error.message ?? '';
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'A função de remover foto não existe no banco (migração 025 não aplicada).' };
+      }
+      if (/sessão verificada|google/i.test(msg)) return { ok: false, error: msg, needsGoogle: true };
+      return { ok: false, error: msg || 'O banco recusou a remoção da foto.' };
+    }
+    if (rpc.data !== true) return { ok: false, error: 'Usuário não encontrado na nuvem.' };
+    // Confirma relendo: sucesso só com avatar/capa zerados e a lápide
+    // marcada. Sem isto, o painel dizia "removida" e a foto continuava.
+    const status = await getPhotoRemovalStatus(uid);
+    if (!isPhotoRemovalActive(status)) {
+      return {
+        ok: false,
+        error: 'O banco respondeu, mas a foto ainda aparece na nuvem. Tente remover de novo.',
+      };
+    }
+    return { ok: true, removedAt: status.removedAt };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'Falha de rede ao remover a foto.' };
   }
 }
 
@@ -1118,11 +1165,13 @@ export async function ensureProfile(
     // Remoção de foto pela staff ainda não aplicada neste aparelho: o
     // boot NÃO pode mandar a foto local de volta para a nuvem.
     const removedAt = row?.photo_removed_at ? Date.parse(row.photo_removed_at) || 0 : 0;
+    // Sync automático NUNCA reenvia foto com a lápide ativa — nem depois
+    // do ack (o ack é só "este aparelho limpou"; foto nova entra pelo
+    // salvar explícito do perfil, syncProfileFields).
     const photoRemovalActive =
       removedAt > 0 &&
       !row?.avatar_url &&
-      (!Array.isArray(row?.cover_photos) || row.cover_photos.length === 0) &&
-      !photoRemovalAcknowledged(input.uid, removedAt);
+      (!Array.isArray(row?.cover_photos) || row.cover_photos.length === 0);
     const fields = {
       display_name: input.name,
       email: input.email || null,
@@ -1425,21 +1474,32 @@ export async function syncPetLook(uid: string, itemIds: readonly string[], aura?
   }
 }
 
+/** Resultado do sync do perfil: a tela da foto precisa saber se a nuvem
+ * confirmou (antes era disparado e esquecido e a falha era invisível). */
+export type ProfileSyncResult = { ok: true } | { ok: false; error: string };
+
 /** Sincroniza nome/cor/foto/dados do perfil editado (chamado ao salvar o perfil). */
-export async function syncProfileFields(profile: Profile): Promise<void> {
+export async function syncProfileFields(profile: Profile): Promise<ProfileSyncResult> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return { ok: false, error: 'nuvem não configurada neste aparelho' };
   try {
-    // Remoção de foto pela staff (migração 020): enquanto este aparelho
-    // não aplicou a remoção, editar qualquer campo do perfil não pode
-    // ressuscitar a foto/capa removidas. Depois de aplicada (ack), uma
-    // foto nova sincroniza e a marca é limpa na nuvem.
+    // Remoção de foto pela staff (migrações 020/051): salvar o perfil é
+    // a via explícita de foto nova, mas só depois que este aparelho
+    // aplicou a remoção (ack + foto local limpa pelo App). Sem ack, a
+    // foto presente neste aparelho é a removida (ou uma cópia velha) e
+    // salvar é recusado com erro visível — antes o sync pulava a foto em
+    // silêncio, dizia ok, e a foto "voltava" ou sumia sem explicação.
     const removal = await getPhotoRemovalStatus(profile.uid);
-    const removalActive =
-      removal !== null &&
-      !removal.avatarUrl &&
-      removal.coverPhotos.length === 0 &&
-      !photoRemovalAcknowledged(profile.uid, removal.removedAt);
+    const removalActive = isPhotoRemovalActive(removal);
+    const removalApplied = removalActive && photoRemovalAcknowledged(profile.uid, removal.removedAt);
+    const carriesPhoto = Boolean(profile.avatarUrl) || (profile.coverPhotos?.length ?? 0) > 0;
+    if (removalActive && !removalApplied && carriesPhoto) {
+      return {
+        ok: false,
+        error: 'Sua foto foi removida pela moderação. Feche e abra o app para aplicar a remoção e depois envie uma foto nova.',
+      };
+    }
+    const photoWriteBlocked = removalActive && !removalApplied;
     // Linha ainda inexistente (Google que só agora completou o cadastro:
     // a linha não é criada antes, para não aparecer incompleto para os
     // outros): cria agora, com e-mail/provedor do próprio perfil.
@@ -1450,7 +1510,7 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
         .eq('uid', Number(profile.uid))
         .maybeSingle();
       if (!existing) {
-        await sb.from('profiles').insert({
+        const { error: insertError } = await sb.from('profiles').insert({
           uid: Number(profile.uid),
           coins: 1000,
           xp: profile.xp ?? 0,
@@ -1459,28 +1519,66 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
           provider: profile.provider,
           display_name: profile.name,
           avatar_color: profile.color,
-          avatar_url: profile.avatarUrl ?? null,
+          avatar_url: photoWriteBlocked ? null : (profile.avatarUrl ?? null),
           is_admin: profile.isAdmin ?? false,
         });
+        if (insertError) return { ok: false, error: insertError.message };
       }
     } catch { /* segue para os updates abaixo */ }
-    await sb
+    // Núcleo (nome/cor/FOTO) em update próprio, ANTES dos campos
+    // opcionais: antes tudo ia num update só e qualquer coluna
+    // opcional recusada derrubava junto a foto nova. avatar_url é
+    // coluna pública também depois da migração 048 (a 048 fecha
+    // email/birth_date, não a foto).
+    const { error: coreError } = await sb
       .from('profiles')
       .update({
         display_name: profile.name,
         avatar_color: profile.color,
-        ...(removalActive ? {} : { avatar_url: profile.avatarUrl ?? null }),
-        age_range: profile.ageRange ?? null,
-        interests: profile.interests ?? [],
-        language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
-        vibe: profile.vibe ?? 'Descontraída',
+        ...(photoWriteBlocked ? {} : { avatar_url: profile.avatarUrl ?? null }),
       })
       .eq('uid', Number(profile.uid));
+    if (coreError) return { ok: false, error: coreError.message };
+    // Confirma lendo de volta: update barrado pela RLS (conta vinculada
+    // sem a sessão dela neste aparelho, migração 029) não dá erro, só
+    // afeta 0 linhas — sem esta leitura a foto "salvava" e os outros
+    // continuavam vendo a antiga.
+    if (!photoWriteBlocked) {
+      const { data: check, error: checkError } = await sb
+        .from('profiles')
+        .select('avatar_url')
+        .eq('uid', Number(profile.uid))
+        .maybeSingle();
+      if (checkError) return { ok: false, error: checkError.message };
+      const saved = (check as { avatar_url: string | null } | null)?.avatar_url ?? null;
+      if (!check || saved !== (profile.avatarUrl ?? null)) {
+        return {
+          ok: false,
+          error: 'a nuvem não confirmou a foto nova (entre de novo na sua conta e tente outra vez)',
+        };
+      }
+    }
+    // Campos opcionais best-effort, sem derrubar nome/cor/foto.
+    try {
+      await sb
+        .from('profiles')
+        .update({
+          age_range: profile.ageRange ?? null,
+          interests: profile.interests ?? [],
+          language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
+          vibe: profile.vibe ?? 'Descontraída',
+        })
+        .eq('uid', Number(profile.uid));
+    } catch { /* ignora — o núcleo já salvou */ }
     if (
-      removal !== null &&
-      !removalActive &&
+      removalActive &&
+      removalApplied &&
       (profile.avatarUrl || (profile.coverPhotos && profile.coverPhotos.length > 0))
     ) {
+      // Foto nova depois da remoção: tenta limpar a lápide. Antes da
+      // migração 051 a trava de colunas da staff recusa este update
+      // (fica a lápide, mas a foto nova na nuvem já desativa a trava);
+      // com a 051, o próprio banco limpa ao ver foto diferente.
       try {
         await sb
           .from('profiles')
@@ -1527,7 +1625,7 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
     // pode zerar a capa que já está na nuvem.
     try {
       const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
-      if (profile.coverPhotos !== undefined && !removalActive) {
+      if (profile.coverPhotos !== undefined && !photoWriteBlocked) {
         extraFields.cover_photos = profile.coverPhotos;
       }
       if (profile.bio !== undefined) extraFields.bio = profile.bio;
@@ -1572,8 +1670,9 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
         }
       }
     } catch { /* ignora */ }
-  } catch {
-    // ignora — o perfil local continua valendo
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'falha de rede ao salvar na nuvem' };
   }
 }
 
@@ -2442,7 +2541,7 @@ export async function getProfilesOnCloud(uids: string[]): Promise<Map<string, Cl
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('uid,display_name,avatar_color,avatar_url,is_admin,equipped_frame,equipped_bubble')
+      .select('uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
       .in('uid', ids);
     if (error || !data) return null;
     return new Map((data as DbProfileRow[]).map((r) => [String(r.uid), toCloudContact(r)]));
@@ -2473,12 +2572,18 @@ export async function recordVisitOnCloud(
   const sb = getSupabase();
   if (!sb || visitedUid === visitorUid) return;
   try {
+    // Aparelho velho do visitante ainda com a foto removida não pode
+    // regravar o retrato na lista de visitantes (a RPC tinha zerado).
+    const avatarUrl =
+      visitorAvatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(visitorUid))
+        ? null
+        : (visitorAvatarUrl ?? null);
     await sb.from('profile_visits').upsert(
       {
         visited_uid: Number(visitedUid),
         visitor_uid: Number(visitorUid),
         visitor_name: visitorName,
-        visitor_avatar_url: visitorAvatarUrl ?? null,
+        visitor_avatar_url: avatarUrl,
         visited_at: new Date().toISOString(),
       },
       { onConflict: 'visited_uid,visitor_uid' },
@@ -2863,13 +2968,19 @@ export async function createMomentOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Idem visitantes: post novo de aparelho com a foto removida ainda
+    // local não ressuscita o retrato nos Momentos.
+    const avatarUrl =
+      author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
+        ? null
+        : (author.avatarUrl ?? null);
     const { data, error } = await sb
       .from('moments_posts')
       .insert({
         uid: Number(author.uid),
         display_name: author.name,
         avatar_color: author.color,
-        avatar_url: author.avatarUrl ?? null,
+        avatar_url: avatarUrl,
         body: text,
         image_url: imageUrl ?? null,
       })

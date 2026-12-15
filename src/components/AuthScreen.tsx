@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
 import { AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
@@ -20,21 +20,17 @@ import {
   updatePasswordAfterRecovery,
 } from '../lib/auth';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
-import { PRIVACY_DOC, TERMS_DOC } from '../lib/legal';
+import type { LegalDoc } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
-import {
-  avatarImageUrl,
-  isCloudinaryConfigured,
-  uploadFailureMessage,
-  uploadImageDetailed,
-} from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
-import PersonalityTest from './PersonalityTest';
+// Teste de personalidade só carrega ao chegar nele (pré-carregado no
+// formulário): fora do peso da tela de acesso/cadastro.
+const PersonalityTest = lazy(() => import('./PersonalityTest'));
 import { ageFromBirthDate, type PetId } from '../lib/personality';
-import { CountrySelect, GenderPicker, MusicToggle } from './registration';
+import { CountrySelect, GenderPicker, LegalAcceptance, MusicToggle, OptionalSection, usePhotoUpload } from './registration';
 import { useCalmMusic } from '../lib/calmMusic';
 
-type Step = 'main' | 'email' | 'forgot' | 'reset' | 'socialName' | 'onboarding' | 'personality' | 'privacy' | 'terms';
+type Step = 'main' | 'email' | 'forgot' | 'reset' | 'onboarding' | 'personality' | 'privacy' | 'terms';
 
 type Pending =
   | { kind: 'email'; email: string; password: string }
@@ -64,9 +60,12 @@ function AppleMark() {
 export default function AuthScreen({
   legacyName,
   onAuth,
+  onLatePhoto,
 }: {
   legacyName: string | null;
   onAuth: (profile: Profile) => void;
+  /** Foto que terminou de enviar depois de entrar (uid, url). */
+  onLatePhoto?: (uid: string, avatarUrl: string) => void;
 }) {
   const [step, setStep] = useState<Step>('main');
   const [reloginNotice] = useState<string | null>(() => {
@@ -102,29 +101,18 @@ export default function AuthScreen({
   // Sem escolha prévia: o gênero é obrigatório no cadastro e não pode ser alterado depois.
   const [gender, setGender] = useState<Gender | ''>('');
   const [onboardingError, setOnboardingError] = useState('');
-  // Foto de perfil opcional, da galeria: vira o avatar do perfil. Se o
-  // upload falhar, mostra o erro e deixa continuar sem foto.
-  const [photoUrl, setPhotoUrl] = useState<string | undefined>(undefined);
-  const [photoPreview, setPhotoPreview] = useState('');
-  const [photoUploading, setPhotoUploading] = useState(false);
-  const [photoError, setPhotoError] = useState('');
-  const cloudConfigured = isCloudinaryConfigured();
+  // Foto de perfil opcional, da galeria, em segundo plano: nunca trava
+  // o avanço do cadastro (ver usePhotoUpload em registration.tsx).
+  const photo = usePhotoUpload();
   const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic(step === 'onboarding');
 
-  const pickPhoto = async (f: File | null) => {
-    if (!f) return;
-    setPhotoError('');
-    setPhotoPreview(URL.createObjectURL(f));
-    setPhotoUploading(true);
-    const result = await uploadImageDetailed(f);
-    setPhotoUploading(false);
-    if (!result.ok) {
-      setPhotoError(uploadFailureMessage(result.reason));
-      setPhotoPreview('');
-      return;
-    }
-    setPhotoUrl(avatarImageUrl(result.url));
-  };
+  // Pré-carrega o teste de personalidade e o Planeta enquanto a pessoa
+  // preenche o formulário: ao terminar, entra direto, sem tela de espera.
+  useEffect(() => {
+    if (step !== 'onboarding' && step !== 'personality') return;
+    void import('./PersonalityTest').catch(() => undefined);
+    if (step === 'personality') void import('./Planet').catch(() => undefined);
+  }, [step]);
 
   const [busy, setBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
@@ -347,18 +335,16 @@ export default function AuthScreen({
       loginExisting(existing);
       return;
     }
+    // Sem tela extra só de nome: o formulário de cadastro já pede o nome.
     setSocialProvider(provider);
     setPending({ kind: 'social', provider });
-    setStep('socialName');
+    setStep('onboarding');
   };
 
   const finishOnboarding = async () => {
-    // Foto ainda enviando trava o avanço: avançar agora criava a conta
-    // sem a foto que a pessoa escolheu.
-    if (photoUploading) {
-      setOnboardingError('Espera a foto terminar de enviar para continuar.');
-      return;
-    }
+    // Foto enviando NÃO trava: o upload continua durante o teste de
+    // personalidade e a foto entra na conta ao criar (ou logo depois
+    // de entrar, via onLatePhoto, se a rede estiver muito lenta).
     const nm = name.trim();
     if (nm.length < 2) {
       setOnboardingError('Digite seu nome.');
@@ -373,10 +359,8 @@ export default function AuthScreen({
       setOnboardingError('O Fallou é para maiores de 18 anos.');
       return;
     }
-    if (interests.length === 0) {
-      setOnboardingError('Escolha pelo menos um interesse.');
-      return;
-    }
+    // Interesses são opcionais: não seguram o cadastro (dá para
+    // escolher depois no perfil); sem nenhum, o Planeta usa o resto.
     if (!gender) {
       setOnboardingError('Escolha seu gênero.');
       return;
@@ -395,8 +379,19 @@ export default function AuthScreen({
 
   const createAccount = async (petId: PetId) => {
     const nm = name.trim();
-    if (!pending || photoUploading) return;
+    if (!pending) return;
     if (!beginBusy()) return; // toque duplo não cria duas contas
+    // Foto: normalmente já terminou durante o teste. Espera no máximo
+    // 6 s pelo resto; se passar disso, entra sem esperar e a foto é
+    // aplicada ao terminar (onLatePhoto), sem segurar a entrada.
+    const pendingPhoto = photo.pendingPhoto();
+    let photoUrl = photo.photoUrl;
+    if (pendingPhoto) {
+      photoUrl = await Promise.race([
+        pendingPhoto,
+        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 6000)),
+      ]);
+    }
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const base = {
       name: nm,
@@ -418,6 +413,11 @@ export default function AuthScreen({
         pending.kind === 'email'
           ? await createEmailAccount(pending.email, pending.password, base)
           : await createSocialAccount(pending.provider, base);
+      if (pendingPhoto && !photoUrl && onLatePhoto) {
+        void pendingPhoto.then((url) => {
+          if (url) onLatePhoto(account.uid, url);
+        });
+      }
       loginExisting(account);
     } catch (e) {
       // Erro visível e específico (e-mail já cadastrado, confirmação
@@ -444,9 +444,15 @@ export default function AuthScreen({
     setStep('main');
   };
 
+  const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
   const openLegal = (doc: 'privacy' | 'terms') => {
     setLegalReturn(step);
+    setLegalDoc(null);
     setStep(doc);
+    // Texto legal é chunk separado: só baixa ao tocar em ler.
+    void import('../lib/legal')
+      .then((legal) => setLegalDoc(doc === 'terms' ? legal.TERMS_DOC : legal.PRIVACY_DOC))
+      .catch(() => setLegalDoc(null));
   };
 
   const closeLegal = () => {
@@ -480,7 +486,17 @@ export default function AuthScreen({
 
   /* ---------- telas de texto: Privacidade / Termos ---------- */
   if (step === 'privacy' || step === 'terms') {
-    const doc = step === 'privacy' ? PRIVACY_DOC : TERMS_DOC;
+    const doc = legalDoc;
+    if (!doc) {
+      return (
+        <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
+          <p className="text-sm text-faint/70">Abrindo o texto...</p>
+          <button onClick={closeLegal} className="mt-4 text-sm font-bold text-paper active:scale-95">
+            Voltar
+          </button>
+        </div>
+      );
+    }
     return (
       <div className="min-h-full bg-ink">
         <div className="mx-auto max-w-md px-5 py-6">
@@ -514,14 +530,27 @@ export default function AuthScreen({
 
   if (step === 'personality') {
     return (
-      <PersonalityTest
-        onDone={(petId) => void createAccount(petId)}
-        onBack={() => setStep('onboarding')}
-      />
+      <Suspense
+        fallback={
+          <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
+            <p className="text-lg font-bold text-paper">Fallou Chat Voice</p>
+            <p className="mt-2 text-sm text-faint/70">Carregando seu teste...</p>
+          </div>
+        }
+      >
+        <PersonalityTest
+          onDone={(petId) => void createAccount(petId)}
+          onBack={() => setStep('onboarding')}
+        />
+      </Suspense>
     );
   }
 
-  /* ---------- formulário de cadastro (primeira vez) ---------- */
+  /* ---------- formulário de cadastro (primeira vez) ----------
+   * Essencial primeiro (nome, nascimento 18+, gênero travado, aceite):
+   * dá para concluir sem rolar a tela toda. Foto, país, bio, interesses,
+   * idioma e vibe ficam no bloco opcional recolhido, com padrões bons
+   * (Brasil, português) — nada disso segura a entrada. */
   if (step === 'onboarding') {
     return (
       <div className="min-h-full bg-ink">
@@ -531,9 +560,16 @@ export default function AuthScreen({
             <MusicToggle muted={musicMuted} toggle={toggleMusic} />
           </div>
           <p className="mt-1 text-sm text-faint/70">
-            Usamos esses dados para mostrar as salas certas para você. O nome e a cor do avatar podem mudar
-            depois no perfil; o gênero, escolhido aqui, não pode ser alterado.
+            Só o essencial para entrar. O nome e a cor do avatar podem mudar depois no perfil; o
+            gênero, escolhido aqui, não pode ser alterado.
           </p>
+          {pending?.kind === 'social' && (
+            <p className="mt-2 text-xs leading-relaxed text-faint/50">
+              {socialProvider === 'apple'
+                ? 'Login com Apple ainda é local neste aparelho: o login Apple real exige conta paga de desenvolvedor e não está nesta versão.'
+                : 'Login local neste aparelho (sem Supabase configurado). Com o Supabase configurado, o login com Google é feito direto com a sua conta Google.'}
+            </p>
+          )}
 
           <label className="mt-5 block text-xs font-bold text-faint/70">Nome ou apelido</label>
           <input
@@ -544,57 +580,6 @@ export default function AuthScreen({
             maxLength={20}
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-
-          <label className="mt-5 block text-xs font-bold text-faint/70">
-            Foto de perfil <span className="font-normal">(opcional — se não escolher, fica sem foto ou a do Google)</span>
-          </label>
-          <div className="mt-2 flex items-center gap-3">
-            {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
-                o <img> com object-cover aqui cortava retrato no círculo. */}
-            <AvatarBadge
-              name={name || 'Você'}
-              color={AVATAR_COLORS[0]}
-              size={64}
-              fontSize={26}
-              imageUrl={photoPreview || photoUrl}
-            />
-            <div className="flex flex-1 flex-col gap-2">
-              <label
-                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
-                  cloudConfigured ? 'bg-panel text-paper ring-paper/10' : 'bg-panel text-faint/50 ring-paper/10'
-                }`}
-              >
-                {photoUploading ? 'Enviando...' : 'Escolher foto da galeria'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={!cloudConfigured || photoUploading}
-                  onChange={(e) => void pickPhoto(e.target.files?.[0] ?? null)}
-                />
-              </label>
-              {photoUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPhotoUrl(undefined);
-                    setPhotoPreview('');
-                  }}
-                  className="rounded-xl bg-panel py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
-                >
-                  Remover foto
-                </button>
-              )}
-            </div>
-          </div>
-          {photoError && (
-            <p className="mt-2 text-xs leading-relaxed text-paper">
-              {photoError} Você pode continuar sem foto.
-            </p>
-          )}
-          {!cloudConfigured && (
-            <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
-          )}
 
           <label className="mt-5 block text-xs font-bold text-faint/70">
             Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
@@ -611,153 +596,135 @@ export default function AuthScreen({
             <p className="mt-1.5 text-xs font-bold text-faint/70">Você tem {ageFromBirthDate(birthDate)} anos.</p>
           )}
 
-          <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
-          <CountrySelect testId="select-country" value={country} onChange={setCountry} />
-
-          <label className="mt-5 block text-xs font-bold text-faint/70">
-            Bio <span className="font-normal">(opcional)</span>
-          </label>
-          <textarea
-            data-testid="input-bio"
-            value={bio}
-            onChange={(e) => setBio(e.target.value.slice(0, 140))}
-            placeholder="Conte um pouco sobre você..."
-            rows={2}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-          />
-
-          <label className="mt-5 block text-xs font-bold text-faint/70">Interesses</label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {INTERESTS.map((tag) => (
-              <button
-                key={tag}
-                data-testid={`interest-${tag}`}
-                onClick={() => toggleInterest(tag)}
-                className={chip(interests.includes(tag))}
-              >
-                {tag}
-              </button>
-            ))}
-          </div>
-
-          <label className="mt-5 block text-xs font-bold text-faint/70">Idioma</label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {LANGUAGES.map((l) => (
-              <button
-                key={l.code}
-                data-testid={`lang-${l.code}`}
-                onClick={() => setLanguage(l.code)}
-                className={chip(language === l.code)}
-              >
-                {l.label}
-              </button>
-            ))}
-          </div>
-
-          <label className="mt-5 block text-xs font-bold text-faint/70">Vibe da sala que você procura</label>
-          <div className="mt-2 flex flex-wrap gap-2">
-            {VIBES.map((v) => (
-              <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
-                {v}
-              </button>
-            ))}
-          </div>
-
           <label className="mt-5 block text-xs font-bold text-faint/70">
             Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
           </label>
           <GenderPicker value={gender} onChange={setGender} testPrefix="gender" />
 
-          <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
-            <input
-              type="checkbox"
-              data-testid="checkbox-accept-terms"
-              checked={acceptedTerms}
-              onChange={(e) => setAcceptedTerms(e.target.checked)}
-              className="mt-0.5 h-5 w-5 shrink-0 accent-brand"
+          <OptionalSection title="Foto, país, bio e interesses (opcional)">
+            <label className="mt-3 block text-xs font-bold text-faint/70">
+              Foto de perfil <span className="font-normal">(se não escolher, fica sem foto ou a do Google)</span>
+            </label>
+            <div className="mt-2 flex items-center gap-3">
+              {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
+                  o <img> com object-cover aqui cortava retrato no círculo. */}
+              <AvatarBadge
+                name={name || 'Você'}
+                color={AVATAR_COLORS[0]}
+                size={64}
+                fontSize={26}
+                imageUrl={photo.photoPreview || photo.photoUrl}
+              />
+              <div className="flex flex-1 flex-col gap-2">
+                <label
+                  className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
+                    photo.cloudConfigured ? 'bg-ink text-paper ring-paper/10' : 'bg-ink text-faint/50 ring-paper/10'
+                  }`}
+                >
+                  {photo.photoUploading ? 'Enviando foto...' : 'Escolher foto da galeria'}
+                  <input
+                    type="file"
+                    accept="image/*"
+                    className="hidden"
+                    disabled={!photo.cloudConfigured}
+                    onChange={(e) => photo.pickPhoto(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+                {photo.photoUrl && (
+                  <button
+                    type="button"
+                    onClick={photo.removePhoto}
+                    className="rounded-xl bg-ink py-2 text-xs font-bold text-faint/70 ring-1 ring-paper/10 active:scale-95"
+                  >
+                    Remover foto
+                  </button>
+                )}
+              </div>
+            </div>
+            {photo.photoUploading && (
+              <p className="mt-2 text-xs text-faint/70">
+                A foto está enviando em segundo plano. Você já pode continuar.
+              </p>
+            )}
+            {photo.photoError && (
+              <p className="mt-2 text-xs leading-relaxed text-paper">
+                {photo.photoError} Você pode continuar sem foto.
+              </p>
+            )}
+            {!photo.cloudConfigured && (
+              <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
+            )}
+
+            <label className="mt-5 block text-xs font-bold text-faint/70">País</label>
+            <CountrySelect testId="select-country" value={country} onChange={setCountry} />
+
+            <label className="mt-5 block text-xs font-bold text-faint/70">Bio</label>
+            <textarea
+              data-testid="input-bio"
+              value={bio}
+              onChange={(e) => setBio(e.target.value.slice(0, 140))}
+              placeholder="Conte um pouco sobre você..."
+              rows={2}
+              className="mt-1 w-full rounded-xl bg-ink px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
-            <span className="text-xs leading-relaxed text-mist/80">
-              Li e concordo com os{' '}
-              <button
-                type="button"
-                data-testid="link-terms-onboarding"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openLegal('terms');
-                }}
-                className="font-bold text-paper underline underline-offset-4"
-              >
-                Termos de Uso
-              </button>{' '}
-              e a{' '}
-              <button
-                type="button"
-                data-testid="link-privacy-onboarding"
-                onClick={(e) => {
-                  e.preventDefault();
-                  openLegal('privacy');
-                }}
-                className="font-bold text-paper underline underline-offset-4"
-              >
-                Política de Privacidade
-              </button>
-              . Declaro que tenho 18 anos ou mais. O Fallou Chat Voice é um aplicativo somente para maiores de
-              idade.
-            </span>
-          </label>
+
+            <label className="mt-5 block text-xs font-bold text-faint/70">
+              Interesses <span className="font-normal">(opcional)</span>
+            </label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {INTERESTS.map((tag) => (
+                <button
+                  key={tag}
+                  data-testid={`interest-${tag}`}
+                  onClick={() => toggleInterest(tag)}
+                  className={chip(interests.includes(tag))}
+                >
+                  {tag}
+                </button>
+              ))}
+            </div>
+
+            <label className="mt-5 block text-xs font-bold text-faint/70">Idioma</label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {LANGUAGES.map((l) => (
+                <button
+                  key={l.code}
+                  data-testid={`lang-${l.code}`}
+                  onClick={() => setLanguage(l.code)}
+                  className={chip(language === l.code)}
+                >
+                  {l.label}
+                </button>
+              ))}
+            </div>
+
+            <label className="mt-5 block text-xs font-bold text-faint/70">Vibe da sala que você procura</label>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {VIBES.map((v) => (
+                <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
+                  {v}
+                </button>
+              ))}
+            </div>
+          </OptionalSection>
+
+          <LegalAcceptance
+            checked={acceptedTerms}
+            onChange={setAcceptedTerms}
+            testId="checkbox-accept-terms"
+          />
 
           {onboardingError && <p className="mt-4 text-sm text-paper">{onboardingError}</p>}
           <button
             data-testid="btn-finish-onboarding"
             onClick={() => void finishOnboarding()}
-            disabled={busy || photoUploading}
+            disabled={busy}
             className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
-            {photoUploading ? 'Enviando foto...' : 'Continuar para o teste de personalidade'}
+            Continuar para o teste de personalidade
           </button>
           <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-faint/70 active:scale-95">
             Voltar
-          </button>
-        </div>
-      </div>
-    );
-  }
-
-  /* ---------- nome p/ login social local ---------- */
-  if (step === 'socialName') {
-    return (
-      <div className="min-h-full bg-ink">
-        <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95">
-            <Icon name="chevronLeft" size={16} />
-            Voltar
-          </button>
-          <h1 className="mt-4 text-xl font-bold text-paper">
-            Continuar com {socialProvider === 'google' ? 'Google' : 'Apple'}
-          </h1>
-          <p className="mt-1 text-sm text-faint/70">
-            {socialProvider === 'apple'
-              ? 'Login com Apple ainda é local neste aparelho: informe seu nome para criar o perfil. O login Apple real exige conta paga de desenvolvedor e não está nesta versão.'
-              : 'Login local neste aparelho (sem Supabase configurado): informe seu nome para criar o perfil. Com o Supabase configurado, o login com Google passa a ser feito direto com a sua conta Google.'}
-          </p>
-          <label className="mt-5 block text-xs font-bold text-faint/70">Nome</label>
-          <input
-            data-testid="input-social-name"
-            value={name}
-            onChange={(e) => setName(e.target.value.slice(0, 20))}
-            placeholder="Como você quer ser chamado?"
-            maxLength={20}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-          />
-          <button
-            data-testid="btn-social-name-continue"
-            onClick={() => {
-              if (name.trim().length < 2) return;
-              setStep('onboarding');
-            }}
-            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper active:scale-95"
-          >
-            Continuar
           </button>
         </div>
       </div>

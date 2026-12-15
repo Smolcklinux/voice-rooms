@@ -81,3 +81,14 @@ export function migrateLegacyMyRooms(): void {
   }
   store.remove(KEYS.legacyMyRooms);
 }
+
+/**
+ * Esquece URLs do histórico de avatares. Usado quando a moderação remove
+ * a foto: sem isto, saveProfile guardava a foto removida em "Avatares
+ * anteriores" e a pessoa reescolhia a mesma foto em "Foto existente".
+ */
+export function forgetAvatarHistory(urls: (string | undefined)[]): void {
+  const drop = new Set(urls.filter((u): u is string => Boolean(u)));
+  if (drop.size === 0) return;
+  store.setJson(KEYS.avatarHistory, loadAvatarHistory().filter((u) => !drop.has(u)));
+}

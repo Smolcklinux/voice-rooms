@@ -20,6 +20,7 @@ import {
   dmPreviewText,
   mergeDmThreads,
   receiveDm,
+  recordCloudContact,
   recordMessageSent,
   retryDm,
   sendDm,
@@ -257,8 +258,17 @@ export default function Mensagem({
       contactList.forEach((c, i) => {
         const fresh = freshProfiles?.get(c.uid);
         if (fresh) {
+          // A nuvem manda também na foto/nome/cor: antes só moldura e
+          // balão atualizavam, e a foto removida pela staff (ou trocada)
+          // ficava congelada na lista de conversas para sempre.
+          c.name = fresh.name;
+          c.color = fresh.color;
+          c.avatarUrl = fresh.avatarUrl;
+          c.coverPhotos = fresh.coverPhotos;
+          c.photoRemovedAt = fresh.photoRemovedAt;
           c.frameId = fresh.frameId;
           c.bubbleId = fresh.bubbleId;
+          recordCloudContact(fresh);
         }
         const local = localThreads[c.uid] ?? [];
         const localLast = local[local.length - 1];

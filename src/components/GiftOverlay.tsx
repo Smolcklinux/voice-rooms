@@ -4,10 +4,18 @@
  * recebeu aparece no balão flutuante global (GiftAnnounceBalloon).
  * O vídeo toca com o SOM ORIGINAL dele (Gabriel, 2026-12-14), sem
  * música inventada. Toque fecha.
+ *
+ * Nunca tela preta (2026-12-15): enquanto o vídeo carrega, a arte do
+ * presente ocupa a tela; se o carregamento falhar (chunk, rede ou
+ * decodificação), o erro aparece escrito sobre a arte em vez de um
+ * preto silencioso. A causa do preto em produção era a CSP barrando
+ * o vídeo em data: — corrigida no loader (src/lib/giftVideo.ts), que
+ * entrega URL blob:.
  */
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
+import { GIFT_ART } from '../assets/giftArt';
 import { GiftAnimation } from './GiftAnimation';
 import { loadGiftVideo } from '../lib/giftVideo';
 import { isEntryVideoEffect, loadEntryVideo } from '../lib/entryVideo';
@@ -20,18 +28,40 @@ export interface BigGift {
   key: number;
 }
 
+// Vídeo que não começa a tocar nesse prazo vira erro visível (a arte
+// continua na tela), nunca um preto esperando o teto fechar sozinho.
+const VIDEO_START_TIMEOUT_MS = 15000;
+// Erro visível fica tempo de ler; toque fecha antes.
+const VIDEO_ERROR_CLOSE_MS = 6000;
+
 export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose: () => void }) {
   const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
   const [giftVideo, setGiftVideo] = useState('');
+  const [videoError, setVideoError] = useState(false);
+  const [videoPlaying, setVideoPlaying] = useState(false);
   useEffect(() => {
+    // Presente novo (fila): zera o anterior — sem isto o vídeo velho
+    // continuava na tela até o chunk do novo chegar.
+    setGiftVideo('');
+    setVideoError(false);
+    setVideoPlaying(false);
+    if (!def?.video) return;
     const load = loadGiftVideo(gift.event.giftId);
-    if (!load) return;
+    if (!load) {
+      setVideoError(true);
+      return;
+    }
     let alive = true;
-    void load.then((src) => {
-      if (alive) setGiftVideo(src);
-    });
+    void load
+      .then((src) => {
+        if (alive) setGiftVideo(src);
+      })
+      .catch(() => {
+        if (alive) setVideoError(true);
+      });
     return () => { alive = false; };
-  }, [gift.event.giftId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [gift.key, gift.event.giftId]);
   const price = def?.price ?? gift.event.price;
   const isBig = price >= 499;
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -73,7 +103,7 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
     e.stopPropagation();
     e.preventDefault();
     const v = videoRef.current;
-    if (def?.video && soundBlocked && v) {
+    if (def?.video && !videoError && soundBlocked && v) {
       v.muted = false;
       setSoundBlocked(false);
       void v.play().catch(() => undefined);
@@ -82,23 +112,39 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
     onClose();
   };
   // Gabriel (2026-12-14): o vídeo roda COMPLETO na sala e fecha no
-  // onEnded; toque continua fechando antes. Sem vídeo, a animação
-  // grande fica o tempo de sempre. O teto de segurança só existe para
-  // vídeo que nunca carrega/começa.
+  // onEnded; toque continua fechando antes. O teto de segurança só
+  // conta a partir de quando o vídeo COMEÇA a tocar (duração real +
+  // folga): carregamento lento não corta o vídeo no meio nem fecha
+  // uma tela preta em silêncio — quem não começa vira erro visível.
   useEffect(() => {
-    if (def?.video) {
-      const t = window.setTimeout(onClose, 16000);
+    if (!def?.video) {
+      const t = window.setTimeout(onClose, isBig ? 4600 : 3600);
       return () => window.clearTimeout(t);
     }
-    const t = window.setTimeout(onClose, isBig ? 4600 : 3600);
+    if (videoError) {
+      const t = window.setTimeout(onClose, VIDEO_ERROR_CLOSE_MS);
+      return () => window.clearTimeout(t);
+    }
+    if (!videoPlaying) {
+      const t = window.setTimeout(() => setVideoError(true), VIDEO_START_TIMEOUT_MS);
+      return () => window.clearTimeout(t);
+    }
+    const v = videoRef.current;
+    const remaining =
+      v && Number.isFinite(v.duration) && v.duration > 0
+        ? Math.max(0, (v.duration - v.currentTime) * 1000)
+        : 16000;
+    const t = window.setTimeout(onClose, remaining + 4000);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gift.key]);
+  }, [gift.key, videoError, videoPlaying]);
 
   // Gabriel (2026-12-13): presente grande é TELA CHEIA limpa — sem janela,
   // sem cartão e NADA na frente da animação (sem nome de quem mandou, sem
   // selo, sem botão). Quem mandou/recebeu aparece no balão flutuante
   // global. Toque em qualquer lugar fecha; o som toca na sala.
+  // A arte atrás do vídeo é só o fundo enquanto carrega: tocando, o
+  // vídeo opaco cobre tudo e a tela volta a ser só o vídeo.
   return (
     <div
       className="fixed inset-0 z-[70] bg-black"
@@ -107,15 +153,43 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
       aria-label="Fechar animação do presente"
     >
       {def?.video ? (
-        <video
-          ref={videoRef}
-          src={giftVideo || undefined}
-          autoPlay
-          playsInline
-          className="absolute inset-0 h-full w-full object-cover"
-          aria-label={`${def?.name ?? 'Presente'} entregue pelo pet`}
-          onEnded={onClose}
-        />
+        <>
+          <div
+            className="absolute inset-0"
+            style={{ background: `radial-gradient(90% 62% at 50% 38%, ${def?.color ?? '#7c3aed'}40, transparent 68%), linear-gradient(180deg, #131924, #070a10)` }}
+            aria-hidden="true"
+          >
+            {GIFT_ART[gift.event.giftId] && (
+              <img
+                src={GIFT_ART[gift.event.giftId]}
+                alt=""
+                className="absolute inset-0 h-full w-full object-cover opacity-90"
+              />
+            )}
+          </div>
+          <video
+            key={gift.key}
+            ref={videoRef}
+            src={giftVideo || undefined}
+            poster={GIFT_ART[gift.event.giftId]}
+            autoPlay
+            playsInline
+            preload="auto"
+            className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-300 ${videoPlaying && !videoError ? 'opacity-100' : 'opacity-0'}`}
+            aria-label={`${def?.name ?? 'Presente'} entregue pelo pet`}
+            onPlaying={() => setVideoPlaying(true)}
+            onError={() => setVideoError(true)}
+            onEnded={onClose}
+          />
+          {videoError && (
+            <div className="absolute inset-x-0 bottom-0 flex justify-center px-6 pb-10" role="alert">
+              <p className="rounded-2xl bg-black/75 px-5 py-3 text-center text-sm font-bold leading-relaxed text-white ring-1 ring-white/25">
+                Não consegui carregar o vídeo de {def?.name ?? 'presente'}.
+                <span className="block text-xs font-semibold text-white/75">Toque para fechar.</span>
+              </p>
+            </div>
+          )}
+        </>
       ) : (
         <div
           className="absolute inset-0"

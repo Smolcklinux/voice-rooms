@@ -80,7 +80,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   carismatico: {
     petW: 70, petTop: 18,
     slots: {
-      asas: { top: 19, width: 96 }, capa: { top: 60, width: 68 },
+      asas: { top: 20, width: 94 }, capa: { top: 60, width: 68 },
       capuz: { top: 13, width: 65 }, fone: { top: 6, width: 82 },
       coroa: { top: 7, width: 34 }, oculos: { top: 37, width: 58 },
       cachecol: { top: 64, width: 66, squash: 0.5 },
@@ -89,7 +89,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   astuto: {
     petW: 78, petTop: 14,
     slots: {
-      asas: { top: 22, width: 102 }, capa: { top: 64, width: 72 },
+      asas: { top: 23, width: 98 }, capa: { top: 64, width: 72 },
       capuz: { top: 16, width: 70 }, fone: { top: 9, width: 88 },
       coroa: { top: 10, width: 36 }, oculos: { top: 41.5, width: 62 },
       cachecol: { top: 68, width: 70, squash: 0.5 },
@@ -98,7 +98,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   apaixonado: {
     petW: 78, petTop: 14,
     slots: {
-      asas: { top: 22, width: 102 }, capa: { top: 64, width: 72 },
+      asas: { top: 23, width: 98 }, capa: { top: 64, width: 72 },
       capuz: { top: 16, width: 70 }, fone: { top: 9, width: 88 },
       coroa: { top: 9.5, width: 36 }, oculos: { top: 41, width: 62 },
       cachecol: { top: 68, width: 70, squash: 0.5 },
@@ -107,7 +107,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   energetico: {
     petW: 78, petTop: 13,
     slots: {
-      asas: { top: 21, width: 102 }, capa: { top: 63, width: 72 },
+      asas: { top: 22, width: 98 }, capa: { top: 63, width: 72 },
       capuz: { top: 15, width: 70 }, fone: { top: 8, width: 88 },
       coroa: { top: 8.5, width: 36 }, oculos: { top: 40, width: 62 },
       cachecol: { top: 67, width: 70, squash: 0.5 },
@@ -116,7 +116,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   misterioso: {
     petW: 78, petTop: 15,
     slots: {
-      asas: { top: 23, width: 102 }, capa: { top: 65, width: 72 },
+      asas: { top: 24, width: 98 }, capa: { top: 65, width: 72 },
       capuz: { top: 17, width: 70 }, fone: { top: 10, width: 88 },
       coroa: { top: 11, width: 36 }, oculos: { top: 43, width: 62 },
       cachecol: { top: 69, width: 70, squash: 0.5 },
@@ -125,7 +125,7 @@ export const PET_FIT: Record<string, { petW: number; petTop: number; slots: Reco
   ousado: {
     petW: 78, petTop: 14,
     slots: {
-      asas: { top: 22, width: 102 }, capa: { top: 64, width: 72 },
+      asas: { top: 23, width: 98 }, capa: { top: 64, width: 72 },
       capuz: { top: 16, width: 70 }, fone: { top: 9, width: 88 },
       coroa: { top: 9.5, width: 36 }, oculos: { top: 41, width: 62 },
       cachecol: { top: 68, width: 70, squash: 0.5 },
@@ -225,10 +225,20 @@ export default function Pet({
   const behind = items.filter((i) => i.petSlot === 'asas');
   const front = items.filter((i) => i.petSlot !== 'asas');
   const auraColor = aura ?? (petId ? (PET_AURAS[petId] ?? PET_AURAS.carismatico) : savedAura);
-  if (fullBody) {
+  // Com item ATRÁS (asas), a composição é a do palco também fora do
+  // Estúdio: no pet pequeno o círculo é uma foto OPACA que cobre as
+  // asas inteiras — só as pontas vazavam para fora do círculo, tortas
+  // e cortadas pelos contêineres (Eu/sala/Planeta/perfil ao sair da
+  // sala). Com o pet transparente de corpo inteiro, as asas abrem
+  // atrás dele igual à grade aprovada, em qualquer tamanho.
+  if (fullBody || behind.length > 0) {
     // Palco quadrado: encaixe por pet e por item (PET_FIT), igual à
     // grade aprovada. Com capuz, a coroa sobe para sentar sobre ele.
-    const shownId = petId && PET_FIT[petId] ? petId : 'carismatico';
+    // Sem petId, o encaixe é o do MEU pet (antes caía sempre no
+    // carismático e vestia os itens no corpo errado dos outros 5).
+    const ownId = myDisplayPetId() ?? myPetId();
+    const shownId =
+      petId && PET_FIT[petId] ? petId : ownId && PET_FIT[ownId] ? ownId : 'carismatico';
     const fit = PET_FIT[shownId];
     const hasCapuz = items.some((i) => i.petSlot === 'capuz');
     const layer = (item: (typeof items)[number]) => {
@@ -262,7 +272,7 @@ export default function Pet({
     };
     return (
       <span
-        className={`relative block shrink-0 ${className}`}
+        className={`${fullBody ? '' : 'pet-float '}relative block shrink-0 ${className}`}
         style={{ width: size, height: size }}
         role="img"
         aria-label="Seu pet do Fallou"

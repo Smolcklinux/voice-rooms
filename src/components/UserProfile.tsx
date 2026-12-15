@@ -25,7 +25,7 @@ import {
 import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { PresenceLabel } from './Presence';
-import { uploadImage } from '../lib/cloudinary';
+import { uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { ageFromBirthDate } from '../lib/personality';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
@@ -205,11 +205,17 @@ export default function UserProfile({
   const ageColor = person.gender === 'feminino' ? '#ec4899' : person.gender === 'masculino' ? '#3b82f6' : '#a855f7';
   const ageRainbow = person.gender === 'outro';
 
-  /** Salva uma edição do próprio perfil (local + nuvem, best-effort). */
+  /** Salva uma edição do próprio perfil: aplica já na tela e avisa com o
+   * erro real se a nuvem não confirmar (antes a falha era invisível e a
+   * foto nova não chegava para sala/Planeta/DM dos outros). */
   const saveMyProfile = (next: Profile) => {
     setPerson((cur) => ({ ...cur, ...next, uid: cur.uid }));
     onProfileChange?.(next);
-    void syncProfileFields(next);
+    void syncProfileFields(next).then((synced) => {
+      if (!synced.ok) {
+        showToast(`Salvo neste aparelho, mas não na nuvem: ${synced.error}`);
+      }
+    });
   };
 
   const toggleFollow = async () => {
@@ -290,13 +296,13 @@ export default function UserProfile({
       return;
     }
     setUploadingCover(true);
-    const url = await uploadImage(file);
+    const result = await uploadImageDetailed(file);
     setUploadingCover(false);
-    if (!url) {
-      showToast('Não consegui enviar a foto, tente de novo.');
+    if (!result.ok) {
+      showToast(uploadFailureMessage(result.reason, result.detail));
       return;
     }
-    const next = [...covers, url];
+    const next = [...covers, result.url];
     saveMyProfile({ ...me, coverPhotos: next });
     setCoverIdx(next.length - 1);
     showToast('Foto de capa adicionada');

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from './lib/types';
 import {
   clearSession,
@@ -14,11 +14,12 @@ import {
   accountCreatedAt,
 } from './lib/auth';
 import { KEYS, store } from './lib/store';
-import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
+import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
+import { subscribePanelEvents } from './lib/realtimeWatch';
 import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
@@ -32,7 +33,8 @@ function loadCallModule(): Promise<CallModule> {
   return callModulePromise;
 }
 import { formatVoiceDuration } from './components/VoicePlayer';
-import CallOverlay from './components/CallOverlay';
+// Chamada 1 a 1 só carrega quando há chamada (pré-carregada no idle).
+const CallOverlay = lazy(() => import('./components/CallOverlay'));
 import RoomInviteModal from './components/RoomInviteModal';
 import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
@@ -44,7 +46,18 @@ import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard'
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
 import { levelFromXp } from './lib/level';
-import Celebration, { celebration, type CelebrationData } from './components/Celebration';
+import type { CelebrationData } from './components/Celebration';
+// Celebração (arte das moedas) só carrega quando algo é celebrado.
+const Celebration = lazy(() => import('./components/Celebration'));
+
+/** Monta o dado da celebração sem importar o componente (lazy). */
+function makeCelebration(
+  kind: CelebrationData['kind'],
+  title: string,
+  subtitle?: string,
+): CelebrationData {
+  return { kind, title, subtitle, key: Date.now() + Math.random() };
+}
 import {
   clearPendingInviteCode,
   loadPendingInviteCode,
@@ -58,7 +71,10 @@ const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
 import { AvatarBadge, Icon } from './components/icons';
 import type { TabId } from './components/BottomNav';
-import Planet from './components/Planet';
+// Planeta é a primeira aba de quem já entrou, mas quem está no
+// cadastro/login não precisa baixar Planeta + pet inteiro antes de
+// entrar: lazy, pré-carregado assim que o perfil existe/completa.
+const Planet = lazy(() => import('./components/Planet'));
 // Perf: abas fora da tela inicial só carregam ao abrir (code splitting).
 const Festa = lazy(() => import('./components/Festa'));
 const EuTab = lazy(() => import('./components/EuTab'));
@@ -196,66 +212,126 @@ export default function App() {
   }, [profile?.uid, view.kind]);
 
   /* ---------------- banimento + entregas do painel /pn (migração 020) ----------------
-   * Checa na abertura, 1x por minuto (mesmo ritmo do heartbeat de
-   * presença) e ao voltar para a aba: se foi banido, cai na tela de
-   * banido na hora (sai da sala/voz — kick em até ~1 minuto). Sem ban,
-   * resgata entregas pendentes (moldura/cristais) e avisa. O UID 1 é
-   * isento da tela de banido (o painel já impede bani-lo; é a trava
-   * contra ele se trancar fora do próprio app). */
+   * Chega NA HORA, sem recarregar:
+   * 1. Realtime (subscribePanelEvents): INSERT em admin_grants e UPDATE
+   *    na minha linha de profiles disparam a conferência no ato —
+   *    cristais creditam com celebração e a tela de banido substitui o
+   *    app (sai da sala/voz) no mesmo instante. Pré-requisito no banco:
+   *    migração 050 (publication); sem ela, vale o item 2.
+   * 2. Polling curto de reserva: a cada 15 s com a aba visível e ao
+   *    voltar para a aba/foco/ficar online — cobre Realtime caído ou
+   *    migração ainda não aplicada (antes eram 60 s, e só com a aba
+   *    visível: era o "só vejo recarregando").
+   * Conferências nunca se atropelam: se um evento chega no meio de uma,
+   * roda mais uma logo depois (sem resgate duplicado — o claim no banco
+   * já é condicional). O UID 1 é isento da tela de banido. */
   const [banInfo, setBanInfo] = useState<BanInfo | null>(null);
   // Aceite dos Termos registrado (data/hora/versão): conta antiga ou
   // versão nova dos textos pede novo aceite antes de entrar.
   const [termsTick, setTermsTick] = useState(0);
   const [grantToast, setGrantToast] = useState('');
+  const grantToastTimerRef = useRef<number | null>(null);
+  const showGrantToast = useCallback((msg: string) => {
+    setGrantToast(msg);
+    if (grantToastTimerRef.current !== null) window.clearTimeout(grantToastTimerRef.current);
+    grantToastTimerRef.current = window.setTimeout(() => setGrantToast(''), 8000);
+  }, []);
   useEffect(() => {
     if (!profile) {
       setBanInfo(null);
       return;
     }
     let alive = true;
-    const check = async () => {
-      const ban = profile.uid === '1' ? null : await getBanStatus(profile.uid);
-      if (!alive) return;
-      setBanInfo(ban);
-      if (ban) return;
-      // Remoção de foto pela staff (migração 020): limpa a foto/capa
-      // locais para a removida não voltar pelo sync, registra que este
-      // aparelho aplicou e avisa a pessoa.
-      const removal = await getPhotoRemovalStatus(profile.uid);
-      if (
-        alive &&
-        removal !== null &&
-        !removal.avatarUrl &&
-        removal.coverPhotos.length === 0 &&
-        !photoRemovalAcknowledged(profile.uid, removal.removedAt)
-      ) {
-        const cur = profileRef.current;
-        if (cur && cur.uid === profile.uid && (cur.avatarUrl || (cur.coverPhotos?.length ?? 0) > 0)) {
-          const next = { ...cur, avatarUrl: undefined, coverPhotos: [] };
-          setProfile(next);
-          saveProfile(next);
-          setGrantToast('Sua foto de perfil foi removida pela moderação do Fallou.');
-          window.setTimeout(() => setGrantToast(''), 8000);
-        }
-        acknowledgePhotoRemoval(profile.uid, removal.removedAt);
+    let running = false;
+    let queued = false;
+    let polls = 0;
+    const check = async (full: boolean) => {
+      if (running) {
+        queued = true;
+        return;
       }
-      const received = await redeemPendingGrants(profile.uid);
-      if (!alive || received.length === 0) return;
-      setGrantToast(`Você recebeu do Fallou Oficial: ${received.join(', ')}.`);
-      window.setTimeout(() => setGrantToast(''), 8000);
+      running = true;
+      try {
+        do {
+          queued = false;
+          const ban = profile.uid === '1' ? null : await getBanStatus(profile.uid);
+          if (!alive) return;
+          setBanInfo(ban);
+          if (ban) continue;
+          // Remoção de foto pela staff: na conferência completa (abertura,
+          // evento de perfil e ~1x por minuto), não em todo polling curto.
+          if (full) {
+            const removal = await getPhotoRemovalStatus(profile.uid);
+            if (
+              alive &&
+              isPhotoRemovalActive(removal) &&
+              !photoRemovalAcknowledged(profile.uid, removal.removedAt)
+            ) {
+              const cur = profileRef.current;
+              // Ack SÓ depois de limpar o perfil persistido de verdade:
+              // gravar o ack com profileRef velho/nulo deixava a foto na
+              // conta local e o sync seguinte a reenviava para a nuvem.
+              // Sem perfil atual confiável, tenta de novo no próximo ciclo.
+              if (cur && cur.uid === profile.uid) {
+                if (cur.avatarUrl || (cur.coverPhotos?.length ?? 0) > 0) {
+                  const removedUrls = [cur.avatarUrl, ...(cur.coverPhotos ?? [])];
+                  const next = { ...cur, avatarUrl: undefined, coverPhotos: [] };
+                  profileRef.current = next;
+                  setProfile(next);
+                  saveProfile(next);
+                  // DEPOIS do saveProfile (que guarda a foto antiga no
+                  // histórico): a removida não fica em "Avatares
+                  // anteriores" para voltar por "Foto existente".
+                  forgetAvatarHistory(removedUrls);
+                  showGrantToast('Sua foto de perfil foi removida pela moderação do Fallou.');
+                }
+                acknowledgePhotoRemoval(profile.uid, removal.removedAt);
+              }
+            }
+          }
+          const received = await redeemPendingGrants(profile.uid);
+          if (!alive || received.labels.length === 0) continue;
+          // Saldo já subiu (saveWallet avisa a carteira): celebra os
+          // cristais e avisa o resto (moldura) no balão do Fallou Oficial.
+          if (received.crystals > 0) {
+            setLevelParty(
+              makeCelebration(
+                'crystal',
+                `+${received.crystals.toLocaleString('pt-BR')} cristais`,
+                'Você recebeu do Fallou Oficial.',
+              ),
+            );
+          }
+          showGrantToast(`Você recebeu do Fallou Oficial: ${received.labels.join(', ')}.`);
+        } while (queued && alive);
+      } finally {
+        running = false;
+      }
     };
-    void check();
+    void check(true);
+    const offRealtime = subscribePanelEvents(profile.uid, (kind) => {
+      void check(kind === 'profile');
+    });
     const timer = window.setInterval(() => {
-      if (!document.hidden) void check();
-    }, 60_000);
+      if (document.hidden) return;
+      polls += 1;
+      void check(polls % 4 === 0);
+    }, 15_000);
     const onVisible = () => {
-      if (!document.hidden) void check();
+      if (!document.hidden) void check(true);
     };
+    const onFocus = () => void check(false);
+    const onOnline = () => void check(true);
     document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
     return () => {
       alive = false;
+      offRealtime();
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
     };
     // só ao entrar/sair da conta
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -292,13 +368,18 @@ export default function App() {
     void redeemPendingInvite(profile.uid).then((result) => {
       if (!result) return;
       if (result.ok && result.crystals > 0) {
-        setGrantToast(
+        setLevelParty(
+          makeCelebration(
+            'crystal',
+            `+${result.crystals.toLocaleString('pt-BR')} cristais`,
+            'Convite aceito. Bem-vindo ao Fallou.',
+          ),
+        );
+        showGrantToast(
           `Convite aceito: você ganhou ${result.crystals.toLocaleString('pt-BR')} cristais.`,
         );
-        window.setTimeout(() => setGrantToast(''), 8000);
       } else if (!result.ok && !result.retry) {
-        setGrantToast(result.error);
-        window.setTimeout(() => setGrantToast(''), 8000);
+        showGrantToast(result.error);
       }
     });
     // termsTick: reavalia logo após o aceite dos Termos.
@@ -324,6 +405,66 @@ export default function App() {
     };
     // só na abertura do app
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Cadastro/entrar direto sem espera: pré-carrega a PRÓXIMA tela em
+  // paralelo, em vez de baixar o chunk só depois do toque.
+  // - Sem sessão, enquanto confere o Google: tela de acesso.
+  // - Perfil incompleto/sem pet: teste de personalidade e Planeta.
+  // - Já dentro do app: abas e overlays no tempo ocioso (troca de aba
+  //   instantânea), pulando quem está economizando dados/rede lenta.
+  useEffect(() => {
+    if (!profile) {
+      const t = window.setTimeout(() => {
+        void import('./components/AuthScreen').catch(() => undefined);
+      }, 250);
+      return () => window.clearTimeout(t);
+    }
+    if (isProfileIncomplete(profile) || !profile.petId) {
+      void import('./components/PersonalityTest').catch(() => undefined);
+      void import('./components/Planet').catch(() => undefined);
+      return;
+    }
+    const conn = (navigator as { connection?: { saveData?: boolean; effectiveType?: string } })
+      .connection;
+    if (conn?.saveData || conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') return;
+    let cancelled = false;
+    const timers: number[] = [];
+    const idle = window.setTimeout(() => {
+      const chunks = [
+        () => import('./components/Festa'),
+        () => import('./components/Mensagem'),
+        () => import('./components/Momento'),
+        () => import('./components/EuTab'),
+        () => import('./components/Celebration'),
+        () => import('./components/CallOverlay'),
+      ];
+      chunks.forEach((load, i) => {
+        timers.push(
+          window.setTimeout(() => {
+            if (!cancelled) void load().catch(() => undefined);
+          }, i * 400),
+        );
+      });
+    }, 1500);
+    timers.push(idle);
+    return () => {
+      cancelled = true;
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid, profile?.petId]);
+
+  // Foto do cadastro que terminou de enviar depois de entrar: aplica
+  // no perfil atual (mesma conta) e espelha na nuvem, sem recarregar.
+  const applyLatePhoto = useCallback((uid: string, avatarUrl: string) => {
+    const cur = profileRef.current;
+    if (!cur || cur.uid !== uid || cur.avatarUrl === avatarUrl) return;
+    const next = { ...cur, avatarUrl };
+    profileRef.current = next;
+    setProfile(next);
+    saveProfile(next);
+    void syncProfile(next);
   }, []);
 
   // Link de convite (/?sala=CÓDIGO): abre a sala direto ao abrir o app.
@@ -408,26 +549,43 @@ export default function App() {
   }, [profile]);
 
   // Troca de ID no painel atualiza em tudo, sem reabrir o app: a cada
-  // minuto (e ao voltar para a aba) confere promoções — a própria conta
-  // adota o UID novo e os contatos/DMs de quem foi promovido são
-  // remapeados neste aparelho (perfil, busca, listas e conversas).
+  // minuto (só com a aba visível) confere a lista de promoções — a
+  // própria conta adota o UID novo e os contatos/DMs de quem foi
+  // promovido são remapeados neste aparelho. Perf: antes cada minuto
+  // rodava a sincronização COMPLETA do perfil (promoção + upsert +
+  // vínculo, mesmo com a aba escondida); agora a lista leve vem
+  // primeiro e a sincronização completa só roda se a minha promoção
+  // estiver nela, ou a cada 5 minutos como rede de segurança.
   useEffect(() => {
     if (!profile) return;
     let stopped = false;
+    let running = false;
+    let ticks = 0;
     const check = async () => {
-      const next = await syncSessionProfileToCloud(profile).catch(() => null);
-      if (stopped) return;
-      if (next && next.uid !== profile.uid) {
-        setProfile(next);
-        return;
+      if (running || document.hidden) return;
+      running = true;
+      try {
+        ticks += 1;
+        const promotions = await fetchRecentUidPromotions();
+        if (stopped) return;
+        const mine = promotions.some((promo) => promo.oldUid === profile.uid);
+        if (mine || ticks % 5 === 0) {
+          const next = await syncSessionProfileToCloud(profile).catch(() => null);
+          if (stopped) return;
+          if (next && next.uid !== profile.uid) {
+            setProfile(next);
+            return;
+          }
+        }
+        if (promotions.length === 0) return;
+        for (const promo of promotions) {
+          if (promo.oldUid !== profile.uid) remapLocalUid(promo.oldUid, promo.newUid);
+        }
+        setDmUnreadTotal(totalUnread());
+        window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: '' } }));
+      } finally {
+        running = false;
       }
-      const promotions = await fetchRecentUidPromotions();
-      if (stopped || promotions.length === 0) return;
-      for (const promo of promotions) {
-        if (promo.oldUid !== profile.uid) remapLocalUid(promo.oldUid, promo.newUid);
-      }
-      setDmUnreadTotal(totalUnread());
-      window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: '' } }));
     };
     const timer = window.setInterval(() => void check(), 60_000);
     const onVisible = () => {
@@ -439,6 +597,9 @@ export default function App() {
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
+    // setDmUnreadTotal é declarado abaixo (estado de DM): o efeito só
+    // roda depois da montagem, quando a função já existe.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile]);
 
   /* ---------------- notificações de DM (item 13): assinatura global ----------------
@@ -570,7 +731,7 @@ export default function App() {
     const after = levelFromXp(next.xp ?? 0).level;
     if (after <= before) return null;
     setLevelParty(
-      celebration('star', `Nível ${after}!`, 'Você subiu de nível no Fallou.'),
+      makeCelebration('star', `Nível ${after}!`, 'Você subiu de nível no Fallou.'),
     );
     return after;
   };
@@ -709,11 +870,12 @@ export default function App() {
   };
 
   /** Troca de aba pela navegação inferior (Festa sempre abre em Popularidade). */
-  const goTab = (t: TabId) => {
+  const goTab = useCallback((t: TabId) => {
     if (t === 'festa') setFestaTab('popularidade');
     setTab(t);
     setDmUnreadTotal(totalUnread());
-  };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /* ---------------- chamada de voz 1 a 1 (item 8) ---------------- */
   const [callUi, setCallUi] = useState<CallUiState>({
@@ -1091,6 +1253,7 @@ export default function App() {
       <Suspense fallback={<BootFallback text="Carregando..." />}>
         <AuthScreen
           legacyName={legacyName}
+          onLatePhoto={applyLatePhoto}
           onAuth={(p) => {
             setProfile(p);
             setView({ kind: 'lobby' });
@@ -1118,6 +1281,12 @@ export default function App() {
       <Suspense fallback={<BootFallback text="Carregando..." />}>
         <CompleteProfile
           profile={profile}
+          requireTermsAcceptance={needsTermsAcceptance(profile.uid)}
+          onAcceptTerms={() => {
+            recordTermsAcceptance(profile.uid);
+            setTermsTick((t) => t + 1);
+          }}
+          onLatePhoto={applyLatePhoto}
           onComplete={(next) => {
             updateProfile(next);
             void syncProfile(next);
@@ -1188,21 +1357,33 @@ export default function App() {
           />
         </Suspense>
         <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
-        <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
+        {levelParty && (
+          <Suspense fallback={null}>
+            {levelParty && (
+        <Suspense fallback={null}>
+          <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
+        </Suspense>
+      )}
+          </Suspense>
+        )}
         {joinNotice && (
           <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
             {joinNotice}
           </div>
         )}
-        <CallOverlay
-          call={callUi}
-          audioRef={remoteAudioRef}
-          onAccept={() => void acceptCall()}
-          onDecline={() => endCall('declined')}
-          onEnd={() => endCall('ended')}
-          onToggleMute={toggleCallMute}
-          onToggleSpeaker={toggleCallSpeaker}
-        />
+        {callUi.status !== 'idle' && (
+          <Suspense fallback={null}>
+            <CallOverlay
+              call={callUi}
+              audioRef={remoteAudioRef}
+              onAccept={() => void acceptCall()}
+              onDecline={() => endCall('declined')}
+              onEnd={() => endCall('ended')}
+              onToggleMute={toggleCallMute}
+              onToggleSpeaker={toggleCallSpeaker}
+            />
+          </Suspense>
+        )}
       </>
     );
   }
@@ -1224,18 +1405,20 @@ export default function App() {
         </button>
       )}
       {tab === 'planeta' && (
-        <Planet
-          profile={profile}
-          onJoin={joinRoom}
-          onGoFesta={() => {
-            setFestaTab('popularidade');
-            setTab('festa');
-          }}
-          onGoGames={() => {
-            setFestaTab('jogos');
-            setTab('festa');
-          }}
-        />
+        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+          <Planet
+            profile={profile}
+            onJoin={joinRoom}
+            onGoFesta={() => {
+              setFestaTab('popularidade');
+              setTab('festa');
+            }}
+            onGoGames={() => {
+              setFestaTab('jogos');
+              setTab('festa');
+            }}
+          />
+        </Suspense>
       )}
       {tab === 'festa' && (
         <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
@@ -1337,15 +1520,19 @@ export default function App() {
           onDecline={declineRoomInvite}
         />
       )}
-      <CallOverlay
-        call={callUi}
-        audioRef={remoteAudioRef}
-        onAccept={() => void acceptCall()}
-        onDecline={() => endCall('declined')}
-        onEnd={() => endCall('ended')}
-        onToggleMute={toggleCallMute}
-        onToggleSpeaker={toggleCallSpeaker}
-      />
+      {callUi.status !== 'idle' && (
+        <Suspense fallback={null}>
+          <CallOverlay
+            call={callUi}
+            audioRef={remoteAudioRef}
+            onAccept={() => void acceptCall()}
+            onDecline={() => endCall('declined')}
+            onEnd={() => endCall('ended')}
+            onToggleMute={toggleCallMute}
+            onToggleSpeaker={toggleCallSpeaker}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

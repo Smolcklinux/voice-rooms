@@ -60,6 +60,9 @@ export interface Contact {
   displayTag?: string | null;
   /** Selo Fallou Star válido até (epoch ms, migração 042) — visível para os outros. */
   starUntil?: number;
+  /** Última remoção de foto pela staff (epoch ms, migração 020). Com
+   * avatar ausente, é a ordem de limpar a foto do cache local. */
+  photoRemovedAt?: number;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;
@@ -80,16 +83,28 @@ export function getContact(uid: string): Contact | null {
   return allContacts()[uid] ?? null;
 }
 
-/** Registra alguém que o usuário encontrou de verdade (sala, presente, busca). */
-export function recordContact(c: Contact): void {
-  if (!c.uid || !c.name) return;
+/**
+ * Registra alguém que o usuário encontrou de verdade (sala, presente, busca).
+ * Foto: por padrão, campo ausente = "não sei" e o cache fica. Mas foto
+ * REMOVIDA (photoRemovedAt sem avatar) e contato vindo da nuvem
+ * (authoritativePhoto) mandam limpar: antes o merge `?? prev` fazia a
+ * foto removida pela staff viver para sempre no cache deste aparelho
+ * (Planeta/DM mostravam a foto que o painel tinha tirado).
+ */
+export function recordContact(
+  c: Contact,
+  opts?: { authoritativePhoto?: boolean },
+): Contact | null {
+  if (!c.uid || !c.name) return null;
   const all = allContacts();
   const prev = all[c.uid];
+  const photoRemoved = Boolean(c.photoRemovedAt) && !c.avatarUrl;
+  const clearPhoto = photoRemoved || opts?.authoritativePhoto === true;
   all[c.uid] = {
     uid: c.uid,
     name: c.name,
     color: c.color || prev?.color || '#a855f7',
-    avatarUrl: c.avatarUrl ?? prev?.avatarUrl,
+    avatarUrl: clearPhoto ? c.avatarUrl : (c.avatarUrl ?? prev?.avatarUrl),
     xp: c.xp ?? prev?.xp,
     gender: c.gender ?? prev?.gender,
     language: c.language ?? prev?.language,
@@ -101,7 +116,7 @@ export function recordContact(c: Contact): void {
     // mostrava o balão dele (Mensagem usa contact.bubbleId), nem a lista
     // mostrava a moldura. Preservar quando vierem, manter o anterior
     // quando não vierem.
-    coverPhotos: c.coverPhotos ?? prev?.coverPhotos,
+    coverPhotos: clearPhoto ? (c.coverPhotos ?? []) : (c.coverPhotos ?? prev?.coverPhotos),
     bio: c.bio ?? prev?.bio,
     // Pet/idade/país também precisam sobreviver ao contato local: sem o
     // petId, o filtro "Mesmo Pet" do Planeta nunca encontrava ninguém
@@ -118,11 +133,50 @@ export function recordContact(c: Contact): void {
     frameId: sanitizeFrameForUid(c.uid, c.frameId ?? prev?.frameId),
     bubbleId: c.bubbleId ?? prev?.bubbleId,
     displayTag: c.displayTag ?? prev?.displayTag,
+    photoRemovedAt: c.photoRemovedAt ?? prev?.photoRemovedAt,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
     roomTopic: c.roomTopic ?? prev?.roomTopic,
   };
   store.setJson(KEYS.contacts, all);
+  return all[c.uid];
+}
+
+/** Contato lido da nuvem (profiles): a foto da nuvem é a verdade,
+ * inclusive quando é "sem foto" — limpa o cache local na hora. */
+export function recordCloudContact(c: Contact): Contact | null {
+  return recordContact(c, { authoritativePhoto: true });
+}
+
+/**
+ * Apaga a foto de um usuário de TODOS os caches locais deste aparelho
+ * (contatos, seguindo/seguidores, bloqueados, visitantes). Chamado pelo
+ * painel /pn logo depois de remover: sem isto, a foto continuava na
+ * DM/Planeta de quem removeu, mesmo com a nuvem já zerada.
+ */
+export function purgeContactPhoto(uid: string): void {
+  const all = allContacts();
+  if (all[uid]) {
+    all[uid] = { ...all[uid], avatarUrl: undefined, coverPhotos: [], photoRemovedAt: Date.now() };
+    store.setJson(KEYS.contacts, all);
+  }
+  const follows = loadFollows();
+  const strip = (list: Contact[]) =>
+    list.map((c) => (c.uid === uid ? { ...c, avatarUrl: undefined, coverPhotos: [] } : c));
+  saveFollows({ following: strip(follows.following), followers: strip(follows.followers) });
+  saveBlocked(
+    loadBlocked().map((b) => (b.uid === uid ? { ...b, avatarUrl: undefined } : b)),
+  );
+  const visitors = loadLocalVisitors();
+  let changed = false;
+  for (const key of Object.keys(visitors)) {
+    visitors[key] = visitors[key].map((v) => {
+      if (v.uid !== uid) return v;
+      changed = true;
+      return { ...v, avatarUrl: undefined };
+    });
+  }
+  if (changed) store.setJson(KEYS.visitors, visitors);
 }
 
 /* ---------------- follows ---------------- */
@@ -158,10 +212,10 @@ export function isFriend(uid: string): boolean {
 
 /** Segue alguém: registra local na hora e espelha no Supabase quando configurado. */
 export async function followUser(c: Contact, myUid: string): Promise<void> {
-  recordContact(c);
+  const clean = recordContact(c) ?? c;
   const s = loadFollows();
   if (!s.following.some((x) => x.uid === c.uid)) {
-    s.following = [...s.following, c];
+    s.following = [...s.following, clean];
     saveFollows(s);
   }
   await db.followOnCloud(myUid, c.uid);
@@ -197,7 +251,7 @@ export async function refreshFollowsFromCloud(myUid: string): Promise<FollowStat
     followers: merge(local.followers, cloud.followers),
   };
   saveFollows(next);
-  for (const c of [...next.following, ...next.followers]) recordContact(c);
+  for (const c of [...next.following, ...next.followers]) recordCloudContact(c);
   return next;
 }
 
@@ -292,15 +346,17 @@ export async function refreshBlockedFromCloud(myUid: string): Promise<BlockedUse
   for (const b of loadBlocked()) map.set(b.uid, b);
   for (const c of cloud) {
     if (isAppOwner(c.uid)) continue; // bloqueio contra o UID 1 não volta da nuvem
-    if (!map.has(c.uid)) {
-      map.set(c.uid, {
-        uid: c.uid,
-        name: c.name,
-        color: c.color,
-        avatarUrl: c.avatarUrl,
-        at: Date.now(),
-      });
-    }
+    const prev = map.get(c.uid);
+    // Atualiza também quem já estava: foto removida pela staff (ou
+    // trocada) não fica congelada no retrato do bloqueio.
+    map.set(c.uid, {
+      uid: c.uid,
+      name: c.name,
+      color: c.color,
+      avatarUrl: c.avatarUrl,
+      at: prev?.at ?? Date.now(),
+    });
+    recordCloudContact(c);
   }
   const next = [...map.values()].sort((a, b) => b.at - a.at);
   saveBlocked(next);
@@ -322,7 +378,7 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
   const cloud = await db.searchProfilesOnCloud(q);
   if (cloud) {
     const mine = cloud.filter((c) => c.uid !== myUid && !blocked.has(c.uid));
-    for (const c of mine) recordContact(c);
+    for (const c of mine) recordCloudContact(c);
     return mine;
   }
   const lower = q.toLowerCase();
@@ -353,7 +409,7 @@ export async function getUserProfile(uid: string): Promise<Contact | null> {
     if (resolved !== uid) cloud = await db.getProfileOnCloud(resolved, { allowIncomplete });
   }
   if (cloud) {
-    recordContact(cloud);
+    recordCloudContact(cloud);
     return cloud;
   }
   return getContact(uid);
@@ -404,7 +460,12 @@ export async function listVisitors(myUid: string): Promise<ProfileVisitor[]> {
     all[myUid] = mapped;
     store.setJson(KEYS.visitors, all);
     for (const v of mapped) {
-      recordContact({ uid: v.uid, name: v.name, color: '#a855f7', avatarUrl: v.avatarUrl });
+      // Retrato do visitante zerado na nuvem (remoção pela staff) limpa
+      // o contato local; sem isto o merge mantinha a foto removida.
+      recordContact(
+        { uid: v.uid, name: v.name, color: '#a855f7', avatarUrl: v.avatarUrl },
+        { authoritativePhoto: true },
+      );
     }
     return mapped;
   }

@@ -1782,7 +1782,8 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
    certinho na cabeça, conferidos renderizando os 8 itens nos 6 pets.
    Só transform/opacity: leve no celular fraco. */
 .pet-layer { position:absolute; left:0; right:0; margin-inline:auto; max-width:none; pointer-events:none; object-fit:contain; }
-.pet-layer-asas { top:-2%; width:137%; z-index:0; }
+/* Asas não usam .pet-layer: item atrás veste na composição transparente
+   do palco (Pet.tsx), senão o círculo opaco cobre as asas. */
 .pet-layer-capa { top:56%; width:68%; z-index:2; opacity:.98; }
 .pet-layer-capuz { top:9%; width:70%; z-index:3; }
 .pet-layer-fone { top:11%; width:70%; z-index:4; }

@@ -22,6 +22,7 @@ import {
 } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
+import { loadGiftVideo } from '../lib/giftVideo';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN, levelFromXp } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
@@ -299,10 +300,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // diferente espera na fila (no máximo 1) e toca quando o atual acaba.
   const bigGiftRef = useRef<BigGift | null>(null);
   const bigGiftQueueRef = useRef<BigGift | null>(null);
-  // Combo flutuante: só para presente grande SEM vídeo (Gabriel,
-  // 2026-12-14) — a galeria recolhe e sobra este botão pequeno no canto
-  // para continuar o combo. Presente com vídeo não tem combo: roda
-  // completo em tela cheia limpa, sem botão por cima.
+  // Combo flutuante: para TODO presente SEM vídeo (Gabriel,
+  // 2026-12-15) — ao enviar, a loja fecha sozinha e sobra este botão
+  // pequeno no canto para mandar vários em combo. Presente com vídeo
+  // não tem combo: a loja fecha e o vídeo roda completo em tela cheia
+  // limpa, sem botão por cima.
   const [floatCombo, setFloatCombo] = useState<{
     giftId: string;
     qty: number;
@@ -1234,6 +1236,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         // Presente em vídeo: a música toca junto com o vídeo em tela
         // cheia (GiftOverlay), pelo vídeo inteiro — sem som curto dobrado.
         if (!def?.video) playGiftSound(event.giftId);
+        // Aquece o vídeo já na chegada do evento: o chunk carrega
+        // durante o voo do presente e o overlay abre tocando, sem
+        // esperar (nem tela preta) — o loader guarda em cache.
+        if (def?.video) void loadGiftVideo(event.giftId)?.catch(() => undefined);
         if (!def?.video && c.count > 1) {
           setComboBanner({ count: c.count, giftId: event.giftId, key: now });
           window.setTimeout(() => {
@@ -2554,10 +2560,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         at: Date.now(),
       });
     }
-    // Presente grande SEM vídeo: a galeria recolhe (fecha no
-    // GiftShopSheet) e fica só o botão Combo flutuante na sala.
-    // Presente com vídeo: sem combo, vídeo limpo em tela cheia.
-    if (!comboTap && !gift.video && gift.price * count >= 499) {
+    // Enviou, a loja fecha sozinha (GiftShopSheet) — sempre. Sem
+    // vídeo (qualquer preço, Gabriel 2026-12-15): fica só o botão
+    // Combo flutuante na sala para mandar vários. Com vídeo: sem
+    // combo, vídeo limpo em tela cheia — e um combo anterior sai da
+    // frente para nada ficar por cima do vídeo.
+    if (!comboTap && !gift.video) {
       setFloatCombo({
         giftId: gift.id,
         qty: count,
@@ -2566,6 +2574,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         count,
         endsAt: Date.now() + 12000,
       });
+    } else if (!comboTap && gift.video) {
+      setFloatCombo(null);
     }
     if (!comboTap) {
       // Push para TODOS os destinatários (antes só o primeiro recebia).
@@ -3678,8 +3688,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }}
         />
       )}
-      {/* Combo flutuante: só presente grande sem vídeo — galeria
-          recolhida e este botão pequeno no canto para tocar o combo. */}
+      {/* Combo flutuante: todo presente sem vídeo — loja fechada ao
+          enviar e este botão pequeno no canto para tocar o combo. */}
       {floatCombo && (
         <button
           type="button"

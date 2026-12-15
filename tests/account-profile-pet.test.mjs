@@ -92,13 +92,15 @@ assert.doesNotMatch(db, /pet_id,birth_date,country/, 'perfil de terceiro sem bir
 assert.match(db, /hasEmail: row\.provider/, 'painel usa hasEmail sem endereço');
 assert.match(db, /Sem birth_date de terceiros/, 'idade pronta sem data de nascimento');
 
-// Gênero travado, foto trava avanço, voltar no teste
+// Gênero travado, foto NÃO trava avanço (2026-12-15), voltar no teste
 assert.match(complete, /genderLocked/, 'gênero travado no CompleteProfile');
 assert.match(complete, /disabled=\{genderLocked\}/, 'picker de gênero desabilitado quando travado');
 assert.match(complete, /gender: profile\.gender \?\? gender/, 'salvar nunca troca gênero travado');
 assert.match(auth, /lockedGender/, 'gravação da conta trava o gênero');
-assert.match(screen, /photoUploading\) \{\n      setOnboardingError\('Espera a foto/, 'foto enviando trava cadastro');
-assert.match(complete, /photoUploading\) \{\n      setError\('Espera a foto/, 'foto enviando trava completar cadastro');
+assert.doesNotMatch(screen, /Espera a foto terminar/, 'foto enviando não trava cadastro');
+assert.doesNotMatch(complete, /Espera a foto terminar/, 'foto enviando não trava completar cadastro');
+assert.match(screen, /onLatePhoto/, 'foto tardia entra depois, sem segurar a entrada');
+assert.match(complete, /onLatePhoto/, 'foto tardia no completar cadastro');
 assert.match(personality, /personality-back/, 'teste de personalidade tem voltar');
 assert.match(screen, /onBack=\{\(\) => setStep\('onboarding'\)\}/, 'voltar do teste retorna ao cadastro');
 

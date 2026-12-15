@@ -9,8 +9,8 @@ import {
   getOwnCloudProfile,
   getProfileByEmail,
   getProfileOnCloud,
+  isPhotoRemovalActive,
   markUidPromotionAdopted,
-  photoRemovalAcknowledged,
 } from './db';
 import { remapLocalUid } from './uidAdoption';
 import { getSupabase } from './supabase';
@@ -402,6 +402,10 @@ export async function restoreEmailAccountFromCloud(
   const cloud = await getOwnCloudProfile(norm);
   if (!cloud) return null;
   const existing = findAccountByEmail(norm);
+  // Foto removida pela staff não volta pela restauração: a nuvem está
+  // sem foto (lápide ativa) e o fallback para a foto local antiga era
+  // um dos caminhos de "remove e a foto volta".
+  const photoRemoved = isPhotoRemovalActive(await getPhotoRemovalStatus(cloud.uid));
   const name = cloud.name.trim().length >= 2 ? cloud.name : (existing?.profile.name ?? '');
   const profile: Profile = {
     ...(existing?.profile ?? ({} as Profile)),
@@ -411,7 +415,7 @@ export async function restoreEmailAccountFromCloud(
     color: cloud.color ?? existing?.profile.color ?? AVATAR_COLORS[0],
     email: norm,
     provider: 'email',
-    avatarUrl: cloud.avatarUrl ?? existing?.profile.avatarUrl,
+    avatarUrl: photoRemoved ? undefined : (cloud.avatarUrl ?? existing?.profile.avatarUrl),
     gender: cloud.gender ?? existing?.profile.gender,
     age: cloud.age ?? ageFromBirthDate(cloud.birthDate) ?? existing?.profile.age,
     birthDate: cloud.birthDate ?? existing?.profile.birthDate,
@@ -422,7 +426,7 @@ export async function restoreEmailAccountFromCloud(
     interests: cloud.interests ?? existing?.profile.interests ?? [],
     language: cloud.language ?? existing?.profile.language ?? 'pt-BR',
     vibe: cloud.vibe ?? existing?.profile.vibe ?? 'Descontraída',
-    coverPhotos: cloud.coverPhotos ?? existing?.profile.coverPhotos,
+    coverPhotos: photoRemoved ? [] : (cloud.coverPhotos ?? existing?.profile.coverPhotos),
     tags: cloud.tags ?? existing?.profile.tags,
     frameId: cloud.frameId,
     bubbleId: cloud.bubbleId,
@@ -1072,13 +1076,11 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     }
     const uidNum = Number(uid);
     const isAdmin = isGabriel || (uidNum >= 1 && uidNum <= 50);
-    // Foto removida pela staff não volta pelo login Google.
-    const removal = await getPhotoRemovalStatus(uid);
-    const photoRemoved =
-      removal !== null &&
-      !removal.avatarUrl &&
-      removal.coverPhotos.length === 0 &&
-      !photoRemovalAcknowledged(uid, removal.removedAt);
+    // Foto removida pela staff não volta pelo login Google — nem depois
+    // do ack deste aparelho: o ack só registra que a foto local foi
+    // limpa, e era ele que liberava a foto automática do Google de
+    // voltar no login seguinte. Foto nova só pela escolha da pessoa.
+    const photoRemoved = isPhotoRemovalActive(await getPhotoRemovalStatus(uid));
     if (photoRemoved) avatarUrl = undefined;
     const color = account?.profile.color ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     if (account) {
@@ -1142,7 +1144,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           color: cloud?.color ?? color,
           email,
           provider: 'google',
-          avatarUrl: cloud?.avatarUrl ?? avatarUrl,
+          avatarUrl: photoRemoved ? undefined : (cloud?.avatarUrl ?? avatarUrl),
           gender: cloud?.gender,
           age: cloud?.age ?? ageFromBirthDate(cloud?.birthDate) ?? undefined,
           birthDate: cloud?.birthDate,
@@ -1153,7 +1155,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           interests: cloud?.interests ?? [],
           language: cloud?.language ?? 'pt-BR',
           vibe: cloud?.vibe ?? 'Descontraída',
-          coverPhotos: cloud?.coverPhotos,
+          coverPhotos: photoRemoved ? [] : cloud?.coverPhotos,
           tags: cloud?.tags,
           xp: cloud?.xp,
           isAdmin: isAdmin || undefined,
@@ -1206,14 +1208,11 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
   try {
     const account = listAccounts().find((a) => a.uid === profile.uid);
     if (!account || account.provider !== 'google') return null;
-    // Foto removida pela staff (migração 020) não volta pela foto do Google.
-    const removal = await getPhotoRemovalStatus(profile.uid);
-    if (
-      removal !== null &&
-      !removal.avatarUrl &&
-      removal.coverPhotos.length === 0 &&
-      !photoRemovalAcknowledged(profile.uid, removal.removedAt)
-    ) {
+    // Foto removida pela staff não volta pela foto automática do
+    // Google — mesmo depois do ack (era a causa raiz: o App limpava a
+    // foto, gravava o ack, e este refresh readotava a foto do Google
+    // na abertura seguinte e o sync a gravava de volta na nuvem).
+    if (isPhotoRemovalActive(await getPhotoRemovalStatus(profile.uid))) {
       return null;
     }
     let photo: string | undefined;

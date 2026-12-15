@@ -19,16 +19,31 @@
 
 import { getSupabase } from './supabase';
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // teto do que SOBE (depois de comprimir)
+// Foto de celular passa fácil de 5 MB: aceitar a original grande e
+// comprimir no aparelho (abaixo) em vez de recusar a troca de foto.
+const MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024;
+const MAX_IMAGE_DIMENSION = 1600;
 const FOLDER = 'fallou';
 /** O envio não pode travar a tela: aborta depois deste tempo. */
 const UPLOAD_TIMEOUT_MS = 30000;
 
-export function getCloudinaryConfig(): { cloudName: string; uploadPreset: string } | null {
-  const cloudName = import.meta.env.VITE_CLOUDINARY_CLOUD_NAME as string | undefined;
-  const uploadPreset = import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET as string | undefined;
-  if (!cloudName || !uploadPreset) return null;
-  return { cloudName, uploadPreset };
+// Cloud e preset são identificadores PÚBLICOS (vão no bundle e na URL
+// das fotos): sem as variáveis no build, o envio de foto ficava
+// desativado e o usuário simplesmente não conseguia trocar a foto.
+// O padrão abaixo é o cloud/preset oficiais do app; as variáveis, quando
+// presentes, mandam. O preset antigo digitado errado ("falou") é
+// corrigido para o certo ("fallou") em vez de recusar todo upload.
+const DEFAULT_CLOUD_NAME = 'dz6aer3tp';
+const DEFAULT_UPLOAD_PRESET = 'fallou';
+
+export function getCloudinaryConfig(): { cloudName: string; uploadPreset: string } {
+  const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME as string | undefined)?.trim();
+  const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET as string | undefined)?.trim();
+  return {
+    cloudName: cloudName || DEFAULT_CLOUD_NAME,
+    uploadPreset: !uploadPreset || uploadPreset === 'falou' ? DEFAULT_UPLOAD_PRESET : uploadPreset,
+  };
 }
 
 export function isCloudinaryConfigured(): boolean {
@@ -59,10 +74,16 @@ export type UploadFailureReason =
   | 'server'
   | 'network';
 
-export type UploadResult = { ok: true; url: string } | { ok: false; reason: UploadFailureReason };
+export type UploadResult = { ok: true; url: string } | { ok: false; reason: UploadFailureReason; detail?: string };
 
 /** Texto honesto para mostrar na tela quando o upload falha. */
-export function uploadFailureMessage(reason: UploadFailureReason): string {
+export function uploadFailureMessage(reason: UploadFailureReason, detail?: string): string {
+  // Erro real do servidor visível (sem esconder atrás de texto genérico),
+  // limitado e sem quebras para caber no aviso da tela.
+  const real = detail?.replace(/\s+/g, ' ').trim().slice(0, 160);
+  if (real && (reason === 'server' || reason === 'preset')) {
+    return `Não consegui enviar a foto: ${real}`;
+  }
   switch (reason) {
     case 'not-configured':
       return 'O envio de fotos não está configurado no app.';
@@ -71,7 +92,7 @@ export function uploadFailureMessage(reason: UploadFailureReason): string {
     case 'not-audio':
       return 'Escolha um arquivo de áudio.';
     case 'too-large':
-      return 'O arquivo é grande demais (máximo 5 MB).';
+      return 'A foto é grande demais e não consegui reduzir neste aparelho. Escolha uma foto menor.';
     case 'preset':
       return 'O envio de fotos está indisponível no momento (configuração do servidor de imagens). Tente de novo mais tarde.';
     case 'timeout':
@@ -119,8 +140,9 @@ function hasImageSignature(head: Uint8Array): boolean {
   if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && ascii(head, 8, 4) === 'WEBP') return true; // WebP
   if (ascii(head, 4, 4) === 'ftyp') {
     const brand = ascii(head, 8, 4);
-    if (brand.startsWith('avif') || brand.startsWith('heic') || brand.startsWith('heix') || brand === 'mif1') return true; // AVIF/HEIC
+    if (/^(avif|avis|heic|heix|hevc|hevx|heim|heis|hevm|hevs|mif1|mif2|msf1)/.test(brand)) return true; // AVIF/HEIC
   }
+  if (startsWith(head, [0x42, 0x4d])) return true; // BMP
   return false;
 }
 
@@ -148,8 +170,9 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
       } catch {
         body = null;
       }
-      if (presetError(body)) return { ok: false, reason: 'preset' };
-      return { ok: false, reason: 'server' };
+      const detail = (body as { error?: { message?: string } } | null)?.error?.message;
+      if (presetError(body)) return { ok: false, reason: 'preset', detail };
+      return { ok: false, reason: 'server', detail: detail ?? `o servidor respondeu ${res.status}` };
     }
     const data = (await res.json()) as { secure_url?: string };
     if (!data.secure_url) return { ok: false, reason: 'server' };
@@ -183,11 +206,21 @@ async function signedUploadParams(): Promise<Record<string, string> | 'unauthori
       const sb = getSupabase();
       if (sb) accessToken = (await sb.auth.getSession()).data.session?.access_token;
     } catch { accessToken = undefined; }
-    const res = await fetch('/api/upload-sign', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ accessToken }),
-    });
+    // Sem timeout, um /api/upload-sign pendurado travava a troca de foto
+    // para sempre no "Enviando...".
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 8000);
+    let res: Response;
+    try {
+      res = await fetch('/api/upload-sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken }),
+        signal: ctrl.signal,
+      });
+    } finally {
+      window.clearTimeout(timer);
+    }
     if (res.status === 401) return 'unauthorized';
     if (!res.ok) return null;
     const data = (await res.json()) as {
@@ -210,14 +243,17 @@ async function signedUploadParams(): Promise<Record<string, string> | 'unauthori
 }
 
 /** Monta o FormData: assinado quando o servidor assina, senão o atual. */
-async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData | null> {
+async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData> {
   const form = new FormData();
   form.append('file', file);
   const signed = await signedUploadParams();
-  // Servidor configurado e sessão recusada: NÃO cai para o unsigned
-  // (seria furar a trava que o preset signed vai fechar).
-  if (signed === 'unauthorized') return null;
-  if (signed) {
+  // Servidor assinando, mas esta conta não tem sessão verificada (conta
+  // local/e-mail sem login Google — a maioria): antes isto recusava TODO
+  // upload dessas contas. Cair para o preset unsigned não fura trava
+  // nenhuma: se o preset estiver "signed" no Cloudinary, é o próprio
+  // Cloudinary que recusa o envio sem assinatura (e o erro real aparece
+  // na tela); enquanto estiver unsigned, a foto sobe como sempre subiu.
+  if (signed && signed !== 'unauthorized') {
     for (const [k, v] of Object.entries(signed)) form.append(k, v);
   } else {
     form.append('upload_preset', cfg.uploadPreset);
@@ -227,22 +263,61 @@ async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string })
 }
 
 /**
- * Envia uma imagem para o Cloudinary (upload unsigned) e devolve o
- * resultado com o motivo da falha, para a tela mostrar um erro honesto.
+ * Reduz a foto no aparelho antes de subir: foto de galeria/câmera vem
+ * com vários MB e 4000px — recusar por tamanho era o que impedia a
+ * troca da foto de perfil. Decodifica respeitando a orientação EXIF,
+ * limita a 1600px e recodifica em JPEG. GIF (animação) e arquivo já
+ * leve sobem como estão; se o aparelho não decodifica o formato (ex.:
+ * HEIC em navegador sem suporte), devolve o original e quem chama
+ * decide pelo tamanho.
+ */
+async function prepareImageForUpload(file: File | Blob): Promise<File | Blob> {
+  if (file.type === 'image/gif' || file.size <= 1500 * 1024) return file;
+  try {
+    let bitmap: ImageBitmap | null = null;
+    try {
+      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      bitmap = await createImageBitmap(file);
+    }
+    const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(bitmap.width, bitmap.height));
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) { bitmap.close(); return file; }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const blob = await new Promise<Blob | null>((resolve) =>
+      canvas.toBlob(resolve, 'image/jpeg', 0.85),
+    );
+    return blob && blob.size < file.size ? blob : file;
+  } catch {
+    return file;
+  }
+}
+
+/**
+ * Envia uma imagem para o Cloudinary e devolve o resultado com o motivo
+ * (e o erro real do servidor) da falha, para a tela mostrar um erro
+ * honesto. Valida pela assinatura dos bytes, não só pelo MIME: a
+ * galeria do Android às vezes entrega a foto com tipo vazio/genérico.
  */
 export async function uploadImageDetailed(file: File | Blob): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
-  if (!cfg) return { ok: false, reason: 'not-configured' };
-  if (!file.type.startsWith('image/')) return { ok: false, reason: 'not-image' };
-  if (file.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
+  if (file.size === 0) return { ok: false, reason: 'not-image' };
+  if (file.size > MAX_SOURCE_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
   // O conteúdo precisa ser imagem de verdade, não só dizer que é.
   try {
     if (!(await hasImageSignature(await readHead(file)))) return { ok: false, reason: 'not-image' };
   } catch {
     return { ok: false, reason: 'not-image' };
   }
-  const form = await buildUploadForm(file, cfg);
-  if (!form) return { ok: false, reason: 'server' };
+  const prepared = await prepareImageForUpload(file);
+  if (prepared.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
+  const form = await buildUploadForm(prepared, cfg);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
 }
 
@@ -284,7 +359,6 @@ const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB (áudio de até 60 s cabe folga
  */
 export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
-  if (!cfg) return { ok: false, reason: 'not-configured' };
   if (!file.type.startsWith('audio/')) return { ok: false, reason: 'not-audio' };
   if (file.size > MAX_AUDIO_BYTES) return { ok: false, reason: 'too-large' };
   // O conteúdo precisa ser áudio de verdade, não só dizer que é.
@@ -294,7 +368,6 @@ export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResu
     return { ok: false, reason: 'not-audio' };
   }
   const form = await buildUploadForm(file, cfg);
-  if (!form) return { ok: false, reason: 'server' };
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
 }
 

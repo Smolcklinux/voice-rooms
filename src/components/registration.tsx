@@ -1,6 +1,14 @@
+import { useRef, useState } from 'react';
 import type { Gender } from '../lib/types';
 import { GENDER_OPTIONS } from '../lib/types';
 import { COUNTRIES } from '../lib/personality';
+import {
+  avatarImageUrl,
+  isCloudinaryConfigured,
+  uploadFailureMessage,
+  uploadImageDetailed,
+} from '../lib/cloudinary';
+import type { LegalDoc } from '../lib/legal';
 import { Icon } from './icons';
 
 export const RAINBOW = 'linear-gradient(90deg,#ef4444,#f97316,#eab308,#22c55e,#3b82f6,#a855f7)';
@@ -109,5 +117,225 @@ export function MusicToggle({ muted, toggle }: { muted: boolean; toggle: () => v
       <Icon name={muted ? 'micOff' : 'music'} size={14} />
       {muted ? 'Música desligada' : 'Música calma'}
     </button>
+  );
+}
+
+/**
+ * Foto de perfil do cadastro SEM travar o avanço.
+ *
+ * Antes, o botão de continuar ficava desabilitado até o upload terminar
+ * (rede lenta = cadastro parado esperando a foto). Agora o upload roda
+ * em segundo plano: a pessoa avança na hora (prévia local já mostra a
+ * foto), e quem conclui o cadastro chama `waitPhoto()` — que normalmente
+ * já terminou durante o teste de personalidade — ou usa `pendingPhoto()`
+ * para aplicar a foto depois de entrar, sem segurar a entrada.
+ * Remover a foto cancela o aproveitamento do upload em andamento.
+ */
+export function usePhotoUpload(initialUrl?: string) {
+  const [photoUrl, setPhotoUrl] = useState<string | undefined>(initialUrl);
+  const [photoPreview, setPhotoPreview] = useState('');
+  const [photoUploading, setPhotoUploading] = useState(false);
+  const [photoError, setPhotoError] = useState('');
+  const tokenRef = useRef(0);
+  const pendingRef = useRef<Promise<string | undefined> | null>(null);
+  const cloudConfigured = isCloudinaryConfigured();
+
+  const pickPhoto = (f: File | null) => {
+    if (!f) return;
+    const token = ++tokenRef.current;
+    setPhotoError('');
+    setPhotoPreview((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return URL.createObjectURL(f);
+    });
+    setPhotoUploading(true);
+    const pending = (async (): Promise<string | undefined> => {
+      const result = await uploadImageDetailed(f);
+      if (token !== tokenRef.current) return undefined; // removida/trocada no meio
+      setPhotoUploading(false);
+      if (!result.ok) {
+        setPhotoError(uploadFailureMessage(result.reason));
+        setPhotoPreview('');
+        return undefined;
+      }
+      const url = avatarImageUrl(result.url);
+      setPhotoUrl(url);
+      return url;
+    })();
+    pendingRef.current = pending;
+    void pending.finally(() => {
+      if (pendingRef.current === pending) pendingRef.current = null;
+    });
+  };
+
+  const removePhoto = () => {
+    tokenRef.current += 1;
+    pendingRef.current = null;
+    setPhotoUrl(undefined);
+    setPhotoPreview((old) => {
+      if (old) URL.revokeObjectURL(old);
+      return '';
+    });
+    setPhotoUploading(false);
+    setPhotoError('');
+  };
+
+  /** URL final da foto: espera o upload em andamento (se houver). */
+  const waitPhoto = async (): Promise<string | undefined> => {
+    if (pendingRef.current) return pendingRef.current;
+    return photoUrl;
+  };
+
+  /** Promise do upload em andamento, ou null se não há (foto tardia). */
+  const pendingPhoto = (): Promise<string | undefined> | null => pendingRef.current;
+
+  return {
+    photoUrl,
+    photoPreview,
+    photoUploading,
+    photoError,
+    cloudConfigured,
+    pickPhoto,
+    removePhoto,
+    waitPhoto,
+    pendingPhoto,
+  };
+}
+
+/**
+ * Aceite explícito dos Termos/Privacidade com leitura dos textos sem
+ * sair do cadastro. Os documentos (chunk pesado de texto legal) só
+ * carregam ao tocar em ler — fora do caminho de quem só marca a caixa.
+ * Usado no cadastro por e-mail e no "Complete seu cadastro" (Google),
+ * para não sobrar uma tela de aceite separada depois.
+ */
+export function LegalAcceptance({
+  checked,
+  onChange,
+  testId,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  testId: string;
+}) {
+  const [doc, setDoc] = useState<LegalDoc | null>(null);
+  const [loadingDoc, setLoadingDoc] = useState(false);
+
+  const openDoc = async (kind: 'terms' | 'privacy') => {
+    setLoadingDoc(true);
+    try {
+      const legal = await import('../lib/legal');
+      setDoc(kind === 'terms' ? legal.TERMS_DOC : legal.PRIVACY_DOC);
+    } catch {
+      setDoc(null);
+    } finally {
+      setLoadingDoc(false);
+    }
+  };
+
+  if (doc) {
+    return (
+      <div className="mt-6 rounded-2xl bg-panel px-4 py-4 ring-1 ring-paper/10">
+        <button
+          type="button"
+          onClick={() => setDoc(null)}
+          className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+        >
+          <Icon name="chevronLeft" size={16} />
+          Voltar ao cadastro
+        </button>
+        <h2 className="mt-3 text-base font-bold text-paper">{doc.title}</h2>
+        <p className="mt-1 text-xs text-faint/60">Última atualização: {doc.updatedAt}</p>
+        <p className="mt-3 text-sm leading-relaxed text-mist/90">{doc.intro}</p>
+        {doc.sections.map((section) => (
+          <section key={section.heading} className="mt-4">
+            <h3 className="text-sm font-bold text-paper">{section.heading}</h3>
+            {section.paragraphs.map((paragraph, i) => (
+              <p key={i} className="mt-1.5 text-sm leading-relaxed text-mist/80">
+                {paragraph}
+              </p>
+            ))}
+          </section>
+        ))}
+        <button
+          type="button"
+          onClick={() => setDoc(null)}
+          className="mt-6 w-full rounded-xl bg-ink py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95"
+        >
+          Voltar ao cadastro
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <label className="mt-6 flex cursor-pointer items-start gap-3 rounded-xl bg-panel px-4 py-3 ring-1 ring-paper/10">
+      <input
+        type="checkbox"
+        data-testid={testId}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+        className="mt-0.5 h-5 w-5 shrink-0 accent-brand"
+      />
+      <span className="text-xs leading-relaxed text-mist/80">
+        Li e concordo com os{' '}
+        <button
+          type="button"
+          data-testid="link-terms-onboarding"
+          onClick={(e) => {
+            e.preventDefault();
+            void openDoc('terms');
+          }}
+          className="font-bold text-paper underline underline-offset-4"
+        >
+          Termos de Uso
+        </button>{' '}
+        e a{' '}
+        <button
+          type="button"
+          data-testid="link-privacy-onboarding"
+          onClick={(e) => {
+            e.preventDefault();
+            void openDoc('privacy');
+          }}
+          className="font-bold text-paper underline underline-offset-4"
+        >
+          Política de Privacidade
+        </button>
+        . Declaro que tenho 18 anos ou mais. O Fallou Chat Voice é um aplicativo somente para
+        maiores de idade.
+        {loadingDoc && <span className="mt-1 block font-bold text-paper">Abrindo o texto...</span>}
+      </span>
+    </label>
+  );
+}
+
+/**
+ * Bloco opcional recolhido do cadastro (bio, interesses, país...):
+ * o essencial fica na frente e a pessoa entra sem rolar a tela toda;
+ * quem quer caprichar no perfil abre e preenche.
+ */
+export function OptionalSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: React.ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-6 rounded-2xl bg-panel/60 px-4 py-3 ring-1 ring-paper/10">
+      <button
+        type="button"
+        data-testid="btn-optional-section"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-3 text-left text-sm font-bold text-paper active:scale-[0.99]"
+      >
+        {title}
+        <span className="text-xs font-bold text-faint/70">{open ? 'Fechar' : 'Abrir'}</span>
+      </button>
+      {open && <div className="pb-2">{children}</div>}
+    </div>
   );
 }

@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { AVATAR_COLORS, avatarInitial } from '../lib/types';
-import { avatarImageUrl, isCloudinaryConfigured, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
-import { syncProfile } from '../lib/roomsApi';
+import { avatarImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
+import { syncProfileFields } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 
 /**
@@ -25,30 +25,61 @@ export default function AvatarPicker({
   const [photoUrl, setPhotoUrl] = useState<string | undefined>(profile.avatarUrl);
   const [preview, setPreview] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
   const [toast, showToast] = useToast();
-  const cloudConfigured = isCloudinaryConfigured();
+  const previewUrlRef = useRef('');
+  useEffect(() => () => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+  }, []);
 
 
   const pickPhoto = async (f: File | null) => {
-    if (!f) return;
-    setPreview(URL.createObjectURL(f));
+    if (!f || uploading) return;
+    setError('');
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = URL.createObjectURL(f);
+    setPreview(previewUrlRef.current);
     setUploading(true);
-    const result = await uploadImageDetailed(f);
-    setUploading(false);
-    if (!result.ok) {
-      showToast(uploadFailureMessage(result.reason));
-      setPreview('');
-      return;
+    try {
+      const result = await uploadImageDetailed(f);
+      if (!result.ok) {
+        // Erro real visível na própria folha (toast some e a pessoa não
+        // sabia por que a foto não trocava).
+        setError(uploadFailureMessage(result.reason, result.detail));
+        setPreview('');
+        return;
+      }
+      setPhotoUrl(avatarImageUrl(result.url));
+      showToast('Foto enviada. Toque em Salvar avatar para aplicar.');
+    } finally {
+      setUploading(false);
     }
-    setPhotoUrl(avatarImageUrl(result.url));
-    showToast('Foto enviada');
   };
 
-  const save = () => {
+  const save = async () => {
+    if (uploading || saving) return;
     const next: Profile = { ...profile, color, avatarUrl: photoUrl };
+    // Aplica já neste aparelho (Eu/perfil/sala/DM leem o perfil da sessão)
+    // e só fecha depois que a nuvem confirmar: antes o sync era
+    // disparado e esquecido — se a nuvem recusasse, a foto nova nunca
+    // chegava para os outros e ninguém era avisado.
     onProfileChange(next);
-    void syncProfile(next);
-    onClose();
+    setSaving(true);
+    setError('');
+    try {
+      const synced = await syncProfileFields(next);
+      if (!synced.ok) {
+        setError(
+          `A foto foi aplicada neste aparelho, mas não salvou na nuvem (${synced.error}). ` +
+            'Verifique sua internet e toque em Salvar avatar de novo.',
+        );
+        return;
+      }
+      onClose();
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -80,8 +111,8 @@ export default function AvatarPicker({
         <label className="mt-5 block text-xs font-bold text-faint/70">Foto do avatar</label>
         <div className="mt-2 flex gap-2">
           <label
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-bold ring-1 active:scale-95 ${
-              cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint/50 ring-paper/10'
+            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95 ${
+              uploading ? 'pointer-events-none opacity-60' : ''
             }`}
           >
             <Icon name="image" size={16} />
@@ -90,8 +121,14 @@ export default function AvatarPicker({
               type="file"
               accept="image/*"
               className="hidden"
-              disabled={!cloudConfigured || uploading}
-              onChange={(e) => void pickPhoto(e.target.files?.[0] ?? null)}
+              disabled={uploading}
+              onChange={(e) => {
+                const f = e.target.files?.[0] ?? null;
+                // Limpa o input: sem isso, escolher a MESMA foto de novo
+                // (depois de um erro) não disparava nada e parecia travado.
+                e.target.value = '';
+                void pickPhoto(f);
+              }}
             />
           </label>
           {photoUrl && (
@@ -106,10 +143,9 @@ export default function AvatarPicker({
             </button>
           )}
         </div>
-        {!cloudConfigured && (
-          <p className="mt-2 text-xs leading-relaxed text-faint/60">
-            O envio de foto precisa do Cloudinary configurado (ver README). Enquanto isso, escolha um selo
-            abaixo.
+        {error && (
+          <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-3 py-2.5 text-sm font-bold leading-relaxed text-red-200 ring-1 ring-red-400/40">
+            {error}
           </p>
         )}
 
@@ -134,10 +170,11 @@ export default function AvatarPicker({
         </div>
 
         <button
-          onClick={save}
-          className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95"
+          onClick={() => void save()}
+          disabled={uploading || saving}
+          className="mt-6 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-60"
         >
-          Salvar avatar
+          {uploading ? 'Enviando foto...' : saving ? 'Salvando na nuvem...' : 'Salvar avatar'}
         </button>
       </div>
 

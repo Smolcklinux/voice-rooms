@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCalmMusic } from '../lib/calmMusic';
 import { PET_IMAGES } from '../assets/pets';
 import { PETS, PET_QUESTIONS, petFromAnswers, type PetId } from '../lib/personality';
@@ -17,6 +17,12 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<PetId[]>([]);
   const [result, setResult] = useState<PetId | null>(null);
+  // Trava anti toque-duplo: dois toques rápidos na mesma opção contavam
+  // duas respostas e pulavam uma pergunta (answers/step velhos).
+  const answeringRef = useRef(false);
+  useEffect(() => {
+    answeringRef.current = false;
+  }, [step, result]);
   const { muted, toggle } = useCalmMusic();
   const total = PET_QUESTIONS.length;
   const pet = result ? PETS.find((p) => p.id === result) : null;
@@ -37,6 +43,8 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
   };
 
   const answer = (petId: PetId) => {
+    if (answeringRef.current || result) return;
+    answeringRef.current = true;
     const next = [...answers, petId];
     setAnswers(next);
     if (next.length >= total) setResult(petFromAnswers(next));
@@ -61,7 +69,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
             <span />
           )}
           <p className="text-xs font-bold uppercase tracking-wide text-faint/70">Teste de personalidade</p>
-          <button onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
+          <button type="button" onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
             <Icon name={muted ? 'micOff' : 'music'} size={14} />
             {muted ? 'Música desligada' : 'Música calma'}
           </button>
@@ -70,17 +78,17 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
         {!pet ? (
           <div key={step} className="animate-pop-in">
             <div className="mt-5 h-2 overflow-hidden rounded-full bg-panel">
-              <div className="h-full rounded-full bg-brand transition-all duration-500" style={{ width: `${(step / total) * 100}%` }} />
+              <div className="h-full rounded-full bg-brand transition-all duration-500" style={{ width: `${((step + 1) / total) * 100}%` }} />
             </div>
             <p className="mt-2 text-xs font-bold text-faint/60">Pergunta {step + 1} de {total}</p>
             <h1 className="mt-4 text-2xl font-bold leading-snug text-paper">{PET_QUESTIONS[step].q}</h1>
             <p className="mt-1 text-sm text-faint/70">Responda do seu jeito: no fim, seu pet e o seu universo aparecem.</p>
-            <div className="mt-6 flex flex-col gap-3">
+            <div className="mt-6 flex flex-col gap-2.5">
               {PET_QUESTIONS[step].options.map((o) => (
                 <button
                   key={o.label}
                   onClick={() => answer(o.pet)}
-                  className="rounded-2xl bg-panel px-4 py-4 text-left text-sm font-bold text-paper ring-1 ring-paper/10 transition active:scale-[0.98] active:ring-brand/60"
+                  className="rounded-2xl bg-panel px-4 py-3.5 text-left text-sm font-bold text-paper ring-1 ring-paper/10 transition active:scale-[0.98] active:ring-brand/60"
                 >
                   {o.label}
                 </button>
@@ -125,7 +133,7 @@ export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetI
                 </span>
               ))}
             </div>
-            {/* sintonia real: calculada das suas 12 respostas */}
+            {/* sintonia real: calculada das suas 6 respostas */}
             <section className="tab-card mt-6 rounded-[22px] p-4 text-left ring-1 ring-[var(--fallou-border)]">
               <h2 className="flex items-center gap-2 font-black text-paper">
                 <span className="text-voicecyan"><Icon name="globe" size={18} /></span>

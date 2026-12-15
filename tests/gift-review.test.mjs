@@ -94,23 +94,22 @@ assert.match(mig, /NEW\.amount % \(catalog/, 'amount validado como múltiplo do 
 const rollback = read('supabase/migrations/043_mais_presentes_rollback.sql');
 assert.equal([...rollback.matchAll(/"([\w-]+)": (\d+)/g)].length, 12, 'rollback volta a 12');
 
-// Balão global sanitiza pelo catálogo; 599/1499 anunciam e fecham a
-// galeria, com combo flutuante na sala (são sem vídeo).
+// Balão global sanitiza pelo catálogo; enviar fecha a galeria sempre
+// (2026-12-15) e o combo flutuante da sala vale para todo presente
+// sem vídeo, qualquer preço.
 const announce = read('src/lib/giftAnnounce.ts');
 assert.match(announce, /isBigGiftAnnouncement\(giftId, qty\)/, 'anúncio revalidado pelo catálogo');
 const sheet = read('src/components/GiftShopSheet.tsx');
 const room = read('src/components/RoomView.tsx');
-assert.match(sheet, /gift\.price \* \(fromBag \? 1 : qty\) >= 499/, 'galeria recolhe no presente grande');
-assert.match(room, /!gift\.video && gift\.price \* count >= 499/, 'combo flutuante só no presente grande sem vídeo');
+assert.match(sheet, /if \(ok\) \{[\s\S]*?onClose\(\);/, 'galeria fecha sozinha ao enviar');
+assert.match(room, /if \(!comboTap && !gift\.video\) \{\s*setFloatCombo\(/, 'combo flutuante para todo presente sem vídeo');
 // Combo só sem vídeo (Gabriel, 2026-12-14): trava central no envio,
 // galeria não oferece combo em vídeo e nenhum selo cobre o vídeo.
 assert.match(room, /if \(comboTap && gift\.video\) return false;/, 'sendGift recusa combo em vídeo');
-assert.match(sheet, /if \(comboTap && gift\.video\) return;/, 'galeria recusa combo em vídeo');
-assert.match(sheet, /combo && gift && !gift\.video/, 'botão Combo só sem vídeo');
+assert.doesNotMatch(sheet, /gift-combo-btn/, 'galeria não tem botão de combo (fica na sala)');
 assert.match(room, /!def\?\.video && c\.count > 1/, 'selo de combo nunca sobre o vídeo');
 assert.match(room, /gift\.video \? '' : ' Toque em Combo/, 'aviso sem convite de combo no vídeo');
-// E presente sem vídeo mantém o combo (galeria anel de 3s + flutuante).
-assert.match(sheet, /COMBO_WINDOW_MS = 3000/, 'anel de combo de 3s sem vídeo');
+// E presente sem vídeo mantém o combo no botão flutuante da sala.
 assert.match(room, /setFloatCombo\(\{/, 'combo flutuante existe sem vídeo');
 assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'balão global no envio');
 

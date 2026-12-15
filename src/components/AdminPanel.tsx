@@ -36,7 +36,7 @@ import {
 } from '../lib/admin';
 import { canManageAdminPanel, isAppOwner } from '../lib/staff';
 import { signInWithGoogle } from '../lib/auth';
-import type { MomentPost } from '../lib/social';
+import { purgeContactPhoto, type MomentPost } from '../lib/social';
 import { AvatarBadge, Icon, type IconName } from './icons';
 import '../admin-panel.css';
 
@@ -141,6 +141,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   // render, e a reconferência de acesso (await) abria janela para a mesma
   // ação rodar duas vezes (moldura/cristais duplicados, ban repetido).
   const actingRef = useRef(false);
+  const noticeTimerRef = useRef<number | null>(null);
+  const searchSeqRef = useRef(0);
   const claimActing = (): boolean => {
     if (actingRef.current) return false;
     actingRef.current = true;
@@ -163,7 +165,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const showNotice = (msg: string) => {
     setNotice(msg);
-    window.setTimeout(() => setNotice(''), 5000);
+    if (noticeTimerRef.current !== null) window.clearTimeout(noticeTimerRef.current);
+    noticeTimerRef.current = window.setTimeout(() => setNotice(''), 5000);
   };
 
   useEffect(() => {
@@ -193,6 +196,25 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       alive = false;
     };
   }, [section, target?.uid]);
+
+  // Aba Remover foto: relê o alvo na nuvem. O resultado da busca pode
+  // estar velho (foto já removida/trocada em outro aparelho) e o painel
+  // mostrava — ou negava — uma foto que não era mais a atual.
+  useEffect(() => {
+    if (section !== 'photo' || !target || !access) return;
+    let alive = true;
+    void getProfileOnCloud(target.uid, { allowIncomplete: true }).then((fresh) => {
+      if (!alive || !fresh) return;
+      setTarget((cur) => (cur && cur.uid === fresh.uid ? fresh : cur));
+      setResults((cur) => cur.map((c) => (c.uid === fresh.uid ? fresh : c)));
+      setConfirmPhoto(false);
+    });
+    return () => {
+      alive = false;
+    };
+    // só ao entrar na aba / trocar de alvo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, target?.uid, access]);
 
   useEffect(() => {
     if (section !== 'moments' || !target || !access) return;
@@ -252,6 +274,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const search = async () => {
     const q = query.trim();
     if (!q || searching) return;
+    const seq = ++searchSeqRef.current;
     setSearching(true);
     let found: CloudContact[] = [];
     try {
@@ -264,8 +287,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     } catch {
       found = [];
     } finally {
-      setSearching(false);
+      if (seq === searchSeqRef.current) setSearching(false);
     }
+    if (seq !== searchSeqRef.current) return;
     setResults(found.filter((c) => c.uid !== OFFICIAL_UID));
     if (found.length === 0) showNotice('Nenhum usuário encontrado. Confira o UID ou o nome.');
   };
@@ -302,9 +326,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return true;
   };
 
-  /** Aviso no canal oficial do destinatário (identidade Fallou Oficial). */
-  const notifyOfficial = (toUid: string, text: string) => {
-    void sendDirectMessage(OFFICIAL_UID, toUid, text, undefined, { official: true });
+  /** Aviso no canal oficial do destinatário (identidade Fallou Oficial).
+   * Devolve se gravou: quem anuncia "a pessoa foi avisada" confere. */
+  const notifyOfficial = async (toUid: string, text: string): Promise<boolean> => {
+    const sent = await sendDirectMessage(OFFICIAL_UID, toUid, text, undefined, { official: true });
+    return sent !== null;
   };
 
   const sendFrame = async () => {
@@ -441,26 +467,43 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       showNotice(`${t.name} não tem foto de perfil nem de capa para remover.`);
       return;
     }
+    if (googleEmail === null) {
+      showNotice(
+        'Você está sem a sessão verificada do Google neste aparelho — remover foto só funciona com ela. Toque em "Entrar com o Google agora" aqui em cima.',
+      );
+      return;
+    }
     if (!confirmPhoto) {
       setConfirmPhoto(true);
       return;
     }
     if (!claimActing()) return;
-    const ok = await removeUserPhotosOnCloud(t.uid, me.uid);
+    const result = await removeUserPhotosOnCloud(t.uid, me.uid);
     releaseActing();
     setConfirmPhoto(false);
-    if (!ok) {
-      showNotice('Não consegui remover. A migração 020 já foi aplicada no Supabase?');
+    if (!result.ok) {
+      // Erro real do banco (sessão Google, hierarquia, migração): antes
+      // qualquer falha virava "migração 020 aplicada?" e a staff não
+      // sabia que faltava entrar com o Google.
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
       return;
     }
-    const cleaned = { ...t, avatarUrl: undefined, coverPhotos: [] };
+    const cleaned = { ...t, avatarUrl: undefined, coverPhotos: [], photoRemovedAt: result.removedAt };
     setTarget(cleaned);
     setResults((cur) => cur.map((c) => (c.uid === t.uid ? cleaned : c)));
-    notifyOfficial(
+    // Limpa a foto dos caches deste aparelho (contatos/DM/Planeta):
+    // a nuvem zerou, mas o retrato local continuava aparecendo aqui.
+    purgeContactPhoto(t.uid);
+    const notified = await notifyOfficial(
       t.uid,
       'Sua foto de perfil e suas fotos de capa foram removidas pela moderação do Fallou por violarem as regras da comunidade. Você pode enviar uma nova foto no seu perfil.',
     );
-    showNotice(`Fotos de ${t.name} (UID ${t.uid}) removidas. A pessoa foi avisada no canal oficial.`);
+    showNotice(
+      notified
+        ? `Fotos de ${t.name} (UID ${t.uid}) removidas. A pessoa foi avisada no canal oficial.`
+        : `Fotos de ${t.name} (UID ${t.uid}) removidas. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   const removeMoment = async (post: MomentPost) => {
@@ -475,7 +518,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     releaseActing();
     setConfirmMomentId('');
     if (!ok) {
-      showNotice('Não consegui remover o momento. A migração 020 já foi aplicada no Supabase?');
+      showNotice('Não consegui remover o momento. Confira a sessão verificada do Google e tente de novo.');
       return;
     }
     setMoments((cur) =>
@@ -681,9 +724,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               key={s.id}
               onClick={() => {
                 setSection(s.id);
-                setConfirmBan(false);
                 setConfirmPhoto(false);
                 setConfirmMomentId('');
+                setConfirmBan(false);
                 setConfirmPromote(false);
                 setConfirmPanel(false);
               }}

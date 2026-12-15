@@ -206,9 +206,17 @@ export function banDurationLabel(ban: BanInfo): string {
  * (janela de milissegundos), a entrega se perde em vez de duplicar —
  * escolha deliberada: duplicar cristais/moldura seria pior.
  */
-export async function redeemPendingGrants(uid: string): Promise<string[]> {
+export interface RedeemedGrants {
+  /** Descrição do que entrou (para o aviso na tela). */
+  labels: string[];
+  /** Total de cristais creditados neste resgate (para a celebração). */
+  crystals: number;
+}
+
+export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> {
   const pending = await listPendingGrants(uid);
   const received: string[] = [];
+  let crystals = 0;
   for (const grant of pending) {
     const claimed = await claimAdminGrant(grant.id);
     if (!claimed) continue; // outro aparelho resgatou primeiro
@@ -216,7 +224,8 @@ export async function redeemPendingGrants(uid: string): Promise<string[]> {
       const amount = Math.max(0, Math.floor(grant.amount ?? 0));
       if (amount > 0) {
         addCrystals(amount);
-        received.push(`${amount} cristais`);
+        crystals += amount;
+        received.push(`${amount.toLocaleString('pt-BR')} cristais`);
       }
     } else if (grant.itemId) {
       const item = findAccessory('frame', grant.itemId);
@@ -230,5 +239,5 @@ export async function redeemPendingGrants(uid: string): Promise<string[]> {
       );
     }
   }
-  return received;
+  return { labels: received, crystals };
 }

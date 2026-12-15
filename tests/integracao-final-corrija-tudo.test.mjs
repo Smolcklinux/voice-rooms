@@ -27,7 +27,7 @@ assert.match(room, />Ludo</, 'Ludo continua na sala');
 
 // 3) Level-up celebra com estrela no awardXp, uma vez por cruzamento,
 // e a tarefa não empilha outra celebração quando subiu de nível.
-assert.match(app, /celebration\('star', `Nível \$\{after\}!`/, 'estrela no level-up');
+assert.match(app, /makeCelebration\(\s*'star', `Nível \$\{after\}!`/, 'estrela no level-up');
 assert.match(app, /if \(after <= before\) return null;/, 'sem cruzar, sem celebrar');
 assert.match(app, /profileRef\.current = next;/, 'base fresca, sem celebrar em dobro');
 assert.match(tasks, /if \(leveledUpTo\) return;/, 'tarefa não duplica celebração');
