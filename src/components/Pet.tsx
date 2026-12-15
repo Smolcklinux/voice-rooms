@@ -3,6 +3,7 @@ import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import { PET_IMAGES } from '../assets/pets';
 import { PET_FULL_IMAGES } from '../assets/petFull';
 import { petItemsByIds } from '../lib/accessories';
+import { KEYS, store } from '../lib/store';
 
 /**
  * Mascote do app para ESTE usuário: depois do teste de personalidade,
@@ -12,29 +13,34 @@ import { petItemsByIds } from '../lib/accessories';
  */
 /** Pet escolhido para EXIBIÇÃO no Estúdio (separado do pet de
  * personalidade do teste, que continua em fallou.myPet). */
+// Todas as chaves do pet são POR CONTA (store com sufixo do UID da
+// sessão): antes eram globais e o pet/aura/itens de uma conta vazavam
+// para outra no mesmo aparelho. Sem sessão, nada de pet de ninguém.
+function hasSession(): boolean {
+  return Boolean(store.getString(KEYS.session));
+}
+
 export function myDisplayPetId(): string | null {
-  try {
-    const pet = localStorage.getItem('fallou.petDisplay');
-    if (pet && PET_IMAGES[pet]) return pet;
-  } catch { /* ignora */ }
-  return null;
+  if (!hasSession()) return null;
+  const pet = store.getString(KEYS.petDisplay);
+  return pet && PET_IMAGES[pet] ? pet : null;
+}
+
+export function myPetId(): string | null {
+  if (!hasSession()) return null;
+  const pet = store.getString(KEYS.myPet);
+  return pet && PET_IMAGES[pet] ? pet : null;
 }
 
 export function myPetImage(): string {
-  try {
-    const pet = myDisplayPetId() ?? localStorage.getItem('fallou.myPet');
-    if (pet && PET_IMAGES[pet]) return PET_IMAGES[pet];
-  } catch { /* ignora */ }
-  return PET_LOGIN_IMAGE;
+  const pet = myDisplayPetId() ?? myPetId();
+  return pet && PET_IMAGES[pet] ? PET_IMAGES[pet] : PET_LOGIN_IMAGE;
 }
 
 /** Pet oficial de corpo inteiro do universo do usuário (pedestal do Estúdio). */
 export function myPetFullImage(petId?: string | null): string {
-  try {
-    const pet = petId ?? myDisplayPetId() ?? localStorage.getItem('fallou.myPet');
-    if (pet && PET_FULL_IMAGES[pet]) return PET_FULL_IMAGES[pet];
-  } catch { /* ignora */ }
-  return PET_FULL_IMAGES.carismatico;
+  const pet = petId ?? myDisplayPetId() ?? myPetId();
+  return pet && PET_FULL_IMAGES[pet] ? PET_FULL_IMAGES[pet] : PET_FULL_IMAGES.carismatico;
 }
 
 /** Aura de cada pet oficial: brilho discreto e parado atrás dele. */
@@ -48,12 +54,15 @@ export const PET_AURAS: Record<string, string> = {
   calmo: '#38bdf8',
 };
 
+export function myPetAuraId(): string | null {
+  if (!hasSession()) return null;
+  const aura = store.getString(KEYS.petAura);
+  return aura && PET_AURAS[aura] ? aura : null;
+}
+
 export function myPetAura(): string {
-  try {
-    const aura = localStorage.getItem('fallou.petAura');
-    if (aura && PET_AURAS[aura]) return PET_AURAS[aura];
-  } catch { /* ignora */ }
-  return PET_AURAS.carismatico;
+  const aura = myPetAuraId();
+  return aura ? PET_AURAS[aura] : PET_AURAS.carismatico;
 }
 
 /**
@@ -157,15 +166,16 @@ export function petSlotLanding(
 }
 
 function equippedPetItems(): string[] {
-  try {
-    const raw = localStorage.getItem('fallou.social.accessories.v1');
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as { petEquipped?: string[]; equipped?: Record<string, string> };
-    if (Array.isArray(parsed.petEquipped) && parsed.petEquipped.length) return parsed.petEquipped;
-    return parsed.equipped?.pet ? [parsed.equipped.pet] : [];
-  } catch {
-    return [];
-  }
+  // Mochila DESTA conta: a chave crua sem sufixo não existe mais (o
+  // store grava com :uid), e ler a global fazia o pet vestido sumir
+  // para o próprio dono e vazar entre contas no mesmo aparelho.
+  if (!hasSession()) return [];
+  const parsed = store.getJson<{ petEquipped?: string[]; equipped?: Record<string, string> }>(
+    KEYS.accessories,
+    {},
+  );
+  if (Array.isArray(parsed.petEquipped) && parsed.petEquipped.length) return parsed.petEquipped;
+  return parsed.equipped?.pet ? [parsed.equipped.pet] : [];
 }
 
 export default function Pet({

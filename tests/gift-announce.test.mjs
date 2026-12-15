@@ -28,8 +28,8 @@ assert.match(lib, /LOCAL_ANNOUNCE_EVENT/, 'remetente vê o balão local na hora'
 assert.doesNotMatch(lib, /\.from\(/, 'sem tabela nova, só broadcast');
 
 // Balão: fila, anti-spam, dedupe, clique entra na sala
-assert.match(balloon, /SENDER_COOLDOWN_MS = 15_000/, 'anti-spam por remetente');
-assert.match(balloon, /seenRef\.current\.has\(ann\.id\)/, 'evento repetido não mostra duas vezes');
+assert.match(balloon, /GiftAnnounceGuard/, 'anti-spam por remetente (guard compartilhado, lote 3)');
+assert.match(balloon, /guardRef\.current\.accept\(ann\)/, 'evento repetido não mostra duas vezes');
 assert.match(balloon, /MAX_QUEUE = 5/, 'fila limitada');
 assert.match(balloon, /onOpenRoom\(current\.roomCode\)/, 'clique entra na sala do presente');
 assert.match(balloon, /mandou um/, 'texto do balão');

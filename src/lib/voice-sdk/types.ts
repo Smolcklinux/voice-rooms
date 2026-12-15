@@ -88,10 +88,10 @@ export interface VoiceSdk {
   readonly engine: EngineKind;
   /** Identidade do usuário local na sala (peerId no PeerJS, fallou-<uid> no LiveKit). */
   readonly myPeerId: string;
-  /** Stream local (microfone/câmera) — null quando ouvinte. */
+  /** Stream local (microfone) — null quando ouvinte. */
   readonly stream: MediaStream | null;
 
-  /** Entra na sala como ouvinte (sem microfone/câmera). */
+  /** Entra na sala como ouvinte (sem microfone). */
   start(): Promise<void>;
   leave(): void;
 
@@ -118,8 +118,6 @@ export interface VoiceSdk {
   leaveSeat(): void;
 
   setMic(on: boolean): void;
-  setCam(on: boolean): void;
-  switchCamera(): Promise<void>;
   /** O host muta alguém do palco. */
   hostMute(peerId: string): void;
   /** O host expulsa alguém da sala. */
@@ -130,8 +128,12 @@ export interface VoiceSdk {
   lockSeat(seat: number, locked: boolean): void;
   setLockedSeats(seats: number[]): void;
   setModerator(on: boolean): void;
-  setRoomAdmins(uids: string[]): void;
+  setRoomAdmins(uids: string[], known?: boolean): void;
   setInviteOnly(on: boolean): void;
+  /** Nº de cadeiras da sala (4/8/12/15) — trava toque/convite fora dela. */
+  setSeatCount(count: number): void;
+  /** Mutados pelo dono/admin: subir/descer/reentrar não fura o mute. */
+  setRoomMuted(uids: string[]): void;
 
   sendChat(text: string): void;
   sendVoiceMessage(audioUrl: string, duration: number): void;
@@ -172,7 +174,8 @@ export type SeatSignal =
   | { type: 'seat-invite'; uid: string; name: string; avatarUrl?: string; color: string; seat: number | null; fromUid: string; fromName: string }
   | { type: 'seat-invite-accepted'; uid: string; seat: number | null }
   | { type: 'seat-invite-declined'; uid: string }
-  | { type: 'seat-invite-cancelled'; uid: string };
+  | { type: 'seat-invite-cancelled'; uid: string }
+  | { type: 'seat-cleared'; uid: string };
 
 /** Callbacks que um motor de mídia entrega ao SDK. */
 export interface MediaEngineCallbacks {
@@ -219,8 +222,6 @@ export interface MediaEngine {
   enterStage(): Promise<boolean>;
   leaveStage(): void;
   setMic(on: boolean): void;
-  setCam(on: boolean): void;
-  switchCamera(): Promise<void>;
   hostMute(peerId: string): void;
   hostKick(peerId: string): void;
   removeFromStage(peerId: string): void;
@@ -228,7 +229,11 @@ export interface MediaEngine {
   playTestTone(): void;
   /** Envia um sinal de assento pelo transporte do motor (salas só locais). */
   sendSeatSignal(msg: SeatSignal): void;
-  setAdminUids?(uids: string[]): void;
+  setAdminUids?(uids: string[], known?: boolean): void;
+  /** Mute do dono/admin neste aparelho: setMic(true) não fura. */
+  setForceMuted?(on: boolean): void;
+  /** Dono da sala aprendido pelo snapshot (salas sem hostUid inicial). */
+  setHostUid?(uid: string): void;
 }
 
 export type { ChatMessage, GiftEvent, LeaderboardEntry, PeerState, Profile, RoomCustomMessage, RoomSnapshot };

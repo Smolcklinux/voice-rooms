@@ -13,13 +13,28 @@ const PET_TRAITS: Record<PetId, { label: string; icon: IconName }[]> = {
   ousado: [{ label: 'Corajoso', icon: 'zap' }, { label: 'Direto', icon: 'sparkles' }, { label: 'Destemido', icon: 'heart' }],
 };
 
-export default function PersonalityTest({ onDone }: { onDone: (pet: PetId) => void }) {
+export default function PersonalityTest({ onDone, onBack }: { onDone: (pet: PetId) => void; onBack?: () => void }) {
   const [step, setStep] = useState(0);
   const [answers, setAnswers] = useState<PetId[]>([]);
   const [result, setResult] = useState<PetId | null>(null);
   const { muted, toggle } = useCalmMusic();
   const total = PET_QUESTIONS.length;
   const pet = result ? PETS.find((p) => p.id === result) : null;
+
+  const goBack = () => {
+    if (result) {
+      setResult(null);
+      setAnswers((cur) => cur.slice(0, -1));
+      setStep(total - 1);
+      return;
+    }
+    if (step > 0) {
+      setAnswers((cur) => cur.slice(0, -1));
+      setStep(step - 1);
+      return;
+    }
+    onBack?.();
+  };
 
   const answer = (petId: PetId) => {
     const next = [...answers, petId];
@@ -31,7 +46,20 @@ export default function PersonalityTest({ onDone }: { onDone: (pet: PetId) => vo
   return (
     <div className="min-h-full bg-ink">
       <div className="mx-auto max-w-md px-5 py-6">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-3">
+          {(step > 0 || result || onBack) ? (
+            <button
+              type="button"
+              data-testid="personality-back"
+              onClick={goBack}
+              className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+            >
+              <Icon name="chevronLeft" size={16} />
+              Voltar
+            </button>
+          ) : (
+            <span />
+          )}
           <p className="text-xs font-bold uppercase tracking-wide text-faint/70">Teste de personalidade</p>
           <button onClick={toggle} className="flex items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-bold text-mist ring-1 ring-paper/10 active:scale-95">
             <Icon name={muted ? 'micOff' : 'music'} size={14} />

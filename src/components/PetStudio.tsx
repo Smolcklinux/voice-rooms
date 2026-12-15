@@ -12,6 +12,7 @@ import {
 } from '../lib/social';
 import { useToast } from '../lib/useToast';
 import { syncPetLook } from '../lib/db';
+import { KEYS, store } from '../lib/store';
 import { Icon } from './icons';
 import CurrencyIcon from './CurrencyIcon';
 import Pet, { PET_AURAS, myDisplayPetId, petSlotLanding } from './Pet';
@@ -358,10 +359,10 @@ export default function PetStudio({
       return;
     }
     savePetEquipped(draft);
-    try {
-      localStorage.setItem('fallou.petDisplay', displayPet);
-      localStorage.setItem('fallou.petAura', displayPet);
-    } catch { /* ignora */ }
+    // Por conta (chave com UID da sessão): não vaza para outra conta
+    // no mesmo aparelho.
+    store.setString(KEYS.petDisplay, displayPet);
+    store.setString(KEYS.petAura, displayPet);
     window.dispatchEvent(new CustomEvent('fallou:equipped-changed'));
     // Nuvem (migração 040): os outros passam a ver o pet vestido assim
     // no perfil dela e no Planeta. Sem a migração, fica só neste aparelho.

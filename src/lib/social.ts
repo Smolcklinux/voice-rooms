@@ -5,7 +5,7 @@ import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
 import { isAppOwner } from './staff';
-import { recordLedger } from './economy';
+import { crystalsSpentTodayCount, recordLedger } from './economy';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -327,21 +327,30 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
   }
   const lower = q.toLowerCase();
   const numeric = /^\d+$/.test(q);
-  return listKnownContacts().filter((c) => {
-    if (c.uid === myUid) return false;
-    if (blocked.has(c.uid)) return false;
-    if (numeric) return c.uid === q || c.uid.startsWith(q);
-    return c.name.toLowerCase().includes(lower);
-  });
+  return listKnownContacts()
+    .map((c) =>
+      c.uid !== '1' && c.name.trim().toLowerCase() === 'fallou oficial'
+        ? { ...c, name: 'Usuário' }
+        : c,
+    )
+    .filter((c) => {
+      if (c.uid === myUid) return false;
+      if (blocked.has(c.uid)) return false;
+      if (numeric) return c.uid === q || c.uid.startsWith(q);
+      return c.name.toLowerCase().includes(lower);
+    });
 }
 
 /** Perfil de um usuário pelo UID (nuvem quando configurado, contato local se não). */
 export async function getUserProfile(uid: string): Promise<Contact | null> {
-  let cloud = await db.getProfileOnCloud(uid);
+  // Próprio perfil sempre abre; o de outra pessoa só depois do
+  // cadastro completo (nome/gênero/18+/pet/termos).
+  const allowIncomplete = loadSessionProfile()?.uid === uid;
+  let cloud = await db.getProfileOnCloud(uid, { allowIncomplete });
   if (!cloud) {
     // ID trocado no painel: o UID antigo resolve para o atual.
     const resolved = await db.resolvePromotedUid(uid);
-    if (resolved !== uid) cloud = await db.getProfileOnCloud(resolved);
+    if (resolved !== uid) cloud = await db.getProfileOnCloud(resolved, { allowIncomplete });
   }
   if (cloud) {
     recordContact(cloud);
@@ -465,6 +474,8 @@ export interface MomentPost {
   likedByMe: boolean;
   views: number;
   comments: MomentComment[];
+  /** A nuvem confirmou a publicação (false = só neste aparelho). */
+  cloudSaved?: boolean;
   /** Removido pela staff (soft-delete, migração 020): some do feed. */
   hidden?: boolean;
   hiddenAt?: number;
@@ -484,6 +495,40 @@ function likedIds(): Record<string, boolean> {
   return store.getJson<Record<string, boolean>>(KEYS.momentLikes, {});
 }
 
+/**
+ * Lápides de posts/comentários que o autor apagou. Enquanto a nuvem
+ * não confirma a exclusão (RPC delete_own_moment da migração 049,
+ * sessão verificada; antes de aplicar, ou sem sessão verificada, ela
+ * recusa), a lápide impede o post de "ressuscitar" neste aparelho a
+ * cada recarga do feed.
+ */
+const MOMENT_DELETED_KEY = 'fallou.moments.deleted.v1';
+function loadMomentTombstones(): { posts: string[]; comments: string[] } {
+  try {
+    const raw = JSON.parse(localStorage.getItem(MOMENT_DELETED_KEY) ?? '{}') as {
+      posts?: unknown;
+      comments?: unknown;
+    };
+    return {
+      posts: Array.isArray(raw.posts) ? raw.posts.filter((x): x is string => typeof x === 'string') : [],
+      comments: Array.isArray(raw.comments)
+        ? raw.comments.filter((x): x is string => typeof x === 'string')
+        : [],
+    };
+  } catch {
+    return { posts: [], comments: [] };
+  }
+}
+function addMomentTombstone(kind: 'posts' | 'comments', id: string): void {
+  const t = loadMomentTombstones();
+  if (!t[kind].includes(id)) t[kind] = [...t[kind], id].slice(-500);
+  try {
+    localStorage.setItem(MOMENT_DELETED_KEY, JSON.stringify(t));
+  } catch {
+    // sem storage, o post some só nesta sessão
+  }
+}
+
 /** Junta comentários da nuvem com os locais, sem duplicar: primeiro pelo
  * id, depois por conteúdo (mesmo autor + mesmo texto + horário próximo —
  * o comentário que eu acabei de enviar existe local com id aleatório e na
@@ -501,30 +546,46 @@ export function mergeMomentComments(a: MomentComment[], b: MomentComment[]): Mom
 }
 
 /** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. Posts de quem eu bloqueei não aparecem. */
-export async function listMoments(myUid: string): Promise<MomentPost[]> {
+export async function listMoments(myUid: string, limit = 100): Promise<MomentPost[]> {
   const local = loadMomentsLocal();
-  const cloud = await db.listMomentsOnCloud();
+  const cloud = await db.listMomentsOnCloud(myUid, limit);
   // Posts removidos pela staff (soft-delete, migração 020) somem do feed
   // mesmo se ainda estiverem no espelho local deste aparelho — junto com
   // curtidas e comentários, que só aparecem dentro do post.
   const hiddenIds = new Set(await db.listHiddenMomentIdsOnCloud());
+  const tomb = loadMomentTombstones();
+  const deletedPosts = new Set(tomb.posts);
+  const deletedComments = new Set(tomb.comments);
   const liked = likedIds();
   const blocked = loadBlockedUids();
   const map = new Map<string, MomentPost>();
-  for (const p of [...(cloud ?? []), ...local]) {
-    if (blocked.has(p.uid)) continue;
-    if (p.hidden || hiddenIds.has(p.id)) continue;
-    const prev = map.get(p.id);
+  const usable = (p: MomentPost) =>
+    !blocked.has(p.uid) && !p.hidden && !hiddenIds.has(p.id) && !deletedPosts.has(p.id);
+  const stripDeletedComments = (list: MomentComment[]) =>
+    list.filter((c) => !deletedComments.has(c.id));
+  // Local primeiro (base), nuvem por cima: curtidas e "curti" são os da
+  // nuvem — descurtir em outro aparelho reflete aqui, sem mapa local
+  // velho ressuscitando a curtida.
+  for (const p of local) {
+    if (!usable(p)) continue;
     map.set(p.id, {
       ...p,
       likedByMe: liked[p.id] ?? p.likedByMe ?? false,
-      views: Math.max(prev?.views ?? 0, p.views ?? 0),
-      // Comentários: os da nuvem (de todo mundo) + os locais (que podem
-      // ainda não ter subido), sem duplicar o que já foi espelhado.
-      comments: mergeMomentComments(prev?.comments ?? [], p.comments ?? []),
+      comments: stripDeletedComments(p.comments ?? []),
     });
   }
-  void myUid;
+  for (const p of cloud ?? []) {
+    if (!usable(p)) continue;
+    const prev = map.get(p.id);
+    map.set(p.id, {
+      ...p,
+      cloudSaved: true,
+      views: 0,
+      comments: stripDeletedComments(
+        mergeMomentComments(prev?.comments ?? [], p.comments ?? []),
+      ),
+    });
+  }
   return [...map.values()].sort((a, b) => b.at - a.at);
 }
 
@@ -549,10 +610,13 @@ export async function createMoment(
   };
   saveMomentsLocal([post, ...loadMomentsLocal()]);
   const cloudId = await db.createMomentOnCloud(author, post.text, imageUrl);
+  // Honestidade: sem id da nuvem, o post existe SÓ neste aparelho e a
+  // tela avisa — nunca diz "publicado" para a comunidade sem confirmação.
+  post.cloudSaved = Boolean(cloudId);
   if (cloudId) {
     // Troca o id local pelo id da nuvem para curtidas/comentários baterem.
     saveMomentsLocal(
-      loadMomentsLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId } : p)),
+      loadMomentsLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId, cloudSaved: true } : p)),
     );
     post.id = cloudId;
   }
@@ -562,7 +626,7 @@ export async function createMoment(
 export async function toggleMomentLike(
   post: MomentPost,
   myUid: string,
-): Promise<MomentPost> {
+): Promise<MomentPost & { likeSynced: boolean }> {
   const liked = likedIds();
   const nextLiked = !post.likedByMe;
   liked[post.id] = nextLiked;
@@ -573,26 +637,79 @@ export async function toggleMomentLike(
     likes: Math.max(0, post.likes + (nextLiked ? 1 : -1)),
   };
   saveMomentsLocal(loadMomentsLocal().map((p) => (p.id === post.id ? next : p)));
-  await db.likeMomentOnCloud(post.id, myUid, nextLiked);
-  return next;
+  const synced = await db.likeMomentOnCloud(post.id, myUid, nextLiked);
+  if (!synced && db.isSupabaseConfigured() && !post.id.startsWith('local-')) {
+    // Nuvem recusou: desfaz o otimismo para a tela não mostrar curtida
+    // que não existe para ninguém.
+    const reverted = { ...post };
+    const likedNow = likedIds();
+    likedNow[post.id] = post.likedByMe;
+    store.setJson(KEYS.momentLikes, likedNow);
+    saveMomentsLocal(loadMomentsLocal().map((p) => (p.id === post.id ? reverted : p)));
+    return { ...reverted, likeSynced: false };
+  }
+  return { ...next, likeSynced: true };
 }
 
-export function addMomentComment(
+/**
+ * Autor apaga o próprio post: some do aparelho na hora (com lápide) e
+ * tenta apagar na nuvem pela RPC delete_own_moment (migração 049,
+ * sessão verificada do dono). `cloudDeleted` false = a nuvem ainda não
+ * confirmou e a tela avisa sem fingir.
+ */
+export async function deleteOwnMoment(
+  post: MomentPost,
+  myUid: string,
+): Promise<{ cloudDeleted: boolean }> {
+  if (post.uid !== myUid) return { cloudDeleted: false };
+  addMomentTombstone('posts', post.id);
+  saveMomentsLocal(loadMomentsLocal().filter((p) => p.id !== post.id));
+  if (post.id.startsWith('local-')) return { cloudDeleted: true };
+  const cloudDeleted = await db.deleteOwnMomentOnCloud(post.id);
+  return { cloudDeleted };
+}
+
+/** Autor apaga o próprio comentário (mesma regra do post). */
+export async function deleteOwnMomentComment(
   postId: string,
   comment: MomentComment,
-): MomentPost | null {
+  myUid: string,
+): Promise<{ cloudDeleted: boolean }> {
+  if (comment.uid !== myUid) return { cloudDeleted: false };
+  addMomentTombstone('comments', comment.id);
+  saveMomentsLocal(
+    loadMomentsLocal().map((p) =>
+      p.id === postId ? { ...p, comments: p.comments.filter((c) => c.id !== comment.id) } : p,
+    ),
+  );
+  // Comentário em post só-local nunca foi para a nuvem: nada a confirmar.
+  if (postId.startsWith('local-')) return { cloudDeleted: true };
+  const cloudDeleted = await db.deleteOwnMomentCommentOnCloud(comment.id);
+  return { cloudDeleted };
+}
+
+export async function addMomentComment(
+  postId: string,
+  comment: MomentComment,
+): Promise<{ post: MomentPost | null; cloudSaved: boolean }> {
   const list = loadMomentsLocal();
   const post = list.find((p) => p.id === postId);
-  if (!post) return null;
+  if (!post) return { post: null, cloudSaved: false };
   const next = { ...post, comments: [...post.comments, comment].slice(-50) };
   saveMomentsLocal(list.map((p) => (p.id === postId ? next : p)));
-  // Nuvem (migração 017): espelha o comentário para todo mundo ver no
-  // feed. Post só-local continua só local — o comentário já foi salvo
-  // acima e o app nunca quebra por falta de nuvem/tabela.
-  if (!postId.startsWith('local-')) {
-    void db.addMomentCommentOnCloud(postId, comment.uid, comment.name, comment.text);
+  if (postId.startsWith('local-') || !db.isSupabaseConfigured()) {
+    return { post: next, cloudSaved: postId.startsWith('local-') };
   }
-  return next;
+  // Nuvem (migração 017): espelha o comentário para todo mundo ver.
+  // Falha aqui é avisada na tela — comentário só-local não finge que subiu.
+  const saved = await db.addMomentCommentOnCloud(postId, comment.uid, comment.name, comment.text);
+  if (!saved) return { post: next, cloudSaved: false };
+  const withCloudId = {
+    ...next,
+    comments: next.comments.map((c) => (c.id === comment.id ? saved : c)),
+  };
+  saveMomentsLocal(loadMomentsLocal().map((p) => (p.id === postId ? withCloudId : p)));
+  return { post: withCloudId, cloudSaved: true };
 }
 
 /**
@@ -658,15 +775,33 @@ export function loadWallet(): WalletState {
   };
 }
 
+/**
+ * Sinal de saldo: toda gravação da carteira avisa o app na hora
+ * (`fallou:wallet-changed`), para o saldo da sala acompanhar o que
+ * mudou na aba Eu (carteira, loja, tarefas, convite) sem polling e
+ * sem a sala precisar reler a carteira a cada render.
+ */
+export const WALLET_CHANGED_EVENT = 'fallou:wallet-changed';
+
 export function saveWallet(w: WalletState): void {
-  store.setJson(KEYS.wallet, {
+  const saved: WalletState = {
     ...w,
     crystals: clampBalance(w.crystals),
     gold: clampBalance(w.gold),
     totalGiftSpent: clampBalance(w.totalGiftSpent),
     totalCrystalsSpent: clampBalance(w.totalCrystalsSpent),
     voiceMatchVouchers: clampBalance(w.voiceMatchVouchers),
-  });
+  };
+  store.setJson(KEYS.wallet, saved);
+  try {
+    window.dispatchEvent(
+      new CustomEvent(WALLET_CHANGED_EVENT, {
+        detail: { crystals: saved.crystals, gold: saved.gold },
+      }),
+    );
+  } catch {
+    // fora do navegador (testes) — o saldo já está gravado
+  }
 }
 
 /** Registra um presente enviado (soma no Nível de Riqueza). */
@@ -677,7 +812,7 @@ export function recordGiftSent(price: number): void {
 }
 
 /** Gasta cristais (registra para o exp diário do Upgrade Tips). */
-export function spendCrystals(n: number): boolean {
+export function spendCrystals(n: number, label = 'Gasto em cristais'): boolean {
   if (!Number.isFinite(n) || n <= 0) return false;
   n = Math.floor(n);
   const w = loadWallet();
@@ -685,20 +820,20 @@ export function spendCrystals(n: number): boolean {
   w.crystals -= n;
   w.totalCrystalsSpent += n;
   saveWallet(w);
-  recordLedger('crystal', -n, 'Gasto em cristais');
+  recordLedger('crystal', -n, label);
   return true;
 }
 
 /** Soma cristais (entrega do painel /pn, migração 020). */
 /** Gasta ouros (loja do pet e renovação de moldura expirada — Gabriel, 2026-12-14). */
-export function spendGold(n: number): boolean {
+export function spendGold(n: number, label = 'Gasto em ouros'): boolean {
   if (!Number.isFinite(n) || n <= 0) return false;
   n = Math.floor(n);
   const w = loadWallet();
   if (w.gold < n) return false;
   w.gold -= n;
   saveWallet(w);
-  recordLedger('gold', -n, 'Gasto em ouros');
+  recordLedger('gold', -n, label);
   return true;
 }
 
@@ -838,6 +973,7 @@ export function addHearts(n: number): DayProgress {
     w.voiceMatchVouchers += 1;
     w.crystals += 50;
     saveWallet(w);
+    recordLedger('crystal', 50, 'Ciclo de tarefas completo');
   }
   saveDay(p);
   return p;
@@ -849,7 +985,9 @@ const TASK_GOALS: Record<string, (p: DayProgress) => boolean> = {
   ludo: (p) => p.ludoGames >= 1,
   'tip-open': (p) => p.appOpens >= 1,
   'tip-live': (p) => p.liveSeconds >= 300,
-  'tip-spend': (p) => p.crystalsSpentToday >= 500,
+  // Gasto real de hoje vem do extrato (economy.ts): presente, loja e
+  // troca debitam por caminhos diferentes e todos registram lá.
+  'tip-spend': (p) => Math.max(p.crystalsSpentToday, crystalsSpentTodayCount()) >= 500,
 };
 
 export function claimTask(id: string): boolean {
@@ -1199,6 +1337,8 @@ export interface DmMessage {
   id: string;
   fromUid: string;
   text: string;
+  /** Só nas minhas: enviando / enviado (nuvem confirmou) / falhou. */
+  status?: 'sending' | 'sent' | 'failed';
   /** URL do áudio (Cloudinary) quando a mensagem é de voz. */
   audioUrl?: string;
   /** Duração do áudio em segundos (arredondada). */
@@ -1228,14 +1368,45 @@ export function loadAllDmThreads(): Record<string, DmMessage[]> {
   return store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
 }
 
-/** Troca o id local de uma DM pelo id da nuvem (quando o espelho confirma). */
-function replaceLocalDmId(uid: string, localId: string, cloudId: string): void {
+/** Atualiza status/id de uma DM local e avisa a conversa aberta. */
+function updateLocalDm(
+  uid: string,
+  localId: string,
+  patch: Partial<Pick<DmMessage, 'id' | 'status'>>,
+): void {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   const list = all[uid] ?? [];
   const msg = list.find((m) => m.id === localId);
   if (!msg) return;
-  msg.id = cloudId;
+  Object.assign(msg, patch);
   store.setJson(KEYS.dmThreads, all);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
+  }
+}
+
+/** Envia (ou reenvia) uma DM já gravada localmente, marcando o status. */
+function deliverDm(uid: string, msg: DmMessage, myUid: string): void {
+  if (!db.isSupabaseConfigured()) {
+    updateLocalDm(uid, msg.id, { status: 'failed' });
+    return;
+  }
+  updateLocalDm(uid, msg.id, { status: 'sending' });
+  const audio = msg.audioUrl ? { url: msg.audioUrl, duration: msg.audioDuration ?? 0 } : undefined;
+  void db
+    .sendDirectMessage(myUid, uid, msg.text, audio)
+    .then((cloud) => {
+      if (cloud) updateLocalDm(uid, msg.id, { id: cloud.id, status: 'sent' });
+      else updateLocalDm(uid, msg.id, { status: 'failed' });
+    })
+    .catch(() => updateLocalDm(uid, msg.id, { status: 'failed' }));
+}
+
+/** Reenvia uma DM que falhou (botão Reenviar na conversa). */
+export function retryDm(uid: string, msgId: string, myUid: string): void {
+  const msg = loadDmThread(uid).find((m) => m.id === msgId);
+  if (!msg || msg.fromUid !== myUid) return;
+  deliverDm(uid, msg, myUid);
 }
 
 /**
@@ -1251,11 +1422,30 @@ export function mergeDmThreads(local: DmMessage[], cloud: DmMessage[]): DmMessag
     (a.audioUrl ?? '') === (b.audioUrl ?? '') &&
     Math.abs(a.at - b.at) < 15000;
   for (const m of cloud) {
-    if (out.some((x) => x.id === m.id || sameContent(x, m))) continue;
-    out.push(m);
+    const localCopy = out.find((x) => x.id === m.id || sameContent(x, m));
+    if (localCopy) {
+      // A nuvem tem a mensagem: o envio foi confirmado, mesmo se a
+      // resposta se perdeu e o status local ficou enviando/falhou.
+      localCopy.id = m.id;
+      localCopy.status = 'sent';
+      continue;
+    }
+    out.push({ ...m, status: 'sent' });
   }
   out.sort((a, b) => a.at - b.at);
   return out.slice(-200);
+}
+
+/** Texto de prévia da DM (lista/toast): sticker vira rótulo, nunca código cru. */
+export function dmPreviewText(text: string): string {
+  if (/^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(text.trim())) {
+    return 'Sticker do pet';
+  }
+  return text;
+}
+
+export function isPetStickerText(text: string): boolean {
+  return /^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(text.trim());
 }
 
 /** DM que chegou da nuvem (Realtime): guarda no espelho local e avisa a tela. */
@@ -1287,14 +1477,18 @@ export function requestDm(c: Contact): void {
 
 export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
-  const msg: DmMessage = { id: randomUid(), fromUid: myUid, text: text.slice(0, 500), at: Date.now() };
+  const msg: DmMessage = {
+    id: randomUid(),
+    fromUid: myUid,
+    text: text.slice(0, 500),
+    at: Date.now(),
+    status: 'sending',
+  };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
-  // Nuvem (migração 015): espelha a DM para chegar no outro aparelho.
-  // Sem nuvem, a DM continua só local — o app nunca quebra por isso.
-  void db.sendDirectMessage(myUid, uid, msg.text).then((cloud) => {
-    if (cloud) replaceLocalDmId(uid, msg.id, cloud.id);
-  });
+  // Nuvem (migração 015): status vira enviado só com confirmação;
+  // falhou fica visível com botão de reenviar, sem fingir entrega.
+  deliverDm(uid, msg, myUid);
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
   void notifyUser(uid, myUid, 'message', { actorName: myName });
@@ -1311,13 +1505,11 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
     audioUrl,
     audioDuration: duration,
     at: Date.now(),
+    status: 'sending',
   };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
-  // Nuvem (migração 015): espelha a DM de voz para o outro aparelho.
-  void db.sendDirectMessage(myUid, uid, '', { url: audioUrl, duration }).then((cloud) => {
-    if (cloud) replaceLocalDmId(uid, msg.id, cloud.id);
-  });
+  deliverDm(uid, msg, myUid);
   // Push (item 10): avisa o destinatário (a DM em si continua local).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
   void notifyUser(uid, myUid, 'message', { actorName: myName });
@@ -1406,8 +1598,21 @@ export function setUnread(key: string, n: number): void {
   store.setJson(KEYS.unread, all);
 }
 
-/** Soma 1 nas não lidas de uma chave (ex.: `dm:<uid>`). */
+/** Conversa aberta agora (chave `dm:<uid>` ou `official`), se houver. */
+let openDmThreadKey: string | null = null;
+export function setOpenDmThread(key: string | null): void {
+  openDmThreadKey = key;
+  if (key) setUnread(key, 0);
+}
+export function isDmThreadOpen(key: string): boolean {
+  return openDmThreadKey === key;
+}
+
+/** Soma 1 nas não lidas — exceto da conversa aberta na tela, que a
+ * pessoa está lendo agora (antes o contador ressuscitava com a
+ * conversa aberta, dependendo da ordem das assinaturas). */
 export function bumpUnread(key: string): void {
+  if (isDmThreadOpen(key)) return;
   const all = loadUnread();
   all[key] = (all[key] ?? 0) + 1;
   store.setJson(KEYS.unread, all);

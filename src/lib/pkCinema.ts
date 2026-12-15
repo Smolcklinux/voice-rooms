@@ -32,6 +32,7 @@ export function createPkState(opts: {
   punishment: string;
   teamA: PkTeam;
   teamB: PkTeam;
+  authorityUid?: string;
 }): PkState {
   const durationMs = opts.durationMin * 60_000;
   // Momento de sorte: janela de 30s começando a 60% da duração,
@@ -52,6 +53,8 @@ export function createPkState(opts: {
     luckyEndsAt: Math.min(luckyStartsAt + 30_000, opts.now + durationMs),
     finished: false,
     winner: null,
+    authorityUid: opts.authorityUid,
+    authorityEpoch: 0,
   };
 }
 
@@ -150,4 +153,83 @@ export function formatClock(totalSec: number): string {
   const sec = s % 60;
   const mm = h > 0 ? String(m).padStart(2, '0') : String(m);
   return `${h > 0 ? `${h}:` : ''}${mm}:${String(sec).padStart(2, '0')}`;
+}
+
+/* ---------------- PK sem autoridade (lote 3) ----------------
+ * Antes: se o aparelho que iniciou o PK saísse, ninguém pontuava,
+ * ninguém encerrava e o PK congelava sem resultado para sempre.
+ * Agora a autoridade viaja no estado (authorityUid + epoch):
+ * - sucessor determinístico = moderador presente de menor UID
+ *   (dono/admin/UID 1); todos calculam o mesmo, só ele assume,
+ *   com epoch+1 — estado da autoridade antiga (epoch menor) é
+ *   ignorado, então ela não volta a pontuar se reaparecer;
+ * - sem moderador presente, ninguém pontua presente novo, mas no
+ *   horário final TODOS encerram localmente com o último placar
+ *   conhecido (finishPk é determinístico): resultado sempre sai;
+ * - presente pontuado durante a troca de autoridade pode se perder
+ *   (o sucessor só conta o que vê depois de assumir) — limite do
+ *   cliente; placar autoritativo no servidor é Fase 2.
+ */
+export function pkSuccessor(
+  presentUids: readonly string[],
+  moderatorUids: readonly string[],
+  authorityUid: string | undefined,
+): string | null {
+  const present = new Set(presentUids);
+  const candidates = [...new Set(moderatorUids)]
+    .filter((uid) => present.has(uid) && uid !== authorityUid)
+    .sort((a, b) => Number(a) - Number(b));
+  return candidates[0] ?? null;
+}
+
+export type PkTakeoverDecision = 'mine' | 'assume' | 'wait' | 'finish-local';
+
+export function pkTakeoverDecision(opts: {
+  state: PkState;
+  myUid: string;
+  presentUids: readonly string[];
+  moderatorUids: readonly string[];
+  now: number;
+  /** ms desde o último pk-state recebido (autoridade presente mas muda). */
+  silentMs?: number;
+}): PkTakeoverDecision {
+  const { state, myUid, presentUids, moderatorUids, now } = opts;
+  if (state.finished) return 'wait';
+  if (state.authorityUid === myUid) return 'mine';
+  const authorityHere = state.authorityUid ? presentUids.includes(state.authorityUid) : false;
+  const authoritySilent = authorityHere && (opts.silentMs ?? 0) > 25_000;
+  if (authorityHere && !authoritySilent) return 'wait';
+  const successor = pkSuccessor(presentUids, moderatorUids, state.authorityUid);
+  if (successor === myUid) return 'assume';
+  if (now >= state.endsAt && !successor) return 'finish-local';
+  // Sucessor existe (outro aparelho): ele assume e encerra; se ele
+  // também sumir, a próxima rodada recalcula. Passado o fim + folga
+  // sem estado novo, encerro local para nunca congelar sem resultado.
+  if (now >= state.endsAt + 15_000 && (opts.silentMs ?? 0) > 15_000) return 'finish-local';
+  return 'wait';
+}
+
+/** Estado assumido pelo sucessor: mesmo PK, autoridade nova, epoch+1. */
+export function assumePk(state: PkState, successorUid: string): PkState {
+  return {
+    ...state,
+    authorityUid: successorUid,
+    authorityEpoch: (state.authorityEpoch ?? 0) + 1,
+  };
+}
+
+/**
+ * Aceito este pk-state recebido? Mesmo PK: epoch menor que o atual
+ * é da autoridade antiga e cai; placar nunca anda para trás dentro
+ * do mesmo epoch (replay de estado velho não apaga pontos).
+ */
+export function pkStateAcceptable(current: PkState | null, incoming: PkState | null): boolean {
+  if (!incoming) return true;
+  if (!current || current.id !== incoming.id) return true;
+  const curEpoch = current.authorityEpoch ?? 0;
+  const inEpoch = incoming.authorityEpoch ?? 0;
+  if (inEpoch < curEpoch) return false;
+  if (inEpoch === curEpoch && (incoming.scoreA < current.scoreA || incoming.scoreB < current.scoreB)) return false;
+  if (current.finished && !incoming.finished) return false;
+  return true;
 }

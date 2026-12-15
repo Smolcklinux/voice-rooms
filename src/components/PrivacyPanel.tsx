@@ -17,7 +17,8 @@ import { KEYS, store } from '../lib/store';
  * empresas que recebem dados (subprocessadores), contato do encarregado
  * (DPO), identificação da empresa, consentimento separado de marketing
  * e canal de denúncia de direitos autorais. Dados da empresa ainda não
- * preenchidos aparecem como [PREENCHER] — nada é inventado.
+ * cadastrados pelo Gabriel simplesmente não aparecem — nada é inventado
+ * nem mostrado como campo vazio para o usuário.
  */
 
 const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
@@ -34,7 +35,7 @@ const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
   {
     name: 'LiveKit',
     role: 'Transmissão da voz ao vivo nas salas',
-    data: 'Áudio e vídeo ao vivo da sala (não gravados) e identificação da conta na sala',
+    data: 'Áudio ao vivo da sala (não gravado) e identificação da conta na sala',
   },
   {
     name: 'Google',
@@ -67,7 +68,8 @@ function loadMarketingConsent(): MarketingConsent {
   return store.getJson<MarketingConsent>(KEYS.marketingConsent, { granted: false, at: 0 });
 }
 
-const fill = (v: string) => (v.trim() ? v : '[PREENCHER]');
+const rows = (entries: [string, string][]): [string, string][] =>
+  entries.filter(([, v]) => v.trim().length > 0);
 
 export default function PrivacyPanel({
   profile,
@@ -169,19 +171,31 @@ export default function PrivacyPanel({
 
         <h3 className="mt-6 text-sm font-bold text-paper">Responsável e contato de privacidade</h3>
         <div className="mt-2 space-y-1 rounded-2xl bg-paper/5 p-3 text-sm text-paper/90">
-          <p>Empresa: {fill(COMPANY_LEGAL_NAME)}</p>
-          <p>CNPJ: {fill(COMPANY_CNPJ)}</p>
-          <p>Endereço: {fill(COMPANY_ADDRESS)}</p>
-          <p>Encarregado de dados (DPO): {fill(DPO_NAME)}</p>
-          <p>E-mail de privacidade: {fill(DPO_EMAIL)}</p>
-          <p>
-            Suporte:{' '}
-            {SUPPORT_WHATSAPP || SUPPORT_EMAIL
-              ? [SUPPORT_WHATSAPP && `WhatsApp ${SUPPORT_WHATSAPP}`, SUPPORT_EMAIL]
-                  .filter(Boolean)
-                  .join(' • ')
-              : '[PREENCHER]'}
-          </p>
+          {rows([
+            ['Empresa', COMPANY_LEGAL_NAME],
+            ['CNPJ', COMPANY_CNPJ],
+            ['Endereço', COMPANY_ADDRESS],
+            ['Encarregado de dados (DPO)', DPO_NAME],
+            ['E-mail de privacidade', DPO_EMAIL],
+            [
+              'Suporte',
+              [SUPPORT_WHATSAPP && `WhatsApp ${SUPPORT_WHATSAPP}`, SUPPORT_EMAIL]
+                .filter(Boolean)
+                .join(' • '),
+            ],
+          ]).map(([label, value]) => (
+            <p key={label}>
+              {label}: {value}
+            </p>
+          ))}
+          {!COMPANY_LEGAL_NAME && !DPO_EMAIL && !SUPPORT_WHATSAPP && !SUPPORT_EMAIL && (
+            <p className="text-faint/80">
+              Os dados de identificação do responsável e o canal de suporte ainda estão
+              sendo cadastrados e vão aparecer aqui. Enquanto isso, seus direitos podem
+              ser exercidos pelos botões desta tela (baixar e excluir seus dados) e
+              reclamações podem ser feitas à ANPD.
+            </p>
+          )}
         </div>
 
         <button

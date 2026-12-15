@@ -19,12 +19,29 @@
  * Sem Supabase configurado (modo local), a conta só existe neste
  * aparelho: a exclusão é a limpeza local completa.
  *
+ * Limites que exigem servidor (documentados, não fingidos):
+ * - Convide e Ganhe na nuvem: invite_codes/invites/invite_chests (042)
+ *   nasceram depois da função de exclusão (021/027) e NÃO são apagados
+ *   por ela. A correção é uma migração nova recriando delete_my_account
+ *   com essas tabelas — proposta pronta em
+ *   docs/exclusao-conta-convide-proposta.sql, aguardando aprovação do
+ *   Gabriel para virar migração numerada e ser aplicada.
+ * - Cloudinary: fotos/áudios já enviados continuam no Cloudinary até a
+ *   limpeza por API assinada no servidor (a anon key não apaga mídia).
+ *   O perfil some do app e as URLs param de ser exibidas, mas o arquivo
+ *   pode continuar acessível por quem já tinha o link.
+ * - Supabase Auth: a identidade de login (Google/e-mail) não é apagada
+ *   pelo cliente; entrar de novo com o mesmo Google cria conta nova.
+ *   Apagar o usuário do Auth exige service role no servidor (Fase 2).
+ *
  * Contas administrativas (UID 1–50) não se excluem por aqui: o UID 1 é a
  * conta do dono e a função SQL recusa toda a faixa 1–50, para ninguém
  * apagar a equipe chamando a função direto com a anon key (limitação do
  * modelo atual sem identidade verificável — Fase 2, Supabase Auth).
  */
 import { listAccounts } from './auth';
+import { clearEconomyForUid } from './economy';
+import { clearInviteLocalData } from './invite';
 import { disablePush } from './push';
 import { KEYS, removeScopedUserData, store } from './store';
 import { getSupabase } from './supabase';
@@ -89,6 +106,59 @@ const LOCAL_USER_DATA_KEYS: string[] = [
   KEYS.lastMethod,
 ];
 
+/**
+ * Apaga os registros desta conta que moram dentro de mapas globais
+ * (chave única com entrada por UID): Lucky, saco da sorte, megafone,
+ * baú do tesouro, bolsa/popularidade de presentes e família. As outras
+ * contas do aparelho ficam intactas.
+ */
+function wipeUidEntriesInMaps(uid: string): void {
+  try {
+    for (const key of [
+      'fallou.luckyReturn.v1',
+      'fallou.luckyBagCredit.v1',
+      'fallou.megaphone.v1',
+    ]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const map = JSON.parse(raw) as Record<string, unknown>;
+      if (map && typeof map === 'object' && uid in map) {
+        delete map[uid];
+        localStorage.setItem(key, JSON.stringify(map));
+      }
+    }
+    const treasureRaw = localStorage.getItem('fallou.treasureChest.v1');
+    if (treasureRaw) {
+      const map = JSON.parse(treasureRaw) as Record<string, unknown>;
+      for (const k of Object.keys(map ?? {})) {
+        if (k.startsWith(`${uid}:`)) delete map[k];
+      }
+      localStorage.setItem('fallou.treasureChest.v1', JSON.stringify(map));
+    }
+    const bagsRaw = localStorage.getItem('fallou.luckyBagPending.v1');
+    if (bagsRaw) {
+      const list = JSON.parse(bagsRaw) as { uid?: string }[];
+      if (Array.isArray(list)) {
+        localStorage.setItem(
+          'fallou.luckyBagPending.v1',
+          JSON.stringify(list.filter((b) => b?.uid !== uid)),
+        );
+      }
+    }
+    for (const key of [
+      `fallou.giftBag.${uid}`,
+      `fallou.giftSentCount.${uid}`,
+      `fallou.family.announce:${uid}`,
+      `fallou.family.tasks:${uid}`,
+      `fallou.family.treasure:${uid}`,
+    ]) {
+      localStorage.removeItem(key);
+    }
+  } catch {
+    // ignora — a limpeza principal já rodou
+  }
+}
+
 function wipeLocalAccountData(uid: string): void {
   const remaining = listAccounts().filter((a) => a.uid !== uid);
   store.setJson(KEYS.accounts, remaining);
@@ -96,8 +166,35 @@ function wipeLocalAccountData(uid: string): void {
   // Dados locais são por conta (sufixo do UID): apaga os desta conta sem
   // tocar nas outras. Legado sem sufixo só sai se não restar conta.
   removeScopedUserData(uid);
+  // Economia (extrato/teto/check-in/gasto), Convide e Ganhe (diário de
+  // crédito, código pendente, selo) e mapas por UID também saem.
+  clearEconomyForUid(uid);
+  clearInviteLocalData(uid);
+  wipeUidEntriesInMaps(uid);
   if (remaining.length === 0) {
     for (const key of LOCAL_USER_DATA_KEYS) store.remove(key);
+    for (const key of [
+      'fallou.myPet',
+      'fallou.petAura',
+      'fallou.petDisplay',
+      'fallou.official.sent.v1',
+      'fallou.ledger.v1',
+      'fallou.economy.earn.v1',
+      'fallou.economy.checkin.v1',
+      'fallou.economy.crystalSpend.v1',
+      'fallou.invite.creditJournal.v1',
+      'fallou.luckyReturn.v1',
+      'fallou.luckyBagCredit.v1',
+      'fallou.luckyBagPending.v1',
+      'fallou.megaphone.v1',
+      'fallou.treasureChest.v1',
+    ]) {
+      try {
+        localStorage.removeItem(key);
+      } catch {
+        // ignora
+      }
+    }
   }
 }
 

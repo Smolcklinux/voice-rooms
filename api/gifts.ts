@@ -16,5 +16,7 @@ export default function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
+  // Catálogo estático: cache curto na borda (rate-limit natural).
+  res.setHeader('Cache-Control', 'public, max-age=300, s-maxage=300');
   res.status(200).json({ gifts: GIFT_CATALOG });
 }

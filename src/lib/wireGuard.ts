@@ -1,6 +1,9 @@
 import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
+import { isRoomStateSenderAuthorized, type RoomAuthority } from './roomModeration';
 import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type GiftEvent, type PeerMeta, type PkState, type RoomCustomMessage } from './types';
+import { GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, isOfficialName, safeDisplayName } from './giftGuard';
+export { GiftComboAggregator, GiftWireGuard, GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, GIFT_HARD_CAP_PER_WINDOW, GIFT_RATE_WINDOW_MS, GIFT_VISUAL_BUDGET, isOfficialName, safeDisplayName } from './giftGuard';
 
 /**
  * Validação de tudo que chega pelo wire da sala (PeerJS/LiveKit) ou da
@@ -12,6 +15,19 @@ import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type Gift
  * TAG/moldura oficial, URL de imagem/áudio qualquer e texto gigante que
  * quebrava a sala da vítima. Aqui cada campo é conferido, cortado e,
  * quando possível, derivado do catálogo/remetente real da conexão.
+ *
+ * LOTE 3 (2026-12-14) — presente/PK/balão sem prova de pagamento:
+ * o cliente honesto agora confere catálogo, quantidade inteira, total
+ * (preço x qty), destinatário presente e diferente do remetente,
+ * janela de tempo do evento, anti-replay por id de evento e taxa por
+ * remetente com AGREGAÇÃO do combo rápido (excedente pago não some:
+ * vira um evento somado). LIMITE FASE 2 (honesto): sem prova de
+ * débito no servidor, cliente modificado ainda forja presente/PK/
+ * balão sem pagar — o teto por evento e a taxa só limitam o estrago
+ * visual/placar. Fechar de verdade exige o servidor debitar e emitir
+ * o evento assinado (RPC transacional no Supabase: débito + registro
+ * + broadcast, com idempotência por id de evento). Nada disso foi
+ * inventado aqui: nenhum servidor novo neste lote.
  */
 
 const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
@@ -87,7 +103,7 @@ export function sanitizePeerMeta(raw: unknown, peerId: string): PeerMeta | null 
   const m = raw as Record<string, unknown>;
   if (!isValidUid(m.uid)) return null;
   const uid = m.uid;
-  const name = cleanText(m.name, 20, 'Usuário');
+  const name = safeDisplayName(m.name, uid, 20);
   const seatRaw = Number(m.seat);
   return {
     peerId,
@@ -100,7 +116,6 @@ export function sanitizePeerMeta(raw: unknown, peerId: string): PeerMeta | null 
     seat: Number.isInteger(seatRaw) ? Math.min(100, Math.max(0, seatRaw)) : 8,
     onStage: m.onStage === true,
     micOn: m.micOn === true,
-    camOn: false,
     entryEffect: accessoryId('entry', m.entryEffect),
     frame: sanitizeFrameForUid(uid, typeof m.frame === 'string' ? m.frame : undefined),
     bubble: accessoryId('bubble', m.bubble),
@@ -170,13 +185,32 @@ export function sanitizeGiftEvent(
   senderPeerId: string,
   sender: PeerMeta | undefined,
   target: PeerMeta | undefined,
+  now = Date.now(),
 ): GiftEvent | null {
   if (!sender || !target || !raw || typeof raw !== 'object') return null;
+  // Presente para si mesmo não existe na interface; forjado, cai.
+  if (sender.uid === target.uid || senderPeerId === target.peerId) return null;
   const e = raw as Record<string, unknown>;
   const def = GIFT_CATALOG.find((g) => g.id === e.giftId);
   if (!def) return null;
+  // Id de evento obrigatório e bem-formado: sem ele não há anti-replay
+  // (antes cleanId inventava um id novo e o replay passava como novo).
+  if (typeof e.id !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(e.id)) return null;
+  // Quantidade inteira de verdade (1..100, as opções da galeria):
+  // 10000, 1.5 ou "10" não viram 100/1 em silêncio.
+  if (typeof e.qty !== 'undefined' && (!Number.isInteger(e.qty) || (e.qty as number) < 1 || (e.qty as number) > 100)) return null;
+  const qty = typeof e.qty === 'number' ? e.qty : 1;
+  // Total conferido contra o catálogo: preço forjado ou total que não
+  // fecha (preço x qty) descarta o evento inteiro.
+  const total = def.price * qty;
+  if (typeof e.price !== 'undefined' && e.price !== def.price) return null;
+  if (typeof e.total !== 'undefined' && e.total !== total) return null;
+  if (total > GIFT_EVENT_MAX_TOTAL) return null;
+  // Janela de tempo: evento velho (replay de ontem) ou do futuro cai.
+  const at = typeof e.at === 'number' && Number.isFinite(e.at) ? e.at : 0;
+  if (!at || now - at > GIFT_EVENT_MAX_AGE_MS || at - now > 30_000) return null;
   return {
-    id: cleanId(e.id),
+    id: e.id,
     giftId: def.id,
     icon: def.icon,
     giftName: def.name,
@@ -186,8 +220,9 @@ export function sanitizeGiftEvent(
     fromPeerId: senderPeerId,
     toName: target.name,
     toPeerId: target.peerId,
-    at: clampAt(e.at),
-    qty: Math.max(1, Math.min(100, Math.floor(Number(e.qty)) || 1)),
+    at,
+    qty,
+    total,
   };
 }
 
@@ -226,7 +261,7 @@ function sanitizePkState(raw: unknown): PkState | null {
   const team = (v: unknown) => {
     if (!v || typeof v !== 'object') return null;
     const t = v as Record<string, unknown>;
-    return isValidUid(t.uid) ? { uid: t.uid, name: cleanText(t.name, 20, 'Usuário') } : null;
+    return isValidUid(t.uid) ? { uid: t.uid, name: safeDisplayName(t.name, t.uid, 20) } : null;
   };
   const teamA = team(m.teamA);
   const teamB = team(m.teamB);
@@ -247,12 +282,18 @@ function sanitizePkState(raw: unknown): PkState | null {
         .filter((c) => isValidUid(c.uid) && (c.team === 'a' || c.team === 'b'))
         .map((c) => ({
           uid: c.uid as string,
-          name: cleanText(c.name, 20, 'Usuário'),
+          name: safeDisplayName(c.name, c.uid as string, 20),
           team: c.team as 'a' | 'b',
           points: boundedInt(c.points, 0, 100_000_000) ?? 0,
         }))
         .slice(0, 20)
     : [];
+  const finished = m.finished === true;
+  const winner = !finished
+    ? null
+    : m.winner === 'a' || m.winner === 'b' || m.winner === 'draw'
+      ? m.winner
+      : scoreA === scoreB ? 'draw' : scoreA > scoreB ? 'a' : 'b';
   return {
     id: m.id,
     startedAt,
@@ -266,8 +307,10 @@ function sanitizePkState(raw: unknown): PkState | null {
     contributors,
     luckyStartsAt,
     luckyEndsAt,
-    finished: m.finished === true,
-    winner: m.winner === 'a' || m.winner === 'b' || m.winner === 'draw' ? m.winner : null,
+    finished,
+    winner,
+    authorityUid: isValidUid(m.authorityUid) ? m.authorityUid : undefined,
+    authorityEpoch: boundedInt(m.authorityEpoch, 0, 1000) ?? 0,
   };
 }
 
@@ -310,10 +353,25 @@ export function sanitizeCustomMessage(
   raw: unknown,
   senderUid: string,
   senderName: string,
+  auth?: RoomAuthority,
 ): RoomCustomMessage | null {
   if (!raw || typeof raw !== 'object' || !isValidUid(senderUid)) return null;
   const m = raw as Record<string, unknown>;
   const name = cleanText(senderName, 20, 'Usuário');
+  // Estado da sala só de quem tem poder sobre ele (dono/admin/UID 1),
+  // quando a autoridade da sala já é conhecida neste aparelho. Sem
+  // autoridade conhecida, a tela ainda confere no recebimento.
+  if (
+    auth &&
+    (auth.hostUid || auth.adminsKnown) &&
+    typeof m.kind === 'string' &&
+    !isRoomStateSenderAuthorized(m.kind, senderUid, auth)
+  ) {
+    return null;
+  }
+  // Dono da sala protegido: admin não muta/bane o dono (só UID 1).
+  const hostProtected = (uid: unknown): boolean =>
+    Boolean(auth?.hostUid) && uid === String(auth?.hostUid) && senderUid !== '1';
   switch (m.kind) {
     case 'room-admins': {
       if (!Array.isArray(m.uids)) return null;
@@ -330,7 +388,7 @@ export function sanitizeCustomMessage(
     }
     case 'wheel': {
       if (!Array.isArray(m.names)) return null;
-      const names = m.names.map((n) => cleanText(n, 20)).filter(Boolean).slice(0, 30);
+      const names = m.names.map((n) => (isOfficialName(n) ? 'Usuário' : cleanText(n, 20))).filter(Boolean).slice(0, 30);
       const winner = cleanText(m.winner, 20);
       return names.length > 0 && winner ? { kind: 'wheel', names, winner } : null;
     }
@@ -359,7 +417,7 @@ export function sanitizeCustomMessage(
       const now = Date.now();
       const list = m.list
         .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
-        .filter((b) => isValidUid(b.uid) && b.uid !== '1')
+        .filter((b) => isValidUid(b.uid) && b.uid !== '1' && !hostProtected(b.uid))
         .map((b) => ({
           uid: b.uid as string,
           name: cleanText(b.name, 20, 'Usuário'),
@@ -374,10 +432,17 @@ export function sanitizeCustomMessage(
       const seats = [...new Set(m.seats.filter((s): s is number => Number.isInteger(s) && s >= 0 && s <= 14))].slice(0, 15);
       return { kind: 'locked-seats', seats };
     }
+    case 'room-unban':
+      return isValidUid(m.uid) && m.uid !== '1' ? { kind: 'room-unban', uid: m.uid } : null;
     case 'room-mute':
-      return isValidUid(m.uid) && m.uid !== '1' && typeof m.muted === 'boolean'
+      return isValidUid(m.uid) && m.uid !== '1' && !hostProtected(m.uid) && typeof m.muted === 'boolean'
         ? { kind: 'room-mute', uid: m.uid, muted: m.muted }
         : null;
+    case 'room-mutes': {
+      if (!Array.isArray(m.uids)) return null;
+      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1' && !hostProtected(u)))].slice(0, 100);
+      return { kind: 'room-mutes', uids };
+    }
     case 'stage-mode':
       return typeof m.inviteOnly === 'boolean' ? { kind: 'stage-mode', inviteOnly: m.inviteOnly } : null;
     case 'ludo-state': {
@@ -400,17 +465,49 @@ export function sanitizeCustomMessage(
     case 'ludo-close':
       return { kind: 'ludo-close' };
     case 'lucky-bag': {
-      const total = boundedInt(m.total, 1, 100_000);
-      const parts = boundedInt(m.parts, 1, 100);
+      // Teto da interface (opções da tela: 100/500/1.000 ouros, até
+      // 10 partes). Antes aceitava 100.000 e o resultado forjado
+      // cunhava ouro na conta de quem recebia. Prova de débito do
+      // remetente no servidor é Fase 2; aqui só o teto, e na tela
+      // dedupe por saco + teto diário + nunca o próprio remetente.
+      const total = boundedInt(m.total, 1, 1000);
+      const parts = boundedInt(m.parts, 1, 10);
       if (total === null || parts === null || parts > total) return null;
-      return { kind: 'lucky-bag', id: cleanId(m.id), fromUid: senderUid, fromName: name, total, parts };
+      if (typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(m.id)) return null;
+      // Partes pré-comprometidas (lote 3): a divisão nasce com o saco e
+      // soma exatamente o total. Se quem mandou sair, um sucessor
+      // determinístico distribui ESTAS partes — resultado garantido
+      // sem inventar valor. Saco de cliente antigo (sem shares) ainda
+      // vale, distribuído só por quem mandou.
+      let shares: number[] | undefined;
+      if (typeof m.shares !== 'undefined') {
+        if (!Array.isArray(m.shares) || m.shares.length !== parts) return null;
+        if (!m.shares.every((v) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= total)) return null;
+        if ((m.shares as number[]).reduce((a, b) => a + b, 0) !== total) return null;
+        shares = [...(m.shares as number[])];
+      }
+      const nowMs = Date.now();
+      const expiresAt = boundedNum(m.expiresAt, nowMs - 5 * 60_000, nowMs + 10 * 60_000) ?? nowMs + 90_000;
+      return { kind: 'lucky-bag', id: m.id, fromUid: senderUid, fromName: name, total, parts, shares, expiresAt };
     }
     case 'lucky-grab':
-      return { kind: 'lucky-grab', bagId: cleanId(m.bagId), uid: senderUid, name };
+      return typeof m.bagId === 'string' && /^[A-Za-z0-9_-]{6,64}$/.test(m.bagId)
+        ? { kind: 'lucky-grab', bagId: m.bagId, uid: senderUid, name }
+        : null;
     case 'lucky-result': {
-      const amount = boundedInt(m.amount, 1, 100_000);
+      // Resultado nunca passa do maior saco da interface (1.000); a
+      // tela ainda confere saco vigente, total do saco, remetente
+      // diferente de quem credita e que a pessoa pegou o saco.
+      const amount = boundedInt(m.amount, 1, 1000);
       if (amount === null || !isValidUid(m.uid)) return null;
-      return { kind: 'lucky-result', bagId: cleanId(m.bagId), uid: m.uid, amount };
+      if (typeof m.bagId !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(m.bagId)) return null;
+      const shareIndex = boundedInt(m.shareIndex, 0, 9);
+      return { kind: 'lucky-result', bagId: m.bagId, uid: m.uid, amount, shareIndex: shareIndex ?? undefined };
+    }
+    case 'lucky-expired': {
+      const refunded = boundedInt(m.refunded, 0, 1000);
+      if (refunded === null || typeof m.bagId !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(m.bagId)) return null;
+      return { kind: 'lucky-expired', bagId: m.bagId, refunded };
     }
     case 'lucky-return': {
       // Celebração do retorno fixo Lucky: só os 3 presentes, valor
@@ -425,4 +522,23 @@ export function sanitizeCustomMessage(
     default:
       return null;
   }
+}
+
+/**
+ * Autorização do estado da sala no recebimento (lote 2): formato
+ * válido não basta — quem mandou precisa ter poder sobre aquele
+ * estado. Só-convidados/mutados/lista negra/cadeiras trancadas/
+ * cinema/PK: dono, admin ou UID 1. Nº de cadeiras/tema/admins/Ludo:
+ * só dono ou UID 1. A regra mora em roomModeration (mesma para tela,
+ * SDK e motores); aqui ela é aplicada junto da validação do wire.
+ * Admin cuja lista ainda não chegou para o receptor é descartado
+ * nesta rodada e aceito na retransmissão seguinte (8 s), quando a
+ * lista de admins do dono já tiver chegado.
+ */
+export function isCustomSenderAuthorized(
+  kind: string,
+  senderUid: string,
+  auth: RoomAuthority,
+): boolean {
+  return isRoomStateSenderAuthorized(kind, senderUid, auth);
 }

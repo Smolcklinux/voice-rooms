@@ -53,7 +53,7 @@ import { useAdminPanelAccess } from '../lib/admin';
 interface EuTabProps {
   profile: Profile;
   onProfileChange: (p: Profile) => void;
-  onAwardXp: (n: number) => void;
+  onAwardXp: (n: number) => number | null;
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
   /** Vai para a aba Momento (atalho "Momento" da grade). */
@@ -605,7 +605,7 @@ export default function EuTab({
               <Icon name="bell" size={20} className="text-mist" />
               <span className="flex-1">
                 <span className="block font-bold text-paper">Não perturbe</span>
-                <span className="block text-sm text-faint/70">{localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1' ? 'Ativado — sem aviso de mensagem nova' : 'Desativado'}</span>
+                <span className="block text-sm text-faint/70">{localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1' ? 'Ativado — sem aviso de mensagem nova e sem tocar chamada (fica registrada como perdida)' : 'Desativado — mensagens e chamadas avisam normalmente'}</span>
               </span>
             </button>
             <button
@@ -941,7 +941,7 @@ export default function EuTab({
               <p>
                 <span className="font-bold text-paper">Como mando presentes?</span>
                 <br />
-                Dentro da sala, toque no presente e escolha um. Presentes usam moedas.
+                Dentro da sala, toque no presente e escolha um. Presentes da sala custam cristais; ouros são para a loja do pet, renovação de moldura e jogos.
               </p>
             </div>
             <label className="mt-4 block px-2 text-xs font-bold text-faint/70">
@@ -986,13 +986,12 @@ export default function EuTab({
             {cp ? (
               <p className="px-2 text-sm leading-relaxed text-faint/80">
                 Seu CP é <span className="font-bold text-paper">{cp.name}</span> — quem mais enviou
-                presentes para você ({cp.total.toLocaleString('pt-BR')} moedas). O trono de parceiro
-                da sua sala é dele.
+                presentes para você ({cp.total.toLocaleString('pt-BR')} cristais em presentes).
               </p>
             ) : (
               <p className="px-2 text-sm leading-relaxed text-faint/80">
-                Você ainda não tem um CP. Seu parceiro será quem mais enviar presentes para você —
-                ele ocupa o trono de parceiro da sua sala.
+                Você ainda não tem um CP. Seu parceiro será quem mais enviar presentes para você
+                nas salas.
               </p>
             )}
             <button

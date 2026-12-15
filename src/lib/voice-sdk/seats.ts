@@ -1,4 +1,5 @@
 import { getSupabase, uniqueChannelTopic } from '../supabase';
+import { canInviteToSeat, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
 import { isAppOwner } from '../staff';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
@@ -40,12 +41,22 @@ export interface SeatStoreOptions {
   onInviteDeclined?: (uid: string, name: string) => void;
   /** Envia um sinal de assento pelo motor (salas só locais). */
   sendSignal: (msg: SeatSignal) => void;
-  /** Assentos 0-7 ocupados agora (para escolher o primeiro livre). */
+  /** Assentos 0-14 ocupados agora (para escolher o primeiro livre). */
   occupiedSeats: () => number[];
-  /** Assentos 0-7 trancados pelo host. */
+  /** Assentos 0-14 trancados pelo host. */
   lockedSeats: () => number[];
   /** Dono/admin da sala (ou UID 1) pode convidar — não só o dono. */
   canInvite?: () => boolean;
+  /** UID do dono da sala (cadeira 0 e proteção do dono). */
+  hostUid?: string;
+  /** Admins nomeados conhecidos agora (conferência do convite). */
+  roomAdminUids?: () => string[];
+  /** A lista de admins já chegou nesta sessão? */
+  adminsKnown?: () => boolean;
+  /** Nº de cadeiras da sala agora (4/8/12/15). */
+  seatCount?: () => number;
+  /** Eu posso moderar (dono/admin/UID 1)? Aprovar/recusar/convite. */
+  canModerate?: () => boolean;
 }
 
 interface SeatRequestRow {
@@ -70,12 +81,52 @@ interface MemberRow {
   seat: number | null;
 }
 
-export function firstFreeSeat(occupied: number[], locked: number[]): number | null {
+/**
+ * Índices de cadeira da sala: 0 = dono, 1..14 = demais. Sala de até
+ * 15 cadeiras NO TOTAL (opções 4/8/12/15), então o índice máximo é
+ * 14 — mesmo limite do cadeado/convite no wire e do firstFreeSeat.
+ * A migração 025 limitava o banco a 0..7 e zerava cadeira 8+; a 047
+ * (preparada, aguardando aprovação) sobe o banco para 0..14.
+ */
+export const MAX_SEAT_INDEX = 14;
+
+export function isStageSeat(seat: unknown): seat is number {
+  return Number.isInteger(seat) && (seat as number) >= 0 && (seat as number) <= MAX_SEAT_INDEX;
+}
+
+/** Teto de reparos da cadeira sem confirmação do banco (sem loop). */
+export const SEAT_REPAIR_MAX_ATTEMPTS = 6;
+/** Espera entre reparos: 5s, 15s, 45s, 2min, 5min (depois para). */
+export const SEAT_REPAIR_BACKOFF_MS = [5_000, 15_000, 45_000, 120_000, 300_000];
+
+export function firstFreeSeat(
+  occupied: number[],
+  locked: number[],
+  maxSeat: number = MAX_SEAT_INDEX,
+): number | null {
   // Cadeira 0 é a do dono: nunca entra na escolha automática.
-  for (let seat = 1; seat < 15; seat++) {
+  const top = Math.min(MAX_SEAT_INDEX, maxSeat);
+  for (let seat = 1; seat <= top; seat++) {
     if (!occupied.includes(seat) && !locked.includes(seat)) return seat;
   }
   return null;
+}
+
+/**
+ * Corrida sair/reentrar rápido: a limpeza da cadeira da sessão
+ * anterior é assíncrona e podia pousar DEPOIS de a sessão nova já
+ * ter sentado, apagando a presença nova no banco. Cada subida marca
+ * a reivindicação (sala+uid -> instante); a limpeza atrasada só
+ * apaga se nenhuma reivindicação mais nova apareceu.
+ */
+const seatClaims = new Map<string, number>();
+
+export function markSeatClaim(roomKey: string, uid: string): void {
+  seatClaims.set(`${roomKey}:${uid}`, Date.now());
+}
+
+export function seatClaimIsNewer(roomKey: string, uid: string, since: number): boolean {
+  return (seatClaims.get(`${roomKey}:${uid}`) ?? 0) > since;
 }
 
 export class SeatStore {
@@ -97,6 +148,24 @@ export class SeatStore {
   /** Limpeza externa de cadeira alheia aguardando confirmação (carência). */
   private pendingSeatClears = new Map<string, number>();
   private stopped = false;
+  /**
+   * Reparo da minha cadeira com teto e backoff (crítico 2026-12-14):
+   * com o banco zerando cadeira 8+ (migração 025), cada reparo gerava
+   * um UPDATE que o banco zerava de novo, o Realtime devolvia null e
+   * disparava outro reparo — loop de escrita. Agora são no máximo
+   * SEAT_REPAIR_MAX_ATTEMPTS tentativas sem confirmação, espaçadas
+   * por SEAT_REPAIR_BACKOFF_MS; confirmação do banco (eco com minha cadeira)
+   * ou troca de cadeira zera a contagem. A cadeira local continua
+   * valendo na tela/áudio mesmo se o banco recusar.
+   */
+  private repairAttempts = 0;
+  private repairNextAt = 0;
+  private repairInFlight = false;
+
+  private resetSeatRepair(): void {
+    this.repairAttempts = 0;
+    this.repairNextAt = 0;
+  }
 
   constructor(opts: SeatStoreOptions) {
     this.opts = opts;
@@ -110,6 +179,23 @@ export class SeatStore {
     this.inviteTimer = window.setInterval(() => this.pruneExpiredInvites(), 5_000);
   }
 
+  private authority(): RoomAuthority {
+    return {
+      hostUid: this.opts.hostUid,
+      adminUids: this.opts.roomAdminUids?.() ?? [],
+      adminsKnown: this.opts.adminsKnown?.() ?? false,
+    };
+  }
+
+  private canModerateNow(): boolean {
+    return this.opts.isHost || (this.opts.canModerate?.() ?? false) || isAppOwner(this.opts.profile.uid);
+  }
+
+  /** Cadeiras ocupadas segundo o SeatStore (banco/sinais), sem snapshot. */
+  occupiedSeatList(): number[] {
+    return [...this.seatByUid.values()].filter((v): v is number => v !== null);
+  }
+
   async start(): Promise<void> {
     if (!this.useSupabase) return;
     const sb = getSupabase();
@@ -121,17 +207,19 @@ export class SeatStore {
         sb.from('room_members').select('uid,seat').eq('room_id', roomId),
         sb.from('seat_invites').select('id,uid,display_name,seat,invited_by_uid,invited_by_name,created_at').eq('room_id', roomId).eq('status', 'pending'),
       ]);
+      // Saiu durante a conexão: nada de canal/estado fantasma.
+      if (this.stopped) return;
       for (const r of (reqs ?? []) as SeatRequestRow[]) {
         this.requests.push({
           uid: String(r.uid),
           name: r.display_name,
           color: '#a855f7',
-          seat: r.requested_seat,
+          seat: isStageSeat(r.requested_seat) ? r.requested_seat : null,
           at: new Date(r.created_at).getTime(),
         });
       }
       for (const m of (members ?? []) as MemberRow[]) {
-        this.seatByUid.set(String(m.uid), m.seat);
+        this.seatByUid.set(String(m.uid), isStageSeat(m.seat) ? m.seat : null);
       }
       for (const v of (invs ?? []) as SeatInviteRow[]) {
         const inv: SeatInvite = {
@@ -139,7 +227,7 @@ export class SeatStore {
           uid: String(v.uid),
           name: v.display_name,
           color: '#a855f7',
-          seat: v.seat,
+          seat: isStageSeat(v.seat) ? v.seat : null,
           fromUid: String(v.invited_by_uid),
           fromName: v.invited_by_name,
           at: new Date(v.created_at).getTime(),
@@ -161,6 +249,7 @@ export class SeatStore {
         void this.clearMySeatRow();
       }
       this.opts.onChange();
+      if (this.stopped) return;
 
       this.channel = sb
         .channel(uniqueChannelTopic(`fallou-seats-${this.opts.roomCode}`))
@@ -193,7 +282,15 @@ export class SeatStore {
     if (this.inviteTimer !== null) window.clearInterval(this.inviteTimer);
     // Sair da sala limpa minha cadeira/convites/pedido na origem: nada
     // de presença fantasma nem cadeira velha esperando na próxima sala.
-    void this.clearMySeatRow();
+    // A limpeza espera um respiro e desiste se eu já reentrei e sentei
+    // de novo (corrida sair/reentrar não apaga a presença nova).
+    const leftAt = Date.now();
+    const roomKey = this.opts.roomDbId ?? this.opts.roomCode;
+    window.setTimeout(() => {
+      if (!seatClaimIsNewer(roomKey, this.opts.profile.uid, leftAt)) {
+        void this.clearMySeatRow();
+      }
+    }, 800);
     if (this.useSupabase) {
       const sb = getSupabase();
       const roomId = this.opts.roomDbId;
@@ -210,6 +307,7 @@ export class SeatStore {
     this.seatByUid.clear();
     this.mySeat = null;
     this.myPending = false;
+    this.resetSeatRepair();
     try {
       this.channel?.unsubscribe();
     } catch {
@@ -262,7 +360,7 @@ export class SeatStore {
             room_id: roomId,
             uid: Number(this.opts.profile.uid),
             display_name: this.opts.profile.name,
-            requested_seat: seat ?? null,
+            requested_seat: isStageSeat(seat) ? seat : null,
           });
           if (error) throw error;
           return;
@@ -285,8 +383,9 @@ export class SeatStore {
    * (o SDK já escolheu o primeiro livre); sem ele, escolhe aqui.
    */
   async approve(uid: string, seatHint?: number): Promise<void> {
-    if (!this.opts.isHost) return;
-    const seat = (seatHint && seatHint > 0 ? seatHint : null) ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats());
+    if (!this.canModerateNow()) return;
+    const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
+    const seat = (isStageSeat(seatHint) && seatHint > 0 && seatHint <= maxSeat ? seatHint : null) ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats(), maxSeat);
     if (seat === null) {
       await this.reject(uid);
       return;
@@ -324,7 +423,7 @@ export class SeatStore {
 
   /** O host recusa o pedido. */
   async reject(uid: string): Promise<void> {
-    if (!this.opts.isHost) return;
+    if (!this.canModerateNow()) return;
     if (isAppOwner(uid)) return; // pedido do UID 1 nunca é recusado (imunidade)
     this.requests = this.requests.filter((r) => r.uid !== uid);
     this.opts.onChange();
@@ -352,13 +451,20 @@ export class SeatStore {
   ): Promise<void> {
     if (!this.opts.isHost && !this.opts.canInvite?.()) return;
     if (this.sentInvites.some((v) => v.uid === target.uid)) return;
+    // Cadeira do dono só o dono/UID 1 convidam para ela; cadeira fora
+    // do tamanho da sala não é oferecida (convite genérico no lugar).
+    const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
+    let offeredSeat = isStageSeat(seat) && seat <= maxSeat ? seat : null;
+    if (offeredSeat === 0 && !canInviteToSeat(this.opts.profile.uid, 0, this.authority()) && !this.opts.isHost) {
+      offeredSeat = null;
+    }
     const inv: SeatInvite = {
       id: `local-${Date.now()}`,
       uid: target.uid,
       name: target.name,
       avatarUrl: target.avatarUrl,
       color: target.color,
-      seat: seat ?? null,
+      seat: offeredSeat,
       fromUid: this.opts.profile.uid,
       fromName: this.opts.profile.name,
       at: Date.now(),
@@ -375,7 +481,7 @@ export class SeatStore {
               room_id: roomId,
               uid: Number(target.uid),
               display_name: target.name,
-              seat: seat ?? null,
+              seat: offeredSeat,
               invited_by_uid: Number(this.opts.profile.uid),
               invited_by_name: this.opts.profile.name,
               status: 'pending',
@@ -398,26 +504,47 @@ export class SeatStore {
       name: target.name,
       avatarUrl: target.avatarUrl,
       color: target.color,
-      seat: seat ?? null,
+      seat: offeredSeat,
       fromUid: this.opts.profile.uid,
       fromName: this.opts.profile.name,
     });
   }
 
   /**
-   * Aceito o convite do host: subo na cadeira oferecida (ou na primeira
-   * livre, se ela já foi ocupada). null = palco cheio, não deu para subir.
+   * Aceito o convite: conferido no aceite (lote 2) — quem convidou
+   * tinha poder (dono/admin/UID 1; cadeira do dono só dono/UID 1),
+   * convite não venceu e a cadeira é válida/livre dentro do tamanho
+   * da sala. Cadeira convidada vale mesmo trancada (convite explícito
+   * abre o cadeado dela); ocupada/inválida cai para outra livre com
+   * `moved` para a tela avisar; sem cadeira livre, palco cheio.
    */
-  async acceptInvite(id: string): Promise<number | null> {
+  async acceptInvite(
+    id: string,
+  ): Promise<{ ok: true; seat: number; moved: boolean } | { ok: false; reason: 'full' | 'invalid' }> {
     const inv = this.invites.find((v) => v.id === id);
-    if (!inv) return null;
-    const occupied = this.opts.occupiedSeats();
-    const locked = this.opts.lockedSeats();
-    // Cadeira convidada vale mesmo trancada ou sendo a do dono: quem
-    // convidou foi o dono/admin. Só não vale se já ocuparam.
-    let seat = inv.seat !== null && !occupied.includes(inv.seat) ? inv.seat : null;
-    if (seat === null) seat = firstFreeSeat(occupied, locked);
-    if (seat === null) return null;
+    if (!inv) return { ok: false, reason: 'invalid' };
+    if (Date.now() - inv.at >= 60_000) {
+      this.invites = this.invites.filter((v) => v.id !== id);
+      this.opts.onChange();
+      return { ok: false, reason: 'invalid' };
+    }
+    if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority()) && !(this.opts.isHost && inv.fromUid === this.opts.profile.uid)) {
+      // Convite sem poder (comum forjado, admin na cadeira do dono):
+      // não sobe, e o convite some para não ficar tentando.
+      this.invites = this.invites.filter((v) => v.id !== id);
+      this.opts.onChange();
+      return { ok: false, reason: 'invalid' };
+    }
+    const occupied = [...new Set([...this.opts.occupiedSeats(), ...this.occupiedSeatList()])];
+    const { seat, moved } = resolveSeatChoice({
+      wanted: inv.seat,
+      occupied,
+      locked: this.opts.lockedSeats(),
+      seatCount: this.opts.seatCount?.() ?? 15,
+      explicitInvite: inv.seat !== null,
+      canUseLocked: isAppOwner(this.opts.profile.uid),
+    });
+    if (seat === null) return { ok: false, reason: 'full' };
     this.invites = this.invites.filter((v) => v.id !== id);
     this.opts.onChange();
     if (this.useSupabase) {
@@ -436,7 +563,7 @@ export class SeatStore {
     // setMySeat só chama onGranted quando havia um pedido pendente; no
     // convite, subo direto aqui (o motor pede o microfone neste momento).
     this.opts.onGranted(seat);
-    return seat;
+    return { ok: true, seat, moved };
   }
 
   /** Recuso o convite do host para a cadeira (fico na plateia). */
@@ -461,7 +588,7 @@ export class SeatStore {
 
   /** O host cancela um convite enviado que ainda aguarda resposta. */
   async cancelInvite(uid: string): Promise<void> {
-    if (!this.opts.isHost && !this.opts.canInvite?.()) return;
+    if (!this.canModerateNow() && !this.opts.canInvite?.()) return;
     const inv = this.sentInvites.find((v) => v.uid === uid);
     if (!inv) return;
     this.sentInvites = this.sentInvites.filter((v) => v.uid !== uid);
@@ -484,6 +611,7 @@ export class SeatStore {
   async leaveSeat(): Promise<void> {
     if (this.mySeat === null) return;
     this.mySeat = null;
+    this.resetSeatRepair();
     this.opts.onChange();
     if (this.useSupabase) {
       const sb = getSupabase();
@@ -504,9 +632,12 @@ export class SeatStore {
 
   /** Meu assento, vindo do motor (PeerJS): espelha no Supabase. */
   async setMySeat(seat: number | null): Promise<void> {
+    if (seat !== null && !isStageSeat(seat)) return;
     if (this.mySeat === seat) return;
     const wasPending = this.myPending;
     this.mySeat = seat;
+    if (seat !== null) markSeatClaim(this.opts.roomDbId ?? this.opts.roomCode, this.opts.profile.uid);
+    this.resetSeatRepair();
     this.myPending = false;
     this.seatByUid.set(this.opts.profile.uid, seat);
     this.opts.onChange();
@@ -528,20 +659,36 @@ export class SeatStore {
     if (seat !== null && wasPending) this.opts.onGranted(seat);
   }
 
-  /** Reescreve meu assento na linha (reparo da imunidade do UID 1). */
+  /**
+   * Reescreve meu assento na linha (reparo da imunidade do UID 1 e de
+   * queda fantasma), com teto e backoff: sem confirmação do banco,
+   * no máximo SEAT_REPAIR_MAX_ATTEMPTS tentativas espaçadas — nunca
+   * loop de escrita contra um banco que zera a cadeira (025 até a
+   * 047 ser aplicada). Confirmação/troca de cadeira zera a contagem.
+   */
   private async repairMySeatRow(): Promise<void> {
-    if (!this.useSupabase || this.mySeat === null) return;
+    if (this.stopped || !this.useSupabase || this.mySeat === null || this.repairInFlight) return;
+    if (this.repairAttempts >= SEAT_REPAIR_MAX_ATTEMPTS) return;
+    const now = Date.now();
+    if (now < this.repairNextAt) return;
     const sb = getSupabase();
     const roomId = this.opts.roomDbId;
     if (!sb || !roomId) return;
+    const seat = this.mySeat;
+    this.repairInFlight = true;
+    this.repairAttempts += 1;
+    const backoff = SEAT_REPAIR_BACKOFF_MS[Math.min(this.repairAttempts - 1, SEAT_REPAIR_BACKOFF_MS.length - 1)];
+    this.repairNextAt = now + backoff;
     try {
       await sb
         .from('room_members')
-        .update({ seat: this.mySeat, is_speaker: true })
+        .update({ seat, is_speaker: true })
         .eq('room_id', roomId)
         .eq('uid', Number(this.opts.profile.uid));
     } catch {
       // ignora — o assento local continua valendo na tela e no áudio
+    } finally {
+      this.repairInFlight = false;
     }
   }
 
@@ -550,6 +697,17 @@ export class SeatStore {
     // O assento do UID 1 só é escrito pelo aparelho dele: espelho de
     // terceiro nunca rebaixa/move o dono do app no banco.
     if (isAppOwner(uid)) return;
+    // Dono da sala protegido: admin não limpa/move a cadeira do dono
+    // no banco (só o UID 1, ou o próprio dono pelo aparelho dele).
+    if (
+      this.opts.hostUid &&
+      uid === this.opts.hostUid &&
+      !this.opts.isHost &&
+      !isAppOwner(this.opts.profile.uid)
+    ) {
+      return;
+    }
+    if (seat !== null && !isStageSeat(seat)) return;
     if (this.seatByUid.get(uid) === seat) return;
     this.seatByUid.set(uid, seat);
     this.opts.onChange();
@@ -608,6 +766,9 @@ export class SeatStore {
     if (msg.type === 'seat-invite') {
       // O host me convidou para uma cadeira — decido aceitar ou recusar.
       if (msg.uid !== this.opts.profile.uid) return;
+      // Convite de quem comprovadamente não tem poder nem aparece
+      // (a conferência final é no aceite, em acceptInvite).
+      if (!inviteAuthorityOk(msg.fromUid, msg.seat, this.authority())) return;
       // O mesmo convite pode chegar pelo Realtime e pelo motor: 1 só por host.
       if (this.invites.some((v) => v.fromUid === msg.fromUid)) return;
       this.invites.push({
@@ -616,7 +777,7 @@ export class SeatStore {
         name: msg.name,
         avatarUrl: msg.avatarUrl,
         color: msg.color,
-        seat: msg.seat,
+        seat: isStageSeat(msg.seat) ? msg.seat : null,
         fromUid: msg.fromUid,
         fromName: msg.fromName,
         at: Date.now(),
@@ -625,21 +786,44 @@ export class SeatStore {
       return;
     }
     if (msg.type === 'seat-invite-accepted') {
-      // Só o host recebe: o convidado aceitou (e já subiu ou vai subir).
-      if (!this.opts.isHost) return;
+      // Dono/admin recebe: o convidado aceitou (e já subiu ou vai subir).
+      if (!this.canModerateNow()) return;
       this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
-      if (msg.seat !== null && msg.seat !== undefined) {
+      if (isStageSeat(msg.seat)) {
         this.seatByUid.set(msg.uid, msg.seat);
       }
       this.opts.onChange();
       return;
     }
     if (msg.type === 'seat-invite-declined') {
-      if (!this.opts.isHost) return;
+      if (!this.canModerateNow()) return;
       const inv = this.sentInvites.find((v) => v.uid === msg.uid);
       this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
       this.opts.onChange();
       if (inv) this.opts.onInviteDeclined?.(inv.uid, inv.name);
+      return;
+    }
+    if (msg.type === 'seat-cleared') {
+      // Descida/expulsão/lock de cadeira ocupada: a cadeira limpa para
+      // todo mundo na hora (salas só locais; com banco, o Realtime
+      // confirma). UID 1 e dono protegido nunca são limpos por sinal.
+      if (isAppOwner(msg.uid)) return;
+      if (
+        this.opts.hostUid &&
+        msg.uid === this.opts.hostUid &&
+        !isAppOwner(this.opts.profile.uid)
+      ) {
+        return;
+      }
+      if (msg.uid === this.opts.profile.uid) {
+        // Minha descida de verdade chega pelo onRemovedFromStage do
+        // motor; aqui só espelho o mapa para a tela não me manter sentado.
+        this.seatByUid.set(msg.uid, null);
+        this.opts.onChange();
+        return;
+      }
+      this.seatByUid.set(msg.uid, null);
+      this.opts.onChange();
       return;
     }
     if (msg.type === 'seat-invite-cancelled') {
@@ -650,7 +834,9 @@ export class SeatStore {
     }
     if (msg.uid !== this.opts.profile.uid) return;
     if (msg.type === 'seat-approved') {
+      if (!isStageSeat(msg.seat)) return;
       this.mySeat = msg.seat;
+      this.resetSeatRepair();
       this.myPending = false;
       this.seatByUid.set(msg.uid, msg.seat);
       this.opts.onChange();
@@ -673,7 +859,7 @@ export class SeatStore {
         uid: String(row.uid),
         name: row.display_name,
         color: '#a855f7',
-        seat: row.seat,
+        seat: isStageSeat(row.seat) ? row.seat : null,
         fromUid: String(row.invited_by_uid),
         fromName: row.invited_by_name,
         at: new Date(row.created_at).getTime(),
@@ -682,6 +868,7 @@ export class SeatStore {
       // troca o id pelo da linha, em vez de duplicar.
       const dup = this.invites.findIndex((v) => v.uid === inv.uid && v.fromUid === inv.fromUid);
       if (inv.uid === this.opts.profile.uid) {
+        if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority())) return;
         if (dup >= 0) this.invites[dup] = { ...this.invites[dup], id: inv.id, seat: inv.seat };
         else this.invites.push(inv);
         this.opts.onChange();
@@ -713,7 +900,7 @@ export class SeatStore {
           uid: String(row.uid),
           name: row.display_name,
           color: '#a855f7',
-          seat: row.requested_seat ?? null,
+          seat: isStageSeat(row.requested_seat) ? row.requested_seat : null,
           at: new Date(row.created_at).getTime(),
         });
         this.opts.onChange();
@@ -752,6 +939,9 @@ export class SeatStore {
     if (this.stopped) return;
     if (payload.eventType !== 'INSERT' && payload.eventType !== 'UPDATE') return;
     const row = payload.new as MemberRow;
+    // Cadeira fora de 0..14 no banco não é palco: trata como plateia
+    // (e, sendo a minha, dispara o reparo com teto/backoff abaixo).
+    const rowSeat = isStageSeat(row.seat) ? row.seat : null;
     const uid = String(row.uid);
     const prev = this.seatByUid.get(uid) ?? null;
     if (uid !== this.opts.profile.uid) {
@@ -762,7 +952,7 @@ export class SeatStore {
       // voltar dentro da carência, a limpeza é cancelada e ninguém
       // vê a pessoa cair. Descida de verdade continua valendo — só
       // aparece alguns segundos depois.
-      if (row.seat === null && prev !== null) {
+      if (rowSeat === null && prev !== null) {
         if (!this.pendingSeatClears.has(uid)) {
           const timer = window.setTimeout(() => {
             this.pendingSeatClears.delete(uid);
@@ -779,11 +969,11 @@ export class SeatStore {
         window.clearTimeout(pending);
         this.pendingSeatClears.delete(uid);
       }
-      this.seatByUid.set(uid, row.seat);
-      if (prev !== row.seat) this.opts.onChange();
+      this.seatByUid.set(uid, rowSeat);
+      if (prev !== rowSeat) this.opts.onChange();
       return;
     }
-    this.seatByUid.set(uid, row.seat);
+    this.seatByUid.set(uid, rowSeat);
     // Assento chegou para mim sem eu ter pedido para subir: é assento
     // velho de sessão anterior (o app fechado sem sair limpo deixa a
     // linha com seat no banco). Nunca me puxa para o palco sozinho —
@@ -796,24 +986,26 @@ export class SeatStore {
     // mudam mySeat antes da escrita, então o eco do Realtime bate com
     // mySeat e não cai aqui. A migração 023 barra a escrita na origem;
     // isto protege enquanto ela não é aplicada.
-    if (this.mySeat !== null && row.seat !== this.mySeat) {
+    if (this.mySeat !== null && rowSeat !== this.mySeat) {
       this.seatByUid.set(uid, this.mySeat);
       void this.repairMySeatRow();
       return;
     }
+    // Banco confirmou minha cadeira: reparo volta ao início.
+    if (this.mySeat !== null && rowSeat === this.mySeat) this.resetSeatRepair();
     const wasPending = this.myPending;
-    if (row.seat !== null && !wasPending && this.mySeat === null) {
+    if (rowSeat !== null && !wasPending && this.mySeat === null) {
       this.seatByUid.set(uid, null);
       void this.clearMySeatRow();
       if (prev !== null) this.opts.onChange();
       return;
     }
-    this.mySeat = row.seat;
-    if (row.seat !== null) this.myPending = false;
-    if (prev !== row.seat) this.opts.onChange();
+    this.mySeat = rowSeat;
+    if (rowSeat !== null) this.myPending = false;
+    if (prev !== rowSeat) this.opts.onChange();
     // Assento chegou: subo no palco (com microfone) — mesmo que o pedido
     // já tenha sido dado como negado por uma entrega fora de ordem do
     // Realtime, ou que a aprovação tenha vindo de outro caminho.
-    if (row.seat !== null && prev !== row.seat && wasPending) this.opts.onGranted(row.seat);
+    if (rowSeat !== null && prev !== rowSeat && wasPending) this.opts.onGranted(rowSeat);
   }
 }

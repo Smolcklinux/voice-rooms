@@ -15,6 +15,7 @@ import {
 } from '../lib/invite';
 import { AvatarBadge, Icon } from './icons';
 import Pet from './Pet';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 
 /**
  * Selo + medalha Fallou Star (SVG próprio): estrela dourada com fitas,
@@ -107,15 +108,29 @@ export default function InvitePanel({
   profile: Profile;
   onClose: () => void;
 }) {
-  const [, showToast] = useToast();
+  const [toast, showToast] = useToast(4200);
   const [progress, setProgress] = useState<InviteProgress | null>(null);
   const [opening, setOpening] = useState(0);
   const [justOpened, setJustOpened] = useState(0);
+  // Feedback fixo na tela (não só toast): copiar, compartilhar e baú
+  // sempre deixam uma mensagem visível até a próxima ação.
+  const [feedback, setFeedback] = useState('');
+  const [party, setParty] = useState<CelebrationData | null>(null);
+  const say = (msg: string) => {
+    setFeedback(msg);
+    showToast(msg);
+  };
 
   useEffect(() => {
     let alive = true;
     void fetchInviteProgress(profile.uid).then((p) => {
-      if (alive) setProgress(p);
+      if (!alive) return;
+      setProgress(p);
+      if (p.recoveredChest) {
+        const chest = INVITE_CHESTS.find((c) => c.n === p.recoveredChest);
+        say(`Baú ${p.recoveredChest} recuperado: ${chest?.rewardLabel ?? 'recompensa'} entrou na sua conta.`);
+        setParty(celebration('crystal', 'Baú recuperado!', chest?.rewardLabel));
+      }
     });
     return () => {
       alive = false;
@@ -130,9 +145,9 @@ export default function InvitePanel({
   const copyLink = async () => {
     try {
       await navigator.clipboard.writeText(link);
-      showToast('Link de convite copiado.');
+      say('Link de convite copiado. Cole onde quiser e mande para os amigos.');
     } catch {
-      showToast('Não consegui copiar. Segure o link para copiar.');
+      say('Não consegui copiar automaticamente. Segure o link acima para copiar.');
     }
   };
 
@@ -146,6 +161,7 @@ export default function InvitePanel({
     }
     try {
       await navigator.share({ title: 'Convite Fallou', text, url: link });
+      say('Convite compartilhado. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.');
     } catch (err) {
       // Cancelar a folha de compartilhar não é erro nem copia nada.
       if ((err as { name?: string })?.name !== 'AbortError') await copyLink();
@@ -155,10 +171,10 @@ export default function InvitePanel({
   const openChest = async (n: number) => {
     if (opening) return;
     setOpening(n);
-    const result = await openInviteChest(n);
+    const result = await openInviteChest(n, profile.uid);
     setOpening(0);
     if (!result.ok) {
-      showToast(result.error);
+      say(result.error);
       return;
     }
     setJustOpened(n);
@@ -171,7 +187,8 @@ export default function InvitePanel({
           }
         : p,
     );
-    showToast(`Baú aberto: ${result.chest.rewardLabel}.`);
+    say(`Baú ${n} aberto: ${result.chest.rewardLabel}. Já entrou na sua conta neste aparelho.`);
+    setParty(celebration(result.chest.crystals ? 'crystal' : 'star', `Baú ${n} aberto!`, result.chest.rewardLabel));
     window.setTimeout(() => setJustOpened(0), 2600);
   };
 
@@ -323,7 +340,27 @@ export default function InvitePanel({
           contas que já existiam não contam. O selo e a medalha Fallou Star valem por
           90 dias a partir da abertura do último baú.
         </p>
+        <p className="mt-2 text-xs leading-relaxed text-amber-300/90">
+          Abra os baús no aparelho que você usa: a recompensa entra na carteira deste
+          aparelho. Se o app fechar bem na hora de abrir, ela entra sozinha quando você
+          voltar a esta tela neste mesmo aparelho; trocando de celular no meio do caminho,
+          o baú já aberto não credita de novo no aparelho novo.
+        </p>
+        {feedback && (
+          <p
+            role="status"
+            className="mt-4 rounded-2xl bg-emerald-500/15 px-4 py-3 text-sm font-bold leading-relaxed text-emerald-200 ring-1 ring-emerald-400/40"
+          >
+            {feedback}
+          </p>
+        )}
       </main>
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
+          {toast}
+        </div>
+      )}
+      <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );
 }

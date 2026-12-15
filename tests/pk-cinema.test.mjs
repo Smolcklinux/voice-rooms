@@ -4,6 +4,7 @@ import assert from 'node:assert';
 const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const logic = read('src/lib/pkCinema.ts');
 const guard = read('src/lib/wireGuard.ts');
+const moderation = read('src/lib/roomModeration.ts');
 const room = read('src/components/RoomView.tsx');
 const player = read('src/components/CinemaPlayer.tsx');
 const types = read('src/lib/types.ts');
@@ -14,13 +15,14 @@ assert.match(logic, /pkLuckyActive\(state, gift\.at\) \? base \* 2 : base/, 'mom
 assert.match(logic, /gift\.toUid === state\.teamA\.uid/, 'pontua para o time do capitão que recebeu');
 assert.match(room, /pkAuthorityRef\.current === pkCur\.id/, 'só a autoridade pontua');
 assert.match(room, /'pk-state'/, 'estado do PK viaja pelo wire');
-assert.match(room, /adminOnly = \[[^\]]*'pk-state'/, 'pk-state só dono/admin');
+assert.match(moderation, /ROOM_STATE_ADMIN_ONLY = \[[^\]]*'pk-state'/, 'pk-state só dono/admin (lote 2: lista em roomModeration)');
+assert.match(room, /isCustomSenderAuthorized\(msg\.kind, senderUid/, 'tela valida remetente do estado');
 assert.match(guard, /sanitizePkState/, 'pk-state sanitizado');
 assert.match(guard, /scoreA === null/, 'placar absurdo descartado');
 
 // Cinema: estado autoritativo, deriva, fila, nocookie sem script externo
 assert.match(types, /interface CinemaState/, 'estado do cinema tipado');
-assert.match(room, /adminOnly = \[[^\]]*'cinema-state'/, 'cinema-state só dono/admin');
+assert.match(moderation, /ROOM_STATE_ADMIN_ONLY = \[[^\]]*'cinema-state'/, 'cinema-state só dono/admin (lote 2)');
 assert.match(guard, /sanitizeCinemaState/, 'cinema-state sanitizado');
 assert.match(player, /youtube-nocookie\.com\/embed/, 'embed nocookie');
 assert.match(player, /enablejsapi=1/, 'postMessage habilitado');
@@ -56,9 +58,9 @@ assert.match(player, /if \(soundRef\.current\) \{\s*\n\s*commandRef\.current\('u
 assert.doesNotMatch(player, /raw\.muted === soundRef\.current/, 'vídeo novo mutado não apaga a escolha de som');
 // 2. room-admins retransmitido por dono/UID 1, só com lista conhecida;
 //    receptor continua descartando quem não é dono/UID 1 (hostOnly).
-assert.match(room, /hostOnly = \[[^\]]*'room-admins'/, 'room-admins só dono/UID 1 no receptor');
+assert.match(moderation, /ROOM_STATE_HOST_ONLY = \[[^\]]*'room-admins'/, 'room-admins só dono/UID 1 no receptor (lote 2)');
 assert.match(room, /roomAdminsKnown/, 'lista conhecida antes de retransmitir');
-assert.match(room, /if \(!isHost && !isAppOwner\(profile\.uid\)\) return;/, 'só dono/UID 1 retransmite admins');
+assert.match(room, /Só o DONO retransmite o estado do dono/, 'só dono retransmite estado do dono (lote 2)');
 assert.match(room, /kind: 'room-admins',\s*\n\s*uids: roomAdminsKey/, 'retransmissão periódica da lista de admins');
 // 3. Posse perto do fim avança/pausa; comum sem controlador pausa no
 //    fim localmente, sem cinema zumbi e sem controle para os outros.
@@ -69,8 +71,9 @@ assert.match(room, /Só restaram comuns e o filme acabou/, 'comum pausa no fim, 
 // 4. UID 1 nunca desce da cadeira pelo Cinema (recebido ou pelo menu).
 assert.match(room, /self\.meta\.seat > 4\) && !isAppOwner\(profile\.uid\)/, 'UID 1 protegido ao receber cinema on');
 assert.equal((room.match(/seat > 4\) && !isAppOwner\(profile\.uid\)/g) ?? []).length >= 2, true, 'UID 1 protegido também no menu');
-// 5. Convite durante o Cinema só oferece as cadeiras visíveis 1-4.
-assert.match(room, /cinemaMode \? \[1, 2, 3, 4\] : \[0, 1, 2, 3, 4, 5, 6, 7\]/, 'convite limitado às cadeiras do Cinema');
+// 5. Convite durante o Cinema só oferece as cadeiras visíveis 1-4;
+// fora dele, todas as cadeiras da sala (lote 1: até 15 no total).
+assert.match(room, /cinemaMode \? \[1, 2, 3, 4\] : Array\.from\(\{ length: seatCount \}/, 'convite limitado às cadeiras do Cinema');
 // Menores: erro pula a fila sem loop; scrub não trava no cancel/blur.
 assert.match(room, /const cinemaPlayerError/, 'erro do player tratado por quem controla');
 assert.match(room, /cinemaErrorHandledRef/, 'erro repetido não queima a fila');

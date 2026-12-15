@@ -1,6 +1,9 @@
 import { getSessionUid, listAccounts } from './auth';
 import { getProfileOnCloud } from './db';
+import { loadLedger } from './economy';
+import { fetchInviteProgress } from './invite';
 import { KEYS, store } from './store';
+import { getSupabase } from './supabase';
 
 /**
  * Exportação dos próprios dados (LGPD, art. 18: acesso e portabilidade).
@@ -9,10 +12,98 @@ import { KEYS, store } from './store';
  * locais, Momento local, relações, denúncias enviadas, tarefas etc.) e,
  * quando há Supabase, o perfil como está na nuvem. O arquivo é gerado
  * no aparelho e baixado pelo navegador — nada é enviado a terceiros.
+ *
+ * Nuvem: além do perfil, busca as linhas do próprio UID nas tabelas do
+ * app (sala, mensagens, DMs, Momento, presentes, tarefas, relações,
+ * bloqueios, denúncias enviadas, convite). O que a RLS não deixar ler
+ * vem marcado como indisponível em vez de fingir que não existe.
+ * Chaves de push (p256dh/auth) nunca entram no arquivo.
  */
+
+interface CloudTableSpec {
+  label: string;
+  table: string;
+  columns: string;
+  filters: [string, string][];
+}
+
+async function fetchCloudData(uid: string): Promise<Record<string, unknown>> {
+  const sb = getSupabase();
+  if (!sb) return { disponivel: false, motivo: 'Sem conexão com a nuvem neste aparelho.' };
+  const n = Number(uid);
+  const specs: CloudTableSpec[] = [
+    { label: 'minhaSala', table: 'rooms', columns: '*', filters: [['owner_uid', String(n)]] },
+    { label: 'mensagensDeSala', table: 'messages', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'presentesEnviados', table: 'gifts_log', columns: '*', filters: [['from_uid', String(n)]] },
+    { label: 'presentesRecebidos', table: 'gifts_log', columns: '*', filters: [['to_uid', String(n)]] },
+    { label: 'momentos', table: 'moments_posts', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'comentariosMomento', table: 'moment_comments', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'curtidasMomento', table: 'moment_likes', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'seguindo', table: 'follows', columns: '*', filters: [['follower_uid', String(n)]] },
+    { label: 'seguidores', table: 'follows', columns: '*', filters: [['following_uid', String(n)]] },
+    { label: 'bloqueados', table: 'blocked_users', columns: '*', filters: [['blocker_uid', String(n)]] },
+    { label: 'apelidosQueDei', table: 'user_remarks', columns: '*', filters: [['owner_uid', String(n)]] },
+    { label: 'tarefasDiarias', table: 'daily_tasks', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'acessorios', table: 'accessories_owned', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'denunciasEnviadas', table: 'reports', columns: '*', filters: [['reporter_uid', String(n)]] },
+    // Só tipos/data da inscrição push — endpoint e chaves ficam fora.
+    { label: 'notificacoesPush', table: 'push_subscriptions', columns: 'types,created_at', filters: [['uid', String(n)]] },
+  ];
+  const out: Record<string, unknown> = { disponivel: true };
+  await Promise.all(
+    specs.map(async (spec) => {
+      try {
+        let query = sb.from(spec.table).select(spec.columns).limit(1000);
+        for (const [col, value] of spec.filters) query = query.eq(col, value);
+        const { data, error } = await query;
+        out[spec.label] = error
+          ? { indisponivel: true, motivo: error.message }
+          : (data ?? []);
+      } catch {
+        out[spec.label] = { indisponivel: true, motivo: 'Falha ao buscar na nuvem.' };
+      }
+    }),
+  );
+  // DMs enviadas e recebidas (duas buscas, sem misturar com terceiros).
+  try {
+    const [sent, received] = await Promise.all([
+      sb.from('direct_messages').select('*').eq('from_uid', n).limit(1000),
+      sb.from('direct_messages').select('*').eq('to_uid', n).limit(1000),
+    ]);
+    out.mensagensPrivadasEnviadas = sent.error
+      ? { indisponivel: true, motivo: sent.error.message }
+      : (sent.data ?? []);
+    out.mensagensPrivadasRecebidas = received.error
+      ? { indisponivel: true, motivo: received.error.message }
+      : (received.data ?? []);
+  } catch {
+    out.mensagensPrivadas = { indisponivel: true, motivo: 'Falha ao buscar na nuvem.' };
+  }
+  // Convide e Ganhe pelo RPC (código, contagem, baús, selo).
+  try {
+    const progress = await fetchInviteProgress(uid);
+    out.convideEGanhe = progress.fromServer
+      ? {
+          codigo: progress.code,
+          convidados: progress.invited,
+          bausAbertos: progress.openedChests,
+          fallouStarAte: progress.starUntil
+            ? new Date(progress.starUntil).toISOString()
+            : null,
+        }
+      : { indisponivel: true, motivo: 'Progresso do convite não veio do servidor.' };
+  } catch {
+    out.convideEGanhe = { indisponivel: true, motivo: 'Falha ao buscar na nuvem.' };
+  }
+  out.limitePorTabela = 1000;
+  return out;
+}
 export async function buildMyDataExport(uid: string): Promise<Record<string, unknown>> {
   const account = listAccounts().find((a) => a.uid === uid);
-  const cloudProfile = await getProfileOnCloud(uid).catch(() => null);
+  const [cloudProfile, cloudData] = await Promise.all([
+    getProfileOnCloud(uid, { allowIncomplete: true }).catch(() => null),
+    fetchCloudData(uid).catch(() => ({ disponivel: false })),
+  ]);
   // Dados locais são por conta: só exporta os da sessão atual.
   const read = (key: string) => (getSessionUid() === uid ? store.getJson<unknown>(key, null) : null);
   return {
@@ -34,7 +125,9 @@ export async function buildMyDataExport(uid: string): Promise<Record<string, unk
         }
       : null,
     perfilNaNuvem: cloudProfile,
+    dadosNaNuvem: cloudData,
     carteira: read(KEYS.wallet),
+    extratoDaCarteira: getSessionUid() === uid ? loadLedger() : null,
     acessorios: read(KEYS.accessories),
     conversasPrivadasLocais: read(KEYS.dmThreads),
     momentosLocais: read(KEYS.moments),

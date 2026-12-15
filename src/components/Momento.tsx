@@ -4,8 +4,9 @@ import type { Profile } from '../lib/types';
 import type { Contact, MomentPost } from '../lib/social';
 import {
   addMomentComment,
-  bumpMomentViews,
   createMoment,
+  deleteOwnMoment,
+  deleteOwnMomentComment,
   ensureMomentLocal,
   followUser,
   isFollowing,
@@ -20,6 +21,7 @@ import { AvatarBadge, Icon } from './icons';
 import { SkeletonList } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
+import Pet from './Pet';
 
 function timeAgo(at: number): string {
   const diff = Date.now() - at;
@@ -39,15 +41,20 @@ export function MomentCard({
   me,
   onLike,
   onOpenUser,
+  onDeleted,
+  onNotice,
 }: {
   post: MomentPost;
   me: Profile;
   onLike: (m: MomentPost) => void;
   onOpenUser?: (c: Contact) => void;
+  onDeleted?: (postId: string) => void;
+  onNotice?: (msg: string) => void;
 }) {
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
   const [comments, setComments] = useState(post.comments);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const isMine = post.uid === me.uid;
 
   // O post pode mudar por fora (curtida, recarga do feed): acompanha os
@@ -56,13 +63,13 @@ export function MomentCard({
     setComments(post.comments);
   }, [post.comments]);
 
-  const sendComment = () => {
+  const sendComment = async () => {
     const text = comment.trim();
     if (!text) return;
     // Post só da nuvem: garante o espelho local antes de comentar, senão
     // o comentário sumia em silêncio (não havia post local para anexar).
     ensureMomentLocal(post);
-    const next = addMomentComment(post.id, {
+    const { post: next, cloudSaved } = await addMomentComment(post.id, {
       id: randomUid(),
       uid: me.uid,
       name: me.name,
@@ -71,6 +78,29 @@ export function MomentCard({
     });
     if (next) setComments(next.comments);
     setComment('');
+    if (!cloudSaved) {
+      onNotice?.('Comentário salvo só neste aparelho — a nuvem não confirmou. Confira a internet.');
+    }
+  };
+
+  const deletePost = async () => {
+    const { cloudDeleted } = await deleteOwnMoment(post, me.uid);
+    onDeleted?.(post.id);
+    onNotice?.(
+      cloudDeleted
+        ? 'Momento apagado.'
+        : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.',
+    );
+  };
+
+  const deleteComment = async (commentId: string) => {
+    const target = comments.find((c) => c.id === commentId);
+    if (!target) return;
+    setComments((cur) => cur.filter((c) => c.id !== commentId));
+    const { cloudDeleted } = await deleteOwnMomentComment(post.id, target, me.uid);
+    if (!cloudDeleted) {
+      onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.');
+    }
   };
 
   return (
@@ -108,7 +138,34 @@ export function MomentCard({
         {!isMine && onOpenUser && (
           <FollowButton uid={post.uid} name={post.authorName} color={post.authorColor} avatarUrl={post.authorAvatarUrl} me={me} />
         )}
+        {isMine && (
+          <button
+            onClick={() => setConfirmDelete((v) => !v)}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-paper/10"
+            aria-label="Apagar meu momento"
+            data-testid={`momento-delete-${post.id}`}
+          >
+            <Icon name="trash" size={17} />
+          </button>
+        )}
       </div>
+      {isMine && confirmDelete && (
+        <div className="mt-3 flex items-center gap-2 rounded-2xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
+          <p className="flex-1 text-sm font-bold text-paper">Apagar este momento?</p>
+          <button
+            onClick={() => setConfirmDelete(false)}
+            className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+          >
+            Cancelar
+          </button>
+          <button
+            onClick={() => void deletePost()}
+            className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+          >
+            Apagar
+          </button>
+        </div>
+      )}
 
       <p className="mt-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{post.text}</p>
       {post.imageUrl && (
@@ -132,10 +189,6 @@ export function MomentCard({
           <Icon name="chat" size={18} />
           {comments.length}
         </button>
-        <span className="flex items-center gap-1.5">
-          <Icon name="eye" size={18} />
-          {post.views}
-        </span>
       </div>
 
       {showComments && (
@@ -144,10 +197,21 @@ export function MomentCard({
             <p className="text-sm text-faint/60">Seja o primeiro a comentar.</p>
           )}
           {comments.map((c) => (
-            <p key={c.id} className="mt-2 text-sm leading-relaxed text-mist">
-              <span className="font-bold text-paper">{displayName(c.uid, c.name)}</span>{' '}
-              <AdminBadges uid={c.uid} size={12} /> {c.text}
-            </p>
+            <div key={c.id} className="mt-2 flex items-start gap-2 text-sm leading-relaxed text-mist">
+              <p className="min-w-0 flex-1">
+                <span className="font-bold text-paper">{displayName(c.uid, c.name)}</span>{' '}
+                <AdminBadges uid={c.uid} size={12} /> {c.text}
+              </p>
+              {c.uid === me.uid && (
+                <button
+                  onClick={() => void deleteComment(c.id)}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-paper/10"
+                  aria-label="Apagar meu comentário"
+                >
+                  <Icon name="trash" size={14} />
+                </button>
+              )}
+            </div>
           ))}
           <div className="mt-3 flex items-center gap-2">
             <input
@@ -156,11 +220,11 @@ export function MomentCard({
               placeholder="Escreva um comentário..."
               className="w-full rounded-full bg-panel2 px-4 py-2.5 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
               onKeyDown={(e) => {
-                if (e.key === 'Enter') sendComment();
+                if (e.key === 'Enter') void sendComment();
               }}
             />
             <button
-              onClick={sendComment}
+              onClick={() => void sendComment()}
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
               aria-label="Enviar comentário"
             >
@@ -230,7 +294,7 @@ export default function Momento({ profile }: { profile: Profile }) {
   const [uploading, setUploading] = useState(false);
   const [toast, showToast] = useToast();
   const [selected, setSelected] = useState<Contact | null>(null);
-  const bumpedRef = useRef(new Set<string>());
+  const [visibleCount, setVisibleCount] = useState(20);
   const cloudConfigured = isCloudinaryConfigured();
 
   const refresh = () => {
@@ -242,17 +306,21 @@ export default function Momento({ profile }: { profile: Profile }) {
 
   useEffect(() => {
     refresh();
+    // Momento aberto atualiza sozinho: polling leve a cada 30 s e ao
+    // voltar para a aba (post/curtida/comentário novo sem reabrir).
+    const poll = window.setInterval(() => {
+      if (!document.hidden) refresh();
+    }, 30000);
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-
-  useEffect(() => {
-    for (const p of posts) {
-      if (!bumpedRef.current.has(p.id)) {
-        bumpedRef.current.add(p.id);
-        bumpMomentViews(p.id);
-      }
-    }
-  }, [posts]);
 
 
   const photoPreviewRef = useRef('');
@@ -293,16 +361,23 @@ export default function Momento({ profile }: { profile: Profile }) {
       return;
     }
     setUploading(false);
-    setPosts((cur) => [post, ...cur]);
+    setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
     setText('');
     pickPhoto(null);
     setComposing(false);
-    showToast('Momento publicado');
+    showToast(
+      post.cloudSaved
+        ? 'Momento publicado'
+        : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.',
+    );
   };
 
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, profile.uid);
     setPosts((cur) => cur.map((x) => (x.id === m.id ? next : x)));
+    if (!next.likeSynced) {
+      showToast('Não consegui registrar a curtida na nuvem. Confira a internet e tente de novo.');
+    }
   };
 
   return (
@@ -374,17 +449,36 @@ export default function Momento({ profile }: { profile: Profile }) {
         {loading && <SkeletonList rows={4} />}
         {!loading && posts.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Nenhum momento ainda</p>
+            <div className="mx-auto flex justify-center">
+              <Pet size={88} />
+            </div>
+            <p className="mt-3 text-base font-bold text-paper">Nenhum momento ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Seja o primeiro a publicar: toque em Publicar e conte o que está acontecendo.
             </p>
           </div>
         )}
-        <div className="ux-stagger">
-          {posts.map((p) => (
-            <MomentCard key={p.id} post={p} me={profile} onLike={(m) => void like(m)} onOpenUser={setSelected} />
+        <div className="ux-stagger space-y-4">
+          {posts.slice(0, visibleCount).map((p) => (
+            <MomentCard
+              key={p.id}
+              post={p}
+              me={profile}
+              onLike={(m) => void like(m)}
+              onOpenUser={setSelected}
+              onDeleted={(id) => setPosts((cur) => cur.filter((x) => x.id !== id))}
+              onNotice={showToast}
+            />
           ))}
         </div>
+        {posts.length > visibleCount && (
+          <button
+            onClick={() => setVisibleCount((n) => n + 20)}
+            className="mx-auto block rounded-full bg-paper/10 px-5 py-2.5 text-sm font-bold text-paper ring-1 ring-paper/15 active:scale-95"
+          >
+            Ver mais momentos
+          </button>
+        )}
       </main>
 
       {toast && (

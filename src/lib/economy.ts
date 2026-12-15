@@ -31,7 +31,65 @@ export interface LedgerEntry {
 const LEDGER_KEY = 'fallou.ledger.v1';
 const EARN_KEY = 'fallou.economy.earn.v1';
 const CHECKIN_KEY = 'fallou.economy.checkin.v1';
+const SPEND_KEY = 'fallou.economy.crystalSpend.v1';
 const LEDGER_MAX = 200;
+
+/**
+ * Extrato, teto diário, troca, check-in e gasto de cristais são POR
+ * CONTA neste aparelho (mesmo sufixo `:<uid>` do store.ts): trocar de
+ * conta no mesmo celular não herda extrato/teto/check-in da anterior.
+ * O legado sem sufixo migra uma única vez para a conta dona dos dados
+ * locais (marcador do store.ts) e some.
+ */
+const SESSION_KEY = 'fallou.auth.session.v1';
+const LEGACY_OWNER_KEY = 'fallou.localDataOwner.v1';
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+
+function sessionUid(): string | null {
+  try {
+    const uid = localStorage.getItem(SESSION_KEY);
+    return uid && UID_RE.test(uid) ? uid : null;
+  } catch {
+    return null;
+  }
+}
+
+function scopedKey(base: string): string {
+  const uid = sessionUid();
+  if (!uid) return base;
+  const scoped = `${base}:${uid}`;
+  try {
+    if (localStorage.getItem(scoped) === null) {
+      const legacy = localStorage.getItem(base);
+      const owner = localStorage.getItem(LEGACY_OWNER_KEY);
+      if (legacy !== null && (!owner || owner === uid)) {
+        localStorage.setItem(scoped, legacy);
+        localStorage.setItem(LEGACY_OWNER_KEY, uid);
+        localStorage.removeItem(base);
+      }
+    }
+  } catch {
+    // armazenamento indisponível — segue com a chave resolvida
+  }
+  return scoped;
+}
+
+/** Apaga extrato/teto/check-in/gasto desta conta (exclusão de conta). */
+export function clearEconomyForUid(uid: string): void {
+  try {
+    for (const base of [LEDGER_KEY, EARN_KEY, CHECKIN_KEY, SPEND_KEY]) {
+      localStorage.removeItem(`${base}:${uid}`);
+    }
+    // Legado sem sufixo só sai se era desta conta.
+    if (localStorage.getItem(LEGACY_OWNER_KEY) === uid) {
+      for (const base of [LEDGER_KEY, EARN_KEY, CHECKIN_KEY, SPEND_KEY]) {
+        localStorage.removeItem(base);
+      }
+    }
+  } catch {
+    // ignora
+  }
+}
 
 /** Teto de ouro ganho por dia em tarefas + presença (anti-farm). */
 export const DAILY_GOLD_EARN_CAP = 300;
@@ -96,7 +154,7 @@ function writeJson(key: string, value: unknown): void {
 }
 
 export function loadLedger(): LedgerEntry[] {
-  const list = readJson<LedgerEntry[]>(LEDGER_KEY, []);
+  const list = readJson<LedgerEntry[]>(scopedKey(LEDGER_KEY), []);
   return Array.isArray(list) ? list.filter((e) => e && Number.isFinite(e.amount)) : [];
 }
 
@@ -110,7 +168,33 @@ export function recordLedger(kind: CurrencyKind, amount: number, label: string):
     amount: Math.floor(amount),
     label,
   };
-  writeJson(LEDGER_KEY, [entry, ...loadLedger()].slice(0, LEDGER_MAX));
+  writeJson(scopedKey(LEDGER_KEY), [entry, ...loadLedger()].slice(0, LEDGER_MAX));
+  // Tarefa "Gastar cristais" conta de verdade: todo débito de cristal
+  // registrado no extrato (presente na sala, loja, troca cristal->ouro)
+  // soma no gasto de hoje. Antes crystalsSpentToday nunca era
+  // incrementado e a tarefa era impossível.
+  if (kind === 'crystal' && entry.amount < 0) recordCrystalsSpentToday(-entry.amount);
+}
+
+/* ---------------- gasto de cristais de hoje (tarefa) ---------------- */
+
+interface CrystalSpendState {
+  date: string;
+  spent: number;
+}
+
+export function crystalsSpentTodayCount(): number {
+  const s = readJson<CrystalSpendState>(scopedKey(SPEND_KEY), { date: '', spent: 0 });
+  return s.date === localDateKey() ? Math.max(0, Math.floor(s.spent) || 0) : 0;
+}
+
+export function recordCrystalsSpentToday(amount: number): void {
+  const add = Math.max(0, Math.floor(amount) || 0);
+  if (add <= 0) return;
+  writeJson(scopedKey(SPEND_KEY), {
+    date: localDateKey(),
+    spent: crystalsSpentTodayCount() + add,
+  } satisfies CrystalSpendState);
 }
 
 /** Dia no fuso do aparelho: vira à meia-noite local, não às 21h (UTC). */
@@ -129,7 +213,7 @@ interface EarnState {
 }
 
 function loadEarn(): EarnState {
-  const raw = readJson<EarnState>(EARN_KEY, { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 });
+  const raw = readJson<EarnState>(scopedKey(EARN_KEY), { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 });
   return raw.date === todayKey() ? raw : { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 };
 }
 
@@ -147,7 +231,7 @@ export function cappedGoldReward(requested: number): number {
   if (allowed > 0) {
     const s = loadEarn();
     s.goldEarned += allowed;
-    writeJson(EARN_KEY, s);
+    writeJson(scopedKey(EARN_KEY), s);
   }
   return allowed;
 }
@@ -159,7 +243,7 @@ export function exchangeRemainingCrystals(): number {
 export function markExchanged(crystals: number): void {
   const s = loadEarn();
   s.exchangedCrystals += Math.max(0, Math.floor(crystals));
-  writeJson(EARN_KEY, s);
+  writeJson(scopedKey(EARN_KEY), s);
 }
 
 interface CheckinState {
@@ -168,7 +252,7 @@ interface CheckinState {
 }
 
 export function checkinStatus(): { claimedToday: boolean; streak: number; nextGold: number } {
-  const s = readJson<CheckinState>(CHECKIN_KEY, { lastDate: '', streak: 0 });
+  const s = readJson<CheckinState>(scopedKey(CHECKIN_KEY), { lastDate: '', streak: 0 });
   const today = todayKey();
   const yesterday = localDateKey(new Date(Date.now() - 86400000));
   const streak = s.lastDate === today || s.lastDate === yesterday ? s.streak : 0;
@@ -180,13 +264,38 @@ export function checkinStatus(): { claimedToday: boolean; streak: number; nextGo
   };
 }
 
-/** Marca o check-in de hoje e devolve o ouro da sequência (0 se já fez). */
-export function claimCheckin(): number {
+export interface CheckinClaim {
+  status: 'claimed' | 'already' | 'capped';
+  /** Ouro que entra de verdade (já dentro do teto diário). */
+  gold: number;
+  /** Ouro da sequência antes do teto. */
+  requested: number;
+  streak: number;
+}
+
+/**
+ * Check-in dentro do teto de 300 ouros/dia: o ouro passa pelo mesmo
+ * cappedGoldReward das tarefas/baú. Se o teto já encheu, o check-in
+ * NÃO é marcado como feito (status 'capped') — a pessoa pode resgatar
+ * amanhã sem perder a sequência por causa do teto. Se o teto corta só
+ * parte, entra o que couber e a tela avisa o corte.
+ */
+export function claimCheckinCapped(): CheckinClaim {
   const status = checkinStatus();
-  if (status.claimedToday) return 0;
+  if (status.claimedToday) {
+    return { status: 'already', gold: 0, requested: 0, streak: status.streak };
+  }
   const streak = status.streak + 1;
-  writeJson(CHECKIN_KEY, { lastDate: todayKey(), streak } satisfies CheckinState);
-  return CHECKIN_GOLD[(streak - 1) % CHECKIN_GOLD.length];
+  const requested = CHECKIN_GOLD[(streak - 1) % CHECKIN_GOLD.length];
+  const gold = cappedGoldReward(requested);
+  if (gold <= 0) return { status: 'capped', gold: 0, requested, streak: status.streak };
+  writeJson(scopedKey(CHECKIN_KEY), { lastDate: todayKey(), streak } satisfies CheckinState);
+  return { status: 'claimed', gold, requested, streak };
+}
+
+/** Compatibilidade: ouro do check-in já com teto (0 = já fez ou teto cheio). */
+export function claimCheckin(): number {
+  return claimCheckinCapped().gold;
 }
 
 /* ---------------- baú do tesouro da sala ---------------- */
@@ -387,4 +496,202 @@ export function registerLuckyGift(
   s.pending += calc.due - paid;
   saveLucky(uid, s);
   return { ...calc, paid, pending: s.pending };
+}
+
+/* ---------------- saco da sorte da sala: crédito com teto ---------------- */
+
+/**
+ * Saco da sorte (crítico 2026-12-14): o resultado viaja pelo wire e
+ * quem credita é o aparelho de quem pegou. Ainda NÃO há prova de
+ * débito no servidor — cliente modificado forja um saco sem pagar e
+ * manda o resultado para outra conta. A prova de débito (saco nasce
+ * no banco com o débito do remetente e o crédito sai de lá) é a
+ * Fase 2. Até lá, o estrago fica limitado por:
+ * - teto da interface: saco de no máximo 1.000 ouros (opções da tela
+ *   são 100/500/1.000), conferido no wireGuard e na tela;
+ * - dedupe por saco: o mesmo saco credita uma vez só, mesmo que o
+ *   resultado seja reenviado ou o app reabra (persistido aqui);
+ * - nunca creditar o próprio remetente (conferido na tela);
+ * - teto diário de crédito de saco: 1.000 ouros por usuário/dia.
+ */
+export const LUCKY_BAG_MAX_TOTAL = 1000;
+export const LUCKY_BAG_DAILY_CREDIT_CAP = 1000;
+
+const LUCKY_BAG_CREDIT_KEY = 'fallou.luckyBagCredit.v1';
+const LUCKY_BAG_IDS_MAX = 200;
+
+interface LuckyBagCreditState {
+  date: string;
+  creditedToday: number;
+  bagIds: string[];
+}
+
+function loadLuckyBagCredit(uid: string): LuckyBagCreditState {
+  const all = readJson<Record<string, LuckyBagCreditState>>(LUCKY_BAG_CREDIT_KEY, {});
+  const raw = all[uid];
+  const bagIds = Array.isArray(raw?.bagIds)
+    ? raw.bagIds.filter((id): id is string => typeof id === 'string' && id.length > 0 && id.length <= 64)
+    : [];
+  return {
+    date: todayKey(),
+    // Virou o dia: o teto renova; o dedupe por saco continua.
+    creditedToday: raw?.date === todayKey()
+      ? Math.max(0, Math.min(LUCKY_BAG_DAILY_CREDIT_CAP, Math.floor(raw.creditedToday) || 0))
+      : 0,
+    bagIds,
+  };
+}
+
+export interface LuckyBagClaim {
+  /** Ouros a creditar de verdade (0 = nada). */
+  credited: number;
+  /** Este saco já tinha creditado antes (reenvio/replay). */
+  duplicate: boolean;
+  /** O teto diário cortou parte (ou tudo) do valor. */
+  capped: boolean;
+}
+
+/**
+ * Registra o crédito de um saco da sorte para este usuário, com
+ * dedupe por saco e teto diário. Quem chama credita `credited` na
+ * carteira. Saco visto com teto cheio também fica marcado: reenviar
+ * amanhã não credita.
+ */
+export function claimLuckyBagCredit(uid: string, bagId: string, amount: number): LuckyBagClaim {
+  if (!uid || typeof bagId !== 'string' || bagId.length === 0 || bagId.length > 64) {
+    return { credited: 0, duplicate: false, capped: false };
+  }
+  if (!Number.isInteger(amount) || amount < 1 || amount > LUCKY_BAG_MAX_TOTAL) {
+    return { credited: 0, duplicate: false, capped: false };
+  }
+  const s = loadLuckyBagCredit(uid);
+  if (s.bagIds.includes(bagId)) {
+    return { credited: 0, duplicate: true, capped: false };
+  }
+  const room = Math.max(0, LUCKY_BAG_DAILY_CREDIT_CAP - s.creditedToday);
+  const credited = Math.min(amount, room);
+  s.creditedToday += credited;
+  s.bagIds = [...s.bagIds, bagId].slice(-LUCKY_BAG_IDS_MAX);
+  const all = readJson<Record<string, LuckyBagCreditState>>(LUCKY_BAG_CREDIT_KEY, {});
+  all[uid] = s;
+  writeJson(LUCKY_BAG_CREDIT_KEY, all);
+  return { credited, duplicate: false, capped: credited < amount };
+}
+
+/* ---------------- saco da sorte: expiração/reembolso (lote 3) ----------------
+ * Antes o ouro do saco ficava preso: se ninguém pegasse (ou sobrasse
+ * parte), quem mandou perdia o total para sempre; se quem mandou
+ * saísse, quem pegou nunca recebia. Agora:
+ * - a divisão nasce pré-comprometida (shares somam o total) e viaja
+ *   com o saco; quem mandou OU um sucessor determinístico distribui
+ *   exatamente essas partes (resultado garantido mesmo sem o dono
+ *   do saco, dentro do teto/dedupe do lote 1);
+ * - o saco expira (LUCKY_BAG_TTL_MS); a parte não pega volta para
+ *   quem mandou. O reembolso fica persistido neste aparelho: se a
+ *   pessoa sair da sala/app antes, ele é creditado na próxima vez
+ *   que entrar numa sala (claimExpiredLuckyBagRefunds), uma vez só.
+ * LIMITE FASE 2: reembolso/crédito continuam no aparelho de cada
+ * um. Se quem mandou nunca mais abrir o app, ou trocar de aparelho,
+ * só o servidor (saco nasce no banco com débito, expiração e crédito
+ * transacionais) resolve. Cliente modificado ainda forja saco sem
+ * pagar — teto de 1.000, dedupe e teto diário limitam o estrago.
+ */
+export const LUCKY_BAG_TTL_MS = 90_000;
+export const LUCKY_BAG_RESULT_GRACE_MS = 30_000;
+
+/** Divide o total em `parts` partes aleatórias >= 1 somando o total. */
+export function splitLuckyBagShares(total: number, parts: number, rand: () => number = Math.random): number[] {
+  const shares: number[] = [];
+  let remaining = total;
+  for (let i = 0; i < parts; i++) {
+    const left = parts - i;
+    if (left === 1) { shares.push(remaining); break; }
+    const amount = Math.max(1, Math.floor(rand() * (remaining - left)) + 1);
+    shares.push(amount);
+    remaining -= amount;
+  }
+  return shares;
+}
+
+export interface PendingLuckyBag {
+  id: string;
+  uid: string;
+  roomCode: string;
+  total: number;
+  shares: number[];
+  /** Índices de partes já distribuídas (não voltam no reembolso). */
+  claimedShares: number[];
+  expiresAt: number;
+  refunded: boolean;
+}
+
+const LUCKY_BAG_PENDING_KEY = 'fallou.luckyBagPending.v1';
+
+function loadPendingLuckyBags(): PendingLuckyBag[] {
+  const list = readJson<PendingLuckyBag[]>(LUCKY_BAG_PENDING_KEY, []);
+  return Array.isArray(list)
+    ? list.filter((b) => b && typeof b.id === 'string' && Array.isArray(b.shares)).slice(-20)
+    : [];
+}
+
+export function savePendingLuckyBag(bag: PendingLuckyBag): void {
+  const list = loadPendingLuckyBags().filter((b) => b.id !== bag.id);
+  writeJson(LUCKY_BAG_PENDING_KEY, [...list, bag].slice(-20));
+}
+
+export function markLuckyBagShareClaimed(bagId: string, shareIndex: number): void {
+  const list = loadPendingLuckyBags();
+  const bag = list.find((b) => b.id === bagId);
+  if (!bag || bag.claimedShares.includes(shareIndex)) return;
+  bag.claimedShares = [...bag.claimedShares, shareIndex];
+  writeJson(LUCKY_BAG_PENDING_KEY, list);
+}
+
+/** Quanto volta para quem mandou: partes não distribuídas. */
+export function luckyBagRefundAmount(bag: Pick<PendingLuckyBag, 'shares' | 'claimedShares'>): number {
+  return bag.shares.reduce((sum, v, i) => sum + (bag.claimedShares.includes(i) ? 0 : v), 0);
+}
+
+/**
+ * Reembolsos vencidos deste usuário (saco expirado e ainda não
+ * reembolsado). Marca como reembolsado ANTES de devolver o valor —
+ * chamar duas vezes nunca credita duas vezes. Quem chama credita o
+ * total na carteira e registra no extrato.
+ */
+export function claimExpiredLuckyBagRefunds(uid: string, now = Date.now()): { bagId: string; amount: number }[] {
+  const list = loadPendingLuckyBags();
+  const out: { bagId: string; amount: number }[] = [];
+  let changed = false;
+  for (const bag of list) {
+    if (bag.uid !== uid || bag.refunded || now < bag.expiresAt) continue;
+    bag.refunded = true;
+    changed = true;
+    const amount = luckyBagRefundAmount(bag);
+    if (amount > 0) out.push({ bagId: bag.id, amount });
+  }
+  if (changed) writeJson(LUCKY_BAG_PENDING_KEY, list.filter((b) => !b.refunded || now - b.expiresAt < 86_400_000));
+  return out;
+}
+
+/* ---------------- megafone: cooldown anti-spam (lote 3) ----------------
+ * O megafone manda DM para até 100 pessoas: sem freio, 500 ouros
+ * viravam spam repetido. Cooldown persistido por conta (sobrevive a
+ * fechar/reabrir o app); o débito só acontece com entrega confirmada
+ * (tela da sala) e ninguém recebendo = nada é debitado. Limite:
+ * cooldown é do aparelho — servidor/RLS é Fase 2.
+ */
+export const MEGAPHONE_COST_GOLD = 500;
+export const MEGAPHONE_COOLDOWN_MS = 10 * 60_000;
+const MEGAPHONE_KEY = 'fallou.megaphone.v1';
+
+export function megaphoneCooldownRemainingMs(uid: string, now = Date.now()): number {
+  const all = readJson<Record<string, number>>(MEGAPHONE_KEY, {});
+  const last = Number(all[uid]) || 0;
+  return Math.max(0, last + MEGAPHONE_COOLDOWN_MS - now);
+}
+
+export function markMegaphoneSent(uid: string, now = Date.now()): void {
+  const all = readJson<Record<string, number>>(MEGAPHONE_KEY, {});
+  all[uid] = now;
+  writeJson(MEGAPHONE_KEY, all);
 }

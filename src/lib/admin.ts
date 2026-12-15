@@ -145,8 +145,9 @@ export const SUPPORT_EMAIL = '';
  * Decreto do e-commerce (7.962/2013, art. 2º) exigem nome empresarial,
  * CNPJ, endereço e contato visíveis; a LGPD (art. 41) pede o contato
  * do encarregado de dados (DPO). Nada aqui é inventado: enquanto
- * estiver vazio, a tela "Privacidade e seus dados" mostra
- * "[PREENCHER]" no lugar. Preencher num lugar só: aqui. */
+ * estiver vazio, a tela "Privacidade e seus dados" simplesmente não
+ * mostra a linha (sem "[PREENCHER]" para o usuário). Preencher num
+ * lugar só: aqui. */
 export const COMPANY_LEGAL_NAME = ''; // [PREENCHER] razão social ou nome do MEI
 export const COMPANY_CNPJ = ''; // [PREENCHER] CNPJ
 export const COMPANY_ADDRESS = ''; // [PREENCHER] endereço completo

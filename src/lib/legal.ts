@@ -2,8 +2,9 @@
  * Textos legais do Fallou Chat Voice (Termos de Uso e Política de
  * Privacidade), exibidos na tela de acesso.
  *
- * Escritos para o app como ele é hoje: salas de voz ao vivo (só áudio),
- * Supabase (banco), Cloudinary (imagens/áudios), LiveKit (voz), login com
+ * Escritos para o app como ele é hoje: salas de voz ao vivo (sem
+ * câmera de usuário) e Modo Cinema só com vídeo do YouTube, Supabase
+ * (banco), Cloudinary (imagens/áudios), LiveKit (voz), login com
  * Google, DMs, fotos no Momento, presença online para amigos, notificações
  * push, moderação com suspensão/banimento e itens virtuais com recarga
  * simulada (sem pagamento real nesta versão).
@@ -24,7 +25,7 @@ export interface LegalDoc {
   sections: LegalSection[];
 }
 
-export const LEGAL_UPDATED_AT = '13 de dezembro de 2026';
+export const LEGAL_UPDATED_AT = '14 de dezembro de 2026';
 
 // LEGAL_VERSION mora em legalVersion.ts (auth.ts importa só a versão,
 // sem arrastar estes textos para o bundle inicial).
@@ -94,18 +95,21 @@ export const TERMS_DOC: LegalDoc = {
       paragraphs: [
         'Cristais, ouros, molduras, balões de chat, ondas sonoras, efeitos de entrada e demais itens do app são itens virtuais, para uso exclusivamente dentro do Fallou Chat Voice. Eles não têm valor monetário fora do aplicativo, não podem ser trocados por dinheiro e não podem ser vendidos ou transferidos entre usuários fora dos mecanismos do próprio app.',
         'Nesta versão, a recarga de cristais é simulada: nenhum pagamento real é feito e nenhuma cobrança acontece. Se uma forma de pagamento real for lançada no futuro, ela será anunciada no app com suas próprias condições antes de qualquer cobrança.',
-        'Itens com prazo (como molduras e efeitos comprados por 1, 3, 7 ou 31 dias) expiram ao fim do período escolhido na compra e saem da sua mochila; para usar de novo, é preciso adquirir novamente. Itens virtuais já entregues, usados ou expirados não são reembolsados em cristais ou ouros, salvo erro comprovado do aplicativo.',
+        'Itens com prazo (como molduras e efeitos comprados por 1, 3, 7 ou 31 dias) expiram ao fim do período escolhido na compra. Moldura expirada fica na mochila, sem poder ser vestida, e pode ser renovada com ouros ou comprada de novo com cristais; efeito de entrada expirado sai da mochila. Itens virtuais já entregues, usados ou expirados não são reembolsados em cristais ou ouros, salvo erro comprovado do aplicativo.',
+        'Presentes Lucky têm retorno fixo e garantido em cristais ao completar marcos de envio em combo, nas porcentagens mostradas na carteira, com teto diário de retorno e excedente guardado para o dia seguinte. Não é sorteio nem aposta: o retorno é calculado sobre o que você gastou e nunca supera o gasto. O retorno cai de surpresa, sem contagem regressiva.',
+        'No Convide e Ganhe, quem cria conta nova pelo link de convite recebe cristais e quem convidou avança em baús de recompensa, nas regras mostradas na tela do programa. Só conta conta nova de outra pessoa; convite para si mesmo não conta. As recompensas entram na carteira do aparelho em que o baú é aberto.',
         'A equipe pode ajustar catálogo, preços em cristais/ouros, recompensas de tarefas e regras de itens virtuais a qualquer momento, sem que isso gere direito a indenização. Itens obtidos por falha, abuso ou fraude podem ser removidos.',
         'Quando houver pagamento real (assinatura ou compra de cristais), valerão estas regras, anunciadas antes da primeira cobrança: (a) arrependimento em até 7 dias corridos da compra feita fora de estabelecimento comercial, conforme o art. 49 do Código de Defesa do Consumidor, com devolução integral do valor pago pelo mesmo meio de pagamento, descontado apenas o que já tiver sido consumido de forma irreversível quando a lei permitir; (b) assinatura com renovação automática só será cobrada se isso estiver avisado de forma clara antes da contratação, com o valor e a data da próxima cobrança, e o cancelamento poderá ser feito no próprio aplicativo, em poucos toques, sem precisar falar com atendente — cancelar impede as próximas cobranças e mantém o acesso até o fim do período já pago; (c) o preço mostrado é o preço final, sem taxas escondidas; qualquer imposto ou taxa incluída será discriminada antes do pagamento.',
       ],
     },
     {
-      heading: '7. Salas de voz',
+      heading: '7. Salas de voz e Modo Cinema',
       paragraphs: [
-        'As salas são de áudio ao vivo, com câmera opcional para quem está no palco (o vídeo aparece no telão da sala). O aplicativo não grava o áudio nem o vídeo das salas. Mesmo assim, trate a conversa como pública: qualquer participante pode ouvir o que você fala e ver sua câmera se ela estiver ligada, e a equipe não controla o que terceiros fazem fora do app.',
+        'As salas são de voz ao vivo, sem câmera de usuário: ninguém transmite imagem própria na sala. O aplicativo não grava o áudio das salas. Mesmo assim, trate a conversa como pública: qualquer participante pode ouvir o que você fala, e a equipe não controla o que terceiros fazem fora do app.',
         'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos, para não sobrecarregar o serviço.',
-        'Ao subir no palco, você autoriza o uso do seu microfone para transmitir sua voz aos participantes da sala enquanto estiver nela. A câmera só é usada se você ligá-la, e pode ser desligada a qualquer momento.',
-        'No Modo Cinema, o dono ou administrador da sala pode colocar um vídeo do YouTube para todos assistirem juntos; nesse caso o vídeo é exibido pelo YouTube dentro do app.',
+        'Ao subir no palco, você autoriza o uso do seu microfone para transmitir sua voz aos participantes da sala enquanto estiver nela. Você pode desligar o microfone ou descer do palco a qualquer momento.',
+        'No Modo Cinema, o dono ou administrador da sala pode colocar um link de vídeo do YouTube para todos assistirem juntos, sincronizados. O vídeo é exibido pelo próprio YouTube dentro do app, sujeito aos termos do YouTube; o Fallou não hospeda nem baixa esse vídeo. Quem coloca o link é responsável por escolher conteúdo que pode ser exibido e que respeita estes Termos e direitos de terceiros. Vídeos que o YouTube não permite incorporar podem não tocar.',
+        'Jogos dentro da sala (como o Ludo) usam ouros, a moeda de jogo, sem dinheiro real envolvido.',
       ],
     },
     {
@@ -138,8 +142,8 @@ export const TERMS_DOC: LegalDoc = {
     {
       heading: '12. Quem oferece o serviço e contato',
       paragraphs: [
-        'O Fallou Chat Voice é oferecido por [PREENCHER: razão social ou nome do MEI], CNPJ [PREENCHER], com endereço em [PREENCHER: endereço completo].',
-        'Dúvidas sobre estes Termos, denúncias e apelações de sanções podem ser enviadas pelo canal de suporte indicado no aplicativo (WhatsApp ou Gmail exibidos nas telas de suporte e de suspensão).',
+        'O Fallou Chat Voice é oferecido pela equipe do Fallou. Os dados de identificação do responsável (nome, CNPJ e endereço), quando cadastrados, ficam exibidos em Configurações → Privacidade e seus dados, dentro do aplicativo.',
+        'Dúvidas sobre estes Termos, denúncias e apelações de sanções podem ser enviadas pelo canal de suporte indicado no aplicativo. Na tela de suspensão, o botão de apelação abre esse canal com seu UID e protocolo já preenchidos; se o canal ainda não estiver configurado, a tela avisa e mostra seu UID e protocolo para você guardar.',
       ],
     },
   ],
@@ -158,7 +162,7 @@ export const PRIVACY_DOC: LegalDoc = {
         'Foto de perfil, fotos de capa e fotos publicadas no Momento, quando você decide enviá-las.',
         'Conteúdo das conversas: mensagens do chat das salas, mensagens privadas (DMs), mensagens de voz que você grava e envia, publicações e comentários do Momento, presentes enviados e recebidos.',
         'Presença: o horário do seu último acesso, para mostrar aos seus amigos (quem você segue e que segue você) se você está online ou quando esteve online pela última vez. Quem não é seu amigo não vê essa informação.',
-        'Dados de uso: salas criadas e frequentadas, seguidores e amigos, tarefas diárias, saldo de cristais/ouros, itens da mochila e configurações do aplicativo.',
+        'Dados de uso: salas criadas e frequentadas, seguidores e amigos, tarefas diárias, saldo de cristais/ouros, itens da mochila, convites enviados e aceitos (código de convite e contagem de convidados) e configurações do aplicativo.',
         'Notificações: se você ativar as notificações, guardamos a inscrição do seu aparelho/navegador para poder enviá-las.',
         'Região aproximada (opcional): se você usar o filtro "Ao redor" no Planeta e autorizar a localização do aparelho, guardamos apenas a região arredondada (cerca de 11 km), somente neste aparelho, para mostrar pessoas próximas. Nunca guardamos seu endereço exato, e você pode apagar a região a qualquer momento no próprio filtro.',
         'Login com Google: se você entrar com Google, recebemos do Google o seu nome, e-mail e foto de perfil da conta Google, apenas para criar e identificar a sua conta no Fallou.',
@@ -194,7 +198,7 @@ export const PRIVACY_DOC: LegalDoc = {
     {
       heading: '4. Áudio, mensagens e prazos de guarda',
       paragraphs: [
-        'O áudio e o vídeo (câmera opcional) das salas são transmitidos ao vivo e não são gravados pelo aplicativo.',
+        'O áudio das salas é transmitido ao vivo e não é gravado pelo aplicativo. Não há câmera de usuário nas salas; o único vídeo é o do YouTube no Modo Cinema, exibido pelo próprio YouTube.',
         'Mensagens do chat da sala são apagadas automaticamente após cerca de 15 minutos.',
         'Mensagens privadas e publicações do Momento ficam guardadas enquanto sua conta existir, até você apagá-las (no app, em Mensagem, é possível excluir suas conversas) ou excluir a conta nas configurações.',
         'Dados de cadastro e de uso ficam guardados enquanto a conta estiver ativa. Ao excluir a conta, o perfil e os dados associados são apagados dos nossos servidores, conforme a seção 6. Registros de moderação (denúncias, suspensões e banimentos) podem ser mantidos pelo tempo necessário para a segurança do serviço e para cumprir obrigações legais, mesmo após o encerramento da conta, de forma limitada a essa finalidade.',
@@ -238,9 +242,8 @@ export const PRIVACY_DOC: LegalDoc = {
     {
       heading: '10. Responsável, encarregado e contato',
       paragraphs: [
-        'O controlador dos dados é [PREENCHER: razão social ou nome do MEI], CNPJ [PREENCHER], endereço [PREENCHER: endereço completo].',
-        'O encarregado pelo tratamento de dados pessoais (DPO) é [PREENCHER: nome do encarregado], que pode ser contatado pelo e-mail [PREENCHER: e-mail de privacidade], inclusive para exercer os direitos descritos nesta Política.',
-        'Você também pode falar com a equipe pelo canal de suporte indicado no aplicativo (WhatsApp ou Gmail exibidos nas telas de suporte e de suspensão).',
+        'O controlador dos dados é o responsável pelo Fallou Chat Voice. Os dados de identificação do controlador e o contato do encarregado pelo tratamento de dados pessoais (DPO), quando cadastrados, ficam exibidos em Configurações → Privacidade e seus dados, dentro do aplicativo.',
+        'Para exercer os direitos descritos nesta Política, fale com a equipe pelo canal de suporte indicado no aplicativo, informando seu UID. Você também pode apresentar reclamação à Autoridade Nacional de Proteção de Dados (ANPD).',
       ],
     },
   ],

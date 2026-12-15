@@ -16,6 +16,8 @@ export interface LiveKitToken {
   url: string;
   room: string;
   expiresIn: number;
+  /** Token já nasceu podendo publicar (dono/admin/cadeira/sala local). */
+  canPublish?: boolean;
 }
 
 export type TokenFailureReason = 'not-configured' | 'invalid' | 'unauthorized' | 'blocked' | 'network' | 'error';
@@ -87,7 +89,7 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
   } catch {
     return { ok: false, reason: 'error' };
   }
-  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; reason?: string };
+  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; canPublish?: boolean; reason?: string };
   if (!d.ok || !d.token || !d.url) {
     const reason = d.reason ?? 'error';
     if (reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
@@ -110,9 +112,43 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
     url: d.url,
     room: d.room ?? `fallou-${roomCode}`,
     expiresIn: d.expiresIn ?? 3600,
+    canPublish: d.canPublish === true,
   };
   cache.set(roomCode, { token, fetchedAt: Date.now() });
   return { ok: true, token };
+}
+
+/**
+ * Palco no LiveKit: o token de quem entra como ouvinte nasce sem
+ * canPublish (sala conhecida no banco). Ao sentar na cadeira, o cliente
+ * pede ao servidor para liberar a publicação — ele confere a cadeira em
+ * room_members antes (api/livekit-token, action stage-grant). Ao descer,
+ * stage-revoke tira a publicação de quem não é dono/admin.
+ * Devolve true só quando o servidor confirmou; false = tentar publicar
+ * mesmo assim (servidor antigo/token que já libera) ou tentar de novo
+ * (cadeira ainda não visível no banco). Nunca lança exceção.
+ */
+export async function requestStagePermission(
+  roomCode: string,
+  profile: Profile,
+  grant: boolean,
+): Promise<boolean> {
+  try {
+    const res = await fetch(endpoint(), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        roomCode,
+        uid: profile.uid,
+        action: grant ? 'stage-grant' : 'stage-revoke',
+        accessToken: await supabaseAccessToken(),
+      }),
+    });
+    const d = (await res.json().catch(() => null)) as { ok?: boolean } | null;
+    return d?.ok === true;
+  } catch {
+    return false;
+  }
 }
 
 /** Esquece o token em cache (ao sair da sala). */

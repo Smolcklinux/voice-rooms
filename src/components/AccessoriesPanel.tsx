@@ -23,10 +23,11 @@ import {
   type AccessoriesState,
 } from '../lib/social';
 import { levelFromXp } from '../lib/level';
-import { syncEquippedLook } from '../lib/db';
+import { syncEquippedLook, syncPetLook } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
-import Pet from './Pet';
+import Pet, { myDisplayPetId, myPetAuraId } from './Pet';
 import CurrencyIcon from './CurrencyIcon';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 
 /** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
  * não pesarem no carregamento inicial. */
@@ -74,30 +75,48 @@ export default function AccessoriesPanel({
 
   const [renewDays, setRenewDays] = useState<Record<string, number>>({});
   const [gold, setGold] = useState(() => loadWallet().gold);
+  const [party, setParty] = useState<CelebrationData | null>(null);
+  const [glowId, setGlowId] = useState('');
 
   /** Renova moldura expirada pagando OURO (Gabriel, 2026-12-14). */
   const renew = (item: AccessoryItem) => {
     const days = renewDays[item.id] ?? 7;
     const price = frameRenewalGoldFor(item, days);
-    if (!spendGold(price)) {
+    if (!spendGold(price, `Renovação: ${item.name}`)) {
       showToast(`Ouros insuficientes para renovar ${item.name} (${price} ouros). Ganhe ouros nas tarefas e metas da sala.`);
       return;
     }
-    ownAccessory('frame', item.id, Date.now() + days * 86_400_000);
+    const current = state.expires?.[expiryKey('frame', item.id)] ?? 0;
+    const newExpiry = Math.max(Date.now(), current) + days * 86_400_000;
+    ownAccessory('frame', item.id, newExpiry);
     setGold(loadWallet().gold);
     setState(loadAccessories());
-    showToast(`${item.name} renovada por ${days} ${days === 1 ? 'dia' : 'dias'} com ${price} ouros. Toque para vestir.`);
+    setGlowId(item.id);
+    window.setTimeout(() => setGlowId(''), 1000);
+    showToast(`${item.name} renovada por ${days} ${days === 1 ? 'dia' : 'dias'} com ${price} ouros, válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}. Toque para vestir.`);
+    setParty(celebration('gold', 'Moldura renovada!', `${item.name} válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`));
   };
 
   const tap = (item: AccessoryItem) => {
     const next = toggleEquip(tab, item.id);
     setState(next);
-    // Nuvem (migração 015): o visual vestido aparece nos outros aparelhos.
+    // Nuvem: moldura/balão (015) e pet vestido (040) aparecem nos
+    // outros aparelhos — vestir item do pet na mochila também sobe.
     void syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']);
+    void syncPetLook(
+      profile.uid,
+      next.petEquipped ?? [],
+      myPetAuraId() ?? undefined,
+      myDisplayPetId() ?? undefined,
+    );
     const wearing = tab === 'pet'
       ? (next.petEquipped ?? []).includes(item.id)
       : next.equipped[tab] === item.id;
     showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`);
+    if (wearing) {
+      setGlowId(item.id);
+      window.setTimeout(() => setGlowId(''), 1000);
+    }
   };
 
   return (
@@ -183,7 +202,7 @@ export default function AccessoriesPanel({
                   data-testid={`accessory-${item.id}`}
                   className={`shop-card relative cursor-pointer p-4 ring-1 active:scale-95 ${
                     equipped ? 'shop-card-selected ring-solargold' : 'ring-paper/10'
-                  }`}
+                  } ${glowId === item.id ? 'celebration-glow' : ''}`}
                 >
                   {/* Prévia: moldura mostra o anel no avatar de verdade;
                       onda mostra o anel pulsando; efeito de entrada mostra
@@ -278,10 +297,11 @@ export default function AccessoriesPanel({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
           {toast}
         </div>
       )}
+      <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );
 }

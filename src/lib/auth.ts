@@ -6,6 +6,7 @@ import {
   ensureProfile,
   findUidPromotion,
   getPhotoRemovalStatus,
+  getOwnCloudProfile,
   getProfileByEmail,
   getProfileOnCloud,
   markUidPromotionAdopted,
@@ -14,7 +15,8 @@ import {
 import { remapLocalUid } from './uidAdoption';
 import { getSupabase } from './supabase';
 import { LEGAL_VERSION } from './legalVersion';
-import { syncTermsAcceptance } from './db';
+import { syncProfileFields, syncTermsAcceptance } from './db';
+import { ageFromBirthDate } from './personality';
 
 /**
  * Autenticação LOCAL de demonstração — não há servidor de contas.
@@ -43,6 +45,35 @@ export interface LocalAccount {
    * aceite aparece na próxima abertura e registra então. */
   termsAcceptedAt?: number;
   termsVersion?: string;
+  /** Aviso transitório (não gravado): sessão verificada falhou e a tela
+   * precisa mostrar, em vez de falhar em silêncio. */
+  authWarning?: string;
+}
+
+export type AuthErrorCode =
+  | 'reserved-admin-email'
+  | 'email-already-registered'
+  | 'email-confirmation-required'
+  | 'wrong-password'
+  | 'network'
+  | 'not-configured'
+  | 'link-failed'
+  | 'weak-password';
+
+export class AuthFlowError extends Error {
+  code: AuthErrorCode;
+  constructor(code: AuthErrorCode, message: string) {
+    super(message);
+    this.code = code;
+  }
+}
+
+export function authErrorMessage(e: unknown): string {
+  if (e instanceof AuthFlowError) return e.message;
+  if (e instanceof Error && e.message === 'reserved-admin-email') {
+    return 'Este e-mail é do dono do app. Entre com o botão Google.';
+  }
+  return 'Não consegui concluir agora. Confira a conexão e tente de novo.';
 }
 
 const FIRST_USER_UID = 10000000;
@@ -195,77 +226,499 @@ export function findAccountByProvider(provider: AuthProvider): LocalAccount | un
 }
 
 /**
- * Fase 2 Fatia A (auditoria 2026-12-12, P0): sessão verificada no
- * Supabase Auth para contas de e-mail/senha + vínculo profiles.auth_id
- * (migração 028). A conta local continua existindo (offline e contas
- * antigas); a sessão verificada é o que o banco usa para saber quem é
- * o dono de verdade (base do RLS por dono da Fatia B).
- *
- * - Cadastro novo: signUp no Auth (com confirmação de e-mail ligada no
- *   painel, a sessão só vem depois de confirmar; o vínculo acontece no
- *   primeiro login confirmado).
- * - Conta antiga: no login com a senha certa, tenta signIn; se ainda
- *   não existe no Auth, signUp com a mesma senha — migração transparente.
- * - Qualquer falha aqui NÃO bloqueia o login local (comportamento
- *   preservado); só adia o vínculo.
+ * Conta de e-mail com Supabase Auth REAL (correção 2026-12-14): a
+ * identidade mora no Auth, não neste aparelho. Login em outro aparelho
+ * restaura o mesmo UID/perfil da nuvem; cadastro duplicado é recusado
+ * ANTES de alocar UID; "esqueci minha senha" usa o e-mail de
+ * recuperação do Auth; e nenhuma falha de sessão verificada é
+ * silenciosa — tudo volta como código + mensagem para a tela mostrar.
+ * A conta local continua como espelho (hash PBKDF2) para o aparelho.
+ */
+export interface VerifiedSessionResult {
+  ok: boolean;
+  code?: AuthErrorCode;
+  message?: string;
+}
+
+function classifyAuthError(message: string): AuthErrorCode {
+  const m = message.toLowerCase();
+  if (/email not confirmed|not confirmed|confirm your email/.test(m)) return 'email-confirmation-required';
+  if (/already registered|already exists|user already/.test(m)) return 'email-already-registered';
+  if (/invalid login credentials|invalid credentials|wrong password/.test(m)) return 'wrong-password';
+  if (/password should|weak password|at least 6/.test(m)) return 'weak-password';
+  if (/fetch|network|failed to fetch|timeout/.test(m)) return 'network';
+  return 'network';
+}
+
+const AUTH_MESSAGES: Record<AuthErrorCode, string> = {
+  'reserved-admin-email': 'Este e-mail é do dono do app. Entre com o botão Google.',
+  'email-already-registered':
+    'Este e-mail já tem conta no Fallou. Entre com sua senha ou use "Esqueci minha senha".',
+  'email-confirmation-required':
+    'Confirme seu e-mail pelo link que enviamos e depois entre de novo. Se não chegou, toque em reenviar confirmação.',
+  'wrong-password': 'Senha incorreta para este e-mail. Confira ou use "Esqueci minha senha".',
+  network: 'Sem conexão para verificar sua conta agora. Confira a internet e tente de novo.',
+  'not-configured': 'Login por e-mail indisponível neste momento. Tente o Google ou tente mais tarde.',
+  'link-failed':
+    'Você entrou, mas não consegui vincular a sessão verificada à conta. Saia e entre de novo; se continuar, avise o suporte.',
+  'weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
+};
+
+/** Vincula profiles.auth_id à sessão atual (migração 028), com erro visível. */
+export async function linkAuthIdDetailed(uid: string): Promise<VerifiedSessionResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, code: 'not-configured', message: AUTH_MESSAGES['not-configured'] };
+  try {
+    const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
+    if (error) return { ok: false, code: 'link-failed', message: AUTH_MESSAGES['link-failed'] };
+    return { ok: true };
+  } catch {
+    return { ok: false, code: 'network', message: AUTH_MESSAGES.network };
+  }
+}
+
+/** Compatibilidade: true só quando vinculou de verdade. */
+export async function linkAuthId(uid: string): Promise<boolean> {
+  return (await linkAuthIdDetailed(uid)).ok;
+}
+
+/**
+ * Garante sessão verificada para uma conta que JÁ provou a senha neste
+ * aparelho (conta antiga local): signIn no Auth; se ainda não existe
+ * lá, signUp com a mesma senha (migração). Resultado detalhado — a
+ * tela mostra o erro em vez de entrar sem vínculo em silêncio.
  */
 export async function ensureVerifiedEmailSession(
   email: string,
   password: string,
   uid: string,
-): Promise<boolean> {
+): Promise<VerifiedSessionResult> {
   const sb = getSupabase();
-  if (!sb || !email || !password) return false;
+  if (!sb) return { ok: false, code: 'not-configured', message: AUTH_MESSAGES['not-configured'] };
   try {
-    let session = (await sb.auth.signInWithPassword({ email, password })).data.session;
-    if (!session) {
-      session = (await sb.auth.signUp({ email, password })).data.session;
-      if (!session) {
-        // Confirmação de e-mail pendente: tenta entrar (se a confirmação
-        // estiver desligada no painel, o signUp já devolve sessão).
-        session = (await sb.auth.signInWithPassword({ email, password })).data.session;
-      }
+    const signIn = await sb.auth.signInWithPassword({ email, password });
+    if (signIn.data.session) return linkAuthIdDetailed(uid);
+    const signInCode = classifyAuthError(signIn.error?.message ?? '');
+    if (signInCode === 'email-confirmation-required') {
+      return { ok: false, code: signInCode, message: AUTH_MESSAGES[signInCode] };
     }
-    if (!session) return false;
-    return linkAuthId(uid);
+    if (signInCode === 'network' && !/invalid/.test((signIn.error?.message ?? '').toLowerCase())) {
+      return { ok: false, code: 'network', message: AUTH_MESSAGES.network };
+    }
+    // Sem usuário no Auth ainda (conta antiga): cria com a mesma senha
+    // já provada localmente. Se o e-mail já existir no Auth com outra
+    // senha, o signUp acusa e a tela mostra senha incorreta.
+    const signUp = await sb.auth.signUp({ email, password });
+    if (signUp.error) {
+      const code = classifyAuthError(signUp.error.message);
+      const shown = code === 'email-already-registered' ? 'wrong-password' : code;
+      return { ok: false, code: shown, message: AUTH_MESSAGES[shown] };
+    }
+    if (!signUp.data.session) {
+      // identities vazio = e-mail já cadastrado no Auth (proteção
+      // anti-enumeração do Supabase); com identities = aguardando
+      // confirmação do e-mail.
+      const identities = signUp.data.user?.identities ?? [];
+      if (identities.length === 0) {
+        return { ok: false, code: 'wrong-password', message: AUTH_MESSAGES['wrong-password'] };
+      }
+      return {
+        ok: false,
+        code: 'email-confirmation-required',
+        message: AUTH_MESSAGES['email-confirmation-required'],
+      };
+    }
+    return linkAuthIdDetailed(uid);
   } catch {
-    return false;
+    return { ok: false, code: 'network', message: AUTH_MESSAGES.network };
   }
 }
 
-/** Vincula profiles.auth_id à sessão atual (migração 028). */
-export async function linkAuthId(uid: string): Promise<boolean> {
-  const sb = getSupabase();
-  if (!sb) return false;
+/* -------- cadastro pendente de confirmação de e-mail -------- */
+
+const PENDING_REGISTRATION_KEY = 'fallou.pendingRegistration.v1';
+
+interface PendingRegistration {
+  email: string;
+  createdAt: number;
+  profile: Omit<Profile, 'uid' | 'provider'>;
+}
+
+/** Guarda o cadastro (sem senha) enquanto o e-mail não é confirmado,
+ * para concluir com o mesmo perfil depois do clique no link. */
+export function savePendingRegistration(
+  email: string,
+  profile: Omit<Profile, 'uid' | 'provider'>,
+): void {
   try {
-    const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
-    return !error;
+    localStorage.setItem(
+      PENDING_REGISTRATION_KEY,
+      JSON.stringify({ email: email.trim().toLowerCase(), createdAt: Date.now(), profile }),
+    );
+  } catch { /* ignora */ }
+}
+
+export function loadPendingRegistration(email: string): PendingRegistration | null {
+  try {
+    const raw = localStorage.getItem(PENDING_REGISTRATION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as PendingRegistration;
+    if (parsed.email !== email.trim().toLowerCase()) return null;
+    if (Date.now() - parsed.createdAt > 7 * 86_400_000) return null;
+    return parsed;
   } catch {
-    return false;
+    return null;
   }
 }
 
-export async function createEmailAccount(
+export function clearPendingRegistration(): void {
+  try {
+    localStorage.removeItem(PENDING_REGISTRATION_KEY);
+  } catch { /* ignora */ }
+}
+
+/** E-mail da sessão Auth atual neste aparelho (ou null). */
+export async function currentAuthEmail(): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data } = await sb.auth.getSession();
+    return data.session?.user?.email?.trim().toLowerCase() || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Restaura a conta de e-mail da nuvem neste aparelho (outro celular,
+ * volta da confirmação ou da recuperação): mesmo UID, mesmo perfil,
+ * sem criar conta nova. Null = ainda não há perfil na nuvem.
+ */
+export async function restoreEmailAccountFromCloud(
+  email: string,
+  password?: string,
+): Promise<LocalAccount | null> {
+  const norm = email.trim().toLowerCase();
+  const cloud = await getOwnCloudProfile(norm);
+  if (!cloud) return null;
+  const existing = findAccountByEmail(norm);
+  const name = cloud.name.trim().length >= 2 ? cloud.name : (existing?.profile.name ?? '');
+  const profile: Profile = {
+    ...(existing?.profile ?? ({} as Profile)),
+    uid: cloud.uid,
+    name,
+    avatar: avatarInitial(name || 'U'),
+    color: cloud.color ?? existing?.profile.color ?? AVATAR_COLORS[0],
+    email: norm,
+    provider: 'email',
+    avatarUrl: cloud.avatarUrl ?? existing?.profile.avatarUrl,
+    gender: cloud.gender ?? existing?.profile.gender,
+    age: cloud.age ?? ageFromBirthDate(cloud.birthDate) ?? existing?.profile.age,
+    birthDate: cloud.birthDate ?? existing?.profile.birthDate,
+    country: cloud.country ?? existing?.profile.country,
+    hideAge: cloud.hideAge ?? existing?.profile.hideAge,
+    bio: cloud.bio ?? existing?.profile.bio,
+    petId: cloud.petId ?? existing?.profile.petId,
+    interests: cloud.interests ?? existing?.profile.interests ?? [],
+    language: cloud.language ?? existing?.profile.language ?? 'pt-BR',
+    vibe: cloud.vibe ?? existing?.profile.vibe ?? 'Descontraída',
+    coverPhotos: cloud.coverPhotos ?? existing?.profile.coverPhotos,
+    tags: cloud.tags ?? existing?.profile.tags,
+    frameId: cloud.frameId,
+    bubbleId: cloud.bubbleId,
+    xp: cloud.xp ?? existing?.profile.xp,
+    isAdmin: Number(cloud.uid) >= 1 && Number(cloud.uid) <= 50 ? true : undefined,
+  };
+  let passwordHash = existing?.passwordHash ?? '';
+  let salt = existing?.salt ?? '';
+  if (password) {
+    salt = newSalt();
+    passwordHash = await hashPassword(password, salt);
+  }
+  const account: LocalAccount = {
+    uid: cloud.uid,
+    email: norm,
+    passwordHash,
+    salt,
+    provider: 'email',
+    createdAt: existing?.createdAt ?? Date.now(),
+    termsAcceptedAt: cloud.termsAcceptedAt ?? existing?.termsAcceptedAt,
+    termsVersion: cloud.termsVersion ?? existing?.termsVersion,
+    profile,
+  };
+  const accounts = listAccounts().filter((a) => !(a.provider === 'email' && a.email === norm));
+  saveAccounts([...accounts, account]);
+  const linked = await linkAuthIdDetailed(cloud.uid);
+  if (!linked.ok && linked.code !== 'not-configured') account.authWarning = linked.message;
+  return account;
+}
+
+/**
+ * Conclui um cadastro que estava aguardando confirmação de e-mail,
+ * depois que a sessão verificada existe. Reusa o perfil guardado;
+ * se o perfil já estiver na nuvem, só restaura.
+ */
+export async function completePendingEmailRegistration(
+  email: string,
+  password?: string,
+): Promise<LocalAccount | null> {
+  const norm = email.trim().toLowerCase();
+  const restored = await restoreEmailAccountFromCloud(norm, password);
+  if (restored) {
+    clearPendingRegistration();
+    return restored;
+  }
+  const pending = loadPendingRegistration(norm);
+  if (!pending) return null;
+  const account = await createEmailAccount(norm, password ?? '', pending.profile);
+  clearPendingRegistration();
+  return account;
+}
+
+export type EmailLoginResult =
+  | { kind: 'account'; account: LocalAccount }
+  | { kind: 'needs-onboarding' };
+
+/**
+ * Login/cadastro por e-mail em um fluxo só, sem duplicar conta:
+ * 1. Auth real primeiro: acertou, restaura o mesmo UID da nuvem
+ *    (outro aparelho inclusive) ou conclui cadastro pendente.
+ * 2. Senha errada com conta existente na nuvem: erro visível, nunca
+ *    cai no cadastro criando UID novo.
+ * 3. Conta antiga só local com senha certa neste aparelho: migra
+ *    para o Auth; falha de vínculo/confirmação aparece na tela.
+ * 4. Sem conta em lugar nenhum: needs-onboarding (cadastro novo).
+ */
+export async function loginWithEmail(email: string, password: string): Promise<EmailLoginResult> {
+  const norm = email.trim().toLowerCase();
+  if (norm === ADMIN_EMAIL) {
+    throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
+  }
+  const sb = getSupabase();
+  const local = findAccountByEmail(norm);
+  if (!sb) {
+    // Sem Supabase configurado (dev): comportamento local antigo.
+    if (!local) return { kind: 'needs-onboarding' };
+    if (!(await verifyPassword(local, password))) {
+      throw new AuthFlowError('wrong-password', AUTH_MESSAGES['wrong-password']);
+    }
+    return { kind: 'account', account: local };
+  }
+  let signInError = '';
+  try {
+    const signIn = await sb.auth.signInWithPassword({ email: norm, password });
+    if (signIn.data.session) {
+      const account = await completePendingEmailRegistration(norm, password);
+      if (account) return { kind: 'account', account };
+      // Usuário Auth existe, mas o perfil ainda não: completar cadastro
+      // reaproveitando esta sessão (createEmailAccount não duplica).
+      return { kind: 'needs-onboarding' };
+    }
+    signInError = signIn.error?.message ?? '';
+  } catch {
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  const code = classifyAuthError(signInError);
+  if (code === 'email-confirmation-required') {
+    throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+  }
+  if (code === 'network' && !/invalid/.test(signInError.toLowerCase())) {
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  // Senha não bateu no Auth. Conta antiga neste aparelho com a senha
+  // certa migra para o Auth agora.
+  if (local && (await verifyPassword(local, password))) {
+    const ensured = await ensureVerifiedEmailSession(norm, password, local.uid);
+    if (!ensured.ok) {
+      throw new AuthFlowError(ensured.code ?? 'link-failed', ensured.message ?? AUTH_MESSAGES['link-failed']);
+    }
+    const synced = await syncAccountToCloud(local);
+    return { kind: 'account', account: synced };
+  }
+  // Já existe perfil na nuvem com este e-mail: é login com senha
+  // errada (ou conta antiga ainda não migrada) — nunca cadastro novo.
+  const cloud = await getProfileByEmail(norm);
+  if (cloud) {
+    throw new AuthFlowError(
+      'wrong-password',
+      'Este e-mail já tem conta no Fallou, mas a senha não confere. Use "Esqueci minha senha" para recuperar o acesso.',
+    );
+  }
+  if (local) {
+    throw new AuthFlowError('wrong-password', AUTH_MESSAGES['wrong-password']);
+  }
+  return { kind: 'needs-onboarding' };
+}
+
+/** "Esqueci minha senha": envia o link de recuperação do Supabase Auth. */
+export async function requestPasswordReset(email: string): Promise<void> {
+  const norm = email.trim().toLowerCase();
+  if (norm === ADMIN_EMAIL) {
+    throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
+  }
+  const sb = getSupabase();
+  if (!sb) throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
+  const { error } = await sb.auth.resetPasswordForEmail(norm, {
+    redirectTo: window.location.origin,
+  });
+  if (!error) {
+    // Marca neste aparelho: a volta do link pode vir só com ?code=
+    // (PKCE, sem type=recovery na URL) e a tela precisa saber que é
+    // recuperação, não login comum.
+    try {
+      localStorage.setItem('fallou.passwordRecoveryPending', norm);
+    } catch { /* ignora */ }
+  }
+  if (error) {
+    const code = classifyAuthError(error.message);
+    throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+  }
+}
+
+/** Reenvia o e-mail de confirmação de cadastro. */
+export async function resendConfirmationEmail(email: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb) throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
+  const { error } = await sb.auth.resend({
+    type: 'signup',
+    email: email.trim().toLowerCase(),
+    options: { emailRedirectTo: window.location.origin },
+  });
+  if (error) {
+    const code = classifyAuthError(error.message);
+    throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+  }
+}
+
+/** Troca a senha usando a sessão de recuperação (link do e-mail). */
+export async function updatePasswordAfterRecovery(newPassword: string): Promise<string> {
+  const sb = getSupabase();
+  if (!sb) throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
+  if (newPassword.length < 6) {
+    throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
+  }
+  const email = await currentAuthEmail();
+  if (!email) {
+    throw new AuthFlowError(
+      'network',
+      'O link de recuperação expirou ou já foi usado. Peça um novo em "Esqueci minha senha".',
+    );
+  }
+  const { error } = await sb.auth.updateUser({ password: newPassword });
+  if (!error) {
+    try {
+      localStorage.removeItem('fallou.passwordRecoveryPending');
+    } catch { /* ignora */ }
+  }
+  if (error) {
+    const code = classifyAuthError(error.message);
+    throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+  }
+  return email;
+}
+
+/** Toque duplo / chamada repetida com o mesmo e-mail reaproveita a
+ * mesma criação: nunca nascem duas contas nem dois UIDs. */
+const createEmailInFlight = new Map<string, Promise<LocalAccount>>();
+
+export function createEmailAccount(
   email: string,
   password: string,
   profile: Omit<Profile, 'uid' | 'provider'>,
 ): Promise<LocalAccount> {
   const normEmail = email.trim().toLowerCase();
+  const existing = createEmailInFlight.get(normEmail);
+  if (existing) return existing;
+  const promise = createEmailAccountOnce(normEmail, password, profile);
+  createEmailInFlight.set(normEmail, promise);
+  // Sucesso fica memorizado nesta abertura do app (segundo toque no
+  // botão final devolve a mesma conta); falha libera para tentar de novo.
+  promise.catch(() => {
+    if (createEmailInFlight.get(normEmail) === promise) createEmailInFlight.delete(normEmail);
+  });
+  return promise;
+}
+
+async function createEmailAccountOnce(
+  normEmail: string,
+  password: string,
+  profile: Omit<Profile, 'uid' | 'provider'>,
+): Promise<LocalAccount> {
   // SEGURANÇA (teste de invasão 2026-12-12): e-mail digitado NÃO prova
-  // identidade. Antes, digitar o e-mail do dono aqui criava conta local
-  // UID 1/admin em qualquer aparelho. O e-mail do dono é reservado ao
-  // login Google verificado; cadastro por e-mail nunca concede UID 1–50.
-  if (normEmail === ADMIN_EMAIL) throw new Error('reserved-admin-email');
-  const isAdmin = false;
-  // Com Supabase configurado, o UID vem do servidor (sem colisão entre aparelhos).
-  const onlineUid = await allocateUidOnline(isAdmin, normEmail);
-  const uid = onlineUid ?? allocateUid(isAdmin);
+  // identidade. O e-mail do dono é reservado ao login Google
+  // verificado; cadastro por e-mail nunca concede UID 1-50.
+  if (normEmail === ADMIN_EMAIL) {
+    throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
+  }
+  if (findAccountByEmail(normEmail)) {
+    throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+  }
+  const sb = getSupabase();
+  if (sb) {
+    // Auth PRIMEIRO, antes de alocar UID: e-mail já cadastrado é
+    // recusado aqui e nenhum UID é queimado nem duplicado.
+    const sessionEmail = await currentAuthEmail();
+    if (sessionEmail !== normEmail) {
+      if (!password || password.length < 6) {
+        throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
+      }
+      let signUp;
+      try {
+        signUp = await sb.auth.signUp({ email: normEmail, password });
+      } catch {
+        throw new AuthFlowError('network', AUTH_MESSAGES.network);
+      }
+      if (signUp.error) {
+        const code = classifyAuthError(signUp.error.message);
+        throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+      }
+      if (!signUp.data.session) {
+        const identities = signUp.data.user?.identities ?? [];
+        if (identities.length === 0) {
+          throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+        }
+        // Confirmação ligada no painel: guarda o cadastro (sem senha)
+        // e pede a confirmação. Nenhuma conta/UID nasce antes disso.
+        savePendingRegistration(normEmail, profile);
+        throw new AuthFlowError(
+          'email-confirmation-required',
+          AUTH_MESSAGES['email-confirmation-required'],
+        );
+      }
+    }
+    // Perfil já existe na nuvem para este e-mail (ex.: cadastro feito
+    // em outro aparelho): restaura o mesmo UID em vez de criar outro.
+    const restored = await restoreEmailAccountFromCloud(normEmail, password || undefined);
+    if (restored) {
+      const complete =
+        restored.profile.name.trim().length >= 2 && restored.profile.gender && restored.profile.petId;
+      if (complete) return restored;
+      // Perfil incompleto na nuvem: completa com os dados do cadastro.
+      const next: LocalAccount = {
+        ...restored,
+        termsAcceptedAt: restored.termsAcceptedAt ?? Date.now(),
+        termsVersion: restored.termsVersion ?? LEGAL_VERSION,
+        profile: { ...restored.profile, ...profile, uid: restored.uid, provider: 'email', email: normEmail },
+      };
+      saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
+      mirrorTermsAcceptance(next);
+      await syncProfileFields(next.profile);
+      return next;
+    }
+  }
+  const onlineUid = sb ? await allocateUidOnline(false, normEmail) : null;
+  if (sb && !onlineUid) {
+    // Sem UID do servidor não cria conta local divergente: seria a
+    // duplicidade entre aparelhos de volta.
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  const uid = onlineUid ?? allocateUid(false);
   const salt = newSalt();
   const account: LocalAccount = {
     uid,
     email: normEmail,
-    passwordHash: await hashPassword(password, salt),
-    salt,
+    passwordHash: password ? await hashPassword(password, salt) : '',
+    salt: password ? salt : '',
     provider: 'email',
     createdAt: Date.now(),
     termsAcceptedAt: Date.now(),
@@ -275,14 +728,17 @@ export async function createEmailAccount(
       uid,
       provider: 'email',
       email: normEmail,
-      isAdmin: isAdmin || undefined,
+      age: profile.age ?? ageFromBirthDate(profile.birthDate) ?? undefined,
+      isAdmin: undefined,
     },
   };
   saveAccounts([...listAccounts(), account]);
   mirrorTermsAcceptance(account);
   const synced = await syncAccountToCloud(account);
-  // Fase 2 Fatia A: cria a sessão verificada e vincula o auth_id.
-  await ensureVerifiedEmailSession(normEmail, password, synced.uid);
+  if (sb) {
+    const linked = await linkAuthIdDetailed(synced.uid);
+    if (!linked.ok) synced.authWarning = linked.message;
+  }
   return synced;
 }
 
@@ -327,15 +783,11 @@ async function adoptUidPromotion(account: LocalAccount): Promise<LocalAccount> {
   try {
     const promotion = await findUidPromotion(account.uid, account.email);
     if (!promotion) return account;
-    const cloud = await getProfileOnCloud(promotion.newUid);
+    // allowIncomplete: promoção pode ser de conta ainda completando.
+    // O e-mail já foi conferido em findUidPromotion (promoted_email);
+    // o cliente não busca e-mail de terceiros aqui.
+    const cloud = await getProfileOnCloud(promotion.newUid, { allowIncomplete: true });
     if (!cloud) return account;
-    if (
-      account.email &&
-      cloud.email &&
-      cloud.email.trim().toLowerCase() !== account.email.trim().toLowerCase()
-    ) {
-      return account;
-    }
     remapLocalUid(account.uid, promotion.newUid);
     const next: LocalAccount = {
       ...account,
@@ -378,6 +830,16 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     vibe: account.profile.vibe,
     gender: account.profile.gender,
     isAdmin: account.profile.isAdmin,
+    // Cadastro completo sobe igual nos dois fluxos (e-mail e Google):
+    // pet, bio, país, nascimento, idade e capa não ficam só no aparelho.
+    age: account.profile.age ?? ageFromBirthDate(account.profile.birthDate) ?? undefined,
+    coverPhotos: account.profile.coverPhotos,
+    bio: account.profile.bio,
+    tags: account.profile.tags,
+    petId: account.profile.petId,
+    birthDate: account.profile.birthDate,
+    country: account.profile.country,
+    hideAge: account.profile.hideAge,
   });
   if (!ensured?.uidChanged) return account;
   moveScopedUserData(account.uid, ensured.uidChanged);
@@ -407,6 +869,15 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
 export async function syncSessionProfileToCloud(profile: Profile): Promise<Profile | null> {
   const account = listAccounts().find((a) => a.uid === profile.uid);
   if (!account) return null;
+  // Cadastro incompleto (Google ainda no Complete seu cadastro/teste)
+  // não cria linha na nuvem: nada de aparecer como UID cru para os
+  // outros. A linha nasce ao salvar o cadastro completo.
+  if (
+    profile.uid !== '1' &&
+    (profile.name.trim().length < 2 || !profile.gender || (profile.age == null && !profile.ageRange))
+  ) {
+    return null;
+  }
   const next = await syncAccountToCloud(account);
   // Fase 2 Fatia A: quem já estava logado (sessão Google/Auth ativa)
   // vincula o auth_id na abertura do app, sem precisar relogar. Só
@@ -418,7 +889,12 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
       const { data } = await sb.auth.getSession();
       const sessionEmail = (data.session?.user?.email ?? '').trim().toLowerCase();
       if (sessionEmail && sessionEmail === next.email.trim().toLowerCase()) {
-        await linkAuthId(next.uid);
+        const linked = await linkAuthIdDetailed(next.uid);
+        if (!linked.ok && linked.message) {
+          try {
+            localStorage.setItem('fallou.reloginNotice', linked.message);
+          } catch { /* ignora */ }
+        }
       }
     } catch {
       // vínculo tenta de novo na próxima abertura
@@ -496,9 +972,20 @@ export function updateAccountProfile(uid: string, profile: Profile): void {
   const accounts = listAccounts();
   const idx = accounts.findIndex((a) => a.uid === uid);
   if (idx >= 0) {
-    accounts[idx] = { ...accounts[idx], profile };
+    // Gênero escolhido no cadastro é travado: nenhuma tela/fluxo troca
+    // depois, mesmo que monte um Profile com outro valor.
+    const lockedGender = accounts[idx].profile.gender;
+    accounts[idx] = {
+      ...accounts[idx],
+      profile: lockedGender ? { ...profile, gender: lockedGender } : profile,
+    };
     saveAccounts(accounts);
   }
+}
+
+/** Quando a conta local foi criada (convite só vale para conta nova). */
+export function accountCreatedAt(uid: string): number | null {
+  return listAccounts().find((a) => a.uid === uid)?.createdAt ?? null;
 }
 
 /* ---------------- login com Google (OAuth real via Supabase) ---------------- */
@@ -553,6 +1040,13 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     const { data } = await sb.auth.getSession();
     const user = data.session?.user;
     if (!user) return null;
+    // Só sessão Google de verdade entra por aqui. Sessão de e-mail
+    // (confirmação de cadastro / recuperação de senha) é tratada na
+    // tela de acesso — antes ela era confundida com login Google e a
+    // troca de senha era pulada.
+    const appMeta = (user.app_metadata ?? {}) as Record<string, unknown>;
+    const providers = Array.isArray(appMeta.providers) ? appMeta.providers : [];
+    if (appMeta.provider !== 'google' && !providers.includes('google')) return null;
     const email = (user.email ?? '').trim().toLowerCase();
     if (!email) return null;
     const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
@@ -566,10 +1060,15 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     let account = listAccounts().find((a) => a.provider === 'google' && a.email === email);
     // Perfil na nuvem com este e-mail: o UID dele é o que vale (inclusive
     // depois de uma promoção para ID administrativo pelo painel /pn).
-    const cloud = await getProfileByEmail(email);
+    // Perfil completo do próprio dono: em outro aparelho, gênero,
+    // idade, pet, bio etc. voltam da nuvem e o cadastro não recomeça.
+    const cloud = await getOwnCloudProfile(email);
     let uid = cloud?.uid ?? account?.uid ?? null;
     if (!uid) {
-      uid = (await allocateUidOnline(isGabriel, email)) ?? allocateUid(isGabriel);
+      uid = await allocateUidOnline(isGabriel, email);
+      // Sem UID do servidor não inventa UID local: duplicaria a conta
+      // entre aparelhos. A tela de acesso mostra e a pessoa tenta de novo.
+      if (!uid) return null;
     }
     const uidNum = Number(uid);
     const isAdmin = isGabriel || (uidNum >= 1 && uidNum <= 50);
@@ -585,19 +1084,32 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     if (account) {
       // Conta existente: nome e foto escolhidos pelo usuário ficam;
       // foto do Google só entra se ele nunca selecionou uma.
-      const name = account.profile.name;
+      const name =
+        account.profile.name.trim().length >= 2 ? account.profile.name : (cloud?.name ?? account.profile.name);
       const next: LocalAccount = {
         ...account,
         uid,
+        termsAcceptedAt: account.termsAcceptedAt ?? cloud?.termsAcceptedAt,
+        termsVersion: account.termsVersion ?? cloud?.termsVersion,
         profile: {
           ...account.profile,
           uid,
           name,
-          avatar: avatarInitial(name),
-          color,
+          avatar: avatarInitial(name || 'U'),
+          color: cloud?.color ?? color,
           email,
-          avatarUrl: photoRemoved ? undefined : (account.profile.avatarUrl ?? avatarUrl),
-          coverPhotos: photoRemoved ? [] : account.profile.coverPhotos,
+          gender: account.profile.gender ?? cloud?.gender,
+          age: account.profile.age ?? cloud?.age ?? ageFromBirthDate(cloud?.birthDate) ?? undefined,
+          birthDate: account.profile.birthDate ?? cloud?.birthDate,
+          country: account.profile.country ?? cloud?.country,
+          hideAge: account.profile.hideAge ?? cloud?.hideAge,
+          bio: account.profile.bio ?? cloud?.bio,
+          petId: account.profile.petId ?? cloud?.petId,
+          interests: account.profile.interests?.length ? account.profile.interests : (cloud?.interests ?? []),
+          language: account.profile.language ?? cloud?.language,
+          vibe: account.profile.vibe ?? cloud?.vibe,
+          avatarUrl: photoRemoved ? undefined : (account.profile.avatarUrl ?? cloud?.avatarUrl ?? avatarUrl),
+          coverPhotos: photoRemoved ? [] : (account.profile.coverPhotos ?? cloud?.coverPhotos),
           isAdmin: isAdmin || undefined,
         },
       };
@@ -621,20 +1133,47 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
         salt: '',
         provider: 'google',
         createdAt: Date.now(),
+        termsAcceptedAt: cloud?.termsAcceptedAt,
+        termsVersion: cloud?.termsVersion,
         profile: {
           uid,
           name,
           avatar: avatarInitial(name || 'U'),
-          color,
+          color: cloud?.color ?? color,
           email,
           provider: 'google',
-          avatarUrl,
+          avatarUrl: cloud?.avatarUrl ?? avatarUrl,
+          gender: cloud?.gender,
+          age: cloud?.age ?? ageFromBirthDate(cloud?.birthDate) ?? undefined,
+          birthDate: cloud?.birthDate,
+          country: cloud?.country,
+          hideAge: cloud?.hideAge,
+          bio: cloud?.bio,
+          petId: cloud?.petId,
+          interests: cloud?.interests ?? [],
+          language: cloud?.language ?? 'pt-BR',
+          vibe: cloud?.vibe ?? 'Descontraída',
+          coverPhotos: cloud?.coverPhotos,
+          tags: cloud?.tags,
+          xp: cloud?.xp,
           isAdmin: isAdmin || undefined,
         },
       };
       saveAccounts([...listAccounts(), account]);
     }
-    // Espelha na nuvem (cria a linha ou atualiza nome/foto; corrige colisão de UID).
+    // Cadastro incompleto não cria linha na nuvem (não aparece para
+    // os outros como UID cru); a linha nasce ao completar o cadastro.
+    // UID 1 nunca é barrado por isto.
+    const incomplete =
+      uid !== '1' &&
+      (account.profile.name.trim().length < 2 ||
+        !account.profile.gender ||
+        (account.profile.age == null && !account.profile.ageRange));
+    if (incomplete) {
+      setSession(account.uid);
+      setLastMethod('google');
+      return account.profile;
+    }
     const synced = await syncAccountToCloud(account);
     await linkAuthId(synced.uid);
     setSession(synced.uid);

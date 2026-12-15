@@ -1,6 +1,8 @@
 import { GIFT_CATALOG } from './gifts';
 import { getSupabase } from './supabase';
 import { cleanText, isValidUid, safeImageUrl } from './wireGuard';
+import { GiftAnnounceGuard, isOfficialName } from './giftGuard';
+export { ANNOUNCE_GLOBAL_PER_MINUTE, ANNOUNCE_SENDER_COOLDOWN_MS, GiftAnnounceGuard } from './giftGuard';
 
 /**
  * Balão flutuante global de presente grande (pedido do Gabriel, 2026-12-13):
@@ -33,6 +35,8 @@ export interface GiftAnnouncement {
   giftId: string;
   /** Nome vem do catálogo (nunca do payload) — quem recebe resolve. */
   qty: number;
+  /** Total em cristais (catálogo x qty), conferido no recebimento. */
+  total?: number;
   roomCode: string;
   at: number;
 }
@@ -60,14 +64,19 @@ export function isBigGiftAnnouncement(giftId: string, qty = 1): boolean {
 export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAnnouncement | null {
   if (!raw || typeof raw !== 'object') return null;
   const m = raw as Record<string, unknown>;
-  const id = cleanText(m.id, 64);
-  if (!id) return null;
-  if (!isValidUid(m.fromUid) || !isValidUid(m.toUid)) return null;
+  // Id bem-formado e obrigatório (anti-replay de verdade), remetente
+  // e destinatário diferentes, quantidade inteira e total fechando
+  // com o catálogo — anúncio forjado fora disso cai inteiro.
+  if (typeof m.id !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(m.id)) return null;
+  const id = m.id;
+  if (!isValidUid(m.fromUid) || !isValidUid(m.toUid) || m.fromUid === m.toUid) return null;
   const giftId = typeof m.giftId === 'string' ? m.giftId : '';
-  const qty =
-    typeof m.qty === 'number' && Number.isFinite(m.qty)
-      ? Math.max(1, Math.min(100, Math.floor(m.qty)))
-      : 1;
+  const def = GIFT_CATALOG.find((g) => g.id === giftId);
+  if (!def) return null;
+  if (typeof m.qty !== 'undefined' && (!Number.isInteger(m.qty) || (m.qty as number) < 1 || (m.qty as number) > 100)) return null;
+  const qty = typeof m.qty === 'number' ? m.qty : 1;
+  const total = def.price * qty;
+  if (typeof m.total !== 'undefined' && m.total !== total) return null;
   if (!isBigGiftAnnouncement(giftId, qty)) return null;
   const roomCode = typeof m.roomCode === 'string' ? m.roomCode.trim().toUpperCase() : '';
   if (!/^[A-Z0-9]{4,8}$/.test(roomCode)) return null;
@@ -76,6 +85,9 @@ export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAn
   const fromName = cleanText(m.fromName, 24);
   const toName = cleanText(m.toName, 24);
   if (!fromName || !toName) return null;
+  // Nome oficial no balão só do UID 1; comum se passando por
+  // "Fallou Oficial" no anúncio global é descartado.
+  if ((isOfficialName(fromName) && m.fromUid !== '1') || (isOfficialName(toName) && m.toUid !== '1')) return null;
   return {
     id,
     fromUid: m.fromUid,
@@ -86,10 +98,13 @@ export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAn
     toAvatarUrl: safeImageUrl(m.toAvatarUrl),
     giftId,
     qty,
+    total,
     roomCode,
     at,
   };
 }
+
+const channelGuard = new GiftAnnounceGuard();
 
 /* ---------------- canal global (singleton) ---------------- */
 
@@ -108,7 +123,7 @@ function ensureChannel() {
     });
     channel.on('broadcast', { event: EVENT_NAME }, (msg) => {
       const ann = sanitizeGiftAnnouncement((msg as { payload?: unknown }).payload);
-      if (!ann) return;
+      if (!ann || !channelGuard.accept(ann)) return;
       for (const fn of [...listeners]) fn(ann);
     });
   }

@@ -17,11 +17,14 @@ import {
   loadFollows,
   loadJoinedRooms,
   loadUnread,
+  dmPreviewText,
   mergeDmThreads,
   receiveDm,
   recordMessageSent,
+  retryDm,
   sendDm,
   sendDmVoice,
+  setOpenDmThread,
   setUnread,
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
@@ -53,6 +56,7 @@ import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import { PET_IMAGES } from '../assets/pets';
+import Pet from './Pet';
 import { PETS, type PetId } from '../lib/personality';
 const UserProfile = lazy(() => import('./UserProfile'));
 
@@ -80,6 +84,21 @@ function sortThreads(list: Thread[]): Thread[] {
     if (b.kind === 'official' && a.kind !== 'official') return 1;
     return b.at - a.at;
   });
+}
+
+/** Horário da última mensagem: hoje = HH:mm, ontem, ou dd/mm. */
+function formatThreadTime(at: number): string {
+  if (!at) return '';
+  const d = new Date(at);
+  const now = new Date();
+  const sameDay = d.toDateString() === now.toDateString();
+  if (sameDay) {
+    return d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  }
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (d.toDateString() === yesterday.toDateString()) return 'ontem';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
 const OFFICIAL_WELCOME =
@@ -150,7 +169,9 @@ export default function Mensagem({
     }
     const localThreads = loadAllDmThreads();
     const subtitleOf = (m: { text: string; audioUrl?: string; audioDuration?: number }) =>
-      m.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(m.audioDuration ?? 0)}` : m.text;
+      m.audioUrl
+        ? `Mensagem de voz • ${formatVoiceDuration(m.audioDuration ?? 0)}`
+        : dmPreviewText(m.text);
     const dmThreadOf = (c: Contact, lastMsg: { text: string; audioUrl?: string; audioDuration?: number; at: number }): Thread => ({
       key: `dm:${c.uid}`,
       kind: 'dm',
@@ -169,7 +190,7 @@ export default function Mensagem({
       subtitle: last ? last.text : OFFICIAL_WELCOME,
       avatarName: 'Fallou',
       avatarColor: '#7c3aed',
-      at: last?.at ?? Date.now(),
+      at: last?.at ?? 0,
     });
 
     // 1) LOCAL NA HORA: a lista aparece já com o que está no aparelho,
@@ -224,7 +245,7 @@ export default function Mensagem({
           subtitle: last
             ? last.audioUrl
               ? `${last.from}: Mensagem de voz • ${formatVoiceDuration(last.audioDuration ?? 0)}`
-              : `${last.from}: ${last.text}`
+              : `${last.from}: ${dmPreviewText(last.text)}`
             : 'Sala que você participou — sem mensagens ainda',
           avatarName: r.name,
           avatarColor: r.color,
@@ -438,7 +459,10 @@ export default function Mensagem({
         {loading && <SkeletonList rows={6} />}
         {!loading && tab === 'friends' && friends.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Nenhum contato ainda</p>
+            <div className="mx-auto flex justify-center">
+              <Pet size={88} />
+            </div>
+            <p className="mt-3 text-base font-bold text-paper">Nenhum contato ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Conheça pessoas nas salas e no feed Momento — quem você seguir ou quem seguir você aparece aqui.
             </p>
@@ -446,7 +470,10 @@ export default function Mensagem({
         )}
         {!loading && tab !== 'friends' && shown.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Nenhuma conversa ainda</p>
+            <div className="mx-auto flex justify-center">
+              <Pet size={88} />
+            </div>
+            <p className="mt-3 text-base font-bold text-paper">Nenhuma conversa ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               Entre numa sala e converse no chat — a conversa da sala aparece aqui depois.
             </p>
@@ -476,7 +503,7 @@ export default function Mensagem({
                       <span className="block truncate text-xs text-faint/70">
                         {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
                         {lastMsg
-                          ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : lastMsg.text}`
+                          ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : dmPreviewText(lastMsg.text)}`
                           : ' • Toque para conversar'}
                       </span>
                     </span>
@@ -532,11 +559,14 @@ export default function Mensagem({
                 </span>
                 <span className="block truncate text-sm text-faint/70">{t.subtitle}</span>
               </span>
-              {(unread[t.key] ?? 0) > 0 && (
-                <span className="ux-badge-pulse flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
-                  {unread[t.key]}
-                </span>
-              )}
+              <span className="flex shrink-0 flex-col items-end gap-1">
+                <span className="text-[11px] text-faint/50">{formatThreadTime(t.at)}</span>
+                {(unread[t.key] ?? 0) > 0 && (
+                  <span className="ux-badge-pulse flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-bold text-paper">
+                    {unread[t.key]}
+                  </span>
+                )}
+              </span>
             </button>
           ))}
           </div>
@@ -585,6 +615,7 @@ function ThreadView({
     audioUrl?: string;
     audioDuration?: number;
     at: number;
+    status?: 'sending' | 'sent' | 'failed';
   }
   // Histórico LOCAL já no primeiro render (sem tela vazia piscando);
   // a nuvem funde em seguida no efeito, sem duplicar.
@@ -610,6 +641,7 @@ function ThreadView({
         audioUrl: m.audioUrl,
         audioDuration: m.audioDuration,
         at: m.at,
+        status: m.status,
       }));
     }
     return [];
@@ -645,6 +677,13 @@ function ThreadView({
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
   const [deletingOne, setDeletingOne] = useState(false);
+
+  // Conversa aberta: registra a chave para o contador de não lidas e
+  // o toast global não tratarem como nova o que está sendo lido agora.
+  useEffect(() => {
+    setOpenDmThread(thread.key);
+    return () => setOpenDmThread(null);
+  }, [thread.key]);
 
   // Presença online no cabeçalho da DM: SÓ para amigos (follow mútuo).
   // Quem não é amigo não vê nada — nem a consulta é feita. Sem registro
@@ -717,7 +756,7 @@ function ThreadView({
     }
     if (thread.kind === 'dm' && thread.contact) {
       const c = thread.contact;
-      const toView = (list: { id: string; fromUid: string; text: string; audioUrl?: string; audioDuration?: number; at: number }[]) =>
+      const toView = (list: { id: string; fromUid: string; text: string; audioUrl?: string; audioDuration?: number; at: number; status?: 'sending' | 'sent' | 'failed' }[]) =>
         list.map((m) => ({
           id: m.id,
           fromUid: m.fromUid,
@@ -726,6 +765,7 @@ function ThreadView({
           audioUrl: m.audioUrl,
           audioDuration: m.audioDuration,
           at: m.at,
+          status: m.status,
         }));
       // Histórico local já está na tela; a nuvem completa em seguida
       // (migração 015) e marcar como lida vai em paralelo.
@@ -787,17 +827,34 @@ function ThreadView({
     const onUpdated = (e: Event) => {
       const detail = (e as CustomEvent<{ uid?: string }>).detail;
       if (detail?.uid !== uid) return;
-      setMessages(
-        loadDmThread(uid).map((m) => ({
-          id: m.id,
-          fromUid: m.fromUid,
-          from: m.fromUid === profile.uid ? profile.name : thread.contact!.name,
-          text: m.text,
-          audioUrl: m.audioUrl,
-          audioDuration: m.audioDuration,
-          at: m.at,
-        })),
-      );
+      const local = loadDmThread(uid);
+      setMessages((cur) => {
+        const byId = new Map(cur.map((m) => [m.id, m]));
+        for (const m of local) {
+          const existing =
+            byId.get(m.id) ??
+            cur.find(
+              (x) =>
+                x.fromUid === m.fromUid && x.text === m.text && Math.abs(x.at - m.at) < 15000,
+            );
+          if (existing) {
+            byId.delete(existing.id);
+            byId.set(m.id, { ...existing, id: m.id, status: m.status ?? existing.status });
+          } else {
+            byId.set(m.id, {
+              id: m.id,
+              fromUid: m.fromUid,
+              from: m.fromUid === profile.uid ? profile.name : thread.contact!.name,
+              text: m.text,
+              audioUrl: m.audioUrl,
+              audioDuration: m.audioDuration,
+              at: m.at,
+              status: m.status,
+            });
+          }
+        }
+        return [...byId.values()].sort((a, b) => a.at - b.at);
+      });
     };
     window.addEventListener('fallou:dm-updated', onUpdated);
     return () => window.removeEventListener('fallou:dm-updated', onUpdated);
@@ -871,7 +928,7 @@ function ThreadView({
         const failed: string[] = [];
         await Promise.all(
           uids.map(async (u) => {
-            const first = await sendDirectMessage(OFFICIAL_UID, u, announcement);
+            const first = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true });
             if (first) delivered += 1;
             else failed.push(u);
           }),
@@ -881,7 +938,7 @@ function ThreadView({
           failed.length = 0;
           await Promise.all(
             retry.map(async (u) => {
-              const second = await sendDirectMessage(OFFICIAL_UID, u, announcement);
+              const second = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true });
               if (second) delivered += 1;
               else failed.push(u);
             }),
@@ -900,10 +957,11 @@ function ThreadView({
     const body = text.trim();
     if (!body) return;
     const msg = sendDm(thread.contact.uid, body, profile.uid);
-    setMessages((cur) => [
-      ...cur,
-      { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at },
-    ]);
+    setMessages((cur) =>
+      cur.some((m) => m.id === msg.id)
+        ? cur
+        : [...cur, { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at, status: msg.status }],
+    );
     recordMessageSent();
     setText('');
   };
@@ -911,10 +969,11 @@ function ThreadView({
   const sendSticker = (petId: PetId) => {
     if (thread.kind !== 'dm' || !thread.contact) return;
     const msg = sendDm(thread.contact.uid, `[pet-sticker:${petId}]`, profile.uid);
-    setMessages((cur) => [
-      ...cur,
-      { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at },
-    ]);
+    setMessages((cur) =>
+      cur.some((m) => m.id === msg.id)
+        ? cur
+        : [...cur, { id: msg.id, fromUid: msg.fromUid, from: profile.name, text: msg.text, at: msg.at, status: msg.status }],
+    );
     recordMessageSent();
     setShowStickers(false);
   };
@@ -931,18 +990,23 @@ function ThreadView({
       return;
     }
     const msg = sendDmVoice(thread.contact.uid, url, duration, profile.uid);
-    setMessages((cur) => [
-      ...cur,
-      {
-        id: msg.id,
-        fromUid: msg.fromUid,
-        from: profile.name,
-        text: '',
-        audioUrl: msg.audioUrl,
-        audioDuration: msg.audioDuration,
-        at: msg.at,
-      },
-    ]);
+    setMessages((cur) =>
+      cur.some((m) => m.id === msg.id)
+        ? cur
+        : [
+            ...cur,
+            {
+              id: msg.id,
+              fromUid: msg.fromUid,
+              from: profile.name,
+              text: '',
+              audioUrl: msg.audioUrl,
+              audioDuration: msg.audioDuration,
+              at: msg.at,
+              status: msg.status,
+            },
+          ],
+    );
     recordMessageSent();
   };
 
@@ -1022,7 +1086,10 @@ function ThreadView({
         {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando histórico...</p>}
         {!loading && messages.length === 0 && (
           <div className="py-12 text-center">
-            <p className="text-base font-bold text-paper">Nenhuma mensagem ainda</p>
+            <div className="mx-auto flex justify-center">
+              <Pet size={80} />
+            </div>
+            <p className="mt-3 text-base font-bold text-paper">Nenhuma mensagem ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
               {thread.kind === 'room'
                 ? 'Ninguém escreveu no chat desta sala ainda. Entre na sala e seja o primeiro.'
@@ -1036,7 +1103,7 @@ function ThreadView({
             // Balão de chat vestido: o meu ou o do contato (loja, migração 015).
             const bubbleId = mine ? myBubbleId : thread.contact?.bubbleId;
             return (
-              <div key={m.id} className={`flex ${mine ? 'justify-end' : 'justify-start'}`}>
+              <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
                 <div
                   className={`max-w-[80%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] ${
                     mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
@@ -1062,6 +1129,24 @@ function ThreadView({
                     m.text
                   )}
                 </div>
+                {m.at > 0 && (
+                  <span className="mt-0.5 flex items-center gap-1.5 px-1 text-[11px] text-faint/50">
+                    {formatThreadTime(m.at)}
+                    {mine && thread.kind === 'dm' && m.status === 'sending' && <span>Enviando...</span>}
+                    {mine && thread.kind === 'dm' && m.status === 'sent' && <span>Enviado</span>}
+                    {mine && thread.kind === 'dm' && m.status === 'failed' && (
+                      <>
+                        <span className="font-bold text-red-300">Não enviado</span>
+                        <button
+                          onClick={() => thread.contact && retryDm(thread.contact.uid, m.id, profile.uid)}
+                          className="font-bold text-paper underline active:scale-95"
+                        >
+                          Reenviar
+                        </button>
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
             );
           })}

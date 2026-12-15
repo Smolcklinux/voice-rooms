@@ -167,12 +167,40 @@ export async function repairMyRoom(uid: string): Promise<RoomInfo | null> {
   }
 }
 
-/** Exclui a sala do usuário (no Supabase quando configurado + registro local). */
-export async function deleteRoom(code: string, uid: string): Promise<void> {
-  deleteLocalRoom(code);
+/**
+ * Reseta as configurações da sala do usuário: nome/tema/capa voltam ao
+ * padrão, mas o ID (código) continua o mesmo para sempre e a
+ * privacidade é mantida (sala privada não vira pública). O registro
+ * local é atualizado no lugar — apagar o registro fazia a sala privada
+ * sumir da lista do próprio dono. `cloudSaved` diz se a nuvem aceitou.
+ */
+export async function resetRoom(
+  room: RoomInfo,
+  uid: string,
+): Promise<{ room: RoomInfo; cloudSaved: boolean }> {
+  const reset: RoomInfo = {
+    ...room,
+    name: 'Minha sala',
+    topic: 'Bate-papo',
+    cover: undefined,
+    coverUrl: undefined,
+    welcomeMessage: undefined,
+    participants: 0,
+    // isPrivate e code ficam como estão — de propósito.
+  };
+  saveLocalRooms([reset, ...localRooms().filter((r) => r.code !== reset.code)]);
   if (db.isSupabaseConfigured()) {
-    await db.deleteRoomByCode(code, uid);
+    const ok = await db.deleteRoomByCode(room.code, uid);
+    return { room: normalizeRoom(reset), cloudSaved: ok };
   }
+  return { room: normalizeRoom(reset), cloudSaved: true };
+}
+
+/** @deprecated Use resetRoom — a sala nunca é excluída de verdade. */
+export async function deleteRoom(code: string, uid: string): Promise<void> {
+  const local = localRooms().find((r) => r.code === code);
+  if (local) await resetRoom(local, uid);
+  else if (db.isSupabaseConfigured()) await db.deleteRoomByCode(code, uid);
 }
 
 export async function reportGift(payload: {

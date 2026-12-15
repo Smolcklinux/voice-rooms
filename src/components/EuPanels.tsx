@@ -3,6 +3,7 @@ import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import {
+  addGold,
   createFamily,
   familyRank,
   isFriend,
@@ -30,10 +31,13 @@ import {
 } from '../lib/accessories';
 import { loadMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon } from './icons';
-import Pet from './Pet';
+import Pet, { myDisplayPetId, myPetAuraId } from './Pet';
+import { syncEquippedLook, syncPetLook } from '../lib/db';
 import CurrencyIcon from './CurrencyIcon';
 import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
+import { cappedGoldReward, crystalsSpentTodayCount, localDateKey } from '../lib/economy';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
  * efeitos não pesarem no carregamento inicial. */
@@ -105,23 +109,25 @@ function TierRow({
 }
 
 /**
- * SVIP: progressão por atividade (nível). Sem cobrança real e sem prometer
- * benefícios pagos — os tiers desbloqueiam molduras e selos no app.
+ * SVIP: progressão por atividade (nível), só marco de status nesta tela.
+ * Sem cobrança real e sem prometer item: moldura, efeito e selo vêm da
+ * loja, dos itens de nível, do Convide e Ganhe ou do painel — não do SVIP.
  */
 export function SvipPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   const level = levelFromXp(profile.xp ?? 0).level;
   const tiers = [
-    { tier: 1, need: 2, desc: 'Moldura roxa e selo SVIP 1 no perfil.' },
-    { tier: 2, need: 5, desc: 'Moldura dourada e efeito de microfone dourado.' },
-    { tier: 3, need: 10, desc: 'Moldura arco-íris e trono dourado no palco.' },
-    { tier: 4, need: 15, desc: 'Efeito de entrada exclusivo e selo SVIP 4.' },
+    { tier: 1, need: 2, desc: 'Marco de atividade SVIP 1.' },
+    { tier: 2, need: 5, desc: 'Marco de atividade SVIP 2.' },
+    { tier: 3, need: 10, desc: 'Marco de atividade SVIP 3.' },
+    { tier: 4, need: 15, desc: 'Marco de atividade SVIP 4.' },
   ];
   const current = tiers.filter((t) => level >= t.need).length;
   return (
     <PanelShell title="SVIP" onClose={onClose} testId="svip-back">
       <p className="text-sm leading-relaxed text-faint/80">
-        SVIP é progressão por atividade: quanto mais você participa, maior o tier. Não há cobrança real nem
-        benefícios pagos nesta versão.
+        SVIP é progressão por atividade: quanto mais você participa, maior o tier. É um marco de
+        status nesta tela — não há cobrança real, benefício pago nem item prometido pelo SVIP.
+        Molduras, efeitos e selos vêm da loja, dos itens de nível e do Convide e Ganhe.
       </p>
       <p className="mt-3 text-sm font-bold text-paper">
         Seu nível: {level} • Tier atual: SVIP {current}
@@ -189,8 +195,9 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
     return (
       <PanelShell title="Família" onClose={onClose} testId="family-back">
         <p className="text-sm leading-relaxed text-faint/80">
-          Crie uma família para reunir seus amigos: o rank da família sobe com os membros e os presentes que
-          vocês recebem juntos.
+          Crie sua família neste aparelho: o rank sobe com os presentes que você recebe e as
+          tarefas diárias da família pagam ouros. Membros de verdade, em outros aparelhos,
+          ainda não existem — por enquanto é só você.
         </p>
         <label className="mt-5 block text-xs font-bold text-faint/70">Nome da família</label>
         <input
@@ -239,35 +246,66 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
   );
 }
 
+/**
+ * Família neste aparelho: anúncio local, tarefas medidas de verdade no
+ * progresso do dia (nada de marcar na mão) e baú que paga ouros de
+ * verdade, dentro do teto diário de 300, uma vez por dia.
+ */
 function FamilyExtras({ uid }: { uid: string }) {
   const [announce, setAnnounce] = useState(() => { try { return localStorage.getItem(`fallou.family.announce:${uid}`) ?? ''; } catch { return ''; } });
-  const today = new Date().toISOString().slice(0, 10);
-  const [tasks, setTasks] = useState<string[]>(() => { try { const r = JSON.parse(localStorage.getItem(`fallou.family.tasks:${uid}`) ?? '{}'); return r.day === today ? r.done ?? [] : []; } catch { return []; } });
+  const today = localDateKey();
   const [claimed, setClaimed] = useState(() => { try { return localStorage.getItem(`fallou.family.treasure:${uid}`) === today; } catch { return false; } });
-  const FAMILY_TASKS = ['Entrar numa sala de voz', 'Mandar um presente', 'Convidar um amigo para a família'];
-  const toggle = (t: string) => {
-    const next = tasks.includes(t) ? tasks.filter((x) => x !== t) : [...tasks, t];
-    setTasks(next);
-    try { localStorage.setItem(`fallou.family.tasks:${uid}`, JSON.stringify({ day: today, done: next })); } catch { /* ignora */ }
+  const [feedback, setFeedback] = useState('');
+  const [party, setParty] = useState<CelebrationData | null>(null);
+  const day = loadDayProgress();
+  const tasks = [
+    { label: 'Ficar 1 minuto numa sala ao vivo', done: day.liveSeconds >= 60 || day.stageSeconds >= 60, hint: `${Math.min(60, Math.max(day.liveSeconds, day.stageSeconds))}s de 60s` },
+    { label: 'Gastar cristais hoje (presente ou loja)', done: crystalsSpentTodayCount() > 0, hint: `${crystalsSpentTodayCount().toLocaleString('pt-BR')} cristais gastos hoje` },
+    { label: 'Resgatar 1 tarefa diária', done: Object.keys(day.claimed).length > 0, hint: `${Object.keys(day.claimed).length} resgatada(s) hoje` },
+  ];
+  const doneCount = tasks.filter((t) => t.done).length;
+  const openChest = () => {
+    if (claimed || doneCount < tasks.length) return;
+    const gold = cappedGoldReward(30);
+    if (gold <= 0) {
+      setFeedback('Teto de 300 ouros de hoje já atingido — o baú fica guardado para amanhã.');
+      return;
+    }
+    addGold(gold, 'Baú da família');
+    try { localStorage.setItem(`fallou.family.treasure:${uid}`, today); } catch { /* ignora */ }
+    setClaimed(true);
+    setFeedback(
+      gold < 30
+        ? `Baú aberto: +${gold} ouros (o teto diário cortou ${30 - gold}).`
+        : `Baú aberto: +${gold} ouros na sua carteira.`,
+    );
+    setParty(celebration('gold', `+${gold} ouros`, 'Baú da família aberto.'));
   };
   return (
     <>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-bold text-paper">Anúncio da família</p>
         <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem(`fallou.family.announce:${uid}`, e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
+        <p className="mt-1 text-xs text-faint/60">Por enquanto o anúncio fica só neste aparelho.</p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-bold text-paper">Tarefas da família de hoje</p>
-        {FAMILY_TASKS.map((t) => (
-          <button key={t} onClick={() => toggle(t)} className="mt-2 flex w-full items-center gap-3 rounded-xl bg-panel2 px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]">
-            <span className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-black ${tasks.includes(t) ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{tasks.includes(t) ? '✓' : ''}</span>
-            <span className={`text-sm font-bold ${tasks.includes(t) ? 'text-faint line-through' : 'text-paper'}`}>{t}</span>
-          </button>
+        <p className="mt-1 text-xs text-faint/70">Medidas pelo seu uso real de hoje — complete as 3 e abra o baú de 30 ouros.</p>
+        {tasks.map((t) => (
+          <div key={t.label} className="mt-2 flex w-full items-center gap-3 rounded-xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-black ${t.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{t.done ? '✓' : ''}</span>
+            <span className="min-w-0 flex-1">
+              <span className={`block text-sm font-bold ${t.done ? 'text-faint line-through' : 'text-paper'}`}>{t.label}</span>
+              <span className="block text-xs text-faint/70">{t.hint}</span>
+            </span>
+          </div>
         ))}
-        <button disabled={tasks.length < 3 || claimed} onClick={() => { setClaimed(true); try { localStorage.setItem(`fallou.family.treasure:${uid}`, today); } catch { /* ignora */ } }} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
-          {claimed ? 'Baú da família aberto hoje' : 'Abrir baú da família (complete as tarefas)'}
+        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-bold text-paper disabled:opacity-40 active:scale-95">
+          {claimed ? 'Baú da família aberto hoje' : `Abrir baú da família: 30 ouros (${doneCount}/${tasks.length})`}
         </button>
+        {feedback && <p role="status" className="mt-2 text-sm font-bold text-emerald-300">{feedback}</p>}
       </div>
+      <Celebration data={party} onDone={() => setParty(null)} />
     </>
   );
 }
@@ -354,12 +392,27 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const [selectedId, setSelectedId] = useState<string>('frame-luxo-dourada');
   const [daysByItem, setDaysByItem] = useState<Record<string, number>>({});
   const [toast, showToast] = useToast(3000);
+  const [party, setParty] = useState<CelebrationData | null>(null);
+  const [glowId, setGlowId] = useState('');
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
     .slice()
     .sort((a, b) => (a.unlock.type === 'shop' ? a.unlock.price : 0) - (b.unlock.type === 'shop' ? b.unlock.price : 0));
   const selected = items.find((i) => i.id === selectedId) ?? items[0];
+
+  // Comprar/vestir na loja sincroniza na hora: moldura/balão e pet
+  // vestido aparecem para os outros sem precisar reabrir o app.
+  const syncLook = (next: ReturnType<typeof toggleEquip>) => {
+    if (!profile) return;
+    void syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']);
+    void syncPetLook(
+      profile.uid,
+      next.petEquipped ?? [],
+      myPetAuraId() ?? undefined,
+      myDisplayPetId() ?? undefined,
+    );
+  };
 
   const buy = (item: AccessoryItem) => {
     if (item.unlock.type !== 'shop') return;
@@ -369,35 +422,75 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     // Loja do pet é em OUROS; o resto da loja continua em cristais
     // (Gabriel, 2026-12-14).
     const petGold = tab === 'pet';
+    const alreadyOwned = bought.includes(item.id);
+    if (!timed && alreadyOwned) {
+      equip(item);
+      return;
+    }
     if ((petGold ? wallet.gold : wallet.crystals) < price) {
       showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
-    if (!(petGold ? spendGold(price) : spendCrystals(price))) {
+    const label = `${alreadyOwned ? 'Renovação' : 'Loja'}: ${item.name}`;
+    if (!(petGold ? spendGold(price, label) : spendCrystals(price, label))) {
       showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
       return;
     }
-    ownAccessory(tab, item.id, timed ? Date.now() + days * 86_400_000 : undefined);
-    // Compra já veste: recompensa imediata na prévia e no perfil.
-    const next = toggleEquip(tab, item.id);
+    // Item com prazo que a pessoa já tem: os dias SOMAM na validade
+    // atual (renovação de verdade), nunca substituem nem encurtam.
+    const currentExpiry = expires[`${tab}:${item.id}`] ?? 0;
+    const newExpiry = timed
+      ? Math.max(Date.now(), currentExpiry) + days * 86_400_000
+      : undefined;
+    ownAccessory(tab, item.id, newExpiry);
+    // Compra já veste — sem desligar quem já estava vestido (o toggle
+    // desligava e o aviso mentia "já vestido").
+    const wearingNow =
+      tab === 'pet'
+        ? (loadAccessories().petEquipped ?? []).includes(item.id)
+        : equipped[tab] === item.id;
+    const next = wearingNow ? loadAccessories() : toggleEquip(tab, item.id);
+    syncLook(next);
     setEquipped(next.equipped);
     setWallet(loadWallet());
     setExpires(loadAccessories().expires ?? {});
-    setBought((cur) => [...cur, item.id]);
+    setBought((cur) => (cur.includes(item.id) ? cur : [...cur, item.id]));
+    setGlowId(item.id);
+    window.setTimeout(() => setGlowId(''), 1000);
+    const until = newExpiry ? new Date(newExpiry).toLocaleDateString('pt-BR') : '';
     showToast(
       timed
-        ? `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} e já vestido.`
+        ? alreadyOwned
+          ? `${item.name} renovado: +${days} ${days === 1 ? 'dia' : 'dias'}, válido até ${until} e vestido.`
+          : `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} (até ${until}) e já vestido.`
         : `${item.name} comprado e já vestido no seu pet.`,
+    );
+    setParty(
+      celebration(
+        petGold ? 'gold' : 'crystal',
+        alreadyOwned && timed ? 'Renovado!' : 'Comprado e vestido!',
+        timed ? `${item.name} válido até ${until}.` : `${item.name} no seu pet.`,
+      ),
     );
   };
 
   const equip = (item: AccessoryItem) => {
+    const exp = expires[`${tab}:${item.id}`];
+    if (tab === 'frame' && exp !== undefined && exp <= Date.now()) {
+      showToast(`${item.name} expirou. Renove na loja ou na mochila para vestir de novo.`);
+      return;
+    }
     const next = toggleEquip(tab, item.id);
+    syncLook(next);
     setEquipped(next.equipped);
     const wearing = tab === 'pet'
       ? (next.petEquipped ?? []).includes(item.id)
       : next.equipped[tab] === item.id;
     showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`);
+    if (wearing) {
+      setGlowId(item.id);
+      window.setTimeout(() => setGlowId(''), 1000);
+    }
   };
 
   return (
@@ -486,7 +579,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               onClick={() => setSelectedId(item.id)}
               className={`shop-card relative cursor-pointer p-3 ring-1 active:scale-[0.98] ${
                 selected?.id === item.id ? 'shop-card-selected ring-solargold' : 'ring-[var(--fallou-border)]'
-              }`}
+              } ${glowId === item.id ? 'celebration-glow' : ''}`}
             >
               {owned && (
                 <span className="shop-badge shop-badge-owned">{isEquipped ? 'Vestido' : 'Comprado'}</span>
@@ -534,7 +627,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   ))}
                 </div>
               )}
-              {!owned && (
+              {(!owned || timed) && (
                 <p className={`shop-price mt-2 ${tab === 'pet' ? '' : 'shop-price-crystal'}`}>
                   <CurrencyIcon kind={tab === 'pet' ? 'gold' : 'crystal'} size={17} />
                   {price.toLocaleString('pt-BR')} {tab === 'pet' ? 'Ouros' : 'Cristais'}
@@ -548,6 +641,15 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               >
                 {owned ? (isEquipped ? 'Vestido — remover' : 'Vestir agora') : 'Comprar e vestir'}
               </button>
+              {owned && timed && (
+                <button
+                  onClick={(e) => { e.stopPropagation(); buy(item); }}
+                  data-testid={`shop-renew-${item.id}`}
+                  className="shop-buy mt-2"
+                >
+                  Renovar +{days} {days === 1 ? 'dia' : 'dias'}
+                </button>
+              )}
             </div>
           );
         })}
@@ -557,10 +659,11 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         (1, 3, 7 ou 31 dias); acessórios do pet são permanentes, custam ouros e vestem na hora.
       </p>
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-bold text-ink shadow-xl">
           {toast}
         </div>
       )}
+      <Celebration data={party} onDone={() => setParty(null)} />
     </PanelShell>
   );
 }

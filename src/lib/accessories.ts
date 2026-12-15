@@ -1,3 +1,5 @@
+// Molduras Fallou 2026 embutidas: os webp públicos não vão no
+// snapshot-push (só texto), então a arte precisa viajar no código.
 import { MOLDURA_LUXO_DOURADA, MOLDURA_PET_CARISMATICO, MOLDURA_CASAMENTO } from '../assets/fallou2026';
 import type { CSSProperties } from 'react';
 import { svgFrameFor as svgFrameByKey } from './svgFrames';

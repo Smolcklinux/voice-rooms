@@ -1,7 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
-import { safeColor } from '../lib/wireGuard';
-import { randomUid } from '../lib/types';
+import { isCustomSenderAuthorized, safeColor } from '../lib/wireGuard';
+import {
+  KICK_COOLDOWN_MS,
+  activeBlacklist,
+  applyRoomMute,
+  canModerateTarget,
+  isBlacklisted,
+  isProtectedTarget,
+  mergeBlacklist,
+  mergeMutedUids,
+} from '../lib/roomModeration';
+import { randomEventId } from '../lib/types';
 import {
   GIFT_CATALOG,
   consumeBagGift,
@@ -39,7 +49,7 @@ import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
 import { loadRoomFx, playEntryEffectSound, playGiftSound, playLuckyReturnSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
-import { notifyUser } from '../lib/push';
+import { notifyUsers } from '../lib/push';
 import {
   followRoom,
   isFollowingRoom,
@@ -60,7 +70,7 @@ import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
 import CurrencyIcon from './CurrencyIcon';
-import { cappedGoldReward, claimPendingLuckyReturn, markTreasureClaimed, recordLedger, registerLuckyGift, treasureClaimedToday } from '../lib/economy';
+import { LUCKY_BAG_DAILY_CREDIT_CAP, LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagShareClaimed, markMegaphoneSent, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
@@ -68,12 +78,12 @@ import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
-import RoomLudo, { LUDO_BOTS, newLudoState, ludoRoll, ludoMove, ludoQuit, botToken, type LudoState } from './RoomLudo';
+import RoomLudo, { LUDO_BOTS, newLudoState, ludoRoll, ludoMove, ludoQuit, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, type LudoState } from './RoomLudo';
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
-import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, cinemaAfterEnd, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive } from '../lib/pkCinema';
+import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive, pkStateAcceptable, pkTakeoverDecision } from '../lib/pkCinema';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -83,7 +93,7 @@ interface RoomViewProps {
   isHost: boolean;
   onGoldChange: (n: number) => void;
   onCrystalsChange: (n: number) => void;
-  onAwardXp: (n: number) => void;
+  onAwardXp: (n: number) => number | null;
   onLeave: () => void;
   /** Entrar noutra sala a partir da folha de mensagens privadas. */
   onJoinRoom?: (room: RoomInfo, isHost: boolean) => void;
@@ -268,8 +278,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
   // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);
-  const [camOn, setCamOn] = useState(false);
-  void camOn;
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
@@ -304,6 +312,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   } | null>(null);
   const floatComboRef = useRef(floatCombo);
   floatComboRef.current = floatCombo;
+  // Trava central de envio de presente (crítico 2026-12-14): toque
+  // rápido na galeria/aba Presentes/combo flutuante disparava vários
+  // sendGift ao mesmo tempo; todos liam o mesmo saldo, todos passavam
+  // na checagem e o débito final era um só — presente de graça. O ref
+  // trava na hora (antes de qualquer await); o estado só desabilita os
+  // botões na tela. Combo legítimo continua: terminou um envio, o
+  // próximo toque envia de novo.
+  const giftSendingRef = useRef(false);
+  const [giftSending, setGiftSending] = useState(false);
   useEffect(() => {
     if (!floatCombo) return;
     const t = window.setTimeout(
@@ -453,7 +470,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       );
     } catch { return []; }
   });
-  const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; total: number; parts: number; grabbed: boolean } | null>(null);
+  const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; fromUid: string; total: number; parts: number; grabbed: boolean; expiresAt: number } | null>(null);
   const [showLucky, setShowLucky] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
   // Cinema sincronizado: estado autoritativo do controlador (dono/admin).
@@ -472,8 +489,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [ytQueueLink, setYtQueueLink] = useState('');
   const [ytError, setYtError] = useState('');
   const [cinemaScrub, setCinemaScrub] = useState<number | null>(null);
-  const [mutedUids, setMutedUids] = useState<string[]>([]);
-  const [inviteOnly, setInviteOnly] = useState(false);
+  // Mutados pelo dono/admin persistem neste aparelho: descer/subir e
+  // sair/reentrar não furam o mute (o estado também é retransmitido
+  // pelo dono/admin para quem entra depois).
+  const [mutedUids, setMutedUids] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(`fallou.roomMuted.${room.code}`);
+      const list = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(list)
+        ? list.filter((u): u is string => typeof u === 'string' && u !== '1').slice(0, 100)
+        : [];
+    } catch { return []; }
+  });
+  const [inviteOnly, setInviteOnly] = useState<boolean>(() => {
+    try { return localStorage.getItem(`fallou.inviteOnly.${room.code}`) === '1'; } catch { return false; }
+  });
   const [ludo, setLudo] = useState<LudoState | null>(null);
   const [ludoWaiting, setLudoWaiting] = useState<number | null>(null);
   const [ludoInvited, setLudoInvited] = useState<string[]>([]);
@@ -485,6 +515,26 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const ludoTimerRef = useRef<number | null>(null);
   const ludoInvitedRef = useRef<string[]>([]);
   ludoInvitedRef.current = ludoInvited;
+  const ludoLastStateAtRef = useRef(0);
+  const ludoAuthorityAbsentSinceRef = useRef<number | null>(null);
+  const ludoRecordedRef = useRef<string | null>(null);
+  const moderatorUidsNow = () =>
+    [room.hostUid, ...roomAdminsRef.current, '1'].filter((u): u is string => Boolean(u));
+  const presentUidsNow = () => peersRef.current.map((x) => x.meta.uid);
+  const ludoAuthorityMine = (st: LudoState | null) =>
+    Boolean(st && (st.authorityUid ? st.authorityUid === profile.uid : isHostRef.current));
+  /** Autoridade do Ludo publica estado novo (seq sobe, resultado conta 1x). */
+  const broadcastLudo = (next: LudoState) => {
+    const bumped = bumpLudo(next);
+    ludoRef.current = bumped;
+    setLudo(bumped);
+    ludoLastStateAtRef.current = Date.now();
+    if ((bumped.finished || bumped.winner !== null) && bumped.id && ludoRecordedRef.current !== bumped.id) {
+      ludoRecordedRef.current = bumped.id;
+      recordLudoGame();
+    }
+    engineRef.current?.sendCustom({ kind: 'ludo-state', state: bumped });
+  };
   useEffect(
     () => () => {
       if (ludoTimerRef.current !== null) window.clearInterval(ludoTimerRef.current);
@@ -509,31 +559,31 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const players = [...seated];
       const bots = [...LUDO_BOTS].sort(() => Math.random() - 0.5);
       while (players.length < 4 && bots.length) players.push(bots.pop()!);
-      const state = newLudoState(players);
-      setLudo(state);
-      engineRef.current?.sendCustom({ kind: 'ludo-state', state });
+      const state = newLudoState(players, profile.uid, randomEventId());
+      ludoRecordedRef.current = null;
+      broadcastLudo(state);
     }, 1000);
     ludoTimerRef.current = timer;
   };
 
-  // Bots jogam pelo aparelho do dono, dado justo, sem falar nada.
+  // Bots jogam pelo aparelho da autoridade, dado justo, sem falar nada.
   useEffect(() => {
-    if (!isHost || !ludo || ludo.winner !== null) return;
+    if (!ludoAuthorityMine(ludo) || !ludo || ludo.finished || ludo.winner !== null) return;
     const current = ludo.players[ludo.turn];
     if (!current?.bot) return;
     const t = window.setTimeout(() => {
       const cur = ludoRef.current;
-      if (!cur || cur.winner !== null || !cur.players[cur.turn]?.bot) return;
-      const next = cur.rolled ? ludoMove(cur, botToken(cur)) : ludoRoll(cur);
-      setLudo(next);
-      engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+      if (!cur || cur.finished || cur.winner !== null || !cur.players[cur.turn]?.bot) return;
+      broadcastLudo(cur.rolled ? ludoMove(cur, botToken(cur)) : ludoRoll(cur));
     }, 1100);
     return () => window.clearTimeout(t);
-  }, [isHost, ludo]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
   const [showTrumpet, setShowTrumpet] = useState(false);
+  const [trumpetSending, setTrumpetSending] = useState(false);
   const [trumpetText, setTrumpetText] = useState('');
   const [bullets, setBullets] = useState<{ id: string; text: string; name: string; top: number }[]>([]);
   const [showBullet, setShowBullet] = useState(false);
@@ -545,15 +595,66 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [pkDuration, setPkDuration] = useState<number>(5);
   const [pkTeamA, setPkTeamA] = useState<string | null>(null);
   const [pkTeamB, setPkTeamB] = useState<string | null>(null);
-  const luckyRef = useRef<{ id: string; total: number; parts: number; grabbedBy: Set<string>; remaining: number } | null>(null);
-  // Quem mandou o saco da sorte vigente (só ele distribui o resultado).
-  const luckyBagOwnerRef = useRef<{ id: string; fromUid: string } | null>(null);
+  const luckyRef = useRef<{ id: string; total: number; parts: number; shares: number[]; claimedShares: Set<number>; grabbedBy: Set<string>; expiresAt: number } | null>(null);
+  const luckyClaimedSharesRef = useRef<Set<number>>(new Set());
+  const luckySuccessorGrabbedRef = useRef<Set<string>>(new Set());
+  const luckyResultReceivedRef = useRef<Set<string>>(new Set());
+  // Quem mandou o saco da sorte vigente (só ele distribui o resultado)
+  // e qual é o teto dele: resultado maior que o total do saco, de
+  // outro saco ou do próprio remetente nunca credita (crítico
+  // 2026-12-14 — saco forjado cunhava ouros). Sem prova de débito no
+  // servidor (Fase 2), o que segura o estrago é: teto de 1.000 da
+  // interface, dedupe por saco, só creditar quem pegou e teto diário
+  // de crédito (economy.ts).
+  const luckyBagOwnerRef = useRef<{ id: string; fromUid: string; total: number; parts: number; shares?: number[]; expiresAt: number } | null>(null);
+  // Sacos já vistos nesta sessão (reenvio do mesmo saco não reabre o
+  // botão Pegar) e sacos que EU peguei (resultado sem pegar não credita).
+  const luckyBagSeenRef = useRef<Set<string>>(new Set());
+  const luckyBagGrabbedRef = useRef<Set<string>>(new Set());
   const roomAdminsRef = useRef<string[]>([]);
   roomAdminsRef.current = roomAdmins;
+  const mutedRef = useRef<string[]>([]);
+  mutedRef.current = mutedUids;
+  const blacklistRef = useRef<{ uid: string; name: string; until: number }[]>([]);
+  blacklistRef.current = blacklist;
+  const inviteOnlyRef = useRef(false);
+  inviteOnlyRef.current = inviteOnly;
+  const seatCountRef = useRef(8);
+  seatCountRef.current = seatCount;
+  const seatThemeRef = useRef('padrao');
+  seatThemeRef.current = seatTheme;
+  // Estado da sala "conhecido" nesta sessão: só retransmite quem é
+  // dono/UID 1 ou já recebeu/agiu neste estado. Sem isso, admin que
+  // acabou de entrar retransmitia lista vazia/velha e apagava mute,
+  // cadeado ou banimento de todo mundo.
+  const stateKnownRef = useRef({ locked: false, muted: false, blacklist: false, stageMode: false });
+  const lastStateSendRef = useRef(0);
   const goldRef = useRef(gold);
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid) || isAppOwner(profile.uid);
-  useEffect(() => { engineRef.current?.setModerator(isRoomAdmin); engineRef.current?.setRoomAdmins(roomAdmins); }, [isRoomAdmin, roomAdmins]);
+  const roomAuthority = {
+    hostUid: room.hostUid ?? (isHost ? profile.uid : undefined),
+    adminUids: roomAdmins,
+    adminsKnown: roomAdminsKnown || isHost,
+  };
+  /** Posso moderar este alvo? UID 1 nunca; dono só pelo UID 1. */
+  const canModerateUid = (uid: string) =>
+    (isHost && !isAppOwner(uid) && uid !== profile.uid) ||
+    canModerateTarget(profile.uid, uid, roomAuthority);
+  const targetProtected = (uid: string) => isProtectedTarget(profile.uid, uid, roomAuthority);
+  useEffect(() => {
+    engineRef.current?.setModerator(isRoomAdmin);
+    engineRef.current?.setRoomAdmins(roomAdmins, roomAdminsKnown || isHost);
+  }, [isRoomAdmin, roomAdmins, roomAdminsKnown, isHost]);
+  useEffect(() => { engineRef.current?.setSeatCount(seatCount); }, [seatCount]);
+  useEffect(() => {
+    engineRef.current?.setRoomMuted(mutedUids);
+    try { localStorage.setItem(`fallou.roomMuted.${room.code}`, JSON.stringify(mutedUids)); } catch { /* ignora */ }
+  }, [mutedUids, room.code]);
+  useEffect(() => {
+    engineRef.current?.setInviteOnly(inviteOnly);
+    try { localStorage.setItem(`fallou.inviteOnly.${room.code}`, inviteOnly ? '1' : '0'); } catch { /* ignora */ }
+  }, [inviteOnly, room.code]);
   // PK completo sincronizado: dono/admin inicia, o aparelho dele é a
   // autoridade do relógio/placar e retransmite o estado (pk-state).
   const [showPk, setShowPk] = useState(false);
@@ -562,6 +663,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   pkRef.current = pk;
   const pkAuthorityRef = useRef<string | null>(null);
   const pkGiftIdsRef = useRef<Set<string>>(new Set());
+  const pkLastStateAtRef = useRef(0);
+  const pkBroadcastTimerRef = useRef<number | null>(null);
+  /** Placar do PK sai agrupado (250 ms): combo rápido não inunda o wire. */
+  const broadcastPkSoon = () => {
+    if (pkBroadcastTimerRef.current !== null) return;
+    pkBroadcastTimerRef.current = window.setTimeout(() => {
+      pkBroadcastTimerRef.current = null;
+      const cur = pkRef.current;
+      if (cur && pkAuthorityRef.current === cur.id) {
+        engineRef.current?.sendCustom({ kind: 'pk-state', state: cur });
+      }
+    }, 250);
+  };
   const [pkNow, setPkNow] = useState(Date.now());
   const [pkResultDismissed, setPkResultDismissed] = useState<string | null>(null);
   // Perfil aberto a partir de um participante (para seguir/bloquear).
@@ -631,8 +745,44 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (loadRoomFx().entryEffect) preloadEntryImages();
   }, []);
 
+  // Lista negra barra na entrada (e expulsão recente também): quem
+  // está banido desta sala nem conecta o motor. UID 1 e o dono da
+  // própria sala nunca são barrados. A lista local veio da última
+  // retransmissão do dono/admin; em outro aparelho, o dono/admin
+  // expulsa na hora e retransmite a lista (ver estado da sala).
+  const blacklistLocalFresh = () => {
+    try {
+      const at = Number(localStorage.getItem(`fallou.roomBlacklistAt.${room.code}`));
+      return at > 0 && Date.now() - at < 30 * 60_000;
+    } catch { return false; }
+  };
+  useEffect(() => {
+    if (isAppOwner(profile.uid) || isHost) return;
+    if (blacklistLocalFresh() && isBlacklisted(blacklistRef.current, profile.uid)) {
+      setError('Você está banido desta sala. Volte quando o prazo acabar ou o dono/admin desbanir.');
+      setJoining(false);
+      return;
+    }
+    try {
+      const until = Number(localStorage.getItem(`fallou.kickCooldown.${room.code}`));
+      if (until > Date.now()) {
+        const min = Math.max(1, Math.ceil((until - Date.now()) / 60000));
+        setError(`Você foi expulso desta sala há pouco. Aguarde ${min} min para voltar.`);
+        setJoining(false);
+      }
+    } catch { /* ignora */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (startedRef.current) return;
+    // Banido/expulso não conecta motor nenhum (barra na entrada).
+    if (!isAppOwner(profile.uid) && !isHost) {
+      if (blacklistLocalFresh() && isBlacklisted(blacklistRef.current, profile.uid)) return;
+      try {
+        if (Number(localStorage.getItem(`fallou.kickCooldown.${room.code}`)) > Date.now()) return;
+      } catch { /* ignora */ }
+    }
     startedRef.current = true;
     const engine = createVoiceSdk({
       roomCode: room.code,
@@ -716,7 +866,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       },
       onKicked: () => {
         if (isAppOwner(profile.uid)) return; // o dono do app nunca é expulso
-        setError('Você foi expulso da sala pelo host.');
+        // O SDK já desconectou o motor e limpou a cadeira; aqui some a
+        // presença no banco e fica o tempo de espera para voltar à
+        // mesma sala (expulso não volta na hora; banimento tem o prazo
+        // próprio da lista negra).
+        try {
+          localStorage.setItem(
+            `fallou.kickCooldown.${room.code}`,
+            String(Date.now() + KICK_COOLDOWN_MS),
+          );
+        } catch { /* ignora */ }
+        if (room.dbId) void db.leaveRoom(room.dbId, profile.uid);
+        setError('Você foi expulso desta sala pelo dono ou admin. Aguarde alguns minutos para voltar.');
+        setJoining(false);
       },
       onReaction: (event) => {
         setReactionCount((c) => c + 1);
@@ -734,57 +896,123 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         // qualquer participante disparava cinema/YouTube/blacklist/mute/
         // admins na tela de todo mundo com cliente modificado.
         const senderIsHost = senderUid === room.hostUid || (isHostRef.current && senderUid === profile.uid);
-        const senderIsRoomAdmin = senderIsHost || senderUid === '1' || roomAdminsRef.current.includes(senderUid);
-        const hostOnly = ['room-admins', 'seat-count', 'seat-theme', 'ludo-state', 'ludo-close'];
-        const adminOnly = ['youtube', 'cinema', 'cinema-state', 'pk-state', 'room-blacklist', 'room-mute', 'stage-mode', 'locked-seats'];
-        if (hostOnly.includes(msg.kind) && !senderIsHost && senderUid !== '1') return;
-        if (adminOnly.includes(msg.kind) && !senderIsRoomAdmin) return;
-        if (msg.kind === 'lucky-result' && luckyBagOwnerRef.current?.fromUid !== senderUid) return;
+        // Estado da sala validado por dono/admin/UID 1 (wireGuard +
+        // roomModeration): só-convidados, mutados, lista negra e
+        // cadeiras trancadas de dono/admin/UID 1; nº de cadeiras,
+        // tema e admins só do dono/UID 1. Forjado por comum cai aqui.
+        if (!isCustomSenderAuthorized(msg.kind, senderUid, {
+          hostUid: room.hostUid ?? (isHostRef.current ? profile.uid : undefined),
+          adminUids: roomAdminsRef.current,
+          adminsKnown: true,
+        })) return;
         if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
         } else if (msg.kind === 'ludo-state') {
-          setLudo(msg.state as LudoState);
-          setShowGames(true);
+          // Autoridade do Ludo (lote 3): partida nova só do dono/UID 1;
+          // mesma partida só da autoridade atual, do dono/UID 1 ou do
+          // sucessor determinístico quando a autoridade sumiu. Formato
+          // fechado + epoch/seq no sanitizeLudoState.
+          const cur = ludoRef.current;
+          const clean = sanitizeLudoState(msg.state, cur);
+          if (!clean) return;
+          const senderIsHost = senderUid === room.hostUid || senderUid === '1';
+          const sameGame = Boolean(cur && clean.id && cur.id === clean.id);
+          if (!sameGame && !senderIsHost) return;
+          if (sameGame && cur) {
+            const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : false;
+            const successor = ludoSuccessor(cur, presentUidsNow(), moderatorUidsNow());
+            const epochRose = (clean.authorityEpoch ?? 0) > (cur.authorityEpoch ?? 0);
+            if (epochRose) {
+              if (clean.authorityUid !== senderUid) return;
+              if (!senderIsHost && senderUid !== cur.authorityUid && (authorityHere || senderUid !== successor)) return;
+            } else if (!senderIsHost && senderUid !== cur.authorityUid) return;
+          }
+          const isNewGame = !sameGame;
+          ludoRef.current = clean;
+          setLudo(clean);
+          ludoLastStateAtRef.current = Date.now();
+          if (isNewGame) setShowGames(true);
         } else if (msg.kind === 'ludo-roll') {
-          if (isHostRef.current && ludoRef.current && ludoRef.current.players[ludoRef.current.turn]?.uid === msg.uid) {
-            const next = ludoRoll(ludoRef.current);
-            setLudo(next);
-            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          const cur = ludoRef.current;
+          if (ludoAuthorityMine(cur) && cur && !cur.finished && cur.players[cur.turn]?.uid === msg.uid) {
+            broadcastLudo(ludoRoll(cur));
           }
         } else if (msg.kind === 'ludo-move') {
-          if (isHostRef.current && ludoRef.current && ludoRef.current.players[ludoRef.current.turn]?.uid === msg.uid) {
-            const next = ludoMove(ludoRef.current, msg.token);
-            setLudo(next);
-            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          const cur = ludoRef.current;
+          if (ludoAuthorityMine(cur) && cur && !cur.finished && cur.players[cur.turn]?.uid === msg.uid) {
+            broadcastLudo(ludoMove(cur, msg.token));
           }
         } else if (msg.kind === 'ludo-quit') {
-          if (isHostRef.current && ludoRef.current) {
-            const next = ludoQuit(ludoRef.current, msg.uid);
-            setLudo(next);
-            engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
+          const cur = ludoRef.current;
+          if (ludoAuthorityMine(cur) && cur && cur.players.some((pl) => pl.uid === msg.uid && !pl.quit)) {
+            broadcastLudo(ludoQuit(cur, msg.uid));
           }
         } else if (msg.kind === 'ludo-close') {
-          setLudo(null);
-          setShowGames(false);
+          const cur = ludoRef.current;
+          const canClose = senderUid === room.hostUid || senderUid === '1' || senderUid === cur?.authorityUid;
+          if (!canClose) return;
+          if (cur && !cur.finished && cur.winner === null) {
+            // Fechar no meio nunca some sem resultado.
+            const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
+            ludoRef.current = done;
+            setLudo(done);
+            showToast(done.log);
+          } else {
+            setLudo(null);
+            setShowGames(false);
+          }
         } else if (msg.kind === 'room-mute') {
-          setMutedUids((cur) => msg.muted ? [...new Set([...cur, msg.uid])] : cur.filter((u) => u !== msg.uid));
-          if (msg.uid === profile.uid && !isAppOwner(profile.uid)) {
+          // Dono protegido: admin não muta/desmuta o dono (só UID 1).
+          if (room.hostUid && msg.uid === room.hostUid && senderUid !== '1') return;
+          stateKnownRef.current.muted = true;
+          const wasMuted = mutedRef.current.includes(msg.uid);
+          setMutedUids((cur) => applyRoomMute(cur, msg.uid, msg.muted));
+          if (msg.uid === profile.uid && !isAppOwner(profile.uid) && wasMuted !== msg.muted) {
             if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
             else showToast('Você foi desmutado, pode falar');
           }
+        } else if (msg.kind === 'room-mutes') {
+          stateKnownRef.current.muted = true;
+          const wasMuted = mutedRef.current.includes(profile.uid);
+          const next = mergeMutedUids(mutedRef.current, msg.uids, senderIsHost || senderUid === '1');
+          setMutedUids(next);
+          const nowMuted = next.includes(profile.uid);
+          if (!isAppOwner(profile.uid) && wasMuted !== nowMuted) {
+            if (nowMuted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
+            else showToast('Você foi desmutado, pode falar');
+          }
         } else if (msg.kind === 'locked-seats') {
+          stateKnownRef.current.locked = true;
           engineRef.current?.setLockedSeats(msg.seats);
         } else if (msg.kind === 'stage-mode') {
+          stateKnownRef.current.stageMode = true;
+          if (inviteOnlyRef.current !== msg.inviteOnly && senderUid !== profile.uid) {
+            showToast(msg.inviteOnly ? 'Agora só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir');
+          }
           setInviteOnly(msg.inviteOnly);
           engineRef.current?.setInviteOnly(msg.inviteOnly);
-          showToast(msg.inviteOnly ? 'Agora só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir');
         } else if (msg.kind === 'room-blacklist') {
-          setBlacklist(msg.list);
-          try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(msg.list)); } catch { /* ignora */ }
-          if (msg.list.some((b) => b.uid === profile.uid && b.until > Date.now()) && !isAppOwner(profile.uid)) {
+          stateKnownRef.current.blacklist = true;
+          // Do dono/UID 1 a lista é a verdade (desbanir propaga); de
+          // admin só soma banimentos (lista velha não desbane ninguém).
+          const next = mergeBlacklist(blacklistRef.current, msg.list, senderIsHost || senderUid === '1');
+          setBlacklist(next);
+          try {
+            localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
+            localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
+          } catch { /* ignora */ }
+          if (isBlacklisted(next, profile.uid) && !isHostRef.current) {
             showToast('Você foi banido desta sala');
             onLeave();
           }
+        } else if (msg.kind === 'room-unban') {
+          stateKnownRef.current.blacklist = true;
+          const next = activeBlacklist(blacklistRef.current.filter((b) => b.uid !== msg.uid));
+          setBlacklist(next);
+          try {
+            localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
+            localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
+          } catch { /* ignora */ }
         } else if (msg.kind === 'cinema') {
           setCinemaMode(msg.on);
           if (!msg.on) { cinemaRef.current = null; setCinema(null); }
@@ -792,7 +1020,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             const self = peersRef.current.find((x) => x.meta.uid === profile.uid);
             // Imunidade do UID 1: o Cinema nunca derruba o dono do app
             // da cadeira, nem pelo próprio cliente dele.
-            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid)) {
+            // Dono protegido: Cinema ligado por admin não desce o dono
+            // da sala (só ele mesmo ou o UID 1); UID 1 nunca desce.
+            const cinemaCanDescendMe = !isHostRef.current || senderUid === profile.uid || senderUid === '1';
+            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid) && cinemaCanDescendMe) {
               engineRef.current?.leaveSeat();
               setMicOn(false);
               showToast('Modo Cinema: você desceu para a plateia');
@@ -809,15 +1040,23 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           // Quem entra no meio do filme cai direto no Cinema.
           if (msg.state) setCinemaMode(true);
         } else if (msg.kind === 'pk-state') {
-          if (pkAuthorityRef.current && msg.state && msg.state.id === pkAuthorityRef.current) {
-            // Sou a autoridade deste PK: meu estado manda.
+          if (!msg.state) {
+            // Limpar PK só depois do resultado; no meio, ignora.
+            if (pkRef.current?.finished) { pkRef.current = null; setPk(null); pkAuthorityRef.current = null; }
+          } else if (!pkStateAcceptable(pkRef.current, msg.state)) {
+            // Epoch menor (autoridade antiga) ou placar andando para trás.
           } else {
             const prevPk = pkRef.current;
-            setPk(msg.state);
-            if (msg.state && !msg.state.finished && prevPk?.id !== msg.state.id) {
-              showToast(`PK: ${msg.state.teamA.name} x ${msg.state.teamB.name} — presentes para os capitães valem pontos!`);
+            const incoming = { ...msg.state, authorityUid: msg.state.authorityUid ?? senderUid };
+            pkLastStateAtRef.current = Date.now();
+            if (incoming.authorityUid === profile.uid) pkAuthorityRef.current = incoming.id;
+            else if (pkAuthorityRef.current === incoming.id) pkAuthorityRef.current = null;
+            pkRef.current = incoming;
+            setPk(incoming);
+            if (!incoming.finished && prevPk?.id !== incoming.id) {
+              showToast(`PK: ${incoming.teamA.name} x ${incoming.teamB.name} — presentes para os capitães valem pontos!`);
             }
-            if (msg.state?.finished && !(prevPk?.id === msg.state.id && prevPk.finished)) {
+            if (incoming.finished && !(prevPk?.id === incoming.id && prevPk.finished)) {
               setPkResultDismissed(null);
             }
           }
@@ -836,22 +1075,79 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setRoomAdminsKnown(true);
           setRoomAdmins(msg.uids.filter((u) => typeof u === 'string').slice(0, 20));
         } else if (msg.kind === 'lucky-bag') {
-          luckyBagOwnerRef.current = { id: msg.id, fromUid: msg.fromUid }; setLuckyBag({ id: msg.id, fromName: msg.fromName, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid });
+          if (luckyBagSeenRef.current.has(msg.id)) return;
+          luckyBagSeenRef.current.add(msg.id);
+          luckyClaimedSharesRef.current = new Set();
+          luckySuccessorGrabbedRef.current = new Set();
+          const expiresAt = msg.expiresAt ?? Date.now() + LUCKY_BAG_TTL_MS;
+          luckyBagOwnerRef.current = { id: msg.id, fromUid: msg.fromUid, total: msg.total, parts: msg.parts, shares: msg.shares, expiresAt };
+          setLuckyBag({ id: msg.id, fromName: msg.fromName, fromUid: msg.fromUid, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid, expiresAt });
           showToast(`${msg.fromName} mandou um saco da sorte de ${msg.total} ouros!`);
         } else if (msg.kind === 'lucky-grab') {
-          // Quem mandou o saco distribui: parte aleatória do restante.
+          if (msg.uid === profile.uid) return;
+          const owner = luckyBagOwnerRef.current;
+          if (!owner || owner.id !== msg.bagId || owner.fromUid === msg.uid) return;
+          if (Date.now() > owner.expiresAt + LUCKY_BAG_RESULT_GRACE_MS) return;
           const bag = luckyRef.current;
-          if (!bag || bag.id !== msg.bagId || bag.grabbedBy.has(msg.uid) || bag.remaining <= 0) return;
-          bag.grabbedBy.add(msg.uid);
-          const left = bag.parts - bag.grabbedBy.size;
-          const amount = left <= 0 ? bag.remaining : Math.max(1, Math.floor(Math.random() * (bag.remaining - left)) + 1);
-          bag.remaining -= amount;
-          engineRef.current?.sendCustom({ kind: 'lucky-result', bagId: bag.id, uid: msg.uid, amount });
-        } else if (msg.kind === 'lucky-result' && msg.uid === profile.uid) {
-          onGoldChange(goldRef.current + msg.amount);
-          recordLedger('gold', msg.amount, 'Saco da sorte da sala');
-          showToast(`Você pegou ${msg.amount} ouros do saco da sorte!`);
-          setLuckyBag(null);
+          if (bag && bag.id === msg.bagId) {
+            // Sou quem mandou: distribuo a próxima parte pré-comprometida.
+            if (bag.grabbedBy.has(msg.uid) || bag.claimedShares.size >= bag.parts) return;
+            const shareIndex = bag.shares.findIndex((_, i) => !bag.claimedShares.has(i));
+            if (shareIndex < 0) return;
+            bag.grabbedBy.add(msg.uid);
+            bag.claimedShares.add(shareIndex);
+            luckyClaimedSharesRef.current.add(shareIndex);
+            markLuckyBagShareClaimed(bag.id, shareIndex);
+            engineRef.current?.sendCustom({ kind: 'lucky-result', bagId: bag.id, uid: msg.uid, amount: bag.shares[shareIndex], shareIndex });
+            return;
+          }
+          // Quem mandou saiu: sucessor determinístico distribui as
+          // MESMAS partes pré-comprometidas (resultado garantido).
+          if (!owner.shares || presentUidsNow().includes(owner.fromUid)) return;
+          const present = presentUidsNow().filter((u) => u !== owner.fromUid);
+          const mods = moderatorUidsNow().filter((u) => present.includes(u)).sort((a, b) => Number(a) - Number(b));
+          const successor = mods[0] ?? [...present].sort((a, b) => Number(a) - Number(b))[0];
+          if (successor !== profile.uid || luckySuccessorGrabbedRef.current.has(msg.uid)) return;
+          const shareIndex = owner.shares.findIndex((_, i) => !luckyClaimedSharesRef.current.has(i));
+          if (shareIndex < 0) return;
+          luckySuccessorGrabbedRef.current.add(msg.uid);
+          luckyClaimedSharesRef.current.add(shareIndex);
+          engineRef.current?.sendCustom({ kind: 'lucky-result', bagId: owner.id, uid: msg.uid, amount: owner.shares[shareIndex], shareIndex });
+        } else if (msg.kind === 'lucky-expired') {
+          const owner = luckyBagOwnerRef.current;
+          if (owner && owner.id === msg.bagId && owner.fromUid === senderUid) {
+            setLuckyBag((cur) => (cur && cur.id === msg.bagId ? null : cur));
+          }
+        } else if (msg.kind === 'lucky-result') {
+          if (typeof msg.shareIndex === 'number') luckyClaimedSharesRef.current.add(msg.shareIndex);
+          if (msg.uid !== profile.uid) return;
+          const owner = luckyBagOwnerRef.current;
+          if (!owner) return;
+          const fromOwner = !(owner.id !== msg.bagId || owner.fromUid !== senderUid);
+          // Sucessor só vale com o dono do saco fora da sala.
+          const fromSuccessor = !fromOwner && owner.id === msg.bagId && !presentUidsNow().includes(owner.fromUid);
+          if (!fromOwner && !fromSuccessor) return;
+          if (senderUid === profile.uid || owner.fromUid === profile.uid) return;
+          if (!luckyBagGrabbedRef.current.has(msg.bagId)) return;
+          if (msg.amount > owner.total || msg.amount > LUCKY_BAG_MAX_TOTAL) return;
+          if (owner.shares) {
+            const okShare = typeof msg.shareIndex === 'number'
+              ? owner.shares[msg.shareIndex] === msg.amount
+              : owner.shares.includes(msg.amount);
+            if (!okShare) return;
+          }
+          const claim = claimLuckyBagCredit(profile.uid, msg.bagId, msg.amount);
+          luckyResultReceivedRef.current.add(msg.bagId);
+          if (claim.credited <= 0) {
+            if (claim.capped) showToast(`Teto diário do saco da sorte (${LUCKY_BAG_DAILY_CREDIT_CAP.toLocaleString('pt-BR')} ouros) já atingido hoje.`);
+            return;
+          }
+          onGoldChange(loadWallet().gold + claim.credited);
+          recordLedger('gold', claim.credited, 'Saco da sorte da sala');
+          showToast(claim.capped
+            ? `Você pegou ${claim.credited} ouros do saco da sorte (teto diário aplicado).`
+            : `Você pegou ${claim.credited} ouros do saco da sorte!`);
+          setLuckyBag((cur) => (cur && cur.id === msg.bagId ? null : cur));
         } else if (msg.kind === 'lucky-return') {
           // Surpresa para a sala inteira: quem ganhou retorno no Lucky
           // é celebrado por todo mundo, com som de vitória.
@@ -893,7 +1189,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             if (next !== pkCur) {
               pkRef.current = next;
               setPk(next);
-              engineRef.current?.sendCustom({ kind: 'pk-state', state: next });
+              broadcastPkSoon();
             }
           }
         }
@@ -1013,6 +1309,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       },
     });
     engineRef.current = engine;
+    // Estado inicial da sala no motor (os efeitos de sincronização
+    // rodam antes de o motor existir na primeira montagem).
+    engine.setSeatCount(seatCountRef.current);
+    engine.setInviteOnly(inviteOnlyRef.current);
+    engine.setRoomMuted(mutedRef.current);
+    engine.setRoomAdmins(roomAdminsRef.current, isHost);
+    engine.setModerator(isHost || isAppOwner(profile.uid));
     recordJoinedRoom(room.code);
     roomSinceRef.current = Date.now();
     engine.start().catch((e: unknown) => {
@@ -1137,13 +1440,39 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const now = Date.now();
       setPkNow(now);
       const cur = pkRef.current;
-      if (cur && pkAuthorityRef.current === cur.id) {
-        if (!cur.finished && now >= cur.endsAt) {
-          const done = finishPk(cur);
-          pkRef.current = done;
-          setPk(done);
-          setPkResultDismissed(null);
-          engineRef.current?.sendCustom({ kind: 'pk-state', state: done });
+      if (cur && !cur.finished) {
+        if (pkAuthorityRef.current === cur.id) {
+          if (now >= cur.endsAt) {
+            const done = finishPk(cur);
+            pkRef.current = done;
+            setPk(done);
+            setPkResultDismissed(null);
+            engineRef.current?.sendCustom({ kind: 'pk-state', state: done });
+          }
+        } else {
+          // Autoridade saiu/silenciou: sucessor assume; sem sucessor,
+          // encerra local no horário — PK nunca congela sem resultado.
+          const decision = pkTakeoverDecision({
+            state: cur,
+            myUid: profile.uid,
+            presentUids: presentUidsNow(),
+            moderatorUids: moderatorUidsNow(),
+            now,
+            silentMs: pkLastStateAtRef.current ? now - pkLastStateAtRef.current : 0,
+          });
+          if (decision === 'assume') {
+            const assumed = assumePk(cur, profile.uid);
+            pkAuthorityRef.current = assumed.id;
+            pkRef.current = assumed;
+            setPk(assumed);
+            showToast('Quem comandava o PK saiu — você assumiu o placar.');
+            engineRef.current?.sendCustom({ kind: 'pk-state', state: assumed });
+          } else if (decision === 'finish-local') {
+            const done = finishPk(cur);
+            pkRef.current = done;
+            setPk(done);
+            setPkResultDismissed(null);
+          }
         }
       }
     }, 500);
@@ -1195,17 +1524,112 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pk?.id, cinema?.videoId]);
 
+  // Ludo retransmitido para quem entra no meio + posse se a
+  // autoridade sair (lote 3): autoridade retransmite a cada 8 s e
+  // quando alguém entra; autoridade ausente por 4 s (folga para a
+  // lista de presentes convergir) -> sucessor determinístico assume
+  // com epoch+1 e avisa. Sem ninguém para assumir não acontece com
+  // gente na sala: o sucessor é sempre um humano presente.
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const cur = ludoRef.current;
+      if (!cur) return;
+      if (ludoAuthorityMine(cur)) {
+        ludoAuthorityAbsentSinceRef.current = null;
+        engineRef.current?.sendCustom({ kind: 'ludo-state', state: cur });
+        return;
+      }
+      if (cur.finished || cur.winner !== null) return;
+      const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : isHostRef.current;
+      const silentMs = ludoLastStateAtRef.current ? Date.now() - ludoLastStateAtRef.current : 0;
+      if (authorityHere && silentMs <= 25_000) {
+        ludoAuthorityAbsentSinceRef.current = null;
+        return;
+      }
+      if (ludoAuthorityAbsentSinceRef.current === null) {
+        ludoAuthorityAbsentSinceRef.current = Date.now();
+        return;
+      }
+      if (Date.now() - ludoAuthorityAbsentSinceRef.current < 4000) return;
+      const successor = ludoSuccessor(cur, presentUidsNow(), moderatorUidsNow());
+      if (successor === profile.uid) {
+        ludoAuthorityAbsentSinceRef.current = null;
+        showToast('Quem comandava o Ludo saiu — você assumiu a partida.');
+        broadcastLudo(assumeLudo(cur, profile.uid));
+      }
+    }, 4000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Saco da sorte: expiração com reembolso + retry do pegar (lote 3).
+  useEffect(() => {
+    // Reembolso de saco vencido de sessão anterior (saiu da sala/app).
+    const refunds = claimExpiredLuckyBagRefunds(profile.uid);
+    if (refunds.length > 0) {
+      const totalRefund = refunds.reduce((sum, r) => sum + r.amount, 0);
+      onGoldChange(loadWallet().gold + totalRefund);
+      recordLedger('gold', totalRefund, 'Reembolso do saco da sorte');
+      showToast(`Saco da sorte expirado: ${totalRefund} ouros voltaram para você.`);
+    }
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      const bag = luckyRef.current;
+      if (bag && now >= bag.expiresAt) {
+        luckyRef.current = null;
+        const due = claimExpiredLuckyBagRefunds(profile.uid, now);
+        const amount = due.filter((r) => r.bagId === bag.id).reduce((sum, r) => sum + r.amount, 0);
+        if (amount > 0) {
+          onGoldChange(loadWallet().gold + amount);
+          recordLedger('gold', amount, 'Reembolso do saco da sorte');
+          showToast(`Saco da sorte expirou: ${amount} ouros não pegos voltaram para você.`);
+        }
+        engineRef.current?.sendCustom({ kind: 'lucky-expired', bagId: bag.id, refunded: amount });
+        setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
+      }
+      setLuckyBag((cur) => {
+        if (!cur) return cur;
+        if (now > cur.expiresAt + LUCKY_BAG_RESULT_GRACE_MS) return null;
+        if (!cur.grabbed && now > cur.expiresAt) return null;
+        return cur;
+      });
+      // Peguei e o resultado não veio (dono saiu no meio): repete o
+      // pegar para o sucessor distribuir a parte pré-comprometida.
+      const owner = luckyBagOwnerRef.current;
+      if (
+        owner && owner.fromUid !== profile.uid &&
+        luckyBagGrabbedRef.current.has(owner.id) &&
+        !luckyResultReceivedRef.current.has(owner.id) &&
+        now <= owner.expiresAt + LUCKY_BAG_RESULT_GRACE_MS
+      ) {
+        engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: owner.id, uid: profile.uid, name: profile.name });
+      }
+    }, 3000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const toggleSeatLock = (seat: number) => {
     if (!isRoomAdmin) {
       showToast('Só o dono ou admin da sala pode trancar cadeiras.');
       return;
     }
     const locked = lockedSeats.includes(seat);
+    stateKnownRef.current.locked = true;
     if (!locked) {
       const occupant = peers.find((x) => x.meta.onStage && x.meta.seat === seat);
-      if (occupant && occupant.meta.peerId !== snap?.selfId && !isAppOwner(occupant.meta.uid)) {
+      if (occupant && occupant.meta.peerId !== snap?.selfId) {
+        // Trancar cadeira ocupada desce o ocupante de verdade — exceto
+        // UID 1 e dono protegido (admin não desce o dono trancando a
+        // cadeira dele; só o UID 1 está acima do dono).
+        if (!canModerateUid(occupant.meta.uid)) {
+          showToast(targetProtected(occupant.meta.uid)
+            ? 'Esta cadeira está ocupada por quem você não pode descer.'
+            : 'Você não pode descer esta pessoa.');
+          return;
+        }
         engineRef.current?.removeFromStage(occupant.meta.peerId);
-        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
+        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat + 1} foi trancada`);
         engineRef.current?.lockSeat(seat, true);
         engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
         return;
@@ -1219,42 +1643,68 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`);
   };
 
-  // Cadeiras trancadas são estado da SALA: dono/admin retransmite para
-  // quem entrou depois (antes o cadeado era só local e usuário comum
-  // subia em cadeira que o dono tinha trancado no aparelho dele).
+  // Estado da SALA chega a quem entra depois (lote 2): só-convidados,
+  // nº de cadeiras, tema, mutados, lista negra, cadeiras trancadas e
+  // admins são retransmitidos na entrada de alguém (peerCount muda) e
+  // a cada 8 s. Quem manda: dono/UID 1 manda tudo; admin manda o que
+  // é de admin (mutados, lista negra, cadeiras trancadas, só-
+  // convidados) e só depois de conhecer aquele estado nesta sessão —
+  // admin recém-chegado com lista vazia/velha não apaga nada de
+  // ninguém. O receptor valida o remetente (wireGuard/roomModeration)
+  // e mescla sem desmutar/desbanir por lista velha de admin.
   const lockedKey = lockedSeats.join(',');
   const peerCount = snap?.peers.length ?? 0;
-  useEffect(() => {
-    if (!isRoomAdmin) return;
-    const send = () =>
-      engineRef.current?.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
-    send();
-    const id = window.setInterval(send, 8000);
-    return () => window.clearInterval(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isRoomAdmin, lockedKey, peerCount]);
-
-  // Admins da sala são estado da SALA: dono/UID 1 retransmite a lista
-  // para quem entrou depois. Antes ela nascia vazia e nunca viajava:
-  // quem entrava no meio descartava o cinema-state de um admin (não
-  // reconhecia o remetente) e nunca caía no Cinema, e admin que
-  // voltava perdia os controles. Só dono/UID 1 manda (o receptor
-  // descarta room-admins de qualquer outro — hostOnly), e só com a
-  // lista conhecida, para a lista vazia inicial não apagar ninguém.
   const roomAdminsKey = roomAdmins.join(',');
+  const mutedKey = mutedUids.join(',');
+  const blacklistKey = blacklist.map((b) => `${b.uid}:${b.until}`).join(',');
   useEffect(() => {
-    if (!isHost && !isAppOwner(profile.uid)) return;
-    if (!roomAdminsKnown && roomAdminsKey === '') return;
-    const send = () =>
-      engineRef.current?.sendCustom({
-        kind: 'room-admins',
-        uids: roomAdminsKey ? roomAdminsKey.split(',') : [],
-      });
+    // Só o DONO retransmite o estado do dono (nº de cadeiras, tema,
+    // admins): UID 1 de visita com estado local padrão não pode
+    // resetar a sala dos outros. UID 1/admin retransmite o estado de
+    // admin que já conhece nesta sessão.
+    if (!isHost && !isRoomAdmin) return;
+    const send = () => {
+      const engine = engineRef.current;
+      if (!engine) return;
+      // Freio: a ação em si já mandou a mudança na hora; a retransmissão
+      // completa é para quem entra depois e não pode estourar o limite
+      // do wire (30 mensagens custom/10 s por remetente).
+      const now = Date.now();
+      if (now - lastStateSendRef.current < 3000) return;
+      lastStateSendRef.current = now;
+      const known = stateKnownRef.current;
+      if (isHost) {
+        if (roomAdminsKnown || roomAdminsKey !== '') {
+          engine.sendCustom({
+            kind: 'room-admins',
+            uids: roomAdminsKey ? roomAdminsKey.split(',') : [],
+          });
+        }
+        engine.sendCustom({ kind: 'seat-count', count: seatCountRef.current });
+        engine.sendCustom({ kind: 'seat-theme', theme: seatThemeRef.current });
+        engine.sendCustom({ kind: 'stage-mode', inviteOnly: inviteOnlyRef.current });
+        engine.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
+        engine.sendCustom({ kind: 'room-mutes', uids: mutedRef.current });
+        engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
+        return;
+      }
+      // Admin/UID 1 de visita: só o estado que já conhece nesta sessão.
+      if (isAppOwner(profile.uid) && roomAdminsKnown) {
+        engine.sendCustom({
+          kind: 'room-admins',
+          uids: roomAdminsKey ? roomAdminsKey.split(',') : [],
+        });
+      }
+      if (known.stageMode) engine.sendCustom({ kind: 'stage-mode', inviteOnly: inviteOnlyRef.current });
+      if (known.locked) engine.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
+      if (known.muted) engine.sendCustom({ kind: 'room-mutes', uids: mutedRef.current });
+      if (known.blacklist) engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
+    };
     send();
     const id = window.setInterval(send, 8000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHost, roomAdminsKnown, roomAdminsKey, peerCount]);
+  }, [isHost, isRoomAdmin, roomAdminsKnown, roomAdminsKey, lockedKey, mutedKey, blacklistKey, inviteOnly, seatCount, seatTheme, peerCount]);
 
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
   // dentro da folha).
@@ -1281,24 +1731,31 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setShowEmojiSheet(false);
   };
 
-  /** Silenciar todos no palco (só o host): muta cada um pelo motor. */
+  /**
+   * Mutar todos no palco (dono/admin/UID 1): entra na lista de mutados
+   * da sala (trava o desmute — só dono/admin desmuta, descer/subir e
+   * sair/reentrar não furam) e muta cada um pelo motor. UID 1 nunca;
+   * dono da sala só pelo UID 1.
+   */
   const muteAllOnStage = () => {
     if (!isRoomAdmin) return;
-    let n = 0;
-    let ownerSkipped = false;
-    for (const p of stage) {
-      if (p.meta.peerId === snap?.selfId) continue;
-      // Imunidade do UID 1: silenciar todos nunca silencia o dono do app.
-      if (isAppOwner(p.meta.uid)) {
-        ownerSkipped = true;
-        continue;
-      }
-      engineRef.current?.hostMute(p.meta.peerId);
-      n += 1;
-    }
+    stateKnownRef.current.muted = true;
+    const targets = stage.filter(
+      (p) => p.meta.peerId !== snap?.selfId && canModerateUid(p.meta.uid),
+    );
+    const next = [...new Set([...mutedRef.current, ...targets.map((p) => p.meta.uid)])]
+      .filter((u) => !isAppOwner(u));
+    setMutedUids(next);
+    engineRef.current?.sendCustom({ kind: 'room-mutes', uids: next });
+    for (const p of targets) engineRef.current?.hostMute(p.meta.peerId);
+    const skippedProtected = stage.some(
+      (p) => p.meta.peerId !== snap?.selfId && targetProtected(p.meta.uid),
+    );
     const base =
-      n > 0 ? `Todos no palco foram silenciados (${n})` : 'Ninguém no palco para silenciar';
-    showToast(ownerSkipped ? `${base}. O dono do app não é silenciado.` : base);
+      targets.length > 0
+        ? `Todos no palco foram mutados (${targets.length}). Só o dono ou admin desmuta.`
+        : 'Ninguém no palco para mutar';
+    showToast(skippedProtected ? `${base} Quem é protegido não foi mutado.` : base);
   };
 
   /** Administradores da sala (estilo SoulChill): o dono nomeia, todos veem. */
@@ -1313,25 +1770,67 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   /** Lista negra da sala: expulsa agora e bloqueia a volta pelo tempo escolhido. */
   const banFromRoom = (uid: string, name: string, peerId: string, hours: number) => {
-    if (!isRoomAdmin || isAppOwner(uid)) return;
-    const next = [...blacklist.filter((b) => b.uid !== uid), { uid, name, until: Date.now() + hours * 3600_000 }];
+    // Admin não bane o dono da sala; ninguém bane o UID 1.
+    if (!isRoomAdmin || !canModerateUid(uid)) return;
+    stateKnownRef.current.blacklist = true;
+    const next = activeBlacklist([
+      ...blacklistRef.current.filter((b) => b.uid !== uid),
+      { uid, name, until: Date.now() + hours * 3600_000 },
+    ]);
     setBlacklist(next);
-    try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next)); } catch { /* ignora */ }
+    try {
+      localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
+      localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
+    } catch { /* ignora */ }
     engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
     engineRef.current?.hostKick(peerId);
     showToast(`${name} foi banido desta sala por ${hours}h`);
   };
 
-  /** Saco da sorte: pago em ouros, quem pegar primeiro leva partes aleatórias. */
+  /** Desbanir propaga para os outros aparelhos na hora. */
+  const unbanFromRoom = (uid: string, name: string) => {
+    if (!isRoomAdmin) return;
+    stateKnownRef.current.blacklist = true;
+    const next = activeBlacklist(blacklistRef.current.filter((b) => b.uid !== uid));
+    setBlacklist(next);
+    try {
+      localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
+      localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
+    } catch { /* ignora */ }
+    engineRef.current?.sendCustom({ kind: 'room-unban', uid });
+    engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
+    showToast(`${name} foi desbanido desta sala`);
+  };
+
+  /**
+   * Saco da sorte: pago em ouros, quem pegar primeiro leva partes
+   * aleatórias. Teto da interface: 1.000 ouros em até 10 partes (as
+   * opções da tela são 100/500/1.000) — o mesmo teto vale no wireGuard
+   * para quem recebe. Saldo lido fresco da carteira no débito.
+   * Limite honesto: ainda não há prova de débito no servidor (Fase 2);
+   * cliente modificado forja o saco sem pagar, mas quem recebe só
+   * credita até o total, uma vez por saco e até o teto diário.
+   */
   const sendLuckyBag = (total: number, parts: number) => {
-    if (gold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
-    onGoldChange(gold - total);
+    if (!Number.isInteger(total) || total < 1 || total > LUCKY_BAG_MAX_TOTAL) return;
+    if (!Number.isInteger(parts) || parts < 1 || parts > 10 || parts > total) return;
+    if (luckyRef.current) { showToast('Já há um saco da sorte seu ativo nesta sala.'); return; }
+    const freshGold = loadWallet().gold;
+    if (freshGold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
+    onGoldChange(freshGold - total);
     recordLedger('gold', -total, 'Saco da sorte da sala');
-    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    luckyRef.current = { id, total, parts, grabbedBy: new Set(), remaining: total };
-    luckyBagOwnerRef.current = { id, fromUid: profile.uid };
-    engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts });
+    const id = randomEventId();
+    const shares = splitLuckyBagShares(total, parts);
+    const expiresAt = Date.now() + LUCKY_BAG_TTL_MS;
+    luckyBagSeenRef.current.add(id);
+    luckyClaimedSharesRef.current = new Set();
+    luckyRef.current = { id, total, parts, shares, claimedShares: new Set(), grabbedBy: new Set(), expiresAt };
+    luckyBagOwnerRef.current = { id, fromUid: profile.uid, total, parts, shares, expiresAt };
+    // Persistido: parte não pega volta no vencimento, mesmo se sair.
+    savePendingLuckyBag({ id, uid: profile.uid, roomCode: room.code, total, shares, claimedShares: [], expiresAt, refunded: false });
+    engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts, shares, expiresAt });
     setShowLucky(false);
+    showToast(`Saco da sorte de ${total} ouros na sala por ${Math.round(LUCKY_BAG_TTL_MS / 1000)}s — o que ninguém pegar volta para você.`);
   };
 
   /** Cinema sincronizado: dono/admin coloca o vídeo e controla para todos. */
@@ -1490,23 +1989,49 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendCustom({ kind: 'wheel', names, winner });
   };
 
-  /** Megafone: anúncio pago para todos os usuários (DM de cada um). */
+  /**
+   * Megafone (lote 3): só debita com entrega confirmada. Destinatários
+   * são listados antes; se ninguém receber, nada é debitado (sem
+   * precisar reembolsar). Cooldown anti-spam persistido por conta e
+   * trava contra toque duplo durante o envio.
+   */
   const sendTrumpet = async () => {
     const text = trumpetText.trim();
-    if (!text) return;
-    if (gold < 500) { showToast('Megafone custa 500 ouros'); return; }
-    onGoldChange(gold - 500);
-    recordLedger('gold', -500, 'Megafone');
-    setShowTrumpet(false);
-    setTrumpetText('');
-    const all = await db.listRecentProfiles(100);
-    const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
-    let sent = 0;
-    for (const c of targets) {
-      const ok = await db.sendDirectMessage(profile.uid, c.uid, `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
-      if (ok) sent += 1;
+    if (!text || trumpetSending) return;
+    const cooldown = megaphoneCooldownRemainingMs(profile.uid);
+    if (cooldown > 0) {
+      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(cooldown / 60000)} min. Nada foi debitado.`);
+      return;
     }
-    showToast(sent > 0 ? `Megafone enviado para ${sent} pessoas` : 'Megafone não chegou a ninguém agora');
+    if (loadWallet().gold < MEGAPHONE_COST_GOLD) { showToast('Megafone custa 500 ouros'); return; }
+    setTrumpetSending(true);
+    try {
+      const all = await db.listRecentProfiles(100);
+      const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
+      if (targets.length === 0) {
+        showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
+        return;
+      }
+      let sent = 0;
+      for (const c of targets) {
+        const ok = await db.sendDirectMessage(profile.uid, c.uid, `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
+        if (ok) sent += 1;
+      }
+      if (sent === 0) {
+        showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
+        return;
+      }
+      const freshGold = loadWallet().gold;
+      const debit = Math.min(MEGAPHONE_COST_GOLD, freshGold);
+      onGoldChange(freshGold - debit);
+      recordLedger('gold', -debit, 'Megafone');
+      markMegaphoneSent(profile.uid);
+      setShowTrumpet(false);
+      setTrumpetText('');
+      showToast(`Megafone enviado para ${sent} pessoas (${debit} ouros)`);
+    } finally {
+      setTrumpetSending(false);
+    }
   };
 
   /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
@@ -1537,12 +2062,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const b = peers.find((x) => x.meta.uid === pkTeamB);
     if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco'); return; }
     const state = createPkState({
-      id: `${Date.now().toString(36)}-${randomUid()}`,
+      id: randomEventId(),
       now: Date.now(),
       durationMin: pkDuration,
       punishment: (pkCustomPunish.trim() || pkPunish).slice(0, 80),
       teamA: { uid: a.meta.uid, name: a.meta.name },
       teamB: { uid: b.meta.uid, name: b.meta.name },
+      authorityUid: profile.uid,
     });
     pkGiftIdsRef.current = new Set();
     pkAuthorityRef.current = state.id;
@@ -1555,14 +2081,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const endPkNow = () => {
     const cur = pkRef.current;
-    if (!cur || pkAuthorityRef.current !== cur.id) return;
-    const done = finishPk(cur);
+    if (!cur || cur.finished) return;
+    // Autoridade encerra; moderador com autoridade ausente assume e encerra.
+    const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : false;
+    const wasMine = pkAuthorityRef.current === cur.id;
+    if (!wasMine && !(isRoomAdmin && !authorityHere)) return;
+    pkAuthorityRef.current = cur.id;
+    const done = { ...finishPk(cur), authorityUid: profile.uid, authorityEpoch: (cur.authorityEpoch ?? 0) + (wasMine ? 0 : 1) };
     pkRef.current = done;
     setPk(done);
     setPkResultDismissed(null);
     engineRef.current?.sendCustom({ kind: 'pk-state', state: done });
   };
   const clearPk = () => {
+    if (pkRef.current && !pkRef.current.finished) { endPkNow(); return; }
     if (pkRef.current && pkAuthorityRef.current === pkRef.current.id) {
       engineRef.current?.sendCustom({ kind: 'pk-state', state: null });
     }
@@ -1688,16 +2220,38 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
   }, [onStage]);
 
-  // Lista negra: se a pessoa banida voltar e eu for dono/admin, expulsa de novo.
+  // Lista negra barra a volta: se a pessoa banida entrar (outro
+  // aparelho, lista ainda não retransmitida para ela) e eu for
+  // dono/admin, expulso de novo — com repetição espaçada enquanto ela
+  // estiver presente, sem inundar o wire.
+  const blacklistKickAtRef = useRef(new Map<string, number>());
   useEffect(() => {
     if (!isRoomAdmin || blacklist.length === 0) return;
-    for (const p of peers) {
-      if (p.meta.uid !== profile.uid && !isAppOwner(p.meta.uid) && blacklist.some((b) => b.uid === p.meta.uid && b.until > Date.now())) {
+    const sweep = () => {
+      for (const p of peersRef.current) {
+        if (p.meta.uid === profile.uid || !canModerateUid(p.meta.uid)) continue;
+        if (!isBlacklisted(blacklistRef.current, p.meta.uid)) continue;
+        const last = blacklistKickAtRef.current.get(p.meta.uid) ?? 0;
+        if (Date.now() - last < 5000) continue;
+        blacklistKickAtRef.current.set(p.meta.uid, Date.now());
         engineRef.current?.hostKick(p.meta.peerId);
+        engineRef.current?.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
       }
-    }
+    };
+    sweep();
+    const id = window.setInterval(sweep, 5000);
+    return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [peers.map((p) => p.meta.uid).join(','), blacklist, isRoomAdmin]);
+
+  // Mute do dono/admin não fura: se eu estou mutado e o microfone
+  // aparece ligado (subi de novo, snapshot sincronizou), desliga.
+  useEffect(() => {
+    if (mutedUids.includes(profile.uid) && !isAppOwner(profile.uid) && micOn) {
+      setMicOn(false);
+      engineRef.current?.setMic(false);
+    }
+  }, [mutedUids, micOn, profile.uid]);
 
   const stage = peers.filter((p) => p.meta.onStage);
   const audience = peers.filter((p) => !p.meta.onStage);
@@ -1780,15 +2334,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   // Microfone da barra de baixo: no palco muta/desmuta; na plateia avisa
   // que é preciso subir numa cadeira para falar.
-  const toggleCam = () => {
-    if (!onStage) { showToast('Suba no palco para ligar a câmera.'); return; }
-    const next = !camOn;
-    setCamOn(next);
-    engineRef.current?.setCam(next);
-    showToast(next ? 'Câmera ligada' : 'Câmera desligada');
-  };
-  void toggleCam;
-
   const handleMicButton = () => {
     if (onStage) toggleMic();
     else showToast('Suba no palco para falar — toque numa cadeira vazia.');
@@ -1822,7 +2367,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendChat(text.slice(0, 200));
   };
 
-  const sendGift = async (
+  // Envio de verdade — só roda pela trava do sendGift abaixo, um de
+  // cada vez. Nunca chamar direto de botão/combo.
+  const sendGiftLocked = async (
     giftId: string,
     qty = 1,
     fromBag = false,
@@ -1883,7 +2430,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         return false;
       }
     }
-    if (crystals < total) {
+    // Saldo FRESCO da carteira (não a prop do render): vale para
+    // multi-destinatário, x10/x100 e combo — o total já multiplica
+    // preço x quantidade x destinatários. A prop pode estar velha
+    // (compra na loja, crédito de convite/painel) e era ela que o
+    // toque rápido reusava para mandar sem saldo.
+    if (loadWallet().crystals < total) {
       showToast('Cristais insuficientes — recarregue para mandar esse presente');
       if (!comboTap) setShowRecharge(true);
       return false;
@@ -1906,6 +2458,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
       }
     }
+    // Reconferência com saldo fresco DEPOIS do registro no banco e
+    // ANTES de debitar/animar: se o saldo caiu durante o await (ex.:
+    // compra na loja em paralelo), nada é debitado nem enviado. O
+    // registro no banco continua antes do débito, como antes.
+    const balanceNow = loadWallet().crystals;
+    if (balanceNow < total) {
+      showToast('Cristais insuficientes — recarregue para mandar esse presente');
+      if (!comboTap) setShowRecharge(true);
+      return false;
+    }
     if (fromBag) {
       for (let i = 0; i < recipients.length; i++) consumeBagGift(profile.uid, gift.id);
     }
@@ -1926,7 +2488,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (ret.paid > 0) recordLedger('crystal', ret.paid, `Retorno fixo Lucky: ${gift.name}`);
     }
     if (total > 0) recordLedger('crystal', -total, `Presente: ${gift.name}`);
-    onCrystalsChange(crystals - total + luckyPaid);
+    // Débito sobre o saldo fresco reconferido acima — nunca sobre a
+    // prop velha do render (era o presente de graça do toque rápido).
+    onCrystalsChange(balanceNow - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
     recordGiftPopularity(profile.uid, gift.id, count * recipients.length);
@@ -1948,7 +2512,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
     for (const recipient of recipients) {
       const event: GiftEvent = {
-        id: randomUid(),
+        id: randomEventId(),
         giftId: gift.id,
         icon: gift.icon,
         giftName: gift.name,
@@ -1960,6 +2524,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         toPeerId: recipient.meta.peerId,
         at: Date.now(),
         qty: count,
+        total: gift.price * count,
       };
       engine.sendGift(event);
       void reportGift({
@@ -1974,7 +2539,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // combo (sem spam). Um anúncio por envio, alvo principal.
     if (!comboTap && isBigGiftAnnouncement(gift.id, count)) {
       announceBigGift({
-        id: randomUid(),
+        id: randomEventId(),
         fromUid: profile.uid,
         fromName: profile.name,
         fromAvatarUrl: profile.avatarUrl,
@@ -1983,6 +2548,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         toAvatarUrl: recipients[0].meta.avatarUrl,
         giftId: gift.id,
         qty: count,
+        total: gift.price * count,
         roomCode: room.code,
         at: Date.now(),
       });
@@ -2001,7 +2567,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       });
     }
     if (!comboTap) {
-      void notifyUser(recipients[0].meta.uid, profile.uid, 'gift', {
+      // Push para TODOS os destinatários (antes só o primeiro recebia).
+      void notifyUsers(recipients.map((r) => r.meta.uid), profile.uid, 'gift', {
         actorName: profile.name,
         giftName: gift.name,
         count,
@@ -2024,6 +2591,31 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       );
     }
     return true;
+  };
+
+  /**
+   * Porta única de envio (galeria, aba Presentes e combo flutuante
+   * passam por aqui): um envio por vez. Toque repetido enquanto o
+   * registro no banco/débito não termina é ignorado (false, sem
+   * contar combo); o toque seguinte, já com o anterior concluído,
+   * envia normalmente — combo sequencial legítimo preservado.
+   */
+  const sendGift = async (
+    giftId: string,
+    qty = 1,
+    fromBag = false,
+    recipientIds?: string[],
+    comboTap = false,
+  ): Promise<boolean> => {
+    if (giftSendingRef.current) return false;
+    giftSendingRef.current = true;
+    setGiftSending(true);
+    try {
+      return await sendGiftLocked(giftId, qty, fromBag, recipientIds, comboTap);
+    } finally {
+      giftSendingRef.current = false;
+      setGiftSending(false);
+    }
   };
 
   if (error) {
@@ -2144,35 +2736,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
-        {(() => {
-          const camPeers = stage.filter((x) => x.meta.camOn && x.stream);
-          if (camPeers.length === 0) return null;
-          const main = camPeers.find((x) => x.meta.peerId === selectedPeer) ?? camPeers[0];
-          return (
-            <div className="mt-4 overflow-hidden rounded-3xl bg-inkdeep ring-1 ring-paper/15">
-              <div className="relative">
-                <video
-                  key={main.meta.peerId}
-                  ref={(el) => { if (el && el.srcObject !== main.stream) { el.srcObject = main.stream; void el.play().catch(() => undefined); } }}
-                  autoPlay
-                  playsInline
-                  muted
-                  className="aspect-video w-full object-cover"
-                />
-                <span className="absolute bottom-2 left-2 flex items-center gap-1.5 rounded-full bg-inkdeep/80 px-3 py-1 text-xs font-bold text-paper">
-                  <Icon name="video" size={13} /> {main.meta.name} ao vivo
-                </span>
-              </div>
-              {camPeers.length > 1 && (
-                <div className="flex gap-2 overflow-x-auto p-2">
-                  {camPeers.map((x) => (
-                    <button key={x.meta.peerId} onClick={() => setSelectedPeer(x.meta.peerId)} className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-bold ring-1 active:scale-95 ${main.meta.peerId === x.meta.peerId ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{x.meta.name}</button>
-                  ))}
-                </div>
-              )}
-            </div>
-          );
-        })()}
         {cinemaMode && isRoomAdmin && (
           <button
             onClick={closeCinema}
@@ -2326,7 +2889,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
         )}
         <div className={`mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] px-2 py-4 ring-1 ${cinemaMode ? 'bg-transparent ring-transparent' : 'bg-gradient-to-b from-panel/80 to-inkdeep/60 ring-[var(--fallou-border)]'}`}>
-          {Array.from({ length: cinemaMode ? 5 : seatCount + 1 }, (_, seat) => seat).filter((seat) => !cinemaMode || seat > 0).map((seat) => {
+          {/* seatCount é o TOTAL de cadeiras (4/8/12/15): dono no índice
+              0 e as demais em 1..seatCount-1 (máx. 14). Antes era
+              seatCount+1 e desenhava uma cadeira a mais (ex.: índice 15
+              na sala de 15), que o motor/banco não aceitam. */}
+          {Array.from({ length: cinemaMode ? 5 : seatCount }, (_, seat) => seat).filter((seat) => !cinemaMode || seat > 0).map((seat) => {
             const p = stage.find((x) => x.meta.seat === seat);
             const locked = lockedSeats.includes(seat);
             if (p) {
@@ -2531,7 +3098,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         onClick={async () => {
                           const ok = (await engineRef.current?.acceptSeatInvite(inv.id)) ?? false;
                           if (ok) {
-                            setMicOn(true);
+                            setMicOn(!mutedRef.current.includes(profile.uid) || isAppOwner(profile.uid));
                             showToast('Você subiu no palco!');
                           } else {
                             showToast('Não foi possível subir no palco. Tente de novo.');
@@ -2588,7 +3155,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   Momento de sorte em {formatClock(pkLuckyIn)} (x2)
                 </span>
               ) : null}
-              {isRoomAdmin && pkAuthorityRef.current === pk.id && (
+              {isRoomAdmin && (
                 <button onClick={endPkNow} className="ml-auto text-xs font-bold text-mist underline">Encerrar</button>
               )}
             </p>
@@ -2740,11 +3307,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     )}
                     {isRoomAdmin && !isSelf && (
                       <>
-                        {!isAppOwner(p.meta.uid) && (
+                        {canModerateUid(p.meta.uid) && (
                         <button
                           onClick={() => {
                             const muted = !mutedUids.includes(p.meta.uid);
-                            setMutedUids((cur) => muted ? [...new Set([...cur, p.meta.uid])] : cur.filter((u) => u !== p.meta.uid));
+                            stateKnownRef.current.muted = true;
+                            setMutedUids((cur) => applyRoomMute(cur, p.meta.uid, muted));
                             engineRef.current?.sendCustom({ kind: 'room-mute', uid: p.meta.uid, muted });
                             if (muted) engineRef.current?.hostMute(p.meta.peerId);
                             showToast(muted ? `${p.meta.name} foi mutado` : `${p.meta.name} foi desmutado`);
@@ -2755,7 +3323,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                           {mutedUids.includes(p.meta.uid) ? 'Desmutar' : 'Mutar'}
                         </button>
                         )}
-                        {p.meta.onStage && !isAppOwner(p.meta.uid) && (
+                        {p.meta.onStage && canModerateUid(p.meta.uid) && (
                           <button
                             onClick={() => {
                               engineRef.current?.removeFromStage(p.meta.peerId);
@@ -2810,7 +3378,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                               Convidar p/ cadeira
                             </button>
                           ))}
-                        {!isAppOwner(p.meta.uid) && (
+                        {canModerateUid(p.meta.uid) && (
                         <button
                           onClick={() => {
                             engineRef.current?.hostKick(p.meta.peerId);
@@ -2857,8 +3425,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     {isRoomAdmin && !isSelf && !p.meta.onStage && (
                       <span className="flex flex-wrap items-center gap-1.5">
                         <span className="text-xs font-bold text-faint/70">Convidar para a cadeira:</span>
-                        {(cinemaMode ? [1, 2, 3, 4] : [0, 1, 2, 3, 4, 5, 6, 7])
-                          .filter((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s))
+                        {(cinemaMode ? [1, 2, 3, 4] : Array.from({ length: seatCount }, (_, s) => s))
+                          .filter((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s) && (s !== 0 || isHost || isAppOwner(profile.uid)))
                           .map((s) => (
                             <button
                               key={s}
@@ -3039,7 +3607,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <button
                     key={g.id}
                     onClick={() => void sendGift(g.id)}
-                    disabled={!targetPeer}
+                    disabled={!targetPeer || giftSending}
                     className="flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
                   >
                     <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
@@ -3114,8 +3682,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {floatCombo && (
         <button
           type="button"
+          disabled={giftSending}
           aria-label={`Combo x${floatCombo.count} — tocar para mandar mais`}
-          className="fixed bottom-24 right-4 z-[80] flex items-center gap-2 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-3 text-sm font-black text-inkdeep shadow-[0_10px_30px_rgba(245,158,11,0.55)] ring-2 ring-white/60 active:scale-90"
+          className="fixed bottom-24 right-4 z-[80] flex items-center gap-2 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-3 text-sm font-black text-inkdeep shadow-[0_10px_30px_rgba(245,158,11,0.55)] ring-2 ring-white/60 active:scale-90 disabled:opacity-60"
           onClick={() => {
             const fc = floatComboRef.current;
             if (!fc) return;
@@ -3154,6 +3723,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           isSelf={seatSheet.peerId === snap?.selfId}
           isHost={isRoomAdmin}
           selfUid={profile.uid}
+          peerProtected={(() => {
+            const occupant = peers.find((p) => p.meta.peerId === seatSheet.peerId);
+            return occupant ? targetProtected(occupant.meta.uid) : false;
+          })()}
           locked={lockedSeats.includes(seatSheet.seat)}
           audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
           sentSeatInvites={sentSeatInvites}
@@ -3166,6 +3739,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             void engineRef.current?.takeSeat(seat);
           }}
           onInvite={(peer, seat) => {
+            if (seat === 0 && !isHost && !isAppOwner(profile.uid)) {
+              showToast('A cadeira do dono só o dono da sala pode oferecer.');
+              return;
+            }
             void engineRef.current?.inviteToSeat(
               { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
               seat,
@@ -3178,13 +3755,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }}
           onMute={(peerId) => {
             const target = peers.find((x) => x.meta.peerId === peerId);
-            if (isAppOwner(target?.meta.uid)) {
-              showToast(OWNER_IMMUNITY_NOTICE);
+            if (target && !canModerateUid(target.meta.uid)) {
+              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser mutado pelo dono do app.');
               return;
             }
             if (target) {
               const muted = !mutedUids.includes(target.meta.uid);
-              setMutedUids((cur) => muted ? [...new Set([...cur, target.meta.uid])] : cur.filter((u) => u !== target.meta.uid));
+              stateKnownRef.current.muted = true;
+              setMutedUids((cur) => applyRoomMute(cur, target.meta.uid, muted));
               engineRef.current?.sendCustom({ kind: 'room-mute', uid: target.meta.uid, muted });
               if (muted) engineRef.current?.hostMute(peerId);
               showToast(muted ? 'Participante mutado' : 'Participante desmutado');
@@ -3200,8 +3778,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               return;
             }
             const target = peers.find((x) => x.meta.peerId === peerId);
-            if (isAppOwner(target?.meta.uid)) {
-              showToast(OWNER_IMMUNITY_NOTICE);
+            if (target && !canModerateUid(target.meta.uid)) {
+              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser descido pelo dono do app.');
               return;
             }
             engineRef.current?.removeFromStage(peerId);
@@ -3614,7 +4192,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
                     </button>
                   )}
-                  {!isAppOwner(x.meta.uid) && (
+                  {canModerateUid(x.meta.uid) && (
                     <button onClick={() => banFromRoom(x.meta.uid, x.meta.name, x.meta.peerId, 24)} className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-bold text-red-300 ring-1 ring-red-500/40 active:scale-95">
                       Banir 24h
                     </button>
@@ -3629,7 +4207,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <div key={b.uid} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{b.name}</span>
                   <span className="text-xs text-faint/60">até {new Date(b.until).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                  <button onClick={() => { const next = blacklist.filter((y) => y.uid !== b.uid); setBlacklist(next); try { localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next)); } catch { /* ignora */ } }} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
                 </div>
               ))}
               {blacklist.filter((b) => b.until > Date.now()).length === 0 && <p className="text-sm text-faint/60">Ninguém banido desta sala.</p>}
@@ -3663,6 +4241,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {luckyBag && !luckyBag.grabbed && (
         <button
           onClick={() => {
+            luckyBagGrabbedRef.current.add(luckyBag.id);
             engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: luckyBag.id, uid: profile.uid, name: profile.name });
             setLuckyBag({ ...luckyBag, grabbed: true });
           }}
@@ -3749,7 +4328,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <input value={trumpetText} onChange={(e) => setTrumpetText(e.target.value)} maxLength={120} placeholder="Vem pra minha sala!" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             <div className="mt-4 flex gap-2">
               <button onClick={() => setShowTrumpet(false)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-95">Cancelar</button>
-              <button onClick={() => void sendTrumpet()} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95">Anunciar</button>
+              <button onClick={() => void sendTrumpet()} disabled={trumpetSending} className="flex-1 rounded-full bg-brand py-3 text-sm font-bold text-paper active:scale-95 disabled:opacity-40">{trumpetSending ? 'Enviando...' : 'Anunciar'}</button>
             </div>
           </div>
         </div>
@@ -4113,7 +4692,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         />
       )}
 
-      {/* card de jogos da sala: lista os jogos — Ludo jogável, outros em breve */}
+      {/* card de jogos da sala: só jogo jogável (sem item morto) */}
       {showGamesCard && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
@@ -4145,21 +4724,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </span>
                 <span className="rounded-full bg-brand px-3 py-1 text-xs font-bold text-paper">Jogar</span>
               </button>
-              {(['Damas', 'Quiz'] as const).map((name) => (
-                <div
-                  key={name}
-                  className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left opacity-50 ring-1 ring-paper/10"
-                >
-                  <Icon name="dice" size={22} className="text-mist" />
-                  <span className="flex-1">
-                    <span className="block text-sm font-bold text-paper">{name}</span>
-                    <span className="block text-xs text-faint/70">Em breve.</span>
-                  </span>
-                  <span className="rounded-full bg-paper/10 px-3 py-1 text-xs font-bold text-mist">Em breve</span>
-                </div>
-              ))}
             </div>
-            <p className="mt-3 text-center text-xs text-faint/50">Mais jogos chegam em breve.</p>
           </div>
         </div>
       )}
@@ -4172,40 +4737,43 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               state={ludo}
               myUid={profile.uid}
               isHost={isHost}
+              canManage={isHost || ludoAuthorityMine(ludo)}
               waiting={ludoWaiting}
-              onStart={startLudo}
+              onStart={() => {
+                if (!isHost) { showToast('Só o dono da sala inicia o Ludo.'); return; }
+                startLudo();
+              }}
               onRoll={() => {
-                if (isHost && ludo) {
-                  const next = ludoRoll(ludo);
-                  setLudo(next);
-                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
-                } else {
-                  engineRef.current?.sendCustom({ kind: 'ludo-roll', uid: profile.uid });
-                }
+                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoRoll(ludo));
+                else engineRef.current?.sendCustom({ kind: 'ludo-roll', uid: profile.uid });
               }}
               onMove={(token) => {
-                if (isHost && ludo) {
-                  const next = ludoMove(ludo, token);
-                  setLudo(next);
-                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
-                  if (next.winner !== null) recordLudoGame();
-                } else {
-                  engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
-                }
+                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoMove(ludo, token));
+                else engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
               }}
               onClose={() => {
-                if (isHost) engineRef.current?.sendCustom({ kind: 'ludo-close' });
-                setLudo(null);
+                const cur = ludoRef.current;
+                if (cur && !cur.finished && cur.winner === null && (isHost || ludoAuthorityMine(cur))) {
+                  // Dono/autoridade fechando no meio: encerra COM
+                  // resultado para a sala inteira e mostra o placar;
+                  // fechar de novo limpa o jogo.
+                  const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
+                  broadcastLudo(done);
+                  showToast(done.log);
+                  return;
+                }
+                if (cur && (isHost || ludoAuthorityMine(cur))) {
+                  engineRef.current?.sendCustom({ kind: 'ludo-close' });
+                  setLudo(null);
+                  ludoRef.current = null;
+                }
+                // Quem não é autoridade só esconde o painel; a partida
+                // continua e volta ao abrir Jogos.
                 setShowGames(false);
               }}
               onQuit={() => {
-                if (isHost && ludo) {
-                  const next = ludoQuit(ludo, profile.uid);
-                  setLudo(next);
-                  engineRef.current?.sendCustom({ kind: 'ludo-state', state: next });
-                } else {
-                  engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
-                }
+                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoQuit(ludo, profile.uid));
+                else engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
               }}
               invitees={peers.filter((x) => x.meta.uid !== profile.uid).map((x) => ({ uid: x.meta.uid, name: x.meta.name }))}
               invited={ludoInvited}
@@ -4235,7 +4803,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <b className="text-hotrose">{pk.teamB.name}</b> — termina em {formatClock(pkLeft)}.
                 </p>
                 <p className="mt-1">Presente para um capitão pontua para o time dele. No momento de sorte, vale o dobro.</p>
-                {pkAuthorityRef.current === pk.id && (
+                {isRoomAdmin && (
                   <button onClick={() => { endPkNow(); setShowPk(false); }} className="mt-4 w-full rounded-full bg-hotrose/20 py-3 text-sm font-black text-hotrose ring-1 ring-hotrose/50 active:scale-95">
                     Encerrar PK agora
                   </button>

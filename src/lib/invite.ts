@@ -1,6 +1,7 @@
 import { getSupabase } from './supabase';
 import { addCrystals, expiryKey, loadAccessories, ownAccessory } from './social';
 import { cleanText, safeImageUrl } from './wireGuard';
+import { KEYS, store } from './store';
 
 /**
  * Convide e Ganhe (Gabriel, 2026-12-14).
@@ -43,7 +44,81 @@ export const INVITE_CHESTS: InviteChest[] = [
 ];
 
 const PENDING_KEY = 'fallou.invite.pendingCode';
-const STAR_KEY = 'fallou.invite.starUntil';
+const JOURNAL_KEY = 'fallou.invite.creditJournal.v1';
+
+/**
+ * Diário de crédito do Convide e Ganhe (recuperável sem servidor novo):
+ * o servidor marca o baú/convite como usado e o crédito entra na
+ * carteira local. Se o app fechar entre a confirmação do servidor e o
+ * crédito, sem diário a recompensa sumia. Agora a intenção é gravada
+ * ANTES do RPC e o crédito só é marcado depois de entrar; na próxima
+ * abertura, baú aberto no servidor + intenção pendente neste aparelho
+ * = crédito recuperado uma única vez.
+ *
+ * Limite honesto: o diário é deste aparelho. Abrir o baú num aparelho
+ * e trocar de celular antes do crédito não recupera no aparelho novo
+ * (a carteira também é local por aparelho) — a tela avisa isso.
+ * Crédito autoritativo no servidor é a Fase 2.
+ */
+interface InviteJournal {
+  chestsCredited: number[];
+  pendingChest?: number;
+  redeemCredited?: boolean;
+  pendingRedeemCode?: string;
+}
+
+function loadJournal(uid: string): InviteJournal {
+  try {
+    const all = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? '{}') as Record<string, InviteJournal>;
+    const j = all[uid];
+    return {
+      chestsCredited: Array.isArray(j?.chestsCredited) ? j.chestsCredited : [],
+      pendingChest: j?.pendingChest,
+      redeemCredited: j?.redeemCredited === true,
+      pendingRedeemCode: j?.pendingRedeemCode,
+    };
+  } catch {
+    return { chestsCredited: [] };
+  }
+}
+
+function saveJournal(uid: string, journal: InviteJournal): void {
+  if (!uid) return;
+  try {
+    const all = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? '{}') as Record<string, InviteJournal>;
+    all[uid] = journal;
+    localStorage.setItem(JOURNAL_KEY, JSON.stringify(all));
+  } catch {
+    // ignora — sem diário, o fluxo normal continua
+  }
+}
+
+/** Apaga o diário/pendências do convite desta conta (exclusão de conta). */
+export function clearInviteLocalData(uid: string): void {
+  try {
+    const all = JSON.parse(localStorage.getItem(JOURNAL_KEY) ?? '{}') as Record<string, InviteJournal>;
+    delete all[uid];
+    localStorage.setItem(JOURNAL_KEY, JSON.stringify(all));
+    localStorage.removeItem(PENDING_KEY);
+    localStorage.removeItem(`${KEYS.inviteStarUntil}:${uid}`);
+    localStorage.removeItem(KEYS.inviteStarUntil);
+  } catch {
+    // ignora
+  }
+}
+
+function creditChestReward(chest: InviteChest, starUntil: number): void {
+  if (chest.crystals) addCrystals(chest.crystals, `Convide e Ganhe: baú ${chest.n}`);
+  if (chest.item) {
+    // Os dias do baú somam em cima da validade que a pessoa já tem:
+    // quem comprou a moldura por 31 dias não perde tempo ao abrir o baú.
+    const current =
+      loadAccessories().expires?.[expiryKey(chest.item.category, chest.item.id)] ?? 0;
+    const base = Math.max(Date.now(), current);
+    ownAccessory(chest.item.category, chest.item.id, base + chest.item.days * 86_400_000);
+  }
+  if (chest.star && starUntil > 0) saveStarUntil(starUntil);
+}
 
 export function normalizeInviteCode(raw: string | null | undefined): string {
   const code = (raw ?? '').trim().toUpperCase();
@@ -88,22 +163,17 @@ export function clearPendingInviteCode(): void {
 }
 
 /** Validade local do selo Fallou Star (cache do valor do servidor). */
+/** Selo por conta: sem sessão, nenhum selo aparece (não vaza). */
 export function saveStarUntil(untilMs: number): void {
-  try {
-    if (untilMs > Date.now()) localStorage.setItem(STAR_KEY, String(untilMs));
-    else localStorage.removeItem(STAR_KEY);
-  } catch {
-    // ignora
-  }
+  if (!store.getString(KEYS.session)) return;
+  if (untilMs > Date.now()) store.setString(KEYS.inviteStarUntil, String(untilMs));
+  else store.remove(KEYS.inviteStarUntil);
 }
 
 export function loadStarUntil(): number {
-  try {
-    const v = Number(localStorage.getItem(STAR_KEY));
-    return Number.isFinite(v) && v > Date.now() ? v : 0;
-  } catch {
-    return 0;
-  }
+  if (!store.getString(KEYS.session)) return 0;
+  const v = Number(store.getString(KEYS.inviteStarUntil));
+  return Number.isFinite(v) && v > Date.now() ? v : 0;
 }
 
 export interface InviteProgress {
@@ -113,6 +183,8 @@ export interface InviteProgress {
   starUntil: number;
   /** false = migração 042 ainda não aplicada / sem nuvem. */
   fromServer: boolean;
+  /** Baú cujo crédito foi recuperado agora pelo diário local. */
+  recoveredChest?: number;
 }
 
 interface ProgressRow {
@@ -152,7 +224,26 @@ export async function fetchInviteProgress(uid: string): Promise<InviteProgress> 
     const { data, error } = await sb.rpc('invite_my_progress');
     if (error) return fallback;
     const row = (Array.isArray(data) ? data[0] : data) as ProgressRow | null;
-    return toProgress(row, uid) ?? fallback;
+    const progress = toProgress(row, uid);
+    if (!progress) return fallback;
+    // Recuperação: baú aberto no servidor com intenção pendente neste
+    // aparelho e crédito ainda não marcado = credita agora, uma vez.
+    const journal = loadJournal(uid);
+    if (journal.pendingChest) {
+      const pending = INVITE_CHESTS.find((c) => c.n === journal.pendingChest);
+      if (pending && progress.openedChests.includes(pending.n) && !journal.chestsCredited.includes(pending.n)) {
+        creditChestReward(pending, progress.starUntil);
+        journal.chestsCredited = [...journal.chestsCredited, pending.n];
+        journal.pendingChest = undefined;
+        saveJournal(uid, journal);
+        progress.recoveredChest = pending.n;
+      } else if (!progress.openedChests.includes(journal.pendingChest)) {
+        // O RPC nunca chegou ao servidor: intenção velha, limpa.
+        journal.pendingChest = undefined;
+        saveJournal(uid, journal);
+      }
+    }
+    return progress;
   } catch {
     return fallback;
   }
@@ -207,10 +298,26 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
   }
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem para validar o convite.' };
+  const journal = loadJournal(myUid);
+  if (!journal.redeemCredited) {
+    journal.pendingRedeemCode = code;
+    saveJournal(myUid, journal);
+  }
   try {
     const { data, error } = await sb.rpc('invite_redeem', { p_code: code });
     if (error) {
       const msg = error.message ?? '';
+      // Recuperação: o servidor já registrou este convite (ex.: o app
+      // fechou entre a confirmação e o crédito) e o diário deste
+      // aparelho mostra a intenção sem crédito — credita uma vez.
+      if (/já usou um convite/i.test(msg) && journal.pendingRedeemCode === code && !journal.redeemCredited) {
+        journal.redeemCredited = true;
+        journal.pendingRedeemCode = undefined;
+        saveJournal(myUid, journal);
+        clearPendingInviteCode();
+        addCrystals(INVITE_CRYSTALS, 'Convide e Ganhe: convite aceito');
+        return { ok: true, crystals: INVITE_CRYSTALS };
+      }
       // Erros definitivos limpam o código (senão o aviso repetia em toda
       // abertura do app); sessão pendente e rede mantêm para tentar de novo.
       if (/inválid|já|si mesmo|antiga|conta nova|só vale|não encontrad/i.test(msg)) {
@@ -222,7 +329,10 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
     const row = (Array.isArray(data) ? data[0] : data) as { crystals?: number } | null;
     const crystals = Math.max(0, Math.floor(Number(row?.crystals) || 0));
     clearPendingInviteCode();
-    if (crystals > 0) addCrystals(crystals);
+    if (crystals > 0) addCrystals(crystals, 'Convide e Ganhe: convite aceito');
+    journal.redeemCredited = true;
+    journal.pendingRedeemCode = undefined;
+    saveJournal(myUid, journal);
     return { ok: true, crystals };
   } catch {
     return { ok: false, error: 'Não consegui validar o convite agora.' };
@@ -237,28 +347,47 @@ export type OpenChestResult =
  * Abre um baú: o servidor confere a contagem e marca aberto (uma vez).
  * Só depois da confirmação a recompensa entra na carteira/mochila.
  */
-export async function openInviteChest(n: number): Promise<OpenChestResult> {
+export async function openInviteChest(n: number, uid = ''): Promise<OpenChestResult> {
   const chest = INVITE_CHESTS.find((c) => c.n === n);
   if (!chest) return { ok: false, error: 'Baú inválido.' };
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem para abrir o baú.' };
+  const journal = loadJournal(uid);
+  if (journal.chestsCredited.includes(n)) {
+    return { ok: false, error: 'Este baú já foi aberto e a recompensa já entrou neste aparelho.' };
+  }
+  // Intenção gravada antes do RPC: se o app fechar no meio, a próxima
+  // abertura recupera o crédito (fetchInviteProgress).
+  journal.pendingChest = n;
+  saveJournal(uid, journal);
   try {
     const { data, error } = await sb.rpc('invite_open_chest', { p_chest: n });
-    if (error) return { ok: false, error: error.message || 'Não consegui abrir o baú.' };
+    if (error) {
+      const msg = error.message || 'Não consegui abrir o baú.';
+      if (/já foi aberto/i.test(msg) && !journal.chestsCredited.includes(n)) {
+        // Servidor já abriu (resposta perdida/crash): credita pelo diário.
+        const starUntil = loadStarUntil();
+        creditChestReward(chest, starUntil);
+        journal.chestsCredited = [...journal.chestsCredited, n];
+        journal.pendingChest = undefined;
+        saveJournal(uid, journal);
+        return { ok: true, chest, starUntil };
+      }
+      if (/faltam convidados|inválido|sessão verificada/i.test(msg)) {
+        journal.pendingChest = undefined;
+        saveJournal(uid, journal);
+      }
+      return { ok: false, error: msg };
+    }
     const row = (Array.isArray(data) ? data[0] : data) as { star_until?: string | null } | null;
     const starUntil = row?.star_until ? Date.parse(row.star_until) || 0 : loadStarUntil();
-    if (chest.crystals) addCrystals(chest.crystals);
-    if (chest.item) {
-      // Os dias do baú somam em cima da validade que a pessoa já tem:
-      // quem comprou a moldura por 31 dias não perde tempo ao abrir o baú.
-      const current =
-        loadAccessories().expires?.[expiryKey(chest.item.category, chest.item.id)] ?? 0;
-      const base = Math.max(Date.now(), current);
-      ownAccessory(chest.item.category, chest.item.id, base + chest.item.days * 86_400_000);
-    }
-    if (chest.star && starUntil > 0) saveStarUntil(starUntil);
+    creditChestReward(chest, starUntil);
+    journal.chestsCredited = [...journal.chestsCredited, n];
+    journal.pendingChest = undefined;
+    saveJournal(uid, journal);
     return { ok: true, chest, starUntil };
   } catch {
-    return { ok: false, error: 'Não consegui abrir o baú agora.' };
+    // Rede caiu sem resposta: a intenção fica no diário para recuperar.
+    return { ok: false, error: 'Não consegui abrir o baú agora. Se ele abrir no servidor, a recompensa entra sozinha na próxima vez que você abrir esta tela.' };
   }
 }

@@ -1,18 +1,25 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
 import { AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
+  authErrorMessage,
+  completePendingEmailRegistration,
   createEmailAccount,
   createSocialAccount,
+  currentAuthEmail,
   findAccountByEmail,
   findAccountByProvider,
+  loadPendingRegistration,
   isReservedAdminEmail,
+  loginWithEmail,
+  requestPasswordReset,
+  resendConfirmationEmail,
+  setLastMethod,
   setSession,
   signInWithGoogle,
-  verifyPassword,
-  ensureVerifiedEmailSession,
+  updatePasswordAfterRecovery,
 } from '../lib/auth';
-import { isSupabaseConfigured } from '../lib/supabase';
+import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
 import { PRIVACY_DOC, TERMS_DOC } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import {
@@ -27,7 +34,7 @@ import { ageFromBirthDate, type PetId } from '../lib/personality';
 import { CountrySelect, GenderPicker, MusicToggle } from './registration';
 import { useCalmMusic } from '../lib/calmMusic';
 
-type Step = 'main' | 'email' | 'socialName' | 'onboarding' | 'personality' | 'privacy' | 'terms';
+type Step = 'main' | 'email' | 'forgot' | 'reset' | 'socialName' | 'onboarding' | 'personality' | 'privacy' | 'terms';
 
 type Pending =
   | { kind: 'email'; email: string; password: string }
@@ -121,11 +128,96 @@ export default function AuthScreen({
 
   const [busy, setBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
+  const [forgotSent, setForgotSent] = useState(false);
+  const [needsConfirmation, setNeedsConfirmation] = useState(false);
+  const [newPassword, setNewPassword] = useState('');
+  const [newPassword2, setNewPassword2] = useState('');
+  const [resetError, setResetError] = useState('');
+  // Trava de toque duplo: dois toques rápidos não criam duas contas,
+  // não disparam dois logins nem dois e-mails de recuperação.
+  const busyRef = useRef(false);
+  const beginBusy = () => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
+    setBusy(true);
+    return true;
+  };
+  const endBusy = () => {
+    busyRef.current = false;
+    setBusy(false);
+  };
 
-  const loginExisting = (account: { uid: string; profile: Profile; provider: AuthProvider }) => {
+  const loginExisting = (account: {
+    uid: string;
+    profile: Profile;
+    provider: AuthProvider;
+    authWarning?: string;
+  }) => {
     setSession(account.uid);
+    setLastMethod(account.provider);
+    if (account.authWarning) {
+      // Sessão verificada falhou: avisa na próxima abertura em vez de
+      // falhar em silêncio (o aviso aparece na tela de acesso).
+      try {
+        localStorage.setItem('fallou.reloginNotice', account.authWarning);
+      } catch { /* ignora */ }
+    }
     onAuth(account.profile);
   };
+
+  // Volta de link de e-mail (confirmação de cadastro ou recuperação de
+  // senha): a sessão Auth já existe quando esta tela monta.
+  useEffect(() => {
+    let alive = true;
+    // Evento oficial do Supabase na volta do link de recuperação
+    // (cobre o retorno PKCE sem type=recovery na URL).
+    const sb = getSupabase();
+    const authSub = sb?.auth.onAuthStateChange((event, session) => {
+      if (!alive || event !== 'PASSWORD_RECOVERY') return;
+      const em = session?.user?.email?.trim().toLowerCase();
+      if (em) setEmail(em);
+      setStep('reset');
+    });
+    const hash = window.location.hash + window.location.search;
+    let recoveryPending = '';
+    try {
+      recoveryPending = localStorage.getItem('fallou.passwordRecoveryPending') ?? '';
+    } catch { /* ignora */ }
+    const isRecovery = /type=recovery/.test(hash);
+    void (async () => {
+      const sessionEmail = await currentAuthEmail();
+      if (!alive || !sessionEmail || isReservedAdminEmail(sessionEmail)) return;
+      if (isRecovery || recoveryPending === sessionEmail) {
+        setEmail(sessionEmail);
+        setStep('reset');
+        return;
+      }
+      // Só conclui sozinho quem estava confirmando cadastro ou já tem
+      // conta de e-mail neste aparelho; sessão Google é do fluxo do App.
+      if (!loadPendingRegistration(sessionEmail) && !findAccountByEmail(sessionEmail)) return;
+      // Confirmação de cadastro: conclui o cadastro pendente ou
+      // restaura a conta existente com o mesmo UID.
+      if (!beginBusy()) return;
+      try {
+        const account = await completePendingEmailRegistration(sessionEmail);
+        if (!alive) return;
+        if (account) {
+          loginExisting(account);
+          return;
+        }
+      } catch (e) {
+        if (alive) setEmailError(authErrorMessage(e));
+      } finally {
+        endBusy();
+      }
+    })();
+    return () => {
+      alive = false;
+      authSub?.data.subscription.unsubscribe();
+    };
+    // só na montagem (volta do link)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const continueWithEmail = async () => {
     const em = email.trim().toLowerCase();
@@ -141,35 +233,102 @@ export default function AuthScreen({
       setEmailError('Este e-mail é do dono do app. Entre com o botão Google.');
       return;
     }
-    setBusy(true);
-    const account = findAccountByEmail(em);
-    if (account) {
-      const ok = await verifyPassword(account, password);
-      if (!ok) {
-        setBusy(false);
-        setEmailError('Senha incorreta para este e-mail.');
+    if (!beginBusy()) return;
+    setEmailError('');
+    setNeedsConfirmation(false);
+    try {
+      // Auth real primeiro: outro aparelho restaura o mesmo UID;
+      // senha errada em conta existente mostra erro e nunca cria
+      // conta duplicada caindo no cadastro.
+      const result = await loginWithEmail(em, password);
+      if (result.kind === 'account') {
+        loginExisting(result.account);
         return;
       }
-      // Fase 2 Fatia A: conta antiga ganha sessão verificada + auth_id
-      // com a mesma senha. Falha aqui não bloqueia o login.
-      await ensureVerifiedEmailSession(em, password, account.uid);
-      setBusy(false);
-      loginExisting(account);
+      setPending({ kind: 'email', email: em, password });
+      setStep('onboarding');
+    } catch (e) {
+      const message = authErrorMessage(e);
+      setEmailError(message);
+      if (/Confirme seu e-mail/.test(message)) setNeedsConfirmation(true);
+    } finally {
+      endBusy();
+    }
+  };
+
+  const sendPasswordReset = async () => {
+    const em = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+      setEmailError('Digite um e-mail válido.');
       return;
     }
-    setPending({ kind: 'email', email: em, password });
-    setBusy(false);
-    setStep('onboarding');
+    if (isReservedAdminEmail(em)) {
+      setEmailError('Este e-mail é do dono do app. Entre com o botão Google.');
+      return;
+    }
+    if (!beginBusy()) return;
+    setEmailError('');
+    try {
+      await requestPasswordReset(em);
+      setForgotSent(true);
+    } catch (e) {
+      setEmailError(authErrorMessage(e));
+    } finally {
+      endBusy();
+    }
+  };
+
+  const resendConfirmation = async () => {
+    const em = email.trim().toLowerCase();
+    if (!beginBusy()) return;
+    try {
+      await resendConfirmationEmail(em);
+      setEmailError('Confirmação reenviada. Confira sua caixa de entrada e o spam.');
+      setNeedsConfirmation(false);
+    } catch (e) {
+      setEmailError(authErrorMessage(e));
+    } finally {
+      endBusy();
+    }
+  };
+
+  const saveNewPassword = async () => {
+    if (newPassword.length < 6) {
+      setResetError('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (newPassword !== newPassword2) {
+      setResetError('As senhas não conferem. Digite a mesma senha nos dois campos.');
+      return;
+    }
+    if (!beginBusy()) return;
+    setResetError('');
+    try {
+      const em = await updatePasswordAfterRecovery(newPassword);
+      const account = await completePendingEmailRegistration(em, newPassword);
+      if (account) {
+        loginExisting(account);
+        return;
+      }
+      // Senha trocada, mas o perfil ainda não existe: completar o
+      // cadastro reaproveitando a sessão verificada.
+      setPending({ kind: 'email', email: em, password: newPassword });
+      setStep('onboarding');
+    } catch (e) {
+      setResetError(authErrorMessage(e));
+    } finally {
+      endBusy();
+    }
   };
 
   const continueWithSocial = async (provider: AuthProvider) => {
     // Google com Supabase configurado: OAuth de verdade (redireciona para
     // o Google e volta para o app). Sem Supabase, cai para o fluxo local.
     if (provider === 'google' && isSupabaseConfigured()) {
+      if (!beginBusy()) return;
       setGoogleError('');
-      setBusy(true);
       const res = await signInWithGoogle();
-      setBusy(false);
+      endBusy();
       if (!res.ok) {
         if (res.reason === 'provider-disabled') {
           setGoogleError(
@@ -194,6 +353,12 @@ export default function AuthScreen({
   };
 
   const finishOnboarding = async () => {
+    // Foto ainda enviando trava o avanço: avançar agora criava a conta
+    // sem a foto que a pessoa escolheu.
+    if (photoUploading) {
+      setOnboardingError('Espera a foto terminar de enviar para continuar.');
+      return;
+    }
     const nm = name.trim();
     if (nm.length < 2) {
       setOnboardingError('Digite seu nome.');
@@ -230,8 +395,8 @@ export default function AuthScreen({
 
   const createAccount = async (petId: PetId) => {
     const nm = name.trim();
-    if (!pending) return;
-    setBusy(true);
+    if (!pending || photoUploading) return;
+    if (!beginBusy()) return; // toque duplo não cria duas contas
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const base = {
       name: nm,
@@ -253,17 +418,14 @@ export default function AuthScreen({
         pending.kind === 'email'
           ? await createEmailAccount(pending.email, pending.password, base)
           : await createSocialAccount(pending.provider, base);
-      setBusy(false);
       loginExisting(account);
     } catch (e) {
-      // Sem isso, uma falha (ex.: sem UID de admin livre) deixava o botão
-      // travado em "Criando sua conta..." sem nenhuma mensagem.
-      setBusy(false);
-      setOnboardingError(
-        e instanceof Error && e.message === 'reserved-admin-email'
-          ? 'Este e-mail é do dono do app. Entre com o botão Google.'
-          : 'Não consegui criar a conta. Tente de novo.',
-      );
+      // Erro visível e específico (e-mail já cadastrado, confirmação
+      // pendente, sem conexão): volta ao cadastro sem perder os dados.
+      setOnboardingError(authErrorMessage(e));
+      setStep('onboarding');
+    } finally {
+      endBusy();
     }
   };
 
@@ -351,7 +513,12 @@ export default function AuthScreen({
   }
 
   if (step === 'personality') {
-    return <PersonalityTest onDone={(petId) => void createAccount(petId)} />;
+    return (
+      <PersonalityTest
+        onDone={(petId) => void createAccount(petId)}
+        onBack={() => setStep('onboarding')}
+      />
+    );
   }
 
   /* ---------- formulário de cadastro (primeira vez) ---------- */
@@ -543,10 +710,10 @@ export default function AuthScreen({
           <button
             data-testid="btn-finish-onboarding"
             onClick={() => void finishOnboarding()}
-            disabled={busy}
+            disabled={busy || photoUploading}
             className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
-            Continuar para o teste de personalidade
+            {photoUploading ? 'Enviando foto...' : 'Continuar para o teste de personalidade'}
           </button>
           <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-bold text-faint/70 active:scale-95">
             Voltar
@@ -597,6 +764,100 @@ export default function AuthScreen({
     );
   }
 
+  /* ---------- esqueci minha senha ---------- */
+  if (step === 'forgot') {
+    return (
+      <div className="min-h-full bg-ink">
+        <div className="mx-auto max-w-md px-5 py-6">
+          <button
+            onClick={() => { setForgotSent(false); setEmailError(''); setStep('email'); }}
+            className="flex items-center gap-1 text-sm font-bold text-faint/80 active:scale-95"
+          >
+            <Icon name="chevronLeft" size={16} />
+            Voltar
+          </button>
+          <h1 className="mt-4 text-xl font-bold text-paper">Esqueci minha senha</h1>
+          <p className="mt-1 text-sm text-faint/70">
+            Digite o e-mail da sua conta. Enviamos um link para você criar uma senha nova.
+          </p>
+          <label className="mt-5 block text-xs font-bold text-faint/70">E-mail</label>
+          <input
+            data-testid="input-forgot-email"
+            type="email"
+            autoComplete="email"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            placeholder="voce@exemplo.com"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+          />
+          {emailError && <p className="mt-3 text-sm text-paper">{emailError}</p>}
+          {forgotSent && (
+            <p data-testid="forgot-sent" className="mt-3 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-brand/50">
+              Se este e-mail tiver conta no Fallou, o link de recuperação já foi enviado. Confira a caixa de entrada e o spam, toque no link e crie sua senha nova.
+            </p>
+          )}
+          <button
+            data-testid="btn-forgot-send"
+            onClick={() => void sendPasswordReset()}
+            disabled={busy}
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+          >
+            {busy ? 'Enviando...' : 'Enviar link de recuperação'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  /* ---------- nova senha (volta do link de recuperação) ---------- */
+  if (step === 'reset') {
+    return (
+      <div className="min-h-full bg-ink">
+        <div className="mx-auto max-w-md px-5 py-6">
+          <h1 className="text-xl font-bold text-paper">Criar senha nova</h1>
+          <p className="mt-1 text-sm text-faint/70">
+            Recuperação da conta {email}. Escolha uma senha nova para entrar.
+          </p>
+          <label className="mt-5 block text-xs font-bold text-faint/70">Senha nova</label>
+          <input
+            data-testid="input-new-password"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword}
+            onChange={(e) => setNewPassword(e.target.value)}
+            placeholder="Mínimo de 6 caracteres"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+          />
+          <label className="mt-4 block text-xs font-bold text-faint/70">Repita a senha nova</label>
+          <input
+            data-testid="input-new-password2"
+            type="password"
+            autoComplete="new-password"
+            value={newPassword2}
+            onChange={(e) => setNewPassword2(e.target.value)}
+            placeholder="A mesma senha de novo"
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+          />
+          {resetError && <p className="mt-3 text-sm text-paper">{resetError}</p>}
+          <button
+            data-testid="btn-reset-save"
+            onClick={() => void saveNewPassword()}
+            disabled={busy}
+            className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+          >
+            {busy ? 'Salvando...' : 'Salvar senha e entrar'}
+          </button>
+          <button
+            onClick={() => { setResetError(''); setStep('forgot'); }}
+            className="mt-3 w-full py-2 text-sm font-bold text-faint/70 underline underline-offset-4 active:scale-95"
+          >
+            Pedir um novo link de recuperação
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   /* ---------- e-mail + senha ---------- */
   if (step === 'email') {
     return (
@@ -631,6 +892,16 @@ export default function AuthScreen({
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
           {emailError && <p className="mt-3 text-sm text-paper">{emailError}</p>}
+          {needsConfirmation && (
+            <button
+              data-testid="btn-resend-confirmation"
+              onClick={() => void resendConfirmation()}
+              disabled={busy}
+              className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-bold text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
+            >
+              Reenviar e-mail de confirmação
+            </button>
+          )}
           <button
             data-testid="btn-email-continue"
             onClick={() => void continueWithEmail()}
@@ -638,6 +909,13 @@ export default function AuthScreen({
             className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
           >
             {busy ? 'Verificando...' : 'Continuar'}
+          </button>
+          <button
+            data-testid="link-forgot-password"
+            onClick={() => { setEmailError(''); setForgotSent(false); setStep('forgot'); }}
+            className="mt-3 w-full py-2 text-center text-sm font-bold text-faint/80 underline underline-offset-4 active:scale-95"
+          >
+            Esqueci minha senha
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
             A senha é verificada com segurança pelo serviço de autenticação e guardada só como código de verificação (hash) — nem a equipe tem acesso a ela.

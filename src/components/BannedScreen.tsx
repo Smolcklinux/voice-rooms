@@ -21,8 +21,10 @@ import '../banimento.css';
  *
  * Apelação: botão principal abre o suporte (WhatsApp/Gmail das constantes
  * em lib/admin.ts, ainda aguardando o Gabriel preencher) com texto
- * pré-preenchido incluindo UID e protocolo. Sem contato configurado, o
- * botão fica desativado com "(a configurar)" — nenhum número inventado.
+ * pré-preenchido incluindo UID e protocolo. Sem contato configurado, a
+ * tela é honesta: avisa que o canal ainda não foi cadastrado e oferece
+ * copiar o texto da apelação com UID/protocolo para enviar quando o
+ * canal existir — nenhum número inventado, nenhuma promessa falsa.
  */
 export default function BannedScreen({
   ban,
@@ -34,6 +36,7 @@ export default function BannedScreen({
   const permanent = ban.bannedUntil == null;
   const [petSrc, setPetSrc] = useState('');
   const [showAppealOptions, setShowAppealOptions] = useState(false);
+  const [copied, setCopied] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Pet triste do zip do Gabriel, em módulo lazy (base64): só baixa
@@ -249,13 +252,28 @@ export default function BannedScreen({
                 Solicitar Revisão (Apelar)
               </a>
             ) : (
-              <button
-                type="button"
-                disabled
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-white/10 py-3 text-sm font-bold text-slate-400"
-              >
-                Solicitar Revisão (Apelar) — suporte a configurar
-              </button>
+              <>
+                <p className="rounded-xl bg-amber-500/10 px-3 py-2.5 text-left text-xs leading-relaxed text-amber-200 ring-1 ring-amber-400/30">
+                  O canal de apelação ainda não foi cadastrado no app, então não há para
+                  onde enviar a revisão agora. Copie o texto abaixo com seu UID e
+                  protocolo e guarde: ele é a sua apelação pronta para enviar ao suporte
+                  assim que o canal for publicado.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    try {
+                      await navigator.clipboard.writeText(appealBody);
+                      setCopied(true);
+                    } catch {
+                      setCopied(false);
+                    }
+                  }}
+                  className={appealButtonClass}
+                >
+                  {copied ? 'Texto da apelação copiado' : 'Copiar texto da apelação'}
+                </button>
+              </>
             )}
             <button
               type="button"

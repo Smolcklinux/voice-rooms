@@ -1,9 +1,8 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile, RoomInfo } from '../lib/types';
-import { fetchRooms } from '../lib/roomsApi';
+import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
-import { KEYS, store } from '../lib/store';
 import { listKnownContacts, loadBlockedUids, recordContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
 import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
@@ -24,9 +23,9 @@ const UserProfile = lazy(() => import('./UserProfile'));
  * (com flutuação suave). Tocar numa bolha abre o perfil da pessoa.
  *
  * HONESTIDADE DOS DADOS (regra do app):
- * - As bolhas são USUÁRIOS REAIS: quem está dentro de uma sala agora
- *   (room_members) + donos de salas públicas (Supabase quando
- *   configurado; sem ele, os donos das salas locais deste aparelho).
+ * - As bolhas são USUÁRIOS REAIS: quem está dentro de uma sala PÚBLICA
+ *   agora, com presença recente (room_members na nuvem). Dono de sala
+ *   não conta online para sempre e sala privada não aparece no globo.
  *   Nunca inventamos usuários: sem ninguém, o globo mostra o estado
  *   vazio honesto ("planeta árido"), não bolhas falsas.
  * - "Online agora" é a contagem real desses usuários. Sem ninguém, não
@@ -37,10 +36,6 @@ const UserProfile = lazy(() => import('./UserProfile'));
  *   `compatForUser` e é explicada na tela.
  * - Aba Novatos: contas mais recentes (created_at real no Supabase;
  *   sem ele, os contatos conhecidos deste aparelho).
- * - "Ao redor" pede a localização do aparelho e guarda SÓ a região
- *   aproximada (lat/lng arredondados, local). A localização dos outros
- *   usuários não é coletada — por isso, enquanto ninguém compartilhar
- *   a região, a busca por perto mostra o estado vazio honesto.
  * - O filtro de gênero usa o campo `gender` do perfil (opcional, no
  *   cadastro). Quem não informou aparece só em "Todos".
  */
@@ -54,7 +49,7 @@ interface PlanetProps {
 
 type PlanetTab = 'recommend' | 'newcomer';
 type QuickFilter = 'all' | 'same-pet' | 'online';
-type FilterType = 'compat' | 'nearby';
+type FilterType = 'compat';
 type GenderFilter = 'todos' | 'masculino' | 'feminino';
 
 interface FilterState {
@@ -63,8 +58,6 @@ interface FilterState {
 }
 
 const DEFAULT_FILTER: FilterState = { type: 'compat', gender: 'todos' };
-
-type NearbyState = 'unknown' | 'granted' | 'denied' | 'unsupported';
 
 interface Orbit {
   radius: number; // fração da metade da largura do globo
@@ -115,9 +108,10 @@ function starField(count: number): { left: string; top: string; size: number; op
 }
 
 /**
- * Compatibilidade com outro usuário (80–90%): 3 fatores reais — mesmo
- * idioma, interesse em comum e mesma vibe. Cada fator vale ~3 pontos;
- * 0 fatores = 80%.
+ * Compatibilidade com outro usuário (30–82%): 3 fatores reais — mesmo
+ * idioma, interesse em comum e mesma vibe, 15 pontos cada, mais o
+ * bônus do pet. Sem fator em comum, o número é baixo de verdade —
+ * nada de começar em 80% para todo mundo.
  */
 export function compatForUser(u: Contact, me: Profile): number {
   const petBonus = petCompatBonus(me.petId, u.petId);
@@ -125,21 +119,21 @@ export function compatForUser(u: Contact, me: Profile): number {
   if ((u.language ?? 'pt-BR') === (me.language ?? 'pt-BR')) matches += 1;
   if ((me.interests ?? []).some((i) => (u.interests ?? []).includes(i))) matches += 1;
   if ((u.vibe ?? 'Descontraída') === (me.vibe ?? 'Descontraída')) matches += 1;
-  return Math.min(99, 80 + Math.round((10 * matches) / 3) + petBonus);
+  return Math.min(92, 30 + matches * 15 + petBonus);
 }
 
 /**
- * Compatibilidade com uma sala (80–93%): 4 fatores reais — mesmo idioma,
- * interesse em comum (tema da sala), mesma vibe e sala com mais de
- * 1 participante. Cada fator vale 13/4 pontos; 0 fatores = 80%.
+ * Compatibilidade com uma sala (30–78%): 4 fatores reais — mesmo idioma,
+ * interesse em comum (tema da sala), mesma vibe e sala com gente agora.
+ * Cada fator vale 12 pontos; sem fator, 30%.
  */
 export function compatFor(room: RoomInfo, profile: Profile): number {
   let matches = 0;
   if ((room.language ?? 'pt-BR') === (profile.language ?? 'pt-BR')) matches += 1;
   if ((profile.interests ?? []).includes(room.topic)) matches += 1;
   if ((room.vibe ?? 'Descontraída') === (profile.vibe ?? 'Descontraída')) matches += 1;
-  if ((room.participants ?? 1) > 1) matches += 1;
-  return 80 + Math.round((13 * matches) / 4);
+  if ((room.participants ?? 0) > 0) matches += 1;
+  return 30 + matches * 12;
 }
 
 export default function Planet({
@@ -162,12 +156,9 @@ export default function Planet({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Contact[]>([]);
   const [searching, setSearching] = useState(false);
-  const [nearby, setNearby] = useState<NearbyState>(() =>
-    store.getJson<{ lat: number; lng: number } | null>(KEYS.myRegion, null) ? 'granted' : 'unknown',
-  );
   const [selected, setSelected] = useState<Contact | null>(null);
   const [notice, setNotice] = useState('');
-  const [toast, showToast] = useToast();
+  const [toast] = useToast();
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
 
@@ -187,48 +178,23 @@ export default function Planet({
   useEffect(() => {
     let alive = true;
     void refreshBlockedFromCloud(profile.uid);
-    void (async () => {
+    const load = async (silent = false) => {
      try {
       const allRooms = await fetchRooms();
       if (!alive) return;
       setRooms(allRooms);
 
-      // Quem está online: nuvem quando configurada; sem ela, os donos das
-      // salas públicas locais deste aparelho (usuários reais, sem inventar).
+      // Quem está online: só a nuvem sabe (presença recente em sala
+      // pública). Sem nuvem, ninguém é inventado como online — dono de
+      // sala local não conta online para sempre.
       const cloudOnline = await listOnlineUsers();
       if (!alive) return;
       if (cloudOnline) {
         const mine = cloudOnline.filter((c) => c.uid !== profile.uid);
         for (const c of mine) recordContact(c);
         setOnline(mine);
-      } else {
-        // Sem nuvem: os donos das salas públicas locais, enriquecidos com
-        // o que este aparelho já sabe deles (contatos conhecidos: interesses,
-        // gênero, idioma e vibe reais — a sala sozinha só tem o tema).
-        const known = new Map(listKnownContacts().map((c) => [c.uid, c]));
-        const local = allRooms
-          .filter((r) => !r.isPrivate && r.hostUid && r.hostUid !== profile.uid)
-          .map((r) => {
-            const c = known.get(r.hostUid as string);
-            return {
-              uid: r.hostUid as string,
-              name: r.hostName,
-              color: c?.color ?? r.color,
-              avatarUrl: c?.avatarUrl,
-              xp: c?.xp,
-              gender: c?.gender,
-              language: c?.language ?? r.language,
-              interests: c?.interests ?? [r.topic],
-              vibe: c?.vibe ?? r.vibe,
-              createdAt: c?.createdAt ?? r.createdAt,
-              petId: c?.petId,
-              frameId: c?.frameId,
-              roomCode: r.code,
-              roomName: r.name,
-              roomTopic: r.topic,
-            };
-          });
-        setOnline(local);
+      } else if (!silent) {
+        setOnline([]);
       }
 
       // Novatos: contas mais recentes da nuvem; sem ela, os contatos
@@ -239,19 +205,30 @@ export default function Planet({
         const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
         for (const c of mine) recordContact(c);
         setRecent(mine);
-      } else {
+      } else if (!silent) {
         setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));
       }
      } catch {
       // sem rede/nuvem: mostra o estado vazio honesto, sem travar no skeleton
      } finally {
-      if (alive) setLoading(false);
+      if (alive && !silent) setLoading(false);
      }
-    })();
+    };
+    void load();
+    // Planeta aberto atualiza sozinho: polling leve a cada 30 s e ao
+    // voltar para a aba (quem entrou/saiu aparece sem reabrir a tela).
+    const poll = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 30000);
+    const onVisible = () => {
+      if (!document.hidden) void load(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive = false;
+      window.clearInterval(poll);
+      document.removeEventListener('visibilitychange', onVisible);
     };
-    // carrega uma vez por abertura da aba
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -283,63 +260,46 @@ export default function Planet({
 
   /** Salas públicas abertas (matchmaking nunca entra em sala privada nem em sala de quem eu bloqueei). */
   const publicRooms = rooms.filter((r) => !r.isPrivate && !blockedUids.has(r.hostUid ?? ''));
-  const ranked = [...publicRooms].sort((a, b) => compatFor(b, profile) - compatFor(a, profile));
-  const compatRooms = ranked.filter((r) => compatFor(r, profile) >= 87).length;
+  // Matchmaking só manda para sala pública com gente agora — nunca para
+  // sala privada, vazia ou antiga sem ninguém.
+  const liveRooms = publicRooms.filter((r) => (r.participants ?? 0) > 0);
+  const ranked = [...liveRooms].sort((a, b) => compatFor(b, profile) - compatFor(a, profile));
+  const compatRooms = ranked.filter((r) => compatFor(r, profile) >= 66).length;
 
   const joinRoom = (room: RoomInfo) => {
     onJoin(room, room.hostUid === profile.uid);
   };
 
-  /** Matchmaking simples e local: entra numa sala pública real. */
-  const matchmake = (mode: 'voice' | 'soulmate') => {
-    const pick = mode === 'soulmate' ? ranked[0] : publicRooms[0];
+  /** Matchmaking simples e local: entra numa sala pública com gente. */
+  const matchmake = async (mode: 'voice' | 'soulmate') => {
+    // Voz: sala com mais gente agora. Alma gêmea: a mais compatível.
+    const pick =
+      mode === 'soulmate'
+        ? ranked[0]
+        : [...liveRooms].sort((a, b) => (b.participants ?? 0) - (a.participants ?? 0))[0];
     if (!pick) {
       setNotice(
-        'Não há nenhuma sala pública aberta agora. Crie a sua sala na aba Festa ou volte mais tarde.',
+        'Não há nenhuma sala pública com gente agora. Crie a sua sala na aba Festa ou volte mais tarde.',
       );
       return;
     }
+    // Confere na hora: a sala pode ter fechado/ficado privada/esvaziado
+    // desde que a lista carregou.
+    const fresh = await fetchRoomByCode(pick.code).catch(() => null);
+    if (!fresh || fresh.isPrivate || (fresh.participants ?? 0) === 0) {
+      setNotice('Essa sala acabou de fechar ou esvaziar. Toque de novo para achar outra com gente.');
+      setRooms((cur) => cur.filter((r) => r.code !== pick.code));
+      return;
+    }
     setNotice('');
-    joinRoom(pick);
+    joinRoom(fresh);
   };
 
   /* ---------- filtros do globo ---------- */
 
-  /** Pede a localização do aparelho (só quando o usuário escolhe "Ao redor"). */
-  const requestLocation = () => {
-    if (!('geolocation' in navigator)) {
-      setNearby('unsupported');
-      return;
-    }
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        // Guarda SÓ a região aproximada (1 casa decimal ≈ 11 km), nunca o
-        // endereço exato; fica neste aparelho e pode ser apagada abaixo.
-        store.setJson(KEYS.myRegion, {
-          lat: Math.round(pos.coords.latitude * 10) / 10,
-          lng: Math.round(pos.coords.longitude * 10) / 10,
-        });
-        setNearby('granted');
-      },
-      () => setNearby('denied'),
-      { timeout: 10000, maximumAge: 600000 },
-    );
-  };
-
-  const clearRegion = () => {
-    store.remove(KEYS.myRegion);
-    setNearby('unknown');
-    showToast('Região aproximada apagada');
-  };
-
   const openFilter = () => {
     setDraft(filter);
     setShowFilter(true);
-  };
-
-  const chooseFilterType = (type: FilterType) => {
-    setDraft((d) => ({ ...d, type }));
-    if (type === 'nearby' && nearby === 'unknown') requestLocation();
   };
 
   /** Bolhas visíveis: filtro rápido + aba + gênero + tipo de filtro, ordenadas. */
@@ -351,12 +311,6 @@ export default function Planet({
     }
     if (filter.gender !== 'todos') {
       list = list.filter((u) => u.gender === filter.gender);
-    }
-    if (filter.type === 'nearby') {
-      // A localização dos outros usuários não é coletada: ninguém tem
-      // região registrada, então a busca por perto fica vazia por enquanto
-      // (estado "planeta árido" abaixo, com a explicação).
-      list = [];
     }
     const sorted = [...list];
     if (tab === 'recommend' || quickFilter !== 'all') {
@@ -674,9 +628,7 @@ export default function Planet({
                     : 'Faça o teste de personalidade para descobrir seu pet e encontrar quem tem o mesmo.'
                   : quickFilter === 'online'
                     ? 'Ninguém está em uma sala pública agora. Crie a sua e seja a primeira pessoa do planeta.'
-                    : filter.type === 'nearby'
-                      ? 'A busca por perto só mostra quem também compartilhou a região aproximada — ninguém fez isso ainda. Tente mudar os filtros ou volte mais tarde.'
-                      : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
+                    : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
               </p>
               <button
                 onClick={() => {
@@ -845,7 +797,7 @@ export default function Planet({
         {/* cartões de matchmaking */}
         <div className="mt-4 grid grid-cols-2 gap-3">
           <button
-            onClick={() => matchmake('voice')}
+            onClick={() => void matchmake('voice')}
             className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-voicecyan/15 text-voicecyan ring-1 ring-voicecyan/25">
@@ -856,16 +808,16 @@ export default function Planet({
               Entrar numa sala pública aberta
             </span>
             <span className="mt-3 block text-xs font-bold text-mist">
-              {publicRooms.length === 0
-                ? 'Nenhuma sala aberta'
-                : `${publicRooms.length} ${publicRooms.length === 1 ? 'sala aberta' : 'salas abertas'}`}
+              {liveRooms.length === 0
+                ? 'Nenhuma sala com gente agora'
+                : `${liveRooms.length} ${liveRooms.length === 1 ? 'sala com gente agora' : 'salas com gente agora'}`}
             </span>
             <span className="mt-2 inline-block rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-1.5 text-xs font-bold text-paper">
               Iniciar
             </span>
           </button>
           <button
-            onClick={() => matchmake('soulmate')}
+            onClick={() => void matchmake('soulmate')}
             className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-hotrose/15 ring-1 ring-hotrose/25">
@@ -955,63 +907,11 @@ export default function Planet({
 
             <p className="mt-5 text-sm font-bold text-faint/80">Tipos de filtro</p>
             <div className="mt-2 flex gap-2">
-              <button
-                onClick={() => chooseFilterType('compat')}
-                data-testid="filter-type-compat"
-                className={`flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-bold ring-1 active:scale-95 ${
-                  draft.type === 'compat'
-                    ? 'bg-paper/15 text-paper ring-paper/40'
-                    : 'bg-panel2 text-mist ring-paper/10'
-                }`}
-              >
+              <span className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/15 px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/40">
                 <Icon name="heart" size={16} />
                 Compatibilidade
-              </button>
-              <button
-                onClick={() => chooseFilterType('nearby')}
-                data-testid="filter-type-nearby"
-                className={`flex flex-1 items-center justify-center gap-2 rounded-full px-4 py-3 text-sm font-bold ring-1 active:scale-95 ${
-                  draft.type === 'nearby'
-                    ? 'bg-paper/15 text-paper ring-paper/40'
-                    : 'bg-panel2 text-mist ring-paper/10'
-                }`}
-              >
-                <Icon name="pin" size={16} />
-                Ao redor
-              </button>
+              </span>
             </div>
-            {draft.type === 'nearby' && (
-              <div className="mt-3 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/10">
-                <p className="text-sm leading-relaxed text-mist/90">
-                  Usamos sua localização só para mostrar quem está por perto. Guardamos apenas sua região
-                  aproximada, nunca o endereço exato.
-                </p>
-                {nearby === 'granted' && (
-                  <>
-                    <p className="mt-2 text-sm font-bold text-paper">Região aproximada ativa.</p>
-                    <button onClick={clearRegion} className="mt-1 text-sm font-bold text-mist underline">
-                      Desativar minha região
-                    </button>
-                  </>
-                )}
-                {nearby === 'denied' && (
-                  <p className="mt-2 text-sm text-mist/80">
-                    Acesso à localização negado — ative nas configurações do navegador para usar a busca por
-                    perto.
-                  </p>
-                )}
-                {nearby === 'unsupported' && (
-                  <p className="mt-2 text-sm text-mist/80">
-                    Este navegador não permite acesso à localização.
-                  </p>
-                )}
-                {nearby === 'unknown' && (
-                  <p className="mt-2 text-sm text-mist/80">
-                    Toque em “Ao redor” de novo para permitir a localização.
-                  </p>
-                )}
-              </div>
-            )}
 
             <p className="mt-5 text-sm font-bold text-faint/80">Gênero</p>
             <div className="mt-2 grid grid-cols-3 gap-2">

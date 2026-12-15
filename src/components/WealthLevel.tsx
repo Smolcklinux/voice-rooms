@@ -4,34 +4,40 @@ import { collectLevelItem, isOwned, loadWallet } from '../lib/social';
 import { ACCESSORY_CATEGORIES, LEVEL_FRAME_DAYS } from '../lib/accessories';
 import { levelFromXp } from '../lib/level';
 import { Icon } from './icons';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 
-interface Privilege {
+interface Milestone {
   level: number;
   name: string;
   desc: string;
-  icon: 'star' | 'chat' | 'mic' | 'music' | 'gem' | 'sparkles' | 'eye' | 'crown';
+  icon: 'star' | 'gem' | 'crown' | 'sparkles';
 }
 
-/** Privilégios por nível de riqueza — nomes nossos, sem copiar textos do SoulChill. */
-const PRIVILEGES: Privilege[] = [
-  { level: 2, name: 'Selo de nível', desc: 'Seu nível aparece ao lado do nome no chat.', icon: 'star' },
-  { level: 3, name: 'Bolha de chat colorida', desc: 'Sua bolha no chat ganha cor própria.', icon: 'chat' },
-  { level: 5, name: 'Efeito de microfone dourado', desc: 'Seu microfone brilha em dourado no palco.', icon: 'mic' },
-  { level: 8, name: 'Cartão de sala especial', desc: 'Um cartão exclusivo para a sua sala.', icon: 'music' },
-  { level: 10, name: 'Moldura de avatar dourada', desc: 'Moldura dourada ao redor do seu avatar.', icon: 'gem' },
-  { level: 15, name: 'Efeito de entrada', desc: 'Uma animação quando você entra na sala.', icon: 'sparkles' },
-  { level: 20, name: 'Sala invisível no ranking', desc: 'Sua sala some do ranking geral.', icon: 'eye' },
-  { level: 25, name: 'Selo de parceiro', desc: 'Selo de parceiro ao lado do seu nome.', icon: 'crown' },
+/**
+ * Marcos REAIS do Nível de Riqueza (nada prometido que o app não faz):
+ * presentes exclusivos com trava de nível destravam no Lv.3 e os mais
+ * caros no Lv.5 (minWealthLevel no catálogo); os títulos são os da tela
+ * Aristocracia. Sem selo, bolha, trono ou sala invisível inventados.
+ */
+const MILESTONES: Milestone[] = [
+  { level: 2, name: 'Título Barão', desc: 'Primeiro título da Aristocracia.', icon: 'star' },
+  { level: 3, name: 'Presentes exclusivos', desc: 'Destrava os presentes com trava Lv.3 na galeria.', icon: 'gem' },
+  { level: 5, name: 'Título Visconde', desc: 'Segundo título da Aristocracia.', icon: 'star' },
+  { level: 5, name: 'Presentes mais caros', desc: 'Destrava Trono do Soberano e Planeta Fallou.', icon: 'crown' },
+  { level: 10, name: 'Título Conde', desc: 'Terceiro título da Aristocracia.', icon: 'sparkles' },
+  { level: 15, name: 'Título Duque', desc: 'Quarto título da Aristocracia.', icon: 'sparkles' },
+  { level: 20, name: 'Título Rei', desc: 'Título máximo da Aristocracia.', icon: 'crown' },
 ];
 
 /**
  * Nível de Riqueza ("Wealth Level"): sobe com o valor gasto em presentes.
  * Mostra o nível atual com barra de progresso, quanto falta de exp e a
- * grade de privilégios desbloqueados e bloqueados por nível.
+ * grade de marcos reais desbloqueados e bloqueados por nível.
  */
 export default function WealthLevel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   const [wallet] = useState(() => loadWallet());
   const [toast, setToast] = useState('');
+  const [party, setParty] = useState<CelebrationData | null>(null);
   const [, setTick] = useState(0);
   const info = levelFromXp(wallet.totalGiftSpent);
   const remaining = info.xpNeeded - info.xpInto;
@@ -73,9 +79,9 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
           </p>
         </div>
 
-        <h2 className="mt-5 text-base font-bold text-paper">Privilégios por nível</h2>
+        <h2 className="mt-5 text-base font-bold text-paper">Marcos por nível</h2>
         <div className="mt-3 grid grid-cols-3 gap-2">
-          {PRIVILEGES.map((p) => {
+          {MILESTONES.map((p) => {
             const unlocked = info.level >= p.level;
             return (
               <div
@@ -96,13 +102,14 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                 <p className="mt-1 text-[11px] leading-tight text-faint/70">
                   {unlocked ? 'Desbloqueado' : `Desbloqueia Lv${p.level}`}
                 </p>
+                <p className="mt-1 text-[11px] leading-tight text-faint/60">{p.desc}</p>
               </div>
             );
           })}
         </div>
         <p className="mt-4 text-xs leading-relaxed text-faint/60">
-          Os privilégios são cosméticos e de progressão por atividade — não há cobrança real nem benefícios pagos
-          nesta versão.
+          A riqueza sobe com presentes enviados e destrava os presentes exclusivos da galeria e os
+          títulos da Aristocracia. Não há cobrança real nem benefício pago nesta versão.
         </p>
 
         <h2 className="mt-6 text-base font-bold text-paper">Itens de nível</h2>
@@ -139,6 +146,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                           : `${item.name} coletado — veja na mochila.`,
                       );
                       window.setTimeout(() => setToast(''), 3000);
+                      setParty(celebration('star', 'Item coletado!', item.name));
                     }
                   }}
                   disabled={!canCollect}
@@ -152,6 +160,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
         </div>
       </main>
 
+      <Celebration data={party} onDone={() => setParty(null)} />
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
           {toast}

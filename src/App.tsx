@@ -11,13 +11,15 @@ import {
   needsForcedRelogin,
   needsTermsAcceptance,
   recordTermsAcceptance,
+  accountCreatedAt,
 } from './lib/auth';
+import { KEYS, store } from './lib/store';
 import { migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
-import { bumpUnread, getContact, isBlocked, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread } from './lib/social';
+import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import type { CallTarget, MediaConnection } from './lib/call';
@@ -37,10 +39,14 @@ import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type R
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import { isAppOwner } from './lib/staff';
+import { isBlacklisted } from './lib/roomModeration';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
 import { startPresenceHeartbeat } from './lib/presence';
+import { levelFromXp } from './lib/level';
+import Celebration, { celebration, type CelebrationData } from './components/Celebration';
 import {
+  clearPendingInviteCode,
   loadPendingInviteCode,
   normalizeInviteCode,
   redeemPendingInvite,
@@ -97,6 +103,8 @@ export default function App() {
   // desta versão, as moedas antigas viram ouro (100 moedas = 10 ouros) e
   // conta realmente nova começa com STARTING_GOLD.
   const [crystals, setCrystals] = useState<number>(() => loadWallet().crystals);
+  /** Celebração de subida de nível (estrela), uma por cruzamento. */
+  const [levelParty, setLevelParty] = useState<CelebrationData | null>(null);
   const [gold, setGold] = useState<number>(() => {
     migrateCoinsToGold();
     const w = loadWallet();
@@ -109,6 +117,18 @@ export default function App() {
     }
     return w.gold;
   });
+  // Saldo vivo: carteira/loja/tarefas/convite na aba Eu gravam a
+  // carteira e disparam o sinal; o saldo que vai para a sala acompanha
+  // na hora, sem fechar e reabrir o app.
+  useEffect(() => {
+    const onWallet = (e: Event) => {
+      const detail = (e as CustomEvent<{ crystals?: number; gold?: number }>).detail;
+      if (Number.isFinite(detail?.crystals)) setCrystals(Math.max(0, Math.floor(detail.crystals as number)));
+      if (Number.isFinite(detail?.gold)) setGold(Math.max(0, Math.floor(detail.gold as number)));
+    };
+    window.addEventListener(WALLET_CHANGED_EVENT, onWallet);
+    return () => window.removeEventListener(WALLET_CHANGED_EVENT, onWallet);
+  }, []);
   // Migração única das molduras: remove todas, exceto a Oficial do UID 1.
   // Migração única dos efeitos de entrada antigos: saíram do catálogo
   // quando os 10 efeitos VIP novos entraram (2026-12-12).
@@ -166,10 +186,14 @@ export default function App() {
   // Sem Supabase ou sem a coluna, falha em silêncio (best-effort).
   useEffect(() => {
     if (!profile) return;
-    return startPresenceHeartbeat(profile.uid);
-    // só ao entrar/sair da conta
+    // Dentro da sala, o heartbeat continua mesmo com a aba em segundo
+    // plano: sem isso, last_seen_at envelhecia e a contagem do
+    // lobby/globo derrubava quem estava na sala após 10 min.
+    return startPresenceHeartbeat(profile.uid, {
+      keepAliveWhenHidden: view.kind === 'room',
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.uid]);
+  }, [profile?.uid, view.kind]);
 
   /* ---------------- banimento + entregas do painel /pn (migração 020) ----------------
    * Checa na abertura, 1x por minuto (mesmo ritmo do heartbeat de
@@ -251,7 +275,19 @@ export default function App() {
   const inviteRedeemRef = useRef(false);
   useEffect(() => {
     if (!profile || !profile.petId || isProfileIncomplete(profile)) return;
-    if (inviteRedeemRef.current || !loadPendingInviteCode()) return;
+    // Convite só credita DEPOIS do cadastro completo E do aceite dos
+    // Termos (antes creditava com a tela de aceite ainda aberta) e só
+    // para conta nova 18+: conta antiga que loga neste aparelho não
+    // consome o código guardado de outra pessoa.
+    if (needsTermsAcceptance(profile.uid)) return;
+    if ((profile.age ?? 0) < 18) return;
+    if (!loadPendingInviteCode()) return;
+    const createdAt = accountCreatedAt(profile.uid);
+    if (createdAt != null && Date.now() - createdAt > 7 * 86_400_000) {
+      clearPendingInviteCode();
+      return;
+    }
+    if (inviteRedeemRef.current) return;
     inviteRedeemRef.current = true;
     void redeemPendingInvite(profile.uid).then((result) => {
       if (!result) return;
@@ -265,7 +301,9 @@ export default function App() {
         window.setTimeout(() => setGrantToast(''), 8000);
       }
     });
-  }, [profile]);
+    // termsTick: reavalia logo após o aceite dos Termos.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile, termsTick]);
 
   // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
   const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
@@ -425,11 +463,14 @@ export default function App() {
         if (profile.uid !== '1') {
           bumpUnread('official');
           setDmUnreadTotal(totalUnread());
-          setDmToast({ fromUid: OFFICIAL_UID, name: 'Fallou Oficial', text: msg.text });
+          if (!isDmThreadOpen('official')) {
+            setDmToast({ fromUid: OFFICIAL_UID, name: 'Fallou Oficial', text: dmPreviewText(msg.text) });
+          }
           window.setTimeout(() => {
             setDmToast((cur) => (cur && cur.fromUid === OFFICIAL_UID ? null : cur));
           }, 6000);
         }
+        // (toast suprimido quando o canal oficial já está aberto)
         window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: OFFICIAL_UID } }));
         return;
       }
@@ -444,10 +485,11 @@ export default function App() {
       window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: msg.fromUid } }));
       const contact = getContact(msg.fromUid);
       if (localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1') return;
+      if (isDmThreadOpen(`dm:${msg.fromUid}`)) return;
       setDmToast({
         fromUid: msg.fromUid,
         name: contact?.name ?? `UID ${msg.fromUid}`,
-        text: msg.text,
+        text: dmPreviewText(msg.text),
         color: contact?.color,
         avatarUrl: contact?.avatarUrl,
       });
@@ -489,9 +531,8 @@ export default function App() {
   const updateProfile = (p: Profile) => {
     setProfile(p);
     saveProfile(p);
-    try {
-      if (p.petId) localStorage.setItem('fallou.myPet', p.petId);
-    } catch { /* ignora */ }
+    // Pet por conta (chave com UID da sessão), sem vazar entre contas.
+    if (p.petId) store.setString(KEYS.myPet, p.petId);
   };
 
   const updateCrystals = (n: number) => {
@@ -509,13 +550,29 @@ export default function App() {
     if (profile) void syncGoldXp(profile.uid, safe, profile.xp ?? 0);
   };
 
-  /** Soma XP ao perfil logado (nível/progresso, 100% local). */
-  const awardXp = (n: number) => {
-    if (!profile) return;
-    const next = { ...profile, xp: (profile.xp ?? 0) + n };
+  /**
+   * Soma XP ao perfil logado (nível/progresso, 100% local). Se cruzar
+   * de nível, celebra com estrela UMA vez (salto de vários níveis vira
+   * uma celebração com o nível final) e devolve o nível novo — quem
+   * chamou (tarefa) usa isso para não empilhar outra celebração.
+   * Base é o profileRef atualizado na hora: dois ganhos seguidos
+   * (combo de presente) não leem XP velho nem celebram em dobro.
+   */
+  const awardXp = (n: number): number | null => {
+    const cur = profileRef.current;
+    if (!cur || !Number.isFinite(n) || n <= 0) return null;
+    const before = levelFromXp(cur.xp ?? 0).level;
+    const next = { ...cur, xp: (cur.xp ?? 0) + Math.floor(n) };
+    profileRef.current = next;
     setProfile(next);
     saveProfile(next);
     void syncGoldXp(next.uid, gold, next.xp ?? 0);
+    const after = levelFromXp(next.xp ?? 0).level;
+    if (after <= before) return null;
+    setLevelParty(
+      celebration('star', `Nível ${after}!`, 'Você subiu de nível no Fallou.'),
+    );
+    return after;
   };
 
   const logout = () => {
@@ -543,6 +600,33 @@ export default function App() {
   };
 
   const joinRoomChecked = (room: RoomInfo, isHost: boolean) => {
+    // Lista negra da sala barra na entrada (lote 2): quem está banido
+    // nem abre a sala; expulsão recente também espera o prazo. A lista
+    // local veio da retransmissão do dono/admin; UID 1 e o dono da
+    // própria sala nunca são barrados.
+    if (!isHost && !isAppOwner(profile?.uid) && profile) {
+      try {
+        const raw = localStorage.getItem(`fallou.roomBlacklist.${room.code}`);
+        const list = raw ? (JSON.parse(raw) as { uid: string; name: string; until: number }[]) : [];
+        // Só barra na porta com lista fresca (30 min): lista velha pode
+        // ser de antes de um desbanir — aí entra e o estado
+        // retransmitido pelo dono/admin decide na hora.
+        const listAt = Number(localStorage.getItem(`fallou.roomBlacklistAt.${room.code}`));
+        const listFresh = listAt > 0 && Date.now() - listAt < 30 * 60_000;
+        if (listFresh && Array.isArray(list) && isBlacklisted(list, profile.uid)) {
+          setJoinNotice('Você está banido desta sala.');
+          window.setTimeout(() => setJoinNotice(''), 3000);
+          return;
+        }
+        const kickUntil = Number(localStorage.getItem(`fallou.kickCooldown.${room.code}`));
+        if (kickUntil > Date.now()) {
+          const min = Math.max(1, Math.ceil((kickUntil - Date.now()) / 60000));
+          setJoinNotice(`Você foi expulso desta sala há pouco. Aguarde ${min} min para voltar.`);
+          window.setTimeout(() => setJoinNotice(''), 3000);
+          return;
+        }
+      } catch { /* ignora */ }
+    }
     // Imunidade do UID 1: bloqueio (antigo ou forjado) nunca barra o dono
     // do app de entrar em qualquer sala.
     if (isHost || !room.hostUid || isAppOwner(profile?.uid)) {
@@ -761,6 +845,12 @@ export default function App() {
       speaker: true,
       seconds: 0,
     });
+    // Timeout desde o clique: buscar peer, pedir microfone e conectar
+    // contam nos 30 s — nada de esperar minutos com "Chamando...".
+    clearCallTimeout();
+    callTimeoutRef.current = window.setTimeout(() => {
+      if (callUiRef.current.status === 'calling') endCall('no-answer', target);
+    }, 30000);
     // Sem peer na nuvem = o outro lado não está com o app aberto (ou sem Supabase).
     const peerId = await getPeerIdOnCloud(target.uid);
     if (!peerId || !isCalling()) {
@@ -820,10 +910,6 @@ export default function App() {
       if (cur.status === 'calling') endCall('offline', target);
       else if (cur.status === 'in-call') endCall('ended', target);
     });
-    // Sem resposta em 30 s: encerra com "sem resposta".
-    callTimeoutRef.current = window.setTimeout(() => {
-      if (callUiRef.current.status === 'calling') endCall('no-answer', target);
-    }, 30000);
   };
 
   /** Chamada chegando: toca e mostra aceite/recusa (recusa automática se ocupado ou bloqueado). */
@@ -834,10 +920,24 @@ export default function App() {
       fromColor?: string;
       fromAvatarUrl?: string;
     };
-    // Identidade vem do peerId real da conexão (fallou-call-<uid>), não
-    // do metadata alegado — sem isso qualquer um ligava como UID 1.
-    const peerUid = String(call.peer ?? '').replace(/^fallou-call-/, '');
+    // Identidade vem do peerId real da conexão
+    // (fallou-call-<uid>-<aleatório>), não do metadata alegado — sem
+    // isso qualquer um ligava como UID 1.
+    const peerUid = String(call.peer ?? '').match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/)?.[1] ?? '';
     const fromUid = isValidUid(peerUid) && meta.fromUid === peerUid ? peerUid : '';
+    const meUid = profileRef.current?.uid;
+    const dndOn = meUid ? localStorage.getItem(`fallou.dnd:${meUid}`) === '1' : false;
+    if (fromUid && dndOn && callUiRef.current.status === 'idle' && !isBlocked(fromUid)) {
+      // Não perturbe: a chamada não toca nem abre tela; fica registrada
+      // como perdida na DM para a pessoa ver depois.
+      try {
+        call.close();
+      } catch {
+        // ignora
+      }
+      recordCallNote(fromUid, 'Chamada perdida (não perturbe)', fromUid);
+      return;
+    }
     if (!fromUid || callUiRef.current.status !== 'idle' || isBlocked(fromUid)) {
       try {
         call.close();
@@ -940,8 +1040,10 @@ export default function App() {
       loaded.setCallRequestHandler((c) => void startCall(c));
       peer = loaded.createCallPeer(profile.uid);
       callPeerRef.current = peer;
-      peer.on('open', () => {
-        void setMyPeerId(profile.uid, loaded.callPeerId(profile.uid));
+      peer.on('open', (id: string) => {
+        // Id aleatório por sessão: grava o id REAL aberto, para quem
+        // ligar descobrir pela nuvem (nunca um id previsível novo).
+        void setMyPeerId(profile.uid, id);
       });
       peer.on('call', (call) => handleIncomingCall(call));
       peer.on('error', (err) => {
@@ -1032,7 +1134,7 @@ export default function App() {
       <Suspense fallback={<BootFallback text="Carregando..." />}>
         <PersonalityTest
           onDone={(petId) => {
-            try { localStorage.setItem('fallou.myPet', petId); } catch { /* ignora */ }
+            store.setString(KEYS.myPet, petId);
             const next = { ...profile, petId };
             updateProfile(next);
             void syncProfile(next);
@@ -1086,6 +1188,7 @@ export default function App() {
           />
         </Suspense>
         <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+        <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
         {joinNotice && (
           <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-bold text-ink shadow-xl">
             {joinNotice}
@@ -1225,6 +1328,7 @@ export default function App() {
         </div>
       )}
       <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+      <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (
         <RoomInviteModal

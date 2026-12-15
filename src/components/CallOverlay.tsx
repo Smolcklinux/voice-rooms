@@ -1,12 +1,16 @@
 import type { RefObject } from 'react';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
+import Pet from './Pet';
 import { formatVoiceDuration } from './VoicePlayer';
 
 /**
  * Tela da chamada de voz 1 a 1 (item 8): toque de entrada, chamada de
- * saída e chamada em andamento — mudo, alto-falante, encerrar, duração.
- * O <audio> do outro lado fica aqui; o App liga o stream nele.
+ * saída e chamada em andamento — mudo, volume, encerrar, duração.
+ * O botão é VOLUME (alto/baixo) de verdade: no navegador não há como
+ * rotear entre alto-falante e fone de ouvido, então nada de prometer
+ * "alto-falante" que só muda o volume. O <audio> do outro lado fica
+ * aqui; o App liga o stream nele.
  */
 
 export interface CallUiState {
@@ -56,6 +60,7 @@ export default function CallOverlay({
       <audio ref={audioRef} autoPlay playsInline className="hidden" />
 
       <div className="flex flex-col items-center">
+        <Pet size={56} />
         <AvatarBadge
           name={call.peerName}
           color={call.peerColor}
@@ -134,11 +139,11 @@ export default function CallOverlay({
               className={`flex h-14 w-14 items-center justify-center rounded-full active:scale-90 ${
                 call.speaker ? 'bg-brand text-paper' : 'bg-paper/10 text-paper'
               }`}
-              aria-label={call.speaker ? 'Desligar alto-falante' : 'Ligar alto-falante'}
+              aria-label={call.speaker ? 'Volume baixo' : 'Volume alto'}
             >
               <Icon name={call.speaker ? 'volume' : 'volumeOff'} size={22} />
             </button>
-            <span className="text-xs font-bold text-faint">Alto-falante</span>
+            <span className="text-xs font-bold text-faint">{call.speaker ? 'Volume alto' : 'Volume baixo'}</span>
           </div>
         </div>
       )}

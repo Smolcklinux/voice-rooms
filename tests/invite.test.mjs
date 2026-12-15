@@ -36,7 +36,7 @@ assert.match(lib, /code === fallbackInviteCode\(myUid\)/, 'cliente também barra
 
 // Crédito só depois da confirmação do servidor
 assert.match(lib, /sb\.rpc\('invite_redeem'/, 'resgate via RPC');
-assert.match(lib, /if \(crystals > 0\) addCrystals\(crystals\)/, 'cristais só com confirmação');
+assert.match(lib, /if \(crystals > 0\) addCrystals\(crystals,/, 'cristais só com confirmação');
 assert.match(lib, /sb\.rpc\('invite_open_chest'/, 'baú via RPC');
 assert.match(lib, /ownAccessory\(chest\.item\.category/, 'item entra na mochila');
 // Baú soma dias em cima da validade atual e nunca encurta item já possuído

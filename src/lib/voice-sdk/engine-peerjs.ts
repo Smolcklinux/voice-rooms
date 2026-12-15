@@ -19,9 +19,11 @@ export class PeerJSEngine implements MediaEngine {
   private cb: MediaEngineCallbacks;
   private profile: Profile;
   private lastSnap: RoomSnapshot | null = null;
-  setAdminUids(uids: string[]): void { this.engine.setAdminUids(uids); }
+  setAdminUids(uids: string[], known = true): void { this.engine.setAdminUids(uids, known); }
+  setForceMuted(on: boolean): void { this.engine.setForceMuted(on); }
+  setHostUid(uid: string): void { this.engine.setHostUid(uid); }
 
-  constructor(roomCode: string, profile: Profile, isHost: boolean, cb: MediaEngineCallbacks) {
+  constructor(roomCode: string, profile: Profile, isHost: boolean, cb: MediaEngineCallbacks, hostUid?: string) {
     this.cb = cb;
     this.profile = profile;
     this.engine = new VoiceEngine(roomCode, profile, isHost, {
@@ -40,7 +42,9 @@ export class PeerJSEngine implements MediaEngine {
       onSeatGranted: (seat) => this.cb.onSeatGranted?.(seat),
       onSeatInvite: (msg) => {
         if (msg.kind === 'invite') {
-          // O convidado sou eu.
+          // O convidado sou eu; quem convidou pode ser dono ou admin —
+          // o UID real vem do peer que mandou, nunca presumido host.
+          const inviter = this.lastSnap?.peers.find((x) => x.meta.peerId === msg.peerId);
           this.cb.onSeatSignal?.({
             type: 'seat-invite',
             uid: this.profile.uid,
@@ -48,7 +52,7 @@ export class PeerJSEngine implements MediaEngine {
             avatarUrl: this.profile.avatarUrl,
             color: this.profile.color,
             seat: msg.seat,
-            fromUid: this.hostUid(),
+            fromUid: inviter?.meta.uid ?? this.hostUid(),
             fromName: msg.fromName,
           });
           return;
@@ -67,7 +71,7 @@ export class PeerJSEngine implements MediaEngine {
         // invite-cancel: o convidado sou eu.
         this.cb.onSeatSignal?.({ type: 'seat-invite-cancelled', uid: this.profile.uid });
       },
-    });
+    }, hostUid);
     this.engine.setManualSeats(true);
   }
 
@@ -132,14 +136,6 @@ export class PeerJSEngine implements MediaEngine {
     this.engine.setMic(on);
   }
 
-  setCam(on: boolean): void {
-    this.engine.setCam(on);
-  }
-
-  switchCamera(): Promise<void> {
-    return this.engine.switchCamera();
-  }
-
   hostMute(peerId: string): void {
     this.engine.hostMute(peerId);
   }
@@ -184,6 +180,11 @@ export class PeerJSEngine implements MediaEngine {
       const peerId = this.peerIdForUid(msg.uid);
       if (!peerId) return;
       this.engine.cancelSeatInvite(peerId);
+      return;
+    }
+    if (msg.type === 'seat-cleared') {
+      const peerId = this.peerIdForUid(msg.uid);
+      if (peerId) this.engine.broadcastSeatCleared(peerId);
       return;
     }
     const peerId = this.peerIdForUid(msg.uid);

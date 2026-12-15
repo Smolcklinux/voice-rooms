@@ -10,6 +10,16 @@ export interface LudoState {
   rolled: boolean;
   winner: number | null;
   log: string;
+  /** Lote 3: identidade/autoridade da partida. Se o aparelho
+   * autoridade sair, um sucessor determinístico assume com epoch+1;
+   * estado de epoch menor ou seq menor é ignorado (sem voltar no
+   * tempo). finished = encerrada com resultado (vitória, saída de
+   * todos ou fechamento pelo dono no meio — nunca some sem resultado). */
+  id?: string;
+  authorityUid?: string;
+  authorityEpoch?: number;
+  seq?: number;
+  finished?: boolean;
 }
 
 export const LUDO_BOTS: LudoPlayer[] = [
@@ -52,21 +62,150 @@ function cellOf(p: number, pos: number, i: number): [number, number] {
   return [7, 7];
 }
 
-export function newLudoState(players: LudoPlayer[]): LudoState {
+export function newLudoState(players: LudoPlayer[], authorityUid?: string, id?: string): LudoState {
   return {
     players,
     tokens: players.map(() => [-1, -1, -1, -1]),
     turn: 0, dice: 0, rolled: false, winner: null,
     log: `${players[0]?.name ?? ''} começa. Role o dado.`,
+    id,
+    authorityUid,
+    authorityEpoch: 0,
+    seq: 0,
+    finished: false,
   };
 }
 
-/** Dado justo: aleatório do aparelho do dono, sem manipulação. */
+/** Progresso de um jogador (para encerrar com resultado justo). */
+export function ludoProgress(s: LudoState, player: number): number {
+  return (s.tokens[player] ?? []).reduce((sum, pos) => sum + (pos === -1 ? 0 : pos + 1), 0);
+}
+
+/**
+ * Encerra a partida COM resultado (lote 3): quem tem mais peças em
+ * casa/progresso vence; empate de verdade fica empate. Usado quando
+ * o dono fecha no meio, quando a autoridade some sem sucessor e
+ * quando só restam bots. Nunca congela nem some sem resultado.
+ */
+export function finishLudo(s: LudoState, reason: string): LudoState {
+  if (s.finished || s.winner !== null) return { ...s, finished: true };
+  const active = s.players.map((p, i) => ({ p, i })).filter(({ p }) => !p.quit);
+  if (active.length === 1) {
+    return { ...s, finished: true, winner: active[0].i, rolled: false, dice: 0, log: `${active[0].p.name} venceu — ${reason}` };
+  }
+  const scored = active.map(({ p, i }) => ({ p, i, score: ludoProgress(s, i) })).sort((a, b) => b.score - a.score);
+  if (scored.length === 0 || (scored[1] && scored[0].score === scored[1].score)) {
+    return { ...s, finished: true, winner: null, rolled: false, dice: 0, log: `Partida encerrada em empate — ${reason}` };
+  }
+  return { ...s, finished: true, winner: scored[0].i, rolled: false, dice: 0, log: `${scored[0].p.name} venceu no progresso das peças — ${reason}` };
+}
+
+/**
+ * Sucessor determinístico da autoridade do Ludo: moderador presente
+ * de menor UID; sem moderador, jogador humano presente de menor UID;
+ * sem jogador, qualquer humano presente de menor UID (ele só roda
+ * dado/bots, não joga). Bots nunca são autoridade. Todos calculam o
+ * mesmo sucessor a partir da mesma lista de presentes.
+ */
+export function ludoSuccessor(
+  state: LudoState,
+  presentUids: readonly string[],
+  moderatorUids: readonly string[],
+): string | null {
+  const present = new Set(presentUids);
+  const byUid = (a: string, b: string) => Number(a) - Number(b);
+  const mods = [...new Set(moderatorUids)].filter((u) => present.has(u) && u !== state.authorityUid).sort(byUid);
+  if (mods.length) return mods[0];
+  const players = state.players.filter((p) => !p.bot && !p.quit && present.has(p.uid) && p.uid !== state.authorityUid).map((p) => p.uid).sort(byUid);
+  if (players.length) return players[0];
+  const anyone = [...present].filter((u) => u !== state.authorityUid).sort(byUid);
+  return anyone[0] ?? null;
+}
+
+export function assumeLudo(state: LudoState, successorUid: string): LudoState {
+  return {
+    ...state,
+    authorityUid: successorUid,
+    authorityEpoch: (state.authorityEpoch ?? 0) + 1,
+    seq: (state.seq ?? 0) + 1,
+    log: state.finished || state.winner !== null ? state.log : `${state.log} (autoridade assumida por outro aparelho)`,
+  };
+}
+
+/**
+ * Valida um ludo-state vindo do wire (lote 3): formato fechado,
+ * jogadores/peças dentro da faixa, mesma partida = mesmos jogadores,
+ * epoch/seq nunca andam para trás. Quem pode mandar (dono,
+ * autoridade atual ou sucessor determinístico) é conferido na tela,
+ * que conhece presentes/moderadores.
+ */
+export function sanitizeLudoState(raw: unknown, current: LudoState | null): LudoState | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const m = raw as Record<string, unknown>;
+  if (!Array.isArray(m.players) || m.players.length < 2 || m.players.length > 4) return null;
+  const players: LudoPlayer[] = [];
+  for (const rawP of m.players) {
+    if (!rawP || typeof rawP !== 'object') return null;
+    const p = rawP as Record<string, unknown>;
+    if (typeof p.uid !== 'string' || !/^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/.test(p.uid)) return null;
+    players.push({
+      uid: p.uid,
+      name: typeof p.name === 'string' && p.name.trim() ? p.name.trim().slice(0, 20) : 'Jogador',
+      bot: p.bot === true,
+      quit: p.quit === true,
+    });
+  }
+  if (new Set(players.map((p) => p.uid)).size !== players.length) return null;
+  if (!Array.isArray(m.tokens) || m.tokens.length !== players.length) return null;
+  const tokens: number[][] = [];
+  for (const row of m.tokens) {
+    if (!Array.isArray(row) || row.length !== 4) return null;
+    if (!row.every((v) => Number.isInteger(v) && (v as number) >= -1 && (v as number) <= 56)) return null;
+    tokens.push([...(row as number[])]);
+  }
+  const turn = m.turn;
+  const dice = m.dice;
+  if (!Number.isInteger(turn) || (turn as number) < 0 || (turn as number) >= players.length) return null;
+  if (!Number.isInteger(dice) || (dice as number) < 0 || (dice as number) > 6) return null;
+  const winner = m.winner === null || m.winner === undefined ? null : m.winner;
+  if (winner !== null && (!Number.isInteger(winner) || (winner as number) < 0 || (winner as number) >= players.length)) return null;
+  const id = typeof m.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(m.id) ? m.id : undefined;
+  const epoch = Number.isInteger(m.authorityEpoch) ? Math.min(1000, Math.max(0, m.authorityEpoch as number)) : 0;
+  const seq = Number.isInteger(m.seq) ? Math.min(1_000_000, Math.max(0, m.seq as number)) : 0;
+  if (current && id && current.id && id === current.id) {
+    // Mesma partida: jogadores não trocam no meio, epoch/seq só sobem.
+    if (players.map((p) => p.uid).join(',') !== current.players.map((p) => p.uid).join(',')) return null;
+    if (epoch < (current.authorityEpoch ?? 0)) return null;
+    if (epoch === (current.authorityEpoch ?? 0) && seq < (current.seq ?? 0)) return null;
+    if ((current.finished || current.winner !== null) && !(m.finished === true || winner !== null)) return null;
+  }
+  return {
+    players,
+    tokens,
+    turn: turn as number,
+    dice: dice as number,
+    rolled: m.rolled === true,
+    winner: winner as number | null,
+    log: typeof m.log === 'string' ? m.log.slice(0, 160) : '',
+    id,
+    authorityUid: typeof m.authorityUid === 'string' ? m.authorityUid : undefined,
+    authorityEpoch: epoch,
+    seq,
+    finished: m.finished === true || winner !== null,
+  };
+}
+
+/** Próxima versão do estado (seq sobe a cada mudança da autoridade). */
+export function bumpLudo(s: LudoState): LudoState {
+  return { ...s, seq: (s.seq ?? 0) + 1, finished: s.finished === true || s.winner !== null };
+}
+
+/** Dado justo: aleatório do aparelho da autoridade, sem manipulação. */
 export function ludoQuit(s: LudoState, uid: string): LudoState {
   const players = s.players.map((p) => (p.uid === uid ? { ...p, quit: true } : p));
   const active = players.map((p, i) => (p.quit ? -1 : i)).filter((i) => i >= 0);
   if (active.length === 1) {
-    return { ...s, players, winner: active[0], rolled: false, dice: 0, log: `${players[active[0]].name} venceu — os outros saíram da partida.` };
+    return { ...s, players, winner: active[0], finished: true, rolled: false, dice: 0, log: `${players[active[0]].name} venceu — os outros saíram da partida.` };
   }
   let turn = s.turn;
   if (players[turn]?.quit) {
@@ -129,11 +268,13 @@ export function botToken(s: LudoState): number {
 }
 
 export default function RoomLudo({
-  state, myUid, isHost, waiting, onStart, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
+  state, myUid, isHost, canManage, waiting, onStart, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
 }: {
   state: LudoState | null;
   myUid: string;
   isHost: boolean;
+  /** Autoridade atual da partida (pode ser sucessor, não só o dono). */
+  canManage?: boolean;
   waiting: number | null;
   onStart: () => void;
   onRoll: () => void;
@@ -187,7 +328,7 @@ export default function RoomLudo({
         <>
           <div className="mt-3 grid grid-cols-4 gap-2">
             {state.players.map((p, i) => {
-              const active = state.turn === i && state.winner === null;
+              const active = state.turn === i && state.winner === null && !state.finished;
               return (
                 <div
                   key={p.uid}
@@ -246,7 +387,7 @@ export default function RoomLudo({
           </div>
           <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-bold text-mist ring-1 ring-[var(--fallou-border)]">
             <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
-            {state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
+            {state.finished || state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
           </p>
           <p className="mt-2.5 text-center text-sm font-bold text-paper">{state.log}</p>
           <div className="mt-3 flex items-center justify-center gap-3">
@@ -257,7 +398,7 @@ export default function RoomLudo({
                 return <span key={n} className={`rounded-full ${state.dice && pips[state.dice]?.includes(n) ? 'bg-ink' : 'bg-transparent'}`} />;
               })}
             </span>
-            {state.winner === null && (
+            {!state.finished && state.winner === null && (
               <button
                 disabled={!myTurn || state.rolled}
                 onClick={onRoll}
@@ -266,7 +407,7 @@ export default function RoomLudo({
                 {myTurn ? 'Rolar dado' : `Vez de ${state.players[state.turn]?.name}`}
               </button>
             )}
-            {state.winner !== null && isHost && (
+            {(state.finished || state.winner !== null) && (canManage ?? isHost) && (
               <>
                 <button onClick={onStart} className="rounded-full bg-brand px-6 py-3 text-sm font-bold text-paper active:scale-95">
                   Jogar de novo
@@ -276,7 +417,7 @@ export default function RoomLudo({
                 </button>
               </>
             )}
-            {state.winner === null && state.players.some((p) => p.uid === myUid && !p.quit) && (
+            {!state.finished && state.winner === null && state.players.some((p) => p.uid === myUid && !p.quit) && (
               <button onClick={onQuit} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-bold text-paper active:scale-95">
                 Sair da partida
               </button>

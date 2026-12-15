@@ -20,6 +20,8 @@ interface SeatSheetProps {
   isHost: boolean;
   /** Meu UID (imunidade: o UID 1 sobe mesmo em cadeira trancada). */
   selfUid?: string;
+  /** Ocupante protegido contra mim (UID 1; dono contra admin). */
+  peerProtected?: boolean;
   locked: boolean;
   audience: PeerState[];
   /** Convites para cadeira que eu (host) já enviei e aguardam resposta. */
@@ -77,13 +79,14 @@ function ActionButton({
 export default function SeatSheet(props: SeatSheetProps) {
   const { seat, peer, isSelf, isHost, locked, audience } = props;
   const peerIsOwner = !!peer && !isSelf && isAppOwner(peer.meta.uid);
+  const peerProtected = peerIsOwner || (!!peer && !isSelf && props.peerProtected === true);
   const lockedForMe = locked && !isAppOwner(props.selfUid);
   // "Convidar": o host escolhe quem da plateia convidar PARA ESTA cadeira.
   const [pickingInvite, setPickingInvite] = useState(false);
 
   const title = peer ? peer.meta.name : seat === 0 ? 'Cadeira do dono' : `Assento Nº${seat}`;
   const subtitle = peer
-    ? peer.meta.seat < 8
+    ? peer.meta.onStage
       ? 'No palco'
       : 'Na plateia'
     : lockedForMe
@@ -171,9 +174,11 @@ export default function SeatSheet(props: SeatSheetProps) {
           </div>
         ) : (
           <>
-          {peerIsOwner && (
+          {peerProtected && (
             <p className="mt-4 rounded-xl bg-paper/10 px-3 py-2.5 text-xs font-bold leading-relaxed text-mist ring-1 ring-paper/20">
-              {OWNER_IMMUNITY_NOTICE}
+              {peerIsOwner
+                ? OWNER_IMMUNITY_NOTICE
+                : 'O dono da sala só pode ser mutado ou descido pelo dono do app.'}
             </p>
           )}
           <div className="mt-5 grid grid-cols-4 gap-3">
@@ -200,7 +205,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                   <ActionButton
                     icon="micOff"
                     label="Mutar"
-                    disabled={peerIsOwner}
+                    disabled={peerProtected}
                     onClick={() => {
                       props.onMute(peer.meta.peerId);
                       props.onClose();
@@ -248,7 +253,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                     icon="leave"
                     label="Descer do palco"
                     danger
-                    disabled={peerIsOwner}
+                    disabled={peerProtected}
                     onClick={() => {
                       props.onTakeDown(peer.meta.peerId);
                       props.onClose();

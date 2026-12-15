@@ -21,7 +21,8 @@ assert.match(wallet, /Como ganhar mais/);
 assert.match(wallet, /wallet-checkin/);
 assert.match(wallet, /wallet-exchange/);
 // Tarefas pagam ouro com teto anti-farm.
-assert.match(tasks, /cappedGoldReward\(TASK_GOLD\[t\.id\]/);
+assert.match(tasks, /cappedGoldReward\(goldWanted\)/);
+assert.match(tasks, /TASK_GOLD\[t\.id\]/);
 assert.match(eco, /friends: 20/);
 // Simulação não fabrica cristal jogando.
 assert.match(eco, /crystalEarnFree: 0/);

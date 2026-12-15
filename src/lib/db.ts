@@ -3,7 +3,7 @@ import { baseAdminPanelAccess, canManageAdminPanel, isAppOwner, type AdminPanelA
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { findAccessory, petItemsByIds, sanitizeFrameForUid } from './accessories';
-import { cleanText, safeAudioUrl, safeColor, safeImageUrl } from './wireGuard';
+import { cleanText, isValidUid, safeAudioUrl, safeColor, safeDisplayName, safeImageUrl } from './wireGuard';
 import { findWallpaperPreset, wallpaperPresetId } from './wallpapers';
 import { levelFromXp } from './level';
 import { KEYS, store } from './store';
@@ -157,7 +157,8 @@ interface DbRoomRow {
 
 interface DbProfileRow {
   uid: number;
-  email: string | null;
+  email?: string | null;
+  provider?: string | null;
   display_name: string;
   avatar_color?: string | null;
   avatar_url?: string | null;
@@ -269,8 +270,19 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
   };
 }
 
-export function toChatMessage(row: DbMessageRow): ChatMessage {
-  const name = cleanText(row.display_name, 20, 'Usuário');
+/**
+ * Linha do chat da nuvem -> mensagem da tela (lote 3). UID fora do
+ * padrão (0, negativo, inventado) descarta a linha; nome "Fallou
+ * Oficial" de usuário comum vira "Usuário" — a identidade oficial
+ * nunca nasce de uma linha comum da tabela messages. LIMITE FASE 2:
+ * com RLS aberta, cliente modificado ainda INSERE linha com uid de
+ * outra pessoa; fechar exige policy/RPC amarrando uid à sessão
+ * verificada (auth.uid) e reservando o canal oficial ao servidor.
+ * Aqui o cliente honesto pelo menos nunca exibe forja óbvia.
+ */
+export function toChatMessage(row: DbMessageRow): ChatMessage | null {
+  if (!row || !isValidUid(String(row.uid))) return null;
+  const name = safeDisplayName(row.display_name, String(row.uid), 20);
   const audioUrl = safeAudioUrl(row.audio_url);
   return {
     id: row.id,
@@ -300,7 +312,11 @@ export interface CloudDmMessage {
 }
 
 /** Linha de DM da nuvem → mensagem direta local (mesmo formato). */
-export function toDmMessage(row: DbDmRow): CloudDmMessage {
+export function toDmMessage(row: DbDmRow): CloudDmMessage | null {
+  // from_uid 0 é o canal oficial; qualquer outro remetente/destinatário
+  // precisa ser UID válido — linha forjada fora disso não vira DM.
+  if (!row || !(String(row.from_uid) === OFFICIAL_UID || isValidUid(String(row.from_uid)))) return null;
+  if (!isValidUid(String(row.to_uid))) return null;
   const audioUrl = safeAudioUrl(row.audio_url);
   return {
     id: row.id,
@@ -315,6 +331,23 @@ export function toDmMessage(row: DbDmRow): CloudDmMessage {
   };
 }
 
+/** Janela de presença numa sala: heartbeat é de 1 min com o app aberto;
+ * 10 min tolera aba em segundo plano sem contar fantasma para sempre. */
+export const ROOM_PRESENCE_FRESH_MS = 10 * 60 * 1000;
+
+/** Presença recente de verdade: app aberto há pouco (last_seen_at) ou
+ * entrada na sala há pouco (joined_at). Linha velha de room_members
+ * (app fechado/caiu sem sair) NÃO conta como gente na sala. */
+export function isFreshRoomPresence(
+  joinedAt: string | null | undefined,
+  lastSeenAt: number | null | undefined,
+  now = Date.now(),
+): boolean {
+  if (lastSeenAt && now - lastSeenAt <= ROOM_PRESENCE_FRESH_MS) return true;
+  const joined = joinedAt ? Date.parse(joinedAt) : NaN;
+  return Number.isFinite(joined) && now - joined <= ROOM_PRESENCE_FRESH_MS;
+}
+
 async function hostNamesAndCounts(
   roomIds: string[],
   ownerUids: number[],
@@ -324,18 +357,31 @@ async function hostNamesAndCounts(
   const counts = new Map<string, number>();
   if (!sb) return { names, counts };
   try {
-    if (ownerUids.length > 0) {
+    let members: { room_id: string; uid: number; joined_at?: string | null }[] = [];
+    if (roomIds.length > 0) {
+      const { data } = await sb
+        .from('room_members')
+        .select('room_id,uid,joined_at')
+        .in('room_id', roomIds);
+      members = (data ?? []) as typeof members;
+    }
+    const profileUids = [...new Set([...ownerUids, ...members.map((m) => m.uid)])];
+    const lastSeen = new Map<number, number>();
+    if (profileUids.length > 0) {
       const { data } = await sb
         .from('profiles')
-        .select('uid,display_name')
-        .in('uid', ownerUids);
-      for (const p of (data ?? []) as DbProfileRow[]) names.set(p.uid, p.display_name);
-    }
-    if (roomIds.length > 0) {
-      const { data } = await sb.from('room_members').select('room_id').in('room_id', roomIds);
-      for (const m of (data ?? []) as { room_id: string }[]) {
-        counts.set(m.room_id, (counts.get(m.room_id) ?? 0) + 1);
+        .select('uid,display_name,last_seen_at')
+        .in('uid', profileUids);
+      for (const p of (data ?? []) as DbProfileRow[]) {
+        names.set(p.uid, p.display_name);
+        const at = p.last_seen_at ? Date.parse(p.last_seen_at) : NaN;
+        if (Number.isFinite(at)) lastSeen.set(p.uid, at);
       }
+    }
+    const now = Date.now();
+    for (const m of members) {
+      if (!isFreshRoomPresence(m.joined_at, lastSeen.get(m.uid), now)) continue;
+      counts.set(m.room_id, (counts.get(m.room_id) ?? 0) + 1);
     }
   } catch {
     // segue sem nomes/contagens — o lobby continua funcionando
@@ -363,7 +409,7 @@ export async function listRooms(): Promise<RoomInfo[] | null> {
       rows.map((r) => r.owner_uid),
     );
     return rows.map((r) =>
-      toRoomInfo(r, names.get(r.owner_uid) ?? 'Host', counts.get(r.id) ?? 1),
+      toRoomInfo(r, names.get(r.owner_uid) ?? 'Host', counts.get(r.id) ?? 0),
     );
   } catch {
     return null;
@@ -383,7 +429,7 @@ export async function getMyRoom(uid: string): Promise<RoomInfo | null> {
     if (error || !data) return null;
     const row = data as DbRoomRow;
     const { names, counts } = await hostNamesAndCounts([row.id], [row.owner_uid]);
-    return toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 1);
+    return toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0);
   } catch {
     return null;
   }
@@ -402,7 +448,7 @@ export async function getRoomByCode(code: string): Promise<RoomInfo | null> {
     if (error || !data) return null;
     const row = data as DbRoomRow;
     const { names, counts } = await hostNamesAndCounts([row.id], [row.owner_uid]);
-    return toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 1);
+    return toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0);
   } catch {
     return null;
   }
@@ -451,7 +497,7 @@ export async function createRoom(
       return retry ? { room: retry, existing: true } : null;
     }
     const row = data as DbRoomRow;
-    return { room: toRoomInfo(row, profile.name, 1), existing: false };
+    return { room: toRoomInfo(row, profile.name, 0), existing: false };
   } catch {
     return null;
   }
@@ -462,11 +508,12 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
   const sb = getSupabase();
   if (!sb) return false;
   try {
-    // Excluir sala apaga só as configurações: o ID fica vinculado ao
-    // usuário para sempre (1 sala por usuário, mesmo código ao recriar).
+    // Resetar sala apaga só as configurações: o ID fica vinculado ao
+    // usuário para sempre (1 sala por usuário, mesmo código) e a
+    // privacidade é MANTIDA — sala privada não vira pública no reset.
     const { error } = await sb
       .from('rooms')
-      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null, is_public: true })
+      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null })
       .eq('code', code.trim().toUpperCase())
       .eq('owner_uid', Number(uid));
     return !error;
@@ -584,12 +631,21 @@ export async function listRoomTopSupporters(roomId: string, limit = 2): Promise<
 
 /* ---------------- presença na sala ---------------- */
 
+/**
+ * Corrida sair/reentrar rápido: a exclusão de presença da sessão
+ * anterior é assíncrona e podia pousar depois do upsert da sessão
+ * nova, apagando a presença nova. Cada entrada marca o instante;
+ * a saída atrasada só apaga se ninguém reentrou depois dela.
+ */
+const roomPresenceJoins = new Map<string, number>();
+
 export async function joinRoom(
   roomId: string,
   uid: string,
   displayName: string,
   isSpeaker: boolean,
 ): Promise<void> {
+  roomPresenceJoins.set(`${roomId}:${uid}`, Date.now());
   const sb = getSupabase();
   if (!sb) return;
   try {
@@ -597,7 +653,7 @@ export async function joinRoom(
     // velho de sessão anterior — sem isso, o usuário reentrava "no palco"
     // sem microfone e o pedido de subida era ignorado em silêncio).
     await sb.from('room_members').upsert(
-      { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker, seat: null },
+      { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker, seat: null, joined_at: new Date().toISOString() },
       { onConflict: 'room_id,uid' },
     );
   } catch {
@@ -606,6 +662,11 @@ export async function joinRoom(
 }
 
 export async function leaveRoom(roomId: string, uid: string): Promise<void> {
+  const leftAt = Date.now();
+  // Respiro curto: se a pessoa reentrou na mesma sala logo em seguida,
+  // a presença nova manda e esta exclusão velha é descartada.
+  await new Promise((r) => setTimeout(r, 800));
+  if ((roomPresenceJoins.get(`${roomId}:${uid}`) ?? 0) > leftAt) return;
   const sb = getSupabase();
   if (!sb) return;
   try {
@@ -646,7 +707,7 @@ export async function listMessages(roomId: string, limit = 100): Promise<ChatMes
       .order('created_at', { ascending: true })
       .limit(limit);
     if (error || !data) return null;
-    return (data as DbMessageRow[]).map(toChatMessage);
+    return (data as DbMessageRow[]).map(toChatMessage).filter((m): m is ChatMessage => m !== null);
   } catch {
     return null;
   }
@@ -680,7 +741,10 @@ export async function sendMessage(
   opts?: { bubble?: string },
 ): Promise<ChatMessage | null> {
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb || !isValidUid(uid)) return null;
+  const safeName = safeDisplayName(displayName, uid, 20);
+  const safeBody = cleanText(body, 200);
+  if (!safeBody && !audio) return null;
   try {
     const insertOnce = async (withBubble: boolean) => {
       const { data, error } = await sb
@@ -688,10 +752,10 @@ export async function sendMessage(
         .insert({
           room_id: roomId,
           uid: Number(uid),
-          display_name: displayName,
-          body,
-          audio_url: audio?.url ?? null,
-          audio_duration: audio?.duration ?? null,
+          display_name: safeName,
+          body: safeBody,
+          audio_url: safeAudioUrl(audio?.url) ?? null,
+          audio_duration: audio && safeAudioUrl(audio.url) ? Math.min(120, Math.max(0, Math.round(audio.duration) || 0)) : null,
           ...(withBubble && opts?.bubble ? { bubble_id: opts.bubble } : {}),
         })
         .select('*')
@@ -722,18 +786,27 @@ export async function sendDirectMessage(
   toUid: string,
   text: string,
   audio?: { url: string; duration: number },
+  opts?: { official?: boolean },
 ): Promise<CloudDmMessage | null> {
   const sb = getSupabase();
   if (!sb) return null;
+  // Canal oficial (from_uid 0) só pelos chamadores autorizados da
+  // interface (painel/transmissão do UID 1), que declaram official.
+  // DM comum nunca sai como Fallou Oficial por esta porta. Cliente
+  // modificado ignora isto — a trava de verdade é RLS/RPC (Fase 2).
+  if (fromUid === OFFICIAL_UID && !opts?.official) return null;
+  if (fromUid !== OFFICIAL_UID && !isValidUid(fromUid)) return null;
+  if (!isValidUid(toUid)) return null;
+  if (!cleanText(text, 500) && !audio) return null;
   try {
     const { data, error } = await sb
       .from('direct_messages')
       .insert({
         from_uid: Number(fromUid),
         to_uid: Number(toUid),
-        text: text.slice(0, 500),
-        audio_url: audio?.url ?? null,
-        audio_duration: audio?.duration ?? null,
+        text: cleanText(text, 500),
+        audio_url: safeAudioUrl(audio?.url) ?? null,
+        audio_duration: audio && safeAudioUrl(audio.url) ? Math.min(120, Math.max(0, Math.round(audio.duration) || 0)) : null,
       })
       .select('*')
       .single();
@@ -760,10 +833,13 @@ export async function listDirectMessages(
       .from('direct_messages')
       .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at')
       .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
-      .order('created_at', { ascending: true })
+      .order('created_at', { ascending: false })
       .limit(limit);
     if (error || !data) return null;
-    return (data as DbDmRow[]).map(toDmMessage);
+    return (data as DbDmRow[])
+      .map(toDmMessage)
+      .filter((m): m is CloudDmMessage => m !== null)
+      .reverse();
   } catch {
     return null;
   }
@@ -810,7 +886,10 @@ export function subscribeDirectMessages(
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'direct_messages', filter: `to_uid=eq.${Number(myUid)}` },
-        (payload) => onInsert(toDmMessage(payload.new as DbDmRow)),
+        (payload) => {
+          const msg = toDmMessage(payload.new as DbDmRow);
+          if (msg) onInsert(msg);
+        },
       )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') onSubscribed?.(true);
@@ -937,10 +1016,13 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
   if (!sb) return null;
   try {
     if (isAdmin) {
+      // Sem buscar e-mail de ninguém: quem já tem perfil (ex.: o dono
+      // voltando) é encontrado antes, pelo próprio e-mail verificado
+      // (getProfileByEmail). Aqui só interessa um UID livre.
+      void email;
       for (let uid = 1; uid <= 50; uid++) {
-        const { data } = await sb.from('profiles').select('email').eq('uid', uid).maybeSingle();
-        const row = data as { email: string | null } | null;
-        if (!row || !row.email || row.email === email) return String(uid);
+        const { data } = await sb.from('profiles').select('uid').eq('uid', uid).maybeSingle();
+        if (!data) return String(uid);
       }
       return null;
     }
@@ -971,6 +1053,15 @@ export interface EnsureProfileInput {
   bio?: string;
   /** Tags do perfil — sincronizadas best-effort (migração 010). */
   tags?: string[];
+  /** Pet/bio/país/nascimento do cadastro (migração 036): o cadastro por
+   * e-mail sobe os mesmos dados que o fluxo Google. Só escreve o que o
+   * chamador trouxe (undefined nunca apaga o que está na nuvem). */
+  petId?: string;
+  birthDate?: string;
+  country?: string;
+  hideAge?: boolean;
+  frameId?: string;
+  bubbleId?: string;
 }
 
 /**
@@ -985,28 +1076,44 @@ export async function ensureProfile(
   if (!sb) return null;
   try {
     const uidNum = Number(input.uid);
+    // Colisão de UID sem ler o e-mail gravado (migração 048 fecha a
+    // coluna email): a RPC responde só sim/não. Antes da 048 (RPC
+    // inexistente), cai para a leitura antiga.
+    if (input.email) {
+      const collision = await sb.rpc('profile_uid_collision', {
+        p_uid: uidNum,
+        p_email: input.email.trim().toLowerCase(),
+      });
+      if (!collision.error && collision.data === true) {
+        const fresh = await nextUid();
+        return { uidChanged: fresh };
+      }
+      if (collision.error && rpcMissing(collision.error)) {
+        const { data } = await sb.from('profiles').select('email').eq('uid', uidNum).maybeSingle();
+        const stored = (data as { email: string | null } | null)?.email;
+        if (stored && stored !== input.email) {
+          const fresh = await nextUid();
+          return { uidChanged: fresh };
+        }
+      }
+    }
     // photo_removed_at (migração 020) pode ainda não existir: sem a coluna,
-    // cai para a consulta antiga só com e-mail.
+    // cai para a consulta antiga (só existência da linha).
     let row: {
-      email: string | null;
       avatar_url?: string | null;
       cover_photos?: string[] | null;
       photo_removed_at?: string | null;
     } | null = null;
     const withPhoto = await sb
       .from('profiles')
-      .select('email,avatar_url,cover_photos,photo_removed_at')
+      .select('avatar_url,cover_photos,photo_removed_at')
       .eq('uid', uidNum)
       .maybeSingle();
     if (!withPhoto.error) {
       row = withPhoto.data as typeof row;
     } else {
-      const { data } = await sb.from('profiles').select('email').eq('uid', uidNum).maybeSingle();
-      row = data as { email: string | null } | null;
-    }
-    if (row && row.email && input.email && row.email !== input.email) {
-      const fresh = await nextUid();
-      return { uidChanged: fresh };
+      const { data } = await sb.from('profiles').select('uid').eq('uid', uidNum).maybeSingle();
+      row = data ? {} : null;
     }
     // Remoção de foto pela staff ainda não aplicada neste aparelho: o
     // boot NÃO pode mandar a foto local de volta para a nuvem.
@@ -1085,6 +1192,26 @@ export async function ensureProfile(
     } catch {
       // ignora — o perfil local continua valendo
     }
+    // Pet/nascimento/país/idade oculta + visual vestido, só quando o
+    // chamador trouxe o dado: undefined não apaga a nuvem.
+    try {
+      const reg: Record<string, unknown> = {};
+      if (input.petId !== undefined) reg.pet_id = input.petId;
+      if (input.birthDate !== undefined) reg.birth_date = input.birthDate;
+      if (input.country !== undefined) reg.country = input.country;
+      if (input.hideAge !== undefined) reg.hide_age = input.hideAge;
+      if (Object.keys(reg).length > 0) {
+        await sb.from('profiles').update(reg).eq('uid', uidNum);
+      }
+    } catch { /* ignora */ }
+    if (input.frameId !== undefined || input.bubbleId !== undefined) {
+      try {
+        const look: Record<string, unknown> = {};
+        if (input.frameId !== undefined) look.equipped_frame = sanitizeFrameForUid(input.uid, input.frameId) ?? null;
+        if (input.bubbleId !== undefined) look.equipped_bubble = input.bubbleId;
+        await sb.from('profiles').update(look).eq('uid', uidNum);
+      } catch { /* ignora */ }
+    }
     return { uidChanged: null };
   } catch {
     return null;
@@ -1098,6 +1225,20 @@ export async function getProfileByEmail(
   const sb = getSupabase();
   if (!sb || !email) return null;
   try {
+    // Migração 048: e-mail de perfil não é mais legível nem filtrável com
+    // a anon key. A RPC devolve o perfil do e-mail CONFIRMADO da sessão
+    // (login Google) — é o único uso legítimo desta busca.
+    const rpc = await sb.rpc('profile_by_session_email');
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+        | { uid: number; display_name: string; avatar_url: string | null }
+        | null
+        | undefined;
+      if (!row) return null;
+      return { uid: String(row.uid), name: row.display_name, avatarUrl: row.avatar_url ?? undefined };
+    }
+    if (!rpcMissing(rpc.error)) return null;
+    // Antes da 048: consulta antiga por e-mail.
     const { data, error } = await sb
       .from('profiles')
       .select('uid,display_name,avatar_url')
@@ -1106,6 +1247,103 @@ export async function getProfileByEmail(
     if (error || !data) return null;
     const row = data as DbProfileRow;
     return { uid: String(row.uid), name: row.display_name, avatarUrl: row.avatar_url ?? undefined };
+  } catch {
+    return null;
+  }
+}
+
+/** Perfil COMPLETO do próprio dono, pelo e-mail da sessão verificada.
+ * Só deve ser chamado depois de login real (Supabase Auth/Google) com
+ * esse e-mail: é o que restaura a conta em outro aparelho sem criar
+ * UID novo. Inclui birth_date/terms porque são do próprio usuário. */
+export interface OwnCloudProfile {
+  uid: string;
+  name: string;
+  color?: string;
+  avatarUrl?: string;
+  provider?: string;
+  gender?: Gender;
+  age?: number;
+  birthDate?: string;
+  country?: string;
+  hideAge?: boolean;
+  bio?: string;
+  petId?: string;
+  interests?: string[];
+  language?: Language;
+  vibe?: string;
+  coverPhotos?: string[];
+  tags?: string[];
+  frameId?: string;
+  bubbleId?: string;
+  xp?: number;
+  termsAcceptedAt?: number;
+  termsVersion?: string;
+}
+
+export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile | null> {
+  const sb = getSupabase();
+  if (!sb || !email) return null;
+  const norm = email.trim().toLowerCase();
+  try {
+    // Migração 048: email/birth_date/terms não são mais legíveis direto.
+    // A RPC devolve o perfil completo do e-mail confirmado da sessão.
+    let row: Record<string, unknown> | null = null;
+    const rpc = await sb.rpc('my_cloud_profile');
+    if (!rpc.error) {
+      row = ((Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) ?? null) as
+        | Record<string, unknown>
+        | null;
+      if (!row) return null;
+    } else if (rpcMissing(rpc.error)) {
+      // Antes da 048: consulta direta antiga.
+      const full = await sb
+        .from('profiles')
+        .select(
+          'uid,display_name,avatar_color,avatar_url,provider,gender,age,birth_date,country,hide_age,bio,pet_id,interests,language,vibe,cover_photos,tags,equipped_frame,equipped_bubble,xp,terms_accepted_at,terms_version',
+        )
+        .eq('email', norm)
+        .maybeSingle();
+      row = full.data as Record<string, unknown> | null;
+      if (full.error) {
+        const basic = await sb
+          .from('profiles')
+          .select('uid,display_name,avatar_color,avatar_url,provider,gender,interests,language,vibe,cover_photos,bio,tags,equipped_frame,equipped_bubble,xp')
+          .eq('email', norm)
+          .maybeSingle();
+        if (basic.error) return null;
+        row = basic.data as Record<string, unknown> | null;
+      }
+    } else {
+      return null;
+    }
+    if (!row) return null;
+    const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+    const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
+    return {
+      uid: String(row.uid),
+      name: str(row.display_name) ?? '',
+      color: str(row.avatar_color),
+      avatarUrl: safeImageUrl(row.avatar_url as string | null),
+      provider: str(row.provider),
+      gender: VALID_GENDERS.includes((row.gender ?? '') as Gender) ? (row.gender as Gender) : undefined,
+      age: typeof row.age === 'number' ? row.age : undefined,
+      birthDate: str(row.birth_date),
+      country: str(row.country),
+      hideAge: row.hide_age === true,
+      bio: str(row.bio),
+      petId: str(row.pet_id),
+      interests: arr(row.interests),
+      language: row.language ? langCode(row.language as string) : undefined,
+      vibe: str(row.vibe),
+      coverPhotos: arr(row.cover_photos),
+      tags: arr(row.tags),
+      frameId: sanitizeFrameForUid(Number(row.uid), row.equipped_frame as string | null),
+      bubbleId: str(row.equipped_bubble),
+      xp: typeof row.xp === 'number' ? row.xp : undefined,
+      termsAcceptedAt: row.terms_accepted_at ? Date.parse(row.terms_accepted_at as string) || undefined : undefined,
+      termsVersion: str(row.terms_version),
+    };
   } catch {
     return null;
   }
@@ -1202,6 +1440,30 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       !removal.avatarUrl &&
       removal.coverPhotos.length === 0 &&
       !photoRemovalAcknowledged(profile.uid, removal.removedAt);
+    // Linha ainda inexistente (Google que só agora completou o cadastro:
+    // a linha não é criada antes, para não aparecer incompleto para os
+    // outros): cria agora, com e-mail/provedor do próprio perfil.
+    try {
+      const { data: existing } = await sb
+        .from('profiles')
+        .select('uid')
+        .eq('uid', Number(profile.uid))
+        .maybeSingle();
+      if (!existing) {
+        await sb.from('profiles').insert({
+          uid: Number(profile.uid),
+          coins: 1000,
+          xp: profile.xp ?? 0,
+          level: 1,
+          email: profile.email?.trim().toLowerCase() || null,
+          provider: profile.provider,
+          display_name: profile.name,
+          avatar_color: profile.color,
+          avatar_url: profile.avatarUrl ?? null,
+          is_admin: profile.isAdmin ?? false,
+        });
+      }
+    } catch { /* segue para os updates abaixo */ }
     await sb
       .from('profiles')
       .update({
@@ -1277,16 +1539,39 @@ export async function syncProfileFields(profile: Profile): Promise<void> {
       // ignora
     }
     // Pet/data/país/privacidade de idade (migração 036, best-effort).
+    // Só o que o perfil traz: editar nome/alternar idade com um objeto
+    // sem petId/birthDate NÃO apaga esses dados da nuvem.
     try {
-      await sb.from('profiles').update({
-        pet_id: profile.petId ?? null,
-        birth_date: profile.birthDate ?? null,
-        country: profile.country ?? null,
-        hide_age: profile.hideAge ?? false,
-      }).eq('uid', Number(profile.uid));
+      const reg: Record<string, unknown> = {};
+      if (profile.petId !== undefined) reg.pet_id = profile.petId;
+      if (profile.birthDate !== undefined) reg.birth_date = profile.birthDate;
+      if (profile.country !== undefined) reg.country = profile.country;
+      if (profile.hideAge !== undefined) reg.hide_age = profile.hideAge;
+      if (Object.keys(reg).length > 0) {
+        await sb.from('profiles').update(reg).eq('uid', Number(profile.uid));
+      }
     } catch { /* ignora */ }
-    // Visual vestido separado e best-effort (migração 015).
-    await syncEquippedLook(profile.uid, profile.frameId, profile.bubbleId);
+    // Visual vestido (migração 015): o Profile quase nunca traz
+    // frameId/bubbleId — quem sabe o vestido é a mochila DESTA conta
+    // neste aparelho. Antes isto chamava syncEquippedLook(uid,
+    // undefined, undefined) e APAGAVA moldura/balão da nuvem a cada
+    // edição de perfil ou alternância de idade. Agora: só sincroniza
+    // quando o estado local desta conta existe (conhecido); sem ele
+    // (aparelho novo), a nuvem fica como está.
+    try {
+      if (profile.frameId !== undefined || profile.bubbleId !== undefined) {
+        const look: Record<string, unknown> = {};
+        if (profile.frameId !== undefined) look.equipped_frame = sanitizeFrameForUid(profile.uid, profile.frameId) ?? null;
+        if (profile.bubbleId !== undefined) look.equipped_bubble = profile.bubbleId;
+        await sb.from('profiles').update(look).eq('uid', Number(profile.uid));
+      } else if (store.getString(KEYS.session) === profile.uid) {
+        const raw = store.getString(KEYS.accessories);
+        if (raw !== null) {
+          const acc = JSON.parse(raw) as { equipped?: Record<string, string> };
+          await syncEquippedLook(profile.uid, acc.equipped?.['frame'], acc.equipped?.['bubble']);
+        }
+      }
+    } catch { /* ignora */ }
   } catch {
     // ignora — o perfil local continua valendo
   }
@@ -1308,14 +1593,10 @@ export async function syncRoomFx(
 
 /* ---------------- notificações push (item 10) ---------------- */
 
-export interface PushSubscriptionRow {
-  endpoint: string;
-  p256dh: string;
-  auth: string;
-  types: Record<string, boolean>;
-}
-
-/** Guarda/atualiza a inscrição push do usuário (tabela push_subscriptions, migração 007). */
+/** Guarda/atualiza a inscrição push do usuário (migrações 007 + 048).
+ * Pela RPC: a tabela não é mais acessível direto com a anon key, e a
+ * inscrição de terceiro (endpoint/chaves) não é lida por cliente nenhum
+ * — quem entrega é /api/push no servidor. Antes da 048, upsert direto. */
 export async function savePushSubscription(
   uid: string,
   sub: { endpoint: string; p256dh: string; auth: string },
@@ -1324,6 +1605,14 @@ export async function savePushSubscription(
   const sb = getSupabase();
   if (!sb) return;
   try {
+    const rpc = await sb.rpc('save_push_subscription', {
+      p_uid: Number(uid),
+      p_endpoint: sub.endpoint,
+      p_p256dh: sub.p256dh,
+      p_auth: sub.auth,
+      p_types: types,
+    });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb.from('push_subscriptions').upsert(
       { uid: Number(uid), endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, types },
       { onConflict: 'uid,endpoint' },
@@ -1338,25 +1627,14 @@ export async function deletePushSubscription(uid: string, endpoint: string): Pro
   const sb = getSupabase();
   if (!sb) return;
   try {
+    const rpc = await sb.rpc('delete_push_subscription', {
+      p_uid: Number(uid),
+      p_endpoint: endpoint,
+    });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb.from('push_subscriptions').delete().eq('uid', Number(uid)).eq('endpoint', endpoint);
   } catch {
     // ignora
-  }
-}
-
-/** Lista as inscrições push de um usuário (quem dispara o evento lê daqui). */
-export async function listPushSubscriptions(uid: string): Promise<PushSubscriptionRow[] | null> {
-  const sb = getSupabase();
-  if (!sb) return null;
-  try {
-    const { data, error } = await sb
-      .from('push_subscriptions')
-      .select('endpoint, p256dh, auth, types')
-      .eq('uid', Number(uid));
-    if (error || !data) return null;
-    return (data as PushSubscriptionRow[]).filter((r) => r.endpoint && r.p256dh && r.auth);
-  } catch {
-    return null;
   }
 }
 
@@ -1385,8 +1663,16 @@ export interface CloudContact {
   name: string;
   color: string;
   avatarUrl?: string;
-  /** E-mail da conta (painel /pn usa para avisar sobre adoção de UID). */
+  /** @deprecated O cliente não busca mais e-mail de terceiros; fica só
+   * para compatibilidade de tipo. Use hasEmail. */
   email?: string;
+  /** Tem e-mail na conta (sem expor o endereço) — painel /pn. */
+  hasEmail?: boolean;
+  provider?: string;
+  /** Cadastro completo (nome, gênero, 18+, pet e termos aceitos):
+   * só quem completou aparece para os outros (Novatos/busca/Planeta). */
+  profileComplete?: boolean;
+  termsAcceptedAt?: number;
   /** Última remoção de foto pela staff (migração 020). */
   photoRemovedAt?: number;
   xp?: number;
@@ -1432,8 +1718,10 @@ export interface CloudContact {
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
 
+// Sem email e sem birth_date: o cliente não busca dado sensível de
+// terceiros. provider basta para saber se a conta tem e-mail.
 const PROFILE_COLUMNS =
-  'uid,email,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,banned_at,banned_until,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
+  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,banned_at,banned_until,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
 
 function toCloudContact(row: DbProfileRow): CloudContact {
   const gender = VALID_GENDERS.includes((row.gender ?? '') as Gender)
@@ -1441,10 +1729,11 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     : undefined;
   return {
     uid: String(row.uid),
-    name: cleanText(row.display_name, 20, `UID ${row.uid}`),
+    name: safeDisplayName(row.display_name, String(row.uid), 20),
     color: safeColor(row.avatar_color, AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length]),
     avatarUrl: safeImageUrl(row.avatar_url),
-    email: row.email ?? undefined,
+    hasEmail: row.provider === 'email' || row.provider === 'google' ? true : undefined,
+    provider: row.provider ?? undefined,
     photoRemovedAt: row.photo_removed_at ? Date.parse(row.photo_removed_at) || undefined : undefined,
     xp: row.xp != null ? Math.min(10_000_000, Math.max(0, Math.floor(Number(row.xp) || 0))) : undefined,
     gender,
@@ -1476,6 +1765,38 @@ function toCloudContact(row: DbProfileRow): CloudContact {
 
 const VALID_PET_IDS = new Set(['astuto', 'carismatico', 'apaixonado', 'energetico', 'misterioso', 'ousado']);
 
+/** Cadastro completo para aparecer aos outros: nome de usuário de
+ * verdade (nunca o UID cru), gênero, 18+, pet do teste e termos
+ * aceitos. Quem entrou com Google e ainda não completou fica fora de
+ * Novatos, busca e Planeta até terminar. */
+export function isCompleteCloudProfile(c: CloudContact, rawAge?: number): boolean {
+  const name = (c.name ?? '').trim();
+  if (name.length < 2 || name === `UID ${c.uid}`) return false;
+  const uidNum = Number(c.uid);
+  // Administração (1-50, dono incluído) nunca some das listas por
+  // campo antigo faltando; o nome real continua exigido acima.
+  if (uidNum >= 1 && uidNum <= 50) return true;
+  if (!c.gender) return false;
+  const age = rawAge ?? c.age;
+  if (age == null || age < 18) return false;
+  if (!c.petId) return false;
+  if (!c.termsAcceptedAt) return false;
+  return true;
+}
+
+/** Pode aparecer para outros usuários (listas públicas). Sem o dado de
+ * completude (coluna ainda não aplicada), cai para nome+gênero. */
+export function isPublicCloudProfile(c: CloudContact): boolean {
+  if (c.banned) return false;
+  if (c.profileComplete !== undefined) return c.profileComplete;
+  const name = (c.name ?? '').trim();
+  if (name.length < 2 || name === `UID ${c.uid}`) return false;
+  const uidNum = Number(c.uid);
+  if (uidNum >= 1 && uidNum <= 50) return true;
+  return Boolean(c.gender);
+}
+
+
 /**
  * Anexa o pet de personalidade (migração 036) a uma lista de contatos.
  * Consulta separada e best-effort de propósito: se a coluna ainda não
@@ -1490,11 +1811,11 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
     if (ids.length === 0) return contacts;
     // Pet + visual vestido do Estúdio (migração 040). Se as colunas novas
     // ainda não existirem, cai para a consulta antiga (só pet_id).
-    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null };
+    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; age?: number | null; hide_age?: boolean | null; terms_accepted_at?: string | null };
     let rows: PetRow[] | null = null;
     // Selo Fallou Star (042) junto: quem ganhou o último baú mostra a
     // medalha para os outros, não só na própria aba Eu.
-    const withStar = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display,fallou_star_until').in('uid', ids);
+    const withStar = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display,fallou_star_until,age,hide_age,terms_accepted_at').in('uid', ids);
     if (!withStar.error && withStar.data) rows = withStar.data as PetRow[];
     else {
       const full = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display').in('uid', ids);
@@ -1518,6 +1839,12 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
       if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) c.petDisplayId = row.pet_display;
       const starUntil = row.fallou_star_until ? Date.parse(row.fallou_star_until) || 0 : 0;
       if (starUntil > Date.now()) c.starUntil = starUntil;
+      // Completude do cadastro (sem birth_date de terceiros: a coluna
+      // age basta; idade só é exposta se a pessoa não ocultou).
+      c.hideAge = row.hide_age === true;
+      if (typeof row.age === 'number' && !c.hideAge) c.age = row.age;
+      c.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
+      c.profileComplete = isCompleteCloudProfile(c, typeof row.age === 'number' ? row.age : undefined);
     }
   } catch {
     // migração 036 ainda não aplicada: segue sem pet
@@ -1739,6 +2066,12 @@ export async function unblockOnCloud(myUid: string, targetUid: string): Promise<
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Migração 048: DELETE direto revogado; RPC com trava de vínculo.
+    const rpc = await sb.rpc('remove_block', {
+      p_blocker_uid: Number(myUid),
+      p_target_uid: Number(targetUid),
+    });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb
       .from('blocked_users')
       .delete()
@@ -1754,12 +2087,22 @@ export async function listBlockedOnCloud(myUid: string): Promise<CloudContact[] 
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('blocked_users')
-      .select('blocked_uid')
-      .eq('blocker_uid', Number(myUid));
-    if (error || !data) return null;
-    const uids = [...new Set((data as { blocked_uid: number }[]).map((r) => r.blocked_uid))];
+    // Migração 048: leitura direta revogada (sem despejo da rede de
+    // bloqueios); RPC devolve só os meus, com trava de vínculo.
+    let uids: number[];
+    const rpc = await sb.rpc('my_blocked_uids', { p_blocker_uid: Number(myUid) });
+    if (!rpc.error) {
+      uids = [...new Set((rpc.data as number[] | null) ?? [])];
+    } else if (rpcMissing(rpc.error)) {
+      const { data, error } = await sb
+        .from('blocked_users')
+        .select('blocked_uid')
+        .eq('blocker_uid', Number(myUid));
+      if (error || !data) return null;
+      uids = [...new Set((data as { blocked_uid: number }[]).map((r) => r.blocked_uid))];
+    } else {
+      return null;
+    }
     if (uids.length === 0) return [];
     const names = await contactsByUids(uids);
     return uids.map(
@@ -1791,6 +2134,13 @@ export async function isBlockedByCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Migração 048: só sim/não por par, sem ler a tabela.
+    const rpc = await sb.rpc('is_blocked', {
+      p_blocker_uid: Number(blockerUid),
+      p_target_uid: Number(targetUid),
+    });
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcMissing(rpc.error)) return null;
     const { data, error } = await sb
       .from('blocked_users')
       .select('id')
@@ -1815,6 +2165,13 @@ export async function setRemarkOnCloud(
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Migração 048: tabela só por RPC (apelido é dado privado do dono).
+    const rpc = await sb.rpc('save_remark', {
+      p_owner_uid: Number(ownerUid),
+      p_target_uid: Number(targetUid),
+      p_remark: remark,
+    });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb.from('user_remarks').upsert(
       { owner_uid: Number(ownerUid), target_uid: Number(targetUid), remark },
       { onConflict: 'owner_uid,target_uid' },
@@ -1829,6 +2186,11 @@ export async function removeRemarkOnCloud(ownerUid: string, targetUid: string): 
   const sb = getSupabase();
   if (!sb) return;
   try {
+    const rpc = await sb.rpc('remove_remark', {
+      p_owner_uid: Number(ownerUid),
+      p_target_uid: Number(targetUid),
+    });
+    if (!rpc.error || !rpcMissing(rpc.error)) return;
     await sb
       .from('user_remarks')
       .delete()
@@ -1846,6 +2208,15 @@ export async function listRemarksOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Migração 048: só os meus apelidos, pela RPC com trava de vínculo.
+    const rpc = await sb.rpc('my_remarks', { p_owner_uid: Number(ownerUid) });
+    if (!rpc.error) {
+      return ((rpc.data as { target_uid: number; remark: string }[] | null) ?? []).map((r) => ({
+        uid: String(r.target_uid),
+        remark: r.remark,
+      }));
+    }
+    if (!rpcMissing(rpc.error)) return null;
     const { data, error } = await sb
       .from('user_remarks')
       .select('target_uid,remark')
@@ -1909,7 +2280,9 @@ export async function submitReportOnCloud(report: {
   }
 }
 
-/** Todas as denúncias (para a Moderação do admin). Null = sem Supabase/falha. */
+/** Todas as denúncias (para a Moderação do admin). Null = sem Supabase/falha.
+ * Migração 048: o banco só devolve linhas para staff verificada (UID 1–50
+ * com sessão) ou para o próprio denunciante — sem sessão, lista vazia. */
 export async function listReportsOnCloud(): Promise<
   import('./reports').Report[] | null
 > {
@@ -1973,7 +2346,10 @@ export async function updateReportStatusOnCloud(
  * Busca usuários reais por nome (parcial) ou UID numérico exato.
  * Null = sem Supabase/falha (quem chama cai para os contatos locais).
  */
-export async function searchProfilesOnCloud(query: string): Promise<CloudContact[] | null> {
+export async function searchProfilesOnCloud(
+  query: string,
+  opts?: { includeIncomplete?: boolean },
+): Promise<CloudContact[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -1986,14 +2362,20 @@ export async function searchProfilesOnCloud(query: string): Promise<CloudContact
       : req.ilike('display_name', `%${q}%`);
     const { data, error } = await req;
     if (error || !data) return null;
-    return attachPetIds((data as DbProfileRow[]).map(toCloudContact));
+    const found = await attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
+    // Cadastro incompleto (Google sem completar) não aparece na busca
+    // comum; o painel passa includeIncomplete para moderar.
+    return opts?.includeIncomplete ? found : found.filter(isPublicCloudProfile);
   } catch {
     return null;
   }
 }
 
 /** Perfil de um usuário pelo UID na nuvem. Null = sem Supabase/falha/sem perfil. */
-export async function getProfileOnCloud(uid: string): Promise<CloudContact | null> {
+export async function getProfileOnCloud(
+  uid: string,
+  opts?: { allowIncomplete?: boolean },
+): Promise<CloudContact | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -2007,11 +2389,11 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
     // Colunas da migração 036 (pet/idade/país): consulta separada e
     // best-effort — antes da migração, falha em silêncio e o resto segue.
     try {
-      let extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display,fallou_star_until').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura,pet_display').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age,pet_equipped,pet_aura').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,birth_date,country,hide_age').eq('uid', Number(uid)).maybeSingle();
-      const row = extra.data as { pet_id?: string; birth_date?: string; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null } | null;
+      let extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,pet_display,fallou_star_until,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,pet_display,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
+      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
+      const row = extra.data as { pet_id?: string; age?: number | null; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; terms_accepted_at?: string | null } | null;
       if (row) {
         contact.petId = row.pet_id && VALID_PET_IDS.has(row.pet_id) ? row.pet_id : undefined;
         if (Array.isArray(row.pet_equipped)) contact.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
@@ -2021,15 +2403,26 @@ export async function getProfileOnCloud(uid: string): Promise<CloudContact | nul
         if (starUntil > Date.now()) contact.starUntil = starUntil;
         contact.country = row.country ?? undefined;
         contact.hideAge = row.hide_age === true;
-        if (row.birth_date && !contact.hideAge) {
-          const d = new Date(`${row.birth_date}T12:00:00`);
-          const now = new Date();
-          let age = now.getFullYear() - d.getFullYear();
-          if (now.getMonth() < d.getMonth() || (now.getMonth() === d.getMonth() && now.getDate() < d.getDate())) age -= 1;
-          if (age >= 0 && age <= 120) contact.age = age;
+        // Sem birth_date de terceiros: só a idade pronta, e só se a
+        // pessoa não ocultou.
+        if (typeof row.age === 'number' && row.age >= 0 && row.age <= 120 && !contact.hideAge) {
+          contact.age = row.age;
+        } else if (!contact.hideAge) {
+          // Coluna age vazia (conta antiga): idade calculada no banco a
+          // partir de birth_date, sem a data sair de lá (migração 048).
+          const ageRpc = await sb.rpc('profile_public_age', { p_uid: Number(uid) });
+          if (!ageRpc.error && typeof ageRpc.data === 'number') {
+            contact.age = ageRpc.data;
+          }
         }
+        contact.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
+        contact.profileComplete = isCompleteCloudProfile(
+          contact,
+          typeof row.age === 'number' ? row.age : undefined,
+        );
       }
     } catch { /* migração 036 ainda não aplicada */ }
+    if (!opts?.allowIncomplete && !isPublicCloudProfile(contact)) return null;
     return contact;
   } catch {
     return null;
@@ -2126,21 +2519,21 @@ export async function listVisitorsOnCloud(uid: string): Promise<ProfileVisitRow[
 /* ---------------- globo do Planeta: quem está online / novatos ---------------- */
 
 /**
- * Usuários online de verdade: quem está dentro de uma sala agora
- * (tabela room_members) + os donos das salas públicas listadas.
- * Null = sem Supabase/falha (quem chama cai para as salas locais).
- * Nunca inventa usuários: sem ninguém, devolve lista vazia.
+ * Usuários online de verdade: quem está dentro de uma sala PÚBLICA
+ * agora (room_members com presença recente). Dono de sala não conta
+ * online para sempre e sala privada não aparece no globo.
+ * Null = sem Supabase/falha. Sem ninguém, devolve lista vazia.
  */
 export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
     const [membersRes, roomsRes] = await Promise.all([
-      sb.from('room_members').select('room_id,uid').limit(200),
+      sb.from('room_members').select('room_id,uid,joined_at').limit(500),
       sb.from('rooms').select('id,code,title,theme,owner_uid,is_public').eq('is_public', true).limit(100),
     ]);
     if (membersRes.error || roomsRes.error) return null;
-    const members = (membersRes.data ?? []) as { room_id: string; uid: number }[];
+    const members = (membersRes.data ?? []) as { room_id: string; uid: number; joined_at?: string | null }[];
     const rooms = (roomsRes.data ?? []) as {
       id: string;
       code: string;
@@ -2150,33 +2543,20 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
       is_public: boolean;
     }[];
     const roomById = new Map(rooms.map((r) => [r.id, r]));
+    // Só membros de sala pública: quem está em sala privada não aparece
+    // no globo, e dono de sala pública NÃO conta online para sempre —
+    // online é estar dentro da sala agora, com presença recente.
+    const publicMembers = members.filter((m) => roomById.has(m.room_id));
+    if (publicMembers.length === 0) return [];
+    const contacts = await contactsByUids([...new Set(publicMembers.map((m) => m.uid))]);
+    const now = Date.now();
     const byUid = new Map<number, GlobeUser>();
-    const uids = new Set<number>();
-    for (const m of members) uids.add(m.uid);
-    for (const r of rooms) uids.add(r.owner_uid);
-    if (uids.size === 0) return [];
-    const contacts = await contactsByUids([...uids]);
-    // Sala de cada usuário: a sala onde ele está; se não estiver em nenhuma,
-    // a sala pública que ele é dono (quando houver).
-    const memberRoom = new Map<number, { code: string; title: string; theme: string }>();
-    for (const m of members) {
-      const r = roomById.get(m.room_id);
-      if (r) memberRoom.set(m.uid, { code: r.code, title: r.title, theme: r.theme });
-    }
-    const ownedRoom = new Map<number, { code: string; title: string; theme: string }>();
-    for (const r of rooms) {
-      ownedRoom.set(r.owner_uid, { code: r.code, title: r.title, theme: r.theme });
-    }
-    for (const uid of uids) {
-      const c = contacts.get(uid);
-      if (!c || c.banned) continue; // banido não aparece no Planeta
-      const room = memberRoom.get(uid) ?? ownedRoom.get(uid);
-      byUid.set(uid, {
-        ...c,
-        roomCode: room?.code,
-        roomName: room?.title,
-        roomTopic: room?.theme,
-      });
+    for (const m of publicMembers) {
+      const c = contacts.get(m.uid);
+      if (!c || c.banned || !isPublicCloudProfile(c)) continue; // banido/incompleto não aparece no Planeta
+      if (!isFreshRoomPresence(m.joined_at, c.lastSeenAt, now)) continue;
+      const r = roomById.get(m.room_id)!;
+      byUid.set(m.uid, { ...c, roomCode: r.code, roomName: r.title, roomTopic: r.theme });
     }
     return [...byUid.values()];
   } catch {
@@ -2196,9 +2576,11 @@ export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | n
       .from('profiles')
       .select(PROFILE_COLUMNS)
       .order('created_at', { ascending: false })
-      .limit(limit);
+      // Busca mais para sobrar Novatos completos depois do filtro.
+      .limit(Math.min(200, limit * 3));
     if (error || !data) return null;
-    return attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
+    const recent = await attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
+    return recent.filter(isPublicCloudProfile).slice(0, limit);
   } catch {
     return null;
   }
@@ -2223,18 +2605,19 @@ function toMomentPost(
   r: DbMomentRow,
   likes: number,
   comments: import('./social').MomentComment[],
+  likedByMe = false,
 ): import('./social').MomentPost {
   return {
     id: r.id,
     uid: String(r.uid),
-    authorName: cleanText(r.display_name, 20, 'Usuário'),
+    authorName: safeDisplayName(r.display_name, String(r.uid), 20),
     authorColor: safeColor(r.avatar_color),
     authorAvatarUrl: safeImageUrl(r.avatar_url),
     text: cleanText(r.body, 500),
     imageUrl: safeImageUrl(r.image_url),
     at: Date.parse(r.created_at) || Date.now(),
     likes,
-    likedByMe: false,
+    likedByMe,
     views: 0,
     comments,
     hidden: Boolean(r.hidden_at),
@@ -2254,9 +2637,10 @@ interface DbMomentCommentRow {
 }
 
 /** Posts de Momentos da nuvem (mais recentes primeiro). Null = sem Supabase/falha. */
-export async function listMomentsOnCloud(): Promise<
-  import('./social').MomentPost[] | null
-> {
+export async function listMomentsOnCloud(
+  myUid?: string,
+  limit = 100,
+): Promise<import('./social').MomentPost[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -2268,33 +2652,35 @@ export async function listMomentsOnCloud(): Promise<
       .select('*')
       .is('hidden_at', null)
       .order('created_at', { ascending: false })
-      .limit(100);
+      .limit(Math.min(200, Math.max(1, limit)));
     if (error) {
       const retry = await sb
         .from('moments_posts')
         .select('*')
         .order('created_at', { ascending: false })
-        .limit(100);
+        .limit(Math.min(200, Math.max(1, limit)));
       data = retry.data;
       error = retry.error;
     }
     if (error || !data) return null;
     const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at);
     const likeCounts = new Map<string, number>();
+    const likedByMeIds = new Set<string>();
     if (rows.length > 0) {
       const { data: likes } = await sb
         .from('moment_likes')
-        .select('post_id')
+        .select('post_id,uid')
         .in('post_id', rows.map((r) => r.id));
-      for (const l of (likes ?? []) as { post_id: string }[]) {
+      for (const l of (likes ?? []) as { post_id: string; uid: number }[]) {
         likeCounts.set(l.post_id, (likeCounts.get(l.post_id) ?? 0) + 1);
+        if (myUid && String(l.uid) === myUid) likedByMeIds.add(l.post_id);
       }
     }
     // Comentários da nuvem (migração 017): sem a tabela, o feed volta
     // com comentários vazios e o app segue com os locais (best-effort).
     const commentsByPost = await listMomentCommentsMap(rows.map((r) => r.id));
     return rows.map((r) =>
-      toMomentPost(r, likeCounts.get(r.id) ?? 0, commentsByPost.get(r.id) ?? []),
+      toMomentPost(r, likeCounts.get(r.id) ?? 0, commentsByPost.get(r.id) ?? [], likedByMeIds.has(r.id)),
     );
   } catch {
     return null;
@@ -2418,7 +2804,7 @@ async function listMomentCommentsMap(
       list.push({
         id: r.id,
         uid: String(r.uid),
-        name: cleanText(r.display_name, 20, 'Usuário'),
+        name: safeDisplayName(r.display_name, String(r.uid), 20),
         text: cleanText(r.body, 500),
         at: Date.parse(r.created_at) || Date.now(),
       });
@@ -2459,7 +2845,7 @@ export async function addMomentCommentOnCloud(
     return {
       id: r.id,
       uid: String(r.uid),
-      name: cleanText(r.display_name, 20, 'Usuário'),
+      name: safeDisplayName(r.display_name, String(r.uid), 20),
       text: cleanText(r.body, 500),
       at: Date.parse(r.created_at) || Date.now(),
     };
@@ -2496,22 +2882,76 @@ export async function createMomentOnCloud(
   }
 }
 
-/** Curte/descurte um post na nuvem (best-effort). */
+/**
+ * Curte/descurte um post na nuvem. True = nuvem confirmou (ou o estado
+ * já era esse); false = falhou e quem chama desfaz o otimismo local.
+ */
 export async function likeMomentOnCloud(
   postId: string,
   myUid: string,
   liked: boolean,
-): Promise<void> {
+): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb || postId.startsWith('local-')) return;
+  if (!sb) return false;
+  if (postId.startsWith('local-')) return true; // post só-local: nada a sincronizar
   try {
     if (liked) {
-      await sb.from('moment_likes').insert({ post_id: postId, uid: Number(myUid) });
-    } else {
-      await sb.from('moment_likes').delete().eq('post_id', postId).eq('uid', Number(myUid));
+      const { error } = await sb
+        .from('moment_likes')
+        .upsert({ post_id: postId, uid: Number(myUid) }, { onConflict: 'post_id,uid', ignoreDuplicates: true });
+      return !error;
     }
+    const { error } = await sb
+      .from('moment_likes')
+      .delete()
+      .eq('post_id', postId)
+      .eq('uid', Number(myUid));
+    return !error;
   } catch {
-    // ignora
+    return false;
+  }
+}
+
+/**
+ * Autor apaga o PRÓPRIO post na nuvem, só pela RPC delete_own_moment
+ * (migração 049): sessão verificada do dono (auth_id ou e-mail
+ * confirmado igual ao do perfil) ou staff verificada UID 1–3, nunca o
+ * post do UID 1 por outra pessoa. Sem DELETE direto de reserva: o RLS
+ * não tem DELETE em moments_posts e um reserva amarrado ao UID
+ * declarado (sem prova) viraria brecha se o RLS abrisse um dia.
+ * Idempotente no servidor: post que já sumiu devolve true.
+ * Antes da 049 ser aplicada, a RPC não existe e devolvemos false —
+ * quem chama esconde no aparelho (lápide local) e avisa com
+ * honestidade, sem fingir que sumiu para todo mundo. Conta sem sessão
+ * verificada (não vinculada) também recebe false até vincular.
+ */
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export async function deleteOwnMomentOnCloud(postId: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || !UUID_RE.test(postId)) return false;
+  try {
+    const rpc = await sb.rpc('delete_own_moment', { p_post_id: postId });
+    return !rpc.error && rpc.data === true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Autor apaga o PRÓPRIO comentário (mesma regra do post acima, RPC
+ * delete_own_moment_comment da migração 049). Comentário recém-enviado
+ * ainda tem id local neste aparelho: a cópia da nuvem tem outro id, por
+ * isso id fora do formato uuid devolve false (aviso honesto) e, ao
+ * recarregar o feed, o comentário volta com o id da nuvem e aí apaga.
+ */
+export async function deleteOwnMomentCommentOnCloud(commentId: string): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || !UUID_RE.test(commentId)) return false;
+  try {
+    const rpc = await sb.rpc('delete_own_moment_comment', { p_comment_id: commentId });
+    return !rpc.error && rpc.data === true;
+  } catch {
+    return false;
   }
 }
 
@@ -2640,6 +3080,8 @@ export async function getLastRoomMessageOnCloud(
 export async function setMyPeerId(uid: string, peerId: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
+  const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+  if (!m || m[1] !== String(uid)) return;
   try {
     await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
   } catch {
@@ -2659,9 +3101,13 @@ export async function getPeerIdOnCloud(uid: string): Promise<string | null> {
       .maybeSingle();
     if (error || !data) return null;
     const row = data as { peer_id?: string | null };
-    // Peer de chamada é determinístico; valor gravado fora do padrão é
-    // ignorado (não redireciona a ligação para peer arbitrário).
-    return row.peer_id === `fallou-call-${uid}` ? row.peer_id : null;
+    // Peer de chamada tem sufixo aleatório por sessão (lote 3);
+    // valor gravado fora do padrão deste UID é ignorado (não
+    // redireciona a ligação para peer arbitrário). Formato antigo
+    // sem sufixo ainda vale para cliente desatualizado.
+    const peerId = row.peer_id ?? '';
+    const m = peerId.match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+    return m && m[1] === String(uid) ? peerId : null;
   } catch {
     return null;
   }
@@ -2687,6 +3133,7 @@ export function subscribeRooms(
     const channel = sb
       .channel(uniqueChannelTopic('fallou-rooms'))
       .on('postgres_changes', { event: '*', schema: 'public', table: 'rooms' }, () => onChange())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'room_members' }, () => onChange())
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') onSubscribed?.(true);
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
@@ -2717,7 +3164,10 @@ export function subscribeMessages(
       .on(
         'postgres_changes',
         { event: 'INSERT', schema: 'public', table: 'messages', filter: `room_id=eq.${roomId}` },
-        (payload) => onInsert(toChatMessage(payload.new as DbMessageRow)),
+        (payload) => {
+          const msg = toChatMessage(payload.new as DbMessageRow);
+          if (msg) onInsert(msg);
+        },
       )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') onSubscribed?.(true);
@@ -3111,7 +3561,7 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
       .filter((row) => !isAppOwner(row.uid))
       .map((row) => ({
         uid: String(row.uid),
-        name: cleanText(row.display_name, 20, `UID ${row.uid}`),
+        name: safeDisplayName(row.display_name, String(row.uid), 20),
         color: row.avatar_color ?? '#a855f7',
         avatarUrl: safeImageUrl(row.avatar_url),
         bannedAt: Date.parse(row.banned_at) || 0,
@@ -3330,7 +3780,7 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
     if (error || !data) return null;
     return (data as SlotRow[]).map((row) => ({
       uid: String(row.uid),
-      name: cleanText(row.display_name, 20, `UID ${row.uid}`),
+      name: safeDisplayName(row.display_name, String(row.uid), 20),
       color: row.avatar_color ?? '#a855f7',
       avatarUrl: safeImageUrl(row.avatar_url),
       panelRevokedAt: row.panel_revoked_at

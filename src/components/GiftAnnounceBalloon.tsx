@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
 import {
+  GiftAnnounceGuard,
   LOCAL_ANNOUNCE_EVENT,
   sanitizeGiftAnnouncement,
   subscribeGiftAnnouncements,
@@ -23,7 +24,6 @@ import { AvatarBadge, GiftIcon } from './icons';
 
 const FLIGHT_MS = 9000;
 const REDUCED_MS = 6000;
-const SENDER_COOLDOWN_MS = 15_000;
 const MAX_QUEUE = 5;
 
 export default function GiftAnnounceBalloon({
@@ -32,23 +32,13 @@ export default function GiftAnnounceBalloon({
   onOpenRoom: (roomCode: string) => void;
 }) {
   const [queue, setQueue] = useState<GiftAnnouncement[]>([]);
-  const seenRef = useRef<Set<string>>(new Set());
-  const lastBySenderRef = useRef<Map<string, number>>(new Map());
+  const guardRef = useRef(new GiftAnnounceGuard());
   const current = queue[0] ?? null;
 
   useEffect(() => {
     const accept = (raw: unknown) => {
       const ann = sanitizeGiftAnnouncement(raw);
-      if (!ann) return;
-      if (seenRef.current.has(ann.id)) return;
-      const now = Date.now();
-      const last = lastBySenderRef.current.get(ann.fromUid) ?? 0;
-      if (now - last < SENDER_COOLDOWN_MS) return;
-      seenRef.current.add(ann.id);
-      if (seenRef.current.size > 200) {
-        seenRef.current = new Set([...seenRef.current].slice(-100));
-      }
-      lastBySenderRef.current.set(ann.fromUid, now);
+      if (!ann || !guardRef.current.accept(ann)) return;
       setQueue((cur) => (cur.length >= MAX_QUEUE ? cur : [...cur, ann]));
     };
     const offCloud = subscribeGiftAnnouncements(accept);

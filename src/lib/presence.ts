@@ -10,6 +10,11 @@ import { getPresenceOnCloud, touchPresenceOnCloud } from './db';
  * - O App roda `startPresenceHeartbeat` com a conta logada: marca
  *   `profiles.last_seen_at` na abertura e 1x por minuto com o app aberto,
  *   mais uma marcação ao voltar para a aba e ao sair (best-effort).
+ *   Dentro de uma sala (`keepAliveWhenHidden`), o heartbeat continua
+ *   mesmo com a aba em segundo plano — senão a contagem do lobby/globo
+ *   (janela de 10 min em db.ts) derrubava quem estava na sala ouvindo
+ *   com o app minimizado. Fora da sala, segundo plano continua sem
+ *   marcar: "online" para amigo segue significando app em uso.
  * - "Online" = last_seen_at nos últimos 2 minutos (janela curta,
  *   compatível com o heartbeat de 1 minuto).
  * - A UI lê com `useFriendPresence` (1 consulta por amigo, refresh a
@@ -73,7 +78,10 @@ export function formatLastSeen(
  * cancelador para o intervalo e os listeners. Sem Supabase ou sem a
  * coluna (migração 018), as marcações falham em silêncio.
  */
-export function startPresenceHeartbeat(uid: string): () => void {
+export function startPresenceHeartbeat(
+  uid: string,
+  opts: { keepAliveWhenHidden?: boolean } = {},
+): () => void {
   let stopped = false;
   let lastTouch = 0;
   const touch = () => {
@@ -85,7 +93,12 @@ export function startPresenceHeartbeat(uid: string): () => void {
   };
   touch();
   const timer = window.setInterval(() => {
-    if (!stopped && !document.hidden) touch();
+    // Em segundo plano o navegador pode espaçar o timer (até ~1x/min
+    // no Chrome), mas ele continua rodando enquanto a página vive —
+    // dentro da janela de 10 min da contagem. Se o sistema congelar
+    // a página (app morto), nada aqui roda e a presença expira, como
+    // deve ser.
+    if (!stopped && (!document.hidden || opts.keepAliveWhenHidden)) touch();
   }, HEARTBEAT_INTERVAL_MS);
   const onVisible = () => {
     if (!stopped && !document.hidden) touch();

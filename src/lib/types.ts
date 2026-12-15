@@ -112,10 +112,9 @@ export interface PeerMeta {
   color: string;
   isHost: boolean;
   seat: number; // 0-7 palco, 8+ plateia
-  /** true quando está no palco (com microfone/câmera); false = ouvinte na plateia. */
+  /** true quando está no palco (com microfone); false = ouvinte na plateia. Sala só de voz: sem câmera de usuário (Cinema é só YouTube). */
   onStage: boolean;
   micOn: boolean;
-  camOn: boolean;
   /** Efeito de entrada equipado (acessório "Efeitos de Entrada") — item 9. */
   entryEffect?: string;
   /** Moldura de avatar vestida (acessório "Molduras") — viaja no
@@ -189,6 +188,9 @@ export interface GiftEvent {
   at: number;
   /** Combo Fallou 2026: quantidade enviada de uma vez (1, 10 ou 100). */
   qty?: number;
+  /** Total em cristais (preço do catálogo x qty). Quem recebe confere
+   * contra o catálogo; divergência = evento descartado (lote 3). */
+  total?: number;
 }
 
 export type WireMessage =
@@ -196,7 +198,7 @@ export type WireMessage =
   | { type: 'roster'; peers: PeerMeta[]; hostId: string }
   | { type: 'peer-joined'; meta: PeerMeta }
   | { type: 'peer-left'; peerId: string }
-  | { type: 'peer-state'; peerId: string; micOn: boolean; camOn: boolean; onStage?: boolean }
+  | { type: 'peer-state'; peerId: string; micOn: boolean; onStage?: boolean }
   | { type: 'chat'; msg: ChatMessage }
   | { type: 'gift'; event: GiftEvent }
   /** Reação com emoji — aparece voando na tela de todo mundo na sala. */
@@ -243,6 +245,11 @@ export interface PkState {
   luckyEndsAt: number;
   finished: boolean;
   winner: 'a' | 'b' | 'draw' | null;
+  /** UID do aparelho autoridade do placar/relógio (lote 3: se ele sair,
+   * um sucessor determinístico assume com epoch maior; estado de epoch
+   * menor é ignorado, então a autoridade antiga não volta a pontuar). */
+  authorityUid?: string;
+  authorityEpoch?: number;
 }
 
 /** Cinema sincronizado: posição é a do instante updatedAt (relógio do controlador). */
@@ -269,7 +276,9 @@ export type RoomCustomMessage =
   | { kind: 'pk-state'; state: PkState | null }
   | { kind: 'cinema-state'; state: CinemaState | null }
   | { kind: 'room-blacklist'; list: { uid: string; name: string; until: number }[] }
+  | { kind: 'room-unban'; uid: string }
   | { kind: 'room-mute'; uid: string; muted: boolean }
+  | { kind: 'room-mutes'; uids: string[] }
   | { kind: 'stage-mode'; inviteOnly: boolean }
   | { kind: 'locked-seats'; seats: number[] }
   | { kind: 'ludo-state'; state: unknown }
@@ -277,9 +286,10 @@ export type RoomCustomMessage =
   | { kind: 'ludo-move'; uid: string; token: number }
   | { kind: 'ludo-quit'; uid: string }
   | { kind: 'ludo-close' }
-  | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number }
+  | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number; shares?: number[]; expiresAt?: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
-  | { kind: 'lucky-result'; bagId: string; uid: string; amount: number }
+  | { kind: 'lucky-result'; bagId: string; uid: string; amount: number; shareIndex?: number }
+  | { kind: 'lucky-expired'; bagId: string; refunded: number }
   | { kind: 'lucky-return'; giftId: string; amount: number; milestone: number; name: string };
 
 export function avatarInitial(name: string): string {
@@ -312,6 +322,21 @@ export const VIBES = ['Descontraída', 'Romântica', 'Festa', 'Calma'];
 
 export function randomUid(): string {
   return Math.random().toString(36).slice(2, 8);
+}
+
+/** Id de evento anti-replay (presente/balão/saco): imprevisível e
+ * único por envio — replay do mesmo id é descartado no receptor. */
+export function randomEventId(): string {
+  try {
+    const c = globalThis.crypto;
+    if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+    if (c && typeof c.getRandomValues === 'function') {
+      const bytes = new Uint8Array(16);
+      c.getRandomValues(bytes);
+      return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+    }
+  } catch { /* cai para o aleatório comum */ }
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
 export function randomRoomCode(): string {

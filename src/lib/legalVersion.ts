@@ -9,4 +9,4 @@
  * importar de legal.ts arrastava os textos inteiros (~21 KB) para o
  * JavaScript inicial de quem já está logado.
  */
-export const LEGAL_VERSION = '2026-12-13';
+export const LEGAL_VERSION = '2026-12-14';

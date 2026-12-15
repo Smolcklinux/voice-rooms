@@ -241,7 +241,7 @@ export async function sendTestNotification(): Promise<{ ok: boolean; reason?: st
     const reg = await navigator.serviceWorker.register('/sw.js');
     await reg.showNotification('Fallou Chat Voice', {
       body: 'Notificação de teste — o canal está funcionando.',
-      icon: '/favicon.svg',
+      icon: '/favicon-pet.webp',
       tag: 'fallou-test',
     });
     return { ok: true };
@@ -268,9 +268,11 @@ export interface PushEventData {
 
 /**
  * Avisa um usuário (seguir, presente, convite, mensagem). O cliente manda
- * só o evento estruturado; título/texto/URL são montados no servidor
- * (/api/push) a partir de modelos fechados — texto livre de push e prévia
- * de DM na notificação foram removidos no teste de invasão.
+ * só o UID do destinatário e o evento estruturado; título/texto/URL são
+ * montados no servidor (/api/push) a partir de modelos fechados — texto
+ * livre de push e prévia de DM na notificação foram removidos no teste de
+ * invasão. A inscrição (endpoint/chaves) do destinatário NÃO é mais lida
+ * pelo cliente (migração 048): quem busca e entrega é o servidor.
  * Fire-and-forget: nunca joga exceção e nunca trava quem enviou.
  */
 export async function notifyUser(
@@ -281,19 +283,27 @@ export async function notifyUser(
 ): Promise<void> {
   try {
     if (!targetUid || (myUid && targetUid === myUid)) return;
-    const { listPushSubscriptions } = await import('./db');
-    const subs = await listPushSubscriptions(targetUid);
-    if (!subs || subs.length === 0) return;
-    for (const sub of subs) {
-      const types = (sub.types ?? {}) as Partial<Record<PushType, boolean>>;
-      if (types[type] === false) continue;
-      await fetch('/api/push', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: sub.endpoint, tag: `fallou-${type}`, event }),
-      }).catch(() => undefined);
-    }
+    await fetch('/api/push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ targetUid, tag: `fallou-${type}`, event }),
+    }).catch(() => undefined);
   } catch {
     // nunca quebra o app
   }
+}
+
+/**
+ * Avisa TODOS os destinatários de um evento (ex.: presente para várias
+ * pessoas na sala — antes só o primeiro recebia push). Deduplica UIDs,
+ * nunca avisa quem enviou e dispara em paralelo, best-effort.
+ */
+export async function notifyUsers(
+  targetUids: readonly string[],
+  myUid: string | undefined,
+  type: PushType,
+  event: PushEventData,
+): Promise<void> {
+  const unique = [...new Set(targetUids.filter((uid) => uid && uid !== myUid))];
+  await Promise.allSettled(unique.map((uid) => notifyUser(uid, myUid, type, event)));
 }

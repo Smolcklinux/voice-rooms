@@ -3,16 +3,34 @@ import webpush from 'web-push';
 import { createClient } from '@supabase/supabase-js';
 
 // Push endurecido (teste de invasão 2026-12-12): o chamador não escolhe
-// título/texto/URL livres nem as chaves da inscrição. Ele manda o endpoint
-// e um evento estruturado; o servidor confere a inscrição no banco, usa as
-// chaves gravadas, monta o texto por modelos fechados, só aceita URL interna
-// e falha fechado sem Supabase. Pedidos antigos (title/body) só passam se
-// casarem com os textos que o app realmente gerava.
+// título/texto/URL livres nem as chaves da inscrição. Ele manda o UID do
+// destinatário (ou, cliente antigo, o endpoint) e um evento estruturado; o
+// servidor busca as inscrições no banco, usa as chaves gravadas, monta o
+// texto por modelos fechados, só aceita URL interna e falha fechado sem
+// Supabase. Pedidos antigos (title/body) só passam se casarem com os
+// textos que o app realmente gerava.
+//
+// Migração 048: push_subscriptions não é mais legível com a anon key —
+// o cliente não lê inscrição de terceiro. A leitura aqui usa
+// SUPABASE_SERVICE_ROLE_KEY (só servidor, nunca VITE_*); sem ela, cai
+// para a anon key e o push para de entregar depois da 048 (documentado
+// no cabeçalho da migração).
 
 let vapidReady = false;
 const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com']);
 const ALLOWED_TAGS = new Set(['fallou-follow', 'fallou-gift', 'fallou-invite', 'fallou-message']);
-const GIFT_NAMES = new Set(['Rosa', 'Coração', 'Beijo', 'Cerveja', 'Bolo', 'Coroa', 'Carro', 'Foguete', 'Diamante', 'Castelo']);
+// Todos os 27 presentes do catálogo atual (src/lib/gifts.ts). Nome fora
+// da lista continua recusado: push não aceita texto livre do chamador.
+// Ao lançar presente novo, adicionar o nome aqui junto.
+const GIFT_NAMES = new Set([
+  'Rosa', 'Coração', 'Balão de Coração', 'Buquê Apaixonado', 'Pet DJ da Festa',
+  'Estrela do Pet', 'Bolo do Pet', 'Diamante', 'Estrela Cadente', 'Foguete',
+  'Flor de Cristal', 'Super Foguete', 'Pipoca de Ouro', 'Troféu de Ouro',
+  'Alianças do Pet', 'Aviãozinho de Ouro', 'Castelo Fallou', 'Coroa Real',
+  'Trevo de Cristal', 'Estrela da Sorte', 'Baú Soberano', 'Iate do Pet',
+  'Limousine Neon', 'Helicóptero de Ouro', 'Ilha do Pet', 'Trono do Soberano',
+  'Planeta Fallou',
+]);
 type PushType = 'follow' | 'gift' | 'invite' | 'message';
 
 function isKnownPushEndpoint(endpoint: string): boolean {
@@ -89,6 +107,8 @@ interface PushEvent {
 interface PushBody {
   subscription?: { endpoint?: string };
   endpoint?: string;
+  /** Destinatário (cliente novo): servidor busca as inscrições dele. */
+  targetUid?: unknown;
   event?: PushEvent;
   title?: string;
   body?: string;
@@ -108,7 +128,7 @@ function buildNotification(type: PushType, event: PushEvent): { title: string; b
       const giftName = typeof event.giftName === 'string' ? event.giftName : '';
       if (!GIFT_NAMES.has(giftName)) return null;
       const countRaw = Number(event.count ?? 1);
-      const count = Number.isInteger(countRaw) && countRaw >= 1 && countRaw <= 99 ? countRaw : 1;
+      const count = Number.isInteger(countRaw) && countRaw >= 1 && countRaw <= 1000 ? countRaw : 1;
       return {
         title: 'Presente recebido',
         body: `${actor} te enviou ${count > 1 ? `${count}× ${giftName}` : giftName} na sala ${room}.`,
@@ -141,7 +161,7 @@ function legacyEvent(type: PushType, title: string, body: string): PushEvent | n
     return m ? { actorName: m[1] } : null;
   }
   if (type === 'gift' && t === 'Presente recebido') {
-    const m = b.match(/^(.{1,20}) te enviou (?:(\d{1,2})× )?(.+) na sala (.{1,40})\.$/);
+    const m = b.match(/^(.{1,20}) te enviou (?:(\d{1,4})× )?(.+) na sala (.{1,40})\.$/);
     return m ? { actorName: m[1], count: m[2] ? Number(m[2]) : 1, giftName: m[3], roomName: m[4] } : null;
   }
   if (type === 'invite' && t === 'Convite para sala') {
@@ -175,8 +195,15 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       : typeof payload.subscription?.endpoint === 'string'
         ? payload.subscription.endpoint
         : '';
+  const targetUidRaw =
+    typeof payload.targetUid === 'string' || typeof payload.targetUid === 'number'
+      ? String(payload.targetUid).trim()
+      : '';
+  const targetUid = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/.test(targetUidRaw)
+    ? Number(targetUidRaw)
+    : null;
   const tag = String(payload.tag ?? '').slice(0, 40);
-  if (!endpoint || endpoint.length > 1000 || !isKnownPushEndpoint(endpoint)) {
+  if (targetUid === null && (!endpoint || endpoint.length > 1000 || !isKnownPushEndpoint(endpoint))) {
     res.status(400).json({ ok: false, error: 'endpoint de push desconhecido' });
     return;
   }
@@ -203,53 +230,85 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(200).json({ ok: false, reason: 'push não configurado no servidor' });
     return;
   }
-  if (rateLimited(`ip:${clientIp(req)}`, 30) || rateLimited(`endpoint:${endpoint}`, 5)) {
+  if (
+    rateLimited(`ip:${clientIp(req)}`, 30) ||
+    (endpoint && rateLimited(`endpoint:${endpoint}`, 5)) ||
+    (targetUid !== null && rateLimited(`target:${targetUid}`, 10))
+  ) {
     res.status(429).json({ ok: false, reason: 'muitas tentativas, tente de novo em um minuto' });
     return;
   }
 
   const sbUrl = process.env.VITE_SUPABASE_URL;
-  const sbKey = process.env.VITE_SUPABASE_ANON_KEY;
+  const sbKey =
+    process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SECRET_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY;
   if (!sbUrl || !sbKey) {
     res.status(200).json({ ok: false, reason: 'push não configurado no servidor' });
     return;
   }
 
-  let stored: { p256dh?: unknown; auth?: unknown; types?: Record<string, boolean> | null } | null;
+  interface StoredSub {
+    endpoint?: unknown;
+    p256dh?: unknown;
+    auth?: unknown;
+    types?: Record<string, boolean> | null;
+  }
+  let stored: StoredSub[];
   try {
-    const sb = createClient(sbUrl, sbKey);
-    const { data, error } = await sb
-      .from('push_subscriptions')
-      .select('p256dh,auth,types')
-      .eq('endpoint', endpoint)
-      .maybeSingle();
+    const sb = createClient(sbUrl, sbKey, { auth: { persistSession: false } });
+    const query = sb.from('push_subscriptions').select('endpoint,p256dh,auth,types');
+    const { data, error } =
+      targetUid !== null
+        ? await query.eq('uid', targetUid).limit(10)
+        : await query.eq('endpoint', endpoint).limit(1);
     if (error) throw error;
-    stored = data as typeof stored;
+    stored = (data ?? []) as StoredSub[];
   } catch {
     res.status(200).json({ ok: false, reason: 'não consegui confirmar a inscrição' });
     return;
   }
-  if (!stored || typeof stored.p256dh !== 'string' || typeof stored.auth !== 'string') {
-    res.status(403).json({ ok: false, reason: 'inscrição desconhecida' });
-    return;
-  }
-  if (stored.types && stored.types[type] === false) {
-    res.status(200).json({ ok: false, reason: 'tipo desligado pelo usuário' });
+  const usable = stored.filter(
+    (sub) =>
+      typeof sub.endpoint === 'string' &&
+      sub.endpoint.length <= 1000 &&
+      isKnownPushEndpoint(sub.endpoint) &&
+      typeof sub.p256dh === 'string' &&
+      typeof sub.auth === 'string' &&
+      !(sub.types && sub.types[type] === false),
+  );
+  if (usable.length === 0) {
+    // Sem inscrição, inscrição desconhecida ou tipo desligado: para o
+    // chamador é o mesmo silêncio (não vira oráculo de quem tem push).
+    res.status(200).json({ ok: false, reason: 'sem inscrição ativa' });
     return;
   }
 
-  try {
-    await webpush.sendNotification(
-      { endpoint, keys: { p256dh: stored.p256dh, auth: stored.auth } },
-      JSON.stringify({ ...notification, tag }),
-    );
-    res.status(200).json({ ok: true });
-  } catch (err) {
-    const statusCode = (err as { statusCode?: number })?.statusCode;
-    if (statusCode === 404 || statusCode === 410) {
-      res.status(200).json({ ok: false, reason: 'inscrição expirada' });
-      return;
-    }
+  let sent = 0;
+  let expired = 0;
+  await Promise.all(
+    usable.map(async (sub) => {
+      try {
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint as string,
+            keys: { p256dh: sub.p256dh as string, auth: sub.auth as string },
+          },
+          JSON.stringify({ ...notification, tag }),
+        );
+        sent += 1;
+      } catch (err) {
+        const statusCode = (err as { statusCode?: number })?.statusCode;
+        if (statusCode === 404 || statusCode === 410) expired += 1;
+      }
+    }),
+  );
+  if (sent > 0) {
+    res.status(200).json({ ok: true, sent });
+  } else if (expired === usable.length) {
+    res.status(200).json({ ok: false, reason: 'inscrição expirada' });
+  } else {
     res.status(200).json({ ok: false, reason: 'falha ao enviar' });
   }
 }

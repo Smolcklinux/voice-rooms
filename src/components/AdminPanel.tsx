@@ -11,7 +11,6 @@ import {
   listBannedUsers,
   listMomentsByUserOnCloud,
   promoteUserToAdminUid,
-  adminNewRoomCode,
   adminDeleteRoom,
   removeUserPhotosOnCloud,
   restoreMomentOnCloud,
@@ -97,7 +96,7 @@ const SECTION_META: Record<Section, { title: string; desc: string }> = {
   moments: { title: 'Remover momentos', desc: 'Posts do usuário selecionado no Momento.' },
   promote: { title: 'Trocar ID', desc: 'Promova o usuário para um ID administrativo livre.' },
   panel: { title: 'Tirar painel', desc: 'Controle o acesso dos ADMs ao painel /pn.' },
-  room: { title: 'Sala do usuário', desc: 'Novo ID ou exclusão da sala do usuário selecionado.' },
+  room: { title: 'Sala do usuário', desc: 'ID permanente da sala e reset das configurações.' },
 };
 
 /**
@@ -256,10 +255,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setSearching(true);
     let found: CloudContact[] = [];
     try {
-      found = (await searchProfilesOnCloud(q)) ?? [];
+      found = (await searchProfilesOnCloud(q, { includeIncomplete: true })) ?? [];
     // UID exato que a busca parcial não trouxe (ex.: perfil sem nome igual).
     if (/^\d+$/.test(q) && !found.some((c) => c.uid === q)) {
-      const exact = await getProfileOnCloud(q);
+      const exact = await getProfileOnCloud(q, { allowIncomplete: true });
       if (exact) found = [exact, ...found];
     }
     } catch {
@@ -305,7 +304,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   /** Aviso no canal oficial do destinatário (identidade Fallou Oficial). */
   const notifyOfficial = (toUid: string, text: string) => {
-    void sendDirectMessage(OFFICIAL_UID, toUid, text);
+    void sendDirectMessage(OFFICIAL_UID, toUid, text, undefined, { official: true });
   };
 
   const sendFrame = async () => {
@@ -1129,43 +1128,28 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         {section === 'room' && access === 'full' && (
           <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
-              Cada usuário tem somente uma sala e o ID dela só muda aqui no painel.
-              Gere um novo ID para a sala do usuário escolhido ou delete a sala dele.
+              Cada usuário tem somente uma sala e o ID dela é permanente, vinculado à
+              conta: excluir a sala só reseta as configurações e, ao recriar, a sala
+              volta com o mesmo ID. Por isso o painel não gera ID novo — trocar o código
+              brigaria com o ID permanente guardado no perfil.
             </p>
             <div className="mt-4 flex flex-col gap-2">
               <button
                 disabled={!target || target.uid === '1' || acting}
                 onClick={async () => {
                   if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
-                  if (!window.confirm(`Gerar um novo ID para a sala de ${target.name} (UID ${target.uid})? O código atual para de funcionar.`)) return;
-                  if (!claimActing()) return;
-                  try {
-                    const r = await adminNewRoomCode(target.uid);
-                    showNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code}` : (r.error ?? 'Erro ao gerar ID.'));
-                  } finally {
-                    releaseActing();
-                  }
-                }}
-                className="pn-btn-primary"
-              >
-                Gerar novo ID de sala
-              </button>
-              <button
-                disabled={!target || target.uid === '1' || acting}
-                onClick={async () => {
-                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
-                  if (!window.confirm(`Deletar a sala de ${target.name} (UID ${target.uid})?`)) return;
+                  if (!window.confirm(`Resetar a sala de ${target.name} (UID ${target.uid})? A sala e as configurações são apagadas, mas o ID permanente continua vinculado à conta e a sala recriada usa o mesmo ID.`)) return;
                   if (!claimActing()) return;
                   try {
                     const r = await adminDeleteRoom(target.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} deletada.` : (r.error ?? 'Erro ao deletar sala.'));
+                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.` : (r.error ?? 'Erro ao resetar sala.'));
                   } finally {
                     releaseActing();
                   }
                 }}
                 className="pn-btn-danger"
               >
-                Deletar sala do usuário
+                Resetar sala do usuário (mantém o ID)
               </button>
               {!target && <p className="text-xs text-faint/60">Busque e escolha o usuário acima primeiro.</p>}
             </div>
@@ -1180,7 +1164,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               seguidores, momentos e histórico acompanham a pessoa; na próxima abertura do
               app, o aparelho dela adota o ID novo sem perder a conta.
             </p>
-            {target && !target.email && (
+            {target && !target.hasEmail && (
               <p className="pn-alert pn-alert-inline mt-3 text-xs font-bold leading-relaxed text-amber-200">
                 Atenção: {target.name} não tem e-mail na conta. A adoção do ID novo no aparelho
                 dele vai pelo ID antigo — peça para ele fechar e abrir o app logo depois da

@@ -1,10 +1,16 @@
 import { loadLockedSeats, saveLockedSeats } from '../roomExtras';
+import {
+  canModerateTarget,
+  fallbackRetryDelay,
+  seatRaceLoser,
+  type RoomAuthority,
+} from '../roomModeration';
 import { isAppOwner } from '../staff';
 import type { GiftEvent } from '../types';
 import type { RoomSnapshot } from '../voice';
 import { LiveKitEngine } from './engine-livekit';
 import { PeerJSEngine } from './engine-peerjs';
-import { SeatStore, firstFreeSeat } from './seats';
+import { SeatStore, firstFreeSeat, isStageSeat } from './seats';
 import { markQuotaWarned, quotaExhausted, quotaShouldWarn, recordLiveKitMinutes } from './quota';
 import { clearLiveKitToken } from './tokens';
 import { playTestTone as playTone, unlockAudioContext } from './audio';
@@ -26,13 +32,13 @@ import type {
  * estilo ZEGOCLOUD, no Supabase quando a sala está no banco).
  *
  * Ordem de entrada:
- * 1. Tenta o LiveKit (token de /api/livekit-token). Se o token falhar
- *    por falta de configuração, cai em silêncio para o PeerJS (é o
- *    esperado em dev local). Se falhar por outro motivo, avisa com um
- *    toast e usa o PeerJS. Se a cota gratuita acabou, nem tenta.
- * 2. Se o LiveKit cair depois de conectado, o SDK mostra o erro (a
- *    tela pede para entrar de novo; na próxima entrada, se o LiveKit
- *    continuar fora, o fallback acontece sozinho).
+ * 1. Tenta o LiveKit (token de /api/livekit-token). Falha de sessão
+ *    mostra o erro (nunca divide a sala). Falha transitória, falta de
+ *    configuração ou cota acabada cai para o PeerJS COM aviso — nunca
+ *    em silêncio — e a falha transitória programa volta ao LiveKit
+ *    com backoff e teto (20s/60s/180s, sem loop).
+ * 2. Se o LiveKit cair depois de conectado, avisa, usa o compatível
+ *    e tenta voltar com o mesmo backoff, preservando cadeira e mute.
  * 3. O PeerJS nunca é removido — é o modo compatível e o motor de
  *    emergência (Fase 3 do plano só o tira depois de 1 semana estável).
  *
@@ -69,6 +75,18 @@ class FallouVoiceSdk implements VoiceSdk {
   private lastMerged: SdkSnapshot | null = null;
   private quotaTimer: number | null = null;
   private destroyed = false;
+  /** Geração da sessão: sair durante a conexão invalida a entrada. */
+  private generation = 0;
+  private adminUids: string[] = [];
+  private adminsKnown = false;
+  private learnedHostUid: string | undefined;
+  private seatCount = 15;
+  private roomMuted = new Set<string>();
+  private fallbackTimer: number | null = null;
+  private fallbackAttempt = 0;
+  private switchingEngine = false;
+  private seatClaimInFlight = false;
+  private resolvingSeatRace = false;
 
   constructor(opts: VoiceSdkOptions) {
     this.opts = opts;
@@ -94,6 +112,11 @@ class FallouVoiceSdk implements VoiceSdk {
       occupiedSeats: () => this.stageSeats(),
       lockedSeats: () => [...this.locked],
       canInvite: () => this.canModerate,
+      hostUid: opts.hostUid,
+      roomAdminUids: () => this.adminUids,
+      adminsKnown: () => this.adminsKnown,
+      seatCount: () => this.seatCount,
+      canModerate: () => this.canModerate,
     });
   }
 
@@ -105,85 +128,195 @@ class FallouVoiceSdk implements VoiceSdk {
     return this.media?.stream ?? null;
   }
 
+  private authority(): RoomAuthority {
+    return {
+      hostUid: this.opts.hostUid ?? this.learnedHostUid,
+      adminUids: this.adminUids,
+      adminsKnown: this.adminsKnown,
+    };
+  }
+
+  private get selfForceMuted(): boolean {
+    return this.roomMuted.has(this.opts.profile.uid) && !isAppOwner(this.opts.profile.uid);
+  }
+
+  /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
+  private applyForceMute(): void {
+    this.media?.setForceMuted?.(this.selfForceMuted);
+    if (this.selfForceMuted) this.media?.setMic(false);
+  }
+
   async start(): Promise<void> {
+    const gen = ++this.generation;
     await lastLeave;
-    if (this.destroyed) return;
+    if (this.destroyed || gen !== this.generation) return;
     await this.seats.start();
+    if (this.destroyed || gen !== this.generation) return;
     // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
     if (!quotaExhausted()) {
-      let notConfigured = false;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const lk = new LiveKitEngine(
-          this.opts.roomCode,
-          this.opts.profile,
-          this.opts.isHost,
-          this.mediaCallbacks(),
-          { hostUid: this.opts.hostUid },
-        );
-        try {
-          await lk.start();
-          this.media = lk;
-          this.engine = 'livekit';
-          this.startQuotaTimer();
-          this.emit();
-          return;
-        } catch {
-          const reason = lk.lastTokenReason;
-          try {
-            lk.leave();
-          } catch {
-            // ignora
-          }
-          // Falha de autenticação do token (sessão inválida/expirada,
-          // código/UID inválido ou bloqueio): cair em silêncio para o
-          // PeerJS dividia a sala em dois mundos (host no LiveKit,
-          // convidado no PeerJS) e ninguém se via nem se ouvia — o
-          // "áudio de um lado só" e o "código dando erro". Agora mostra
-          // o erro de verdade em vez de entrar numa sala quebrada.
-          if (reason === 'invalid' || reason === 'unauthorized' || reason === 'blocked') {
-            this.opts.cb.onError(
-              'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
-            );
-            return;
-          }
-          if (reason === 'not-configured') {
-            notConfigured = true;
-            break;
-          }
-          // Falha de rede ou do servidor: uma nova tentativa antes de
-          // cair para o modo compatível.
-          if (attempt === 0) {
-            await new Promise((r) => window.setTimeout(r, 800));
-            continue;
-          }
-          break;
-        }
-      }
-      if (!notConfigured) {
-        this.opts.cb.onNotice?.(
-          'Não consegui ligar o modo de voz novo — usando o modo compatível.',
-        );
-      }
-    } else {
+      const result = await this.tryLiveKit(gen);
+      if (result === 'connected' || result === 'aborted') return;
+      if (result === 'auth-error') return;
+      // Falha transitória ou LiveKit não configurado: modo compatível
+      // COM aviso (nunca divide a sala em silêncio) e, sendo
+      // transitória, volta programada com backoff e teto.
       this.opts.cb.onNotice?.(
-        'Os minutos gratuitos de voz deste mês acabaram — usando o modo compatível.',
+        result === 'not-configured'
+          ? 'O modo de voz principal não está configurado — usando o modo compatível. Quem estiver no modo principal pode não te ouvir.'
+          : 'Não consegui ligar o modo de voz principal — usando o modo compatível por enquanto. Vou tentar voltar sozinho; quem estiver no modo principal pode não te ouvir até lá.',
       );
+      await this.startPeerJs(gen);
+      if (result === 'transient') this.scheduleFallbackRetry(gen);
+      return;
     }
-    // 2) Fallback PeerJS (modo compatível).
+    this.opts.cb.onNotice?.(
+      'Os minutos gratuitos de voz deste mês acabaram — usando o modo compatível. Quem estiver no modo principal pode não te ouvir.',
+    );
+    await this.startPeerJs(gen);
+  }
+
+  /**
+   * Tenta o LiveKit (2 tentativas curtas). 'auth-error' não cai para
+   * o PeerJS: sessão inválida no compatível dividia a sala em dois
+   * mundos — mostra o erro de verdade.
+   */
+  private async tryLiveKit(
+    gen: number,
+  ): Promise<'connected' | 'transient' | 'not-configured' | 'auth-error' | 'aborted'> {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const lk = new LiveKitEngine(
+        this.opts.roomCode,
+        this.opts.profile,
+        this.opts.isHost,
+        this.mediaCallbacks(),
+        { hostUid: this.opts.hostUid ?? this.learnedHostUid },
+      );
+      lk.setAdminUids(this.adminUids, this.adminsKnown);
+      try {
+        await lk.start();
+        if (this.destroyed || gen !== this.generation) {
+          // Saiu durante a conexão: desconecta o motor que acabou de
+          // ligar — nada de presença fantasma nem canal vazando.
+          try { lk.leave(); } catch { /* ignora */ }
+          return 'aborted';
+        }
+        this.media = lk;
+        this.engine = 'livekit';
+        this.fallbackAttempt = 0;
+        this.startQuotaTimer();
+        this.applyForceMute();
+        this.emit();
+        return 'connected';
+      } catch {
+        const reason = lk.lastTokenReason;
+        try {
+          lk.leave();
+        } catch {
+          // ignora
+        }
+        if (this.destroyed || gen !== this.generation) return 'aborted';
+        if (reason === 'invalid' || reason === 'unauthorized' || reason === 'blocked') {
+          this.opts.cb.onError(
+            'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
+          );
+          return 'auth-error';
+        }
+        if (reason === 'not-configured') return 'not-configured';
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 800));
+          if (this.destroyed || gen !== this.generation) return 'aborted';
+          continue;
+        }
+        return 'transient';
+      }
+    }
+    return 'transient';
+  }
+
+  private async startPeerJs(gen: number): Promise<boolean> {
     const engine = new PeerJSEngine(
       this.opts.roomCode,
       this.opts.profile,
       this.opts.isHost,
       this.mediaCallbacks(),
+      this.opts.hostUid ?? this.learnedHostUid,
     );
+    engine.setAdminUids(this.adminUids, this.adminsKnown);
     await engine.start();
+    if (this.destroyed || gen !== this.generation) {
+      try { engine.leave(); } catch { /* ignora */ }
+      return false;
+    }
     this.media = engine;
     this.engine = 'peerjs';
+    this.applyForceMute();
     this.emit();
+    return true;
+  }
+
+  /**
+   * No modo compatível por falha transitória: tenta voltar ao
+   * LiveKit com backoff (20s/60s/180s) e para — sem loop. A troca
+   * preserva a cadeira (SeatStore) e o mute do dono/admin; a tela é
+   * avisada antes e depois, nunca é troca silenciosa.
+   */
+  private scheduleFallbackRetry(gen: number): void {
+    const delay = fallbackRetryDelay(this.fallbackAttempt);
+    if (delay === null) {
+      this.opts.cb.onNotice?.(
+        'Continuo no modo compatível. Saia e entre de novo na sala para tentar o modo principal outra vez.',
+      );
+      return;
+    }
+    if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
+    this.fallbackTimer = window.setTimeout(() => {
+      this.fallbackTimer = null;
+      void this.retryLiveKit(gen);
+    }, delay);
+  }
+
+  private async retryLiveKit(gen: number): Promise<void> {
+    if (this.destroyed || gen !== this.generation || this.engine !== 'peerjs' || this.switchingEngine) return;
+    this.switchingEngine = true;
+    this.fallbackAttempt += 1;
+    this.opts.cb.onNotice?.('Tentando voltar ao modo de voz principal…');
+    const wasOnStage = this.seats.mySeat !== null;
+    const old = this.media;
+    this.media = null;
+    try { old?.leave(); } catch { /* ignora */ }
+    await new Promise((r) => window.setTimeout(r, 350));
+    const result = this.destroyed || gen !== this.generation ? 'aborted' : await this.tryLiveKit(gen);
+    if (result === 'connected') {
+      this.opts.cb.onNotice?.('Voltei ao modo de voz principal.');
+      if (wasOnStage && this.seats.mySeat !== null) {
+        const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+        if (!ok) void this.seats.leaveSeat();
+        this.applyForceMute();
+      }
+      this.switchingEngine = false;
+      return;
+    }
+    this.switchingEngine = false;
+    if (result === 'aborted' || this.destroyed || gen !== this.generation) return;
+    if (result === 'auth-error') return;
+    const back = await this.startPeerJs(gen);
+    if (!back) return;
+    if (wasOnStage && this.seats.mySeat !== null) {
+      const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+      if (!ok) void this.seats.leaveSeat();
+      this.applyForceMute();
+    }
+    this.opts.cb.onNotice?.('O modo principal ainda não respondeu — continuo no modo compatível.');
+    this.scheduleFallbackRetry(gen);
   }
 
   leave(): void {
     this.destroyed = true;
+    this.generation += 1;
+    if (this.fallbackTimer !== null) {
+      window.clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
+    }
     const media = this.media;
     lastLeave = (async () => {
       try { this.seats.stop(); } catch { /* ignora */ }
@@ -198,95 +331,116 @@ class FallouVoiceSdk implements VoiceSdk {
 
   // ---------- assentos ----------
 
+  private get maxSeat(): number {
+    return Math.min(14, Math.max(1, this.seatCount) - 1);
+  }
+
+  /** Sobe no palco com a mídia; sem microfone, volta para a plateia. */
+  private async enterStageOrRollback(): Promise<void> {
+    const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+    if (!ok) {
+      this.opts.cb.onNotice?.(
+        'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
+      );
+      void this.seats.leaveSeat();
+      this.media?.leaveStage();
+      return;
+    }
+    this.applyForceMute();
+  }
+
   /**
-   * Pede para subir no palco. O host sobe direto (primeiro assento
-   * livre); a plateia entra na lista de pedidos do host.
+   * Pede para subir no palco. Sala aberta: qualquer um sobe direto na
+   * primeira cadeira livre destrancada; só-convidados: comum espera
+   * convite. Toque duplo durante a subida é ignorado (uma reivindicação
+   * por vez neste aparelho; entre aparelhos, quem perde a corrida da
+   * mesma cadeira é movido com aviso — ver resolveSeatRace).
    */
   async requestSeat(): Promise<void> {
-    // Imunidade do UID 1: o dono do app sobe direto em qualquer sala,
-    // sem aprovação do host e sem trava de cadeira (só não tira ninguém
-    // de uma cadeira ocupada — palco cheio continua palco cheio).
-    if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
-      const seat = !this.stageSeats().includes(0)
-        ? 0
-        : firstFreeSeat(
-            this.stageSeats(),
-            isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
-          );
-      if (seat === null) {
-        this.opts.cb.onStageDenied();
+    if (this.seatClaimInFlight) return;
+    this.seatClaimInFlight = true;
+    try {
+      // Imunidade do UID 1: sobe direto em qualquer sala, sem aprovação
+      // e sem trava de cadeira (só não tira ninguém de cadeira ocupada).
+      if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
+        const seat = !this.stageSeats().includes(0)
+          ? 0
+          : firstFreeSeat(
+              this.stageSeats(),
+              isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
+              this.maxSeat,
+            );
+        if (seat === null) {
+          this.opts.cb.onStageDenied();
+          return;
+        }
+        await this.seats.setMySeat(seat);
+        await this.enterStageOrRollback();
         return;
       }
-      await this.seats.setMySeat(seat);
-      const ok = (await this.media?.enterStage()) ?? false;
-      if (!ok) {
-        this.opts.cb.onNotice?.(
-          'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
-        );
-        void this.seats.leaveSeat();
+      if (this.inviteOnly && !this.canModerate) {
+        this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
+        return;
       }
-      return;
-    }
-    if (this.inviteOnly && !this.canModerate) {
-      this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
-      return;
-    }
-    // Sala aberta: qualquer um sobe direto, sem ordem nem aprovação.
-    const seat = firstFreeSeat(this.stageSeats(), this.canModerate ? [] : [...this.locked]);
-    if (seat === null) { this.opts.cb.onStageDenied(); return; }
-    await this.seats.setMySeat(seat);
-    const ok = (await this.media?.enterStage()) ?? false;
-    if (!ok) {
-      this.opts.cb.onNotice?.('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
-      void this.seats.leaveSeat();
+      const seat = firstFreeSeat(
+        this.stageSeats(),
+        this.canModerate ? [] : [...this.locked],
+        this.maxSeat,
+      );
+      if (seat === null) { this.opts.cb.onStageDenied(); return; }
+      await this.seats.setMySeat(seat);
+      await this.enterStageOrRollback();
+    } finally {
+      this.seatClaimInFlight = false;
     }
   }
 
   /**
-   * Senta numa cadeira específica (0-7). O host senta direto; quem já
-   * está no palco troca de cadeira direto; quem está na plateia pede
-   * aquele assento ao host (requested_seat). Tocar na própria cadeira
-   * desce do palco (leaveSeat).
+   * Senta numa cadeira específica dentro do tamanho da sala. Cadeira
+   * do dono só do dono/UID 1 (ou convite explícito deles); trancada
+   * barra comum; ocupada não é tomada. Quem já está no palco troca
+   * direto; plateia em sala só-convidados não sobe sem convite.
    */
   async takeSeat(seat: number): Promise<void> {
+    if (!isStageSeat(seat)) return;
+    if (seat > this.maxSeat) {
+      this.opts.cb.onNotice?.('Esta cadeira não existe nesta sala.');
+      return;
+    }
+    if (this.seats.mySeat === seat) return;
     if (this.stageSeats().includes(seat)) return;
     if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
       this.opts.cb.onNotice?.('A cadeira do dono é só do dono da sala.');
       return;
     }
     if (this.locked.has(seat) && !this.canModerate) {
-      this.opts.cb.onNotice?.('Este assento está trancado pelo host.');
+      this.opts.cb.onNotice?.('Este assento está trancado pelo dono ou admin da sala.');
       return;
     }
-    if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
-      const wasOnStage = this.lastMerged?.onStage ?? false;
-      await this.seats.setMySeat(seat);
-      if (!wasOnStage) {
-        const ok = (await this.media?.enterStage()) ?? false;
-        if (!ok) {
-          this.opts.cb.onNotice?.(
-            'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
-          );
-          void this.seats.leaveSeat();
+    if (this.seatClaimInFlight) return;
+    this.seatClaimInFlight = true;
+    try {
+      // Conferência fresca depois da trava: outro toque/aparelho pode
+      // ter sentado nesta cadeira enquanto eu decidia.
+      if (this.stageSeats().includes(seat) && this.seats.mySeat !== seat) {
+        const alt = firstFreeSeat(this.stageSeats(), this.canModerate ? [] : [...this.locked], this.maxSeat);
+        if (alt === null) {
+          this.opts.cb.onNotice?.('Alguém sentou nessa cadeira e o palco encheu. Você ficou na plateia.');
+          return;
         }
+        this.opts.cb.onNotice?.(`Alguém sentou nessa cadeira antes — você subiu na cadeira Nº${alt + 1}.`);
+        seat = alt;
       }
-      return;
-    }
-    // Já estou no palco: troco de cadeira direto (já fui aprovado).
-    if (this.seats.mySeat !== null) {
+      const wasOnStage = this.seats.mySeat !== null;
+      if (!wasOnStage && this.inviteOnly && !this.canModerate && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+        this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
+        return;
+      }
       await this.seats.setMySeat(seat);
-      return;
-    }
-    if (this.inviteOnly && !this.canModerate) {
-      this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
-      return;
-    }
-    // Sala aberta: sobe direto na cadeira tocada.
-    await this.seats.setMySeat(seat);
-    const ok = (await this.media?.enterStage()) ?? false;
-    if (!ok) {
-      this.opts.cb.onNotice?.('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
-      void this.seats.leaveSeat();
+      if (!wasOnStage) await this.enterStageOrRollback();
+      else this.applyForceMute();
+    } finally {
+      this.seatClaimInFlight = false;
     }
   }
 
@@ -301,24 +455,34 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   /**
-   * O host convida alguém da plateia para uma cadeira. O convidado
-   * decide aceitar ou recusar (o convite chega pelo Supabase e/ou pelo
-   * canal de dados do motor). `seat` = cadeira oferecida (null = primeira
-   * livre na hora de aceitar — vale também para a cadeira Nº1, do host).
+   * Dono/admin convida alguém da plateia para uma cadeira (o convidado
+   * decide). Cadeira do dono só o dono/UID 1 convidam para ela — a
+   * trava vale aqui, no SeatStore e de novo no aceite do convidado.
    */
   inviteToSeat(
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
   ): Promise<void> {
+    if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+      this.opts.cb.onNotice?.('A cadeira do dono só o dono da sala pode oferecer.');
+      return Promise.resolve();
+    }
     return this.seats.invite(target, seat);
   }
 
-  /** Aceito o convite do host (false = palco cheio, não deu para subir). */
+  /** Aceito o convite (conferido no SeatStore: poder, validade, cadeira). */
   async acceptSeatInvite(id: string): Promise<boolean> {
-    const seat = await this.seats.acceptInvite(id);
-    if (seat === null) {
-      this.opts.cb.onNotice?.('O palco está cheio no momento. Tente de novo mais tarde.');
+    const result = await this.seats.acceptInvite(id);
+    if (!result.ok) {
+      this.opts.cb.onNotice?.(
+        result.reason === 'full'
+          ? 'O palco está cheio no momento. Tente de novo mais tarde.'
+          : 'Este convite não vale mais. Peça um novo convite ao dono ou admin.',
+      );
       return false;
+    }
+    if (result.moved) {
+      this.opts.cb.onNotice?.(`A cadeira do convite já foi ocupada — você subiu na cadeira Nº${result.seat + 1}.`);
     }
     return true;
   }
@@ -338,17 +502,26 @@ class FallouVoiceSdk implements VoiceSdk {
 
   private moderator = false;
   setModerator(on: boolean): void { this.moderator = on; }
-  setRoomAdmins(uids: string[]): void {
+  setRoomAdmins(uids: string[], known = true): void {
+    this.adminUids = [...uids];
+    if (known) this.adminsKnown = true;
     this.moderator = uids.includes(this.opts.profile.uid);
-    this.media?.setAdminUids?.(uids);
+    this.media?.setAdminUids?.(uids, this.adminsKnown);
   }
   private inviteOnly = false;
   setInviteOnly(on: boolean): void { this.inviteOnly = on; }
+  setSeatCount(count: number): void {
+    if ([4, 8, 12, 15].includes(count)) this.seatCount = count;
+  }
+  setRoomMuted(uids: string[]): void {
+    this.roomMuted = new Set(uids.filter((u) => !isAppOwner(u)));
+    this.applyForceMute();
+  }
   private get canModerate(): boolean { return this.opts.isHost || this.moderator || isAppOwner(this.opts.profile.uid); }
 
   /** Cadeiras trancadas vindas do dono/admin (estado compartilhado). */
   setLockedSeats(seats: number[]): void {
-    const next = new Set(seats.filter((s) => Number.isInteger(s) && s >= 0 && s <= 14));
+    const next = new Set(seats.filter((s) => isStageSeat(s)));
     if (next.size === this.locked.size && [...next].every((s) => this.locked.has(s))) return;
     this.locked = next;
     saveLockedSeats(this.opts.roomCode, [...this.locked]);
@@ -356,9 +529,20 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   lockSeat(seat: number, locked: boolean): void {
-    if (!this.canModerate) return;
-    if (locked) this.locked.add(seat);
-    else this.locked.delete(seat);
+    if (!this.canModerate || !isStageSeat(seat)) return;
+    if (locked) {
+      // Trancar cadeira ocupada desce o ocupante de verdade (exceto
+      // UID 1, dono protegido e eu mesmo trancando minha cadeira).
+      const occupant = this.lastMerged?.peers.find(
+        (p) => p.meta.onStage && p.meta.seat === seat && p.meta.uid !== this.opts.profile.uid,
+      );
+      if (occupant && canModerateTarget(this.opts.profile.uid, occupant.meta.uid, this.authority())) {
+        this.removeFromStage(occupant.meta.peerId);
+      }
+      this.locked.add(seat);
+    } else {
+      this.locked.delete(seat);
+    }
     saveLockedSeats(this.opts.roomCode, [...this.locked]);
     this.emit();
   }
@@ -366,38 +550,69 @@ class FallouVoiceSdk implements VoiceSdk {
   // ---------- mídia ----------
 
   setMic(on: boolean): void {
+    // Mute do dono/admin não fura por aqui: só dono/admin desmuta
+    // (a tela avisa; aqui o microfone simplesmente continua desligado).
+    if (on && this.selfForceMuted) {
+      this.media?.setMic(false);
+      return;
+    }
     this.media?.setMic(on);
   }
 
-  setCam(on: boolean): void {
-    this.media?.setCam(on);
-  }
+  // Sala só de voz (lote 3): sem setCam/switchCamera no SDK — o
+  // telão de câmera de usuário foi aposentado; Cinema é só YouTube.
 
-  switchCamera(): Promise<void> {
-    return this.media?.switchCamera() ?? Promise.resolve();
-  }
-
-  /** O alvo é o dono do app? (imunidade do UID 1, camada do SDK) */
-  private targetIsOwner(peerId: string): boolean {
+  private targetUid(peerId: string): string | undefined {
     const peer =
       this.lastMerged?.peers.find((p) => p.meta.peerId === peerId) ??
       this.lastEngineSnap?.peers.find((p) => p.meta.peerId === peerId);
-    return isAppOwner(peer?.meta.uid) || peerId === 'fallou-1';
+    if (peer) return peer.meta.uid;
+    if (peerId === 'fallou-1') return '1';
+    const m = /^fallou-(\d+)$/.exec(peerId);
+    return m?.[1];
+  }
+
+  /**
+   * Posso moderar este alvo? UID 1 nunca; dono da sala só pelo UID 1;
+   * admin modera comum (e outro admin), dono modera todos menos UID 1.
+   */
+  private canModeratePeer(peerId: string): boolean {
+    const uid = this.targetUid(peerId);
+    if (!uid) return false;
+    if (this.opts.isHost && !isAppOwner(uid) && uid !== this.opts.profile.uid) return true;
+    return canModerateTarget(this.opts.profile.uid, uid, this.authority());
   }
 
   hostMute(peerId: string): void {
-    if (!this.canModerate || this.targetIsOwner(peerId)) return;
+    if (!this.canModeratePeer(peerId)) return;
     this.media?.hostMute(peerId);
   }
 
   hostKick(peerId: string): void {
-    if (!this.canModerate || this.targetIsOwner(peerId)) return;
+    if (!this.canModeratePeer(peerId)) return;
+    const uid = this.targetUid(peerId);
     this.media?.hostKick(peerId);
+    if (uid) this.clearSeatOf(uid);
   }
 
   removeFromStage(peerId: string): void {
-    if (!this.canModerate || this.targetIsOwner(peerId)) return;
+    if (!this.canModeratePeer(peerId)) return;
+    const uid = this.targetUid(peerId);
     this.media?.removeFromStage(peerId);
+    if (uid) this.clearSeatOf(uid);
+  }
+
+  /**
+   * Limpa a cadeira de quem desceu/foi expulso para todo mundo: sinal
+   * imediato (salas só locais) + banco com respiro, para a própria
+   * pessoa limpar a linha dela primeiro e o reparo dela não brigar
+   * com a limpeza do moderador.
+   */
+  private clearSeatOf(uid: string): void {
+    this.media?.sendSeatSignal({ type: 'seat-cleared', uid });
+    window.setTimeout(() => {
+      if (!this.destroyed) void this.seats.setSeatRemote(uid, null);
+    }, 600);
   }
 
   sendChat(text: string): void {
@@ -444,15 +659,35 @@ class FallouVoiceSdk implements VoiceSdk {
   private mediaCallbacks(): MediaEngineCallbacks {
     return {
       onSnapshot: (snap) => {
+        if (this.destroyed) return;
         this.lastEngineSnap = snap;
+        const hostPeer = snap.peers.find((p) => p.meta.isHost);
+        if (hostPeer && !this.learnedHostUid) {
+          this.learnedHostUid = hostPeer.meta.uid;
+          this.media?.setHostUid?.(hostPeer.meta.uid);
+        }
         this.seats.pruneToPresent(new Set(snap.peers.map((p) => p.meta.uid)));
         this.syncSeatsFromEngine(snap);
         this.guardMySeat(snap);
         this.emit();
+        this.resolveSeatRace();
       },
       onError: (msg) => this.opts.cb.onError(msg),
       onKicked: () => {
-        if (!isAppOwner(this.opts.profile.uid)) this.opts.cb.onKicked();
+        if (isAppOwner(this.opts.profile.uid)) return;
+        // Expulso sai de verdade: motor desconecta e a cadeira/presença
+        // limpa na origem antes de a tela mostrar o aviso — nada de
+        // continuar ouvindo/falando por trás da tela de erro.
+        const media = this.media;
+        this.media = null;
+        this.destroyed = true;
+        this.generation += 1;
+        if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
+        try { this.seats.stop(); } catch { /* ignora */ }
+        try { media?.leave(); } catch { /* ignora */ }
+        this.stopQuotaTimer();
+        clearLiveKitToken(this.opts.roomCode);
+        this.opts.cb.onKicked();
       },
       onGift: (event) => this.opts.cb.onGift(event),
       onReaction: (event) => this.opts.cb.onReaction?.(event),
@@ -482,9 +717,30 @@ class FallouVoiceSdk implements VoiceSdk {
         this.seats.handleSignal(msg);
       },
       onDisconnected: () => {
-        this.opts.cb.onError(
-          'A conexão de voz caiu. Entre na sala de novo — se o problema continuar, o app usa o modo compatível.',
+        // LiveKit caiu no meio da sala: cai para o compatível COM aviso
+        // e volta programada com backoff — nunca divide em silêncio.
+        if (this.destroyed || this.switchingEngine || this.engine !== 'livekit') return;
+        const gen = this.generation;
+        this.opts.cb.onNotice?.(
+          'A conexão principal de voz caiu — usando o modo compatível por enquanto. Vou tentar voltar sozinho.',
         );
+        void (async () => {
+          this.switchingEngine = true;
+          const wasOnStage = this.seats.mySeat !== null;
+          const old = this.media;
+          this.media = null;
+          try { old?.leave(); } catch { /* ignora */ }
+          this.stopQuotaTimer();
+          const ok = await this.startPeerJs(gen);
+          this.switchingEngine = false;
+          if (!ok || this.destroyed || gen !== this.generation) return;
+          if (wasOnStage && this.seats.mySeat !== null) {
+            const entered = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+            if (!entered) void this.seats.leaveSeat();
+            this.applyForceMute();
+          }
+          this.scheduleFallbackRetry(gen);
+        })();
       },
     };
   }
@@ -501,7 +757,9 @@ class FallouVoiceSdk implements VoiceSdk {
         'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
       );
       void this.seats.leaveSeat();
+      return;
     }
+    this.applyForceMute();
   }
 
   private seatRecoveryAt = 0;
@@ -529,6 +787,7 @@ class FallouVoiceSdk implements VoiceSdk {
     void this.media
       .enterStage()
       .catch(() => false)
+      .then(() => this.applyForceMute())
       .finally(() => {
         this.seatRecovering = false;
       });
@@ -556,8 +815,58 @@ class FallouVoiceSdk implements VoiceSdk {
 
   private stageSeats(): number[] {
     const snap = this.lastMerged ?? this.lastEngineSnap;
-    if (!snap) return [];
-    return snap.peers.filter((p) => p.meta.seat < 15).map((p) => p.meta.seat);
+    const fromSnap = snap
+      ? snap.peers.filter((p) => p.meta.onStage && isStageSeat(p.meta.seat)).map((p) => p.meta.seat)
+      : [];
+    // União com o SeatStore (banco/sinais): snapshot atrasado não
+    // libera cadeira que o banco já sabe ocupada.
+    return [...new Set([...fromSnap, ...this.seats.occupiedSeatList()])];
+  }
+
+  /**
+   * Dois toques simultâneos na mesma cadeira: os dois aparelhos veem
+   * a duplicidade no snapshot e calculam o mesmo perdedor (UID maior;
+   * UID 1 e dono na cadeira dele nunca perdem). Quem perde vai para
+   * outra cadeira livre ou para a plateia, com aviso — nunca os dois
+   * sentados na mesma cadeira.
+   */
+  private resolveSeatRace(): void {
+    if (this.destroyed || this.resolvingSeatRace || this.seats.mySeat === null) return;
+    const snap = this.lastMerged;
+    if (!snap) return;
+    const mySeat = this.seats.mySeat;
+    const rival = snap.peers.find(
+      (p) => p.meta.uid !== this.opts.profile.uid && p.meta.onStage && p.meta.seat === mySeat,
+    );
+    if (!rival) return;
+    const loser = seatRaceLoser(
+      this.opts.profile.uid,
+      rival.meta.uid,
+      mySeat,
+      this.authority().hostUid,
+    );
+    if (loser !== this.opts.profile.uid) return;
+    this.resolvingSeatRace = true;
+    void (async () => {
+      try {
+        const occupied = this.stageSeats().filter((seat) => seat !== mySeat);
+        const alt = firstFreeSeat(
+          [...occupied, mySeat],
+          this.canModerate ? [] : [...this.locked],
+          this.maxSeat,
+        );
+        if (alt === null) {
+          this.opts.cb.onNotice?.('Alguém sentou na sua cadeira ao mesmo tempo e o palco encheu. Você voltou para a plateia.');
+          this.leaveSeat();
+          return;
+        }
+        await this.seats.setMySeat(alt);
+        this.applyForceMute();
+        this.opts.cb.onNotice?.(`Alguém sentou na sua cadeira ao mesmo tempo — você foi para a cadeira Nº${alt + 1}.`);
+      } finally {
+        window.setTimeout(() => { this.resolvingSeatRace = false; }, 1500);
+      }
+    })();
   }
 
   private startQuotaTimer(): void {

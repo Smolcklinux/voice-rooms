@@ -104,6 +104,15 @@ export const KEYS = {
   /** Consentimento SEPARADO para marketing (LGPD): { granted, at }.
    * Padrão: não concedido. Não confundir com notificações do serviço. */
   marketingConsent: 'fallou.privacy.marketingConsent.v1',
+  /** Pet de personalidade DESTA conta (antes era chave global e vazava
+   * entre contas no mesmo aparelho). */
+  myPet: 'fallou.myPet',
+  /** Pet de exibição do Estúdio, por conta. */
+  petDisplay: 'fallou.petDisplay',
+  /** Aura do pet (id do pet da aura), por conta. */
+  petAura: 'fallou.petAura',
+  /** Validade local do selo Fallou Star, por conta. */
+  inviteStarUntil: 'fallou.invite.starUntil',
 } as const;
 
 /**
@@ -149,6 +158,10 @@ const SCOPED_KEYS = new Set<string>([
   KEYS.feedback,
   KEYS.photoRemovalAck,
   KEYS.marketingConsent,
+  KEYS.myPet,
+  KEYS.petDisplay,
+  KEYS.petAura,
+  KEYS.inviteStarUntil,
 ]);
 
 const LEGACY_OWNER_KEY = 'fallou.localDataOwner.v1';

@@ -11,6 +11,7 @@ import {
   isFollower,
   isFollowing,
   isFriend,
+  deleteOwnMoment,
   listMoments,
   loadAccessories,
   loadFollows,
@@ -95,6 +96,8 @@ export default function UserProfile({
   const [room, setRoom] = useState<RoomInfo | null>(null);
   const [gifts, setGifts] = useState<ReceivedGift[]>([]);
   const [subTab, setSubTab] = useState<'profile' | 'moments'>('profile');
+  /** Momento meu aguardando confirmação de apagar (igual ao feed). */
+  const [confirmDeleteMoment, setConfirmDeleteMoment] = useState<string | null>(null);
   const [coverIdx, setCoverIdx] = useState(0);
   const [editingCover, setEditingCover] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
@@ -223,6 +226,19 @@ export default function UserProfile({
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, me.uid);
     setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
+  };
+
+  // Apagar momento meu da lista do perfil, igual ao feed (Momento):
+  // lixeira, confirmação e aviso honesto se a nuvem não confirmar.
+  const deleteMoment = async (m: MomentPost) => {
+    setConfirmDeleteMoment(null);
+    const { cloudDeleted } = await deleteOwnMoment(m, me.uid);
+    setMoments((cur) => cur.filter((x) => x.id !== m.id));
+    showToast(
+      cloudDeleted
+        ? 'Momento apagado.'
+        : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.',
+    );
   };
 
   const confirmName = () => {
@@ -684,7 +700,36 @@ export default function UserProfile({
             )}
             {moments.map((m) => (
               <article key={m.id} className="rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-                <p className="text-xs text-faint/60">{timeAgo(m.at)}</p>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs text-faint/60">{timeAgo(m.at)}</p>
+                  {isMe && m.uid === me.uid && (
+                    <button
+                      onClick={() => setConfirmDeleteMoment((cur) => (cur === m.id ? null : m.id))}
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-paper/10"
+                      aria-label="Apagar meu momento"
+                      data-testid={`perfil-momento-delete-${m.id}`}
+                    >
+                      <Icon name="trash" size={17} />
+                    </button>
+                  )}
+                </div>
+                {isMe && confirmDeleteMoment === m.id && (
+                  <div className="mt-3 flex items-center gap-2 rounded-2xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
+                    <p className="flex-1 text-sm font-bold text-paper">Apagar este momento?</p>
+                    <button
+                      onClick={() => setConfirmDeleteMoment(null)}
+                      className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-bold text-paper active:scale-95"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      onClick={() => void deleteMoment(m)}
+                      className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-bold text-white active:scale-95"
+                    >
+                      Apagar
+                    </button>
+                  </div>
+                )}
                 <p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{m.text}</p>
                 {m.imageUrl && (
                   <img src={m.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" />

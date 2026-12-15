@@ -57,7 +57,13 @@ export default function CompleteProfile({
     setPhotoUrl(avatarImageUrl(result.url));
   };
 
+  const genderLocked = Boolean(profile.gender);
   const save = () => {
+    if (photoUploading) {
+      setError('Espera a foto terminar de enviar para continuar.');
+      return;
+    }
+    if (busy) return;
     const nm = name.trim();
     if (nm.length < 2) {
       setError('Digite seu nome de usuário (mínimo 2 letras).');
@@ -84,7 +90,9 @@ export default function CompleteProfile({
       return;
     }
     setBusy(true);
-    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender, age: n, birthDate, country, bio: bio.trim().slice(0, 140) || undefined, avatarUrl: photoUrl });
+    // Gênero já escolhido no cadastro nunca muda aqui, mesmo que o
+    // estado local tenha sido alterado de alguma forma.
+    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender: profile.gender ?? gender, age: n, birthDate, country, bio: bio.trim().slice(0, 140) || undefined, avatarUrl: photoUrl });
   };
 
   return (
@@ -166,9 +174,12 @@ export default function CompleteProfile({
         )}
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
-          Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
+          Gênero{' '}
+          <span className="font-normal">
+            {genderLocked ? '(escolhido no cadastro — não pode ser alterado)' : '(obrigatório — não pode ser alterado depois)'}
+          </span>
         </label>
-        <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" />
+        <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" disabled={genderLocked} />
 
         <label className="mt-5 block text-xs font-bold text-faint/70">
           Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
@@ -203,10 +214,10 @@ export default function CompleteProfile({
         <button
           data-testid="complete-save"
           onClick={save}
-          disabled={busy}
+          disabled={busy || photoUploading}
           className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
         >
-          {busy ? 'Salvando...' : 'Salvar e entrar'}
+          {photoUploading ? 'Enviando foto...' : busy ? 'Salvando...' : 'Salvar e entrar'}
         </button>
         <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
           Seus dados ficam guardados no seu perfil.

@@ -4,10 +4,12 @@ import type { MediaConnection } from 'peerjs';
 /**
  * Chamada de voz 1 a 1 (item 8) — voz direta entre dois usuários via PeerJS.
  *
- * Como funciona: cada usuário logado mantém um Peer persistente enquanto
- * o app está aberto (id `fallou-call-<uid>`, diferente do Peer da sala,
- * que é por sala — nunca há conflito de id). O peer id fica no perfil
- * (coluna `peer_id`, migração 005_voice.sql) para o outro lado achar.
+ * Como funciona: cada usuário logado mantém um Peer enquanto o app
+ * está aberto (id `fallou-call-<uid>-<aleatório por sessão>`,
+ * diferente do Peer da sala — nunca há conflito de id). O peer id
+ * fica no perfil (coluna `peer_id`, migração 005_voice.sql) para o
+ * outro lado achar: descoberta pela nuvem, então o id não precisa
+ * ser previsível nem ocupável antes por um impostor (lote 3).
  * Sem peer id (usuário nunca abriu o app com a chamada ligada, ou sem
  * Supabase), quem liga vê "usuário offline" — nunca simula atendimento.
  *
@@ -35,9 +37,22 @@ export function requestCall(c: CallTarget): void {
   handler?.(c);
 }
 
-/** Id do Peer persistente de chamadas de um usuário. */
+/**
+ * Id do Peer de chamadas: UID + sufixo aleatório por sessão.
+ * Quem liga descobre o id atual pela nuvem (profiles.peer_id);
+ * quem recebe confere o UID embutido no peer da conexão.
+ * LIMITE FASE 2: sem autenticação no PeerJS, um cliente modificado
+ * ainda gera id com UID alheio — fechar exige token assinado.
+ */
 export function callPeerId(uid: string): string {
-  return `fallou-call-${uid}`;
+  const rand = Math.random().toString(36).slice(2, 12) + Math.random().toString(36).slice(2, 12);
+  return `fallou-call-${uid}-${rand}`;
+}
+
+/** UID embutido num peerId de chamada (formato novo ou antigo). */
+export function uidFromCallPeerId(peerId: string): string | null {
+  const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+  return m ? m[1] : null;
 }
 
 export function createCallPeer(uid: string): Peer {

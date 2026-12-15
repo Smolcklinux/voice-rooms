@@ -24,14 +24,16 @@ const cloud = read('src/lib/cloudinary.ts');
 assert.match(cloud, /\/api\/upload-sign/, 'cliente pede assinatura ao servidor');
 assert.doesNotMatch(cloud, /API_SECRET|api_secret/, 'secret nunca no cliente');
 
-// P1b: CSP em modo observação (não quebra nada ainda)
+// P1b: CSP imposto (2026-12-14; antes era só Report-Only)
 const vercel = JSON.parse(read('vercel.json'));
 const headers = vercel.headers[0].headers;
-const csp = headers.find((h) => h.key === 'Content-Security-Policy-Report-Only');
-assert.ok(csp, 'CSP Report-Only presente');
+const csp = headers.find((h) => h.key === 'Content-Security-Policy');
+assert.ok(csp, 'CSP imposto presente');
 assert.match(csp.value, /default-src 'self'/);
 assert.match(csp.value, /object-src 'none'/);
 assert.match(csp.value, /frame-ancestors 'none'/);
+assert.doesNotMatch(csp.value, /script-src[^;]*'unsafe-inline'/, 'script sem unsafe-inline');
+assert.doesNotMatch(csp.value, /'unsafe-eval'/, 'sem unsafe-eval');
 
 console.log('security-containment: OK');
 
@@ -86,7 +88,7 @@ const wire = read('src/lib/wireGuard.ts');
 assert.match(wire, /sanitizeCustomMessage/, 'custom da sala é sanitizado');
 assert.match(wire, /YOUTUBE_ID_RE/, 'videoId do YouTube validado');
 const roomView = read('src/components/RoomView.tsx');
-assert.match(roomView, /senderIsRoomAdmin/, 'custom privilegiado exige dono/admin da sala');
+assert.match(roomView, /isCustomSenderAuthorized\(msg\.kind, senderUid/, 'custom privilegiado exige dono/admin da sala (lote 2: wireGuard/roomModeration)');
 const cinemaPlayer = read('src/components/CinemaPlayer.tsx');
 assert.match(cinemaPlayer, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
 assert.doesNotMatch(cinemaPlayer, /youtube\.com\/iframe_api/, 'cinema não carrega script externo do YouTube');
@@ -130,4 +132,55 @@ console.log('fix-ban-painel: OK');
   assert.match(m041, /frame-oficial' and actor_uid <> 1/, 'Oficial continua só do UID 1');
   assert.ok(existsSync('supabase/migrations/041_molduras_tematicas_rollback.sql'), 'rollback 041 existe');
   console.log('molduras temáticas: OK');
+}
+
+// Dados pessoais (migração 048, 2026-12-14): email/birth_date fechados,
+// push/reports/remarks/blocked sem leitura pública, room_members sem
+// escrita alheia vinculada, token LiveKit ouvinte sem canPublish.
+{
+  const m048 = read('supabase/migrations/048_dados_pessoais.sql');
+  assert.ok(m048, 'migração 048 existe');
+  assert.ok(existsSync('supabase/migrations/048_dados_pessoais_rollback.sql'), 'rollback 048 existe');
+  assert.match(m048, /revoke select on public\.profiles from anon, authenticated/);
+  const grantBlock = m048.slice(m048.indexOf('grant select ('), m048.indexOf(') on public.profiles'));
+  assert.doesNotMatch(grantBlock, /\bemail\b/, 'email fora das colunas públicas');
+  assert.doesNotMatch(grantBlock, /birth_date/, 'birth_date fora das colunas públicas');
+  assert.match(m048, /create or replace view public\.profiles_public/);
+  assert.match(m048, /revoke select, insert, update, delete\s+on public\.push_subscriptions/);
+  assert.match(m048, /revoke select, insert, update, delete\s+on public\.user_remarks/);
+  assert.match(m048, /revoke select, delete on public\.blocked_users/);
+  assert.match(m048, /falou_is_verified_staff\(50\)/, 'reports só staff verificada');
+  assert.match(m048, /revoke update, delete on public\.reports/);
+  assert.match(m048, /falou_can_write_room_member\(room_id, uid\)/, 'room_members sem escrita alheia');
+  for (const fn of ['profile_by_session_email','my_cloud_profile','profile_uid_collision',
+    'admin_profile_has_email','profile_public_age','save_push_subscription',
+    'my_blocked_uids','is_blocked','my_remarks','save_remark']) {
+    assert.match(m048, new RegExp(`function public\\.${fn}\\(`), `RPC ${fn} existe`);
+  }
+  assert.doesNotMatch(m048, /grant execute on function public\.my_cloud_profile\(\) to anon/,
+    'perfil completo só com sessão');
+  assert.doesNotMatch(m048, /drop table|delete from public\.profiles/i, '048 não apaga dados');
+
+  const db048 = read('src/lib/db.ts');
+  assert.doesNotMatch(db048, /PROFILE_COLUMNS =\s*\n?\s*'[^']*email/, 'lista pública sem email');
+  assert.match(db048, /rpc\('profile_by_session_email'\)/);
+  assert.match(db048, /rpc\('my_cloud_profile'\)/);
+  assert.match(db048, /rpc\('save_push_subscription'/);
+  assert.doesNotMatch(db048, /export async function listPushSubscriptions/,
+    'cliente não lista inscrição push de terceiro');
+  const pushClient = read('src/lib/push.ts');
+  assert.doesNotMatch(pushClient, /listPushSubscriptions/, 'push do cliente sem ler inscrição alheia');
+  assert.match(pushClient, /targetUid/, 'push manda só o UID do destinatário');
+  const pushApi = read('api/push.ts');
+  assert.match(pushApi, /SUPABASE_SERVICE_ROLE_KEY/, 'push lê inscrição só no servidor');
+
+  const lk = read('api/livekit-token.ts');
+  assert.match(lk, /stage-grant/, 'palco libera publicação pelo servidor');
+  assert.match(lk, /updateParticipant/, 'permissão ajustada no participante conectado');
+  assert.match(lk, /canPublish: publish/, 'token nasce ouvinte sem cadeira/dono/admin');
+  assert.doesNotMatch(lk, /TrackSource\.CAMERA/, 'sem publicação de câmera do usuário');
+  assert.match(lk, /SUPABASE_SERVICE_ROLE_KEY/);
+  const engine = read('src/lib/voice-sdk/engine-livekit.ts');
+  assert.match(engine, /requestStagePermission/, 'cliente pede o palco ao servidor');
+  console.log('dados-pessoais-048: OK');
 }

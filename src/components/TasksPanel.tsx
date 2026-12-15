@@ -11,7 +11,8 @@ import {
   type DayProgress,
 } from '../lib/social';
 import { Icon } from './icons';
-import { TASK_GOLD, cappedGoldReward, goldEarnRemaining } from '../lib/economy';
+import { TASK_GOLD, cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining } from '../lib/economy';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 import CurrencyIcon from './CurrencyIcon';
 
 interface TaskDef {
@@ -85,7 +86,8 @@ const BONUS: TaskDef[] = [
     title: 'Gastar cristais',
     desc: 'Gastar cristais dá exp — 1 XP a cada 10 cristais, até 50 XP por dia',
     goal: 500,
-    get: (p) => p.crystalsSpentToday,
+    // Gasto real de hoje (presente, loja, troca) vem do extrato.
+    get: (p) => Math.max(p.crystalsSpentToday, crystalsSpentTodayCount()),
     format: (v, g) => `${Math.min(v, g)}/${g} cristais`,
     hearts: 0,
     xp: 50,
@@ -105,11 +107,12 @@ export default function TasksPanel({
   onClose,
 }: {
   profile: Profile;
-  onAwardXp: (n: number) => void;
+  onAwardXp: (n: number) => number | null;
   onClose: () => void;
 }) {
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
   const [toast, showToast] = useToast();
+  const [party, setParty] = useState<CelebrationData | null>(null);
   void profile;
 
 
@@ -119,17 +122,34 @@ export default function TasksPanel({
     if (!claimTask(t.id)) return;
     let next = loadDayProgress();
     // Economia: tarefa paga ouro de jogo, com teto diário anti-farm.
-    const goldReward = cappedGoldReward(TASK_GOLD[t.id] ?? 0);
+    const goldWanted = TASK_GOLD[t.id] ?? 0;
+    const goldReward = cappedGoldReward(goldWanted);
     if (goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
     if (t.hearts > 0) next = addHearts(t.hearts);
-    if (t.xp > 0) onAwardXp(t.xp);
+    const leveledUpTo = t.xp > 0 ? onAwardXp(t.xp) : null;
     setProgress(next);
-    showToast(
-      goldReward > 0
-        ? `+${goldReward} ouros e +${t.xp} XP`
-        : t.hearts > 0
-          ? `+${t.hearts} corações e +${t.xp} XP`
-          : `+${t.xp} XP`,
+    const parts = [
+      goldReward > 0 ? `+${goldReward} ouros` : '',
+      t.hearts > 0 ? `+${t.hearts} corações` : '',
+      `+${t.xp} XP`,
+    ].filter(Boolean);
+    // Teto de ouros cortou a recompensa: avisa em vez de fingir o valor cheio.
+    const capNote =
+      goldWanted > goldReward
+        ? ` (ouro cortado pelo teto diário de 300 — entrou ${goldReward} de ${goldWanted})`
+        : '';
+    showToast(`${parts.join(' e ')}${capNote}`);
+    const cycleDone = !progress.rewardsGranted && next.rewardsGranted;
+    // Subiu de nível: o App já celebra (estrela) — não empilha outra.
+    if (leveledUpTo) return;
+    setParty(
+      celebration(
+        cycleDone ? 'crystal' : goldReward > 0 ? 'gold' : 'heart',
+        cycleDone ? 'Ciclo completo!' : 'Tarefa resgatada!',
+        cycleDone
+          ? 'Você ganhou 1 vale de Match de Voz e 50 cristais.'
+          : `${t.title}: ${parts.join(', ')}.${capNote}`,
+      ),
     );
   };
 
@@ -270,6 +290,7 @@ export default function TasksPanel({
           {toast}
         </div>
       )}
+      <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );
 }

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
-import { deleteRoom, fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
+import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db';
 import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
@@ -15,12 +15,13 @@ import Pet from './Pet';
 // paga esse peso (otimização do bundle, fatia B).
 const Ludo = lazy(() => import('./Ludo'));
 
-type PartyCategory = 'em-alta' | 'musica' | 'bate-papo' | 'ludo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
+type PartyCategory = 'em-alta' | 'musica' | 'bate-papo' | 'jogos' | 'ludo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
 
 const PARTY_CATEGORIES: { key: PartyCategory; label: string; icon: IconName; topic?: string }[] = [
   { key: 'em-alta', label: 'Em Alta', icon: 'flame' },
   { key: 'musica', label: 'Música', icon: 'music', topic: 'Música' },
   { key: 'bate-papo', label: 'Bate-papo', icon: 'chat', topic: 'Bate-papo' },
+  { key: 'jogos', label: 'Jogos', icon: 'gamepad', topic: 'Jogos' },
   { key: 'ludo', label: 'Ludo', icon: 'dice' },
   { key: 'cinema', label: 'Cinema', icon: 'film', topic: 'Filmes' },
   { key: 'karaoke', label: 'Karaokê', icon: 'mic', topic: 'Karaokê' },
@@ -39,7 +40,12 @@ function topicIcon(topic: string): IconName {
  * da interface; a fórmula é explicada no rodapé da lista.
  */
 function heatScore(room: RoomInfo, giftTotal: number): number {
-  return giftTotal + (room.participants ?? 1) * 25;
+  return giftTotal + (room.participants ?? 0) * 25;
+}
+
+/** Busca sem sensibilidade a acento/caixa: "musica" acha "Música". */
+export function foldSearchText(value: string): string {
+  return value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 }
 
 function formatHeat(value: number): string {
@@ -153,6 +159,15 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let pollId: number | undefined;
+    // Segurança: mesmo com Realtime, confere a cada 30 s (presença velha
+    // expira sem gerar evento) e ao voltar para a aba.
+    const safetyPoll = window.setInterval(() => {
+      if (!document.hidden) void load(true);
+    }, 30000);
+    const onVisible = () => {
+      if (!document.hidden) void load(true);
+    };
+    document.addEventListener('visibilitychange', onVisible);
     const fallbackTimer = window.setTimeout(() => {
       pollId = window.setInterval(() => void load(true), 5000);
     }, 3000);
@@ -167,6 +182,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     );
     return () => {
       window.clearTimeout(fallbackTimer);
+      window.clearInterval(safetyPoll);
+      document.removeEventListener('visibilitychange', onVisible);
       if (pollId !== undefined) window.clearInterval(pollId);
       unsubscribe();
     };
@@ -196,15 +213,21 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     setShowCreate(true);
   };
 
-  const deleteMyRoom = async () => {
+  const resetMyRoom = async () => {
     const room = showMyRoom;
     if (!room) return;
-    await deleteRoom(room.code, profile.uid);
-    clearMyRoom();
-    setMyRoomOnline(null);
+    const { room: reset, cloudSaved } = await resetRoom(room, profile.uid);
+    // A sala continua sendo sua, com o mesmo ID e a mesma privacidade —
+    // só as configurações voltam ao padrão.
+    saveMyRoom(reset.code);
+    setMyRoomOnline(reset);
     setShowMyRoom(null);
-    setRooms((cur) => cur.filter((r) => r.code !== room.code));
-    showToast('Sala excluída. Você pode criar outra.');
+    setRooms((cur) => [reset, ...cur.filter((r) => r.code !== reset.code)]);
+    showToast(
+      cloudSaved
+        ? `Configurações resetadas. O ID ${reset.code} e a privacidade (${reset.isPrivate ? 'privada' : 'pública'}) foram mantidos.`
+        : 'Reset salvo só neste aparelho — a nuvem não respondeu. Confira a internet e tente de novo.',
+    );
   };
 
   const createRoom = async () => {
@@ -225,7 +248,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       hostName: profile.name,
       hostUid: profile.uid,
       createdAt: Date.now(),
-      participants: 1,
+      participants: 0,
       language: roomLanguage,
       vibe: roomVibe,
     };
@@ -244,7 +267,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     }
     if (created.existing) {
       setShowMyRoom(created.room);
-      showToast('Você já tem uma sala — entre nela ou exclua para criar outra.');
+      showToast('Você já tem uma sala — entre nela ou resete as configurações.');
       return;
     }
     onJoin(created.room, true);
@@ -272,20 +295,24 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     // Salas de quem eu bloqueei não aparecem; sala privada só aparece
     // para o dono (as locais de outra conta neste aparelho ficam fora).
     .filter((r) => !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
-    .filter(
-      (r) =>
-        (r.name.toLowerCase().includes(search.toLowerCase()) ||
-          r.topic.toLowerCase().includes(search.toLowerCase())) &&
-        (filterInterest === 'Todas' || r.topic === filterInterest),
-    )
+    .filter((r) => {
+      const q = foldSearchText(search);
+      const matchesSearch =
+        !q ||
+        foldSearchText(r.name).includes(q) ||
+        foldSearchText(r.topic).includes(q) ||
+        foldSearchText(r.hostName).includes(q) ||
+        foldSearchText(r.code).includes(q);
+      return matchesSearch && (filterInterest === 'Todas' || r.topic === filterInterest);
+    })
     .sort((a, b) => {
       if (sortFilter === 'novatos') return b.createdAt - a.createdAt;
       if (sortFilter === 'riqueza') {
         const ta = (a.dbId ? giftTotals.get(a.dbId)?.total : 0) ?? 0;
         const tb = (b.dbId ? giftTotals.get(b.dbId)?.total : 0) ?? 0;
-        return tb - ta || (b.participants ?? 1) - (a.participants ?? 1);
+        return tb - ta || (b.participants ?? 0) - (a.participants ?? 0);
       }
-      return (b.participants ?? 1) - (a.participants ?? 1) || b.createdAt - a.createdAt;
+      return (b.participants ?? 0) - (a.participants ?? 0) || b.createdAt - a.createdAt;
     });
 
   const countryCode = (lang?: Language): string =>
@@ -300,7 +327,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   // Fallou 2026: a sala mais quente vira destaque oficial no topo.
   const featured =
-    !search && filterInterest === 'Todas' && filtered.length > 1 ? filtered[0] : null;
+    !search && filterInterest === 'Todas' && filtered.length > 1 && (filtered[0].participants ?? 0) > 0
+      ? filtered[0]
+      : null;
   const gridRooms = featured ? filtered.slice(1) : filtered;
 
   return (
@@ -357,7 +386,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar sala por nome ou tema..."
+              placeholder="Buscar sala, tema, host ou código..."
               className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-faint/40"
             />
           </div>
@@ -410,17 +439,6 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             >
               <Ludo />
             </Suspense>
-            <div className="tab-card mt-3 flex items-center gap-3 rounded-3xl px-4 py-4">
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-paper/10 text-mist">
-                <Icon name="gamepad" size={22} />
-              </span>
-              <div>
-                <p className="font-bold text-paper">Mais jogos a caminho</p>
-                <p className="text-sm text-faint/60">
-                  Damas, quiz e outros jogos chegam nas próximas partes.
-                </p>
-              </div>
-            </div>
           </div>
         ) : (
           <>
@@ -467,7 +485,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             </div>
 
             {/* cartões de sala */}
-            <h2 className="mt-6 text-base font-bold text-mist">Salas ao vivo</h2>
+            <h2 className="mt-6 text-base font-bold text-mist">Salas</h2>
             {loading ? (
               <SkeletonGrid cards={4} />
             ) : filtered.length === 0 ? (
@@ -475,9 +493,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 <div className="mx-auto flex justify-center">
                   <Pet size={88} />
                 </div>
-                <p className="mt-3 font-bold text-paper">Nenhuma sala por aqui ainda</p>
+                <p className="mt-3 font-bold text-paper">
+                  {search ? 'Nenhuma sala encontrada' : 'Nenhuma sala por aqui ainda'}
+                </p>
                 <p className="mt-1 text-sm text-faint/60">
-                  Crie a primeira sala e chame seus amigos com o código.
+                  {search
+                    ? 'Confira a busca ou entre direto com o código da sala.'
+                    : 'Crie a primeira sala e chame seus amigos com o código.'}
                 </p>
               </div>
             ) : (
@@ -514,7 +536,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                     </span>
                     <span className="flex items-center gap-1 text-voicecyan">
                       <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
-                      {(featured.participants ?? 1).toLocaleString('pt-BR')} ouvindo agora
+                      {(featured.participants ?? 0).toLocaleString('pt-BR')} ouvindo agora
                     </span>
                   </p>
                   <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-gradient-to-r from-brand to-branddeep px-4 py-2 text-sm font-black text-white shadow-[0_8px_24px_rgba(124,58,237,0.45)]">
@@ -549,8 +571,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                         </span>
                       )}
                       <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-bold text-paper">
-                        <span className="h-1.5 w-1.5 rounded-full bg-paper/80" />
-                        {(room.participants ?? 1).toLocaleString('pt-BR')} ouvindo
+                        {(room.participants ?? 0) > 0 ? (
+                          <>
+                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
+                            {(room.participants ?? 0).toLocaleString('pt-BR')} ouvindo agora
+                          </>
+                        ) : (
+                          'Ninguém agora'
+                        )}
                       </span>
                     </div>
                     <div className="px-3 py-2.5">
@@ -767,7 +795,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-bold text-paper">Você já tem uma sala</h3>
             <p className="mt-1 text-sm text-faint/70">
-              Cada usuário pode criar no máximo 1 sala por vez. Para criar outra, exclua a atual.
+              Cada usuário tem 1 sala, com ID permanente. Você pode entrar nela ou resetar as
+              configurações — o ID e a privacidade continuam os mesmos.
             </p>
             <div className="mt-4 border-t border-paper/10 pt-4">
               <p className="font-bold text-paper">{showMyRoom.name}</p>
@@ -789,7 +818,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 Entrar na minha sala
               </button>
               <button
-                onClick={() => void deleteMyRoom()}
+                onClick={() => void resetMyRoom()}
                 className="w-full rounded-xl bg-paper/10 py-3 text-sm font-bold text-paper ring-1 ring-paper/30 active:scale-95"
               >
                 Resetar configurações da sala (o ID continua o mesmo)

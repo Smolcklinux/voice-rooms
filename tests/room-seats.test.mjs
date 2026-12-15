@@ -7,11 +7,13 @@ const sdk = read('src/lib/voice-sdk/index.ts');
 const seats = read('src/lib/voice-sdk/seats.ts');
 const guard = read('src/lib/wireGuard.ts');
 const types = read('src/lib/types.ts');
+const moderation = read('src/lib/roomModeration.ts');
 
 // Bug 1: cadeado é estado compartilhado da sala, só dono/admin manda.
 assert.match(types, /kind: 'locked-seats'/);
 assert.match(guard, /case 'locked-seats'/);
-assert.match(room, /'locked-seats'\]/, 'locked-seats é adminOnly na tela');
+assert.match(moderation, /ROOM_STATE_ADMIN_ONLY = \[[^\]]*'locked-seats'/, 'locked-seats é adminOnly (lote 2: roomModeration)');
+assert.match(room, /isCustomSenderAuthorized\(msg\.kind, senderUid/, 'tela valida remetente do estado');
 assert.match(room, /kind: 'locked-seats', seats:/, 'trancar transmite para a sala');
 assert.match(sdk, /setLockedSeats\(seats: number\[\]\)/);
 assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canModerate/, 'comum não sobe em trancada; dono/admin/UID 1 sim');

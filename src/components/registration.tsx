@@ -13,7 +13,7 @@ export function genderStyle(g: Gender, selected: boolean): React.CSSProperties {
   return { background: 'rgba(255,255,255,.16)', color: '#fff' };
 }
 
-export function GenderPicker({ value, onChange, testPrefix }: { value: Gender | ''; onChange: (g: Gender) => void; testPrefix: string }) {
+export function GenderPicker({ value, onChange, testPrefix, disabled = false }: { value: Gender | ''; onChange: (g: Gender) => void; testPrefix: string; disabled?: boolean }) {
   return (
     <div className="mt-2 grid grid-cols-2 gap-2">
       {GENDER_OPTIONS.map((g) => (
@@ -21,9 +21,11 @@ export function GenderPicker({ value, onChange, testPrefix }: { value: Gender | 
           key={g.value}
           type="button"
           data-testid={`${testPrefix}-${g.value}`}
-          onClick={() => onChange(g.value)}
+          disabled={disabled}
+          aria-disabled={disabled}
+          onClick={() => { if (!disabled) onChange(g.value); }}
           style={genderStyle(g.value, value === g.value)}
-          className={`rounded-2xl px-3 py-3.5 text-sm font-black ring-1 transition active:scale-95 ${value === g.value ? 'ring-white/50' : 'bg-panel text-mist ring-paper/10'}`}
+          className={`rounded-2xl px-3 py-3.5 text-sm font-black ring-1 transition ${disabled ? 'cursor-not-allowed opacity-70' : 'active:scale-95'} ${value === g.value ? 'ring-white/50' : 'bg-panel text-mist ring-paper/10'}`}
         >
           {g.label}
         </button>

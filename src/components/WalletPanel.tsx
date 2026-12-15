@@ -10,7 +10,7 @@ import {
   claimPendingLuckyReturn,
   luckyProgress,
   checkinStatus,
-  claimCheckin,
+  claimCheckinCapped,
   exchangeRemainingCrystals,
   goldEarnRemaining,
   loadLedger,
@@ -20,6 +20,7 @@ import {
 import { Icon } from './icons';
 import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
 
 type Currency = 'crystals' | 'gold';
 
@@ -47,6 +48,7 @@ export default function WalletPanel({
   const [ledger, setLedger] = useState(() => loadLedger());
   const [checkin, setCheckin] = useState(() => checkinStatus());
   const [lucky, setLucky] = useState(() => luckyProgress(profile.uid, 'lucky-clover', 10));
+  const [party, setParty] = useState<CelebrationData | null>(null);
 
   // Retorno Lucky que passou do teto ontem cai hoje ao abrir a carteira.
   useEffect(() => {
@@ -57,6 +59,7 @@ export default function WalletPanel({
       setLedger(loadLedger());
       setLucky(luckyProgress(profile.uid, 'lucky-clover', 10));
       showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`);
+      setParty(celebration('crystal', `+${paid.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.uid]);
@@ -83,16 +86,34 @@ export default function WalletPanel({
         ? `Recarga simulada: +${pack + bonus} cristais (inclui bônus de primeira recarga)`
         : `Recarga simulada: +${pack} cristais`,
     );
+    setParty(celebration('crystal', `+${(pack + bonus).toLocaleString('pt-BR')} cristais`, first ? 'Recarga simulada com bônus de primeira recarga.' : 'Recarga simulada.'));
   };
 
   const doCheckin = () => {
-    const gold = claimCheckin();
-    if (gold <= 0) return;
-    addGold(gold, 'Check-in diário');
+    // Check-in dentro do teto de 300 ouros/dia, igual às tarefas.
+    const claim = claimCheckinCapped();
+    if (claim.status === 'already') return;
+    if (claim.status === 'capped') {
+      showToast('Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.');
+      return;
+    }
+    addGold(claim.gold, 'Check-in diário');
     setWallet(loadWallet());
     setLedger(loadLedger());
     setCheckin(checkinStatus());
-    showToast(`Check-in feito: +${gold} ouros`);
+    const cut = claim.requested > claim.gold;
+    showToast(
+      cut
+        ? `Check-in feito: +${claim.gold} ouros (o teto diário cortou ${claim.requested - claim.gold})`
+        : `Check-in feito: +${claim.gold} ouros`,
+    );
+    setParty(
+      celebration(
+        'gold',
+        `+${claim.gold} ouros`,
+        `Check-in do dia ${claim.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
+      ),
+    );
   };
 
   const doExchange = () => {
@@ -100,7 +121,7 @@ export default function WalletPanel({
       showToast('Limite de troca de hoje atingido');
       return;
     }
-    if (!spendCrystals(EXCHANGE_CRYSTALS)) {
+    if (!spendCrystals(EXCHANGE_CRYSTALS, 'Troca de cristais por ouros')) {
       showToast('Cristais insuficientes para trocar');
       return;
     }
@@ -109,6 +130,7 @@ export default function WalletPanel({
     setWallet(loadWallet());
     setLedger(loadLedger());
     showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
+    setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
   };
 
   const balance = tab === 'crystals' ? wallet.crystals : wallet.gold;
@@ -267,7 +289,9 @@ export default function WalletPanel({
               className="flex items-center gap-1.5 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-2 text-sm font-black text-inkdeep active:scale-95 disabled:opacity-40"
             >
               <CurrencyIcon kind="gold" size={16} />
-              {checkin.claimedToday ? 'Check-in de hoje feito' : `Check-in: +${checkin.nextGold} ouros`}
+              {checkin.claimedToday
+                ? 'Check-in de hoje feito'
+                : `Check-in: +${Math.min(checkin.nextGold, goldEarnRemaining())} ouros`}
             </button>
             <button
               onClick={doExchange}
@@ -287,7 +311,7 @@ export default function WalletPanel({
           <p className="font-bold text-paper">Presentes Lucky: retorno fixo garantido</p>
           <p className="mt-1 text-sm leading-relaxed text-faint/80">
             Manda presente Lucky em combo na sala e o retorno cai de surpresa,
-            com explosão de moedas. É garantido, sem sorte — só não tem contagem
+            com explosão de cristais. É garantido, sem sorte — só não tem contagem
             regressiva: a emoção é o momento inesperado.
           </p>
           <p className="mt-3 text-xs leading-relaxed text-faint/60">
@@ -327,6 +351,7 @@ export default function WalletPanel({
           {toast}
         </div>
       )}
+      <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );
 }
