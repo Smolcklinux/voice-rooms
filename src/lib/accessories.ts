@@ -180,6 +180,9 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
     label: 'Efeitos de Entrada',
     hint: 'Animação VIP quando você entra numa sala. Todo efeito tem prazo — na loja, você escolhe 1, 3, 7 ou 31 dias.',
     items: [
+      { id: 'entry-meteoro-pet', name: 'Meteoro do Pet', desc: 'O Pet Carismático chega numa chuva de estrelas douradas e pousa com explosão de luz.', unlock: { type: 'shop', price: 120 }, badge: 'Novo', bg: 'linear-gradient(135deg,#3b0764,#f59e0b)' },
+      { id: 'entry-tapete-real-pet', name: 'Tapete Real do Pet', desc: 'O Pet Apaixonado desfila no tapete vermelho com coroa dourada, pétalas e holofotes.', unlock: { type: 'shop', price: 110 }, badge: 'Novo', bg: 'linear-gradient(135deg,#881337,#f59e0b)' },
+      { id: 'entry-portal-galactico-pet', name: 'Portal Galáctico do Pet', desc: 'O Pet Astuto atravessa um portal roxo e ciano e pousa numa plataforma de luz.', unlock: { type: 'shop', price: 130 }, badge: 'Novo', bg: 'linear-gradient(135deg,#4c1d95,#06b6d4)' },
       { id: 'entry-meteoro', name: 'Meteoro Fallou', desc: 'Meteoro cai em chamas, explode e revela o Pet + FALLOU.', unlock: { type: 'shop', price: 90 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#7c2d12,#f59e0b)' },
       { id: 'entry-ovo', name: 'Pet Fallou Saindo do Ovo', desc: 'Ovo mágico roxo e dourado racha e o Pet salta animado.', unlock: { type: 'shop', price: 80 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#581c87,#c084fc)' },
       { id: 'entry-hypercar', name: 'Hypercar Fallou V12', desc: 'Carro esportivo roxo-neon derrapando com faróis e nitro.', unlock: { type: 'shop', price: 100 }, badge: 'Entrando...', bg: 'linear-gradient(135deg,#312e81,#a855f7)' },

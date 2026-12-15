@@ -49,6 +49,7 @@ import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
 import { loadRoomFx, playEntryEffectSound, playGiftSound, playLuckyReturnSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
+import { isEntryVideoEffect } from '../lib/entryVideo';
 import { notifyUsers } from '../lib/push';
 import {
   followRoom,
@@ -4011,7 +4012,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   return;
                 }
                 const equipped = loadAccessories().equipped['entry'];
-                playEntryEffectSound(isEntryEffect(equipped) ? (equipped as string) : 'entry-meteoro');
+                // Efeito em vídeo tem som original próprio (toca na
+                // entrada); o exemplo usa o som sintetizado do Meteoro.
+                playEntryEffectSound(
+                  isEntryEffect(equipped) && !isEntryVideoEffect(equipped)
+                    ? (equipped as string)
+                    : 'entry-meteoro',
+                );
               }}
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-panel px-4 py-3 text-sm font-bold text-paper ring-1 ring-paper/20 active:scale-[0.99]"
             >

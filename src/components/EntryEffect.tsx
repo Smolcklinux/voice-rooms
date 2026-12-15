@@ -13,6 +13,12 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { playEntryEffectSound } from '../lib/fx';
+import { isEntryVideoEffect, loadEntryVideo } from '../lib/entryVideo';
+import {
+  ENTRADA_METEORO_PET_POSTER,
+  ENTRADA_TAPETE_REAL_POSTER,
+  ENTRADA_PORTAL_GALACTICO_POSTER,
+} from '../assets/entryVideoPosters';
 import '../efeitos-entrada.css';
 
 export interface EntryEffectMeta {
@@ -23,9 +29,37 @@ export interface EntryEffectMeta {
   particles: string[];
   /** Chaves de imagem necessárias (vazio = efeito em SVG). */
   images: string[];
+  /** Efeito em vídeo (Gemini): toca o vídeo completo na sala. */
+  video?: boolean;
+  /** Pôster (quadro real) para a prévia parada. */
+  poster?: string;
 }
 
 export const ENTRY_EFFECT_META: Record<string, EntryEffectMeta> = {
+  'entry-meteoro-pet': {
+    bannerBg: 'linear-gradient(90deg, rgba(59,7,100,.95), rgba(67,20,7,.95), rgba(120,53,15,.9))',
+    bannerBorder: 'rgba(251,191,36,.75)',
+    particles: ['#fb923c', '#fef08a', '#c084fc', '#fbbf24'],
+    images: [],
+    video: true,
+    poster: ENTRADA_METEORO_PET_POSTER,
+  },
+  'entry-tapete-real-pet': {
+    bannerBg: 'linear-gradient(90deg, rgba(76,5,25,.95), rgba(59,7,100,.95), rgba(69,26,3,.9))',
+    bannerBorder: 'rgba(251,191,36,.65)',
+    particles: ['#fef08a', '#fbbf24', '#f43f5e', '#ffffff'],
+    images: [],
+    video: true,
+    poster: ENTRADA_TAPETE_REAL_POSTER,
+  },
+  'entry-portal-galactico-pet': {
+    bannerBg: 'linear-gradient(90deg, rgba(46,16,101,.95), rgba(76,29,149,.95), rgba(8,47,73,.9))',
+    bannerBorder: 'rgba(34,211,238,.7)',
+    particles: ['#22d3ee', '#c084fc', '#fbbf24', '#ffffff'],
+    images: [],
+    video: true,
+    poster: ENTRADA_PORTAL_GALACTICO_POSTER,
+  },
   'entry-meteoro': {
     bannerBg: 'linear-gradient(90deg, rgba(59,7,100,.95), rgba(67,20,7,.95), rgba(120,53,15,.9))',
     bannerBorder: 'rgba(251,191,36,.75)',
@@ -174,7 +208,14 @@ export function EntryEffectScene({
       aria-hidden
     >
       {particles && <Particles colors={meta.particles} />}
-      {!ready ? null : effectId === 'entry-meteoro' ? (
+      {!ready ? null : meta.video ? (
+        <img
+          src={meta.poster}
+          alt=""
+          className="h-full w-auto rounded-2xl object-cover"
+          style={imgStyle({ filter: 'drop-shadow(0 14px 28px rgba(0,0,0,0.85))' })}
+        />
+      ) : effectId === 'entry-meteoro' ? (
         <div className="relative flex flex-col items-center justify-center" style={{ width: 340, height: 190 }}>
           <img
             src={img('meteor')}
@@ -418,17 +459,61 @@ export function EntryEffectPreview({
   interactive?: boolean;
 }) {
   const [playing, setPlaying] = useState(0);
+  const [videoSrc, setVideoSrc] = useState('');
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
+  const isVideo = isEntryVideoEffect(effectId);
 
   const play = () => {
+    if (isVideo) {
+      // Prévia silenciosa: miniatura muda em loop; tocar de novo para.
+      if (playing > 0) {
+        setPlaying(0);
+        return;
+      }
+      setPlaying(1);
+      const load = loadEntryVideo(effectId);
+      if (load) {
+        void load.then((src) => setVideoSrc(src)).catch(() => undefined);
+      }
+      return;
+    }
     setPlaying((n) => n + 1);
     playEntryEffectSound(effectId, { force: true });
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setPlaying(0), 3900);
   };
 
-  const scene = (
+  const scene = isVideo ? (
+    <>
+      {playing > 0 && videoSrc ? (
+        <video
+          src={videoSrc}
+          poster={ENTRY_EFFECT_META[effectId]?.poster}
+          autoPlay
+          muted
+          loop
+          playsInline
+          className="absolute inset-0 h-full w-full object-cover"
+          aria-label="Prévia silenciosa do efeito de entrada"
+        />
+      ) : (
+        <img
+          src={ENTRY_EFFECT_META[effectId]?.poster}
+          alt=""
+          className="absolute inset-0 h-full w-full object-cover"
+          style={imgStyle()}
+        />
+      )}
+      {interactive && playing === 0 && (
+        <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper ring-1 ring-paper/30">
+          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+            <path d="M2 1 L9 5 L2 9 Z" fill="currentColor" />
+          </svg>
+        </span>
+      )}
+    </>
+  ) : (
     <>
       <span
         className="absolute left-1/2 top-1/2 block"

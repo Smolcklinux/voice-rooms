@@ -10,8 +10,9 @@ import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GiftAnimation } from './GiftAnimation';
 import { loadGiftVideo } from '../lib/giftVideo';
+import { isEntryVideoEffect, loadEntryVideo } from '../lib/entryVideo';
 import { loadRoomFx } from '../lib/fx';
-import { EntryBanner, EntryEffectScene } from './EntryEffect';
+import { ENTRY_EFFECT_META, EntryBanner, EntryEffectScene } from './EntryEffect';
 
 export interface BigGift {
   event: GiftEvent;
@@ -137,17 +138,106 @@ export interface EntryFx {
  * Efeito de entrada VIP: a animação do efeito (~3,8 s) sobre a sala com
  * a faixa do nome de quem entrou. Não bloqueia o toque. Com movimento
  * reduzido, mostra só a faixa (sem a cena animada).
+ *
+ * Efeito em vídeo (Gemini): o vídeo toca COMPLETO em tela cheia com o
+ * som original (respeitando a chave "Som do efeito de entrada"), a
+ * faixa do nome fica embaixo, fora do vídeo, e o toque fecha — se o
+ * navegador bloquear o som, o primeiro toque libera o som e o próximo
+ * fecha, igual ao presente em vídeo.
  */
 export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () => void }) {
-  useEffect(() => {
-    const t = window.setTimeout(onClose, 3900);
-    return () => window.clearTimeout(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry.key]);
-
   const reduced =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  const isVideo = isEntryVideoEffect(entry.effectId) && !reduced;
+  const [videoSrc, setVideoSrc] = useState('');
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    if (!isVideo) return;
+    const load = loadEntryVideo(entry.effectId);
+    if (!load) return;
+    let alive = true;
+    void load.then((src) => {
+      if (alive) setVideoSrc(src);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, [entry.effectId, isVideo]);
+
+  useEffect(() => {
+    const v = videoRef.current;
+    if (!v || !videoSrc) return;
+    if (!loadRoomFx().entrySound) {
+      v.muted = true;
+      void v.play().catch(() => undefined);
+      return;
+    }
+    v.muted = false;
+    v.play().catch(() => {
+      v.muted = true;
+      setSoundBlocked(true);
+      void v.play().catch(() => undefined);
+    });
+  }, [videoSrc]);
+
+  // Ao fechar, solta o vídeo na hora (decodificador e foco de áudio).
+  useEffect(() => {
+    return () => {
+      const v = videoRef.current;
+      if (v) {
+        v.pause();
+        v.removeAttribute('src');
+        v.load();
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    // Vídeo fecha no onEnded; o teto só cobre vídeo que nunca carrega.
+    // Quando o vídeo chega, o teto recomeça: carregamento lento não
+    // pode cortar o vídeo no meio.
+    const t = window.setTimeout(onClose, isVideo ? 16000 : 3900);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [entry.key, videoSrc]);
+
+  if (isVideo) {
+    const handleTap = (e: MouseEvent) => {
+      e.stopPropagation();
+      e.preventDefault();
+      const v = videoRef.current;
+      if (soundBlocked && v) {
+        v.muted = false;
+        setSoundBlocked(false);
+        void v.play().catch(() => undefined);
+        return;
+      }
+      onClose();
+    };
+    return (
+      <div
+        className="fixed inset-0 z-[65] flex flex-col bg-black"
+        onClick={handleTap}
+        role="button"
+        aria-label="Fechar efeito de entrada"
+      >
+        <video
+          ref={videoRef}
+          src={videoSrc || undefined}
+          poster={ENTRY_EFFECT_META[entry.effectId]?.poster}
+          autoPlay
+          playsInline
+          className="min-h-0 w-full flex-1 object-contain"
+          aria-label="Efeito de entrada do pet"
+          onEnded={onClose}
+        />
+        <div className="flex justify-center px-4 pb-6 pt-3">
+          <EntryBanner name={entry.name} effectId={entry.effectId} />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="fxe-overlay" aria-hidden>
