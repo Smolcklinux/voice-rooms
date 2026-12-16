@@ -13,21 +13,20 @@ const welcome = read('src/lib/welcome.ts');
 const economy = read('src/lib/economy.ts');
 const accessories = read('src/lib/accessories.ts');
 
-/* 66 — painel não oferece Constelações do baú de boas-vindas */
+/* 66 — painel oferece as Constelações únicas do Pet (Gabriel, 2026-12-16) */
 assert.equal((accessories.match(/unlock: \{ type: 'welcome' \}/g) ?? []).length, 6,
   'existem 6 Constelações do baú (uma por pet)');
-assert.match(panel, /\.filter\(\(i\) => i\.unlock\.type !== 'welcome'\)/,
-  'grade do painel exclui as molduras do baú');
-assert.match(db, /item\.unlock\.type === 'welcome'[\s\S]{0,200}não pode ser enviada para outra pessoa/,
-  'createAdminGrant recusa moldura do baú mesmo fora da grade');
-assert.match(admin, /item\.unlock\.type === 'welcome'\) continue/,
-  'resgate de entrega antiga com moldura do baú não entra');
+assert.doesNotMatch(panel, /unlock\.type !== 'welcome'/,
+  'grade do painel inclui as molduras únicas do Pet');
+assert.match(panel, /Única — Constelação do Pet/, 'selo de moldura única na grade');
+assert.doesNotMatch(admin, /item\.unlock\.type === 'welcome'\) continue/,
+  'resgate de entrega com Constelação do Pet entra na mochila');
 
 /* 66 — aviso oficial aguardado, sem antecipar crédito */
 assert.doesNotMatch(panel, /(?<!await )notifyOfficial\(/,
   'nenhum aviso oficial disparado sem aguardar');
-assert.equal((panel.match(/const notified = await notifyOfficial\(/g) ?? []).length, 8,
-  'as 8 ações aguardam o aviso e conferem se gravou');
+assert.equal((panel.match(/const notified = await notifyOfficial\(/g) ?? []).length, 9,
+  'as 9 ações aguardam o aviso e conferem se gravou');
 assert.doesNotMatch(panel, /já está na sua mochila|saldo já foi atualizado/,
   'aviso não antecipa crédito que só entra ao abrir o app');
 assert.match(panel, /entra na sua mochila quando você abrir o app/);

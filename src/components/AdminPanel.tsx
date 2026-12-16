@@ -14,7 +14,8 @@ import {
   adminDeleteRoom,
   removeUserPhotosOnCloud,
   restoreMomentOnCloud,
-  searchProfilesOnCloud,
+  grantWelcomeReward,
+  searchUsersForPanel,
   sendDirectMessage,
   setAdminPanelRevokedOnCloud,
   verifiedSessionEmail,
@@ -43,15 +44,11 @@ import '../admin-panel.css';
 
 type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
 
-/** Molduras que o painel pode entregar: a Oficial e a Constelação antiga
- * entram (Gabriel, 2026-12-12), mas as Constelações do baú de
- * boas-vindas NÃO — são do pet de quem se cadastrou e não vão para
- * outra pessoa pelo painel (check-up 2026-12-16, item 66; o banco/lib
- * também recusa em createAdminGrant). A Oficial só aparece para o
- * UID 1 (filtro no componente). */
-const GRANTABLE_FRAMES = (
-  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? []
-).filter((i) => i.unlock.type !== 'welcome');
+/** Molduras que o painel pode entregar: todas do catálogo, incluindo
+ * as 6 Constelações únicas do Pet (Gabriel, 2026-12-16; whitelist do
+ * servidor na migração 058). A Oficial só aparece para o UID 1. */
+const GRANTABLE_FRAMES =
+  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? [];
 
 /** Prazos da moldura entregue: os mesmos da loja + permanente (presente
  * do admin é a exceção à regra "toda moldura tem prazo"). */
@@ -121,6 +118,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CloudContact[]>([]);
+  const [searchState, setSearchState] = useState<'idle' | 'loading' | 'error' | 'empty' | 'done'>('idle');
+  const [confirmWelcome, setConfirmWelcome] = useState(false);
   const [target, setTarget] = useState<CloudContact | null>(null);
   const [frameId, setFrameId] = useState(() => GRANTABLE_FRAMES.find((i) => i.id !== 'frame-oficial' || me.uid === '1')?.id ?? '');
   const [frameDays, setFrameDays] = useState<number | undefined>(7);
@@ -290,24 +289,23 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   ).sort((a, b) => {
     const rank = (id: string) =>
       id === 'frame-oficial' ? 0 : id === 'frame-constelacao' ? 1 : 2;
-    // Molduras só do painel (Constelação + temáticas) logo depois da Oficial.
+    // Únicas primeiro: só-painel, depois as 6 Constelações do Pet.
     const panelRank = (i: (typeof GRANTABLE_FRAMES)[number]) =>
-      i.unlock.type === 'panel' ? 0 : 1;
+      i.unlock.type === 'panel' ? 0 : i.unlock.type === 'welcome' ? 1 : 2;
     return rank(a.id) - rank(b.id) || panelRank(a) - panelRank(b);
   });
 
-  const search = async () => {
-    const q = query.trim();
-    if (!q || searching) return;
+  const search = async (raw?: string) => {
+    const q = (raw ?? query).trim();
     const seq = ++searchSeqRef.current;
     setSearching(true);
+    setSearchState('loading');
     let found: CloudContact[] = [];
     let failed = false;
     try {
-      const searched = await searchProfilesOnCloud(q, { includeIncomplete: true });
+      const searched = await searchUsersForPanel(q);
       if (searched === null) failed = true;
       else found = searched;
-      // UID exato que a busca parcial não trouxe (ex.: perfil sem nome igual).
       if (!failed && /^\d+$/.test(q) && !found.some((c) => c.uid === q)) {
         const exact = await getProfileOnCloud(q, { allowIncomplete: true });
         if (exact) found = [exact, ...found];
@@ -318,13 +316,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       if (seq === searchSeqRef.current) setSearching(false);
     }
     if (seq !== searchSeqRef.current) return;
-    setResults(found.filter((c) => c.uid !== OFFICIAL_UID));
-    if (failed) {
-      showNotice('Não consegui buscar agora. Confira a internet e tente de novo.');
-    } else if (found.length === 0) {
-      showNotice('Nenhum usuário encontrado. Confira o UID ou o nome.');
-    }
+    const visible = found.filter((c) => c.uid !== OFFICIAL_UID);
+    setResults(visible);
+    setSearchState(failed ? 'error' : visible.length === 0 ? 'empty' : 'done');
   };
+
+  // Ao abrir, lista os usuários mais recentes; digitando, busca sozinho.
+  useEffect(() => {
+    if (!access) return;
+    const t = window.setTimeout(() => void search(query), query ? 350 : 0);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query, access]);
 
   const pickTarget = (c: CloudContact) => {
     setTarget(c);
@@ -333,6 +336,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setConfirmMomentId('');
     setConfirmPromote(false);
     setConfirmPanel(false);
+    setConfirmWelcome(false);
     setPanelReason('');
     setMoments(null);
   };
@@ -395,6 +399,34 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       notified
         ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app; a pessoa foi avisada no canal oficial.`
         : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
+  };
+
+  const sendWelcomeReward = async () => {
+    const t = needTarget();
+    if (!t || me.uid !== '1' || acting || !(await ensureAccess('full'))) return;
+    if (!claimActing()) return;
+    const result = await grantWelcomeReward(t.uid, me.uid);
+    if (!result.ok) {
+      releaseActing();
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
+      return;
+    }
+    setConfirmWelcome(false);
+    if (result.already) {
+      releaseActing();
+      showNotice(`${t.name} (UID ${t.uid}) já tinha resgatado a recompensa de primeiro usuário. Nada foi creditado de novo.`);
+      return;
+    }
+    const item = grantableFrames.find((i) => i.id === result.frameId);
+    const notified = await notifyOfficial(
+      t.uid,
+      `Sua recompensa de primeiro usuário foi concedida pela equipe: moldura "${item?.name ?? 'Constelação do seu pet'}" permanente e ${result.crystals.toLocaleString('pt-BR')} cristais já estão na sua conta!`,
+    );
+    releaseActing();
+    showNotice(
+      `Recompensa de primeiro usuário concedida para ${t.name} (UID ${t.uid}): ${item?.name ?? result.frameId} vestida e ${result.crystals.toLocaleString('pt-BR')} cristais creditados.${notified ? ' A pessoa foi avisada no canal oficial.' : ' O aviso no canal oficial não foi gravado.'}`,
     );
   };
 
@@ -847,13 +879,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         {section !== 'banned' && (
           <div className="pn-card">
             <label className="pn-label">
-              Usuário (UID ou nome)
+              Usuário (UID, nome ou e-mail)
             </label>
             <div className="mt-2 flex gap-2">
               <input
                 value={query}
                 onChange={(e) => setQuery(e.target.value.slice(0, 60))}
-                placeholder="Ex.: 10000001 ou Maria"
+                placeholder="Ex.: 10000001, Maria ou maria@email.com"
                 className="pn-input"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') void search();
@@ -869,6 +901,22 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               </button>
             </div>
 
+            {searchState === 'loading' && results.length === 0 && (
+              <p className="pn-hint mt-3">Buscando usuários...</p>
+            )}
+            {searchState === 'error' && (
+              <p className="pn-hint mt-3" role="alert">
+                Não consegui buscar agora. Confira a internet e toque em Buscar de novo.
+              </p>
+            )}
+            {searchState === 'empty' && (
+              <p className="pn-hint mt-3">
+                Nenhum usuário encontrado para essa busca. Confira o UID, o nome ou o e-mail.
+              </p>
+            )}
+            {!query.trim() && results.length > 0 && (
+              <p className="pn-hint mt-3">Usuários mais recentes — toque para selecionar, ou busque por UID, nome ou e-mail.</p>
+            )}
             {results.length > 0 && (
               <div className="mt-3 space-y-1">
                 {results.map((c) => (
@@ -884,6 +932,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         UID {c.uid}
                         {adminRoleLabel(c.uid) ? ` • ${adminRoleLabel(c.uid)}` : ''}
                         {c.panelRevokedAt ? ' • painel retirado' : ''}
+                        {c.banned ? ' • banido' : ''}
                       </span>
                     </span>
                     {target?.uid === c.uid && <Icon name="check" size={18} />}
@@ -949,9 +998,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     />
                   </span>
                   <span className="block text-sm font-bold text-paper">{item.name}</span>
-                  {(item.id === 'frame-oficial' || item.unlock.type === 'panel') && (
+                  {(item.id === 'frame-oficial' || item.unlock.type === 'panel' || item.unlock.type === 'welcome') && (
                     <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-paper/20">
-                      {item.id === 'frame-oficial' ? 'Oficial — só você envia' : 'Só pelo painel'}
+                      {item.id === 'frame-oficial'
+                        ? 'Oficial — só você envia'
+                        : item.unlock.type === 'welcome'
+                          ? 'Única — Constelação do Pet'
+                          : 'Só pelo painel'}
                     </span>
                   )}
                 </button>
@@ -981,6 +1034,44 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <p className="pn-hint text-center">
               A moldura entra na mochila da pessoa quando ela abrir o app.
             </p>
+            {me.uid === '1' && (
+              <div className="mt-6 border-t border-paper/10 pt-5">
+                <p className="text-sm font-bold text-paper">Recompensa de primeiro usuário</p>
+                <p className="pn-hint mt-1">
+                  Se o baú de boas-vindas bugou, conceda aqui: moldura Constelação do pet
+                  da pessoa (permanente, já vestida) + 1.000 cristais. Se ela já resgatou,
+                  nada é creditado de novo. Só o UID 1 concede.
+                </p>
+                {!confirmWelcome ? (
+                  <button
+                    onClick={() => {
+                      if (needTarget()) setConfirmWelcome(true);
+                    }}
+                    disabled={acting}
+                    className="pn-btn-secondary mt-3"
+                  >
+                    Dar recompensa de primeiro usuário
+                  </button>
+                ) : (
+                  <div className="mt-3 rounded-xl bg-paper/5 p-3 ring-1 ring-paper/15">
+                    <p className="text-sm text-paper">
+                      Conceder para <strong>{target?.name}</strong> (UID {target?.uid})
+                      {target?.petId ? <> — pet <strong>{target.petId}</strong>, moldura{' '}
+                      <strong>Constelação do {target.petId}</strong></> : ' — pet ainda não identificado na busca'}
+                      {' '}+ <strong>1.000 cristais</strong>?
+                    </p>
+                    <div className="mt-3 flex gap-2">
+                      <button onClick={() => void sendWelcomeReward()} disabled={acting} className="pn-btn-primary flex-1">
+                        {acting ? 'Concedendo...' : 'Confirmar e conceder'}
+                      </button>
+                      <button onClick={() => setConfirmWelcome(false)} disabled={acting} className="pn-btn-secondary flex-1">
+                        Cancelar
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 

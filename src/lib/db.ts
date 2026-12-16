@@ -2879,27 +2879,52 @@ export async function updateReportStatusOnCloud(
  */
 export async function searchProfilesOnCloud(
   query: string,
-  opts?: { includeIncomplete?: boolean },
+  opts?: { includeIncomplete?: boolean; includeBanned?: boolean },
 ): Promise<CloudContact[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const q = query.trim().replace(/[%_]/g, '');
-    if (!q) return [];
+    const q = query.trim().replace(/[%_,()]/g, '');
     const numeric = /^\d+$/.test(q);
-    let req = sb.from('profiles').select(PROFILE_COLUMNS).limit(20);
-    req = numeric
-      ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
-      : req.ilike('display_name', `%${q}%`);
+    let req = sb.from('profiles').select(PROFILE_COLUMNS)
+      .order('created_at', { ascending: false }).limit(50);
+    if (q) {
+      req = numeric
+        ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
+        : req.ilike('display_name', `%${q}%`);
+    }
     const { data, error } = await req;
-    if (error || !data) return null;
-    const found = await attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
+    if (error) { logDbError('busca de usuários falhou', error); return null; }
+    if (!data) return null;
+    const mapped = (data as DbProfileRow[]).map(toCloudContact);
+    const found = await attachPetIds(opts?.includeBanned ? mapped : mapped.filter((c) => !c.banned));
     // Cadastro incompleto (Google sem completar) não aparece na busca
     // comum; o painel passa includeIncomplete para moderar.
     return opts?.includeIncomplete ? found : found.filter(isPublicCloudProfile);
   } catch {
     return null;
   }
+}
+
+/** Busca do painel /pn: RPC staff (058) por nome (sem acento), UID
+ * parcial/exato e e-mail, incluindo banido/incompleto; vazio lista os
+ * mais recentes. Sem a 058, cai para a consulta direta melhorada
+ * (sem e-mail: coluna fechada desde a 048). Null = falha de verdade. */
+export async function searchUsersForPanel(query: string): Promise<CloudContact[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const rpc = await sb.rpc('admin_search_users', { p_query: query.trim() });
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      return attachPetIds((rpc.data as DbProfileRow[]).map(toCloudContact));
+    }
+    if (rpc.error && !rpcMissing(rpc.error)) {
+      logDbError('busca do painel recusada', rpc.error);
+      // Sessão não verificada: a consulta direta ainda acha por nome/UID.
+      if (!/sessão verificada|permission denied/i.test(rpc.error.message ?? '')) return null;
+    }
+  } catch { /* cai para a consulta direta */ }
+  return searchProfilesOnCloud(query, { includeIncomplete: true, includeBanned: true });
 }
 
 /** Perfil de um usuário pelo UID na nuvem. Null = sem Supabase/falha/sem perfil. */
@@ -4252,12 +4277,9 @@ export async function createAdminGrant(input: {
   } else {
     const item = input.itemId ? findAccessory('frame', input.itemId) : null;
     if (!item) return { ok: false, error: 'Escolha uma moldura válida. Nada foi enviado.' };
-    if (item.unlock.type === 'welcome') {
-      return {
-        ok: false,
-        error: 'A Constelação do baú de boas-vindas é só do pet de quem se cadastrou; ela não pode ser enviada para outra pessoa.',
-      };
-    }
+    // Constelações únicas do Pet (welcome): Gabriel pediu em
+    // 2026-12-16 que o painel possa enviá-las; a whitelist do servidor
+    // é a migração 058 (antes dela, o banco recusa com erro visível).
     if (
       input.durationDays !== undefined &&
       (!Number.isInteger(input.durationDays) || input.durationDays <= 0)
@@ -4303,6 +4325,39 @@ export async function createAdminGrant(input: {
     return { ok: false, error: 'A entrega pelo painel não está ativa no servidor. Nada foi enviado.' };
   } catch {
     return { ok: false, error: 'Não consegui entregar (sem rede?). Confira a internet e tente de novo.' };
+  }
+}
+
+/** Recompensa de primeiro usuário pelo painel (058): só UID 1,
+ * idempotente no servidor. already=true = já tinha resgatado. */
+export async function grantWelcomeReward(
+  toUid: string,
+  createdBy: string,
+): Promise<{ ok: true; granted: boolean; already: boolean; frameId: string; crystals: number } | { ok: false; error: string; needsGoogle?: boolean }> {
+  if (createdBy !== '1') {
+    return { ok: false, error: 'A recompensa de primeiro usuário envolve cristais: só o UID 1 pode conceder.' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
+  if (!(await verifiedSessionEmail())) {
+    return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada: entre com o Google para conceder.' };
+  }
+  try {
+    const rpc = await sb.rpc('admin_grant_welcome_reward', { p_to_uid: Number(toUid) });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'A recompensa pelo painel ainda não está ativa no servidor (migração 058). Nada foi concedido.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return { ok: false, needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui conceder a recompensa. Nada foi feito; tente de novo.') };
+    }
+    const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+      { granted: boolean; already: boolean; frame_id: string; crystals: number } | null;
+    if (!row) return { ok: false, error: 'O servidor não confirmou a recompensa. Confira antes de tentar de novo.' };
+    return { ok: true, granted: row.granted, already: row.already, frameId: row.frame_id, crystals: Number(row.crystals) || 0 };
+  } catch {
+    return { ok: false, error: 'Não consegui conceder (sem rede?). Confira a internet e tente de novo.' };
   }
 }
 

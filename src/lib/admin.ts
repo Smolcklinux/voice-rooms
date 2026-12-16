@@ -256,9 +256,9 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
       }
     } else if (grant.itemId) {
       const item = findAccessory('frame', grant.itemId);
-      // Constelação do baú de boas-vindas é só do pet de quem se
-      // cadastrou — entrega antiga do painel com ela não entra.
-      if (!item || item.unlock.type === 'welcome') continue;
+      // Constelações únicas do Pet enviadas pelo painel entram
+      // (Gabriel, 2026-12-16), inclusive a de outro pet.
+      if (!item) continue;
       // Prazo inválido nunca vira permanente: sem prazo só é permanente
       // quando a entrega veio sem duração (null), dito explicitamente.
       const days = grant.durationDays;

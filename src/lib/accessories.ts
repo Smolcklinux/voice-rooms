@@ -364,11 +364,11 @@ export function sanitizeFrameForUid(
   switch (item.unlock.type) {
     case 'exclusive':
       return canonicalUidNumber(uid) === Number(item.unlock.uid) ? frameId : undefined;
-    case 'welcome': {
-      const petId = options?.petId?.trim().toLowerCase();
-      if (!petId) return frameId;
-      return frameId === `frame-constelacao-${petId}` ? frameId : undefined;
-    }
+    case 'welcome':
+      // Própria (baú) ou enviada pelo painel (Gabriel, 2026-12-16):
+      // quem grava equipped_frame é conferido pelo servidor (posse/
+      // entrega válida, 055c); aqui só exibimos o que veio do banco.
+      return frameId;
     default:
       return frameId;
   }
