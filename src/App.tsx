@@ -36,6 +36,8 @@ import { formatVoiceDuration } from './components/VoicePlayer';
 // Chamada 1 a 1 só carrega quando há chamada (pré-carregada no idle).
 const CallOverlay = lazy(() => import('./components/CallOverlay'));
 import RoomInviteModal from './components/RoomInviteModal';
+import RoomPasswordGate from './components/RoomPasswordGate';
+import { needsRoomPassword } from './lib/roomPassword';
 import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import type { CallUiState } from './components/CallOverlay';
@@ -210,6 +212,8 @@ export default function App() {
   /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
   const [festaAutoCreate, setFestaAutoCreate] = useState(false);
   const [joinNotice, setJoinNotice] = useState('');
+  /** Sala com senha aguardando os 4 dígitos (janela própria). */
+  const [passwordRoom, setPasswordRoom] = useState<{ room: RoomInfo; isHost: boolean } | null>(null);
   /** Fatia 5 — convites de sala recebidos (mais recente primeiro). */
   const [roomInvites, setRoomInvites] = useState<RoomInvite[]>([]);
   /** DM pedida pelo botão "Mandar mensagem" do perfil (abre na aba Mensagem). */
@@ -806,7 +810,15 @@ export default function App() {
 
   /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono,
    * e quando estou banido (checagem na hora, além do vigia de 1 min). */
-  const joinRoom = (room: RoomInfo, isHost: boolean) => {
+  const joinRoom = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
+    // Senha da sala (4 dígitos do dono): vale para qualquer usuário
+    // comum, por qualquer caminho (Festa, Planeta, código, convite,
+    // balão, perfil) — todos passam por aqui. Dono e UID 1 entram
+    // direto; os demais só com a senha conferida no servidor.
+    if (!passwordOk && needsRoomPassword(room, profile?.uid)) {
+      setPasswordRoom({ room, isHost });
+      return;
+    }
     if (profile && profile.uid !== '1') {
       void getBanStatus(profile.uid).then((ban) => {
         if (ban) {
@@ -922,7 +934,7 @@ export default function App() {
         window.setTimeout(() => setJoinNotice(''), 3000);
         return;
       }
-      if (room.isPrivate && room.hostUid !== profile?.uid && !isAppOwner(profile?.uid)) {
+      if (room.isPrivate && !room.hasPassword && room.hostUid !== profile?.uid && !isAppOwner(profile?.uid)) {
         setJoinNotice('Essa sala é privada.');
         window.setTimeout(() => setJoinNotice(''), 3000);
         return;
@@ -1450,7 +1462,29 @@ export default function App() {
             onJoinRoom={joinRoom}
           />
         </Suspense>
-        <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+          <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+      {passwordRoom && (
+        <RoomPasswordGate
+          room={passwordRoom.room}
+          onCancel={() => setPasswordRoom(null)}
+          onUnlocked={() => {
+            const target = passwordRoom;
+            setPasswordRoom(null);
+            joinRoom(target.room, target.isHost, true);
+          }}
+        />
+      )}
+        {passwordRoom && (
+          <RoomPasswordGate
+            room={passwordRoom.room}
+            onCancel={() => setPasswordRoom(null)}
+            onUnlocked={() => {
+              const target = passwordRoom;
+              setPasswordRoom(null);
+              joinRoom(target.room, target.isHost, true);
+            }}
+          />
+        )}
         {welcomeChestOpen && profile.petId && (
           <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
             <WelcomeChest

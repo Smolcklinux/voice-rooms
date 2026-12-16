@@ -303,6 +303,8 @@ interface DbRoomRow {
   language: string;
   vibe: string;
   is_public: boolean;
+  /** Bandeira da senha de 4 dígitos (migração 057) — nunca o hash. */
+  has_password?: boolean | null;
   created_at: string;
   cover_url?: string | null;
   /** Mensagem automática de boas-vindas do dono (migração 013). */
@@ -413,6 +415,7 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     topic,
     color: themeColor(topic),
     isPrivate: !row.is_public,
+    hasPassword: row.has_password === true,
     hostName: cleanText(hostName, 20, 'Host'),
     hostUid: String(row.owner_uid),
     createdAt: Date.parse(row.created_at) || Date.now(),
@@ -690,6 +693,73 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
     return !error;
   } catch {
     return false;
+  }
+}
+
+
+/* ---------------- senha da sala (4 dígitos, migração 057) ---------------- */
+
+export type RoomPasswordResult =
+  | { status: 'ok' }
+  | { status: 'wrong' }
+  | { status: 'locked'; retryAfterSeconds?: number }
+  | { status: 'missing' }
+  | { status: 'error'; message?: string };
+
+/**
+ * Dono define/troca (pin de 4 dígitos) ou remove (pin null) a senha da
+ * própria sala. O hash mora só no servidor; sem a migração 057 devolve
+ * 'missing' para a tela avisar honestamente em vez de fingir proteção.
+ */
+export async function setRoomPassword(
+  code: string,
+  pin: string | null,
+): Promise<RoomPasswordResult> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'missing' };
+  try {
+    const { error } = await sb.rpc('room_password_set', {
+      p_code: code.trim().toUpperCase(),
+      p_pin: pin,
+    });
+    if (!error) return { status: 'ok' };
+    if (rpcMissing(error)) return { status: 'missing' };
+    return { status: 'error', message: error.message };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+/**
+ * Confere a senha digitada no servidor (só sim/não volta). Tentativas
+ * erradas são limitadas no banco; sem a 057, 'missing' e a entrada
+ * continua barrada — nunca entra fingindo que conferiu.
+ */
+export async function verifyRoomPassword(
+  code: string,
+  pin: string,
+): Promise<RoomPasswordResult> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'missing' };
+  try {
+    const { data, error } = await sb.rpc('room_password_verify', {
+      p_code: code.trim().toUpperCase(),
+      p_pin: pin,
+    });
+    if (error) {
+      if (rpcMissing(error)) return { status: 'missing' };
+      return { status: 'error', message: error.message };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { ok?: boolean; locked_seconds?: number }
+      | null;
+    if (row?.ok) return { status: 'ok' };
+    if ((row?.locked_seconds ?? 0) > 0) {
+      return { status: 'locked', retryAfterSeconds: row?.locked_seconds };
+    }
+    return { status: 'wrong' };
+  } catch {
+    return { status: 'error' };
   }
 }
 

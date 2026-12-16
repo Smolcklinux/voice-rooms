@@ -246,6 +246,8 @@ interface RoomState {
   seated: boolean;
   /** Dono bloqueou o usuário ou vice-versa. */
   blocked: boolean;
+  /** Sala com senha de 4 dígitos sem passe válido para este usuário. */
+  passwordLocked: boolean;
 }
 
 async function roomState(
@@ -253,14 +255,26 @@ async function roomState(
   roomCode: string,
   uidNum: number,
 ): Promise<RoomState> {
-  const { data: room, error } = await sb
+  // has_password só existe depois da migração 057: sem a coluna, a
+  // consulta antiga continua valendo (sala sem senha no servidor).
+  let roomQuery = await sb
     .from('rooms')
-    .select('id,owner_uid')
+    .select('id,owner_uid,has_password')
     .eq('code', roomCode)
     .maybeSingle();
-  if (error || !room) {
-    return { known: false, ownerUid: null, seated: false, blocked: false };
+  if (roomQuery.error) {
+    roomQuery = await sb
+      .from('rooms')
+      .select('id,owner_uid')
+      .eq('code', roomCode)
+      .maybeSingle();
   }
+  const room = roomQuery.data;
+  if (roomQuery.error || !room) {
+    return { known: false, ownerUid: null, seated: false, blocked: false, passwordLocked: false };
+  }
+  const hasPassword =
+    (room as { has_password?: unknown }).has_password === true;
   const roomId = (room as { id?: unknown }).id;
   const ownerUid =
     typeof (room as { owner_uid?: unknown }).owner_uid === 'number'
@@ -291,7 +305,21 @@ async function roomState(
       .limit(1);
     blocked = Array.isArray(blocks) && blocks.length > 0;
   }
-  return { known: true, ownerUid, seated, blocked };
+  // Senha da sala (057): token de voz só com passe válido gravado
+  // pela conferência da senha. Dono e UID 1 entram direto.
+  let passwordLocked = false;
+  if (hasPassword && uidNum !== 1 && ownerUid !== uidNum) {
+    const { data: grant } = await sb
+      .from('room_password_grants')
+      .select('expires_at')
+      .eq('uid', uidNum)
+      .eq('room_code', roomCode)
+      .maybeSingle();
+    const expiresAt = (grant as { expires_at?: unknown } | null)?.expires_at;
+    passwordLocked =
+      typeof expiresAt !== 'string' || Date.parse(expiresAt) <= Date.now();
+  }
+  return { known: true, ownerUid, seated, blocked, passwordLocked };
 }
 
 function canPublishNow(uidNum: number, room: RoomState): boolean {
@@ -375,7 +403,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  let room: RoomState = { known: false, ownerUid: null, seated: false, blocked: false };
+  let room: RoomState = { known: false, ownerUid: null, seated: false, blocked: false, passwordLocked: false };
   if (sb) {
     try {
       const identity = await verifyIdentity(sb, uidNum, accessToken);
@@ -388,6 +416,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         res.status(403).json({ ok: false, reason: 'usuário bloqueado nesta sala' });
         return;
       }
+      if (room.passwordLocked) {
+        res.status(403).json({ ok: false, reason: 'sala protegida por senha' });
+        return;
+      }
     } catch {
       if (isAdminUid) {
         res.status(401).json({ ok: false, reason: 'não consegui verificar a sessão' });
@@ -395,7 +427,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       // Supabase fora do ar: usuário comum segue sem as checagens
       // (salas locais continuam funcionando).
-      room = { known: false, ownerUid: null, seated: false, blocked: false };
+      room = { known: false, ownerUid: null, seated: false, blocked: false, passwordLocked: false };
     }
   }
 

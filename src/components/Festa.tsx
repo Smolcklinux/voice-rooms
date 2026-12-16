@@ -3,7 +3,8 @@ import { useToast } from '../lib/useToast';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
-import { isSupabaseConfigured, roomGiftTotals, subscribeRooms } from '../lib/db';
+import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
+import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { loadAccessories, loadBlockedUids } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
@@ -93,6 +94,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // o perfil inválido e o app caía na tela "Complete seu cadastro").
   const [nameDraft, setNameDraft] = useState('');
   const [roomPrivate, setRoomPrivate] = useState(false);
+  const [roomPin, setRoomPin] = useState('');
   const [roomLanguage, setRoomLanguage] = useState<Language>(profile.language ?? 'pt-BR');
   const [roomVibe, setRoomVibe] = useState(profile.vibe ?? 'Descontraída');
   const [creating, setCreating] = useState(false);
@@ -266,6 +268,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       setShowMyRoom(myRoom());
       return;
     }
+    if (roomPin && !isValidRoomPin(roomPin)) {
+      showToast('A senha da sala precisa ter 4 dígitos numéricos.');
+      return;
+    }
     const name = roomName.trim() || `${profile.name} — Sala de ${roomTopic}`;
     setCreating(true);
     const theme = ROOM_THEMES.find((t) => t.topic === roomTopic) ?? ROOM_THEMES[0];
@@ -289,6 +295,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       setCreating(false);
       showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.');
       return;
+    }
+    // Senha de 4 dígitos: hash só no servidor. Sem a migração 057,
+    // avisa honestamente em vez de fingir que a sala está protegida.
+    if (roomPin && created.cloudSaved && !created.existing) {
+      const pinResult = await setRoomPassword(created.room.code, roomPin);
+      if (pinResult.status === 'ok') {
+        created.room.hasPassword = true;
+      } else if (pinResult.status === 'missing') {
+        showToast('Sala criada, mas a senha só ativa após a atualização do servidor. Por enquanto ela está sem senha.');
+      } else {
+        showToast('Sala criada, mas não consegui ativar a senha agora. Defina em Editar sala.');
+      }
+      setRoomPin('');
     }
     saveMyRoom(created.room.code);
     if (created.existing) setMyRoomOnline(created.room);
@@ -614,7 +633,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <span className="absolute left-2 top-2 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
                         {countryCode(room.language)}
                       </span>
-                      {room.isPrivate && (
+                      {(room.isPrivate || room.hasPassword) && (
                         <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
                           <Icon name="lock" size={12} />
                         </span>
@@ -733,6 +752,21 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 className="h-5 w-5 accent-paper"
               />
             </label>
+            <label className="mt-4 block text-xs font-medium text-faint/70">
+              Senha da sala (opcional, 4 dígitos)
+            </label>
+            <input
+              value={roomPin}
+              onChange={(e) => setRoomPin(sanitizeRoomPin(e.target.value))}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
+              placeholder="Ex.: 1234 — vazio entra sem senha"
+              className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-center text-lg font-bold tracking-[0.5em] outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+            />
+            <p className="mt-1 text-xs leading-relaxed text-faint/60">
+              Com senha, outro usuário só entra digitando esses 4 dígitos. Você, dono, entra direto.
+            </p>
             <div className="mt-5 flex gap-2">
               <button
                 onClick={() => setShowCreate(false)}

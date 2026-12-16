@@ -39,7 +39,7 @@ assert.match(css, /prefers-reduced-motion: reduce/, 'movimento reduzido respeita
 
 // App: balão em todas as abas e dentro da sala; privada não entra
 assert.ok((app.match(/<GiftAnnounceBalloon/g) ?? []).length >= 2, 'balão no lobby e na sala');
-assert.match(app, /room\.isPrivate && room\.hostUid !== profile\?\.uid/, 'sala privada barrada com aviso');
+assert.match(app, /room\.isPrivate && !room\.hasPassword && room\.hostUid !== profile\?\.uid/, 'sala privada sem senha barrada; com senha pede os 4 dígitos');
 assert.match(app, /fetchRoomByCode\(roomCode\)/, 'clique busca a sala pelo código');
 
 // Sala: anuncia só presente grande, um anúncio por envio

@@ -11,6 +11,8 @@ import {
 } from '../lib/wallpapers';
 import { coverImageUrl, isCloudinaryConfigured, uploadImageDetailed, uploadFailureMessage } from '../lib/cloudinary';
 import { Icon } from './icons';
+import { setRoomPassword } from '../lib/db';
+import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 
 interface RoomEditProps {
   room: RoomInfo;
@@ -40,6 +42,10 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState('');
+  const [hasPassword, setHasPassword] = useState(room.hasPassword === true);
+  const [pinDraft, setPinDraft] = useState('');
+  const [pinBusy, setPinBusy] = useState(false);
+  const [pinMessage, setPinMessage] = useState('');
   const cloudConfigured = isCloudinaryConfigured();
 
   const pickCover = async (f: File | null) => {
@@ -78,6 +84,29 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
       if (cur.length >= 3) return cur;
       return [...cur, t];
     });
+  };
+
+  const applyPin = async (pin: string | null) => {
+    if (pin !== null && !isValidRoomPin(pin)) {
+      setPinMessage('A senha precisa ter 4 dígitos numéricos.');
+      return;
+    }
+    setPinBusy(true);
+    setPinMessage('');
+    const result = await setRoomPassword(room.code, pin);
+    setPinBusy(false);
+    if (result.status === 'ok') {
+      setHasPassword(pin !== null);
+      setPinDraft('');
+      setPinMessage(pin ? 'Senha ativada. Outro usuário só entra com os 4 dígitos.' : 'Senha removida. A sala volta a abrir sem senha.');
+      onSaved({ ...room, hasPassword: pin !== null });
+      return;
+    }
+    setPinMessage(
+      result.status === 'missing'
+        ? 'A senha só ativa após a atualização do servidor (migração 057). Nada foi alterado.'
+        : 'Não consegui alterar a senha agora. Confira a conexão e tente de novo.',
+    );
   };
 
   const save = async () => {
@@ -313,6 +342,51 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           placeholder="Escreva um recado para quem entrar na sala..."
           className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
         />
+
+        <div className="mt-5 border-t border-paper/10 pt-4">
+          <label className="flex items-center gap-2 text-xs font-medium text-faint/70">
+            <Icon name="lock" size={14} />
+            Senha da sala (4 dígitos)
+          </label>
+          <p className="mt-1 text-xs leading-relaxed text-faint/60">
+            {hasPassword
+              ? 'Sua sala está protegida: outro usuário só entra com a senha. Você entra direto.'
+              : 'Sem senha: qualquer usuário pode entrar. Defina 4 dígitos para proteger.'}
+          </p>
+          <div className="mt-2 flex gap-2">
+            <input
+              value={pinDraft}
+              onChange={(e) => setPinDraft(sanitizeRoomPin(e.target.value))}
+              inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={4}
+              placeholder={hasPassword ? 'Nova senha' : 'Ex.: 1234'}
+              aria-label="Senha da sala, 4 dígitos"
+              className="min-h-11 w-32 rounded-xl bg-panel px-3 py-3 text-center text-lg font-bold tracking-[0.4em] outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+            />
+            <button
+              onClick={() => void applyPin(pinDraft)}
+              disabled={pinBusy || !isValidRoomPin(pinDraft)}
+              className="min-h-11 flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50"
+            >
+              {pinBusy ? 'Salvando…' : hasPassword ? 'Trocar senha' : 'Ativar senha'}
+            </button>
+            {hasPassword && (
+              <button
+                onClick={() => void applyPin(null)}
+                disabled={pinBusy}
+                className="min-h-11 rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper active:scale-95 disabled:opacity-50"
+              >
+                Remover
+              </button>
+            )}
+          </div>
+          {pinMessage && (
+            <p className="mt-2 rounded-xl bg-paper/5 px-3 py-2 text-xs font-medium leading-relaxed text-mist ring-1 ring-paper/10">
+              {pinMessage}
+            </p>
+          )}
+        </div>
 
         <button
           onClick={() => void save()}

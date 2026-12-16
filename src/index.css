@@ -103,6 +103,31 @@ button:active {
   }
 }
 
+/* Senha da sala (4 dígitos): dígito entra com pop suave, erro treme
+   leve uma vez, cadeado respira. Estrutura quieta, momento no gesto. */
+@keyframes room-pin-pop {
+  0% { transform: scale(0.92); }
+  55% { transform: scale(1.06); }
+  100% { transform: scale(1); }
+}
+.room-pin-pop { animation: room-pin-pop 0.22s ease-out; }
+@keyframes room-pin-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-7px); }
+  45% { transform: translateX(6px); }
+  70% { transform: translateX(-4px); }
+  88% { transform: translateX(2px); }
+}
+.room-pin-shake { animation: room-pin-shake 0.38s ease-in-out; }
+@keyframes room-lock-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(139, 92, 246, 0.45); }
+  50% { box-shadow: 0 0 0 7px rgba(139, 92, 246, 0); }
+}
+.room-lock-badge { animation: room-lock-breathe 2.2s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .room-pin-pop, .room-pin-shake, .room-lock-badge { animation: none; }
+}
+
 *::-webkit-scrollbar {
   width: 6px;
   height: 6px;

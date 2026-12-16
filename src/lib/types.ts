@@ -79,6 +79,9 @@ export interface RoomInfo {
   topic: string;
   color: string; // cor do tema da sala
   isPrivate: boolean;
+  /** Sala protegida por senha de 4 dígitos do dono (migração 057).
+   * Só a bandeira viaja — a senha/hash nunca sai do servidor. */
+  hasPassword?: boolean;
   hostName: string;
   hostUid?: string;
   createdAt: number;
