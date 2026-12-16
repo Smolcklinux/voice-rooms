@@ -54,7 +54,7 @@ assert.match(ludo, /Fechar cancela a contagem/, 'aviso da contagem cancelável')
 
 // 47 — balão trunca nomes longos, largura máxima, toque só no balão.
 assert.match(balloon, /pointer-events-none fixed inset-x-0 top-3 z-\[90\]/, 'faixa do balão não bloqueia o topo');
-assert.match(balloon, /pointer-events-auto flex min-h-11 max-w-\[calc\(100vw-1\.5rem\)\]/, 'balão com largura máxima e 44px');
+assert.match(balloon, /pointer-events-auto flex min-h-\[72px\] max-w-\[calc\(100vw-1\.5rem\)\]/, 'balão com largura máxima e altura para a moldura pintada');
 assert.ok((balloon.match(/max-w-\[7\.5rem\] truncate/g) ?? []).length >= 2, 'nomes de quem mandou/recebeu truncam');
 assert.match(balloon, /max-w-\[9rem\] truncate/, 'nome do presente trunca');
 

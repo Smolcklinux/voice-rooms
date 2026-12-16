@@ -83,7 +83,7 @@ export default function GiftAnnounceBalloon({
           setQueue((cur) => cur.slice(1));
           onOpenRoom(current.roomCode);
         }}
-        className={`gift-announce-balloon pointer-events-auto flex min-h-11 max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-3 pl-5 pr-6 text-left ring-1 ring-solargold/50 ${
+        className={`gift-announce-balloon pointer-events-auto flex min-h-[72px] max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-4 pl-6 pr-7 text-left ring-1 ring-solargold/50 ${
           reduced ? 'gift-announce-reduced mx-auto' : ''
         }`}
         style={balaoArt ? { backgroundImage: `url(${balaoArt})` } : undefined}
