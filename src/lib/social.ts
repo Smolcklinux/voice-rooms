@@ -130,9 +130,23 @@ export function recordContact(
     country: c.country ?? prev?.country,
     tags: c.tags ?? prev?.tags,
     isAdmin: c.isAdmin ?? prev?.isAdmin,
-    frameId: sanitizeFrameForUid(c.uid, c.frameId ?? prev?.frameId),
+    frameId: sanitizeFrameForUid(c.uid, c.frameId ?? prev?.frameId, { petId: c.petId ?? prev?.petId }),
     bubbleId: c.bubbleId ?? prev?.bubbleId,
     displayTag: c.displayTag ?? prev?.displayTag,
+    // Fallou Star acompanha o contato (A5): antes era descartado aqui e
+    // a estrela sumia de DM/listas. Contato da nuvem (authoritative)
+    // sem estrela = expirada/inexistente e limpa o cache; contato de
+    // sala sem o dado preserva a estrela ainda válida que já tínhamos.
+    starUntil:
+      c.starUntil !== undefined
+        ? c.starUntil > Date.now()
+          ? c.starUntil
+          : undefined
+        : opts?.authoritativePhoto === true
+          ? undefined
+          : prev?.starUntil && prev.starUntil > Date.now()
+            ? prev.starUntil
+            : undefined,
     photoRemovedAt: c.photoRemovedAt ?? prev?.photoRemovedAt,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
@@ -163,7 +177,7 @@ export function purgeContactPhoto(uid: string): void {
   const follows = loadFollows();
   const strip = (list: Contact[]) =>
     list.map((c) => (c.uid === uid ? { ...c, avatarUrl: undefined, coverPhotos: [] } : c));
-  saveFollows({ following: strip(follows.following), followers: strip(follows.followers) });
+  saveFollows({ ...follows, following: strip(follows.following), followers: strip(follows.followers) });
   saveBlocked(
     loadBlocked().map((b) => (b.uid === uid ? { ...b, avatarUrl: undefined } : b)),
   );
@@ -184,13 +198,31 @@ export function purgeContactPhoto(uid: string): void {
 export interface FollowState {
   following: Contact[];
   followers: Contact[];
+  /** Lápides de unfollow/bloqueio (uid -> quando): a nuvem atrasada
+   * (delete que falhou) não ressuscita quem a pessoa deixou de seguir.
+   * A lápide sai quando a nuvem confirma a ausência ou ao seguir de novo. */
+  unfollowed?: Record<string, number>;
+  /** Follows locais ainda sem confirmação da nuvem (uid -> quando):
+   * sobrevivem ao refresh; follow local antigo sem pendência e fora
+   * da nuvem foi desfeito (neste ou noutro aparelho) e não volta. */
+  pendingFollowing?: Record<string, number>;
 }
 
 export function loadFollows(): FollowState {
   const raw = store.getJson<FollowState>(KEYS.follows, { following: [], followers: [] });
+  const cleanMap = (v: unknown): Record<string, number> => {
+    if (!v || typeof v !== 'object') return {};
+    const out: Record<string, number> = {};
+    for (const [k, n] of Object.entries(v as Record<string, unknown>)) {
+      if (typeof n === 'number' && Number.isFinite(n)) out[k] = n;
+    }
+    return out;
+  };
   return {
     following: Array.isArray(raw.following) ? raw.following : [],
     followers: Array.isArray(raw.followers) ? raw.followers : [],
+    unfollowed: cleanMap(raw.unfollowed),
+    pendingFollowing: cleanMap(raw.pendingFollowing),
   };
 }
 
@@ -214,11 +246,21 @@ export function isFriend(uid: string): boolean {
 export async function followUser(c: Contact, myUid: string): Promise<void> {
   const clean = recordContact(c) ?? c;
   const s = loadFollows();
+  // Seguir de novo apaga a lápide do unfollow anterior.
+  if (s.unfollowed) delete s.unfollowed[c.uid];
+  s.pendingFollowing = { ...(s.pendingFollowing ?? {}), [c.uid]: Date.now() };
   if (!s.following.some((x) => x.uid === c.uid)) {
     s.following = [...s.following, clean];
-    saveFollows(s);
   }
-  await db.followOnCloud(myUid, c.uid);
+  saveFollows(s);
+  const confirmed = await db.followOnCloud(myUid, c.uid);
+  if (confirmed) {
+    const after = loadFollows();
+    if (after.pendingFollowing) {
+      delete after.pendingFollowing[c.uid];
+      saveFollows(after);
+    }
+  }
   // Push (item 10): avisa quem foi seguido (best-effort, nunca trava o seguir).
   const myName = loadSessionProfile()?.name ?? 'Alguém';
   void notifyUser(c.uid, myUid, 'follow', { actorName: myName });
@@ -228,6 +270,10 @@ export async function followUser(c: Contact, myUid: string): Promise<void> {
 export async function unfollowUser(uid: string, myUid: string): Promise<void> {
   const s = loadFollows();
   s.following = s.following.filter((x) => x.uid !== uid);
+  if (s.pendingFollowing) delete s.pendingFollowing[uid];
+  // Lápide: mesmo se o delete na nuvem falhar/atrasar, o refresh não
+  // ressuscita este follow. Sai quando a nuvem confirmar a ausência.
+  s.unfollowed = { ...(s.unfollowed ?? {}), [uid]: Date.now() };
   saveFollows(s);
   await db.unfollowOnCloud(myUid, uid);
 }
@@ -238,17 +284,39 @@ export async function refreshFollowsFromCloud(myUid: string): Promise<FollowStat
   if (!cloud) return null;
   const local = loadFollows();
   const blocked = loadBlockedUids();
-  const merge = (a: Contact[], b: Contact[]): Contact[] => {
-    const map = new Map<string, Contact>();
-    for (const c of [...a, ...b]) {
-      // Quem eu bloqueei não volta para as listas (nem pela nuvem).
-      if (!blocked.has(c.uid)) map.set(c.uid, c);
+  // A nuvem manda (item 74): a união local+nuvem ressuscitava unfollow
+  // feito aqui (delete atrasado) e em outro aparelho. Local só entra
+  // se for follow pendente de confirmação; lápide de unfollow e
+  // bloqueio sempre vencem a nuvem atrasada.
+  const cloudFollowingUids = new Set(cloud.following.map((c) => c.uid));
+  const unfollowed = { ...(local.unfollowed ?? {}) };
+  for (const uid of Object.keys(unfollowed)) {
+    if (!cloudFollowingUids.has(uid)) delete unfollowed[uid];
+  }
+  const pendingFollowing = { ...(local.pendingFollowing ?? {}) };
+  for (const uid of Object.keys(pendingFollowing)) {
+    if (cloudFollowingUids.has(uid) || unfollowed[uid] || blocked.has(uid)) {
+      delete pendingFollowing[uid];
     }
-    return [...map.values()];
-  };
+  }
+  const followingMap = new Map<string, Contact>();
+  for (const c of cloud.following) {
+    if (!blocked.has(c.uid) && !unfollowed[c.uid]) followingMap.set(c.uid, c);
+  }
+  for (const c of local.following) {
+    if (pendingFollowing[c.uid] && !blocked.has(c.uid) && !unfollowed[c.uid]) {
+      followingMap.set(c.uid, c);
+    }
+  }
+  const followersMap = new Map<string, Contact>();
+  for (const c of cloud.followers) {
+    if (!blocked.has(c.uid)) followersMap.set(c.uid, c);
+  }
   const next: FollowState = {
-    following: merge(local.following, cloud.following),
-    followers: merge(local.followers, cloud.followers),
+    following: [...followingMap.values()],
+    followers: [...followersMap.values()],
+    unfollowed,
+    pendingFollowing,
   };
   saveFollows(next);
   for (const c of [...next.following, ...next.followers]) recordCloudContact(c);
@@ -323,10 +391,13 @@ export async function blockUser(c: Contact, myUid: string): Promise<void> {
       { uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl, at: Date.now() },
     ]);
   }
-  // Desfaz o seguir nos dois sentidos (visão local).
+  // Desfaz o seguir nos dois sentidos (visão local) + lápide, para o
+  // refresh não ressuscitar o follow se o delete na nuvem atrasar.
   const s = loadFollows();
   s.following = s.following.filter((x) => x.uid !== c.uid);
   s.followers = s.followers.filter((x) => x.uid !== c.uid);
+  if (s.pendingFollowing) delete s.pendingFollowing[c.uid];
+  s.unfollowed = { ...(s.unfollowed ?? {}), [c.uid]: Date.now() };
   saveFollows(s);
   await db.unfollowOnCloud(myUid, c.uid);
   await db.blockOnCloud(myUid, c.uid);
@@ -1501,27 +1572,62 @@ function updateLocalDm(
 }
 
 /** Envia (ou reenvia) uma DM já gravada localmente, marcando o status. */
-function deliverDm(uid: string, msg: DmMessage, myUid: string): void {
+function deliverDm(uid: string, msg: DmMessage, myUid: string): Promise<boolean> {
   if (!db.isSupabaseConfigured()) {
     updateLocalDm(uid, msg.id, { status: 'failed' });
-    return;
+    return Promise.resolve(false);
   }
   updateLocalDm(uid, msg.id, { status: 'sending' });
   const audio = msg.audioUrl ? { url: msg.audioUrl, duration: msg.audioDuration ?? 0 } : undefined;
-  void db
+  return db
     .sendDirectMessage(myUid, uid, msg.text, audio)
     .then((cloud) => {
-      if (cloud) updateLocalDm(uid, msg.id, { id: cloud.id, status: 'sent' });
-      else updateLocalDm(uid, msg.id, { status: 'failed' });
+      if (cloud) {
+        updateLocalDm(uid, msg.id, { id: cloud.id, status: 'sent' });
+        return true;
+      }
+      updateLocalDm(uid, msg.id, { status: 'failed' });
+      return false;
     })
-    .catch(() => updateLocalDm(uid, msg.id, { status: 'failed' }));
+    .catch(() => {
+      updateLocalDm(uid, msg.id, { status: 'failed' });
+      return false;
+    });
+}
+
+const DM_UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+
+/** DM só para pessoa de verdade: nada de vazio, auto-DM, UID 0
+ * (Fallou Oficial não recebe DM comum por esta porta), UID inválido
+ * ou contato bloqueado por mim. */
+function dmTargetOk(uid: string, myUid: string): boolean {
+  return (
+    DM_UID_RE.test(uid) &&
+    DM_UID_RE.test(myUid) &&
+    uid !== myUid &&
+    !isBlocked(uid)
+  );
+}
+
+function failedDm(myUid: string, text: string, audioUrl?: string, duration?: number): DmMessage {
+  // Inválida não grava thread, não entrega e não manda push; volta
+  // como 'failed' para a tela mostrar a falha em vez de fingir envio.
+  return {
+    id: randomUid(),
+    fromUid: myUid,
+    text: text.slice(0, 500),
+    audioUrl,
+    audioDuration: duration,
+    at: Date.now(),
+    status: 'failed',
+  };
 }
 
 /** Reenvia uma DM que falhou (botão Reenviar na conversa). */
 export function retryDm(uid: string, msgId: string, myUid: string): void {
   const msg = loadDmThread(uid).find((m) => m.id === msgId);
   if (!msg || msg.fromUid !== myUid) return;
-  deliverDm(uid, msg, myUid);
+  void deliverDm(uid, msg, myUid);
 }
 
 /**
@@ -1591,11 +1697,13 @@ export function requestDm(c: Contact): void {
 }
 
 export function sendDm(uid: string, text: string, myUid: string): DmMessage {
+  const body = typeof text === 'string' ? text.trim().slice(0, 500) : '';
+  if (!body || !dmTargetOk(uid, myUid)) return failedDm(myUid, body);
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   const msg: DmMessage = {
     id: randomUid(),
     fromUid: myUid,
-    text: text.slice(0, 500),
+    text: body,
     at: Date.now(),
     status: 'sending',
   };
@@ -1603,31 +1711,49 @@ export function sendDm(uid: string, text: string, myUid: string): DmMessage {
   store.setJson(KEYS.dmThreads, all);
   // Nuvem (migração 015): status vira enviado só com confirmação;
   // falhou fica visível com botão de reenviar, sem fingir entrega.
-  deliverDm(uid, msg, myUid);
-  // Push (item 10): avisa o destinatário (a DM em si continua local).
-  const myName = loadSessionProfile()?.name ?? 'Alguém';
-  void notifyUser(uid, myUid, 'message', { actorName: myName });
+  // Push só DEPOIS da entrega confirmada — antes avisava mesmo quando
+  // a DM nunca chegava.
+  void deliverDm(uid, msg, myUid).then((delivered) => {
+    if (!delivered) return;
+    const myName = loadSessionProfile()?.name ?? 'Alguém';
+    void notifyUser(uid, myUid, 'message', { actorName: myName });
+  });
   return msg;
 }
 
 /** Mensagem de voz na DM (item 7): o áudio já subiu p/ o Cloudinary — aqui só o link é guardado. */
 export function sendDmVoice(uid: string, audioUrl: string, duration: number, myUid: string): DmMessage {
+  const safeDuration =
+    Number.isFinite(duration) && duration > 0 ? Math.min(120, Math.round(duration)) : 0;
+  let safeAudio = '';
+  try {
+    const u = new URL(audioUrl);
+    if (u.protocol === 'https:' && u.hostname.toLowerCase() === 'res.cloudinary.com') {
+      safeAudio = u.toString();
+    }
+  } catch {
+    safeAudio = '';
+  }
+  if (!safeAudio || safeDuration <= 0 || !dmTargetOk(uid, myUid)) {
+    return failedDm(myUid, '', safeAudio || undefined, safeDuration || undefined);
+  }
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   const msg: DmMessage = {
     id: randomUid(),
     fromUid: myUid,
     text: '',
-    audioUrl,
-    audioDuration: duration,
+    audioUrl: safeAudio,
+    audioDuration: safeDuration,
     at: Date.now(),
     status: 'sending',
   };
   all[uid] = [...(all[uid] ?? []), msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
-  deliverDm(uid, msg, myUid);
-  // Push (item 10): avisa o destinatário (a DM em si continua local).
-  const myName = loadSessionProfile()?.name ?? 'Alguém';
-  void notifyUser(uid, myUid, 'message', { actorName: myName });
+  void deliverDm(uid, msg, myUid).then((delivered) => {
+    if (!delivered) return;
+    const myName = loadSessionProfile()?.name ?? 'Alguém';
+    void notifyUser(uid, myUid, 'message', { actorName: myName });
+  });
   return msg;
 }
 
@@ -1652,7 +1778,13 @@ export function recordCallNote(uid: string, text: string, fromUid: string): DmMe
  * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
  * ou carteira — só DMs.
  */
-export async function deleteAllMyDMs(uid: string): Promise<void> {
+export async function deleteAllMyDMs(uid: string): Promise<boolean> {
+  // Nuvem primeiro e conferindo o resultado (item 74): se a nuvem
+  // recusar, o local NÃO é limpo fingindo exclusão — as conversas
+  // continuam visíveis e quem chama pode avisar. Sem nuvem
+  // configurada, a exclusão local é a exclusão de verdade.
+  const cloudOk = await db.deleteAllDirectMessagesOnCloud(uid);
+  if (!cloudOk) return false;
   // Local: threads de DM zeradas + não lidas de DM zeradas. O canal
   // oficial (thread do UID 0, Fallou Oficial) fica — excluir conversas
   // apaga DMs com pessoas, não os avisos do app.
@@ -1667,11 +1799,10 @@ export async function deleteAllMyDMs(uid: string): Promise<void> {
     }
   }
   if (changed) store.setJson(KEYS.unread, unread);
-  // Nuvem (migração 015): apaga enviadas e recebidas — best-effort.
-  await db.deleteAllDirectMessagesOnCloud(uid);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: 'all' } }));
   }
+  return true;
 }
 
 /**
@@ -1683,7 +1814,11 @@ export async function deleteAllMyDMs(uid: string): Promise<void> {
  * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
  * ou carteira — só essa DM.
  */
-export async function deleteDmWith(uid: string, otherUid: string): Promise<void> {
+export async function deleteDmWith(uid: string, otherUid: string): Promise<boolean> {
+  // Nuvem primeiro, conferindo o resultado: recusa da nuvem mantém a
+  // thread local (nada de fingir que excluiu e a conversa voltar).
+  const cloudOk = await db.deleteDirectMessagesOnCloud(uid, otherUid);
+  if (!cloudOk) return false;
   // Local: só a thread com esse contato + a não lida dela.
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   delete all[otherUid];
@@ -1693,11 +1828,10 @@ export async function deleteDmWith(uid: string, otherUid: string): Promise<void>
     delete unread[`dm:${otherUid}`];
     store.setJson(KEYS.unread, unread);
   }
-  // Nuvem (migração 015): apaga só o par — best-effort.
-  await db.deleteDirectMessagesOnCloud(uid, otherUid);
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: otherUid } }));
   }
+  return true;
 }
 
 /* ---------------- não lidas / salas participadas ---------------- */

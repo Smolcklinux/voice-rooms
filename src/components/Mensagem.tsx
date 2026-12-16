@@ -47,7 +47,7 @@ import {
 import { canBroadcastOfficial, resolveAdminPanelAccess, adminRoleLabel, useAdminPanelAccess } from '../lib/admin';
 // Perf: painel /pn (só UID 1–3) e perfil só carregam quando abertos.
 const AdminPanel = lazy(() => import('./AdminPanel'));
-import { bubbleClassFor, bubbleStyleFor } from '../lib/accessories';
+import { bubbleClassFor, bubbleStyleFor, sanitizeFrameForUid } from '../lib/accessories';
 import { uploadAudio } from '../lib/cloudinary';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges, OfficialBadge } from './AdminBadge';
@@ -266,7 +266,10 @@ export default function Mensagem({
           c.avatarUrl = fresh.avatarUrl;
           c.coverPhotos = fresh.coverPhotos;
           c.photoRemovedAt = fresh.photoRemovedAt;
-          c.frameId = fresh.frameId;
+          // Moldura conferida (C1): Oficial só no UID 1, Constelação
+          // do baú só a do pet da pessoa.
+          c.petId = fresh.petId ?? c.petId;
+          c.frameId = sanitizeFrameForUid(c.uid, fresh.frameId, { petId: c.petId });
           c.bubbleId = fresh.bubbleId;
           recordCloudContact(fresh);
         }
@@ -501,14 +504,14 @@ export default function Mensagem({
                     onClick={() => setSelected(c)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
                   >
-                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={c.frameId} />
+                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="block truncate font-bold text-paper">
                           {nameOf(c.uid, c.name)}
                         </span>
                         <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
-                        {c.uid === '1' && <OfficialBadge />}
+                        <OfficialBadge uid={c.uid} />
                       </span>
                       <span className="block truncate text-xs text-faint/70">
                         {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
@@ -550,7 +553,7 @@ export default function Mensagem({
               className="tab-row flex w-full items-center gap-3 py-3 text-left active:opacity-70"
               data-testid={`msg-thread-${t.key}`}
             >
-              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact?.frameId} />
+              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                   <span className="truncate font-bold text-paper">
@@ -559,7 +562,7 @@ export default function Mensagem({
                   {t.kind === 'dm' && t.contact && (
                     <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={14} />
                   )}
-                  {t.kind === 'dm' && t.contact?.uid === '1' && <OfficialBadge />}
+                  {t.kind === 'dm' && t.contact && <OfficialBadge uid={t.contact.uid} />}
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
                     <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-paper ring-1 ring-brand/40">
                       Família {family.name}
@@ -870,19 +873,27 @@ function ThreadView({
     return () => window.removeEventListener('fallou:dm-updated', onUpdated);
   }, [thread.kind, thread.contact?.uid]);
 
+  // Quem anuncia no canal oficial (check-up 2026-12-16, A2): o UID 1
+  // transmite COMO Fallou Oficial; UID 2–3 com painel completo ativo
+  // anunciam assinando cargo e nome, nunca como Fallou Oficial.
+  const asOfficial = canBroadcastOfficial(profile.uid);
+  const signedRole =
+    !asOfficial && panelAccess.access === 'full' && (profile.uid === '2' || profile.uid === '3')
+      ? (adminRoleLabel(profile.uid) ?? 'Super Admin')
+      : null;
+
   const send = () => {
     // Canal oficial: /pn abre o painel de administração (completo para
     // UID 1–3, limitado para UID 4–50; usuário comum nem tem o campo,
-    // então /pn não faz nada para ele). Transmitir como Fallou Oficial
-    // continua SÓ do UID 1: UID 2–50 digitando outra coisa recebe o
-    // aviso, nada é transmitido.
+    // então /pn não faz nada para ele). UID 4–50 digitando outra coisa
+    // recebe o aviso, nada é transmitido.
     if (thread.kind === 'official') {
       const body = text.trim();
       if (!body || sendingOfficial) return;
       if (body.toLowerCase() === '/clear') {
         setText('');
-        if (!canBroadcastOfficial(profile.uid)) {
-          setOfficialStatus('Só UID 1, 2 e 3 podem usar o /clear.');
+        if (!asOfficial) {
+          setOfficialStatus('Só o UID 1 pode usar o /clear no canal oficial.');
           return;
         }
         setOfficialStatus('Limpando o canal oficial...');
@@ -909,26 +920,39 @@ function ThreadView({
         }).catch(() => setOfficialStatus('Não consegui conferir seu acesso agora. Tente de novo.'));
         return;
       }
-      if (!canBroadcastOfficial(profile.uid)) {
-        setOfficialStatus('Só UID 1, 2 e 3 transmitem no canal oficial. Digite /pn para abrir o painel.');
+      if (!asOfficial && !signedRole) {
+        setOfficialStatus(
+          'Só o UID 1 transmite como Fallou Oficial. UID 2 e 3 anunciam assinando com cargo e nome. Digite /pn para abrir o painel.',
+        );
         return;
       }
       setSendingOfficial(true);
-      setOfficialStatus('Transmitindo...');
-      const item = saveOfficialSent(body);
+      setOfficialStatus(asOfficial ? 'Transmitindo...' : 'Enviando anúncio assinado...');
+      // UID 1: histórico local da transmissão oficial. UID 2–3: o
+      // anúncio já nasce assinado na própria tela, igual ao que todo
+      // mundo recebe — nunca aparece como Fallou Oficial.
+      const announcement = signedRole ? `[${signedRole}] ${profile.name}: ${body}` : body;
+      const item = asOfficial
+        ? saveOfficialSent(body)
+        : { id: `signed-${Date.now()}`, text: announcement, at: Date.now() };
       setMessages((cur) => [
         ...cur,
-        { id: item.id, fromUid: OFFICIAL_UID, from: 'Fallou Oficial', text: body, at: item.at },
+        {
+          id: item.id,
+          fromUid: OFFICIAL_UID,
+          from: asOfficial ? 'Fallou Oficial' : `[${signedRole}] ${profile.name}`,
+          text: announcement,
+          at: item.at,
+        },
       ]);
       setText('');
       void (async () => {
        try {
-        // Fan-out como Fallou Oficial (UID 0) para TODAS as contas,
-        // incluindo a do próprio UID 1 (histórico na nuvem). Falha para
-        // alguém tenta de novo uma vez; o resultado aparece na tela —
-        // nunca falha em silêncio.
-        const roleLabel = profile.uid === '1' ? null : (adminRoleLabel(profile.uid) ?? 'Super Admin');
-        const announcement = roleLabel ? `[${roleLabel}] ${profile.name}: ${body}` : body;
+        // Fan-out pelo canal oficial (UID 0) para TODAS as contas,
+        // incluindo a de quem enviou. O texto do UID 1 vai como Fallou
+        // Oficial; o do UID 2–3 já vai assinado com cargo e nome.
+        // Falha para alguém tenta de novo uma vez; o resultado aparece
+        // na tela — nunca falha em silêncio.
         const uids = await listAllUids();
         if (uids.length === 0) {
           setOfficialStatus('Não consegui listar os usuários — ninguém recebeu. Confira a internet e envie de novo.');
@@ -961,11 +985,11 @@ function ThreadView({
         }
         setOfficialStatus(
           failed.length === 0
-            ? `Transmissão entregue para ${delivered} ${delivered === 1 ? 'usuário' : 'usuários'}.`
+            ? `${asOfficial ? 'Transmissão' : 'Anúncio assinado'} entregue para ${delivered} ${delivered === 1 ? 'usuário' : 'usuários'}.`
             : `Entregue para ${delivered} de ${uids.length} usuários. Falhou para: ${failed.join(', ')}.`,
         );
        } catch {
-        setOfficialStatus('A transmissão falhou no meio. Confira a internet e envie de novo.');
+        setOfficialStatus('O envio falhou no meio. Confira a internet e envie de novo.');
        } finally {
         setSendingOfficial(false);
        }
@@ -1045,7 +1069,7 @@ function ThreadView({
             className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
           >
             <span className="relative shrink-0">
-              <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact?.frameId} />
+              <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact ? sanitizeFrameForUid(thread.contact.uid, thread.contact.frameId, { petId: thread.contact.petId }) : undefined} />
               <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />
             </span>
             <span className="min-w-0">
@@ -1058,7 +1082,7 @@ function ThreadView({
                 {thread.kind === 'dm' && thread.contact && (
                   <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={14} />
                 )}
-                {(thread.kind === 'official' || thread.contact?.uid === '1') && <OfficialBadge />}
+                {thread.kind === 'official' ? <OfficialBadge /> : thread.contact && <OfficialBadge uid={thread.contact.uid} />}
               </span>
               {presenceText ? (
                 <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />
@@ -1245,9 +1269,11 @@ function ThreadView({
                 value={text}
                 onChange={(e) => setText(e.target.value.slice(0, 500))}
                 placeholder={
-                  canBroadcastOfficial(profile.uid)
+                  asOfficial
                     ? 'Transmitir como Fallou Oficial... (/pn abre o painel)'
-                    : 'Digite /pn para abrir o painel'
+                    : signedRole
+                      ? `Anunciar como [${signedRole}] ${profile.name}... (/pn abre o painel)`
+                      : 'Digite /pn para abrir o painel'
                 }
                 className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                 onKeyDown={(e) => {

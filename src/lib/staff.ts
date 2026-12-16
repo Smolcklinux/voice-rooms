@@ -132,10 +132,10 @@ export function chatTagFor(
   // seletor). Antes qualquer usuário comum podia gravar/enviar
   // displayTag:'oficial' e aparecer com TAG de dono/Admin/Staff.
   const n = canonicalUid(uid) ?? 0;
-  if (n >= 1 && n <= 3) {
+  // Seletor de TAG só do UID 1 (lote 6): UID 2/3 mostram o cargo automático.
+  if (n === 1) {
     if (displayTag === 'none') return null;
-    // Oficial é só do UID 1; UID 2/3 escolhem as demais.
-    if (displayTag && displayTag in ROLES && (n === 1 || displayTag !== 'oficial')) return ROLES[displayTag as StaffRole];
+    if (displayTag && displayTag in ROLES) return ROLES[displayTag as StaffRole];
   }
   const role = roleForUid(uid);
   if (role) return ROLES[role];

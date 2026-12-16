@@ -55,7 +55,7 @@ assert.match(db, /\.select\('avatar_url'\)[\s\S]{0,400}saved !== \(profile\.avat
   'confirma a foto lendo de volta (RLS 0 linhas não passa em silêncio)');
 assert.match(picker, /const synced = await syncProfileFields\(next\)/, 'picker aguarda a nuvem');
 assert.match(picker, /if \(!synced\.ok\)/, 'falha na nuvem mantém a folha aberta p/ tentar de novo');
-assert.match(profile, /Salvo neste aparelho, mas não na nuvem/, 'perfil avisa falha de sync com o erro');
+assert.match(profile, /Salvo neste aparelho, mas ainda não vale para todo mundo/, 'perfil avisa falha de sync com o erro');
 
 // --- asas: composição transparente fora do Estúdio ---
 assert.match(pet, /if \(fullBody \|\| behind\.length > 0\)/,

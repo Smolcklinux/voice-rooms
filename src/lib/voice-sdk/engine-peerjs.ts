@@ -19,7 +19,10 @@ export class PeerJSEngine implements MediaEngine {
   private cb: MediaEngineCallbacks;
   private profile: Profile;
   private lastSnap: RoomSnapshot | null = null;
-  setAdminUids(uids: string[], known = true): void { this.engine.setAdminUids(uids, known); }
+  setAdminUids(uids: string[], known = true): void {
+    // UID 1 nunca entra como admin da sala (ele está acima da sala).
+    this.engine.setAdminUids(uids.filter((u) => u !== '1'), known);
+  }
   setForceMuted(on: boolean): void { this.engine.setForceMuted(on); }
   setHostUid(uid: string): void { this.engine.setHostUid(uid); }
 
@@ -43,8 +46,14 @@ export class PeerJSEngine implements MediaEngine {
       onSeatInvite: (msg) => {
         if (msg.kind === 'invite') {
           // O convidado sou eu; quem convidou pode ser dono ou admin —
-          // o UID real vem do peer que mandou, nunca presumido host.
+          // o UID real vem do peer que mandou, nunca presumido host
+          // (item 72). Remetente desconhecido = convite descartado,
+          // nunca atribuído ao dono da sala por fallback.
           const inviter = this.lastSnap?.peers.find((x) => x.meta.peerId === msg.peerId);
+          if (!inviter) {
+            console.warn('[Fallou] convite de cadeira de remetente desconhecido descartado');
+            return;
+          }
           this.cb.onSeatSignal?.({
             type: 'seat-invite',
             uid: this.profile.uid,
@@ -52,8 +61,9 @@ export class PeerJSEngine implements MediaEngine {
             avatarUrl: this.profile.avatarUrl,
             color: this.profile.color,
             seat: msg.seat,
-            fromUid: inviter?.meta.uid ?? this.hostUid(),
-            fromName: msg.fromName,
+            senderUid: inviter.meta.uid,
+            fromUid: inviter.meta.uid,
+            fromName: inviter.meta.name,
           });
           return;
         }
@@ -62,9 +72,9 @@ export class PeerJSEngine implements MediaEngine {
           const peer = this.lastSnap?.peers.find((p) => p.meta.peerId === msg.peerId);
           if (!peer) return;
           if (msg.accepted) {
-            this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: peer.meta.uid, seat: null });
+            this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: peer.meta.uid, seat: null, senderUid: peer.meta.uid });
           } else {
-            this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: peer.meta.uid });
+            this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: peer.meta.uid, senderUid: peer.meta.uid });
           }
           return;
         }
@@ -91,28 +101,37 @@ export class PeerJSEngine implements MediaEngine {
     this.engine.leave();
   }
 
+  /** Envio que falha fica registrado — nunca engolido em silêncio. */
+  private sendOrLog(label: string, fn: () => void): void {
+    try {
+      fn();
+    } catch (e) {
+      console.warn(`[Fallou] envio PeerJS (${label}) falhou:`, e instanceof Error ? e.message : e);
+    }
+  }
+
   sendChat(text: string): void {
-    this.engine.sendChat(text);
+    this.sendOrLog('chat', () => this.engine.sendChat(text));
   }
 
   sendVoiceMessage(audioUrl: string, duration: number): void {
-    this.engine.sendVoiceMessage(audioUrl, duration);
+    this.sendOrLog('voz', () => this.engine.sendVoiceMessage(audioUrl, duration));
   }
 
   sendGift(event: GiftEvent): void {
-    this.engine.sendGift(event);
+    this.sendOrLog('presente', () => this.engine.sendGift(event));
   }
 
   sendReaction(emoji: string): void {
-    this.engine.sendReaction(emoji);
+    this.sendOrLog('reação', () => this.engine.sendReaction(emoji));
   }
 
   sendCustom(msg: import('../types').RoomCustomMessage): void {
-    this.engine.sendCustom(msg);
+    this.sendOrLog('estado da sala', () => this.engine.sendCustom(msg));
   }
 
   broadcastLook(): void {
-    this.engine.broadcastLook();
+    this.sendOrLog('visual', () => this.engine.broadcastLook());
   }
 
   goOnStage(): Promise<boolean> {
@@ -137,15 +156,15 @@ export class PeerJSEngine implements MediaEngine {
   }
 
   hostMute(peerId: string): void {
-    this.engine.hostMute(peerId);
+    this.sendOrLog('mutar', () => this.engine.hostMute(peerId));
   }
 
   hostKick(peerId: string): void {
-    this.engine.hostKick(peerId);
+    this.sendOrLog('expulsar', () => this.engine.hostKick(peerId));
   }
 
   removeFromStage(peerId: string): void {
-    this.engine.removeFromStage(peerId);
+    this.sendOrLog('descer do palco', () => this.engine.removeFromStage(peerId));
   }
 
   unlockAudio(): void {
@@ -158,6 +177,14 @@ export class PeerJSEngine implements MediaEngine {
 
   /** Sinais de assento pelo transporte PeerJS (salas só locais). */
   sendSeatSignal(msg: SeatSignal): void {
+    try {
+      this.sendSeatSignalInner(msg);
+    } catch (e) {
+      console.warn('[Fallou] sinal de cadeira PeerJS falhou:', e instanceof Error ? e.message : e);
+    }
+  }
+
+  private sendSeatSignalInner(msg: SeatSignal): void {
     if (msg.type === 'seat-request') {
       // O pedido vai como 'stage-request' para o host (que roteia p/ a lista).
       // O requestStage usa o hostId interno do engine.
@@ -166,19 +193,28 @@ export class PeerJSEngine implements MediaEngine {
     }
     if (msg.type === 'seat-invite') {
       const peerId = this.peerIdForUid(msg.uid);
-      if (!peerId) return;
+      if (!peerId) {
+        console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+        return;
+      }
       this.engine.sendSeatInvite(peerId, msg.seat ?? null, msg.fromName);
       return;
     }
     if (msg.type === 'seat-invite-accepted' || msg.type === 'seat-invite-declined') {
       const hostId = this.lastSnap?.hostId;
-      if (!hostId) return;
+      if (!hostId) {
+        console.warn('[Fallou] resposta de convite sem dono da sala conhecido');
+        return;
+      }
       this.engine.sendSeatInviteReply(hostId, msg.type === 'seat-invite-accepted');
       return;
     }
     if (msg.type === 'seat-invite-cancelled') {
       const peerId = this.peerIdForUid(msg.uid);
-      if (!peerId) return;
+      if (!peerId) {
+        console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+        return;
+      }
       this.engine.cancelSeatInvite(peerId);
       return;
     }
@@ -188,18 +224,15 @@ export class PeerJSEngine implements MediaEngine {
       return;
     }
     const peerId = this.peerIdForUid(msg.uid);
-    if (!peerId) return;
+    if (!peerId) {
+      console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+      return;
+    }
     if (msg.type === 'seat-approved') {
       this.engine.assignSeatTo(peerId, msg.seat);
       return;
     }
     this.engine.denyStageRequest(peerId);
-  }
-
-  private hostUid(): string {
-    const hostId = this.lastSnap?.hostId;
-    if (!hostId) return '';
-    return this.lastSnap?.peers.find((p) => p.meta.peerId === hostId)?.meta.uid ?? '';
   }
 
   private peerIdForUid(uid: string): string | null {

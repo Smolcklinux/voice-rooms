@@ -24,6 +24,8 @@ interface TaskDef {
   format: (v: number, goal: number) => string;
   hearts: number;
   xp: number;
+  /** Rótulo do botão que leva ao lugar da tarefa (quando há destino). */
+  goLabel: string;
 }
 
 const TASKS: TaskDef[] = [
@@ -36,6 +38,7 @@ const TASKS: TaskDef[] = [
     format: (v, g) => `${Math.min(v, g)}/${g}`,
     hearts: 10,
     xp: 20,
+    goLabel: 'Ir conversar',
   },
   {
     id: 'party',
@@ -46,6 +49,7 @@ const TASKS: TaskDef[] = [
     format: (v, g) => `${Math.min(v, g)}s/${g}s`,
     hearts: 15,
     xp: 30,
+    goLabel: 'Ir para a sala',
   },
   {
     id: 'ludo',
@@ -56,6 +60,7 @@ const TASKS: TaskDef[] = [
     format: (v, g) => `${Math.min(v, g)}/${g}`,
     hearts: 10,
     xp: 20,
+    goLabel: 'Ir jogar',
   },
 ];
 
@@ -70,6 +75,7 @@ const BONUS: TaskDef[] = [
     format: (v, g) => `${v}/${g}`,
     hearts: 0,
     xp: 5,
+    goLabel: 'Ir para a sala',
   },
   {
     id: 'tip-live',
@@ -80,17 +86,19 @@ const BONUS: TaskDef[] = [
     format: (v, g) => `${Math.floor(Math.min(v, g) / 60)} min / ${Math.floor(g / 60)} min`,
     hearts: 0,
     xp: 10,
+    goLabel: 'Ir para a sala',
   },
   {
     id: 'tip-spend',
     title: 'Gastar cristais',
-    desc: 'Gastar cristais dá exp — 1 XP a cada 10 cristais, até 50 XP por dia',
+    desc: 'Gaste 500 cristais hoje com presentes ou na loja e ganhe 50 XP (1 XP a cada 10 cristais). É bônus opcional: só resgata ao completar os 500.',
     goal: 500,
     // Gasto real de hoje (presente, loja, troca) vem do extrato.
     get: (p) => Math.max(p.crystalsSpentToday, crystalsSpentTodayCount()),
     format: (v, g) => `${Math.min(v, g)}/${g} cristais`,
     hearts: 0,
     xp: 50,
+    goLabel: 'Ir presentear',
   },
 ];
 
@@ -105,10 +113,13 @@ export default function TasksPanel({
   profile,
   onAwardXp,
   onClose,
+  onGo,
 }: {
   profile: Profile;
   onAwardXp: (n: number) => number | null;
   onClose: () => void;
+  /** Leva ao lugar onde a tarefa se faz; sem destino, o botão some. */
+  onGo?: (taskId: string) => void;
 }) {
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
   const [toast, showToast] = useToast();
@@ -119,7 +130,7 @@ export default function TasksPanel({
   const claim = (t: TaskDef) => {
     const done = t.get(progress) >= t.goal;
     if (!done || progress.claimed[t.id]) return;
-    if (!claimTask(t.id)) return;
+    if (!claimTask(t.id)) { showToast('Ainda não dá para resgatar: confira o progresso da tarefa.'); return; }
     let next = loadDayProgress();
     // Economia: tarefa paga ouro de jogo, com teto diário anti-farm.
     const goldWanted = TASK_GOLD[t.id] ?? 0;
@@ -190,26 +201,26 @@ export default function TasksPanel({
               </span>
             )}
             <span className="text-xs font-medium text-faint">+{t.xp} XP</span>
-            <button
-              onClick={() => {
-                if (claimed) return;
-                // "Ir": a tarefa se faz fora daqui — fecha o painel para o
-                // usuário ir fazê-la (antes o botão não fazia nada).
-                if (done) claim(t);
-                else onClose();
-              }}
-              disabled={claimed}
-              data-testid={`task-claim-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
-                claimed
-                  ? 'bg-paper/10 text-faint/60'
-                  : done
-                    ? 'bg-brand text-paper'
-                    : 'bg-paper/10 text-faint/60'
-              }`}
-            >
-              {claimed ? 'Resgatado' : done ? 'Resgatar' : 'Ir'}
-            </button>
+            {(claimed || done || onGo) && (
+              <button
+                onClick={() => {
+                  if (claimed) return;
+                  if (done) claim(t);
+                  else onGo?.(t.id);
+                }}
+                disabled={claimed}
+                data-testid={`task-claim-${t.id}`}
+                className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
+                  claimed
+                    ? 'bg-paper/10 text-faint/60'
+                    : done
+                      ? 'bg-brand text-paper'
+                      : 'bg-paper/10 text-paper ring-1 ring-paper/20'
+                }`}
+              >
+                {claimed ? 'Resgatado' : done ? 'Resgatar' : t.goLabel}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -218,11 +229,11 @@ export default function TasksPanel({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
-      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Voltar"
             data-testid="tasks-back"
           >
@@ -272,15 +283,15 @@ export default function TasksPanel({
 
         <p className="text-sm text-faint/70">
           Tarefas pagam ouros para a loja do pet e renovação de moldura.
-          Hoje ainda dá para ganhar {goldEarnRemaining().toLocaleString('pt-BR')} ouros (teto diário anti-farm).
+          Hoje ainda dá para ganhar {goldEarnRemaining().toLocaleString('pt-BR')} ouros (limite diário de ganhos).
         </p>
         <h2 className="pt-2 text-base font-semibold text-paper">Tarefas de hoje</h2>
         {TASKS.map(renderTask)}
 
         <h2 className="pt-2 text-base font-semibold text-paper">Upgrade Tips — tarefas bônus</h2>
         <p className="text-sm leading-relaxed text-faint/70">
-          Exp extra todos os dias. O limite de exp por dia é de 50 XP nas tarefas bônus, e tudo reinicia
-          à meia-noite.
+          Exp extra todos os dias: as três tarefas bônus somam{' '}
+          {BONUS.reduce((sum, t) => sum + t.xp, 0)} XP por dia, e tudo reinicia à meia-noite.
         </p>
         {BONUS.map(renderTask)}
       </main>

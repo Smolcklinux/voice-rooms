@@ -596,24 +596,35 @@ export const AvatarBadge = memo(function AvatarBadge({
   // círculo colorido com a inicial — nunca um círculo invisível. Antes, o
   // ramo com foto não tinha a inicial por baixo: foto quebrada + cor vazia
   // = avatar invisível ocupando espaço (o caso do Eu/perfil do Gabriel).
-  const [imgFailed, setImgFailed] = useState(false);
-  // URL trocou (trocou a foto): tenta carregar de novo em vez de ficar
-  // preso no fallback da URL antiga.
-  useEffect(() => {
-    setImgFailed(false);
-  }, [safeImage]);
+  // Falha guardada por URL: foto nova nunca herda a falha (nem a foto
+  // antiga) da anterior, nem por um quadro.
+  const [failedImage, setFailedImage] = useState<string | undefined>(undefined);
+  const imgFailed = !!safeImage && failedImage === safeImage;
   // Moldura-imagem (Constelação): imagem sob demanda, fora do bundle
   // inicial; até chegar, o avatar aparece sem a moldura (sem anel CSS).
-  const [frameImage, setFrameImage] = useState<string | undefined>(undefined);
+  // Moldura guardada junto do id dela: ao trocar de moldura/avatar, a
+  // antiga some na hora — nunca fica sobre a foto nova enquanto a
+  // nova carrega ou se ela falhar (item 79).
+  const [loadedFrame, setLoadedFrame] = useState<{ id: string; img: string } | undefined>(undefined);
+  const [failedFrameId, setFailedFrameId] = useState<string | undefined>(undefined);
   useEffect(() => {
     let alive = true;
-    void loadFrameImage(frameId).then((img) => {
-      if (alive) setFrameImage(img);
-    });
+    if (!frameId) return;
+    void loadFrameImage(frameId)
+      .then((img) => {
+        if (alive && img) setLoadedFrame({ id: frameId, img });
+      })
+      .catch(() => {
+        if (alive) setFailedFrameId(frameId);
+      });
     return () => {
       alive = false;
     };
   }, [frameId]);
+  const frameImage =
+    loadedFrame && loadedFrame.id === frameId && failedFrameId !== frameId
+      ? loadedFrame.img
+      : undefined;
   const showPhoto = !!safeImage && !imgFailed;
   // Só quem veste moldura paga o observador; avatar sem moldura, nada.
   const frameCls = frameClassFor(frameId);
@@ -650,7 +661,7 @@ export const AvatarBadge = memo(function AvatarBadge({
       return (
         <span ref={frameRef} className={`avatar-frame avatar-frame-image${framePausedCls} ${fill ? 'h-full w-full' : ''}`}>
           {badge}
-          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} />
+          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} onError={() => setFailedFrameId(frameId)} />
           {item?.animClass && (
             <span aria-hidden="true" className={`frame-fx ${item.animClass}`} style={box} />
           )}
@@ -695,7 +706,7 @@ export const AvatarBadge = memo(function AvatarBadge({
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
+          onError={() => setFailedImage(safeImage)}
           className="absolute inset-0 h-full w-full object-cover object-center"
         />
       )}

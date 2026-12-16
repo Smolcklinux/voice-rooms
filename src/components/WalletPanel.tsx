@@ -138,11 +138,11 @@ export default function WalletPanel({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
-      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Voltar"
             data-testid="wallet-back"
           >
@@ -161,7 +161,7 @@ export default function WalletPanel({
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`wallet-tab-${t.id}`}
-              className={`flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
+              className={`flex min-h-11 items-center gap-1.5 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
@@ -227,7 +227,7 @@ export default function WalletPanel({
                 <button
                   key={m}
                   onClick={() => setMethod(m)}
-                  className={`rounded-full px-4 py-2 text-sm font-medium ring-1 active:scale-95 ${
+                  className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium ring-1 active:scale-95 ${
                     method === m ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
                   }`}
                 >
@@ -236,8 +236,9 @@ export default function WalletPanel({
               ))}
             </div>
             <p className="mt-3 text-xs leading-relaxed text-faint/60">
-              Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece,
-              qualquer que seja a forma escolhida ({method}).
+              Os pacotes mostram a quantidade de cristais, sem preço em reais: a recarga é
+              simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança
+              acontece, qualquer que seja a forma escolhida ({method}).
             </p>
           </div>
         )}
@@ -286,7 +287,7 @@ export default function WalletPanel({
               onClick={doCheckin}
               disabled={checkin.claimedToday}
               data-testid="wallet-checkin"
-              className="flex items-center gap-1.5 rounded-full bg-solargold px-4 py-2 text-sm font-semibold text-inkdeep active:scale-95 disabled:opacity-40"
+              className="flex min-h-11 items-center gap-1.5 rounded-full bg-solargold px-4 py-2 text-sm font-semibold text-inkdeep active:scale-95 disabled:opacity-40"
             >
               <CurrencyIcon kind="gold" size={16} />
               {checkin.claimedToday
@@ -296,13 +297,13 @@ export default function WalletPanel({
             <button
               onClick={doExchange}
               data-testid="wallet-exchange"
-              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/25 active:scale-95"
+              className="flex min-h-11 items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/25 active:scale-95"
             >
               Trocar {EXCHANGE_CRYSTALS} cristais por {EXCHANGE_GOLD} ouros
             </button>
           </div>
           <p className="mt-2 text-xs text-faint/60">
-            Troca desfavorável de propósito, com limite diário, para não quebrar a economia.
+            A troca tem limite diário e o valor em ouros é menor que o de cristais.
             Sequência de check-in: {checkin.streak} dia(s).
           </p>
         </section>
@@ -315,8 +316,9 @@ export default function WalletPanel({
             regressiva: a emoção é o momento inesperado.
           </p>
           <p className="mt-3 text-xs leading-relaxed text-faint/60">
-            Tem um teto diário de retorno para a economia não quebrar; o que passar
-            fica guardado para amanhã{lucky.pending > 0 ? ` — pendente agora: ${lucky.pending.toLocaleString('pt-BR')} cristais` : ''}.
+            Tem um limite diário de retorno; o que passar fica guardado
+            para amanhã{lucky.pending > 0 ? ' — e já tem retorno guardado esperando você' : ''}, sem
+            mostrar o valor antes: a surpresa faz parte.
             Troca cristal para ouro: restam {exchangeRemainingCrystals().toLocaleString('pt-BR')} cristais de troca hoje.
           </p>
         </section>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import CurrencyIcon from './CurrencyIcon';
 import { Icon } from './icons';
 import '../celebracao.css';
@@ -27,7 +27,7 @@ export interface CelebrationData {
   key: number;
 }
 
-const PARTICLES = 26;
+const PARTICLES = 18;
 
 export default function Celebration({
   data,
@@ -51,14 +51,20 @@ export default function Celebration({
     [data?.key],
   );
 
+  // onDone inline muda a cada render do pai: guardar numa ref para o
+  // relógio da celebração não reiniciar a cada renderização.
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
   useEffect(() => {
     if (!data) return;
     const reduced =
       typeof window !== 'undefined' &&
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const timer = window.setTimeout(onDone, reduced ? 1600 : durationMs);
+    const timer = window.setTimeout(() => onDoneRef.current(), reduced ? 1600 : durationMs);
     return () => window.clearTimeout(timer);
-  }, [data, durationMs, onDone]);
+  }, [data, durationMs]);
 
   if (!data) return null;
 

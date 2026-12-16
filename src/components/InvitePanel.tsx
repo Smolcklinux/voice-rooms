@@ -8,6 +8,7 @@ import {
   inviteLink,
   loadStarUntil,
   lookupInviter,
+  normalizeInviteCode,
   openInviteChest,
   savePendingInviteCode,
   type InviteProgress,
@@ -209,11 +210,11 @@ export default function InvitePanel({
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
-      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Voltar"
             data-testid="invite-back"
           >
@@ -251,7 +252,7 @@ export default function InvitePanel({
             <button
               onClick={() => void shareLink()}
               data-testid="invite-share"
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white active:scale-95"
+              className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white active:scale-95"
             >
               <Icon name="share" size={17} />
               Compartilhar
@@ -259,7 +260,7 @@ export default function InvitePanel({
             <button
               onClick={() => void copyLink()}
               data-testid="invite-copy"
-              className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+              className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
             >
               <Icon name="copy" size={17} />
               Copiar link
@@ -267,8 +268,8 @@ export default function InvitePanel({
           </div>
           {!progress?.fromServer && progress && (
             <p className="mt-3 text-xs leading-snug text-amber-300/90">
-              A contagem de convidados e os baús ativam quando a atualização do servidor
-              entrar. Seu link já pode ser compartilhado.
+              A contagem de convidados e os baús ainda estão sendo ativados.
+              Seu link já pode ser compartilhado.
             </p>
           )}
         </div>
@@ -333,7 +334,7 @@ export default function InvitePanel({
                     onClick={() => void openChest(chest.n)}
                     disabled={opening === chest.n}
                     data-testid={`invite-open-chest-${chest.n}`}
-                    className="mt-2 rounded-full bg-solargold px-4 py-1.5 text-xs font-semibold text-amber-950 active:scale-95 disabled:opacity-60"
+                    className="mt-2 min-h-11 rounded-full bg-solargold px-5 py-1.5 text-xs font-semibold text-amber-950 active:scale-95 disabled:opacity-60"
                   >
                     {opening === chest.n ? 'Abrindo...' : 'Abrir baú'}
                   </button>
@@ -379,9 +380,10 @@ export default function InvitePanel({
 }
 
 /**
- * Tela de quem abre o link de convite: banner, pet de quem convidou,
- * nome e os 1.000 cristais. Criar conta guarda o código e leva ao
- * cadastro; o crédito entra depois do cadastro completo.
+ * Tela de quem abre o link de convite. Só promete os 1.000 cristais
+ * quando o código tem formato válido E quem convidou foi confirmado;
+ * formato inválido não é salvo nem prometido, e sem confirmação o
+ * texto é honesto (o crédito só entra se o código valer no cadastro).
  */
 export function InviteLanding({
   code,
@@ -392,17 +394,28 @@ export function InviteLanding({
   onCreateAccount: () => void;
   onSkip: () => void;
 }) {
+  const cleanCode = normalizeInviteCode(code);
+  const formatOk = cleanCode.length > 0;
   const [inviter, setInviter] = useState<InviterInfo | null>(null);
+  const [lookupDone, setLookupDone] = useState(!formatOk);
   useEffect(() => {
+    if (!formatOk) return;
     let alive = true;
-    void lookupInviter(code).then((info) => {
-      if (alive) setInviter(info);
-    });
+    void lookupInviter(cleanCode)
+      .then((info) => {
+        if (!alive) return;
+        setInviter(info);
+        setLookupDone(true);
+      })
+      .catch(() => {
+        if (alive) setLookupDone(true);
+      });
     return () => {
       alive = false;
     };
-  }, [code]);
+  }, [cleanCode, formatOk]);
 
+  const confirmed = formatOk && inviter !== null;
   const name = inviter?.name ?? 'Um amigo';
   return (
     <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 py-10 text-center">
@@ -415,28 +428,44 @@ export function InviteLanding({
           )}
         </div>
         <h1 className="mt-4 text-2xl font-bold leading-tight text-paper">
-          {name} está te convidando para participar do Fallou
+          {confirmed
+            ? `${name} está te convidando para participar do Fallou`
+            : 'Você foi convidado para participar do Fallou'}
         </h1>
-        <p className="mt-2 text-base leading-snug text-faint">
-          Entre com o link e ganhe{' '}
-          <span className="font-black text-amber-300">
-            {INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais
-          </span>{' '}
-          ao criar sua conta.
+        <p className="mt-2 text-base leading-snug text-faint" role="status">
+          {!formatOk ? (
+            'Este link de convite parece incompleto ou inválido, então ele não garante cristais. Você ainda pode criar sua conta e entrar normalmente.'
+          ) : !lookupDone ? (
+            'Conferindo seu convite...'
+          ) : confirmed ? (
+            <>
+              Entre com o link e ganhe{' '}
+              <span className="font-black text-amber-300">
+                {INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais
+              </span>{' '}
+              ao criar sua conta.
+            </>
+          ) : (
+            <>
+              Não consegui confirmar este convite agora. Você pode criar a conta mesmo
+              assim: os {INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais só entram se o
+              código for válido na hora do cadastro.
+            </>
+          )}
         </p>
         <button
           onClick={() => {
-            savePendingInviteCode(code);
+            if (formatOk) savePendingInviteCode(cleanCode);
             onCreateAccount();
           }}
           data-testid="invite-create-account"
-          className="mt-6 w-full rounded-2xl bg-brand py-4 text-base font-semibold text-white active:scale-95"
+          className="mt-6 min-h-11 w-full rounded-2xl bg-brand py-4 text-base font-semibold text-white active:scale-95"
         >
-          Criar conta e ganhar
+          {confirmed ? 'Criar conta e ganhar' : 'Criar conta'}
         </button>
         <button
           onClick={onSkip}
-          className="mt-3 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+          className="mt-3 min-h-11 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
         >
           Já tenho conta
         </button>

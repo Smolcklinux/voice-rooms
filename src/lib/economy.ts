@@ -165,7 +165,7 @@ export function loadLedger(): LedgerEntry[] {
 
 /** Registra no extrato local (data, tipo, valor). */
 export function recordLedger(kind: CurrencyKind, amount: number, label: string): void {
-  if (!Number.isFinite(amount) || amount === 0) return;
+  if (!Number.isFinite(amount) || Math.floor(Math.abs(amount)) === 0) return;
   const entry: LedgerEntry = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     at: Date.now(),
@@ -219,7 +219,14 @@ interface EarnState {
 
 function loadEarn(): EarnState {
   const raw = readJson<EarnState>(scopedKey(EARN_KEY), { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 });
-  return raw.date === todayKey() ? raw : { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 };
+  if (raw.date !== todayKey()) return { date: todayKey(), goldEarned: 0, exchangedCrystals: 0 };
+  // Cota gravada torta (NaN/negativo/texto) nunca vira teto infinito
+  // nem saldo NaN: volta para inteiro não-negativo.
+  const clean = (v: unknown) => {
+    const n = typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) : 0;
+    return Math.max(0, n);
+  };
+  return { date: todayKey(), goldEarned: clean(raw.goldEarned), exchangedCrystals: clean(raw.exchangedCrystals) };
 }
 
 /** Quanto de ouro ainda pode ganhar hoje (teto anti-farm). */
@@ -232,7 +239,8 @@ export function goldEarnRemaining(): number {
  * Retorna quanto entrou de verdade (pode ser menos que o pedido).
  */
 export function cappedGoldReward(requested: number): number {
-  const allowed = Math.min(Math.max(0, Math.floor(requested)), goldEarnRemaining());
+  const wanted = Number.isFinite(requested) ? Math.max(0, Math.floor(requested)) : 0;
+  const allowed = Math.min(wanted, goldEarnRemaining());
   if (allowed > 0) {
     const s = loadEarn();
     s.goldEarned += allowed;
@@ -247,7 +255,7 @@ export function exchangeRemainingCrystals(): number {
 
 export function markExchanged(crystals: number): void {
   const s = loadEarn();
-  s.exchangedCrystals += Math.max(0, Math.floor(crystals));
+  s.exchangedCrystals += Number.isFinite(crystals) ? Math.max(0, Math.floor(crystals)) : 0;
   writeJson(scopedKey(EARN_KEY), s);
 }
 
@@ -260,7 +268,8 @@ export function checkinStatus(): { claimedToday: boolean; streak: number; nextGo
   const s = readJson<CheckinState>(scopedKey(CHECKIN_KEY), { lastDate: '', streak: 0 });
   const today = todayKey();
   const yesterday = localDateKey(new Date(Date.now() - 86400000));
-  const streak = s.lastDate === today || s.lastDate === yesterday ? s.streak : 0;
+  const savedStreak = Number.isFinite(s.streak) ? Math.max(0, Math.floor(s.streak)) : 0;
+  const streak = s.lastDate === today || s.lastDate === yesterday ? savedStreak : 0;
   const nextDay = s.lastDate === today ? streak : streak + 1;
   return {
     claimedToday: s.lastDate === today,
@@ -360,8 +369,10 @@ const LUCKY_KEY = 'fallou.luckyReturn.v1';
 
 /** Retorno devido acumulado até `units` unidades dentro do ciclo. */
 export function luckyEntitlement(price: number, unitsInCycle: number): number {
-  const units = Math.max(0, Math.min(LUCKY_CYCLE_UNITS, Math.floor(unitsInCycle)));
-  const p = Math.max(0, Math.floor(price));
+  const units = Number.isFinite(unitsInCycle)
+    ? Math.max(0, Math.min(LUCKY_CYCLE_UNITS, Math.floor(unitsInCycle)))
+    : 0;
+  const p = Number.isFinite(price) ? Math.max(0, Math.floor(price)) : 0;
   // Base: 20% a cada bloco fechado de 10 (2x o preço por bloco).
   let due = Math.floor(units / 10) * p * 2;
   // Bônus garantidos dos marcos maiores (levam o acumulado a
@@ -387,8 +398,9 @@ export function calculateLuckyReturn(
   progressBefore: number,
   unitsAdded: number,
 ): LuckyReturnCalc {
-  let progress = ((Math.floor(progressBefore) % LUCKY_CYCLE_UNITS) + LUCKY_CYCLE_UNITS) % LUCKY_CYCLE_UNITS;
-  let left = Math.max(0, Math.floor(unitsAdded));
+  const before = Number.isFinite(progressBefore) ? Math.floor(progressBefore) : 0;
+  let progress = ((before % LUCKY_CYCLE_UNITS) + LUCKY_CYCLE_UNITS) % LUCKY_CYCLE_UNITS;
+  let left = Number.isFinite(unitsAdded) ? Math.max(0, Math.floor(unitsAdded)) : 0;
   let due = 0;
   const milestonesReached: number[] = [];
   while (left > 0) {
@@ -437,26 +449,25 @@ function saveLucky(uid: string, state: LuckyState): void {
   writeJson(LUCKY_KEY, all);
 }
 
+/**
+ * Resumo público do Lucky para a carteira. REGRA DA CASA (surpresa):
+ * nada aqui expõe quanto falta para o próximo retorno — sem progresso,
+ * sem próximo marco, sem unidades restantes, sem valor do próximo
+ * retorno. O único chamador (WalletPanel) só usa `pending`; a conta
+ * interna continua em loadLucky/registerLuckyGift. Não reintroduzir
+ * campo de "falta" nesta API: tela nenhuma pode mostrar contagem.
+ */
 export interface LuckyProgress {
-  progress: number;
-  nextMilestone: number;
-  unitsLeft: number;
-  /** Cristais que caem ao fechar o próximo marco. */
-  nextReturn: number;
   returnedToday: number;
   pending: number;
   dailyCap: number;
 }
 
-export function luckyProgress(uid: string, giftId: string, price: number): LuckyProgress {
+export function luckyProgress(uid: string, _giftId?: string, _price?: number): LuckyProgress {
+  void _giftId;
+  void _price;
   const s = loadLucky(uid);
-  const progress = Math.max(0, Math.min(199, Math.floor(s.progress[giftId]) || 0));
-  const nextMilestone = Math.floor(progress / 10) * 10 + 10;
   return {
-    progress,
-    nextMilestone,
-    unitsLeft: nextMilestone - progress,
-    nextReturn: luckyEntitlement(price, nextMilestone) - luckyEntitlement(price, progress),
     returnedToday: s.returnedToday,
     pending: s.pending,
     dailyCap: LUCKY_DAILY_RETURN_CAP,

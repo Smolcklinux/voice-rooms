@@ -146,7 +146,7 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
       { id: 'frame-fofo', name: 'Moldura fofa', desc: 'Rosa com corações, pulsa de carinho. Animada.', unlock: { type: 'shop', price: 40 }, badge: 'Você', bg: 'linear-gradient(135deg,#f9a8d4,#ec4899)', animClass: 'avatar-frame-fofo' },
       { id: 'frame-neon-vivo', name: 'Moldura neon viva', desc: 'Neon pulsante em volta da foto. Animada.', unlock: { type: 'shop', price: 80 }, badge: 'Você', bg: '#0ea5e9', animClass: 'avatar-frame-neon' },
       { id: 'frame-natal', name: 'Moldura de Natal', desc: 'Verde e vermelho de Natal com neve caindo. Animada.', unlock: { type: 'shop', price: 90 }, badge: 'Você', bg: 'linear-gradient(135deg,#166534,#dc2626)', animClass: 'avatar-frame-natal' },
-      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Anel roxo e dourado oficial com varrido de brilho. Não está à venda — o UID 1 pode enviar pelo painel. Permanente para o dono.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'frame-fx-selo' },
+      { id: 'frame-oficial', name: 'Moldura Fallou Oficial', desc: 'Anel roxo e dourado oficial com varrido de brilho. Não está à venda — só o UID 1 aparece com ela. Permanente para o dono.', unlock: { type: 'exclusive', uid: '1' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#f59e0b)', animClass: 'frame-fx-selo' },
       { id: 'frame-constelacao', frameScale: 123, frameCenter: [50.8, 48.0], name: 'Moldura Constelação', desc: 'Anel rosa e roxo de constelação com partículas cintilantes. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#ec4899,#7c3aed)', lazyImage: true },
       { id: 'frame-cristal-gelo', frameScale: 176, frameCenter: [50.2, 54.1], name: 'Cristal de Gelo', desc: 'Cristais de gelo com flocos descendo e brilhos frios. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#7dd3fc,#0369a1)', animClass: 'frame-fx-gelo', themedImage: true },
       { id: 'frame-jardim-astral', frameScale: 156, frameCenter: [49.1, 54.5], name: 'Jardim Astral', desc: 'Flores roxas e douradas com pétalas flutuando. Só pelo painel — não está à venda na loja.', unlock: { type: 'panel' }, badge: 'Você', bg: 'linear-gradient(135deg,#a855f7,#b45309)', animClass: 'frame-fx-jardim', themedImage: true },
@@ -311,22 +311,67 @@ export function framePriceFor(item: AccessoryItem, days: number): number {
   return item.unlock.price * d.mult;
 }
 
+/** Dados extras que quem exibe pode ter da pessoa (check-up 2026-12-16, C1). */
+export interface SanitizeFrameOptions {
+  /** Pet do teste da pessoa: a Constelação do baú só aparece se for a dele. */
+  petId?: string | null;
+  /** Validade da moldura vestida (epoch ms): vencida não aparece. */
+  expiresAt?: number | null;
+  /** Relógio para a conferência de validade (testes); padrão: agora. */
+  now?: number;
+}
+
+/** UID canônico: só dígitos, sem zero à esquerda ("01"/"1e1" não são o UID 1). */
+function canonicalUidNumber(uid: string | number | undefined | null): number | null {
+  if (uid === undefined || uid === null) return null;
+  const s = String(uid);
+  if (!/^[1-9]\d*$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /**
- * Valida a moldura vestida contra o catálogo (id inventado via wire,
- * banco ou localStorage é ignorado). A Moldura Oficial continua sendo
- * do UID 1, mas desde 2026-12-12 ele pode ENVIÁ-LA pelo painel para
- * quem quiser — então outro UID vestindo `frame-oficial` é aceito na
- * exibição/sincronização (quem recebeu precisa aparecer com ela).
- * Limite honesto: posse é local; quem editar o próprio aparelho
- * consegue fingir a moldura visualmente — fechar isso é a Fase 2.
+ * Valida a moldura vestida contra o catálogo e o dono (id inventado via
+ * wire, banco ou localStorage é ignorado) — check-up 2026-12-16, C1:
+ * - Moldura Oficial (`exclusive`): SÓ o UID dono dela (UID 1) aparece
+ *   com ela, em toda exibição que passa por aqui. Outro UID gravando
+ *   `equipped_frame='frame-oficial'` na nuvem não ganha a moldura na
+ *   tela de ninguém. (Entrega antiga do painel para outro UID deixa de
+ *   aparecer — a regra da casa é Oficial só do UID 1.)
+ * - Constelação do baú (`welcome`): só a do pet da pessoa. Quem chama
+ *   e conhece o pet passa `petId`; pet diferente recusa a moldura.
+ *   Chamador que ainda não passa o pet (db.ts/social.ts/wireGuard.ts,
+ *   fora desta frente) não tem como conferir — nesses caminhos ela
+ *   ainda passa, até esses chamadores passarem o pet conhecido.
+ * - Moldura vencida: quem tem a validade passa `expiresAt`; vencida
+ *   (ou validade inválida) não aparece. Sem o dado, não há como saber
+ *   que venceu — a limpeza continua sendo a do dono ao abrir o app.
+ * Limite honesto: posse de moldura de loja/painel continua sem prova
+ * do servidor; fechar isso é a Fase 2 (posse no servidor).
  */
 export function sanitizeFrameForUid(
   uid: string | number | undefined | null,
   frameId?: string | null,
+  options?: SanitizeFrameOptions,
 ): string | undefined {
-  void uid;
   if (!frameId) return undefined;
-  return findAccessory('frame', frameId) ? frameId : undefined;
+  const item = findAccessory('frame', frameId);
+  if (!item) return undefined;
+  if (options?.expiresAt !== undefined && options.expiresAt !== null) {
+    const now = options.now ?? Date.now();
+    if (!Number.isFinite(options.expiresAt) || options.expiresAt <= now) return undefined;
+  }
+  switch (item.unlock.type) {
+    case 'exclusive':
+      return canonicalUidNumber(uid) === Number(item.unlock.uid) ? frameId : undefined;
+    case 'welcome': {
+      const petId = options?.petId?.trim().toLowerCase();
+      if (!petId) return frameId;
+      return frameId === `frame-constelacao-${petId}` ? frameId : undefined;
+    }
+    default:
+      return frameId;
+  }
 }
 
 /**
@@ -356,9 +401,7 @@ export function sanitizeRemoteFrameForUid(
     case 'shop':
       return frameId;
     case 'exclusive':
-      return uid !== undefined && uid !== null && String(uid) === item.unlock.uid
-        ? frameId
-        : undefined;
+      return canonicalUidNumber(uid) === Number(item.unlock.uid) ? frameId : undefined;
     case 'panel':
     case 'welcome':
       return undefined;

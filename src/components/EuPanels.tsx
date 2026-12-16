@@ -60,11 +60,11 @@ function PanelShell({
 }) {
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
-      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+      <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Voltar"
             data-testid={testId}
           >
@@ -126,9 +126,9 @@ export function SvipPanel({ profile, onClose }: { profile: Profile; onClose: () 
   return (
     <PanelShell title="SVIP" onClose={onClose} testId="svip-back">
       <p className="text-sm leading-relaxed text-faint/80">
-        SVIP é progressão por atividade: quanto mais você participa, maior o tier. É um marco de
-        status nesta tela — não há cobrança real, benefício pago nem item prometido pelo SVIP.
-        Molduras, efeitos e selos vêm da loja, dos itens de nível e do Convide e Ganhe.
+        Seu tier SVIP sobe com o seu nível: quanto mais você participa das salas,
+        maior ele fica. Molduras, efeitos e selos você conquista na loja, subindo
+        de nível e no Convide e Ganhe.
       </p>
       <p className="mt-3 text-sm font-medium text-paper">
         Seu nível: {level} • Tier atual: SVIP {current}
@@ -164,8 +164,9 @@ export function AristocracyPanel({ profile, onClose }: { profile: Profile; onClo
   return (
     <PanelShell title="Aristocracia" onClose={onClose} testId="aristocracy-back">
       <p className="text-sm leading-relaxed text-faint/80">
-        Seu título de aristocracia sobe com o Nível de Riqueza — ou seja, com os presentes que você envia nas
-        salas. Sem cobrança real.
+        Seu título de aristocracia sobe com o Nível de Riqueza — ou seja, com os
+        presentes que você envia nas salas. Títulos maiores liberam os presentes
+        exclusivos da galeria.
       </p>
       <p className="mt-3 text-sm font-medium text-paper">
         Nível de Riqueza: {wealth} • Título atual: {current > 0 ? ranks[current - 1].name : 'Nenhum ainda'}
@@ -196,9 +197,9 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
     return (
       <PanelShell title="Família" onClose={onClose} testId="family-back">
         <p className="text-sm leading-relaxed text-faint/80">
-          Crie sua família neste aparelho: o rank sobe com os presentes que você recebe e as
-          tarefas diárias da família pagam ouros. Membros de verdade, em outros aparelhos,
-          ainda não existem — por enquanto é só você.
+          Crie sua família: o rank sobe com os presentes que você recebe e as
+          tarefas diárias da família pagam ouros. Por enquanto ela começa só com
+          você e fica neste celular.
         </p>
         <label className="mt-5 block text-xs font-medium text-faint/70">Nome da família</label>
         <input
@@ -214,12 +215,12 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
             setFamily(createFamily(name));
           }}
           disabled={name.trim().length < 2}
-          className="mt-4 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
+          className="mt-4 min-h-11 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
         >
           Criar família
         </button>
         <p className="mt-3 text-xs leading-relaxed text-faint/60">
-          Por enquanto a família fica neste aparelho e tem só você como membro. Convide amigos pelas salas.
+          Por enquanto a família tem só você como membro. Convide amigos pelas salas.
         </p>
       </PanelShell>
     );
@@ -308,21 +309,21 @@ function FamilyExtras({ uid }: { uid: string }) {
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-semibold text-paper">Anúncio da família</p>
         <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem(`fallou.family.announce:${uid}`, e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
-        <p className="mt-1 text-xs text-faint/60">Por enquanto o anúncio fica só neste aparelho.</p>
+        <p className="mt-1 text-xs text-faint/60">O anúncio aparece aqui para a sua família.</p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-medium text-paper">Tarefas da família de hoje</p>
         <p className="mt-1 text-xs text-faint/70">Medidas pelo seu uso real de hoje — complete as 3 e abra o baú de 30 ouros.</p>
         {tasks.map((t) => (
           <div key={t.label} className="mt-2 flex w-full items-center gap-3 rounded-xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
-            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-medium ${t.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{t.done ? '✓' : ''}</span>
+            <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${t.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>{t.done && <Icon name="check" size={13} />}</span>
             <span className="min-w-0 flex-1">
               <span className={`block text-sm font-medium ${t.done ? 'text-faint line-through' : 'text-paper'}`}>{t.label}</span>
               <span className="block text-xs text-faint/70">{t.hint}</span>
             </span>
           </div>
         ))}
-        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-40 active:scale-95">
+        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 min-h-11 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-40 active:scale-95">
           {claimed ? 'Baú da família aberto hoje' : `Abrir baú da família: 30 ouros (${doneCount}/${tasks.length})`}
         </button>
         {feedback && <p role="status" className="mt-2 text-sm font-bold text-emerald-300">{feedback}</p>}
@@ -543,7 +544,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         </span>
         <button
           onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.')}
-          className="ml-auto rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white active:scale-95"
+          className="ml-auto min-h-11 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white active:scale-95"
         >
           + Recarregar
         </button>
@@ -611,14 +612,20 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
           return (
             <div
               key={item.id}
-              onClick={() => setSelectedId(item.id)}
-              className={`shop-card relative cursor-pointer p-3 ring-1 active:scale-[0.98] ${
+              className={`shop-card relative p-3 ring-1 ${
                 selected?.id === item.id ? 'shop-card-selected ring-solargold' : 'ring-[var(--fallou-border)]'
               } ${glowId === item.id ? 'celebration-glow' : ''}`}
             >
               {owned && (
                 <span className="shop-badge shop-badge-owned">{expired ? 'Expirado' : isEquipped ? 'Vestido' : 'Comprado'}</span>
               )}
+              <button
+                type="button"
+                onClick={() => setSelectedId(item.id)}
+                aria-pressed={selected?.id === item.id}
+                aria-label={`Ver prévia de ${item.name}`}
+                className="flex w-full flex-col items-center text-center active:scale-[0.98]"
+              >
               {tab === 'entry' ? (
                 // Item 25: prévia de verdade só no cartão selecionado;
                 // os demais mostram o pôster parado (sem montar cena,
@@ -651,8 +658,9 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   {item.badge}
                 </span>
               )}
-              <p className="shop-name mt-2 line-clamp-2 flex min-h-[28px] w-full items-start justify-center !text-[13px]">{item.name}</p>
-              <p className="shop-desc mt-0.5 line-clamp-2 min-h-[28px] w-full">{item.desc}</p>
+              <span className="shop-name mt-2 line-clamp-2 flex min-h-[28px] w-full items-start justify-center !text-[13px]">{item.name}</span>
+              <span className="shop-desc mt-0.5 line-clamp-2 block min-h-[28px] w-full">{item.desc}</span>
+              </button>
               {owned && exp !== undefined && (
                 <p className="mt-1 text-[11px] font-medium text-mist">{remainingLabel(exp)}</p>
               )}
@@ -661,7 +669,10 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   {FRAME_DURATIONS.map((d) => (
                     <button
                       key={d.days}
-                      onClick={(e) => { e.stopPropagation(); setDaysByItem((cur) => ({ ...cur, [item.id]: d.days })); setSelectedId(item.id); }}
+                      type="button"
+                      aria-pressed={days === d.days}
+                      aria-label={`${item.name} por ${d.days} ${d.days === 1 ? 'dia' : 'dias'}`}
+                      onClick={() => { setDaysByItem((cur) => ({ ...cur, [item.id]: d.days })); setSelectedId(item.id); }}
                       className={days === d.days ? 'shop-duration-on' : ''}
                     >
                       {d.days}d
@@ -670,26 +681,36 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 </div>
               )}
               {(!owned || timed) && (
-                <p className={`shop-price mt-2 ${tab === 'pet' ? '' : 'shop-price-crystal'}`}>
+                <p className={`shop-price mt-2 ${tab === 'pet' ? '' : 'shop-price-crystal'}`} role="status">
                   <CurrencyIcon kind={tab === 'pet' ? 'gold' : 'crystal'} size={17} />
-                  {price.toLocaleString('pt-BR')} {tab === 'pet' ? 'Ouros' : 'Cristais'}
-                  {timed ? <span className="text-[11px] font-medium text-faint">/ {days} {days === 1 ? 'dia' : 'dias'}</span> : null}
+                  Total: {price.toLocaleString('pt-BR')} {tab === 'pet' ? 'ouros' : 'cristais'}
+                  <span className="text-[11px] font-medium text-faint">
+                    {timed
+                      ? `por ${days} ${days === 1 ? 'dia' : 'dias'}`
+                      : 'permanente'}
+                  </span>
                 </p>
               )}
               <button
-                onClick={(e) => { e.stopPropagation(); owned ? equip(item) : buy(item); }}
+                onClick={() => { owned ? equip(item) : buy(item); }}
                 className={`shop-buy ${owned ? 'mt-2.5' : 'mt-2'} ${isEquipped ? 'shop-buy-worn' : ''}`}
                 style={{ marginTop: 'auto' }}
               >
-                {owned ? (expired ? 'Expirado — renove abaixo' : isEquipped ? 'Vestido — remover' : 'Vestir agora') : 'Comprar e vestir'}
+                {owned
+                  ? expired
+                    ? 'Expirado — renove abaixo'
+                    : isEquipped
+                      ? 'Vestido — remover'
+                      : 'Vestir agora'
+                  : `Comprar e vestir por ${price.toLocaleString('pt-BR')} ${tab === 'pet' ? 'ouros' : 'cristais'}`}
               </button>
               {owned && timed && (
                 <button
-                  onClick={(e) => { e.stopPropagation(); buy(item); }}
+                  onClick={() => buy(item)}
                   data-testid={`shop-renew-${item.id}`}
                   className="shop-buy mt-2"
                 >
-                  Renovar +{days} {days === 1 ? 'dia' : 'dias'}
+                  Renovar +{days} {days === 1 ? 'dia' : 'dias'} por {price.toLocaleString('pt-BR')} cristais
                 </button>
               )}
             </div>

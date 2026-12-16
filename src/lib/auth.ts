@@ -385,7 +385,8 @@ export async function currentAuthEmail(): Promise<string | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data } = await sb.auth.getSession();
+    const { data, error } = await sb.auth.getSession();
+    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
     return data.session?.user?.email?.trim().toLowerCase() || null;
   } catch {
     return null;
@@ -649,11 +650,25 @@ export function createEmailAccount(
 ): Promise<LocalAccount> {
   const normEmail = email.trim().toLowerCase();
   const existing = createEmailInFlight.get(normEmail);
-  if (existing) return existing;
+  if (existing) {
+    // Memória só vale enquanto a conta criada continua existindo
+    // neste aparelho: conta excluída e recadastrada na mesma abertura
+    // do app NÃO recebe a conta antiga de volta (item 70).
+    return existing.then((account) => {
+      const stillThere = listAccounts().some(
+        (a) => a.uid === account.uid && a.email === normEmail && a.provider === 'email',
+      );
+      if (stillThere) return account;
+      if (createEmailInFlight.get(normEmail) === existing) {
+        createEmailInFlight.delete(normEmail);
+      }
+      return createEmailAccount(email, password, profile);
+    });
+  }
   const promise = createEmailAccountOnce(normEmail, password, profile);
   createEmailInFlight.set(normEmail, promise);
-  // Sucesso fica memorizado nesta abertura do app (segundo toque no
-  // botão final devolve a mesma conta); falha libera para tentar de novo.
+  // Segundo toque no botão final devolve a mesma conta (validada
+  // acima); falha libera para tentar de novo.
   promise.catch(() => {
     if (createEmailInFlight.get(normEmail) === promise) createEmailInFlight.delete(normEmail);
   });
@@ -824,8 +839,21 @@ export async function createSocialAccount(
  */
 async function adoptUidPromotion(account: LocalAccount): Promise<LocalAccount> {
   try {
+    // Adoção nunca entrega o UID 1 e nunca move o UID 1 (item 70):
+    // promoção para o dono do app só existe pelo login Google dele.
+    if (account.uid === '1') return account;
     const promotion = await findUidPromotion(account.uid, account.email);
     if (!promotion) return account;
+    const newUidNum = Number(promotion.newUid);
+    if (
+      promotion.newUid === '1' ||
+      !Number.isInteger(newUidNum) ||
+      newUidNum < 2 ||
+      newUidNum > 50 ||
+      promotion.newUid === account.uid
+    ) {
+      return account;
+    }
     // allowIncomplete: promoção pode ser de conta ainda completando.
     // O e-mail já foi conferido em findUidPromotion (promoted_email);
     // o cliente não busca e-mail de terceiros aqui.
@@ -940,7 +968,8 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
   const sb = getSupabase();
   if (sb && next.email) {
     try {
-      const { data } = await sb.auth.getSession();
+      const { data, error } = await sb.auth.getSession();
+    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
       const sessionEmail = (data.session?.user?.email ?? '').trim().toLowerCase();
       if (sessionEmail && sessionEmail === next.email.trim().toLowerCase()) {
         const linked = await linkAuthIdDetailed(next.uid);
@@ -1026,12 +1055,20 @@ export function updateAccountProfile(uid: string, profile: Profile): void {
   const accounts = listAccounts();
   const idx = accounts.findIndex((a) => a.uid === uid);
   if (idx >= 0) {
-    // Gênero escolhido no cadastro é travado: nenhuma tela/fluxo troca
-    // depois, mesmo que monte um Profile com outro valor.
-    const lockedGender = accounts[idx].profile.gender;
+    const current = accounts[idx];
+    // Identidade travada (item 70): editar perfil nunca troca UID,
+    // e-mail, provedor nem isAdmin — mesmo que a tela monte um
+    // Profile com outros valores. Gênero do cadastro também é travado.
     accounts[idx] = {
-      ...accounts[idx],
-      profile: lockedGender ? { ...profile, gender: lockedGender } : profile,
+      ...current,
+      profile: {
+        ...profile,
+        uid: current.uid,
+        email: current.profile.email ?? current.email,
+        provider: current.provider,
+        isAdmin: current.profile.isAdmin,
+        gender: current.profile.gender ?? profile.gender,
+      },
     };
     saveAccounts(accounts);
   }
@@ -1091,7 +1128,8 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data } = await sb.auth.getSession();
+    const { data, error } = await sb.auth.getSession();
+    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
     const user = data.session?.user;
     if (!user) return null;
     // Só sessão Google de verdade entra por aqui. Sessão de e-mail
@@ -1269,7 +1307,8 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
       return null;
     }
     let photo: string | undefined;
-    const { data } = await sb.auth.getSession();
+    const { data, error } = await sb.auth.getSession();
+    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
     const user = data.session?.user;
     // Sessão de outra pessoa aberta no aparelho não empresta foto nem
     // perfil para esta conta: só a sessão do mesmo e-mail vale.
@@ -1317,9 +1356,10 @@ export async function signOutFromCloud(): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb.auth.signOut();
-  } catch {
-    // ignora
+    const { error } = await sb.auth.signOut();
+    if (error) console.warn('[Fallou] signOut da nuvem falhou:', error.message);
+  } catch (e) {
+    console.warn('[Fallou] signOut da nuvem falhou:', e instanceof Error ? e.message : e);
   }
 }
 

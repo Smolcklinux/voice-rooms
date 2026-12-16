@@ -155,7 +155,13 @@ export function sanitizeChatMessage(raw: unknown, sender: PeerMeta | undefined):
   const audioUrl = safeAudioUrl(m.audioUrl);
   const text = cleanText(m.text, 200);
   if (!text && !audioUrl) return null;
-  const levelRaw = Number(m.level);
+  // Nível declarado no wire: só inteiro de verdade dentro da faixa
+  // exibível (1–100). Fora da faixa/tipo não vira teto em silêncio —
+  // some o selo. Prova de nível é do servidor (Fase 2); aqui só a faixa.
+  const level =
+    typeof m.level === 'number' && Number.isInteger(m.level) && m.level >= 1 && m.level <= 100
+      ? m.level
+      : undefined;
   const durationRaw = Number(m.audioDuration);
   return {
     id: cleanId(m.id),
@@ -170,7 +176,7 @@ export function sanitizeChatMessage(raw: unknown, sender: PeerMeta | undefined):
         ? Math.min(120, Math.max(0, Math.round(durationRaw)))
         : undefined,
     uid: sender.uid,
-    level: Number.isInteger(levelRaw) ? Math.min(100, Math.max(1, levelRaw)) : undefined,
+    level,
     bubble: accessoryId('bubble', m.bubble) ?? sender.bubble,
   };
 }
@@ -193,6 +199,26 @@ export function sanitizeGiftEvent(
   const e = raw as Record<string, unknown>;
   const def = GIFT_CATALOG.find((g) => g.id === e.giftId);
   if (!def) return null;
+  // Trava de nível (Aristocracia) quando o dado viaja no evento/meta:
+  // presente exclusivo com nível declarado abaixo do exigido (ou nível
+  // malformado) cai. Sem o dado, o cliente honesto atual não o envia —
+  // não inventamos prova aqui; a trava com prova é do servidor (Fase 2,
+  // débito + nível conferidos na RPC do presente).
+  const lockLevel = def.minWealthLevel ?? 0;
+  if (lockLevel > 0) {
+    const declared =
+      e.wealthLevel ?? e.fromWealthLevel ?? e.aristocracyLevel ??
+      (sender as unknown as Record<string, unknown>).wealthLevel;
+    if (
+      declared !== undefined &&
+      (typeof declared !== 'number' ||
+        !Number.isInteger(declared) ||
+        declared < lockLevel ||
+        declared > 100)
+    ) {
+      return null;
+    }
+  }
   // Id de evento obrigatório e bem-formado: sem ele não há anti-replay
   // (antes cleanId inventava um id novo e o replay passava como novo).
   if (typeof e.id !== 'string' || !/^[A-Za-z0-9_-]{6,64}$/.test(e.id)) return null;
@@ -375,7 +401,10 @@ export function sanitizeCustomMessage(
   switch (m.kind) {
     case 'room-admins': {
       if (!Array.isArray(m.uids)) return null;
-      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u)))].slice(0, 20);
+      // UID 1 nunca é "admin da sala": ele é o dono do app, acima da
+      // sala — entrar na lista o rebaixaria a admin comum e abriria
+      // caminho para mutar/descer o UID 1 pela lista.
+      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1'))].slice(0, 20);
       return { kind: 'room-admins', uids };
     }
     case 'seat-count': {
@@ -389,8 +418,13 @@ export function sanitizeCustomMessage(
     case 'wheel': {
       if (!Array.isArray(m.names)) return null;
       const names = m.names.map((n) => (isOfficialName(n) ? 'Usuário' : cleanText(n, 20))).filter(Boolean).slice(0, 30);
-      const winner = cleanText(m.winner, 20);
-      return names.length > 0 && winner ? { kind: 'wheel', names, winner } : null;
+      // Vencedor passa pelo mesmo filtro dos nomes: "Fallou Oficial"
+      // forjado vira "Usuário" — e só vale se estiver na lista da
+      // roleta (resultado inventado fora da lista cai).
+      const winner = isOfficialName(m.winner) ? 'Usuário' : cleanText(m.winner, 20);
+      return names.length > 0 && winner && names.includes(winner)
+        ? { kind: 'wheel', names, winner }
+        : null;
     }
     case 'bullet': {
       const text = cleanText(m.text, 60);

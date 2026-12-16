@@ -24,7 +24,6 @@
   animation-name: celebration-fall;
   animation-timing-function: cubic-bezier(0.22, 0.61, 0.36, 1);
   animation-fill-mode: forwards;
-  will-change: transform, opacity;
 }
 
 @keyframes celebration-fall {

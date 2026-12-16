@@ -278,36 +278,45 @@ class FallouVoiceSdk implements VoiceSdk {
   private async retryLiveKit(gen: number): Promise<void> {
     if (this.destroyed || gen !== this.generation || this.engine !== 'peerjs' || this.switchingEngine) return;
     this.switchingEngine = true;
-    this.fallbackAttempt += 1;
-    this.opts.cb.onNotice?.('Tentando voltar ao modo de voz principal…');
-    const wasOnStage = this.seats.mySeat !== null;
-    const old = this.media;
-    this.media = null;
-    try { old?.leave(); } catch { /* ignora */ }
-    await new Promise((r) => window.setTimeout(r, 350));
-    const result = this.destroyed || gen !== this.generation ? 'aborted' : await this.tryLiveKit(gen);
-    if (result === 'connected') {
-      this.opts.cb.onNotice?.('Voltei ao modo de voz principal.');
+    // Troca de motor sempre libera a trava no finally (item 72):
+    // exceção no meio não deixa o SDK preso em "trocando" para sempre.
+    try {
+      this.fallbackAttempt += 1;
+      this.opts.cb.onNotice?.('Tentando voltar ao modo de voz principal…');
+      const wasOnStage = this.seats.mySeat !== null;
+      const old = this.media;
+      this.media = null;
+      try { old?.leave(); } catch { /* ignora */ }
+      await new Promise((r) => window.setTimeout(r, 350));
+      const result = this.destroyed || gen !== this.generation ? 'aborted' : await this.tryLiveKit(gen);
+      if (result === 'connected') {
+        this.opts.cb.onNotice?.('Voltei ao modo de voz principal.');
+        if (wasOnStage && this.seats.mySeat !== null) {
+          const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+          if (!ok) void this.seats.leaveSeat();
+          this.applyForceMute();
+        }
+        return;
+      }
+      if (result === 'aborted' || this.destroyed || gen !== this.generation) return;
+      if (result === 'auth-error') return;
+      const back = await this.startPeerJs(gen);
+      if (!back) return;
       if (wasOnStage && this.seats.mySeat !== null) {
         const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
         if (!ok) void this.seats.leaveSeat();
         this.applyForceMute();
       }
+      this.opts.cb.onNotice?.('O modo principal ainda não respondeu — continuo no modo compatível.');
+      this.scheduleFallbackRetry(gen);
+    } catch (e) {
+      console.warn('[Fallou] troca de motor falhou:', e instanceof Error ? e.message : e);
+      if (!this.destroyed && gen === this.generation && !this.media) {
+        this.opts.cb.onNotice?.('A troca do modo de voz falhou. Saia e entre de novo na sala para tentar outra vez.');
+      }
+    } finally {
       this.switchingEngine = false;
-      return;
     }
-    this.switchingEngine = false;
-    if (result === 'aborted' || this.destroyed || gen !== this.generation) return;
-    if (result === 'auth-error') return;
-    const back = await this.startPeerJs(gen);
-    if (!back) return;
-    if (wasOnStage && this.seats.mySeat !== null) {
-      const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
-      if (!ok) void this.seats.leaveSeat();
-      this.applyForceMute();
-    }
-    this.opts.cb.onNotice?.('O modo principal ainda não respondeu — continuo no modo compatível.');
-    this.scheduleFallbackRetry(gen);
   }
 
   leave(): void {
@@ -504,10 +513,11 @@ class FallouVoiceSdk implements VoiceSdk {
   private moderator = false;
   setModerator(on: boolean): void { this.moderator = on; }
   setRoomAdmins(uids: string[], known = true): void {
-    this.adminUids = [...uids];
+    // UID 1 nunca é admin da sala (ele está acima da sala).
+    this.adminUids = uids.filter((u) => !isAppOwner(u));
     if (known) this.adminsKnown = true;
-    this.moderator = uids.includes(this.opts.profile.uid);
-    this.media?.setAdminUids?.(uids, this.adminsKnown);
+    this.moderator = this.adminUids.includes(this.opts.profile.uid);
+    this.media?.setAdminUids?.(this.adminUids, this.adminsKnown);
   }
   private inviteOnly = false;
   setInviteOnly(on: boolean): void { this.inviteOnly = on; }
@@ -616,24 +626,46 @@ class FallouVoiceSdk implements VoiceSdk {
     }, 600);
   }
 
+  /** Envio sem motor ou quebrado avisa a pessoa — nunca some (item 72). */
+  private lastSendNoticeAt = 0;
+  private sendOrWarn(label: string, fn: (media: MediaEngine) => void): void {
+    const warn = (msg: string) => {
+      const now = Date.now();
+      if (now - this.lastSendNoticeAt < 10_000) return;
+      this.lastSendNoticeAt = now;
+      this.opts.cb.onNotice?.(msg);
+    };
+    if (!this.media) {
+      console.warn(`[Fallou] envio sem motor conectado: ${label}`);
+      warn('A voz da sala ainda está conectando. Tente de novo em instantes.');
+      return;
+    }
+    try {
+      fn(this.media);
+    } catch (e) {
+      console.warn(`[Fallou] envio falhou (${label}):`, e instanceof Error ? e.message : e);
+      warn('Não consegui enviar agora. Confira a conexão e tente de novo.');
+    }
+  }
+
   sendChat(text: string): void {
-    this.media?.sendChat(text);
+    this.sendOrWarn('chat', (m) => m.sendChat(text));
   }
 
   sendVoiceMessage(audioUrl: string, duration: number): void {
-    this.media?.sendVoiceMessage(audioUrl, duration);
+    this.sendOrWarn('voz', (m) => m.sendVoiceMessage(audioUrl, duration));
   }
 
   sendGift(event: GiftEvent): void {
-    this.media?.sendGift(event);
+    this.sendOrWarn('presente', (m) => m.sendGift(event));
   }
 
   sendReaction(emoji: string): void {
-    this.media?.sendReaction(emoji);
+    this.sendOrWarn('reação', (m) => m.sendReaction(emoji));
   }
 
   sendCustom(msg: import('../types').RoomCustomMessage): void {
-    this.media?.sendCustom(msg);
+    this.sendOrWarn('estado da sala', (m) => m.sendCustom(msg));
   }
 
   /**
@@ -642,7 +674,12 @@ class FallouVoiceSdk implements VoiceSdk {
    * transporte; a tela só chama quando o visual muda com a sala aberta.
    */
   broadcastLook(): void {
-    this.media?.broadcastLook();
+    // Visual é automático: falha fica no log, sem toast a cada troca.
+    try {
+      this.media?.broadcastLook();
+    } catch (e) {
+      console.warn('[Fallou] transmitir visual falhou:', e instanceof Error ? e.message : e);
+    }
   }
 
   unlockAudio(): void {
@@ -727,20 +764,28 @@ class FallouVoiceSdk implements VoiceSdk {
         );
         void (async () => {
           this.switchingEngine = true;
-          const wasOnStage = this.seats.mySeat !== null;
-          const old = this.media;
-          this.media = null;
-          try { old?.leave(); } catch { /* ignora */ }
-          this.stopQuotaTimer();
-          const ok = await this.startPeerJs(gen);
-          this.switchingEngine = false;
-          if (!ok || this.destroyed || gen !== this.generation) return;
-          if (wasOnStage && this.seats.mySeat !== null) {
-            const entered = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
-            if (!entered) void this.seats.leaveSeat();
-            this.applyForceMute();
+          try {
+            const wasOnStage = this.seats.mySeat !== null;
+            const old = this.media;
+            this.media = null;
+            try { old?.leave(); } catch { /* ignora */ }
+            this.stopQuotaTimer();
+            const ok = await this.startPeerJs(gen);
+            if (!ok || this.destroyed || gen !== this.generation) return;
+            if (wasOnStage && this.seats.mySeat !== null) {
+              const entered = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+              if (!entered) void this.seats.leaveSeat();
+              this.applyForceMute();
+            }
+            this.scheduleFallbackRetry(gen);
+          } catch (e) {
+            console.warn('[Fallou] queda para o modo compatível falhou:', e instanceof Error ? e.message : e);
+            if (!this.destroyed && gen === this.generation) {
+              this.opts.cb.onNotice?.('Não consegui ligar o modo compatível. Saia e entre de novo na sala.');
+            }
+          } finally {
+            this.switchingEngine = false;
           }
-          this.scheduleFallbackRetry(gen);
         })();
       },
     };

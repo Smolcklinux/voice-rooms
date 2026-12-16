@@ -29,6 +29,7 @@ import { uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { ageFromBirthDate } from '../lib/personality';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, profileTagFor, type DisplayTagId } from '../lib/staff';
+import { sanitizeFrameForUid } from '../lib/accessories';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
@@ -40,6 +41,45 @@ import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
 import Pet, { PET_AURAS } from './Pet';
 import { PETS } from '../lib/personality';
+
+/**
+ * Tag livre não vira selo reservado (check-up 2026-12-16, M5): "Oficial",
+ * "Admin", "SVIP", "Staff", "Moderador" e variações (caixa, acento,
+ * separador, número no fim, "Super Admin", "Fallou Oficial") são
+ * recusadas ao salvar e filtradas ao exibir — selo de equipe só pelo UID.
+ */
+const RESERVED_TAG_WORDS = new Set([
+  'oficial',
+  'admin',
+  'administrador',
+  'administradora',
+  'staff',
+  'moderador',
+  'moderadora',
+  'svip',
+  'superadmin',
+  'supermoderador',
+  'fallouoficial',
+  'oficialfallou',
+]);
+
+function isReservedTag(tag: string): boolean {
+  const plain = tag
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const words = plain.split(/[^a-z0-9]+/).filter(Boolean);
+  if (words.some((w) => RESERVED_TAG_WORDS.has(w))) return true;
+  const compact = words.join('');
+  if (RESERVED_TAG_WORDS.has(compact)) return true;
+  // Variação com número colado ("admin123", "oficial1", "svip4").
+  const base = compact.replace(/\d+$/, '');
+  return base !== compact && RESERVED_TAG_WORDS.has(base);
+}
+
+function visibleTags(tags: string[] | undefined): string[] {
+  return (tags ?? []).filter((t) => !isReservedTag(t));
+}
 
 function timeAgo(at: number): string {
   const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
@@ -94,6 +134,9 @@ export default function UserProfile({
   const [moments, setMoments] = useState<MomentPost[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [room, setRoom] = useState<RoomInfo | null>(null);
+  // Busca da sala: só afirma "não tem sala" depois de procurar de
+  // verdade (check-up 2026-12-16, item 59); falha vira texto honesto.
+  const [roomCheck, setRoomCheck] = useState<'loading' | 'done' | 'error'>('loading');
   const [gifts, setGifts] = useState<ReceivedGift[]>([]);
   const [subTab, setSubTab] = useState<'profile' | 'moments'>('profile');
   /** Momento meu aguardando confirmação de apagar (igual ao feed). */
@@ -169,20 +212,29 @@ export default function UserProfile({
   }, []);
 
   // Sala da pessoa (para o botão "Entrar na sala" e a seção da sala).
+  // Busca sempre — mesmo sem onJoinRoom (perfil aberto da DM, por
+  // exemplo) — antes de dizer que a pessoa não tem sala (item 59).
   useEffect(() => {
-    if (!onJoinRoom) return;
     let alive = true;
+    setRoomCheck('loading');
     void (async () => {
       const cloud = (await getMyRoom(contact.uid)) ?? (isMe ? await fetchMyRoom(contact.uid) : null);
       if (!alive) return;
       if (cloud) {
         setRoom(cloud);
+        setRoomCheck('done');
         return;
       }
       const all = await fetchRooms();
       if (!alive) return;
-      setRoom(all.find((r) => r.hostUid === contact.uid && !r.isPrivate) ?? null);
-    })().catch(() => undefined);
+      const found = all.find((r) => r.hostUid === contact.uid && !r.isPrivate) ?? null;
+      setRoom(found);
+      // Sem sala na lista e sem internet, a busca não prova nada:
+      // texto honesto em vez de afirmar que não tem sala.
+      setRoomCheck(!found && typeof navigator !== 'undefined' && !navigator.onLine ? 'error' : 'done');
+    })().catch(() => {
+      if (alive) setRoomCheck('error');
+    });
     return () => {
       alive = false;
     };
@@ -209,9 +261,9 @@ export default function UserProfile({
     onProfileChange?.(next);
     void syncProfileFields(next).then((synced) => {
       if (!synced.ok) {
-        showToast(`Salvo neste aparelho, mas não na nuvem: ${synced.error}`);
+        showToast(`Salvo neste aparelho, mas ainda não vale para todo mundo: ${synced.error}`);
       }
-    }).catch(() => showToast('Salvo neste aparelho, mas a nuvem não respondeu. Tente de novo.'));
+    }).catch(() => showToast('Salvo neste aparelho, mas ainda não vale para todo mundo. Tente de novo.'));
   };
 
   const toggleFollow = async () => {
@@ -247,7 +299,7 @@ export default function UserProfile({
     showToast(
       cloudDeleted
         ? 'Momento apagado.'
-        : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.',
+        : 'Momento apagado neste aparelho. A exclusão ainda não foi confirmada para todo mundo.',
     );
   };
 
@@ -275,8 +327,13 @@ export default function UserProfile({
   const addTag = () => {
     const tag = newTag.trim().slice(0, 20);
     if (!tag) return;
-    const tags = [...(me.tags ?? [])];
-    if (tags.includes(tag)) {
+    if (isReservedTag(tag)) {
+      showToast('Essa tag é reservada para a equipe do Fallou. Escolha outra.');
+      return;
+    }
+    // Salvar também limpa tag reservada antiga que esteja guardada.
+    const tags = visibleTags(me.tags);
+    if (tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
       setNewTag('');
       return;
     }
@@ -290,7 +347,7 @@ export default function UserProfile({
   };
 
   const removeTag = (tag: string) => {
-    saveMyProfile({ ...me, tags: (me.tags ?? []).filter((t) => t !== tag) });
+    saveMyProfile({ ...me, tags: visibleTags(me.tags).filter((t) => t !== tag) });
   };
 
   const onCoverFile = async (file: File | undefined) => {
@@ -319,6 +376,18 @@ export default function UserProfile({
     saveMyProfile({ ...me, coverPhotos: next });
     setCoverIdx(0);
   };
+
+  // Moldura exibida conferida (C1): Oficial só no UID 1, Constelação
+  // do baú só a do pet da pessoa, vencida não aparece (a validade da
+  // minha moldura vem da mochila deste aparelho).
+  const myAccessories = isMe ? loadAccessories() : null;
+  const myFrameId = myAccessories?.equipped['frame'];
+  const shownFrameId = isMe
+    ? sanitizeFrameForUid(me.uid, myFrameId, {
+        petId: me.petId,
+        expiresAt: myFrameId ? myAccessories?.expires?.[`frame:${myFrameId}`] : undefined,
+      })
+    : sanitizeFrameForUid(person.uid, person.frameId, { petId: person.petId });
 
   return (
     <div className="fixed inset-0 z-[60] overflow-y-auto bg-ink pb-24">
@@ -462,7 +531,7 @@ export default function UserProfile({
               size={96}
               fontSize={40}
               imageUrl={person.avatarUrl}
-              frameId={isMe ? loadAccessories().equipped['frame'] : person.frameId}
+              frameId={shownFrameId}
             />
             {isMe && (
               <span
@@ -480,9 +549,14 @@ export default function UserProfile({
               {(getRemark(contact.uid) ?? person.name).trim() || 'Usuário'}
             </p>
             {(() => {
-              const staffTag = profileTagFor(person.uid, person.displayTag);
-              // Só o UID 1 escolhe a TAG: tocar na TAG/medalha abre o seletor.
-              const canPickTag = isMe && ['1','2','3'].includes(person.uid);
+              // TAG escolhida só vale para o UID 1 (A1): UID 2–3 mostram
+              // sempre o cargo automático deles, sem seletor que promete
+              // e não entrega.
+              const staffTag = profileTagFor(
+                person.uid,
+                person.uid === '1' ? person.displayTag : null,
+              );
+              const canPickTag = isMe && person.uid === '1';
               if (!staffTag) {
                 return canPickTag ? (
                   <button
@@ -677,7 +751,7 @@ export default function UserProfile({
         </div>
         {!counts && (
           <p className="mt-2 text-center text-xs text-faint/50">
-            As contagens completas aparecem quando o Supabase está configurado.
+            Não foi possível carregar as contagens agora.
           </p>
         )}
 
@@ -819,7 +893,7 @@ export default function UserProfile({
             {/* tags */}
             <h2 className="mt-6 text-base font-semibold text-paper">Tags</h2>
             <div className="mt-2 flex flex-wrap gap-2">
-              {(person.tags ?? []).map((t) => (
+              {visibleTags(person.tags).map((t) => (
                 <span
                   key={t}
                   className="flex items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20"
@@ -852,7 +926,7 @@ export default function UserProfile({
                   </button>
                 </span>
               )}
-              {(!person.tags || person.tags.length === 0) && !isMe && (
+              {visibleTags(person.tags).length === 0 && !isMe && (
                 <span className="text-sm text-faint/60">Sem tags.</span>
               )}
             </div>
@@ -894,11 +968,19 @@ export default function UserProfile({
                     Código: {room.code} • {room.isPrivate ? 'Privada' : 'Pública'}
                   </span>
                 </span>
-                <Icon name="chevronLeft" size={18} className="mr-3 rotate-180 text-faint" />
+                {onJoinRoom && (
+                  <Icon name="chevronLeft" size={18} className="mr-3 rotate-180 text-faint" />
+                )}
               </button>
             ) : (
               <p className="mt-2 text-sm text-faint/70">
-                {isMe ? 'Você ainda não tem uma sala.' : `${person.name} não tem sala aberta no momento.`}
+                {roomCheck === 'loading'
+                  ? 'Procurando a sala...'
+                  : roomCheck === 'error'
+                    ? 'Não foi possível verificar a sala agora. Confira a internet e tente de novo.'
+                    : isMe
+                      ? 'Você ainda não tem uma sala.'
+                      : `${person.name} não tem sala aberta no momento.`}
               </p>
             )}
 
@@ -1073,7 +1155,7 @@ export default function UserProfile({
 
       {/* Seletor de TAG (só o UID 1, no próprio perfil): a TAG escolhida
           aparece para todo mundo — no perfil e no chat da sala. */}
-      {showTagPicker && isMe && ['1','2','3'].includes(person.uid) && (
+      {showTagPicker && isMe && person.uid === '1' && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowTagPicker(false)}>
           <div
             className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
@@ -1082,9 +1164,10 @@ export default function UserProfile({
             <p className="text-base font-semibold text-paper">Qual TAG mostrar?</p>
             <p className="mt-1 text-sm leading-relaxed text-faint/70">
               Todo mundo vê a TAG que você escolher — no seu perfil e no chat da sala.
+              “Nenhuma” esconde só a TAG: o check de verificado continua visível.
             </p>
             <div className="mt-4 space-y-2">
-              {DISPLAY_TAG_OPTIONS.filter((o) => person.uid === '1' || o.id !== 'oficial').map((opt) => {
+              {DISPLAY_TAG_OPTIONS.map((opt) => {
                 const current = person.displayTag ?? 'auto';
                 const active = current === opt.id;
                 return (
@@ -1096,7 +1179,7 @@ export default function UserProfile({
                       setShowTagPicker(false);
                       showToast(
                         opt.id === 'none'
-                          ? 'TAG escondida — você aparece como usuário comum.'
+                          ? 'TAG escondida. O check de verificado continua visível.'
                           : opt.id === 'auto'
                             ? 'TAG automática.'
                             : `TAG "${opt.label}" ativada para todo mundo.`,

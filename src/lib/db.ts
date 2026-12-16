@@ -39,6 +39,41 @@ export { isSupabaseConfigured };
  */
 export const OFFICIAL_UID = '0';
 
+/**
+ * Erro do Supabase nunca some em silêncio (item 32): caminho central
+ * que não tem como devolver o erro para a tela pelo menos registra.
+ * Só a mensagem do erro — nenhum dado do usuário no log.
+ */
+function logDbError(context: string, error: unknown): void {
+  if (!error) return;
+  const msg = (error as { message?: string })?.message ?? String(error);
+  console.warn(`[Fallou] ${context}:`, msg);
+}
+
+/** UID da sessão local neste aparelho (ator das ações do painel/DM oficial). */
+function sessionActorUid(): string | null {
+  const uid = store.getString(KEYS.session);
+  return uid && isValidUid(uid) ? uid : null;
+}
+
+/**
+ * Ator de ação sensível: o UID declarado pelo chamador precisa ser o
+ * da sessão aberta neste aparelho (ou a própria sessão, quando o
+ * chamador antigo não declara). Declarar outro UID não concede nada.
+ */
+let officialActorCache: { uid: string; at: number; ok: boolean } = {
+  uid: '',
+  at: 0,
+  ok: false,
+};
+
+function resolveActorUid(declared?: string): string | null {
+  const session = sessionActorUid();
+  if (!session) return null;
+  if (declared !== undefined && String(declared) !== session) return null;
+  return session;
+}
+
 /** Migração 025 ainda não aplicada? (função RPC inexistente no PostgREST) */
 /** E-mail da sessão Supabase Auth (login Google) neste aparelho, ou null.
  * As ações sensíveis do painel (trocar ID, enviar diamantes/moldura,
@@ -49,10 +84,15 @@ export async function verifiedSessionEmail(): Promise<string | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data } = await sb.auth.getSession();
+    const { data, error } = await sb.auth.getSession();
+    if (error) {
+      logDbError('sessão verificada não confirmada', error);
+      return null;
+    }
     const email = data.session?.user?.email?.trim().toLowerCase();
     return email || null;
-  } catch {
+  } catch (e) {
+    logDbError('sessão verificada não confirmada', e);
     return null;
   }
 }
@@ -296,6 +336,7 @@ interface DbProfileRow {
   equipped_bubble?: string | null;
   /** TAG escolhida para exibir — migração 016. */
   display_tag?: string | null;
+  pet_id?: string | null;
   /** Última vez com o app aberto (heartbeat) — migração 018. */
   last_seen_at?: string | null;
   /** Banimento/suspensão — migração 020. */
@@ -457,9 +498,13 @@ export function isFreshRoomPresence(
   lastSeenAt: number | null | undefined,
   now = Date.now(),
 ): boolean {
-  if (lastSeenAt && now - lastSeenAt <= ROOM_PRESENCE_FRESH_MS) return true;
+  // Timestamp do futuro não é presença fresca (item 83): só tolera
+  // 1 min de diferença de relógio entre aparelho e servidor.
+  const fresh = (at: number) =>
+    Number.isFinite(at) && at - now <= 60_000 && now - at <= ROOM_PRESENCE_FRESH_MS;
+  if (lastSeenAt && fresh(lastSeenAt)) return true;
   const joined = joinedAt ? Date.parse(joinedAt) : NaN;
-  return Number.isFinite(joined) && now - joined <= ROOM_PRESENCE_FRESH_MS;
+  return fresh(joined);
 }
 
 async function hostNamesAndCounts(
@@ -473,19 +518,21 @@ async function hostNamesAndCounts(
   try {
     let members: { room_id: string; uid: number; joined_at?: string | null }[] = [];
     if (roomIds.length > 0) {
-      const { data } = await sb
+      const { data, error } = await sb
         .from('room_members')
         .select('room_id,uid,joined_at')
         .in('room_id', roomIds);
+      if (error) logDbError('presença das salas não carregou', error);
       members = (data ?? []) as typeof members;
     }
     const profileUids = [...new Set([...ownerUids, ...members.map((m) => m.uid)])];
     const lastSeen = new Map<number, number>();
     if (profileUids.length > 0) {
-      const { data } = await sb
+      const { data, error } = await sb
         .from('profiles')
         .select('uid,display_name,last_seen_at')
         .in('uid', profileUids);
+      if (error) logDbError('nomes/presença dos donos não carregaram', error);
       for (const p of (data ?? []) as DbProfileRow[]) {
         names.set(p.uid, p.display_name);
         const at = p.last_seen_at ? Date.parse(p.last_seen_at) : NaN;
@@ -583,10 +630,20 @@ export async function createRoom(
     if (existing) return { room: existing, existing: true };
     // ID da sala é permanente do usuário: recriar usa o mesmo código.
     try {
-      const { data: prof } = await sb.from('profiles').select('room_code').eq('uid', Number(profile.uid)).maybeSingle();
-      if (prof?.room_code) room = { ...room, code: String(prof.room_code) };
-      else await sb.from('profiles').update({ room_code: room.code }).eq('uid', Number(profile.uid));
-    } catch { /* coluna pode não existir ainda */ }
+      const { data: prof, error: profError } = await sb.from('profiles').select('room_code').eq('uid', Number(profile.uid)).maybeSingle();
+      if (profError && !columnMissing(profError)) {
+        logDbError('ID permanente da sala não conferido', profError);
+      } else if (prof?.room_code) {
+        room = { ...room, code: String(prof.room_code) };
+      } else if (!profError) {
+        const { error: bindError } = await sb.from('profiles').update({ room_code: room.code }).eq('uid', Number(profile.uid));
+        if (bindError && !columnMissing(bindError)) {
+          logDbError('ID permanente da sala não vinculado', bindError);
+        }
+      }
+    } catch (e) {
+      logDbError('ID permanente da sala não conferido', e);
+    }
     const { data, error } = await sb
       .from('rooms')
       .insert({
@@ -725,11 +782,12 @@ export async function listRoomTopSupporters(roomId: string, limit = 2): Promise<
     }
     if (totals.size === 0) return [];
     const uids = [...totals.keys()];
-    const { data: members } = await sb
+    const { data: members, error: membersError } = await sb
       .from('room_members')
       .select('uid,display_name')
       .eq('room_id', roomId)
       .in('uid', uids);
+    if (membersError) logDbError('nomes dos apoiadores não carregaram', membersError);
     const names = new Map<number, string>();
     for (const m of (members ?? []) as { uid: number; display_name: string }[]) {
       names.set(m.uid, m.display_name);
@@ -766,12 +824,14 @@ export async function joinRoom(
     // Entrada sempre como ouvinte: o assento começa vazio (limpa assento
     // velho de sessão anterior — sem isso, o usuário reentrava "no palco"
     // sem microfone e o pedido de subida era ignorado em silêncio).
-    await sb.from('room_members').upsert(
+    const { error } = await sb.from('room_members').upsert(
       { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker, seat: null, joined_at: new Date().toISOString() },
       { onConflict: 'room_id,uid' },
     );
-  } catch {
-    // presença é secundária — a sala continua funcionando sem ela
+    // Presença é secundária (a sala continua), mas a falha fica registrada.
+    if (error) logDbError('presença na sala não registrada', error);
+  } catch (e) {
+    logDbError('presença na sala não registrada', e);
   }
 }
 
@@ -784,9 +844,10 @@ export async function leaveRoom(roomId: string, uid: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb.from('room_members').delete().eq('room_id', roomId).eq('uid', Number(uid));
-  } catch {
-    // ignora
+    const { error } = await sb.from('room_members').delete().eq('room_id', roomId).eq('uid', Number(uid));
+    if (error) logDbError('saída da sala não registrada', error);
+  } catch (e) {
+    logDbError('saída da sala não registrada', e);
   }
 }
 
@@ -798,13 +859,14 @@ export async function setMemberSpeaker(
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb
+    const { error } = await sb
       .from('room_members')
       .update({ is_speaker: isSpeaker })
       .eq('room_id', roomId)
       .eq('uid', Number(uid));
-  } catch {
-    // ignora
+    if (error) logDbError('estado de palco na presença não atualizado', error);
+  } catch (e) {
+    logDbError('estado de palco na presença não atualizado', e);
   }
 }
 
@@ -844,9 +906,10 @@ export async function deleteOldRoomMessages(roomId: string, minutes = 15): Promi
   if (!sb) return;
   try {
     const cutoff = new Date(Date.now() - minutes * 60 * 1000).toISOString();
-    await sb.from('messages').delete().eq('room_id', roomId).lt('created_at', cutoff);
-  } catch {
-    // ignora — a limpeza tenta de novo na próxima vez
+    const { error } = await sb.from('messages').delete().eq('room_id', roomId).lt('created_at', cutoff);
+    if (error) logDbError('limpeza do chat da sala falhou', error);
+  } catch (e) {
+    logDbError('limpeza do chat da sala falhou', e);
   }
 }
 
@@ -907,15 +970,37 @@ export async function sendDirectMessage(
   toUid: string,
   text: string,
   audio?: { url: string; duration: number },
-  opts?: { official?: boolean },
+  opts?: { official?: boolean; actorUid?: string },
 ): Promise<CloudDmMessage | null> {
   const sb = getSupabase();
   if (!sb) return null;
-  // Canal oficial (from_uid 0) só pelos chamadores autorizados da
-  // interface (painel/transmissão do UID 1), que declaram official.
-  // DM comum nunca sai como Fallou Oficial por esta porta. Cliente
-  // modificado ignora isto — a trava de verdade é RLS/RPC (Fase 2).
-  if (fromUid === OFFICIAL_UID && !opts?.official) return null;
+  // Canal oficial (from_uid 0) não sai só pela flag do chamador
+  // (item 65): o ator precisa ser a sessão aberta neste aparelho e
+  // ter painel completo ativo (UID 1–3, sem revogação). DM comum
+  // nunca sai como Fallou Oficial por esta porta. Cliente modificado
+  // ignora isto — a trava de verdade é RLS/RPC (Fase 2). Quem pode
+  // transmitir (só UID 1 x UID 1–3) é decisão separada (A2).
+  if (fromUid === OFFICIAL_UID) {
+    if (!opts?.official) return null;
+    const actor = resolveActorUid(opts.actorUid);
+    if (!actor) return null;
+    // Broadcast manda para todo mundo em sequência: conferir o painel
+    // a cada destinatário viraria centenas de consultas. Cache de
+    // 30 s por ator (revogação vale na próxima janela; a RPC/RLS do
+    // servidor continua sendo a trava de verdade).
+    const now = Date.now();
+    if (
+      officialActorCache.uid !== actor ||
+      now - officialActorCache.at > 30_000
+    ) {
+      officialActorCache = {
+        uid: actor,
+        at: now,
+        ok: (await resolveAdminPanelAccess(actor)) === 'full',
+      };
+    }
+    if (!officialActorCache.ok) return null;
+  }
   if (fromUid !== OFFICIAL_UID && !isValidUid(fromUid)) return null;
   if (!isValidUid(toUid)) return null;
   if (!cleanText(text, 500) && !audio) return null;
@@ -1032,14 +1117,15 @@ export async function markDirectMessagesRead(fromUid: string, toUid: string): Pr
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb
+    const { error } = await sb
       .from('direct_messages')
       .update({ read_at: new Date().toISOString() })
       .eq('from_uid', Number(fromUid))
       .eq('to_uid', Number(toUid))
       .is('read_at', null);
-  } catch {
-    // ignora
+    if (error) logDbError('DMs não marcadas como lidas', error);
+  } catch (e) {
+    logDbError('DMs não marcadas como lidas', e);
   }
 }
 
@@ -1048,20 +1134,27 @@ export async function markDirectMessagesRead(fromUid: string, toUid: string): Pr
  * Só toca na tabela direct_messages — nada de sala, presentes ou Momentos.
  * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
  */
-export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<void> {
+export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  // Sem nuvem configurada não há o que apagar lá: exclusão local vale.
+  if (!sb) return true;
+  if (!isValidUid(myUid)) return false;
   const uid = Number(myUid);
-  if (!Number.isFinite(uid)) return;
   try {
     // O canal oficial (from_uid 0) fica: excluir conversas apaga DMs com
     // pessoas, não os avisos do Fallou Oficial.
-    await sb
+    const { error } = await sb
       .from('direct_messages')
       .delete()
       .or(`from_uid.eq.${uid},and(to_uid.eq.${uid},from_uid.neq.0)`);
-  } catch {
-    // ignora — a limpeza local já aconteceu; a nuvem é best-effort
+    if (error) {
+      logDbError('exclusão de todas as DMs recusada', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('exclusão de todas as DMs recusada', e);
+    return false;
   }
 }
 
@@ -1071,19 +1164,25 @@ export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<voi
  * não são tocadas. Só toca na tabela direct_messages.
  * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
  */
-export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: string): Promise<void> {
+export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return true;
+  if (!isValidUid(myUid) || !isValidUid(otherUid)) return false;
   const me = Number(myUid);
   const other = Number(otherUid);
-  if (!Number.isFinite(me) || !Number.isFinite(other)) return;
   try {
-    await sb
+    const { error } = await sb
       .from('direct_messages')
       .delete()
       .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`);
-  } catch {
-    // ignora — a limpeza local já aconteceu; a nuvem é best-effort
+    if (error) {
+      logDbError('exclusão da conversa recusada', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('exclusão da conversa recusada', e);
+    return false;
   }
 }
 
@@ -1142,7 +1241,14 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
       // (getProfileByEmail). Aqui só interessa um UID livre.
       void email;
       for (let uid = 1; uid <= 50; uid++) {
-        const { data } = await sb.from('profiles').select('uid').eq('uid', uid).maybeSingle();
+        const { data, error } = await sb.from('profiles').select('uid').eq('uid', uid).maybeSingle();
+        // Erro de leitura NÃO é slot livre (item 32/34): tratar como
+        // livre podia entregar UID ocupado, inclusive o UID 1. A
+        // alocação atômica de verdade é RPC no servidor (Fase 2).
+        if (error) {
+          logDbError('slot administrativo não conferido', error);
+          return null;
+        }
         if (!data) return String(uid);
       }
       return null;
@@ -1548,7 +1654,7 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       vibe: str(row.vibe),
       coverPhotos: arr(row.cover_photos),
       tags: arr(row.tags),
-      frameId: sanitizeFrameForUid(Number(row.uid), row.equipped_frame as string | null),
+      frameId: sanitizeFrameForUid(Number(row.uid), row.equipped_frame as string | null, { petId: str(row.pet_id) }),
       bubbleId: str(row.equipped_bubble),
       xp: typeof row.xp === 'number' ? row.xp : undefined,
       termsAcceptedAt: row.terms_accepted_at ? Date.parse(row.terms_accepted_at as string) || undefined : undefined,
@@ -1582,32 +1688,58 @@ export async function syncGoldXp(
   uid: string,
   gold: number,
   xp: number,
-): Promise<void> {
+): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
+  // Só inteiro finito não-negativo sobe (item 32): NaN/negativo/
+  // fracionário não grava por cima do saldo/XP da nuvem.
+  if (
+    !isValidUid(uid) ||
+    !Number.isInteger(gold) ||
+    gold < 0 ||
+    gold > MAX_WALLET_BALANCE ||
+    !Number.isInteger(xp) ||
+    xp < 0 ||
+    xp > 100_000_000
+  ) {
+    console.warn('[Fallou] syncGoldXp recusado: ouro/XP inválido');
+    return false;
+  }
   try {
-    await sb
+    const { error } = await sb
       .from('profiles')
       .update({ coins: gold, xp, level: levelFromXp(xp).level })
       .eq('uid', Number(uid));
-  } catch {
-    // o valor local continua valendo — sincroniza na próxima mudança
+    if (error) {
+      logDbError('ouro/XP não sincronizados', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('ouro/XP não sincronizados', e);
+    return false;
   }
 }
 
 /** Sincroniza o visual vestido (moldura + balão) na nuvem — chamado ao
  * vestir/remover na mochila. Best-effort: sem as colunas (migração 015
  * ainda não aplicada), nada quebra; o visual local continua valendo. */
-export async function syncEquippedLook(uid: string, frameId?: string, bubbleId?: string): Promise<void> {
+export async function syncEquippedLook(uid: string, frameId?: string, bubbleId?: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb
+    const { error } = await sb
       .from('profiles')
       .update({ equipped_frame: sanitizeFrameForUid(uid, frameId) ?? null, equipped_bubble: bubbleId ?? null })
       .eq('uid', Number(uid));
-  } catch {
-    // ignora — o visual local continua valendo
+    if (error && !columnMissing(error)) {
+      logDbError('visual vestido não sincronizado', error);
+      return false;
+    }
+    return !error;
+  } catch (e) {
+    logDbError('visual vestido não sincronizado', e);
+    return false;
   }
 }
 
@@ -1618,11 +1750,11 @@ const VALID_PET_DISPLAY_IDS = new Set(['carismatico', 'astuto', 'apaixonado', 'e
  * verem: itens combinados + aura. Best-effort: sem a migração 040,
  * nada quebra; o visual local continua valendo. Id inventado ou
  * repetido no mesmo lugar do corpo é descartado aqui e na leitura. */
-export async function syncPetLook(uid: string, itemIds: readonly string[], aura?: string, displayPetId?: string): Promise<void> {
+export async function syncPetLook(uid: string, itemIds: readonly string[], aura?: string, displayPetId?: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb
+    const { error } = await sb
       .from('profiles')
       .update({
         pet_equipped: petItemsByIds(itemIds).map((i) => i.id),
@@ -1630,8 +1762,14 @@ export async function syncPetLook(uid: string, itemIds: readonly string[], aura?
         pet_display: displayPetId && VALID_PET_DISPLAY_IDS.has(displayPetId) ? displayPetId : null,
       })
       .eq('uid', Number(uid));
-  } catch {
-    // ignora — migração 040 ainda não aplicada
+    if (error && !columnMissing(error)) {
+      logDbError('visual do pet não sincronizado', error);
+      return false;
+    }
+    return !error;
+  } catch (e) {
+    logDbError('visual do pet não sincronizado', e);
+    return false;
   }
 }
 
@@ -1665,11 +1803,15 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     // a linha não é criada antes, para não aparecer incompleto para os
     // outros): cria agora, com e-mail/provedor do próprio perfil.
     try {
-      const { data: existing } = await sb
+      const { data: existing, error: existingError } = await sb
         .from('profiles')
         .select('uid')
         .eq('uid', Number(profile.uid))
         .maybeSingle();
+      if (existingError) {
+        logDbError('existência do perfil não conferida', existingError);
+        return { ok: false, error: existingError.message };
+      }
       if (!existing) {
         const { error: insertError } = await sb.from('profiles').insert({
           uid: Number(profile.uid),
@@ -1719,18 +1861,27 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
         };
       }
     }
-    // Campos opcionais best-effort, sem derrubar nome/cor/foto.
-    try {
-      await sb
-        .from('profiles')
-        .update({
-          age_range: profile.ageRange ?? null,
-          interests: profile.interests ?? [],
-          language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
-          vibe: profile.vibe ?? 'Descontraída',
-        })
-        .eq('uid', Number(profile.uid));
-    } catch { /* ignora — o núcleo já salvou */ }
+    // Campos opcionais best-effort, sem derrubar nome/cor/foto — mas
+    // erro que não é coluna ausente fica registrado (item 32).
+    const optional = async (label: string, fields: Record<string, unknown>) => {
+      try {
+        const { error } = await sb
+          .from('profiles')
+          .update(fields)
+          .eq('uid', Number(profile.uid));
+        if (error && !columnMissing(error)) {
+          logDbError(`perfil: ${label} não sincronizado`, error);
+        }
+      } catch (e) {
+        logDbError(`perfil: ${label} não sincronizado`, e);
+      }
+    };
+    await optional('dados básicos', {
+      age_range: profile.ageRange ?? null,
+      interests: profile.interests ?? [],
+      language: LANG_TO_LABEL[profile.language ?? 'pt-BR'],
+      vibe: profile.vibe ?? 'Descontraída',
+    });
     if (
       removalActive &&
       removalApplied &&
@@ -1740,45 +1891,23 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       // migração 051 a trava de colunas da staff recusa este update
       // (fica a lápide, mas a foto nova na nuvem já desativa a trava);
       // com a 051, o próprio banco limpa ao ver foto diferente.
-      try {
-        await sb
-          .from('profiles')
-          .update({ photo_removed_at: null, photo_removed_by: null })
-          .eq('uid', Number(profile.uid));
-      } catch {
-        // ignora — a foto nova já sincronizou
-      }
+      await optional('limpeza da remoção de foto', {
+        photo_removed_at: null,
+        photo_removed_by: null,
+      });
     }
     // Gênero separado e best-effort (coluna pode ainda não existir — vai na migração 003_block.sql).
     if (profile.gender) {
-      try {
-        await sb
-          .from('profiles')
-          .update({ gender: profile.gender })
-          .eq('uid', Number(profile.uid));
-      } catch {
-        // ignora
-      }
+      await optional('gênero', { gender: profile.gender });
     }
     // Idade separada e best-effort (coluna age, migração 008).
     if (profile.age != null) {
-      try {
-        await sb.from('profiles').update({ age: profile.age }).eq('uid', Number(profile.uid));
-      } catch {
-        // ignora
-      }
+      await optional('idade', { age: profile.age });
     }
     // TAG escolhida separada e best-effort (coluna display_tag, migração 016).
     // Sem a coluna, a TAG escolhida só vale neste aparelho até a migração.
     if (profile.displayTag !== undefined) {
-      try {
-        await sb
-          .from('profiles')
-          .update({ display_tag: profile.displayTag ?? null })
-          .eq('uid', Number(profile.uid));
-      } catch {
-        // ignora
-      }
+      await optional('TAG', { display_tag: profile.displayTag ?? null });
     }
     // Capa/assinatura/tags separadas e best-effort (migração 010).
     // Só escreve quando o perfil traz o dado: um Profile sem
@@ -1792,10 +1921,10 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       if (profile.bio !== undefined) extraFields.bio = profile.bio;
       if (profile.tags !== undefined) extraFields.tags = profile.tags;
       if (Object.keys(extraFields).length > 0) {
-        await sb.from('profiles').update(extraFields).eq('uid', Number(profile.uid));
+        await optional('capa/assinatura/tags', extraFields);
       }
-    } catch {
-      // ignora
+    } catch (e) {
+      logDbError('perfil: capa/assinatura/tags não sincronizado', e);
     }
     // Pet/data/país/privacidade de idade (migração 036, best-effort).
     // Só o que o perfil traz: editar nome/alternar idade com um objeto
@@ -1807,9 +1936,11 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       if (profile.country !== undefined) reg.country = profile.country;
       if (profile.hideAge !== undefined) reg.hide_age = profile.hideAge;
       if (Object.keys(reg).length > 0) {
-        await sb.from('profiles').update(reg).eq('uid', Number(profile.uid));
+        await optional('pet/nascimento/país', reg);
       }
-    } catch { /* ignora */ }
+    } catch (e) {
+      logDbError('perfil: pet/nascimento/país não sincronizado', e);
+    }
     // Visual vestido (migração 015): o Profile quase nunca traz
     // frameId/bubbleId — quem sabe o vestido é a mochila DESTA conta
     // neste aparelho. Antes isto chamava syncEquippedLook(uid,
@@ -1822,7 +1953,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
         const look: Record<string, unknown> = {};
         if (profile.frameId !== undefined) look.equipped_frame = sanitizeFrameForUid(profile.uid, profile.frameId) ?? null;
         if (profile.bubbleId !== undefined) look.equipped_bubble = profile.bubbleId;
-        await sb.from('profiles').update(look).eq('uid', Number(profile.uid));
+        await optional('visual vestido', look);
       } else if (store.getString(KEYS.session) === profile.uid) {
         const raw = store.getString(KEYS.accessories);
         if (raw !== null) {
@@ -1830,7 +1961,9 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
           await syncEquippedLook(profile.uid, acc.equipped?.['frame'], acc.equipped?.['bubble']);
         }
       }
-    } catch { /* ignora */ }
+    } catch (e) {
+      logDbError('perfil: visual vestido não sincronizado', e);
+    }
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'falha de rede ao salvar na nuvem' };
@@ -1845,9 +1978,10 @@ export async function syncRoomFx(
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb.from('profiles').update({ room_fx: prefs }).eq('uid', Number(uid));
-  } catch {
-    // ignora — o valor local continua valendo
+    const { error } = await sb.from('profiles').update({ room_fx: prefs }).eq('uid', Number(uid));
+    if (error && !columnMissing(error)) logDbError('efeitos da sala não sincronizados', error);
+  } catch (e) {
+    logDbError('efeitos da sala não sincronizados', e);
   }
 }
 
@@ -1872,13 +2006,18 @@ export async function savePushSubscription(
       p_auth: sub.auth,
       p_types: types,
     });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb.from('push_subscriptions').upsert(
+    if (!rpc.error) return;
+    if (!rpcMissing(rpc.error)) {
+      logDbError('inscrição push não salva', rpc.error);
+      return;
+    }
+    const { error } = await sb.from('push_subscriptions').upsert(
       { uid: Number(uid), endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, types },
       { onConflict: 'uid,endpoint' },
     );
-  } catch {
-    // ignora — a inscrição local continua valendo
+    if (error) logDbError('inscrição push não salva', error);
+  } catch (e) {
+    logDbError('inscrição push não salva', e);
   }
 }
 
@@ -1891,10 +2030,15 @@ export async function deletePushSubscription(uid: string, endpoint: string): Pro
       p_uid: Number(uid),
       p_endpoint: endpoint,
     });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb.from('push_subscriptions').delete().eq('uid', Number(uid)).eq('endpoint', endpoint);
-  } catch {
-    // ignora
+    if (!rpc.error) return;
+    if (!rpcMissing(rpc.error)) {
+      logDbError('inscrição push não apagada', rpc.error);
+      return;
+    }
+    const { error } = await sb.from('push_subscriptions').delete().eq('uid', Number(uid)).eq('endpoint', endpoint);
+    if (error) logDbError('inscrição push não apagada', error);
+  } catch (e) {
+    logDbError('inscrição push não apagada', e);
   }
 }
 
@@ -1906,9 +2050,10 @@ export async function syncNotifPrefs(
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb.from('profiles').update({ notif_prefs: prefs }).eq('uid', Number(uid));
-  } catch {
-    // ignora — o valor local continua valendo
+    const { error } = await sb.from('profiles').update({ notif_prefs: prefs }).eq('uid', Number(uid));
+    if (error && !columnMissing(error)) logDbError('preferências de notificação não sincronizadas', error);
+  } catch (e) {
+    logDbError('preferências de notificação não sincronizadas', e);
   }
 }
 
@@ -2011,9 +2156,9 @@ function toCloudContact(row: DbProfileRow): CloudContact {
       (row.banned_until == null || Date.parse(row.banned_until) > Date.now())
         ? true
         : undefined,
-    frameId: sanitizeFrameForUid(row.uid, row.equipped_frame),
+    frameId: sanitizeFrameForUid(row.uid, row.equipped_frame, { petId: row.pet_id ?? undefined }),
     bubbleId: row.equipped_bubble && findAccessory('bubble', row.equipped_bubble) ? row.equipped_bubble : undefined,
-    displayTag: row.uid >= 1 && row.uid <= 3 ? (row.display_tag ?? undefined) : undefined,
+    displayTag: row.uid === 1 ? (row.display_tag ?? undefined) : undefined,
     lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
     panelRevokedAt: row.panel_revoked_at
       ? Date.parse(row.panel_revoked_at) || undefined
@@ -2086,6 +2231,9 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
         else {
           const basic = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
           if (!basic.error && basic.data) rows = basic.data as PetRow[];
+          else if (basic.error && !columnMissing(basic.error)) {
+            logDbError('pet/estrela dos contatos não carregaram', basic.error);
+          }
         }
       }
     }
@@ -2106,8 +2254,8 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
       c.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
       c.profileComplete = isCompleteCloudProfile(c, typeof row.age === 'number' ? row.age : undefined);
     }
-  } catch {
-    // migração 036 ainda não aplicada: segue sem pet
+  } catch (e) {
+    logDbError('pet/estrela dos contatos não carregaram', e);
   }
   return contacts;
 }
@@ -2125,12 +2273,13 @@ export async function touchPresenceOnCloud(uid: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb
+    const { error } = await sb
       .from('profiles')
       .update({ last_seen_at: new Date().toISOString() })
       .eq('uid', Number(uid));
-  } catch {
-    // best-effort: sem a coluna, sem presença — o app segue normal
+    if (error && !columnMissing(error)) logDbError('presença não atualizada', error);
+  } catch (e) {
+    logDbError('presença não atualizada', e);
   }
 }
 
@@ -2145,15 +2294,18 @@ export async function getPresenceOnCloud(uids: number[]): Promise<Map<number, nu
   const sb = getSupabase();
   if (!sb || uids.length === 0) return map;
   try {
-    const { data } = await sb.from('profiles').select('uid,last_seen_at').in('uid', uids);
+    const { data, error } = await sb.from('profiles').select('uid,last_seen_at').in('uid', uids);
+    if (error) logDbError('presença não carregou', error);
+    const now = Date.now();
     for (const r of (data ?? []) as { uid: number; last_seen_at: string | null }[]) {
       if (r.last_seen_at) {
         const at = Date.parse(r.last_seen_at);
-        if (at) map.set(r.uid, at);
+        // Futuro além do relógio tolerado não entra como "online agora".
+        if (at && at - now <= 60_000) map.set(r.uid, Math.min(at, now));
       }
     }
-  } catch {
-    // segue sem presença
+  } catch (e) {
+    logDbError('presença não carregou', e);
   }
   return map;
 }
@@ -2170,40 +2322,54 @@ async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>
   const sb = getSupabase();
   if (!sb || uids.length === 0) return map;
   try {
-    const { data } = await sb.from('profiles').select(PROFILE_COLUMNS).in('uid', uids);
+    const { data, error } = await sb.from('profiles').select(PROFILE_COLUMNS).in('uid', uids);
+    if (error) logDbError('contatos não carregaram', error);
     const contacts = ((data ?? []) as DbProfileRow[]).map(toCloudContact);
     await attachPetIds(contacts);
     for (const c of contacts) map.set(Number(c.uid), c);
-  } catch {
-    // segue sem nomes
+  } catch (e) {
+    logDbError('contatos não carregaram', e);
   }
   return map;
 }
 
-export async function followOnCloud(myUid: string, targetUid: string): Promise<void> {
+export async function followOnCloud(myUid: string, targetUid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb.from('follows').insert({
+    const { error } = await sb.from('follows').insert({
       follower_uid: Number(myUid),
       following_uid: Number(targetUid),
     });
-  } catch {
-    // o follow local já vale — a nuvem sincroniza na próxima vez
+    // Já seguir (duplicado) também é confirmação.
+    if (error && error.code !== '23505') {
+      logDbError('follow não sincronizado', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('follow não sincronizado', e);
+    return false;
   }
 }
 
-export async function unfollowOnCloud(myUid: string, targetUid: string): Promise<void> {
+export async function unfollowOnCloud(myUid: string, targetUid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb
+    const { error } = await sb
       .from('follows')
       .delete()
       .eq('follower_uid', Number(myUid))
       .eq('following_uid', Number(targetUid));
-  } catch {
-    // ignora
+    if (error) {
+      logDbError('unfollow não sincronizado', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('unfollow não sincronizado', e);
+    return false;
   }
 }
 
@@ -2310,38 +2476,54 @@ export async function followCountsOnCloud(
 /* ---------------- bloqueio (Parte 5) ---------------- */
 
 /** Bloqueia alguém na nuvem (best-effort). */
-export async function blockOnCloud(myUid: string, targetUid: string): Promise<void> {
-  if (isAppOwner(targetUid)) return; // o dono do app não pode ser bloqueado
+export async function blockOnCloud(myUid: string, targetUid: string): Promise<boolean> {
+  if (isAppOwner(targetUid)) return false; // o dono do app não pode ser bloqueado
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb.from('blocked_users').insert({
+    const { error } = await sb.from('blocked_users').insert({
       blocker_uid: Number(myUid),
       blocked_uid: Number(targetUid),
     });
-  } catch {
-    // o bloqueio local já vale — a nuvem sincroniza na próxima vez
+    if (error && error.code !== '23505') {
+      logDbError('bloqueio não sincronizado', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('bloqueio não sincronizado', e);
+    return false;
   }
 }
 
 /** Desbloqueia alguém na nuvem (best-effort). */
-export async function unblockOnCloud(myUid: string, targetUid: string): Promise<void> {
+export async function unblockOnCloud(myUid: string, targetUid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
     // Migração 048: DELETE direto revogado; RPC com trava de vínculo.
     const rpc = await sb.rpc('remove_block', {
       p_blocker_uid: Number(myUid),
       p_target_uid: Number(targetUid),
     });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb
+    if (!rpc.error) return true;
+    if (!rpcMissing(rpc.error)) {
+      logDbError('desbloqueio não sincronizado', rpc.error);
+      return false;
+    }
+    const { error } = await sb
       .from('blocked_users')
       .delete()
       .eq('blocker_uid', Number(myUid))
       .eq('blocked_uid', Number(targetUid));
-  } catch {
-    // ignora
+    if (error) {
+      logDbError('desbloqueio não sincronizado', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('desbloqueio não sincronizado', e);
+    return false;
   }
 }
 
@@ -2434,13 +2616,18 @@ export async function setRemarkOnCloud(
       p_target_uid: Number(targetUid),
       p_remark: remark,
     });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb.from('user_remarks').upsert(
+    if (!rpc.error) return;
+    if (!rpcMissing(rpc.error)) {
+      logDbError('apelido não sincronizado', rpc.error);
+      return;
+    }
+    const { error } = await sb.from('user_remarks').upsert(
       { owner_uid: Number(ownerUid), target_uid: Number(targetUid), remark },
       { onConflict: 'owner_uid,target_uid' },
     );
-  } catch {
-    // o apelido local já vale — a nuvem sincroniza na próxima vez
+    if (error) logDbError('apelido não sincronizado', error);
+  } catch (e) {
+    logDbError('apelido não sincronizado', e);
   }
 }
 
@@ -2453,14 +2640,19 @@ export async function removeRemarkOnCloud(ownerUid: string, targetUid: string): 
       p_owner_uid: Number(ownerUid),
       p_target_uid: Number(targetUid),
     });
-    if (!rpc.error || !rpcMissing(rpc.error)) return;
-    await sb
+    if (!rpc.error) return;
+    if (!rpcMissing(rpc.error)) {
+      logDbError('apelido não removido na nuvem', rpc.error);
+      return;
+    }
+    const { error } = await sb
       .from('user_remarks')
       .delete()
       .eq('owner_uid', Number(ownerUid))
       .eq('target_uid', Number(targetUid));
-  } catch {
-    // ignora
+    if (error) logDbError('apelido não removido na nuvem', error);
+  } catch (e) {
+    logDbError('apelido não removido na nuvem', e);
   }
 }
 
@@ -2594,14 +2786,20 @@ export async function updateReportStatusOnCloud(
   id: string,
   status: string,
   byUid: string,
-): Promise<void> {
-  if (!(await actorHasPanelAccess(byUid, 'limited'))) return;
+): Promise<boolean> {
+  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
   const sb = getSupabase();
-  if (!sb || id.startsWith('local-')) return;
+  if (!sb || id.startsWith('local-')) return false;
   try {
-    await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
-  } catch {
-    // ignora
+    const { error } = await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
+    if (error) {
+      logDbError('status da denúncia não atualizado', error);
+      return false;
+    }
+    return true;
+  } catch (e) {
+    logDbError('status da denúncia não atualizado', e);
+    return false;
   }
 }
 
@@ -2742,7 +2940,7 @@ export async function recordVisitOnCloud(
       visitorAvatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(visitorUid))
         ? null
         : (visitorAvatarUrl ?? null);
-    await sb.from('profile_visits').upsert(
+    const { error } = await sb.from('profile_visits').upsert(
       {
         visited_uid: Number(visitedUid),
         visitor_uid: Number(visitorUid),
@@ -2752,8 +2950,9 @@ export async function recordVisitOnCloud(
       },
       { onConflict: 'visited_uid,visitor_uid' },
     );
-  } catch {
-    // ignora — a visita não fica registrada, mas o app continua
+    if (error) logDbError('visita ao perfil não registrada', error);
+  } catch (e) {
+    logDbError('visita ao perfil não registrada', e);
   }
 }
 
@@ -2936,10 +3135,11 @@ export async function listMomentsOnCloud(
     const likeCounts = new Map<string, number>();
     const likedByMeIds = new Set<string>();
     if (rows.length > 0) {
-      const { data: likes } = await sb
+      const { data: likes, error: likesError } = await sb
         .from('moment_likes')
         .select('post_id,uid')
         .in('post_id', rows.map((r) => r.id));
+      if (likesError) logDbError('curtidas dos Momentos não carregaram', likesError);
       for (const l of (likes ?? []) as { post_id: string; uid: number }[]) {
         likeCounts.set(l.post_id, (likeCounts.get(l.post_id) ?? 0) + 1);
         if (myUid && String(l.uid) === myUid) likedByMeIds.add(l.post_id);
@@ -3276,7 +3476,7 @@ export async function saveDayProgressOnCloud(
   const sb = getSupabase();
   if (!sb || !uid) return;
   try {
-    await sb.from('daily_tasks').upsert(
+    const { error } = await sb.from('daily_tasks').upsert(
       {
         uid: Number(uid),
         day: p.date,
@@ -3288,8 +3488,9 @@ export async function saveDayProgressOnCloud(
       },
       { onConflict: 'uid,day' },
     );
-  } catch {
-    // o progresso local continua valendo
+    if (error) logDbError('progresso do dia não sincronizado', error);
+  } catch (e) {
+    logDbError('progresso do dia não sincronizado', e);
   }
 }
 
@@ -3338,7 +3539,11 @@ export async function listJoinedRoomsOnCloud(
     if (error || !data) return null;
     const ids = [...new Set((data as { room_id: string }[]).map((r) => r.room_id))];
     if (ids.length === 0) return [];
-    const { data: rooms } = await sb.from('rooms').select('id,code,title').in('id', ids);
+    const { data: rooms, error: roomsError } = await sb.from('rooms').select('id,code,title').in('id', ids);
+    if (roomsError) {
+      logDbError('salas participadas não carregaram', roomsError);
+      return null;
+    }
     return ((rooms ?? []) as { id: string; code: string; title: string }[]).map((r) => ({
       dbId: r.id,
       code: r.code,
@@ -3396,9 +3601,10 @@ export async function setMyPeerId(uid: string, peerId: string): Promise<void> {
   const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
   if (!m || m[1] !== String(uid)) return;
   try {
-    await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
-  } catch {
-    // ignora — a ligação cai para "usuário offline" sem o peer na nuvem
+    const { error } = await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
+    if (error && !columnMissing(error)) logDbError('peer de chamada não gravado', error);
+  } catch (e) {
+    logDbError('peer de chamada não gravado', e);
   }
 }
 
@@ -3857,12 +4063,17 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Expirados fora ANTES do limite (item 83): filtrar depois do
+    // limit(100) escondia banido ativo atrás de suspensões vencidas.
+    const nowIso = new Date().toISOString();
     const { data, error } = await sb
       .from('profiles')
       .select(
         'uid,display_name,avatar_color,avatar_url,banned_at,banned_until,ban_reason,banned_by,ban_protocol',
       )
       .not('banned_at', 'is', null)
+      .neq('uid', 1)
+      .or(`banned_until.is.null,banned_until.gt.${nowIso}`)
       .order('banned_at', { ascending: false })
       .limit(100);
     if (error || !data) return null;
@@ -4155,6 +4366,20 @@ export async function promoteUserToAdminUid(
   oldUid: string,
   newUid: string,
 ): Promise<PromoteResult> {
+  // Guardas óbvias no cliente (item 70), antes de qualquer RPC:
+  // nunca promover PARA o UID 1, nunca mover o UID 1, nunca o mesmo
+  // ID, destino só 2–50. A garantia final é a RPC/RLS no servidor.
+  const oldNum = canonicalUid(oldUid);
+  const newNum = canonicalUid(newUid);
+  if (oldNum === null || !isValidUid(oldUid) || newNum === null || newNum < 2 || newNum > 50) {
+    return { ok: false, error: 'ID administrativo inválido. Escolha um ID livre de 2 a 50; nada foi feito.' };
+  }
+  if (oldNum === 1) {
+    return { ok: false, error: 'O UID 1 nunca é movido. Nada foi feito.' };
+  }
+  if (oldNum === newNum) {
+    return { ok: false, error: 'A pessoa já está neste ID. Nada foi feito.' };
+  }
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   if (!(await verifiedSessionEmail())) {
@@ -4166,9 +4391,30 @@ export async function promoteUserToAdminUid(
     };
   }
   try {
+    // Slot ocupado e ciclo/reuso óbvio conferidos antes da RPC:
+    // destino já ocupado, ou histórico mostrando este destino como
+    // origem de uma troca anterior para o UID atual (volta/ciclo),
+    // recusam aqui sem tocar no banco.
+    const slots = await listAdminSlotsOnCloud();
+    if (slots && slots.some((slot) => slot.uid === String(newNum))) {
+      return { ok: false, error: 'Este ID administrativo já está ocupado. Escolha outro; nada foi feito.' };
+    }
+    const history = await fetchRecentUidPromotions();
+    if (
+      history.some(
+        (h) =>
+          (h.oldUid === String(newNum) && h.newUid === String(oldNum)) ||
+          (h.oldUid === String(oldNum) && h.newUid === String(newNum)),
+      )
+    ) {
+      return {
+        ok: false,
+        error: 'Esta troca repetiria ou desfaria uma troca de ID anterior. Nada foi feito; confira o histórico com o dono do app.',
+      };
+    }
     const { data, error } = await sb.rpc('promote_user_to_admin_uid', {
-      p_old_uid: Number(oldUid),
-      p_new_uid: Number(newUid),
+      p_old_uid: oldNum,
+      p_new_uid: newNum,
     });
     if (error) {
       const msg = (error as { message?: string }).message ?? '';
@@ -4239,10 +4485,21 @@ export async function fetchRecentUidPromotions(): Promise<{ oldUid: string; newU
       .order('created_at', { ascending: false })
       .limit(50);
     if (error || !data) return [];
-    return (data as { old_uid: number; new_uid: number }[]).map((r) => ({
-      oldUid: String(r.old_uid),
-      newUid: String(r.new_uid),
-    }));
+    // Linha torta do mapa não remapeia ninguém: destino UID 1, origem
+    // UID 1, mesmo ID ou ID fora do formato ficam fora da lista.
+    return (data as { old_uid: number; new_uid: number }[])
+      .filter(
+        (r) =>
+          isValidUid(String(r.old_uid)) &&
+          isValidUid(String(r.new_uid)) &&
+          r.old_uid !== 1 &&
+          r.new_uid !== 1 &&
+          r.old_uid !== r.new_uid,
+      )
+      .map((r) => ({
+        oldUid: String(r.old_uid),
+        newUid: String(r.new_uid),
+      }));
   } catch {
     return [];
   }
@@ -4251,9 +4508,10 @@ export async function fetchRecentUidPromotions(): Promise<{ oldUid: string; newU
 /** Se este UID foi trocado no painel, devolve o UID atual da pessoa. */
 export async function resolvePromotedUid(uid: string): Promise<string> {
   const sb = getSupabase();
-  if (!sb) return uid;
+  if (!sb || !isValidUid(uid) || uid === '1') return uid;
   try {
     let current = Number(uid);
+    const visited = new Set<number>([current]);
     for (let hop = 0; hop < 10; hop++) {
       const { data, error } = await sb
         .from('uid_promotions')
@@ -4263,7 +4521,11 @@ export async function resolvePromotedUid(uid: string): Promise<string> {
         .limit(1)
         .maybeSingle();
       if (error || !data) break;
-      current = (data as { new_uid: number }).new_uid;
+      const next = (data as { new_uid: number }).new_uid;
+      // Ciclo, destino UID 1 ou ID inválido: não resolve para lá.
+      if (!isValidUid(String(next)) || next === 1 || visited.has(next)) return uid;
+      visited.add(next);
+      current = next;
     }
     return String(current);
   } catch {
@@ -4278,9 +4540,11 @@ export async function findUidPromotion(
   const sb = getSupabase();
   if (!sb) return null;
   const normEmail = email.trim().toLowerCase();
+  if (!isValidUid(oldUid) || oldUid === '1') return null;
   try {
     const ids: string[] = [];
     let current = Number(oldUid);
+    const visited = new Set<number>([current]);
     let after = '';
     let promotedEmail: string | undefined;
     for (let hop = 0; hop < 10; hop++) {
@@ -4302,6 +4566,19 @@ export async function findUidPromotion(
       // não adota nada (melhor pedir ajuda ao dono do que trocar errado).
       if (!normEmail && rows.length > 1) return null;
       const row = rows[0];
+      // Adoção nunca para o UID 1, nunca em ciclo e nunca reusando a
+      // mesma linha do mapa: qualquer um disso anula a adoção.
+      if (
+        row.new_uid === 1 ||
+        !Number.isInteger(row.new_uid) ||
+        row.new_uid < 2 ||
+        row.new_uid > 50 ||
+        visited.has(row.new_uid) ||
+        ids.includes(row.id)
+      ) {
+        return null;
+      }
+      visited.add(row.new_uid);
       ids.push(row.id);
       promotedEmail = row.promoted_email ?? undefined;
       after = row.created_at;
@@ -4319,13 +4596,14 @@ export async function markUidPromotionAdopted(ids: string[]): Promise<void> {
   const sb = getSupabase();
   if (!sb || ids.length === 0) return;
   try {
-    await sb
+    const { error } = await sb
       .from('uid_promotions')
       .update({ adopted_at: new Date().toISOString() })
       .in('id', ids)
       .is('adopted_at', null);
-  } catch {
-    // ignora — a adoção local já aconteceu
+    if (error) logDbError('adoção de ID não marcada na nuvem', error);
+  } catch (e) {
+    logDbError('adoção de ID não marcada na nuvem', e);
   }
 }
 
@@ -4342,38 +4620,89 @@ export async function syncTermsAcceptance(
   const sb = getSupabase();
   if (!sb) return;
   try {
-    await sb
+    const { error } = await sb
       .from('profiles')
       .update({ terms_accepted_at: acceptedAtIso, terms_version: version })
       .eq('uid', Number(uid));
-  } catch {
-    // migração 022 ainda não aplicada — registro local já foi feito
+    if (error && !columnMissing(error)) logDbError('aceite dos Termos não sincronizado', error);
+  } catch (e) {
+    logDbError('aceite dos Termos não sincronizado', e);
   }
 }
 
+/**
+ * Ator do painel completo (UID 1–3 sem revogação) a partir da sessão
+ * aberta neste aparelho (item 65): chamador antigo sem declarar ator
+ * usa a sessão; declarar outro UID não concede nada. Null = recusa.
+ */
+async function fullPanelActor(declared?: string): Promise<string | null> {
+  const actor = resolveActorUid(declared);
+  if (!actor) return null;
+  return (await resolveAdminPanelAccess(actor)) === 'full' ? actor : null;
+}
+
 /** Painel: gerar novo ID (código) da sala do usuário. Só UID 1–3. */
-export async function adminNewRoomCode(ownerUid: string): Promise<{ ok: boolean; code?: string; error?: string }> {
+export async function adminNewRoomCode(
+  ownerUid: string,
+  actorUid?: string,
+): Promise<{ ok: boolean; code?: string; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  const { data, error } = await sb.rpc('admin_new_room_code', { p_owner_uid: Number(ownerUid) });
-  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.') };
-  return { ok: true, code: String(data) };
+  if (!isValidUid(ownerUid) || ownerUid === '1') {
+    return { ok: false, error: 'A sala do UID 1 nunca é alterada pelo painel. Nada foi feito.' };
+  }
+  if (!(await fullPanelActor(actorUid))) {
+    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
+  }
+  try {
+    const { data, error } = await sb.rpc('admin_new_room_code', { p_owner_uid: Number(ownerUid) });
+    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.') };
+    return { ok: true, code: String(data) };
+  } catch (e) {
+    logDbError('gerar ID da sala falhou', e);
+    return { ok: false, error: 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.' };
+  }
 }
 
 /** Painel: deletar a sala do usuário. Só UID 1–3; sala do UID 1 nunca. */
-export async function adminDeleteRoom(ownerUid: string): Promise<{ ok: boolean; error?: string }> {
+export async function adminDeleteRoom(
+  ownerUid: string,
+  actorUid?: string,
+): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  const { error } = await sb.rpc('admin_delete_room', { p_owner_uid: Number(ownerUid) });
-  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui resetar a sala. Nada foi feito; tente de novo.') };
-  return { ok: true };
+  if (!isValidUid(ownerUid) || ownerUid === '1') {
+    return { ok: false, error: 'A sala do UID 1 nunca é resetada pelo painel. Nada foi feito.' };
+  }
+  if (!(await fullPanelActor(actorUid))) {
+    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
+  }
+  try {
+    const { error } = await sb.rpc('admin_delete_room', { p_owner_uid: Number(ownerUid) });
+    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui resetar a sala. Nada foi feito; tente de novo.') };
+    return { ok: true };
+  } catch (e) {
+    logDbError('resetar sala pelo painel falhou', e);
+    return { ok: false, error: 'Não consegui resetar a sala. Nada foi feito; tente de novo.' };
+  }
 }
 
 /** /clear: apaga o histórico do canal oficial de todos. Só UID 1–3. */
-export async function adminClearOfficial(): Promise<{ ok: boolean; count?: number; error?: string }> {
+export async function adminClearOfficial(
+  actorUid?: string,
+): Promise<{ ok: boolean; count?: number; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  const { data, error } = await sb.rpc('admin_clear_official');
-  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui limpar o canal oficial. Nada foi feito; tente de novo.') };
-  return { ok: true, count: Number(data ?? 0) };
+  if (!(await fullPanelActor(actorUid))) {
+    return { ok: false, error: 'Só UID 1, 2 e 3 com painel ativo podem limpar o canal oficial. Nada foi feito.' };
+  }
+  try {
+    const { data, error } = await sb.rpc('admin_clear_official');
+    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui limpar o canal oficial. Nada foi feito; tente de novo.') };
+    const count = Number(data ?? 0);
+    return { ok: true, count: Number.isFinite(count) && count > 0 ? Math.floor(count) : 0 };
+  } catch (e) {
+    logDbError('limpar canal oficial falhou', e);
+    return { ok: false, error: 'Não consegui limpar o canal oficial. Nada foi feito; tente de novo.' };
+  }
 }

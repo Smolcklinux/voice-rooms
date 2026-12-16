@@ -42,12 +42,12 @@ store.set(key, JSON.stringify(all));
 assert.equal(claimPendingLuckyReturn(uid), 3000, 'dia seguinte paga mais 3.000 do pendente');
 assert.equal(luckyProgress(uid, 'lucky-chest', 250).pending, 9000);
 
-// Progresso visível: faltam X para o retorno de Y.
+// Surpresa (Gabriel): progresso NÃO expõe quanto falta nem próximo retorno.
 const uid2 = '10000002';
 registerLuckyGift(uid2, 'lucky-clover', 10, 7);
 const prog = luckyProgress(uid2, 'lucky-clover', 10);
-assert.equal(prog.unitsLeft, 3);
-assert.equal(prog.nextReturn, 20);
+assert.equal(prog.unitsLeft, undefined, 'sem contagem do que falta');
+assert.equal(prog.nextReturn, undefined, 'sem próximo retorno exposto');
 
 // Catálogo/aba/migração: 3 Lucky sem vídeo, com combo, na aba Sorte.
 const gifts = readFileSync(new URL('../src/lib/gifts.ts', import.meta.url), 'utf8');

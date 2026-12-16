@@ -69,7 +69,8 @@ export class LiveKitEngine implements MediaEngine {
   private adminsKnown = false;
   private forceMuted = false;
   setAdminUids(uids: string[], known = true): void {
-    this.adminUids = new Set(uids);
+    // UID 1 nunca entra como admin da sala (ele está acima da sala).
+    this.adminUids = new Set(uids.filter((u) => u !== '1'));
     if (known) this.adminsKnown = true;
   }
   setForceMuted(on: boolean): void {
@@ -288,7 +289,11 @@ export class LiveKitEngine implements MediaEngine {
       if (!pub) return false;
       // Mute do dono/admin: sobe na cadeira, mas o microfone já nasce
       // desligado e só dono/admin desmuta.
-      if (this.forceMuted) await room.localParticipant.setMicrophoneEnabled(false).catch(() => undefined);
+      if (this.forceMuted) {
+        await room.localParticipant.setMicrophoneEnabled(false).catch((e) => {
+          console.warn('[Fallou] mute do dono/admin não aplicado ao subir:', e instanceof Error ? e.message : e);
+        });
+      }
     } catch {
       return false;
     }
@@ -333,8 +338,11 @@ export class LiveKitEngine implements MediaEngine {
     const mic = lp.getTrackPublication(Track.Source.Microphone);
     const cam = lp.getTrackPublication(Track.Source.Camera);
     const stops: Promise<unknown>[] = [];
-    if (mic?.track) stops.push(lp.unpublishTrack(mic.track, true).catch(() => undefined));
-    if (cam?.track) stops.push(lp.unpublishTrack(cam.track, true).catch(() => undefined));
+    const stopLog = (label: string) => (e: unknown) => {
+      console.warn(`[Fallou] despublicar ${label} ao descer falhou:`, e instanceof Error ? e.message : e);
+    };
+    if (mic?.track) stops.push(lp.unpublishTrack(mic.track, true).catch(stopLog('microfone')));
+    if (cam?.track) stops.push(lp.unpublishTrack(cam.track, true).catch(stopLog('câmera')));
     void Promise.all(stops).then(() => {
       if (!this.destroyed) {
         this.rebuildStream(lp);
@@ -360,7 +368,12 @@ export class LiveKitEngine implements MediaEngine {
       .then(() => {
         if (!this.destroyed) this.emit();
       })
-      .catch(() => undefined);
+      .catch((e) => {
+        console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
+        if (!this.destroyed) {
+          this.pushSystem('Não consegui mudar o microfone agora. Toque de novo para tentar outra vez.');
+        }
+      });
   }
 
   // ---------- ações do host ----------
@@ -402,7 +415,7 @@ export class LiveKitEngine implements MediaEngine {
     };
     this.chat.push(msg);
     if (this.chat.length > 200) this.chat = this.chat.slice(-200);
-    void this.publishWire({ type: 'chat', msg });
+    void this.publishWire({ type: 'chat', msg }, undefined, 'Sua mensagem pode não ter chegado para a sala. Confira a conexão e envie de novo.');
     this.emit();
   }
 
@@ -423,14 +436,18 @@ export class LiveKitEngine implements MediaEngine {
     };
     this.chat.push(msg);
     if (this.chat.length > 200) this.chat = this.chat.slice(-200);
-    void this.publishWire({ type: 'chat', msg });
+    void this.publishWire({ type: 'chat', msg }, undefined, 'Sua mensagem de voz pode não ter chegado para a sala. Confira a conexão e envie de novo.');
     this.emit();
   }
 
   sendGift(event: GiftEvent): void {
     this.giftGuard.noteOwn(event.id);
     this.applyGift(event);
-    void this.publishWire({ type: 'gift', event });
+    void this.publishWire(
+      { type: 'gift', event },
+      undefined,
+      'O presente pode não ter chegado para a sala. Confira a conexão antes de enviar outro.',
+    );
     this.cb.onGift(event);
   }
 
@@ -443,7 +460,11 @@ export class LiveKitEngine implements MediaEngine {
 
   sendCustom(data: RoomCustomMessage): void {
     this.trackRoomState(data);
-    void this.publishWire({ type: 'custom', data });
+    void this.publishWire(
+      { type: 'custom', data },
+      undefined,
+      'A mudança na sala pode não ter chegado para todo mundo. Confira a conexão e tente de novo.',
+    );
     this.cb.onCustom?.(data, this.profile.uid);
   }
 
@@ -551,18 +572,50 @@ export class LiveKitEngine implements MediaEngine {
     return null;
   }
 
-  private async publishWire(msg: WireMessage, destinationIdentities?: string[]): Promise<void> {
+  /**
+   * Publica no canal de dados e devolve se confirmou. Falha nunca é
+   * engolida (item 72): fica no log e, para envio da pessoa
+   * (chat/presente/estado), aparece aviso no chat da sala — o local
+   * já aplicado não finge que chegou para os outros.
+   */
+  private async publishWire(
+    msg: WireMessage,
+    destinationIdentities?: string[],
+    notice?: string,
+  ): Promise<boolean> {
     const room = this.room;
-    if (!room) return;
+    if (!room) {
+      console.warn('[Fallou] envio LiveKit sem sala conectada:', msg.type);
+      this.noticeSendFailure(notice);
+      return false;
+    }
     try {
       await room.localParticipant.publishData(new TextEncoder().encode(JSON.stringify(msg)), {
         reliable: true,
         topic: WIRE_TOPIC,
         destinationIdentities,
       });
-    } catch {
-      // sem conexão de dados — a mensagem local já foi aplicada
+      return true;
+    } catch (e) {
+      console.warn(
+        '[Fallou] envio LiveKit falhou:',
+        msg.type,
+        e instanceof Error ? e.message : e,
+      );
+      this.noticeSendFailure(notice);
+      return false;
     }
+  }
+
+  private lastSendNoticeAt = 0;
+  /** Aviso de falha com respiro: estado da sala retransmite e não
+   * pode inundar o chat com o mesmo aviso a cada tentativa. */
+  private noticeSendFailure(notice?: string): void {
+    if (!notice || this.destroyed) return;
+    const now = Date.now();
+    if (now - this.lastSendNoticeAt < 15_000) return;
+    this.lastSendNoticeAt = now;
+    this.pushSystem(notice);
   }
 
   private handleData(payload: Uint8Array, sender: Participant | undefined, topic?: string): void {

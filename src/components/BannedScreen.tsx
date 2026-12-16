@@ -36,7 +36,7 @@ export default function BannedScreen({
   const permanent = ban.bannedUntil == null;
   const [petSrc, setPetSrc] = useState('');
   const [showAppealOptions, setShowAppealOptions] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   // Pet triste do zip do Gabriel, em módulo lazy (base64): só baixa
@@ -53,7 +53,9 @@ export default function BannedScreen({
     };
   }, []);
 
-  // Lágrimas caindo (canvas adaptado do HTML do zip). Respeita
+  // Lágrimas caindo, leves para celular fraco: DPR 1, no máximo 8
+  // lágrimas, sem sombra desenhada por quadro e no máximo ~30 quadros
+  // por segundo; aba escondida não desenha. Respeita
   // prefers-reduced-motion: sem movimento, sem lágrimas animadas.
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -62,48 +64,47 @@ export default function BannedScreen({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     let raf = 0;
+    let lastFrame = 0;
+    let width = 0;
+    let height = 0;
     let tears: { x: number; y: number; vy: number; size: number; alpha: number }[] = [];
     const resize = () => {
       const rect = canvas.parentElement?.getBoundingClientRect();
       if (!rect) return;
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = rect.width * dpr;
-      canvas.height = rect.height * dpr;
-      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      width = Math.round(rect.width);
+      height = Math.round(rect.height);
+      canvas.width = width;
+      canvas.height = height;
     };
     resize();
     window.addEventListener('resize', resize);
-    const tick = () => {
-      const rect = canvas.parentElement?.getBoundingClientRect();
-      if (rect) {
-        ctx.clearRect(0, 0, rect.width, rect.height);
-        if (tears.length < 14 && Math.random() < 0.14) {
-          const leftEye = Math.random() > 0.5;
-          tears.push({
-            x: rect.width / 2 + (leftEye ? -34 : 30) + (Math.random() - 0.5) * 8,
-            y: rect.height / 2 + 12 + Math.random() * 6,
-            vy: 1.4 + Math.random() * 1.3,
-            size: 2.8 + Math.random() * 2,
-            alpha: 0.95,
-          });
-        }
-        tears = tears.filter((t) => t.alpha > 0 && t.y <= rect.height);
-        for (const t of tears) {
-          t.y += t.vy;
-          t.vy += 0.04;
-          t.alpha -= 0.015;
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, t.alpha);
-          ctx.fillStyle = '#bae6fd';
-          ctx.shadowBlur = 8;
-          ctx.shadowColor = '#7dd3fc';
-          ctx.beginPath();
-          ctx.ellipse(t.x, t.y, t.size * 0.62, t.size, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
+    const tick = (now: number) => {
       raf = window.requestAnimationFrame(tick);
+      if (document.hidden || now - lastFrame < 33 || width === 0) return;
+      lastFrame = now;
+      ctx.clearRect(0, 0, width, height);
+      if (tears.length < 8 && Math.random() < 0.1) {
+        const leftEye = Math.random() > 0.5;
+        tears.push({
+          x: width / 2 + (leftEye ? -34 : 30) + (Math.random() - 0.5) * 8,
+          y: height / 2 + 12 + Math.random() * 6,
+          vy: 1.6 + Math.random() * 1.4,
+          size: 2.8 + Math.random() * 2,
+          alpha: 0.95,
+        });
+      }
+      tears = tears.filter((t) => t.alpha > 0 && t.y <= height);
+      ctx.fillStyle = '#bae6fd';
+      for (const t of tears) {
+        t.y += t.vy;
+        t.vy += 0.05;
+        t.alpha -= 0.02;
+        ctx.globalAlpha = Math.max(0, t.alpha);
+        ctx.beginPath();
+        ctx.ellipse(t.x, t.y, t.size * 0.62, t.size, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     };
     raf = window.requestAnimationFrame(tick);
     return () => {
@@ -130,7 +131,7 @@ export default function BannedScreen({
   )}&body=${appealText}`;
 
   const appealButtonClass =
-    'flex w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition-[background-color,border-color,color,opacity,transform] active:scale-95';
+    'flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-brand py-3 text-sm font-semibold text-white transition-[background-color,border-color,color,opacity,transform] active:scale-95';
 
   return (
     <div className="banned-screen fixed inset-0 z-[90] overflow-y-auto text-paper">
@@ -228,14 +229,14 @@ export default function BannedScreen({
                       href={whatsappHref}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-semibold text-white active:scale-95"
+                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-emerald-500 py-2.5 text-xs font-semibold text-white active:scale-95"
                     >
                       <Icon name="chat" size={14} />
                       WhatsApp
                     </a>
                     <a
                       href={emailHref}
-                      className="flex items-center justify-center gap-2 rounded-xl bg-white/10 py-2.5 text-xs font-medium text-slate-100 ring-1 ring-white/15 active:scale-95"
+                      className="flex min-h-11 items-center justify-center gap-2 rounded-xl bg-white/10 py-2.5 text-xs font-medium text-slate-100 ring-1 ring-white/15 active:scale-95"
                     >
                       <Icon name="send" size={14} />
                       Gmail
@@ -254,31 +255,53 @@ export default function BannedScreen({
             ) : (
               <>
                 <p className="rounded-xl bg-amber-500/10 px-3 py-2.5 text-left text-xs leading-relaxed text-amber-200 ring-1 ring-amber-400/30">
-                  O canal de apelação ainda não foi cadastrado no app, então não há para
-                  onde enviar a revisão agora. Copie o texto abaixo com seu UID e
-                  protocolo e guarde: ele é a sua apelação pronta para enviar ao suporte
-                  assim que o canal for publicado.
+                  Ainda não temos um canal de apelação aberto, então não há para onde
+                  enviar a revisão agora. Copie o texto abaixo com seu UID e protocolo
+                  e guarde: ele é a sua apelação pronta para enviar ao suporte assim
+                  que o canal abrir.
                 </p>
                 <button
                   type="button"
                   onClick={async () => {
                     try {
+                      if (!navigator.clipboard?.writeText) throw new Error('sem área de transferência');
                       await navigator.clipboard.writeText(appealBody);
-                      setCopied(true);
+                      setCopyState('copied');
                     } catch {
-                      setCopied(false);
+                      setCopyState('failed');
                     }
                   }}
                   className={appealButtonClass}
                 >
-                  {copied ? 'Texto da apelação copiado' : 'Copiar texto da apelação'}
+                  {copyState === 'copied' ? 'Texto da apelação copiado' : 'Copiar texto da apelação'}
                 </button>
+                {copyState === 'copied' && (
+                  <p role="status" className="text-xs font-medium text-emerald-300">
+                    Copiado. Guarde esse texto para enviar ao suporte.
+                  </p>
+                )}
+                {copyState === 'failed' && (
+                  <div className="text-left">
+                    <p role="status" className="text-xs leading-relaxed text-amber-200">
+                      Não consegui copiar sozinho neste aparelho. Toque no texto abaixo,
+                      selecione tudo e copie manualmente:
+                    </p>
+                    <textarea
+                      readOnly
+                      value={appealBody}
+                      rows={6}
+                      aria-label="Texto da apelação para copiar manualmente"
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="mt-2 w-full rounded-xl bg-white/5 px-3 py-2.5 text-xs leading-relaxed text-slate-200 ring-1 ring-white/15"
+                    />
+                  </div>
+                )}
               </>
             )}
             <button
               type="button"
               onClick={onLogout}
-              className="w-full rounded-xl border border-white/10 bg-white/5 py-2.5 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 active:scale-95"
+              className="min-h-11 w-full rounded-xl border border-white/10 bg-white/5 py-2.5 text-xs font-semibold text-slate-300 transition-colors hover:bg-white/10 active:scale-95"
             >
               Sair da Conta
             </button>

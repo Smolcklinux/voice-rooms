@@ -9,7 +9,7 @@ import {
 import { findAccessory } from './accessories';
 import { addCrystals, ownAccessory } from './social';
 import { MAX_WALLET_BALANCE } from './economy';
-import { baseAdminPanelAccess, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
+import { baseAdminPanelAccess, canonicalUid, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
 
 /**
  * Painel de administração (/pn) + banimento (migração 020).
@@ -25,8 +25,10 @@ import { baseAdminPanelAccess, isAppOwner, roleForUid, type AdminPanelAccess } f
  *   painel do UID 1 nunca pode ser retirado, e ban no UID 1 é
  *   extremamente proibido (travas no cliente e no banco).
  *
- * A transmissão no canal oficial continua SÓ do UID 1 (pedido original
- * dele): UID 2–50 têm o campo no canal oficial apenas para digitar /pn.
+ * Transmitir COMO Fallou Oficial é SÓ do UID 1 (check-up 2026-12-16,
+ * A2): UID 2–3 podem anunciar no canal assinando com cargo e nome
+ * ("[Super Admin] Nome: ..."), nunca como Fallou Oficial; UID 4–50
+ * têm o campo no canal oficial apenas para digitar /pn.
  */
 export type { AdminPanelAccess };
 
@@ -110,10 +112,15 @@ export function useAdminPanelAccess(uid: string, enabled = true): AdminPanelAcce
   return { access: enabled ? access : null, checking, revoked, refresh };
 }
 
-/** Só o UID 1 transmite como Fallou Oficial no canal oficial. */
+/**
+ * Só o UID 1 transmite COMO Fallou Oficial no canal oficial
+ * (check-up 2026-12-16, A2). UID 2–3 não entram aqui: o anúncio deles
+ * vai assinado com cargo e nome, sem a identidade oficial — quem
+ * decide esse caminho é a tela (Mensagem), conferindo o painel.
+ * UID não canônico ("01", "1e1") não é o UID 1.
+ */
 export function canBroadcastOfficial(uid: string): boolean {
-  const n = Number(uid);
-  return n >= 1 && n <= 3;
+  return canonicalUid(uid) === 1;
 }
 
 /** Cargo administrativo pelo UID (mesma hierarquia das TAGs). */
