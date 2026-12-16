@@ -13,6 +13,7 @@ import { findAccessory } from '../lib/accessories';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import '../welcome-chest.css';
 import { WELCOME_ART } from '../assets/welcomeArt';
+import { CRYSTAL_ART } from '../assets/currencyArt';
 
 export default function WelcomeChest({
   petId,
@@ -69,9 +70,6 @@ export default function WelcomeChest({
         >
           <span className="welcome-chest-glow" style={{ background: pet.color }} />
           <span className="welcome-chest-rays" />
-          {WELCOME_ART[welcomeFrameId(petId)] && (
-            <img className="welcome-chest-frame" src={WELCOME_ART[welcomeFrameId(petId)]} alt="" draggable={false} />
-          )}
           <span className="welcome-chest-lid" />
           <span className="welcome-chest-body" />
           <span className="welcome-chest-lock" />
@@ -96,10 +94,25 @@ export default function WelcomeChest({
           )}
         </button>
         {!open && <p className="welcome-chest-tap">Toque no baú para abrir</p>}
-        <p className="welcome-chest-text">
-          Você ganhou <strong>1.000 cristais</strong> e a{' '}
-          <strong>{frame?.name ?? 'moldura do seu pet'}</strong>, permanente, feita para o seu pet.
-        </p>
+        {open && (
+          <div className="welcome-reward-window" role="status">
+            <p className="welcome-reward-title">Você recebeu</p>
+            <div className="welcome-reward-grid">
+              <div className="welcome-reward-slot">
+                {WELCOME_ART[welcomeFrameId(petId)] && (
+                  <img src={WELCOME_ART[welcomeFrameId(petId)]} alt="" draggable={false} />
+                )}
+                <strong>{frame?.name ?? 'Moldura do seu pet'}</strong>
+                <span>Permanente</span>
+              </div>
+              <div className="welcome-reward-slot">
+                <img className="welcome-reward-crystal" src={CRYSTAL_ART} alt="" draggable={false} />
+                <strong>1.000 cristais</strong>
+                <span>Na sua carteira</span>
+              </div>
+            </div>
+          </div>
+        )}
         <button type="button" className="welcome-chest-button" onClick={claim} disabled={!open}>
           {claimed ? 'Entrar no Fallou' : 'Resgatar recompensa'}
         </button>
