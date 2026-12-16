@@ -21,6 +21,13 @@ import { Icon } from './icons';
 import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
+import {
+  creditProvenSource,
+  fetchServerStatement,
+  isWalletServerMode,
+  spendCrystalsOnServer,
+  syncWalletFromServer,
+} from '../lib/walletServer';
 
 type Currency = 'crystals' | 'gold';
 
@@ -49,18 +56,45 @@ export default function WalletPanel({
   const [checkin, setCheckin] = useState(() => checkinStatus());
   const [lucky, setLucky] = useState(() => luckyProgress(profile.uid, 'lucky-clover', 10));
   const [party, setParty] = useState<CelebrationData | null>(null);
+  const [serverMode, setServerMode] = useState(() => isWalletServerMode(profile.uid));
+  const [serverLedger, setServerLedger] = useState(false);
 
-  // Retorno Lucky que passou do teto ontem cai hoje ao abrir a carteira.
+  // Ao abrir: sincroniza o saldo do servidor (054), paga o retorno
+  // Lucky pendente e mostra o extrato do servidor quando houver.
+  // Sem a 054, tudo segue local como antes.
   useEffect(() => {
-    const paid = claimPendingLuckyReturn(profile.uid);
-    if (paid > 0) {
-      addCrystals(paid, 'Retorno fixo Lucky pendente');
-      setWallet(loadWallet());
-      setLedger(loadLedger());
-      setLucky(luckyProgress(profile.uid, 'lucky-clover', 10));
-      showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`);
-      setParty(celebration('crystal', `+${paid.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
-    }
+    let alive = true;
+    void (async () => {
+      const sync = await syncWalletFromServer(profile.uid);
+      if (!alive) return;
+      if (sync.status === 'server') {
+        setServerMode(true);
+        const credit = await creditProvenSource(profile.uid, 'lucky');
+        if (!alive) return;
+        if (credit.status === 'server' && credit.credited > 0) {
+          showToast(`Retorno Lucky guardado: +${credit.credited.toLocaleString('pt-BR')} cristais`);
+          setParty(celebration('crystal', `+${credit.credited.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
+        }
+        const statement = await fetchServerStatement(profile.uid);
+        if (!alive) return;
+        if (statement) {
+          setLedger(statement);
+          setServerLedger(true);
+        }
+        setWallet(loadWallet());
+        return;
+      }
+      const paid = claimPendingLuckyReturn(profile.uid);
+      if (paid > 0) {
+        addCrystals(paid, 'Retorno fixo Lucky pendente');
+        setWallet(loadWallet());
+        setLedger(loadLedger());
+        setLucky(luckyProgress(profile.uid, 'lucky-clover', 10));
+        showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`);
+        setParty(celebration('crystal', `+${paid.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
+      }
+    })();
+    return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.uid]);
 
@@ -70,8 +104,14 @@ export default function WalletPanel({
     saveWallet(w);
   };
 
-  /** Recarga simulada de cristais (com bônus de 20% na primeira vez). */
+  /** Recarga simulada de cristais (com bônus de 20% na primeira vez).
+   * No modo servidor ela NÃO credita: cristal do servidor só entra
+   * com prova, e pagamento real ainda não existe (gateway/CNPJ). */
   const recharge = (pack: number) => {
+    if (serverMode) {
+      showToast('Recarga de verdade ainda não está ativa — nenhum cristal foi creditado.');
+      return;
+    }
     const first = !wallet.firstRechargeDone;
     const bonus = first ? Math.floor(pack * 0.2) : 0;
     update({
@@ -116,19 +156,37 @@ export default function WalletPanel({
     );
   };
 
-  const doExchange = () => {
+  const doExchange = async () => {
     if (exchangeRemainingCrystals() < EXCHANGE_CRYSTALS) {
       showToast('Limite de troca de hoje atingido');
       return;
     }
-    if (!spendCrystals(EXCHANGE_CRYSTALS, 'Troca de cristais por ouros')) {
+    // Débito no servidor (054) com chave por troca do dia: repetir
+    // após falha de rede não debita duas vezes nem paga ouro dobrado.
+    const exchangeCount = Math.floor((500 - exchangeRemainingCrystals()) / EXCHANGE_CRYSTALS);
+    const spent = await spendCrystalsOnServer(
+      profile.uid,
+      EXCHANGE_CRYSTALS,
+      'Troca de cristais por ouros',
+      `exchange:${new Date().toDateString()}:${exchangeCount}`,
+    );
+    if (spent.status === 'insufficient') {
       showToast('Cristais insuficientes para trocar');
       return;
     }
+    if (spent.status === 'failed') {
+      showToast('Não consegui confirmar a troca agora — tente de novo.');
+      return;
+    }
+    if (spent.status === 'local' && !spendCrystals(EXCHANGE_CRYSTALS, 'Troca de cristais por ouros')) {
+      showToast('Cristais insuficientes para trocar');
+      return;
+    }
+    if (spent.status === 'server') setServerMode(true);
     markExchanged(EXCHANGE_CRYSTALS);
     addGold(EXCHANGE_GOLD, 'Troca de cristais');
     setWallet(loadWallet());
-    setLedger(loadLedger());
+    if (!serverLedger) setLedger(loadLedger());
     showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
     setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
   };
@@ -317,14 +375,14 @@ export default function WalletPanel({
           </p>
           <p className="mt-3 text-xs leading-relaxed text-faint/60">
             Tem um limite diário de retorno; o que passar fica guardado
-            para amanhã{lucky.pending > 0 ? ' — e já tem retorno guardado esperando você' : ''}, sem
+            para amanhã{!serverMode && lucky.pending > 0 ? ' — e já tem retorno guardado esperando você' : ''}, sem
             mostrar o valor antes: a surpresa faz parte.
             Troca cristal para ouro: restam {exchangeRemainingCrystals().toLocaleString('pt-BR')} cristais de troca hoje.
           </p>
         </section>
 
         <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
-          <p className="font-medium text-paper">Extrato</p>
+          <p className="font-medium text-paper">Extrato{serverLedger ? ' do servidor' : ''}</p>
           {ledger.length === 0 ? (
             <p className="mt-2 text-sm text-faint/70">Nenhuma movimentação ainda. Ganhos e gastos aparecem aqui com data e valor.</p>
           ) : (

@@ -2,6 +2,7 @@ import { getSupabase } from './supabase';
 import { addCrystals, expiryKey, loadAccessories, ownAccessory } from './social';
 import { cleanText, safeImageUrl } from './wireGuard';
 import { KEYS, store } from './store';
+import { creditProvenSource } from './walletServer';
 
 /**
  * Convide e Ganhe (Gabriel, 2026-12-14).
@@ -107,8 +108,18 @@ export function clearInviteLocalData(uid: string): void {
   }
 }
 
-function creditChestReward(chest: InviteChest, starUntil: number): void {
-  if (chest.crystals) addCrystals(chest.crystals, `Convide e Ganhe: baú ${chest.n}`);
+async function creditChestReward(uid: string, chest: InviteChest, starUntil: number): Promise<void> {
+  if (chest.crystals) {
+    // Com a carteira no servidor (054) o cristal do baú entra lá,
+    // uma vez por baú; 'failed' a sync credita depois pelo registro
+    // invite_chests. Local só no fallback sem a migração.
+    const credit = uid
+      ? await creditProvenSource(uid, 'invite_chest', String(chest.n))
+      : { status: 'local' as const };
+    if (credit.status === 'local') {
+      addCrystals(chest.crystals, `Convide e Ganhe: baú ${chest.n}`);
+    }
+  }
   if (chest.item) {
     // Os dias do baú somam em cima da validade que a pessoa já tem:
     // quem comprou a moldura por 31 dias não perde tempo ao abrir o baú.
@@ -239,7 +250,7 @@ export async function fetchInviteProgress(uid: string): Promise<InviteProgress> 
     if (journal.pendingChest) {
       const pending = INVITE_CHESTS.find((c) => c.n === journal.pendingChest);
       if (pending && progress.openedChests.includes(pending.n) && !journal.chestsCredited.includes(pending.n)) {
-        creditChestReward(pending, progress.starUntil);
+        await creditChestReward(uid, pending, progress.starUntil);
         journal.chestsCredited = [...journal.chestsCredited, pending.n];
         journal.pendingChest = undefined;
         saveJournal(uid, journal);
@@ -338,7 +349,10 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
         journal.pendingRedeemCode = undefined;
         saveJournal(myUid, journal);
         clearPendingInviteCode();
-        addCrystals(INVITE_CRYSTALS, 'Convide e Ganhe: convite aceito');
+        const credit = await creditProvenSource(myUid, 'invite');
+        if (credit.status === 'local') {
+          addCrystals(INVITE_CRYSTALS, 'Convide e Ganhe: convite aceito');
+        }
         return { ok: true, crystals: INVITE_CRYSTALS };
       }
       // Erros definitivos limpam o código (senão o aviso repetia em toda
@@ -369,7 +383,12 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
       };
     }
     clearPendingInviteCode();
-    if (crystals > 0) addCrystals(crystals, 'Convide e Ganhe: convite aceito');
+    if (crystals > 0) {
+      const credit = await creditProvenSource(myUid, 'invite');
+      if (credit.status === 'local') {
+        addCrystals(crystals, 'Convide e Ganhe: convite aceito');
+      }
+    }
     journal.redeemCredited = true;
     journal.pendingRedeemCode = undefined;
     saveJournal(myUid, journal);
@@ -407,7 +426,7 @@ export async function openInviteChest(n: number, uid = ''): Promise<OpenChestRes
       if (/já foi aberto/i.test(msg) && !journal.chestsCredited.includes(n)) {
         // Servidor já abriu (resposta perdida/crash): credita pelo diário.
         const starUntil = loadStarUntil();
-        creditChestReward(chest, starUntil);
+        await creditChestReward(uid, chest, starUntil);
         journal.chestsCredited = [...journal.chestsCredited, n];
         journal.pendingChest = undefined;
         saveJournal(uid, journal);
@@ -435,7 +454,7 @@ export async function openInviteChest(n: number, uid = ''): Promise<OpenChestRes
       };
     }
     const starUntil = chest.star ? parsedStar : loadStarUntil();
-    creditChestReward(chest, starUntil);
+    await creditChestReward(uid, chest, starUntil);
     journal.chestsCredited = [...journal.chestsCredited, n];
     journal.pendingChest = undefined;
     saveJournal(uid, journal);

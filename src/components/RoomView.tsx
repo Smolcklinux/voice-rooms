@@ -76,6 +76,7 @@ import GiftShopSheet from './GiftShopSheet';
 import CurrencyIcon from './CurrencyIcon';
 import { LUCKY_BAG_DAILY_CREDIT_CAP, LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagShareClaimed, markMegaphoneSent, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
+import { isWalletServerMode, sendGiftOnServer } from '../lib/walletServer';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
@@ -2611,20 +2612,48 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         return false;
       }
     }
+    // Fase 2 fatia B: presente pago tenta o débito no servidor
+    // (gift_send_server valida preço, debita e registra numa
+    // transação). Sem a migração 054, cai no fluxo local abaixo.
+    // Erro de rede NÃO cai para débito local: o servidor pode ter
+    // debitado e a resposta se perdido — a chave pendente faz a
+    // repetição devolver a prova sem debitar de novo.
+    let serverProof: { crystals: number; luckyPaid: number; luckyPending: number; luckyMilestone: number } | null = null;
+    if (!fromBag && total > 0) {
+      const sent = await sendGiftOnServer(profile.uid, {
+        roomId: room.dbId,
+        giftId: gift.id,
+        qty: count,
+        toUids: recipients.map((r) => r.meta.uid),
+        expectedTotal: total,
+      });
+      if (sent.status === 'insufficient') {
+        showToast('Cristais insuficientes — recarregue para mandar esse presente');
+        if (!comboTap) setShowRecharge(true);
+        return false;
+      }
+      if (sent.status === 'failed') {
+        showToast(sent.message);
+        return false;
+      }
+      if (sent.status === 'server') serverProof = sent.proof;
+    }
     // Saldo FRESCO da carteira (não a prop do render): vale para
     // multi-destinatário, x10/x100 e combo — o total já multiplica
     // preço x quantidade x destinatários. A prop pode estar velha
     // (compra na loja, crédito de convite/painel) e era ela que o
     // toque rápido reusava para mandar sem saldo.
-    if (loadWallet().crystals < total) {
+    if (!serverProof && loadWallet().crystals < total) {
       showToast('Cristais insuficientes — recarregue para mandar esse presente');
       if (!comboTap) setShowRecharge(true);
       return false;
     }
     // Registro no banco ANTES de debitar/enviar: se a trigger recusar
     // (ex.: Pipoca de Ouro/Coroa Real antes da migração 039), mostra o
-    // erro real e nada é debitado nem animado à toa.
-    if (room.dbId) {
+    // erro real e nada é debitado nem animado à toa. Com a prova do
+    // servidor o registro já entrou na mesma transação; presente da
+    // mochila no modo servidor não registra direto (INSERT fechado).
+    if (!serverProof && room.dbId && !(fromBag && isWalletServerMode(profile.uid))) {
       for (const recipient of recipients) {
         const err = await Promise.race([
           db.logGift(room.dbId, profile.uid, recipient.meta.uid, gift.id, gift.price * count),
@@ -2643,7 +2672,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // compra na loja em paralelo), nada é debitado nem enviado. O
     // registro no banco continua antes do débito, como antes.
     const balanceNow = loadWallet().crystals;
-    if (balanceNow < total) {
+    if (!serverProof && balanceNow < total) {
       showToast('Cristais insuficientes — recarregue para mandar esse presente');
       if (!comboTap) setShowRecharge(true);
       return false;
@@ -2658,7 +2687,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     let luckyPaid = 0;
     let luckyPending = 0;
     let luckyMilestone = 0;
-    if (gift.lucky && !fromBag) {
+    if (serverProof) {
+      // Retorno Lucky já calculado e creditado no servidor.
+      luckyPaid = serverProof.luckyPaid;
+      luckyPending = serverProof.luckyPending;
+      luckyMilestone = serverProof.luckyMilestone;
+      if (luckyPaid > 0) recordLedger('crystal', luckyPaid, `Retorno fixo Lucky: ${gift.name}`);
+    } else if (gift.lucky && !fromBag) {
       const pendingPaid = claimPendingLuckyReturn(profile.uid);
       if (pendingPaid > 0) recordLedger('crystal', pendingPaid, 'Retorno Lucky pendente');
       const ret = registerLuckyGift(profile.uid, gift.id, gift.price, count * recipients.length);
@@ -2670,7 +2705,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (total > 0) recordLedger('crystal', -total, `Presente: ${gift.name}`);
     // Débito sobre o saldo fresco reconferido acima — nunca sobre a
     // prop velha do render (era o presente de graça do toque rápido).
-    onCrystalsChange(balanceNow - total + luckyPaid);
+    onCrystalsChange(serverProof ? serverProof.crystals : balanceNow - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
     recordGiftPopularity(profile.uid, gift.id, count * recipients.length);

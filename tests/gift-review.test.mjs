@@ -121,8 +121,10 @@ assert.match(room, /Aristocracia Lv\.\{giftLockLevel\(g\)\}\+/, 'aba Presentes m
 assert.match(room, /recipients\.some\(\(r\) => !validUid\(r\.meta\.uid\)\)/, 'valida todos antes do logGift');
 const sendGiftBody = room.slice(room.indexOf('const sendGift'));
 assert.ok(sendGiftBody.indexOf('validUid(r.meta.uid)') < sendGiftBody.indexOf('db.logGift'), 'validação antes do registro');
-// Registro antes de debitar (débito sobre saldo fresco — lote 1).
-assert.ok(sendGiftBody.indexOf('db.logGift') < sendGiftBody.indexOf('onCrystalsChange(balanceNow - total + luckyPaid)'), 'registra antes de debitar');
+// Registro antes de debitar (débito sobre saldo fresco — lote 1);
+// com a 054, débito+registro são a mesma transação no servidor.
+assert.ok(sendGiftBody.indexOf('db.logGift') < sendGiftBody.indexOf('onCrystalsChange(serverProof'), 'registra antes de debitar');
+assert.ok(sendGiftBody.indexOf('sendGiftOnServer') < sendGiftBody.indexOf('db.logGift'), 'servidor primeiro, local é fallback');
 
 // Prévia só ao selecionar; Enviar desabilitado só sem seleção e o
 // aviso fora da grade rolável.
@@ -142,10 +144,10 @@ assert.match(studio, /flyItemToSlot\(item, displayPetRef\.current/, 'voo pousa n
 // e renovação de moldura expirada custam OURO.
 assert.match(sheet, /Cristais insuficientes/, 'galeria pede cristal');
 assert.doesNotMatch(sheet, /Ouros insuficientes/, 'galeria não pede ouro');
-assert.match(room, /onCrystalsChange\(balanceNow - total \+ luckyPaid\)/, 'presente debita cristal do saldo fresco');
+assert.match(room, /onCrystalsChange\(serverProof \? serverProof\.crystals : balanceNow - total \+ luckyPaid\)/, 'presente debita cristal do saldo fresco ou da prova do servidor');
 assert.match(studio, /const confirmBuy[\s\S]*?spendGold\(price,/, 'estúdio do pet debita ouro só após confirmação');
 const shop = read('src/components/EuPanels.tsx');
-assert.match(shop, /petGold \? spendGold\(price, label\) : spendCrystals\(price, label\)/, 'loja: pet ouro, resto cristal');
+assert.match(shop, /if \(petGold\) \{[\s\S]*?spendGold\(price, label\)[\s\S]*?spendCrystalsOnServer\(/, 'loja: pet ouro local, resto cristal no servidor');
 const backpack = read('src/components/AccessoriesPanel.tsx');
 assert.match(backpack, /frameRenewalGoldFor/, 'renovação de moldura em ouro');
 assert.match(read('src/lib/social.ts'), /category !== 'frame' && category !== 'entry'/, 'moldura e entrada expiradas ficam na mochila');

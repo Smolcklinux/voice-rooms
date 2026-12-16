@@ -22,9 +22,9 @@ assert.match(room, /\} finally \{\s*giftSendingRef\.current = false;/, 'trava li
 assert.match(room, /disabled=\{giftSending\}\s*\n\s*aria-label=\{`Combo x/, 'combo flutuante desabilita enviando');
 assert.match(room, /disabled=\{!targetPeer \|\| giftSending\}/, 'aba Presentes desabilita enviando');
 // Saldo fresco na checagem e no débito — nunca a prop velha do render.
-assert.match(room, /if \(loadWallet\(\)\.crystals < total\)/, 'checagem com saldo fresco');
-assert.match(room, /const balanceNow = loadWallet\(\)\.crystals;\s*\n\s*if \(balanceNow < total\)/, 'reconferência fresca depois do banco, antes do débito');
-assert.match(room, /onCrystalsChange\(balanceNow - total \+ luckyPaid\)/, 'débito sobre saldo fresco');
+assert.match(room, /if \(!serverProof && loadWallet\(\)\.crystals < total\)/, 'checagem com saldo fresco no fallback local');
+assert.match(room, /const balanceNow = loadWallet\(\)\.crystals;\s*\n\s*if \(!serverProof && balanceNow < total\)/, 'reconferência fresca depois do banco, antes do débito');
+assert.match(room, /onCrystalsChange\(serverProof \? serverProof\.crystals : balanceNow - total \+ luckyPaid\)/, 'débito sobre saldo fresco ou prova do servidor');
 assert.doesNotMatch(room, /onCrystalsChange\(crystals - total/, 'débito não usa mais a prop velha');
 assert.doesNotMatch(room, /if \(crystals < total\)/, 'checagem não usa mais a prop velha');
 // Total cobre multi-destinatário e x10/x100 (quantidade limitada a 100).
@@ -32,7 +32,7 @@ assert.match(room, /const total = fromBag \? 0 : gift\.price \* count \* recipie
 assert.match(room, /Math\.max\(1, Math\.min\(100, Math\.floor\(qty\) \|\| 1\)\)/, 'quantidade limitada a 100');
 // Registro no banco continua ANTES do débito.
 const logAt = room.indexOf('db.logGift(');
-const debitAt = room.indexOf('onCrystalsChange(balanceNow - total');
+const debitAt = room.indexOf('onCrystalsChange(serverProof');
 assert.ok(logAt > 0 && debitAt > logAt, 'registro no banco antes do débito');
 // Combo só sem vídeo e balão global preservados.
 assert.match(room, /if \(comboTap && gift\.video\) return false;/, 'combo continua proibido em vídeo');

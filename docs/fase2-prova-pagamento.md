@@ -33,3 +33,22 @@ O que o cliente NÃO consegue provar, e só a Fase 2 fecha:
   aplicadas no Supabase em 2026-12-14/15 e verificadas.
 - Migração 048 (dados pessoais/RLS) preparada no repo, pendente
   de aplicação após este deployment.
+
+## Fatia B — carteira no servidor (migração 054, preparada 2026-12-16)
+
+- `wallets` + `wallet_ledger` (RLS sem política, idempotência por
+  chave), `wallet_get` com seed honesto (1.000 ouros, 0 cristais;
+  saldo local sem prova não migra), `wallet_spend` transacional,
+  `wallet_credit_server` só de fonte provada (baú, convite, baús do
+  Convide, entrega do painel, Lucky pendente) e `gift_send_server`
+  (catálogo/preço/trava no servidor, débito + `gifts_log` + Lucky
+  fixo com teto de 3.000/dia numa transação). INSERT direto em
+  `gifts_log` fecha.
+- Cliente sincroniza saldo/extrato, debita presente/loja/troca pela
+  RPC com chave pendente reusada após falha de rede e cai para o
+  fluxo local só quando a 054 ainda não existe. Recarga simulada não
+  credita no modo servidor.
+- Sobra: pagamento real/gateway + CNPJ, ouro de tarefa/check-in e
+  posse de moldura de loja no servidor, PeerJS com identidade
+  assinada ou aposentadoria, exclusão de conta com erasure
+  Cloudinary/Auth, saco da sorte/megafone transacionais.

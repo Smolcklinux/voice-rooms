@@ -66,6 +66,7 @@ import {
   normalizeInviteCode,
   redeemPendingInvite,
 } from './lib/invite';
+import { syncWalletFromServer } from './lib/walletServer';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
 // quando o usuário entra numa sala — fora dela, o app inicial não paga
 // esse peso (otimização do bundle, fatia B).
@@ -577,6 +578,9 @@ export default function App() {
       setGold(w.gold);
     }
     setTasksOwner(profile.uid);
+    // Carteira no servidor (054): sincroniza saldo e créditos
+    // provados na abertura; sem a migração, segue local.
+    void syncWalletFromServer(profile.uid);
     markAppOpen();
     void refreshBlockedFromCloud(profile.uid);
     void refreshRemarksFromCloud(profile.uid);

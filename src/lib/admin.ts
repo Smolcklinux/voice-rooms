@@ -9,6 +9,7 @@ import {
 import { findAccessory } from './accessories';
 import { addCrystals, ownAccessory } from './social';
 import { MAX_WALLET_BALANCE } from './economy';
+import { creditProvenSource } from './walletServer';
 import { baseAdminPanelAccess, canonicalUid, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
 
 /**
@@ -226,6 +227,20 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
   const received: string[] = [];
   let crystals = 0;
   for (const grant of pending) {
+    if (grant.kind === 'crystals') {
+      // Carteira no servidor (054): a RPC consome a entrega e credita
+      // uma vez só. 'failed' não marca nada e tenta no próximo ciclo.
+      const credit = await creditProvenSource(uid, 'panel_grant', grant.id);
+      if (credit.status === 'server') {
+        if (credit.credited > 0) {
+          crystals += credit.credited;
+          received.push(`${credit.credited.toLocaleString('pt-BR')} cristais`);
+        }
+        continue;
+      }
+      if (credit.status === 'failed') continue;
+      // 'local': sem a 054, fluxo antigo abaixo.
+    }
     const claimed = await claimAdminGrant(grant.id);
     if (!claimed) continue; // outro aparelho resgatou primeiro
     if (grant.kind === 'crystals') {

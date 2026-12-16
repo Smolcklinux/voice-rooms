@@ -8,6 +8,7 @@
 import type { PetId } from './personality';
 import { addCrystals, loadAccessories, ownAccessory, saveAccessories } from './social';
 import { getSupabase } from './supabase';
+import { creditProvenSource } from './walletServer';
 
 export { WELCOME_CRYSTALS } from './welcomeClaim';
 import { WELCOME_CRYSTALS, decideWelcomeClaim } from './welcomeClaim';
@@ -56,8 +57,10 @@ function markLocalClaimed(uid: string): boolean {
 
 /** Credita a recompensa neste aparelho (carteira ainda é local, fatia B
  * leva para o servidor). Só chamar com a marca local já gravada. */
-function creditWelcomeReward(petId: PetId): void {
-  addCrystals(WELCOME_CRYSTALS, 'Baú de boas-vindas');
+function creditWelcomeReward(petId: PetId, crystalsLocal = true): void {
+  // Com a carteira no servidor (054) os 1.000 entram lá; local só
+  // credita no fallback sem a migração.
+  if (crystalsLocal) addCrystals(WELCOME_CRYSTALS, 'Baú de boas-vindas');
   const frameId = welcomeFrameId(petId);
   ownAccessory('frame', frameId, { permanent: true }); // baú: permanente explícito
   const s = loadAccessories();
@@ -126,10 +129,17 @@ export async function claimWelcomeChestOnServer(
     if (decision === 'failed') return 'failed';
     if (decision === 'already') {
       markLocalClaimed(uid);
+      // Resgate antigo (antes da 054): o crédito provado entra na
+      // carteira do servidor uma vez; duplicado credita 0.
+      await creditProvenSource(uid, 'welcome');
       return 'already';
     }
     if (!markLocalClaimed(uid)) return 'failed';
-    creditWelcomeReward(petId);
+    const credit = await creditProvenSource(uid, 'welcome');
+    // 'local' = sem a 054, credita no aparelho. 'failed' = servidor
+    // tem a marca do baú e a sync credita depois; nada local para
+    // não pagar duas vezes.
+    creditWelcomeReward(petId, credit.status === 'local');
     return 'claimed';
   } catch {
     return 'failed';

@@ -38,6 +38,7 @@ import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
 import { cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining, localDateKey } from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
+import { spendCrystalsOnServer } from '../lib/walletServer';
 import EntryPoster from './EntryPoster';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
@@ -417,6 +418,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const [toast, showToast] = useToast(3000);
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
+  const buyingRef = useRef(false);
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
@@ -437,8 +439,8 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     );
   };
 
-  const buy = (item: AccessoryItem) => {
-    if (item.unlock.type !== 'shop') return;
+  const buy = async (item: AccessoryItem) => {
+    if (item.unlock.type !== 'shop' || buyingRef.current) return;
     const timed = isTimedCategory(tab);
     const days = daysByItem[item.id] ?? 7;
     const price = timed ? framePriceFor(item, days) : item.unlock.price;
@@ -455,9 +457,36 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       return;
     }
     const label = `${alreadyOwned ? 'Renovação' : 'Loja'}: ${item.name}`;
-    if (!(petGold ? spendGold(price, label) : spendCrystals(price, label))) {
-      showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
-      return;
+    buyingRef.current = true;
+    try {
+      if (petGold) {
+        if (!spendGold(price, label)) {
+          showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.');
+          return;
+        }
+      } else if (profile) {
+        // Cristal debita no servidor (054); sem a migração, local.
+        const spent = await spendCrystalsOnServer(
+          profile.uid, price, label, `shop:${tab}:${item.id}:${days}:${price}`,
+        );
+        if (spent.status === 'insufficient') {
+          showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+          return;
+        }
+        if (spent.status === 'failed') {
+          showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.');
+          return;
+        }
+        if (spent.status === 'local' && !spendCrystals(price, label)) {
+          showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+          return;
+        }
+      } else if (!spendCrystals(price, label)) {
+        showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+        return;
+      }
+    } finally {
+      buyingRef.current = false;
     }
     // Item com prazo que a pessoa já tem: os dias SOMAM na validade
     // atual (renovação de verdade), nunca substituem nem encurtam.
