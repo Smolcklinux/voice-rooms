@@ -13,6 +13,8 @@ import {
   toggleFavorite,
 } from '../lib/roomExtras';
 import { AvatarBadge, Icon } from './icons';
+import { claimGoldOnServer } from '../lib/walletServer';
+import { loadWallet } from '../lib/social';
 
 interface LeaderboardEntry {
   name: string;
@@ -23,6 +25,7 @@ interface LeaderboardEntry {
 
 interface RoomInfoPanelProps {
   room: RoomInfo;
+  uid?: string;
   gold: number;
   peers: PeerState[];
   leaderboard: LeaderboardEntry[];
@@ -40,6 +43,7 @@ interface RoomInfoPanelProps {
  */
 export default function RoomInfoPanel({
   room,
+  uid,
   gold,
   peers,
   leaderboard,
@@ -80,8 +84,35 @@ export default function RoomInfoPanel({
       : leaderboard.slice(0, 2).map((e) => ({ uid: '', name: e.name, total: e.total, count: e.count }));
   const members = [...peers].sort((a, b) => Number(b.meta.isHost) - Number(a.meta.isHost));
 
-  const claimReward = () => {
+  const claimReward = async () => {
     if (!dailyDone || claimed) return;
+    // Meta diária no servidor (055): +100 uma vez por sala/dia,
+    // dentro do teto anti-farm de 300 ouros/dia.
+    if (uid) {
+      const server = await claimGoldOnServer(uid, 'room_daily', room.code, 'Meta diária da sala');
+      if (server.status === 'failed') {
+        onToast(server.message);
+        return;
+      }
+      if (server.status === 'server') {
+        const { proof } = server;
+        if (proof.status === 'capped') {
+          onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.');
+          return;
+        }
+        claimDailyReward(room.code);
+        setClaimed(true);
+        onGoldChange(loadWallet().gold);
+        onToast(
+          proof.status === 'already'
+            ? 'Recompensa diária desta sala já resgatada hoje.'
+            : proof.credited < DAILY_REWARD_GOLD
+              ? `+${proof.credited} ouros pela tarefa diária da sala (teto diário cortou ${DAILY_REWARD_GOLD - proof.credited}).`
+              : `+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`,
+        );
+        return;
+      }
+    }
     claimDailyReward(room.code);
     setClaimed(true);
     onGoldChange(gold + DAILY_REWARD_GOLD);
@@ -177,7 +208,7 @@ export default function RoomInfoPanel({
               {dailyProgress} / {DAILY_GIFT_GOAL} ouros • Recompensa: +{DAILY_REWARD_GOLD} ouros
             </span>
             <button
-              onClick={claimReward}
+              onClick={() => void claimReward()}
               disabled={!dailyDone || claimed}
               className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-paper disabled:opacity-40 active:scale-95"
             >

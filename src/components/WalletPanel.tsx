@@ -22,11 +22,15 @@ import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import {
+  claimGoldOnServer,
   creditProvenSource,
+  exchangeOnServer,
   fetchServerStatement,
+  isGoldServerMode,
   isWalletServerMode,
   spendCrystalsOnServer,
   syncWalletFromServer,
+  takeGoldTransitionNotice,
 } from '../lib/walletServer';
 
 type Currency = 'crystals' | 'gold';
@@ -69,6 +73,14 @@ export default function WalletPanel({
       if (!alive) return;
       if (sync.status === 'server') {
         setServerMode(true);
+        setCheckin(checkinStatus());
+        const notice = sync.goldNotice ?? takeGoldTransitionNotice(profile.uid);
+        if (notice) {
+          takeGoldTransitionNotice(profile.uid);
+          showToast(
+            `Ouro agora guardado no servidor: saldo ajustado de ${notice.from.toLocaleString('pt-BR')} para ${notice.to.toLocaleString('pt-BR')} ouros (ouro só do aparelho, sem prova, não migra).`,
+          );
+        }
         const credit = await creditProvenSource(profile.uid, 'lucky');
         if (!alive) return;
         if (credit.status === 'server' && credit.credited > 0) {
@@ -129,8 +141,41 @@ export default function WalletPanel({
     setParty(celebration('crystal', `+${(pack + bonus).toLocaleString('pt-BR')} cristais`, first ? 'Recarga simulada com bônus de primeira recarga.' : 'Recarga simulada.'));
   };
 
-  const doCheckin = () => {
-    // Check-in dentro do teto de 300 ouros/dia, igual às tarefas.
+  const doCheckin = async () => {
+    // Servidor primeiro (055): sequência, valor e teto moram lá.
+    const server = await claimGoldOnServer(profile.uid, 'checkin', '', 'Check-in diário');
+    if (server.status === 'failed') {
+      showToast(server.message);
+      return;
+    }
+    if (server.status === 'server') {
+      const { proof } = server;
+      setWallet(loadWallet());
+      setCheckin(checkinStatus());
+      if (proof.status === 'already') {
+        showToast('Check-in de hoje já feito.');
+        return;
+      }
+      if (proof.status === 'capped') {
+        showToast('Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.');
+        return;
+      }
+      const cut = proof.requested > proof.credited;
+      showToast(
+        cut
+          ? `Check-in feito: +${proof.credited} ouros (o teto diário cortou ${proof.requested - proof.credited})`
+          : `Check-in feito: +${proof.credited} ouros`,
+      );
+      setParty(
+        celebration(
+          'gold',
+          `+${proof.credited} ouros`,
+          `Check-in do dia ${proof.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
+        ),
+      );
+      return;
+    }
+    // Sem a 055: fluxo local de sempre, dentro do teto de 300/dia.
     const claim = claimCheckinCapped();
     if (claim.status === 'already') return;
     if (claim.status === 'capped') {
@@ -157,6 +202,26 @@ export default function WalletPanel({
   };
 
   const doExchange = async () => {
+    // Troca transacional no servidor (055): débito, crédito e teto
+    // de 500/dia na mesma transação.
+    const exchanged = await exchangeOnServer(profile.uid);
+    if (exchanged.status === 'server') {
+      setServerMode(true);
+      if (!exchanged.duplicate) markExchanged(EXCHANGE_CRYSTALS);
+      setWallet(loadWallet());
+      if (!serverLedger) setLedger(loadLedger());
+      showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
+      setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
+      return;
+    }
+    if (exchanged.status === 'insufficient') {
+      showToast('Cristais insuficientes para trocar');
+      return;
+    }
+    if (exchanged.status === 'failed') {
+      showToast(exchanged.message);
+      return;
+    }
     if (exchangeRemainingCrystals() < EXCHANGE_CRYSTALS) {
       showToast('Limite de troca de hoje atingido');
       return;
@@ -242,6 +307,11 @@ export default function WalletPanel({
           </div>
           <p className="text-4xl font-bold text-paper"><RollingNumber value={balance} /></p>
           <p className="mt-1 text-sm font-bold text-faint">{label}</p>
+          {tab === 'gold' && isGoldServerMode(profile.uid) && (
+            <p className="mt-1 text-xs text-mist">
+              Ouro guardado no servidor: check-in, tarefas, loja do pet e renovação contam aqui.
+            </p>
+          )}
           {tab === 'crystals' && wallet.voiceMatchVouchers > 0 && (
             <p className="mt-2 text-xs text-mist">
               Vales de Match de Voz: {wallet.voiceMatchVouchers} (ganhos nas tarefas)

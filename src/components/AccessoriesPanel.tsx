@@ -28,6 +28,7 @@ import Pet, { myDisplayPetId, myPetAuraId } from './Pet';
 import CurrencyIcon from './CurrencyIcon';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import EntryPoster from './EntryPoster';
+import { shopRenewGoldOnServer, syncOwnedFromServer } from '../lib/walletServer';
 
 /** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
  * não pesarem no carregamento inicial. */
@@ -66,6 +67,13 @@ export default function AccessoriesPanel({
     // Item com prazo vencido (moldura ou entrada) não fica vestido:
     // a carga já desequipa o vencido, então a tela relê o estado.
     setState(loadAccessories());
+    // Posse de loja do servidor (055) atualiza a mochila ao abrir.
+    void syncOwnedFromServer(profile.uid).then((res) => {
+      if (res.status === 'server') {
+        setState(loadAccessories());
+        setGold(loadWallet().gold);
+      }
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -90,16 +98,35 @@ export default function AccessoriesPanel({
 
   /** Renova item com prazo expirado (moldura ou entrada) pagando OURO
    * (regra da moldura, Gabriel, 2026-12-14, aplicada à entrada). */
-  const renew = (item: AccessoryItem) => {
+  const renew = async (item: AccessoryItem) => {
     const days = renewDays[item.id] ?? 7;
     const price = frameRenewalGoldFor(item, days);
-    if (!spendGold(price, `Renovação: ${item.name}`)) {
+    // Renovação com ouro no servidor (055): metade do preço e posse
+    // anterior conferidos lá. Sem a 055, fluxo local.
+    const server = await shopRenewGoldOnServer(
+      profile.uid, tab, item.id, days, `Renovação: ${item.name}`,
+    );
+    if (server.status === 'insufficient') {
       showToast(`Ouros insuficientes para renovar ${item.name} (${price} ouros). Ganhe ouros nas tarefas e metas da sala.`);
       return;
     }
-    const current = state.expires?.[expiryKey(tab, item.id)] ?? 0;
-    const newExpiry = Math.max(Date.now(), current) + days * 86_400_000;
-    ownAccessory(tab, item.id, { expiresAt: newExpiry });
+    if (server.status === 'failed') {
+      showToast(server.message);
+      return;
+    }
+    let newExpiry: number;
+    if (server.status === 'server') {
+      newExpiry = server.proof.expiresAt ?? Date.now() + days * 86_400_000;
+      ownAccessory(tab, item.id, { expiresAt: newExpiry });
+    } else {
+      if (!spendGold(price, `Renovação: ${item.name}`)) {
+        showToast(`Ouros insuficientes para renovar ${item.name} (${price} ouros). Ganhe ouros nas tarefas e metas da sala.`);
+        return;
+      }
+      const current = state.expires?.[expiryKey(tab, item.id)] ?? 0;
+      newExpiry = Math.max(Date.now(), current) + days * 86_400_000;
+      ownAccessory(tab, item.id, { expiresAt: newExpiry });
+    }
     setGold(loadWallet().gold);
     setState(loadAccessories());
     setGlowId(item.id);
@@ -303,7 +330,7 @@ export default function AccessoriesPanel({
                         ))}
                       </span>
                       <button
-                        onClick={() => renew(item)}
+                        onClick={() => void renew(item)}
                         data-testid={`renew-${item.id}`}
                         className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-solargold py-2.5 text-sm font-semibold text-inkdeep active:scale-95"
                       >

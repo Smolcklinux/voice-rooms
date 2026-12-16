@@ -37,10 +37,13 @@ export function decideAdoption(
   local: ServerWallet,
   server: ServerWallet,
   alreadyAdopted: boolean,
+  goldIsServerTruth = false,
 ): ServerWallet {
   return {
     crystals: server.crystals,
-    gold: alreadyAdopted ? local.gold : server.gold,
+    // Com a 055 (goldIsServerTruth), ouro do servidor manda sempre;
+    // sem ela, vale a regra da fatia B (seed só na primeira sync).
+    gold: goldIsServerTruth || !alreadyAdopted ? server.gold : local.gold,
   };
 }
 
@@ -52,7 +55,7 @@ export type RpcErrorKind = 'missing' | 'insufficient' | 'definitive' | 'failed';
 export function classifyWalletError(message: string): RpcErrorKind {
   if (/does not exist|schema cache|could not find|404/i.test(message)) return 'missing';
   if (/saldo insuficiente/i.test(message)) return 'insufficient';
-  if (/exclusivo|catálogo|inválid|sessão verificada|reutilizada/i.test(message)) {
+  if (/exclusivo|catálogo|inválid|sessão verificada|reutilizada|sem posse|sem prova|já expirou|todas as partes|limite de troca|espera anti-spam|reserva do megafone|quem mandou|só quem mandou|ainda está valendo|permanente não|compre na loja/i.test(message)) {
     return 'definitive';
   }
   return 'failed';
@@ -137,4 +140,207 @@ export function parseCreditProof(
     gold: row.gold,
     duplicate: row.duplicate,
   };
+}
+
+/* ---------------- Fase 2 fatia C: ouro e posse de loja (055) ---------------- */
+
+/**
+ * Adoção com ouro no servidor: cristal e ouro do servidor são a
+ * verdade. Ouro local sem prova não migra — na primeira adoção com a
+ * 055, `notice` avisa a tela quando o saldo local era diferente do
+ * servidor, para a mudança não ser silenciosa.
+ */
+export function decideGoldTransition(
+  local: ServerWallet,
+  server: ServerWallet,
+  goldAlreadyServer: boolean,
+): { wallet: ServerWallet; notice: boolean } {
+  return {
+    wallet: { crystals: server.crystals, gold: server.gold },
+    notice: !goldAlreadyServer && local.gold !== server.gold,
+  };
+}
+
+export interface GoldClaimProof {
+  status: 'claimed' | 'already' | 'capped';
+  credited: number;
+  requested: number;
+  streak: number;
+  crystals: number;
+  gold: number;
+  earnedToday: number;
+  duplicate: boolean;
+}
+
+export function parseGoldClaimProof(
+  row: Record<string, unknown> | null | undefined,
+): GoldClaimProof | null {
+  if (!row) return null;
+  const nonNeg = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  if (
+    (row.status !== 'claimed' && row.status !== 'already' && row.status !== 'capped') ||
+    !nonNeg(row.credited) ||
+    !nonNeg(row.requested) ||
+    !nonNeg(row.streak) ||
+    !validBalance(row.crystals) ||
+    !validBalance(row.gold) ||
+    !nonNeg(row.earned_today) ||
+    row.earned_today > 300 ||
+    typeof row.duplicate !== 'boolean'
+  ) {
+    return null;
+  }
+  return {
+    status: row.status,
+    credited: row.credited,
+    requested: row.requested,
+    streak: row.streak,
+    crystals: row.crystals,
+    gold: row.gold,
+    earnedToday: row.earned_today,
+    duplicate: row.duplicate,
+  };
+}
+
+export interface ShopProof {
+  kind: string;
+  itemId: string;
+  price: number;
+  currency: 'crystal' | 'gold';
+  expiresAt: number | null;
+  permanent: boolean;
+  crystals: number;
+  gold: number;
+  duplicate: boolean;
+  alreadyOwned: boolean;
+}
+
+export function parseShopProof(
+  row: Record<string, unknown> | null | undefined,
+  expectedKind: string,
+  expectedItemId: string,
+): ShopProof | null {
+  if (!row) return null;
+  const expiresAt =
+    row.expires_at === null || row.expires_at === undefined
+      ? null
+      : typeof row.expires_at === 'string'
+        ? Date.parse(row.expires_at)
+        : NaN;
+  if (
+    row.kind !== expectedKind ||
+    row.item_id !== expectedItemId ||
+    typeof row.price !== 'number' ||
+    !Number.isInteger(row.price) ||
+    row.price < 0 ||
+    (row.currency !== 'crystal' && row.currency !== 'gold') ||
+    typeof row.permanent !== 'boolean' ||
+    !validBalance(row.crystals) ||
+    !validBalance(row.gold) ||
+    typeof row.duplicate !== 'boolean' ||
+    typeof row.already_owned !== 'boolean' ||
+    (row.permanent && expiresAt !== null) ||
+    (!row.permanent && (expiresAt === null || !Number.isFinite(expiresAt)))
+  ) {
+    return null;
+  }
+  return {
+    kind: expectedKind,
+    itemId: expectedItemId,
+    price: row.price,
+    currency: row.currency,
+    expiresAt,
+    permanent: row.permanent,
+    crystals: row.crystals,
+    gold: row.gold,
+    duplicate: row.duplicate,
+    alreadyOwned: row.already_owned,
+  };
+}
+
+export interface ServerOwnedItem {
+  kind: string;
+  itemId: string;
+  expiresAt: number | null;
+  permanent: boolean;
+}
+
+export function parseOwnedItems(data: unknown): ServerOwnedItem[] | null {
+  if (!Array.isArray(data)) return null;
+  const out: ServerOwnedItem[] = [];
+  for (const row of data as Record<string, unknown>[]) {
+    if (!row || typeof row.kind !== 'string' || typeof row.item_id !== 'string') {
+      return null;
+    }
+    const expiresAt =
+      row.expires_at === null || row.expires_at === undefined
+        ? null
+        : typeof row.expires_at === 'string'
+          ? Date.parse(row.expires_at)
+          : NaN;
+    if (
+      typeof row.permanent !== 'boolean' ||
+      (row.permanent && expiresAt !== null) ||
+      (!row.permanent && (expiresAt === null || !Number.isFinite(expiresAt)))
+    ) {
+      return null;
+    }
+    out.push({ kind: row.kind, itemId: row.item_id, expiresAt, permanent: row.permanent });
+  }
+  return out;
+}
+
+export interface OwnedMergeState {
+  owned: Record<string, string[]>;
+  equipped: Record<string, string>;
+  petEquipped?: string[];
+  expires?: Record<string, number>;
+}
+
+/**
+ * Posse do servidor manda nos itens de LOJA da mochila: item de loja
+ * sem linha no servidor sai (posse local sem prova não migra), item
+ * do servidor entra com a validade dele (vencido fica para renovar).
+ * Item fora da loja (nível, ciclo, painel, baú, grátis) não é tocado.
+ * Vestido que perdeu a posse válida desequipa.
+ */
+export function mergeServerOwned(
+  local: OwnedMergeState,
+  server: ServerOwnedItem[],
+  isShopItem: (kind: string, itemId: string) => boolean,
+  now = Date.now(),
+): OwnedMergeState {
+  const owned: Record<string, string[]> = {};
+  for (const [kind, ids] of Object.entries(local.owned)) {
+    owned[kind] = ids.filter((id) => !isShopItem(kind, id));
+  }
+  const expires: Record<string, number> = { ...(local.expires ?? {}) };
+  for (const key of Object.keys(expires)) {
+    const [kind, ...rest] = key.split(':');
+    if (kind && rest.length && isShopItem(kind, rest.join(':'))) delete expires[key];
+  }
+  const validNow = new Set<string>();
+  for (const item of server) {
+    if (!isShopItem(item.kind, item.itemId)) continue;
+    const list = owned[item.kind] ?? [];
+    if (!list.includes(item.itemId)) owned[item.kind] = [...list, item.itemId];
+    if (!item.permanent && item.expiresAt !== null) {
+      expires[`${item.kind}:${item.itemId}`] = item.expiresAt;
+    }
+    if (item.permanent || (item.expiresAt !== null && item.expiresAt > now)) {
+      validNow.add(`${item.kind}:${item.itemId}`);
+    }
+  }
+  const equipped: Record<string, string> = {};
+  for (const [kind, id] of Object.entries(local.equipped)) {
+    if (isShopItem(kind, id) && !validNow.has(`${kind}:${id}`)) continue;
+    equipped[kind] = id;
+  }
+  const petEquipped = (local.petEquipped ?? []).filter(
+    (id) => !isShopItem('pet', id) || validNow.has(`pet:${id}`),
+  );
+  if (petEquipped.length) equipped['pet'] = petEquipped[0];
+  else if (equipped['pet'] && isShopItem('pet', equipped['pet'])) delete equipped['pet'];
+  return { owned, equipped, petEquipped, expires };
 }

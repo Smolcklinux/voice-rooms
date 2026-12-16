@@ -74,9 +74,20 @@ import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
 import CurrencyIcon from './CurrencyIcon';
-import { LUCKY_BAG_DAILY_CREDIT_CAP, LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagShareClaimed, markMegaphoneSent, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
+import { LUCKY_BAG_DAILY_CREDIT_CAP, LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagRefunded, markLuckyBagShareClaimed, markMegaphoneSent, pendingLuckyBagsFor, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
-import { isWalletServerMode, sendGiftOnServer } from '../lib/walletServer';
+import {
+  claimGoldOnServer,
+  isGoldServerMode,
+  isWalletServerMode,
+  luckyBagClaimOnServer,
+  luckyBagRefundOnServer,
+  luckyBagSendOnServer,
+  megaphoneBeginOnServer,
+  megaphoneCancelOnServer,
+  megaphoneConfirmOnServer,
+  sendGiftOnServer,
+} from '../lib/walletServer';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
 import RoomInfoPanel from './RoomInfoPanel';
@@ -1218,6 +1229,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }
         } else if (msg.kind === 'lucky-result') {
           if (typeof msg.shareIndex === 'number') luckyClaimedSharesRef.current.add(msg.shareIndex);
+          // Com a 055 quem credita é o servidor (lucky_bag_claim);
+          // resultado pelo wire não credita de novo nem forja crédito.
+          if (isGoldServerMode(profile.uid)) return;
           if (msg.uid !== profile.uid) return;
           const owner = luckyBagOwnerRef.current;
           if (!owner) return;
@@ -1685,30 +1699,55 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   }, []);
 
   // Saco da sorte: expiração com reembolso + retry do pegar (lote 3).
+  // Com a 055 o reembolso é transacional no servidor (depois dos 30s
+  // de graça); sem ela, o reembolso local de sempre.
   useEffect(() => {
-    // Reembolso de saco vencido de sessão anterior (saiu da sala/app).
-    const refunds = claimExpiredLuckyBagRefunds(profile.uid);
-    if (refunds.length > 0) {
-      const totalRefund = refunds.reduce((sum, r) => sum + r.amount, 0);
-      onGoldChange(loadWallet().gold + totalRefund);
-      recordLedger('gold', totalRefund, 'Reembolso do saco da sorte');
-      showToast(`Saco da sorte expirado: ${totalRefund} ouros voltaram para você.`);
-    }
+    let alive = true;
+    const refundServerBags = async () => {
+      const due = pendingLuckyBagsFor(profile.uid).filter(
+        (b) => Date.now() > b.expiresAt + LUCKY_BAG_RESULT_GRACE_MS,
+      );
+      for (const bag of due) {
+        const res = await luckyBagRefundOnServer(profile.uid, bag.id);
+        if (!alive) return;
+        if (res.status === 'server') {
+          markLuckyBagRefunded(bag.id);
+          onGoldChange(loadWallet().gold);
+          if (res.refunded > 0 && !res.duplicate) {
+            showToast(`Saco da sorte expirado: ${res.refunded} ouros voltaram para você.`);
+          }
+        } else if (res.status === 'local') {
+          const refunds = claimExpiredLuckyBagRefunds(profile.uid);
+          if (refunds.length > 0) {
+            const totalRefund = refunds.reduce((sum, r) => sum + r.amount, 0);
+            onGoldChange(loadWallet().gold + totalRefund);
+            recordLedger('gold', totalRefund, 'Reembolso do saco da sorte');
+            showToast(`Saco da sorte expirado: ${totalRefund} ouros voltaram para você.`);
+          }
+          return;
+        }
+        // failed: tenta de novo no próximo ciclo, sem marcar local.
+      }
+    };
+    void refundServerBags();
     const id = window.setInterval(() => {
       const now = Date.now();
       const bag = luckyRef.current;
       if (bag && now >= bag.expiresAt) {
         luckyRef.current = null;
-        const due = claimExpiredLuckyBagRefunds(profile.uid, now);
-        const amount = due.filter((r) => r.bagId === bag.id).reduce((sum, r) => sum + r.amount, 0);
-        if (amount > 0) {
-          onGoldChange(loadWallet().gold + amount);
-          recordLedger('gold', amount, 'Reembolso do saco da sorte');
-          showToast(`Saco da sorte expirou: ${amount} ouros não pegos voltaram para você.`);
-        }
-        engineRef.current?.sendCustom({ kind: 'lucky-expired', bagId: bag.id, refunded: amount });
+        engineRef.current?.sendCustom({ kind: 'lucky-expired', bagId: bag.id, refunded: 0 });
         setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
+        if (!isGoldServerMode(profile.uid)) {
+          const due = claimExpiredLuckyBagRefunds(profile.uid, now);
+          const amount = due.filter((r) => r.bagId === bag.id).reduce((sum, r) => sum + r.amount, 0);
+          if (amount > 0) {
+            onGoldChange(loadWallet().gold + amount);
+            recordLedger('gold', amount, 'Reembolso do saco da sorte');
+            showToast(`Saco da sorte expirou: ${amount} ouros não pegos voltaram para você.`);
+          }
+        }
       }
+      void refundServerBags();
       setLuckyBag((cur) => {
         if (!cur) return cur;
         if (now > cur.expiresAt + LUCKY_BAG_RESULT_GRACE_MS) return null;
@@ -1717,8 +1756,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       });
       // Peguei e o resultado não veio (dono saiu no meio): repete o
       // pegar para o sucessor distribuir a parte pré-comprometida.
+      // Com a 055 o crédito é pela RPC, sem retry pelo wire.
       const owner = luckyBagOwnerRef.current;
       if (
+        !isGoldServerMode(profile.uid) &&
         owner && owner.fromUid !== profile.uid &&
         luckyBagGrabbedRef.current.has(owner.id) &&
         !luckyResultReceivedRef.current.has(owner.id) &&
@@ -1727,7 +1768,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: owner.id, uid: profile.uid, name: profile.name });
       }
     }, 3000);
-    return () => window.clearInterval(id);
+    return () => { alive = false; window.clearInterval(id); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -1929,21 +1970,44 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
    * aleatórias. Teto da interface: 1.000 ouros em até 10 partes (as
    * opções da tela são 100/500/1.000) — o mesmo teto vale no wireGuard
    * para quem recebe. Saldo lido fresco da carteira no débito.
-   * Limite honesto: ainda não há prova de débito no servidor (Fase 2);
-   * cliente modificado forja o saco sem pagar, mas quem recebe só
-   * credita até o total, uma vez por saco e até o teto diário.
+   * Com a 055 o débito e as partes moram no servidor; sem ela vale
+   * o limite antigo (teto de 1.000, dedupe e teto diário local).
    */
-  const sendLuckyBag = (total: number, parts: number) => {
+  const sendLuckyBag = async (total: number, parts: number) => {
     if (!Number.isInteger(total) || total < 1 || total > LUCKY_BAG_MAX_TOTAL) return;
     if (!Number.isInteger(parts) || parts < 1 || parts > 10 || parts > total) return;
     if (luckyRef.current) { showToast('Já há um saco da sorte seu ativo nesta sala.'); return; }
     const freshGold = loadWallet().gold;
     if (freshGold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
-    onGoldChange(freshGold - total);
-    recordLedger('gold', -total, 'Saco da sorte da sala');
-    const id = randomEventId();
-    const shares = splitLuckyBagShares(total, parts);
-    const expiresAt = Date.now() + LUCKY_BAG_TTL_MS;
+    // Débito e saco no servidor (055): quem pega credita pela RPC,
+    // saco forjado sem débito não vale. Sem a 055, fluxo local.
+    const server = await luckyBagSendOnServer(
+      profile.uid, total, parts, room.code,
+      () => splitLuckyBagShares(total, parts),
+    );
+    if (server.status === 'insufficient') {
+      showToast('Ouros insuficientes para o saco da sorte');
+      return;
+    }
+    if (server.status === 'failed') {
+      showToast(server.message);
+      return;
+    }
+    let id: string;
+    let shares: number[];
+    let expiresAt: number;
+    if (server.status === 'server') {
+      id = server.bagId;
+      shares = server.shares;
+      expiresAt = server.expiresAt;
+      onGoldChange(server.gold);
+    } else {
+      onGoldChange(freshGold - total);
+      recordLedger('gold', -total, 'Saco da sorte da sala');
+      id = randomEventId();
+      shares = splitLuckyBagShares(total, parts);
+      expiresAt = Date.now() + LUCKY_BAG_TTL_MS;
+    }
     luckyBagSeenRef.current.add(id);
     luckyClaimedSharesRef.current = new Set();
     luckyRef.current = { id, total, parts, shares, claimedShares: new Set(), grabbedBy: new Set(), expiresAt };
@@ -1953,6 +2017,40 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts, shares, expiresAt });
     setShowLucky(false);
     showToast(`Saco da sorte de ${total} ouros na sala por ${Math.round(LUCKY_BAG_TTL_MS / 1000)}s — o que ninguém pegar volta para você.`);
+  };
+
+  /** Pegar o saco: com a 055 a parte e o crédito vêm do servidor. */
+  const grabLuckyBag = async () => {
+    if (!luckyBag || luckyBag.grabbed) return;
+    const bag = luckyBag;
+    luckyBagGrabbedRef.current.add(bag.id);
+    setLuckyBag({ ...bag, grabbed: true });
+    const server = await luckyBagClaimOnServer(profile.uid, bag.id);
+    if (server.status === 'server') {
+      engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: bag.id, uid: profile.uid, name: profile.name });
+      onGoldChange(server.gold);
+      if (server.credited > 0) {
+        showToast(server.capped
+          ? `Você pegou ${server.credited} ouros do saco da sorte (teto diário aplicado).`
+          : `Você pegou ${server.credited} ouros do saco da sorte!`);
+      } else {
+        showToast(`Teto diário do saco da sorte (${LUCKY_BAG_DAILY_CREDIT_CAP.toLocaleString('pt-BR')} ouros) já atingido hoje.`);
+      }
+      setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
+      return;
+    }
+    if (server.status === 'failed') {
+      showToast(server.message);
+      if (/expirou|todas as partes|sem prova/i.test(server.message)) {
+        setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
+      } else {
+        luckyBagGrabbedRef.current.delete(bag.id);
+        setLuckyBag((cur) => (cur && cur.id === bag.id ? { ...cur, grabbed: false } : cur));
+      }
+      return;
+    }
+    // Sem a 055: pegar pelo wire, como antes.
+    engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: bag.id, uid: profile.uid, name: profile.name });
   };
 
   /** Cinema sincronizado: dono/admin coloca o vídeo e controla para todos. */
@@ -2092,9 +2190,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
   /** Baú do tesouro: +50 ouros, 1x por dia nesta sala, dentro do teto anti-farm. */
-  const claimTreasure = () => {
+  const claimTreasure = async () => {
     if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.'); return; }
     if (heat < 100) { showToast(`Baú abre com 100 de calor — agora está em ${heat}.`); return; }
+    // Baú do tesouro no servidor (055): +50 uma vez por sala/dia,
+    // dentro do teto de 300. Sem a 055, fluxo local abaixo.
+    const server = await claimGoldOnServer(profile.uid, 'treasure', room.code, 'Baú do tesouro da sala');
+    if (server.status === 'failed') { showToast(server.message); return; }
+    if (server.status === 'server') {
+      const { proof } = server;
+      if (proof.status === 'capped') {
+        showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.');
+        return;
+      }
+      markTreasureClaimed(profile.uid, room.code);
+      setTreasureClaimed(true);
+      onGoldChange(loadWallet().gold);
+      showToast(proof.status === 'already'
+        ? 'Baú já aberto hoje nesta sala.'
+        : `Baú do tesouro aberto: +${proof.credited} ouros!`);
+      return;
+    }
     const reward = cappedGoldReward(50);
     if (reward <= 0) { showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.'); return; }
     markTreasureClaimed(profile.uid, room.code);
@@ -2126,6 +2242,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       return;
     }
     if (loadWallet().gold < MEGAPHONE_COST_GOLD) { showToast('Megafone custa 500 ouros'); return; }
+    // Reserva no servidor (055): cooldown e saldo conferidos lá, sem
+    // debitar ainda — débito só com entrega confirmada (confirm).
+    const begin = await megaphoneBeginOnServer(profile.uid);
+    if (begin.status === 'insufficient') { showToast('Megafone custa 500 ouros'); return; }
+    if (begin.status === 'failed') { showToast(begin.message); return; }
+    if (begin.status === 'server' && begin.cooldownSeconds > 0) {
+      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(begin.cooldownSeconds / 60)} min. Nada foi debitado.`);
+      return;
+    }
+    const serverMegaphone = begin.status === 'server';
     setTrumpetSending(true);
     try {
       // Item 53: teto de tempo em tudo — lista com limite, envios em
@@ -2133,6 +2259,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const all = await withTimeout(db.listRecentProfiles(100), 12000);
       const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
       if (targets.length === 0) {
+        if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
         showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
         return;
       }
@@ -2154,13 +2281,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         sent += results.filter((r) => r.status === 'fulfilled' && r.value).length;
       }
       if (sent === 0) {
+        if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
         showToast('Megafone não chegou a ninguém agora — nada foi debitado. Confira sua internet e tente de novo.');
         return;
       }
-      const freshGold = loadWallet().gold;
-      const debit = Math.min(MEGAPHONE_COST_GOLD, freshGold);
-      onGoldChange(freshGold - debit);
-      recordLedger('gold', -debit, 'Megafone');
+      let debit = MEGAPHONE_COST_GOLD;
+      if (serverMegaphone) {
+        const confirmed = await megaphoneConfirmOnServer(profile.uid);
+        if (confirmed.status === 'failed') {
+          markMegaphoneSent(profile.uid);
+          setShowTrumpet(false);
+          setTrumpetText('');
+          showToast(confirmed.message);
+          return;
+        }
+        onGoldChange(confirmed.gold);
+      } else {
+        const freshGold = loadWallet().gold;
+        debit = Math.min(MEGAPHONE_COST_GOLD, freshGold);
+        onGoldChange(freshGold - debit);
+        recordLedger('gold', -debit, 'Megafone');
+      }
       markMegaphoneSent(profile.uid);
       setShowTrumpet(false);
       setTrumpetText('');
@@ -2170,6 +2311,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           : `Megafone enviado para ${sent} pessoas (${debit} ouros)`,
       );
     } catch {
+      if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
       showToast('Não consegui enviar o megafone agora — nada foi debitado. Confira sua internet e tente de novo.');
     } finally {
       setTrumpetSending(false);
@@ -2910,7 +3052,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
-            <button onClick={claimTreasure} className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 text-xs font-semibold text-inkdeep active:scale-95">
+            <button onClick={() => void claimTreasure()} className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 text-xs font-semibold text-inkdeep active:scale-95">
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
@@ -3201,7 +3343,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {/* barra de eventos Fallou 2026: Baú, Roda da Sorte e PK */}
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           <button
-            onClick={claimTreasure}
+            onClick={() => void claimTreasure()}
             className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-solargold/40 active:scale-95"
           >
             <Icon name="gift" size={16} className="text-solargoldsoft" />
@@ -4227,7 +4369,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <p className="mt-2 text-sm leading-relaxed text-faint/70">Você paga em ouros e quem estiver na sala pega partes aleatórias. Saldo: <b className="text-paper">{gold.toLocaleString('pt-BR')} ouros</b></p>
             <div className="mt-4 grid grid-cols-3 gap-2">
               {[{ total: 100, parts: 5 }, { total: 500, parts: 10 }, { total: 1000, parts: 10 }].map((o) => (
-                <button key={o.total} onClick={() => sendLuckyBag(o.total, o.parts)} disabled={gold < o.total} className="rounded-2xl bg-panel px-3 py-4 text-center ring-1 ring-paper/15 active:scale-95 disabled:opacity-40">
+                <button key={o.total} onClick={() => void sendLuckyBag(o.total, o.parts)} disabled={gold < o.total} className="rounded-2xl bg-panel px-3 py-4 text-center ring-1 ring-paper/15 active:scale-95 disabled:opacity-40">
                   <span className="block text-lg font-black text-paper">{o.total}</span>
                   <span className="block text-xs text-faint/60">ouros • {o.parts} partes</span>
                 </button>
@@ -4240,11 +4382,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {/* saco da sorte esperando pegar */}
       {luckyBag && !luckyBag.grabbed && (
         <button
-          onClick={() => {
-            luckyBagGrabbedRef.current.add(luckyBag.id);
-            engineRef.current?.sendCustom({ kind: 'lucky-grab', bagId: luckyBag.id, uid: profile.uid, name: profile.name });
-            setLuckyBag({ ...luckyBag, grabbed: true });
-          }}
+          onClick={() => { void grabLuckyBag(); }}
           className="fixed bottom-28 right-4 z-40 flex flex-col items-center rounded-3xl bg-brand px-4 py-3 text-paper shadow-2xl ring-2 ring-paper/30 active:scale-95"
         >
           <Icon name="gift" size={26} />
@@ -4678,6 +4816,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {showInfo && (
         <RoomInfoPanel
           room={roomState}
+          uid={profile.uid}
           gold={gold}
           peers={peers}
           leaderboard={leaderboard}

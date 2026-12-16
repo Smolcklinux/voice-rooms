@@ -14,6 +14,7 @@ import { Icon } from './icons';
 import { TASK_GOLD, cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining } from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import CurrencyIcon from './CurrencyIcon';
+import { claimGoldOnServer } from '../lib/walletServer';
 
 interface TaskDef {
   id: string;
@@ -124,18 +125,26 @@ export default function TasksPanel({
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
   const [toast, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
-  void profile;
 
 
-  const claim = (t: TaskDef) => {
+  const claim = async (t: TaskDef) => {
     const done = t.get(progress) >= t.goal;
     if (!done || progress.claimed[t.id]) return;
+    const goldWanted = TASK_GOLD[t.id] ?? 0;
+    // Ouro da tarefa no servidor (055): valor, uma vez por dia e
+    // teto de 300 moram lá. Falha de rede não resgata local.
+    let serverGold: number | null = null;
+    if (goldWanted > 0) {
+      const server = await claimGoldOnServer(profile.uid, 'task', t.id, `Tarefa: ${t.title}`);
+      if (server.status === 'failed') { showToast(server.message); return; }
+      if (server.status === 'server') {
+        serverGold = server.proof.status === 'claimed' ? server.proof.credited : 0;
+      }
+    }
     if (!claimTask(t.id)) { showToast('Ainda não dá para resgatar: confira o progresso da tarefa.'); return; }
     let next = loadDayProgress();
-    // Economia: tarefa paga ouro de jogo, com teto diário anti-farm.
-    const goldWanted = TASK_GOLD[t.id] ?? 0;
-    const goldReward = cappedGoldReward(goldWanted);
-    if (goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
+    const goldReward = serverGold ?? cappedGoldReward(goldWanted);
+    if (serverGold === null && goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
     if (t.hearts > 0) next = addHearts(t.hearts);
     const leveledUpTo = t.xp > 0 ? onAwardXp(t.xp) : null;
     setProgress(next);
@@ -205,7 +214,7 @@ export default function TasksPanel({
               <button
                 onClick={() => {
                   if (claimed) return;
-                  if (done) claim(t);
+                  if (done) void claim(t);
                   else onGo?.(t.id);
                 }}
                 disabled={claimed}

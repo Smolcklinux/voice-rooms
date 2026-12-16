@@ -1,4 +1,4 @@
-import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
@@ -38,7 +38,7 @@ import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
 import { cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining, localDateKey } from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
-import { spendCrystalsOnServer } from '../lib/walletServer';
+import { claimGoldOnServer, shopBuyOnServer, spendCrystalsOnServer, syncOwnedFromServer } from '../lib/walletServer';
 import EntryPoster from './EntryPoster';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
@@ -268,7 +268,7 @@ function FamilyExtras({ uid }: { uid: string }) {
   ];
   const doneCount = tasks.filter((t) => t.done).length;
   const claimingRef = useRef(false);
-  const openChest = () => {
+  const openChest = async () => {
     // Item 58: grava o resgate ANTES de creditar e confere a gravação —
     // reabrir o painel (ou tocar duas vezes) não credita de novo.
     if (claimed || claimingRef.current || doneCount < tasks.length) return;
@@ -278,6 +278,33 @@ function FamilyExtras({ uid }: { uid: string }) {
         return;
       }
     } catch { /* segue para a tentativa de gravar abaixo */ }
+    // Baú da família no servidor (055): 30 ouros, uma vez por dia,
+    // dentro do teto de 300. Sem a 055, fluxo local abaixo.
+    const server = await claimGoldOnServer(uid, 'family_chest', '', 'Baú da família');
+    if (server.status === 'failed') {
+      setFeedback(server.message);
+      return;
+    }
+    if (server.status === 'server') {
+      const { proof } = server;
+      if (proof.status === 'capped') {
+        setFeedback('Teto de 300 ouros de hoje já atingido — o baú fica guardado para amanhã.');
+        return;
+      }
+      try { localStorage.setItem(`fallou.family.treasure:${uid}`, today); } catch { /* espelho */ }
+      setClaimed(true);
+      setFeedback(
+        proof.status === 'already'
+          ? 'Baú da família já aberto hoje.'
+          : proof.credited < 30
+            ? `Baú aberto: +${proof.credited} ouros (o teto diário cortou ${30 - proof.credited}).`
+            : `Baú aberto: +${proof.credited} ouros na sua carteira.`,
+      );
+      if (proof.status === 'claimed' && proof.credited > 0) {
+        setParty(celebration('gold', `+${proof.credited} ouros`, 'Baú da família aberto.'));
+      }
+      return;
+    }
     const gold = Math.min(30, goldEarnRemaining());
     if (gold <= 0) {
       setFeedback('Teto de 300 ouros de hoje já atingido — o baú fica guardado para amanhã.');
@@ -324,7 +351,7 @@ function FamilyExtras({ uid }: { uid: string }) {
             </span>
           </div>
         ))}
-        <button disabled={doneCount < tasks.length || claimed} onClick={openChest} className="mt-3 min-h-11 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-40 active:scale-95">
+        <button disabled={doneCount < tasks.length || claimed} onClick={() => void openChest()} className="mt-3 min-h-11 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-40 active:scale-95">
           {claimed ? 'Baú da família aberto hoje' : `Abrir baú da família: 30 ouros (${doneCount}/${tasks.length})`}
         </button>
         {feedback && <p role="status" className="mt-2 text-sm font-bold text-emerald-300">{feedback}</p>}
@@ -420,6 +447,23 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const [glowId, setGlowId] = useState('');
   const buyingRef = useRef(false);
 
+  // Posse de loja do servidor (055) manda na mochila ao abrir a loja.
+  useEffect(() => {
+    if (!profile) return;
+    void syncOwnedFromServer(profile.uid).then((res) => {
+      if (res.status !== 'server') return;
+      setExpires(loadAccessories().expires ?? {});
+      setEquipped(loadAccessories().equipped);
+      setBought(
+        ACCESSORY_CATEGORIES.flatMap((c) =>
+          c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
+        ),
+      );
+      setWallet(loadWallet());
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
     .slice()
@@ -458,27 +502,49 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     }
     const label = `${alreadyOwned ? 'Renovação' : 'Loja'}: ${item.name}`;
     buyingRef.current = true;
+    let serverExpiry: number | null | undefined;
     try {
-      if (petGold) {
+      if (profile) {
+        // Compra/posse no servidor (055): preço, moeda, débito e
+        // validade validados lá. Sem a 055, cai para o fluxo local.
+        const boughtServer = await shopBuyOnServer(
+          profile.uid, tab, item.id, timed ? days : null, label,
+        );
+        if (boughtServer.status === 'insufficient') {
+          showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+          return;
+        }
+        if (boughtServer.status === 'failed') {
+          showToast(boughtServer.message);
+          return;
+        }
+        if (boughtServer.status === 'server') {
+          serverExpiry = boughtServer.proof.expiresAt;
+        } else if (petGold) {
+          if (!spendGold(price, label)) {
+            showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.');
+            return;
+          }
+        } else {
+          const spent = await spendCrystalsOnServer(
+            profile.uid, price, label, `shop:${tab}:${item.id}:${days}:${price}`,
+          );
+          if (spent.status === 'insufficient') {
+            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+            return;
+          }
+          if (spent.status === 'failed') {
+            showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.');
+            return;
+          }
+          if (spent.status === 'local' && !spendCrystals(price, label)) {
+            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+            return;
+          }
+        }
+      } else if (petGold) {
         if (!spendGold(price, label)) {
           showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.');
-          return;
-        }
-      } else if (profile) {
-        // Cristal debita no servidor (054); sem a migração, local.
-        const spent = await spendCrystalsOnServer(
-          profile.uid, price, label, `shop:${tab}:${item.id}:${days}:${price}`,
-        );
-        if (spent.status === 'insufficient') {
-          showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
-          return;
-        }
-        if (spent.status === 'failed') {
-          showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.');
-          return;
-        }
-        if (spent.status === 'local' && !spendCrystals(price, label)) {
-          showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
           return;
         }
       } else if (!spendCrystals(price, label)) {
@@ -490,12 +556,13 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     }
     // Item com prazo que a pessoa já tem: os dias SOMAM na validade
     // atual (renovação de verdade), nunca substituem nem encurtam.
+    // No servidor, a validade da prova é a verdade.
     const currentExpiry = expires[`${tab}:${item.id}`] ?? 0;
-    const newExpiry = timed
-      ? Math.max(Date.now(), currentExpiry) + days * 86_400_000
-      : undefined;
-    // Sem prazo (item do pet) é permanente dito explicitamente; com
-    // prazo, a validade vai no expiresAt. Nunca permanente por omissão.
+    const newExpiry = serverExpiry !== undefined
+      ? (serverExpiry ?? undefined)
+      : timed
+        ? Math.max(Date.now(), currentExpiry) + days * 86_400_000
+        : undefined;
     if (newExpiry !== undefined) ownAccessory(tab, item.id, { expiresAt: newExpiry });
     else ownAccessory(tab, item.id, { permanent: true });
     // Compra já veste — sem desligar quem já estava vestido (o toggle

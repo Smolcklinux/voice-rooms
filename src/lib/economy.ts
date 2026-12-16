@@ -711,3 +711,46 @@ export function markMegaphoneSent(uid: string, now = Date.now()): void {
   all[uid] = now;
   writeJson(MEGAPHONE_KEY, all);
 }
+
+/* ---------------- espelhos do servidor (055) ----------------
+ * Com a 055 aplicada, teto/check-in/troca moram no servidor; estes
+ * espelhos só alimentam a exibição (restante do dia, sequência) com
+ * o que o servidor devolveu. Dia do servidor é America/Sao_Paulo;
+ * perto da meia-noite o espelho pode virar antes/depois — quem
+ * decide o resgate é sempre a RPC. */
+
+export function setEarnMirror(earnedToday: number, exchangedCrystals: number): void {
+  const clean = (v: number) =>
+    Number.isFinite(v) ? Math.max(0, Math.floor(v)) : 0;
+  writeJson(scopedKey(EARN_KEY), {
+    date: todayKey(),
+    goldEarned: Math.min(DAILY_GOLD_EARN_CAP, clean(earnedToday)),
+    exchangedCrystals: Math.min(EXCHANGE_DAILY_CRYSTAL_CAP, clean(exchangedCrystals)),
+  } satisfies EarnState);
+}
+
+export function setCheckinMirror(streak: number, claimedToday: boolean): void {
+  const cleanStreak = Number.isFinite(streak) ? Math.max(0, Math.floor(streak)) : 0;
+  writeJson(scopedKey(CHECKIN_KEY), {
+    lastDate: claimedToday
+      ? todayKey()
+      : cleanStreak > 0
+        ? localDateKey(new Date(Date.now() - 86400000))
+        : '',
+    streak: cleanStreak,
+  } satisfies CheckinState);
+}
+
+/** Sacos pendentes deste usuário (para reembolso no servidor, 055). */
+export function pendingLuckyBagsFor(uid: string): PendingLuckyBag[] {
+  return loadPendingLuckyBags().filter((b) => b.uid === uid && !b.refunded);
+}
+
+/** Marca um saco como reembolsado neste aparelho (prova do servidor). */
+export function markLuckyBagRefunded(bagId: string): void {
+  const list = loadPendingLuckyBags();
+  const bag = list.find((b) => b.id === bagId);
+  if (!bag || bag.refunded) return;
+  bag.refunded = true;
+  writeJson(LUCKY_BAG_PENDING_KEY, list);
+}

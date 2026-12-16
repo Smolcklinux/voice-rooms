@@ -17,6 +17,7 @@ import { Icon } from './icons';
 import CurrencyIcon from './CurrencyIcon';
 import Pet, { PET_AURAS, myDisplayPetId, petSlotLanding } from './Pet';
 import { PET_IMAGES } from '../assets/pets';
+import { shopBuyOnServer } from '../lib/walletServer';
 
 /**
  * Estúdio do Pet (design Gemini aprovado por Gabriel, 2026-12-14):
@@ -366,14 +367,28 @@ export default function PetStudio({
   };
 
   /** Compra confirmada na folha: só aqui o ouro sai. Depois veste. */
-  const confirmBuy = () => {
+  const confirmBuy = async () => {
     const item = pendingBuy;
     const el = pendingBuyElRef.current;
     setPendingBuy(null);
     pendingBuyElRef.current = null;
     if (!item || !el) return;
     const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
-    if (!spendGold(price, `Loja do pet: ${item.name}`)) {
+    // Loja do pet no servidor (055): ouro e posse validados lá.
+    const server = await shopBuyOnServer(
+      profile.uid, 'pet', item.id, null, `Loja do pet: ${item.name}`,
+    );
+    if (server.status === 'insufficient') {
+      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+      setGold(loadWallet().gold);
+      return;
+    }
+    if (server.status === 'failed') {
+      showToast(server.message);
+      setGold(loadWallet().gold);
+      return;
+    }
+    if (server.status === 'local' && !spendGold(price, `Loja do pet: ${item.name}`)) {
       showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
       setGold(loadWallet().gold);
       return;
@@ -662,7 +677,7 @@ export default function PetStudio({
               Estúdio; para o visual valer no app inteiro, toque em Salvar e Equipar.
             </p>
             <button
-              onClick={confirmBuy}
+              onClick={() => void confirmBuy()}
               data-testid="pet-studio-buy-confirm"
               className="mt-5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-solargold py-3 text-sm font-semibold text-inkdeep active:scale-95"
             >
