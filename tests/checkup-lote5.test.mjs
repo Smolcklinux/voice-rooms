@@ -83,7 +83,7 @@ assert.match(family, /nada foi creditado/, 'baú da família: falha ao gravar n�
 assert.match(chest, /Não consegui resgatar agora/, 'baú: falha explicada');
 assert.match(chest, /Tentar resgatar de novo/, 'baú: tentar de novo sem fechar');
 assert.doesNotMatch(chest, /if \(!onClaim\(\)\) \{\s*onClose\(\)/, 'baú: não fecha mudo na falha');
-assert.match(welcome, /return localStorage\.getItem\(key\(uid\)\) === 'claimed';/, 'baú: confere a gravação antes de creditar');
+assert.match(welcome, /return localStorage\.getItem\(key\(uid\)\) === state;/, 'baú: confere a gravação antes de creditar');
 
 /* 76 — texto interno fora dos arquivos citados */
 for (const [name, src] of [['RoomInfoPanel', info], ['RoomLudo', roomLudo], ['Ludo', ludo]]) {

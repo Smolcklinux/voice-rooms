@@ -44,7 +44,7 @@ import { isAppOwner } from './lib/staff';
 import { isBlacklisted } from './lib/roomModeration';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
-import { claimWelcomeChestOnServer, markWelcomeChestPending, welcomeChestPending } from './lib/welcome';
+import { claimWelcomeChestOnServer, closeWelcomeChest, reconcileWelcomeChest, registerLocalWelcomeClaim } from './lib/welcome';
 import type { PetId } from './lib/personality';
 import { startPresenceHeartbeat } from './lib/presence';
 import { levelFromXp } from './lib/level';
@@ -453,15 +453,15 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Baú de boas-vindas: cadastro novo com pet definido abre o baú ao
-  // entrar (1.000 cristais + moldura do pet permanente).
+  // Baú de boas-vindas (regra do Gabriel, 2026-12-16): SÓ pessoa nova,
+  // SOMENTE na primeira entrada depois do cadastro. Entrar numa conta
+  // que já existia nunca marca pendente nem abre baú; pendente antigo
+  // é resolvido em silêncio. Resgate só-local registra no servidor
+  // em silêncio, sem abrir baú.
   useEffect(() => {
     if (!profile?.petId) return;
-    const createdAt = accountCreatedAt(profile.uid);
-    if (createdAt && createdAt >= Date.parse('2026-12-15T21:40:00-03:00')) {
-      markWelcomeChestPending(profile.uid);
-    }
-    if (welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
+    if (reconcileWelcomeChest(profile.uid)) setWelcomeChestOpen(true);
+    void registerLocalWelcomeClaim(profile.uid, profile.petId as PetId);
   }, [profile?.uid, profile?.petId]);
 
   // Cadastro/entrar direto sem espera: pré-carrega a PRÓXIMA tela em
@@ -1456,7 +1456,7 @@ export default function App() {
             <WelcomeChest
               petId={profile.petId as PetId}
               onClaim={async () => (await claimWelcomeChestOnServer(profile.uid, profile.petId as PetId)) !== 'failed'}
-              onClose={() => setWelcomeChestOpen(false)}
+              onClose={() => { closeWelcomeChest(profile.uid); setWelcomeChestOpen(false); }}
             />
           </Suspense>
         )}
@@ -1617,7 +1617,7 @@ export default function App() {
           <WelcomeChest
             petId={profile.petId as PetId}
             onClaim={async () => (await claimWelcomeChestOnServer(profile.uid, profile.petId as PetId)) !== 'failed'}
-            onClose={() => setWelcomeChestOpen(false)}
+            onClose={() => { closeWelcomeChest(profile.uid); setWelcomeChestOpen(false); }}
           />
         </Suspense>
       )}

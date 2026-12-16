@@ -140,7 +140,7 @@ export default function WelcomeChest({
         </button>
         {claimError && !claimed && (
           <button type="button" className="welcome-chest-note" onClick={onClose} style={{ textDecoration: 'underline' }}>
-            Fechar e resgatar depois
+            Fechar
           </button>
         )}
         <p className="welcome-chest-note">
