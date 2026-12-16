@@ -329,6 +329,43 @@ export function sanitizeFrameForUid(
   return findAccessory('frame', frameId) ? frameId : undefined;
 }
 
+/**
+ * Moldura declarada por OUTRO participante no wire da sala (LiveKit/
+ * PeerJS, check-up 2026-12-16 item 37): sem prova de posse vinda do
+ * servidor, só moldura comum (loja/nível/ciclo/grátis) aparece na tela
+ * dos outros. Moldura Oficial só no UID 1; moldura de painel e do baú
+ * de boas-vindas são recusadas na exibição remota — quem recebeu pelo
+ * painel/baú continua vendo a própria moldura na própria tela e no
+ * perfil (sanitizeFrameForUid), mas o wire não prova a entrega.
+ * LIMITE: fechar de vez exige o servidor assinar a posse/equipada
+ * (ex.: equipped_frame conferido no banco e entregue assinado); até
+ * lá, preferimos recusar a restrita a deixar qualquer cliente
+ * modificado vestir Oficial/painel/boas-vindas aos olhos da sala.
+ */
+export function sanitizeRemoteFrameForUid(
+  uid: string | number | undefined | null,
+  frameId?: string | null,
+): string | undefined {
+  if (!frameId) return undefined;
+  const item = findAccessory('frame', frameId);
+  if (!item) return undefined;
+  switch (item.unlock.type) {
+    case 'free':
+    case 'level':
+    case 'cycle':
+    case 'shop':
+      return frameId;
+    case 'exclusive':
+      return uid !== undefined && uid !== null && String(uid) === item.unlock.uid
+        ? frameId
+        : undefined;
+    case 'panel':
+    case 'welcome':
+      return undefined;
+  }
+  return undefined;
+}
+
 /** Imagem transparente da moldura (Constelação/temáticas) — undefined nas outras. */
 let frameImageCache: string | undefined;
 let frameImagePromise: Promise<string> | null = null;

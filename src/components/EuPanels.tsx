@@ -476,8 +476,17 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
 
   const equip = (item: AccessoryItem) => {
     const exp = expires[`${tab}:${item.id}`];
-    if (tab === 'frame' && exp !== undefined && exp <= Date.now()) {
-      showToast(`${item.name} expirou. Renove na loja ou na mochila para vestir de novo.`);
+    if (isTimedCategory(tab) && exp !== undefined && exp <= Date.now()) {
+      // Expirado (moldura ou entrada) não equipa; se ainda constava
+      // vestido, retira na hora e sincroniza.
+      if (equipped[tab] === item.id) {
+        const cleaned = toggleEquip(tab, item.id);
+        syncLook(cleaned);
+        setEquipped(cleaned.equipped);
+        showToast(`${item.name} expirou e foi removido. Renove na loja ou na mochila para vestir de novo.`);
+      } else {
+        showToast(`${item.name} expirou. Renove na loja ou na mochila para vestir de novo.`);
+      }
       return;
     }
     const next = toggleEquip(tab, item.id);
@@ -573,6 +582,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
             ? (timed ? framePriceFor(item, days) : item.unlock.price)
             : 0;
           const exp = expires[`${tab}:${item.id}`];
+          const expired = timed && exp !== undefined && exp <= Date.now();
           return (
             <div
               key={item.id}
@@ -582,7 +592,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               } ${glowId === item.id ? 'celebration-glow' : ''}`}
             >
               {owned && (
-                <span className="shop-badge shop-badge-owned">{isEquipped ? 'Vestido' : 'Comprado'}</span>
+                <span className="shop-badge shop-badge-owned">{expired ? 'Expirado' : isEquipped ? 'Vestido' : 'Comprado'}</span>
               )}
               {tab === 'entry' ? (
                 <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-medium text-faint">Carregando prévia...</span>}>
@@ -639,7 +649,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 className={`shop-buy ${owned ? 'mt-2.5' : 'mt-2'} ${isEquipped ? 'shop-buy-worn' : ''}`}
                 style={{ marginTop: 'auto' }}
               >
-                {owned ? (isEquipped ? 'Vestido — remover' : 'Vestir agora') : 'Comprar e vestir'}
+                {owned ? (expired ? 'Expirado — renove abaixo' : isEquipped ? 'Vestido — remover' : 'Vestir agora') : 'Comprar e vestir'}
               </button>
               {owned && timed && (
                 <button

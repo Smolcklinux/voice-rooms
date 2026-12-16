@@ -4,9 +4,10 @@ import type { ChatMessage, GiftEvent, PeerMeta, Profile, RoomCustomMessage, Wire
 import { randomEventId, randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
-import { canModerateRoom, canModerateTarget, type RoomAuthority } from './roomModeration';
+import { canModerateTarget, type RoomAuthority } from './roomModeration';
 import { isAppOwner } from './staff';
-import { GiftComboAggregator, GiftWireGuard, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction, sanitizeCustomMessage } from './wireGuard';
+import { sanitizeRemoteFrameForUid } from './accessories';
+import { GiftComboAggregator, GiftWireGuard, safeDisplayName, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction, sanitizeCustomMessage } from './wireGuard';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -127,6 +128,20 @@ export class VoiceEngine {
   private adminsKnown = false;
   private hostUid: string | undefined;
   private forceMuted = false;
+  /**
+   * Estado local conhecido da sala (check-up 2026-12-16 item 4):
+   * cadeiras trancadas, nº de cadeiras e só-convidados aprendidos das
+   * mensagens de estado de quem tem autoridade conhecida (ou da minha
+   * própria ação como dono/admin local). É contra isto que palco
+   * declarado por peer remoto é conferido; sem estado conhecido, o
+   * padrão é sala de 15, sem cadeado e aberta — e mesmo assim
+   * autodeclaração de palco não concede cadeira (ver peer-state/seat).
+   */
+  private knownLockedSeats = new Set<number>();
+  private knownSeatCount = 15;
+  private knownInviteOnly = false;
+  /** Eu pedi palco (requestStage) e aguardo aprovação do dono/admin. */
+  private mySeatRequestPending = false;
   setAdminUids(uids: string[], known = true): void {
     this.adminUids = new Set(uids);
     if (known) this.adminsKnown = true;
@@ -152,10 +167,146 @@ export class VoiceEngine {
     return this.peers.get(fromId)?.meta.uid ?? '';
   }
 
-  /** Quem mandou pode moderar? Dono (peer do host), admin ou UID 1. */
+  /**
+   * Identidade autodeclarada no PeerJS (check-up 2026-12-16 item 2):
+   * o UID vem do peerId/meta que o próprio cliente gerou, sem prova.
+   * UID 1-50 declarado por peer REMOTO não concede autoridade de
+   * staff/moderação nem exibição oficial (nome "Fallou Oficial",
+   * TAG escolhida, moldura Oficial): é tratado como usuário comum.
+   * Autoridade remota só nasce de papel conhecido localmente: ser o
+   * peer do host da sala (com UID fechando com o dono conhecido,
+   * quando ele é conhecido) ou estar na lista de admins nomeados
+   * conhecida neste aparelho. O usuário LOCAL mantém a autoridade
+   * verdadeira dele na própria tela (dono local modera, UID 1 local
+   * é intocável e sobe direto).
+   * LIMITE HONESTO: papel conhecido também é impersonável no PeerJS
+   * (cliente modificado gera peerId com o UID do dono/admin e, se o
+   * dono de verdade não estiver na sala, passa pelo papel). Só
+   * assinatura do servidor fecha de vez — token assinado também no
+   * fallback, como o LiveKit já faz, ou aposentar o PeerJS. A TAG
+   * visual derivada do UID declarado na tela também só some com
+   * essa prova; aqui cortamos autoridade, nome oficial, TAG
+   * escolhida e moldura restrita.
+   */
+  private isUnprovenStaffClaim(peerId: string, uid: string): boolean {
+    if (peerId === this.selfId) return false;
+    const n = Number(uid);
+    return Number.isInteger(n) && n >= 1 && n <= 50;
+  }
+
+  /** Remetente tem papel de dono/admin conhecido localmente? */
+  private hasKnownRoomAuthority(fromId: string): boolean {
+    const uid = this.senderUid(fromId);
+    if (!uid) return false;
+    if (fromId === this.hostId) {
+      // Peer do host: autoridade de dono da sala, não de staff. Com
+      // dono conhecido, o UID declarado precisa fechar com ele.
+      return !this.hostUid || uid === this.hostUid;
+    }
+    // Admin nomeado conhecido: a autoridade é do papel na sala, não
+    // da faixa 1-50. UID 1 declarado fora do peer do host nunca
+    // modera por autodeclaração (sem prova, é usuário comum).
+    if (isAppOwner(uid)) return false;
+    return this.adminUids.has(uid);
+  }
+
+  /** Quem mandou pode moderar? Só papel conhecido localmente. */
   private senderCanModerate(fromId: string): boolean {
-    if (fromId === this.hostId) return true;
-    return canModerateRoom(this.senderUid(fromId), this.authority());
+    return this.hasKnownRoomAuthority(fromId);
+  }
+
+  /**
+   * Quem mandou pode moderar ESTE alvo? UID 1 nunca é alvo; dono da
+   * sala só é alvo do peer do host dele mesmo (nunca de admin nem de
+   * UID 1 autodeclarado); ninguém modera a si mesmo por esta via.
+   */
+  private senderCanModerateTarget(fromId: string, targetUid: string): boolean {
+    const uid = this.senderUid(fromId);
+    if (!uid || !targetUid || uid === targetUid) return false;
+    if (isAppOwner(targetUid)) return false;
+    if (!this.senderCanModerate(fromId)) return false;
+    const hostUid = this.authority().hostUid;
+    if (hostUid && targetUid === hostUid && fromId !== this.hostId) return false;
+    return true;
+  }
+
+  /**
+   * UID que vale para autorização no wire (mensagens custom/estado):
+   * comum e papel conhecido mantêm o UID; staff autodeclarado sem
+   * papel conhecido vira um UID comum neutro, para o wireGuard/tela
+   * nunca autorizarem estado de dono/admin/UID 1 a partir dele.
+   */
+  private effectiveWireUid(fromId: string): string {
+    const uid = this.senderUid(fromId);
+    if (!this.isUnprovenStaffClaim(fromId, uid)) return uid;
+    if (this.hasKnownRoomAuthority(fromId) && !isAppOwner(uid)) return uid;
+    if (fromId === this.hostId && this.hasKnownRoomAuthority(fromId)) return uid;
+    return '99999999';
+  }
+
+  /**
+   * Meta remota neutralizada para exibição: nome oficial só com
+   * prova (nunca no PeerJS remoto), TAG escolhida e moldura restrita
+   * (Oficial/painel/boas-vindas) não aparecem de autodeclaração.
+   * Participante comum e dono local não são afetados.
+   */
+  private neutralizeRemoteMeta(meta: PeerMeta, peerId: string): PeerMeta {
+    if (peerId === this.selfId) return meta;
+    const staffClaim = this.isUnprovenStaffClaim(peerId, meta.uid);
+    return {
+      ...meta,
+      name: safeDisplayName(meta.name, staffClaim ? '99999999' : meta.uid, 20),
+      frame: sanitizeRemoteFrameForUid(staffClaim ? '99999999' : meta.uid, meta.frame),
+      displayTag: staffClaim ? undefined : meta.displayTag,
+    };
+  }
+
+  /** Cadeira de palco livre segundo o estado local conhecido? */
+  private stageSeatFree(seat: number, exceptPeerId?: string): boolean {
+    for (const p of this.peers.values()) {
+      if (p.meta.peerId === exceptPeerId) continue;
+      if (p.meta.onStage && p.meta.seat === seat) return false;
+    }
+    return true;
+  }
+
+  /**
+   * Concessão de palco a peer remoto conferida contra o estado
+   * local conhecido (item 4): cadeira existe no tamanho da sala,
+   * está livre, não está trancada e a cadeira do dono (0) só vai
+   * para o peer do host. Quem concede precisa ter autoridade
+   * conhecida — autodeclaração do próprio peer nunca passa aqui.
+   */
+  private stageGrantOk(seat: number, targetPeerId: string): boolean {
+    if (!Number.isInteger(seat) || seat < 0 || seat >= this.knownSeatCount) return false;
+    if (seat === 0 && targetPeerId !== this.hostId) return false;
+    if (this.knownLockedSeats.has(seat)) return false;
+    if (!this.stageSeatFree(seat, targetPeerId)) return false;
+    const target = this.peers.get(targetPeerId);
+    if (!target?.meta.onStage && this.stageCount() >= this.knownSeatCount) return false;
+    return true;
+  }
+
+  /**
+   * Aprende o estado local conhecido da sala (cadeado, tamanho,
+   * só-convidados) só de quem tem autoridade conhecida — ou da
+   * minha própria ação quando eu modero localmente. Estado forjado
+   * por comum/staff autodeclarado não muda a conferência de palco.
+   */
+  private trackRoomState(msg: RoomCustomMessage, fromId?: string): void {
+    const mine = fromId === undefined;
+    if (!mine && !this.senderCanModerate(fromId)) return;
+    if (mine && !this.iCanModerate) return;
+    if (msg.kind === 'locked-seats') {
+      this.knownLockedSeats = new Set(msg.seats.filter((s) => s >= 0 && s <= 14));
+    } else if (msg.kind === 'stage-mode') {
+      this.knownInviteOnly = msg.inviteOnly;
+    } else if (msg.kind === 'seat-count') {
+      // Tamanho da sala é só do dono: peer do host ou eu sendo dono.
+      if (mine ? this.isHost : fromId === this.hostId) {
+        if ([4, 8, 12, 15].includes(msg.count)) this.knownSeatCount = msg.count;
+      }
+    }
   }
 
   private canModerateUid(targetUid: string | undefined): boolean {
@@ -452,16 +603,26 @@ export class VoiceEngine {
           (p) => p.meta.uid === clean.uid && p.meta.peerId !== fromId,
         );
         if (duplicate) break;
-        const meta = { ...clean, isHost: fromId === this.hostId };
+        // Palco não nasce de hello autodeclarado (item 4): quem entra
+        // entra como ouvinte neste motor. Subida legítima chega pela
+        // aprovação do dono/admin conhecido, pelo convite aceito ou
+        // pelo assento conferido do SeatStore/banco na tela.
+        const meta = {
+          ...this.neutralizeRemoteMeta(clean, fromId),
+          isHost: fromId === this.hostId,
+          onStage: false,
+          micOn: false,
+        };
         if (fromId === this.hostId && !this.hostUid) this.hostUid = meta.uid;
         if (!this.peers.has(fromId)) {
           if (this.isHost) {
-            meta.seat = this.assignSeat(meta.onStage);
+            meta.seat = this.assignSeat(false);
             this.peers.set(fromId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.pushSystem(`${meta.name} entrou na sala`);
             this.broadcast({ type: 'peer-joined', meta });
             this.broadcastRoster();
           } else {
+            meta.seat = this.assignSeat(false);
             this.peers.set(fromId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.emit();
           }
@@ -475,33 +636,51 @@ export class VoiceEngine {
       case 'roster': {
         if (fromId !== this.hostId) break;
         if (!Array.isArray(msg.peers)) break;
+        // Roster de host com UID diferente do dono conhecido não vale.
+        if (this.hostUid) {
+          const hostRaw = msg.peers.find(
+            (r) => (r as { peerId?: unknown })?.peerId === this.hostId,
+          ) as { uid?: unknown } | undefined;
+          if (hostRaw && hostRaw.uid !== this.hostUid) break;
+        }
         for (const rawMeta of msg.peers.slice(0, 100)) {
           const peerId = (rawMeta as { peerId?: unknown })?.peerId;
           if (typeof peerId !== 'string') continue;
-          const meta = sanitizePeerMeta(rawMeta, peerId);
-          if (!meta) continue;
-          if (peerId !== this.hostId && uidFromRoomPeerId(this.roomCode, peerId) !== meta.uid) continue;
+          const clean = sanitizePeerMeta(rawMeta, peerId);
+          if (!clean) continue;
+          if (peerId !== this.hostId && uidFromRoomPeerId(this.roomCode, peerId) !== clean.uid) continue;
+          const meta = this.neutralizeRemoteMeta(clean, peerId);
           meta.isHost = peerId === this.hostId;
           if (meta.peerId === this.selfId) {
-            // o host pode ter atualizado nosso assento/estágio — mas nunca
-            // rebaixa o dono do app: se eu sou o UID 1 e estou no palco,
-            // roster nenhum me joga para a plateia (só eu desço, se quiser).
-            const self = this.peers.get(this.selfId);
-            if (self && !(isAppOwner(this.profile.uid) && self.meta.onStage && !meta.onStage)) {
-              self.meta.seat = meta.seat;
-              self.meta.onStage = meta.onStage;
-            }
+            // Roster não senta nem desce o usuário local: minha subida
+            // nasce da minha ação local aprovada (SeatStore/convite/
+            // aprovação conferida) e minha descida, da minha ação ou
+            // de ordem de moderação conferida — nunca da lista do host.
             continue;
           }
           const dupUid = [...this.peers.values()].some(
             (p) => p.meta.uid === meta.uid && p.meta.peerId !== meta.peerId,
           );
           if (dupUid) continue;
+          // Palco no roster é concessão do host, conferida contra o
+          // estado local: cadeira no tamanho da sala, livre e
+          // destrancada; cadeira do dono só para o peer do host.
+          // Fora disso, a pessoa aparece na plateia neste motor
+          // (assento legítimo do SeatStore/banco continua valendo
+          // na tela por cima disto).
+          if (meta.onStage && !this.stageGrantOk(meta.seat, peerId)) {
+            meta.onStage = false;
+            meta.micOn = false;
+            meta.seat = 100 + this.peers.size;
+          }
+          if (!meta.onStage) meta.micOn = false;
           const existing = this.peers.get(meta.peerId);
           if (existing) {
-            // atualiza os dados (assento, palco/plateia, mic, câmera).
-            // Exceção: o UID 1 não é rebaixado/silenciado por roster do
-            // host — palco/assento/mic dele só mudam pelas mensagens dele.
+            // Atualiza os dados conferidos. Exceção: quem declara
+            // UID 1 não é rebaixado/silenciado por roster do host —
+            // palco/assento/mic dele só mudam pelas mensagens dele
+            // (e palco novo ele também não ganha por roster: a
+            // entrada dele já nasceu na plateia neste motor).
             if (isAppOwner(existing.meta.uid)) {
               const { seat: _s, onStage: _o, micOn: _m, ...rest } = meta;
               existing.meta = { ...existing.meta, ...rest };
@@ -521,10 +700,18 @@ export class VoiceEngine {
         if (fromId !== this.hostId) break;
         const peerId = (msg.meta as { peerId?: unknown })?.peerId;
         if (typeof peerId !== 'string' || peerId === this.selfId) break;
-        const meta = sanitizePeerMeta(msg.meta, peerId);
-        if (!meta) break;
-        if (peerId !== this.hostId && uidFromRoomPeerId(this.roomCode, peerId) !== meta.uid) break;
-        meta.isHost = peerId === this.hostId;
+        const clean = sanitizePeerMeta(msg.meta, peerId);
+        if (!clean) break;
+        if (peerId !== this.hostId && uidFromRoomPeerId(this.roomCode, peerId) !== clean.uid) break;
+        // Quem acabou de entrar entra como ouvinte neste motor,
+        // mesmo que o meta relayado declare palco.
+        const meta = {
+          ...this.neutralizeRemoteMeta(clean, peerId),
+          isHost: peerId === this.hostId,
+          onStage: false,
+          micOn: false,
+          seat: this.assignSeat(false),
+        };
         if (!this.peers.has(peerId)) {
           this.peers.set(peerId, { meta, stream: null, speaking: false, audioLevel: 0 });
           this.pushSystem(`${meta.name} entrou na sala`);
@@ -546,8 +733,19 @@ export class VoiceEngine {
         if (fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
-          p.meta.micOn = msg.micOn === true;
-          if (typeof msg.onStage === 'boolean') p.meta.onStage = msg.onStage;
+          // Autodeclaração não sobe ninguém (item 4): peer-state só
+          // mantém quem já está no palco neste motor (concessão
+          // conferida antes) ou desce. Subida legítima direta é
+          // conferida no aparelho de quem sobe e chega aos outros
+          // pelo assento do SeatStore/banco, convite aceito ou
+          // aprovação do dono/admin conhecido — não por esta
+          // mensagem. Mic só aparece ligado com palco concedido.
+          if (msg.onStage === false) {
+            p.meta.onStage = false;
+            p.meta.micOn = false;
+          } else if (p.meta.onStage) {
+            p.meta.micOn = msg.micOn === true;
+          }
           this.emit();
         }
         break;
@@ -567,10 +765,15 @@ export class VoiceEngine {
         if (msg.peerId === this.selfId || fromId !== msg.peerId) break;
         const p = this.peers.get(msg.peerId);
         if (p) {
-          const look = sanitizeLook(msg, p.meta.uid);
-          p.meta.frame = look.frame;
+          const staffClaim = this.isUnprovenStaffClaim(fromId, p.meta.uid);
+          const look = sanitizeLook(msg, staffClaim ? '99999999' : p.meta.uid);
+          // Moldura restrita de autodeclaração não aparece (item 37).
+          p.meta.frame = sanitizeRemoteFrameForUid(
+            staffClaim ? '99999999' : p.meta.uid,
+            look.frame,
+          );
           p.meta.bubble = look.bubble;
-          p.meta.displayTag = look.displayTag;
+          p.meta.displayTag = staffClaim ? undefined : look.displayTag;
           p.meta.wave = look.wave;
           p.meta.entryEffect = look.entryEffect;
           this.emit();
@@ -623,8 +826,14 @@ export class VoiceEngine {
         if (!this.wireRateOk(fromId, stateKind ? 'custom-state' : 'custom', stateKind ? 120 : 30, 10_000)) break;
         const senderMeta = this.peers.get(fromId)?.meta;
         if (!senderMeta) break;
-        const cleanCustom = sanitizeCustomMessage(msg.data, senderMeta.uid, senderMeta.name, this.authority());
-        if (cleanCustom) this.cb.onCustom?.(cleanCustom, senderMeta.uid);
+        // Staff autodeclarado sem papel conhecido não autoriza
+        // estado de sala: o UID que vale aqui é o efetivo.
+        const wireUid = this.effectiveWireUid(fromId);
+        const cleanCustom = sanitizeCustomMessage(msg.data, wireUid, senderMeta.name, this.authority());
+        if (cleanCustom) {
+          this.trackRoomState(cleanCustom, fromId);
+          this.cb.onCustom?.(cleanCustom, wireUid);
+        }
         break;
       }
       case 'mute': {
@@ -632,7 +841,7 @@ export class VoiceEngine {
         // aqui e a ordem dele não valia nada no PeerJS. Alvo protegido:
         // UID 1 nunca; dono da sala só pelo UID 1.
         if (!this.senderCanModerate(fromId)) break;
-        if (!canModerateTarget(this.senderUid(fromId), this.profile.uid, this.authority())) break;
+        if (!this.senderCanModerateTarget(fromId, this.profile.uid)) break;
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.setForceMuted(true);
           this.setMic(false, true);
@@ -641,7 +850,7 @@ export class VoiceEngine {
       }
       case 'kick': {
         if (!this.senderCanModerate(fromId)) break;
-        if (!canModerateTarget(this.senderUid(fromId), this.profile.uid, this.authority())) break;
+        if (!this.senderCanModerateTarget(fromId, this.profile.uid)) break;
         if (msg.targetId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.cb.onKicked();
         }
@@ -649,7 +858,7 @@ export class VoiceEngine {
       }
       case 'stage-remove': {
         if (!this.senderCanModerate(fromId)) break;
-        if (!canModerateTarget(this.senderUid(fromId), this.profile.uid, this.authority())) break;
+        if (!this.senderCanModerateTarget(fromId, this.profile.uid)) break;
         if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
           this.leaveStage();
           this.cb.onRemovedFromStage?.();
@@ -661,16 +870,15 @@ export class VoiceEngine {
         const p = this.peers.get(msg.peerId);
         if (!p) break;
         const fromSelf = fromId === msg.peerId;
-        if (!fromSelf && !this.senderCanModerate(fromId)) break;
         if (msg.seat === -2) {
-          // Cadeira limpa pelo moderador: desce na tela de todo mundo.
-          // UID 1 e dono protegido nunca são limpos por terceiro.
-          if (isAppOwner(p.meta.uid)) break;
-          const hostUid = this.authority().hostUid;
-          if (hostUid && p.meta.uid === hostUid && this.senderUid(fromId) !== '1') break;
+          // Cadeira limpa: só a própria pessoa ou moderador com
+          // autoridade conhecida sobre o alvo. UID 1 e dono da sala
+          // nunca são limpos por terceiro.
+          if (!fromSelf && !this.senderCanModerateTarget(fromId, p.meta.uid)) break;
+          if (isAppOwner(p.meta.uid) && !fromSelf) break;
           p.meta.onStage = false;
           p.meta.micOn = false;
-          if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
+          if (msg.peerId === this.selfId && !fromSelf && !isAppOwner(this.profile.uid)) {
             this.leaveStage();
             this.cb.onRemovedFromStage?.();
           }
@@ -678,33 +886,57 @@ export class VoiceEngine {
           break;
         }
         if (msg.seat === -1) {
-          // Pedido de palco negado (palco cheio): volta a ser ouvinte.
-          // O UID 1 nunca é negado — ele sobe direto, sem aprovação.
-          if (msg.peerId === this.selfId && !isAppOwner(this.profile.uid)) {
-            p.meta.onStage = false;
-            p.meta.micOn = false;
-            this.emit();
-            this.cb.onStageDenied();
-          }
+          // Negação só vale de dono/admin conhecido e com pedido meu
+          // correspondente aguardando. O UID 1 local nunca é negado.
+          if (msg.peerId !== this.selfId || isAppOwner(this.profile.uid)) break;
+          if (!this.mySeatRequestPending || !this.senderCanModerate(fromId)) break;
+          this.mySeatRequestPending = false;
+          p.meta.onStage = false;
+          p.meta.micOn = false;
+          this.emit();
+          this.cb.onStageDenied();
           break;
         }
         if (msg.seat >= 15) {
-          // Descida anunciada pela própria pessoa ou por moderador.
-          // Terceiro não joga UID 1 nem o dono para a plateia.
+          // Descida anunciada pela própria pessoa ou por moderador
+          // conhecido sobre o alvo. Terceiro não joga UID 1 nem o
+          // dono para a plateia.
+          if (!fromSelf && !this.senderCanModerateTarget(fromId, p.meta.uid)) break;
           if (!fromSelf && isAppOwner(p.meta.uid)) break;
-          const hostUid = this.authority().hostUid;
-          if (!fromSelf && hostUid && p.meta.uid === hostUid && this.senderUid(fromId) !== '1') break;
           p.meta.seat = msg.seat;
           p.meta.onStage = false;
           p.meta.micOn = false;
           this.emit();
           break;
         }
-        // Cadeira de palco dada por moderador: ninguém move UID 1 nem
-        // o dono da sala por mensagem.
-        if (!fromSelf && isAppOwner(p.meta.uid)) break;
-        const hostUid2 = this.authority().hostUid;
-        if (!fromSelf && hostUid2 && p.meta.uid === hostUid2 && this.senderUid(fromId) !== '1') break;
+        // Cadeira de palco (0-14): autodeclaração não senta ninguém
+        // (item 4). Exceções conferidas: quem já está sentado nesta
+        // cadeira neste motor (continuação) e o peer do host na
+        // cadeira do dono (0) livre. O resto só com aprovação de
+        // dono/admin com autoridade conhecida, cadeira livre,
+        // destrancada e dentro do tamanho da sala; para mim, ainda
+        // exige pedido meu correspondente aguardando aprovação.
+        if (fromSelf) {
+          const hostOwnChair =
+            fromId === this.hostId &&
+            msg.seat === 0 &&
+            this.stageSeatFree(0, fromId) &&
+            this.knownSeatCount > 0;
+          if (!hostOwnChair && !(p.meta.onStage && p.meta.seat === msg.seat)) break;
+          p.meta.seat = msg.seat;
+          p.meta.onStage = true;
+          this.emit();
+          break;
+        }
+        if (!this.senderCanModerate(fromId)) break;
+        if (isAppOwner(p.meta.uid)) break;
+        const hostUid = this.authority().hostUid;
+        if (hostUid && p.meta.uid === hostUid) break;
+        if (!this.stageGrantOk(msg.seat, msg.peerId)) break;
+        if (msg.peerId === this.selfId) {
+          if (!this.mySeatRequestPending) break;
+          this.mySeatRequestPending = false;
+        }
         p.meta.seat = msg.seat;
         p.meta.onStage = true;
         if (msg.peerId === this.selfId) this.cb.onSeatGranted?.(msg.seat);
@@ -713,9 +945,10 @@ export class VoiceEngine {
       }
       case 'seat-invite': {
         if (!this.senderCanModerate(fromId)) break;
-        // Cadeira do dono só o dono/UID 1 oferece.
-        if (msg.seat === 0 && fromId !== this.hostId && this.senderUid(fromId) !== '1') break;
-        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 14)) break;
+        // Cadeira do dono só o peer do dono oferece (UID 1
+        // autodeclarado fora dele não oferece nada).
+        if (msg.seat === 0 && fromId !== this.hostId) break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat >= this.knownSeatCount)) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId === this.selfId) {
           this.cb.onSeatInvite?.({ kind: 'invite', peerId: fromId, seat: msg.seat, fromName: this.peers.get(fromId)?.meta.name ?? 'Host' });
@@ -747,13 +980,28 @@ export class VoiceEngine {
           this.cb.onStageRequest?.(msg.peerId);
           break;
         }
-        if (this.stageCount() >= 15) {
+        // Sem modo manual, o host local concede sozinho só com
+        // cadeira livre e destrancada dentro do tamanho da sala
+        // (nunca a do dono) e fora do modo só-convidados para quem
+        // não tem autoridade conhecida.
+        let freeSeat: number | null = null;
+        if (!this.knownInviteOnly || this.hasKnownRoomAuthority(fromId)) {
+          for (let s = 1; s < this.knownSeatCount; s++) {
+            if (this.stageGrantOk(s, msg.peerId)) {
+              freeSeat = s;
+              break;
+            }
+          }
+        }
+        if (freeSeat === null) {
           this.sendTo(msg.peerId, { type: 'seat', peerId: msg.peerId, seat: -1 });
           break;
         }
+        p.meta.seat = freeSeat;
         p.meta.onStage = true;
-        this.reseat();
+        this.sendTo(msg.peerId, { type: 'seat', peerId: msg.peerId, seat: freeSeat });
         this.broadcastRoster();
+        this.emit();
         break;
       }
     }
@@ -846,6 +1094,7 @@ export class VoiceEngine {
   }
 
   sendCustom(data: RoomCustomMessage): void {
+    this.trackRoomState(data);
     this.broadcast({ type: 'custom', data });
     this.cb.onCustom?.(data, this.profile.uid);
   }
@@ -921,6 +1170,7 @@ export class VoiceEngine {
       this.reseat();
       this.broadcastRoster();
     } else {
+      this.mySeatRequestPending = true;
       this.sendTo(this.hostId, { type: 'stage-request', peerId: this.selfId });
     }
     // Reabre as chamadas de mídia com o stream: as antigas foram
@@ -1045,6 +1295,7 @@ export class VoiceEngine {
   enterStage(): void {
     const self = this.peers.get(this.selfId);
     if (!self || self.meta.onStage) return;
+    this.mySeatRequestPending = false;
     self.meta.onStage = true;
     self.meta.micOn = !this.forceMuted;
     self.meta.entryEffect = loadAccessories().equipped['entry'];
@@ -1069,6 +1320,7 @@ export class VoiceEngine {
 
   /** Desce do palco para a plateia: desliga mic e libera a mídia. */
   leaveStage(): void {
+    this.mySeatRequestPending = false;
     const self = this.peers.get(this.selfId);
     if (!self || !self.meta.onStage) return;
     self.meta.onStage = false;
@@ -1121,6 +1373,7 @@ export class VoiceEngine {
    * O host aprova/recusa pela lista do SDK.
    */
   requestStage(): void {
+    this.mySeatRequestPending = true;
     // Dono e admins recebem o pedido; comum ignora no recebimento.
     this.broadcast({ type: 'stage-request', peerId: this.selfId });
   }

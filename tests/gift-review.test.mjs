@@ -143,12 +143,12 @@ assert.match(studio, /flyItemToSlot\(item, displayPetRef\.current/, 'voo pousa n
 assert.match(sheet, /Cristais insuficientes/, 'galeria pede cristal');
 assert.doesNotMatch(sheet, /Ouros insuficientes/, 'galeria não pede ouro');
 assert.match(room, /onCrystalsChange\(balanceNow - total \+ luckyPaid\)/, 'presente debita cristal do saldo fresco');
-assert.match(studio, /spendGold\(price\)/, 'estúdio do pet debita ouro');
+assert.match(studio, /const confirmBuy[\s\S]*?spendGold\(price,/, 'estúdio do pet debita ouro só após confirmação');
 const shop = read('src/components/EuPanels.tsx');
 assert.match(shop, /petGold \? spendGold\(price, label\) : spendCrystals\(price, label\)/, 'loja: pet ouro, resto cristal');
 const backpack = read('src/components/AccessoriesPanel.tsx');
 assert.match(backpack, /frameRenewalGoldFor/, 'renovação de moldura em ouro');
-assert.match(read('src/lib/social.ts'), /category !== 'frame'/, 'moldura expirada fica na mochila');
+assert.match(read('src/lib/social.ts'), /category !== 'frame' && category !== 'entry'/, 'moldura e entrada expiradas ficam na mochila');
 
 assert.match(sheet, /\{ id: 'popular', label: 'Popular', match: \(\) => true \}/, 'Popular mostra todos');
 assert.match(sheet, /label: 'Exclusivo', match: \(g\) => g\.categories\.includes\('exclusivos'\)/, 'Exclusivo só exclusivos');

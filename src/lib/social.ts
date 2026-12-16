@@ -1095,9 +1095,9 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
     if (expires[key] > now) continue;
     const [category, id] = key.split(':');
     if (!category || !id) continue;
-    // Moldura expirada FICA na mochila (Gabriel, 2026-12-14): ela só
-    // desequipa e pode ser renovada com ouro. O resto vencido sai.
-    if (category !== 'frame') {
+    // Moldura e entrada expiradas FICAM na mochila (check-up lote 3):
+    // só desequipa e pode ser renovada com ouro. O resto vencido sai.
+    if (category !== 'frame' && category !== 'entry') {
       const list = owned[category] ?? [];
       if (list.includes(id)) {
         owned[category] = list.filter((x) => x !== id);
@@ -1199,7 +1199,7 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
     const item = findAccessory(category, id);
     const uid = loadSessionProfile()?.uid;
     const expired =
-      category === 'frame' &&
+      (category === 'frame' || category === 'entry') &&
       s.expires?.[expiryKey(category, id)] !== undefined &&
       s.expires[expiryKey(category, id)] <= Date.now();
     const canWear =

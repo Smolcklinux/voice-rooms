@@ -76,7 +76,7 @@ assert.equal(canModerateTarget(ADMIN, ADMIN, auth), false, 'ninguém se modera p
 // Todas as camadas conferem o alvo protegido.
 assert.match(sdk, /canModerateTarget\(this\.opts\.profile\.uid, uid, this\.authority\(\)\)/, 'SDK confere alvo');
 assert.match(lk, /canModerateTarget\(senderUid, this\.profile\.uid, this\.authority\(\)\)/, 'LiveKit confere alvo no recebimento');
-assert.match(voice, /canModerateTarget\(this\.senderUid\(fromId\), this\.profile\.uid, this\.authority\(\)\)/, 'PeerJS confere alvo no recebimento');
+assert.match(voice, /senderCanModerateTarget\(fromId, this\.profile\.uid\)/, 'PeerJS confere alvo no recebimento');
 assert.match(guard, /hostProtected/, 'wireGuard protege o dono em mute/blacklist');
 assert.match(room, /canModerateUid\(p\.meta\.uid\)/, 'tela esconde ação contra protegido');
 assert.match(room, /Admin não bane o dono da sala; ninguém bane o UID 1/, 'banir protege dono/UID 1');

@@ -7,8 +7,8 @@ import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
 import { canModerateRoom, canModerateTarget, type RoomAuthority } from '../roomModeration';
 import { isAppOwner, OWNER_UID } from '../staff';
-import { GiftComboAggregator, GiftWireGuard, cleanText, isValidUid, safeColor, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
-import { sanitizeFrameForUid } from '../accessories';
+import { GiftComboAggregator, GiftWireGuard, isValidUid, safeColor, safeDisplayName, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
+import { sanitizeFrameForUid, sanitizeRemoteFrameForUid } from '../accessories';
 import type { LeaderboardEntry, PeerState } from '../voice';
 import { fetchLiveKitToken, requestStagePermission } from './tokens';
 import type { TokenFailureReason } from './tokens';
@@ -100,6 +100,35 @@ export class LiveKitEngine implements MediaEngine {
     return canModerateTarget(this.profile.uid, targetUid, this.authority());
   }
 
+  /**
+   * Aprende cadeado/tamanho da sala só de quem pode moderar (ou da
+   * minha própria ação moderando localmente), para conferir
+   * concessão de palco contra o estado local conhecido.
+   */
+  private trackRoomState(msg: RoomCustomMessage, senderUid?: string): void {
+    const mine = senderUid === undefined;
+    const authorized = mine
+      ? this.isHost || this.adminUids.has(this.profile.uid) || isAppOwner(this.profile.uid)
+      : this.senderCanModerate(senderUid);
+    if (!authorized) return;
+    if (msg.kind === 'locked-seats') {
+      this.knownLockedSeats = new Set(msg.seats.filter((s) => s >= 0 && s <= 14));
+    } else if (msg.kind === 'seat-count') {
+      const fromHost = mine ? this.isHost : senderUid === this.hostUid;
+      if (fromHost && [4, 8, 12, 15].includes(msg.count)) this.knownSeatCount = msg.count;
+    }
+  }
+
+  /** Cadeira concedida está livre, destrancada e dentro da sala? */
+  private stageSeatGrantOk(seat: number, targetIdentity: string): boolean {
+    if (!Number.isInteger(seat) || seat < 0 || seat >= this.knownSeatCount) return false;
+    if (this.knownLockedSeats.has(seat)) return false;
+    for (const [identity, taken] of this.seatByUid) {
+      if (identity !== targetIdentity && taken === seat) return false;
+    }
+    return true;
+  }
+
   private room: Room | null = null;
   private selfIdentity = '';
   private destroyed = false;
@@ -121,6 +150,9 @@ export class LiveKitEngine implements MediaEngine {
   private streams = new Map<string, MediaStream>();
   private speakingHandlers = new Map<string, () => void>();
   private levelTimer: ReturnType<typeof setInterval> | null = null;
+  /** Estado local conhecido (cadeado/tamanho) p/ conferir concessão de palco. */
+  private knownLockedSeats = new Set<number>();
+  private knownSeatCount = 15;
   private giftGuard = new GiftWireGuard();
   private giftAggregator = new GiftComboAggregator();
   private giftFlushTimer: ReturnType<typeof setTimeout> | null = null;
@@ -410,6 +442,7 @@ export class LiveKitEngine implements MediaEngine {
   }
 
   sendCustom(data: RoomCustomMessage): void {
+    this.trackRoomState(data);
     void this.publishWire({ type: 'custom', data });
     this.cb.onCustom?.(data, this.profile.uid);
   }
@@ -607,7 +640,10 @@ export class LiveKitEngine implements MediaEngine {
         const stateKind = kind === 'pk-state' || kind === 'ludo-state' || kind === 'cinema-state';
         if (!this.wireRateOk(sender.identity, stateKind ? 'custom-state' : 'custom', stateKind ? 120 : 30, 10_000)) break;
         const cleanCustom = sanitizeCustomMessage(msg.data, senderUid, senderMeta.name, this.authority());
-        if (cleanCustom) this.cb.onCustom?.(cleanCustom, senderUid);
+        if (cleanCustom) {
+          this.trackRoomState(cleanCustom, senderUid);
+          this.cb.onCustom?.(cleanCustom, senderUid);
+        }
         break;
       }
       case 'mute': {
@@ -639,9 +675,15 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat': {
+        // Identidade LiveKit vem do token assinado: dono/admin/UID 1
+        // aqui são de verdade. Mesmo assim a concessão é conferida
+        // contra o estado local e, para mim, quem senta de verdade
+        // é o SeatStore (pedido correspondente + remetente +
+        // cadeira livre/destrancada — item 36).
         if (!this.senderCanModerate(senderUid)) break;
         if (!Number.isInteger(msg.seat) || msg.seat < -2 || msg.seat > 14) break;
         const targetUid = String(msg.peerId).replace(/^fallou-/, '');
+        if (!isValidUid(targetUid) || msg.peerId !== `fallou-${targetUid}`) break;
         if (msg.seat === -2) {
           // Cadeira limpa pelo moderador (desceu/expulso/trancou a
           // cadeira ocupada): some do palco na tela de todo mundo.
@@ -649,6 +691,7 @@ export class LiveKitEngine implements MediaEngine {
           if (isAppOwner(targetUid)) break;
           if (this.hostUid && targetUid === this.hostUid && senderUid !== OWNER_UID) break;
           this.seatByUid.delete(msg.peerId);
+          this.cb.onSeatSignal?.({ type: 'seat-cleared', uid: targetUid, senderUid });
           if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
             this.leaveStage();
             this.cb.onRemovedFromStage?.();
@@ -657,16 +700,31 @@ export class LiveKitEngine implements MediaEngine {
           break;
         }
         if (msg.seat === -1) {
+          // Negação vai ao SeatStore: só vira aviso com pedido meu
+          // correspondente e remetente com autoridade conhecida.
           // O UID 1 nunca é negado — ele sobe direto, sem aprovação.
-          if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) this.cb.onStageDenied();
+          if (msg.peerId === this.selfIdentity && !isAppOwner(this.profile.uid)) {
+            this.cb.onSeatSignal?.({ type: 'seat-denied', uid: this.profile.uid, senderUid });
+          }
           break;
         }
         // Ninguém move o UID 1 nem o dono da sala de cadeira por
         // mensagem (só o UID 1 mexe no dono; o dono senta sozinho).
         if (isAppOwner(targetUid) && senderUid !== OWNER_UID) break;
         if (this.hostUid && targetUid === this.hostUid && senderUid !== OWNER_UID && senderUid !== targetUid) break;
+        // Cadeira do dono só para o dono; cadeira livre, destrancada
+        // e dentro do tamanho conhecido da sala.
+        if (msg.seat === 0 && targetUid !== this.hostUid) break;
+        if (!this.stageSeatGrantOk(msg.seat, msg.peerId)) break;
         this.seatByUid.set(msg.peerId, msg.seat);
-        if (msg.peerId === this.selfIdentity) this.cb.onSeatGranted?.(msg.seat);
+        if (msg.peerId === this.selfIdentity) {
+          this.cb.onSeatSignal?.({
+            type: 'seat-approved',
+            uid: this.profile.uid,
+            seat: msg.seat,
+            senderUid,
+          });
+        }
         this.emit();
         break;
       }
@@ -675,6 +733,7 @@ export class LiveKitEngine implements MediaEngine {
         const meta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-request',
+          senderUid: meta.uid,
           uid: meta.uid,
           name: meta.name,
           avatarUrl: meta.avatarUrl,
@@ -688,10 +747,11 @@ export class LiveKitEngine implements MediaEngine {
         if (msg.seat === 0 && !fromHost && senderUid !== '1') break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId !== this.selfIdentity) break;
-        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat > 14)) break;
+        if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat >= this.knownSeatCount)) break;
         const hostMeta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-invite',
+          senderUid,
           uid: this.profile.uid,
           name: this.profile.name,
           avatarUrl: this.profile.avatarUrl,
@@ -707,9 +767,9 @@ export class LiveKitEngine implements MediaEngine {
         if ((!this.isHost && !this.adminUids.has(this.profile.uid) && !isAppOwner(this.profile.uid)) || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         if (msg.accepted) {
-          this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: meta.uid, seat: null });
+          this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: meta.uid, seat: null, senderUid: meta.uid });
         } else {
-          this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: meta.uid });
+          this.cb.onSeatSignal?.({ type: 'seat-invite-declined', uid: meta.uid, senderUid: meta.uid });
         }
         break;
       }
@@ -719,6 +779,7 @@ export class LiveKitEngine implements MediaEngine {
         this.cb.onSeatSignal?.({
           type: 'seat-invite-cancelled',
           uid: this.profile.uid,
+          senderUid,
         });
         break;
       }
@@ -764,7 +825,9 @@ export class LiveKitEngine implements MediaEngine {
     const meta = this.parseMeta(p);
     // UID vem da identidade do token, nunca do metadata alegado.
     const uid = p.identity.replace(/^fallou-/, '');
-    const name = cleanText(p.name, 20, `UID ${uid}`);
+    // Nome "Fallou Oficial" só do UID 0/1 (item 37): usuário comum
+    // com esse nome no token aparece como "Usuário", nunca oficial.
+    const name = safeDisplayName(p.name, uid, 20);
     const micPub = p.getTrackPublication(Track.Source.Microphone);
     const onStage = micPub !== undefined;
     const assigned = this.seatByUid.get(p.identity);
@@ -794,12 +857,17 @@ export class LiveKitEngine implements MediaEngine {
       // nenhum 'look' (ex.: participante que entrou antes de mim). Um
       // 'look' sem moldura significa "removeu a moldura" — não volta
       // para o meta do token.
-      frame: sanitizeFrameForUid(
-        uid,
+      // Minha moldura é a equipada neste aparelho (posse local);
+      // a dos outros é declaração remota sem prova: só moldura
+      // comum, Oficial só no UID 1, painel/boas-vindas recusadas
+      // na exibição (sanitizeRemoteFrameForUid, item 37).
+      frame:
         p.identity === this.selfIdentity
-          ? loadAccessories().equipped['frame']
-          : (hasLiveLook ? liveLook.frame : (meta.frame ?? undefined)),
-      ),
+          ? sanitizeFrameForUid(uid, loadAccessories().equipped['frame'])
+          : sanitizeRemoteFrameForUid(
+              uid,
+              hasLiveLook ? liveLook.frame : (meta.frame ?? undefined),
+            ),
       bubble:
         p.identity === this.selfIdentity
           ? loadAccessories().equipped['bubble']
@@ -876,14 +944,14 @@ export class LiveKitEngine implements MediaEngine {
       // Quem acabou de entrar não viu meus 'look' anteriores — reenvio meu
       // visual atual para ele (e ele faz o mesmo comigo ao conectar).
       this.publishLook();
-      this.pushSystem(`${cleanText(p.name, 20, 'Alguém')} entrou na sala`);
+      this.pushSystem(`${safeDisplayName(p.name, p.identity.replace(/^fallou-/, ''), 20)} entrou na sala`);
       this.emit();
     });
     room.on(RoomEvent.ParticipantDisconnected, (p: RemoteParticipant) => {
       this.detachSpeaking(p);
       this.streams.delete(p.identity);
       this.lookByPeerId.delete(p.identity);
-      this.pushSystem(`${cleanText(p.name, 20, 'Alguém')} saiu da sala`);
+      this.pushSystem(`${safeDisplayName(p.name, p.identity.replace(/^fallou-/, ''), 20)} saiu da sala`);
       this.emit();
     });
     room.on(RoomEvent.TrackSubscribed, (_track, _pub, p: Participant) => {

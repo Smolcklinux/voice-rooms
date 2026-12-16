@@ -12,7 +12,6 @@ import {
 } from '../lib/accessories';
 import {
   expiryKey,
-  isOwned,
   loadAccessories,
   loadWallet,
   ownAccessory,
@@ -62,8 +61,10 @@ export default function AccessoriesPanel({
     const next = refreshUnlockedAccessories(cycleDone, current, profile.uid);
     if (next !== current) {
       saveAccessories(next);
-      setState(next);
     }
+    // Item com prazo vencido (moldura ou entrada) não fica vestido:
+    // a carga já desequipa o vencido, então a tela relê o estado.
+    setState(loadAccessories());
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -71,14 +72,18 @@ export default function AccessoriesPanel({
   const category = ACCESSORY_CATEGORIES.find((c) => c.id === tab) ?? ACCESSORY_CATEGORIES[0];
 
   // Mochila: só o que o usuário já tem. O que ele não tem fica na Loja.
-  const ownedItems = category.items.filter((item) => isOwned(tab, item.id));
+  // Posse vem do estado do painel (não relê a carga a cada render):
+  // assim o item que vence com a mochila aberta continua no cartão
+  // como expirado, com o renovar, igual à moldura.
+  const ownedItems = category.items.filter((item) => (state.owned[tab] ?? []).includes(item.id));
 
   const [renewDays, setRenewDays] = useState<Record<string, number>>({});
   const [gold, setGold] = useState(() => loadWallet().gold);
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
 
-  /** Renova moldura expirada pagando OURO (Gabriel, 2026-12-14). */
+  /** Renova item com prazo expirado (moldura ou entrada) pagando OURO
+   * (regra da moldura, Gabriel, 2026-12-14, aplicada à entrada). */
   const renew = (item: AccessoryItem) => {
     const days = renewDays[item.id] ?? 7;
     const price = frameRenewalGoldFor(item, days);
@@ -86,18 +91,34 @@ export default function AccessoriesPanel({
       showToast(`Ouros insuficientes para renovar ${item.name} (${price} ouros). Ganhe ouros nas tarefas e metas da sala.`);
       return;
     }
-    const current = state.expires?.[expiryKey('frame', item.id)] ?? 0;
+    const current = state.expires?.[expiryKey(tab, item.id)] ?? 0;
     const newExpiry = Math.max(Date.now(), current) + days * 86_400_000;
-    ownAccessory('frame', item.id, newExpiry);
+    ownAccessory(tab, item.id, newExpiry);
     setGold(loadWallet().gold);
     setState(loadAccessories());
     setGlowId(item.id);
     window.setTimeout(() => setGlowId(''), 1000);
-    showToast(`${item.name} renovada por ${days} ${days === 1 ? 'dia' : 'dias'} com ${price} ouros, válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}. Toque para vestir.`);
-    setParty(celebration('gold', 'Moldura renovada!', `${item.name} válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`));
+    const kindLabel = tab === 'entry' ? 'Entrada' : 'Moldura';
+    showToast(`${kindLabel} renovada: ${item.name} por ${days} ${days === 1 ? 'dia' : 'dias'} com ${price} ouros, válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}. Toque para vestir.`);
+    setParty(celebration('gold', `${kindLabel} renovada!`, `${item.name} válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`));
   };
 
   const tap = (item: AccessoryItem) => {
+    const expAt = state.expires?.[expiryKey(tab, item.id)];
+    if (isTimedCategory(tab) && expAt !== undefined && expAt <= Date.now()) {
+      if (state.equipped[tab] === item.id) {
+        // Expirou vestido: retira na hora (a carga já desequipa o
+        // vencido; aqui a tela acompanha sem apagar o cartão, para
+        // a pessoa poder renovar logo abaixo).
+        const cleaned = toggleEquip(tab, item.id);
+        setState((cur) => ({ ...cur, equipped: cleaned.equipped }));
+        void syncEquippedLook(profile.uid, cleaned.equipped['frame'], cleaned.equipped['bubble']);
+        showToast(`${item.name} expirou e foi removido. Renove com ouros para vestir de novo.`);
+      } else {
+        showToast(`${item.name} expirou. Renove com ouros para vestir de novo.`);
+      }
+      return;
+    }
     const next = toggleEquip(tab, item.id);
     setState(next);
     // Nuvem: moldura/balão (015) e pet vestido (040) aparecem nos
@@ -168,7 +189,7 @@ export default function AccessoriesPanel({
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               Itens de nível se coletam na aba de Nível; completando o ciclo de tarefas (60 corações em 3
               dias) ou comprando na loja com cristais. A loja é simulada: nenhum pagamento real acontece.
-              Molduras e efeitos de entrada têm prazo. Moldura expirada fica na mochila e pode ser renovada com ouros; efeito de entrada expirado some.
+              Molduras e efeitos de entrada têm prazo. Item expirado não pode ser vestido até ser renovado com ouros aqui na mochila ou comprado de novo na loja.
             </p>
             <h2 className="mt-4 font-semibold text-paper">Como visto e removo?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
@@ -193,12 +214,12 @@ export default function AccessoriesPanel({
                 ? (state.petEquipped ?? []).includes(item.id)
                 : state.equipped[tab] === item.id;
               const expAt = state.expires?.[expiryKey(tab, item.id)];
-              const expired = tab === 'frame' && expAt !== undefined && expAt <= Date.now();
+              const expired = isTimedCategory(tab) && expAt !== undefined && expAt <= Date.now();
               const days = renewDays[item.id] ?? 7;
               return (
                 <div
                   key={item.id}
-                  onClick={() => (expired ? showToast(`${item.name} expirou. Renove com ouros para vestir de novo.`) : tap(item))}
+                  onClick={() => tap(item)}
                   data-testid={`accessory-${item.id}`}
                   className={`shop-card relative cursor-pointer p-4 ring-1 active:scale-95 ${
                     equipped ? 'shop-card-selected ring-solargold' : 'ring-paper/10'

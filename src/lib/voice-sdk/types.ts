@@ -166,16 +166,25 @@ export interface VoiceSdkOptions {
   cb: SdkCallbacks;
 }
 
-/** Sinais de assento pelo canal de dados do motor (salas só locais). */
+/**
+ * Sinais de assento pelo canal de dados do motor (salas só locais).
+ * `senderUid` é a identidade de quem mandou o sinal, derivada pelo
+ * motor da conexão/token — nunca do corpo da mensagem. O SeatStore
+ * recusa sinal com poder (aprovado/negado/limpo/cancelado/aceito/
+ * recusado) sem `senderUid` ou com remetente sem autoridade/pedido
+ * correspondente (check-up 2026-12-16 item 36). O campo é opcional
+ * no tipo só porque motores antigos montavam o sinal sem ele; sem
+ * ele, o sinal não concede nada.
+ */
 export type SeatSignal =
-  | { type: 'seat-request'; uid: string; name: string; avatarUrl?: string; color: string }
-  | { type: 'seat-approved'; uid: string; seat: number }
-  | { type: 'seat-denied'; uid: string }
-  | { type: 'seat-invite'; uid: string; name: string; avatarUrl?: string; color: string; seat: number | null; fromUid: string; fromName: string }
-  | { type: 'seat-invite-accepted'; uid: string; seat: number | null }
-  | { type: 'seat-invite-declined'; uid: string }
-  | { type: 'seat-invite-cancelled'; uid: string }
-  | { type: 'seat-cleared'; uid: string };
+  | { type: 'seat-request'; uid: string; name: string; avatarUrl?: string; color: string; senderUid?: string }
+  | { type: 'seat-approved'; uid: string; seat: number; senderUid?: string }
+  | { type: 'seat-denied'; uid: string; senderUid?: string }
+  | { type: 'seat-invite'; uid: string; name: string; avatarUrl?: string; color: string; seat: number | null; fromUid: string; fromName: string; senderUid?: string }
+  | { type: 'seat-invite-accepted'; uid: string; seat: number | null; senderUid?: string }
+  | { type: 'seat-invite-declined'; uid: string; senderUid?: string }
+  | { type: 'seat-invite-cancelled'; uid: string; senderUid?: string }
+  | { type: 'seat-cleared'; uid: string; senderUid?: string };
 
 /** Callbacks que um motor de mídia entrega ao SDK. */
 export interface MediaEngineCallbacks {

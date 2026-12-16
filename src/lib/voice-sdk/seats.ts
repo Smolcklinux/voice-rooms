@@ -1,5 +1,5 @@
 import { getSupabase, uniqueChannelTopic } from '../supabase';
-import { canInviteToSeat, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
+import { canInviteToSeat, canModerateRoom, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
 import { isAppOwner } from '../staff';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
@@ -371,6 +371,7 @@ export class SeatStore {
     }
     this.opts.sendSignal({
       type: 'seat-request',
+      senderUid: this.opts.profile.uid,
       uid: this.opts.profile.uid,
       name: this.opts.profile.name,
       avatarUrl: this.opts.profile.avatarUrl,
@@ -418,7 +419,7 @@ export class SeatStore {
     // Confirmação também pelo canal de dados do motor (o Realtime pode
     // entregar a exclusão do pedido antes da escrita do assento; sem este
     // sinal, o convidado ficava esperando e nunca subia).
-    this.opts.sendSignal({ type: 'seat-approved', uid, seat });
+    this.opts.sendSignal({ type: 'seat-approved', uid, seat, senderUid: this.opts.profile.uid });
   }
 
   /** O host recusa o pedido. */
@@ -439,7 +440,7 @@ export class SeatStore {
         }
       }
     }
-    this.opts.sendSignal({ type: 'seat-denied', uid });
+    this.opts.sendSignal({ type: 'seat-denied', uid, senderUid: this.opts.profile.uid });
   }
 
   // ---------- convite do host para a cadeira ----------
@@ -500,6 +501,7 @@ export class SeatStore {
     // Salas só locais (ou Supabase fora): o convite viaja pelo motor.
     this.opts.sendSignal({
       type: 'seat-invite',
+      senderUid: this.opts.profile.uid,
       uid: target.uid,
       name: target.name,
       avatarUrl: target.avatarUrl,
@@ -558,7 +560,7 @@ export class SeatStore {
         }
       }
     }
-    this.opts.sendSignal({ type: 'seat-invite-accepted', uid: this.opts.profile.uid, seat });
+    this.opts.sendSignal({ type: 'seat-invite-accepted', uid: this.opts.profile.uid, seat, senderUid: this.opts.profile.uid });
     await this.setMySeat(seat);
     // setMySeat só chama onGranted quando havia um pedido pendente; no
     // convite, subo direto aqui (o motor pede o microfone neste momento).
@@ -583,7 +585,7 @@ export class SeatStore {
         }
       }
     }
-    this.opts.sendSignal({ type: 'seat-invite-declined', uid: this.opts.profile.uid });
+    this.opts.sendSignal({ type: 'seat-invite-declined', uid: this.opts.profile.uid, senderUid: this.opts.profile.uid });
   }
 
   /** O host cancela um convite enviado que ainda aguarda resposta. */
@@ -604,7 +606,7 @@ export class SeatStore {
         }
       }
     }
-    this.opts.sendSignal({ type: 'seat-invite-cancelled', uid });
+    this.opts.sendSignal({ type: 'seat-invite-cancelled', uid, senderUid: this.opts.profile.uid });
   }
 
   /** Eu desço do palco (meu assento volta a ficar livre). */
@@ -747,10 +749,53 @@ export class SeatStore {
     if (changed) this.opts.onChange();
   }
 
+  /**
+   * Remetente do sinal tem autoridade conhecida nesta sala?
+   * (check-up 2026-12-16 item 36) Dono conhecido, admin nomeado
+   * conhecido ou UID 1 — identidade derivada pelo motor da
+   * conexão/token, nunca do corpo do sinal. Sem identidade do
+   * remetente, ou com autoridade desconhecida neste aparelho, o
+   * sinal com poder é recusado: preferimos não conceder palco a
+   * conceder por autodeclaração. Eu mesmo nunca aprovo/nego/cancelo
+   * o meu próprio pedido por sinal.
+   */
+  private senderHasKnownAuthority(senderUid: string | undefined): senderUid is string {
+    if (!senderUid || senderUid === this.opts.profile.uid) return false;
+    return canModerateRoom(senderUid, this.authority());
+  }
+
+  /** Cadeira concedida por sinal está livre, destrancada e na sala? */
+  private signalSeatOk(
+    seat: number,
+    senderUid: string,
+    opts?: { invitedSeat?: number | null; subjectUid?: string },
+  ): boolean {
+    if (!isStageSeat(seat)) return false;
+    if (seat >= (this.opts.seatCount?.() ?? 15)) return false;
+    // Cadeira do dono só com convite explícito para ela ou de quem
+    // pode convidar para ela (dono/UID 1).
+    if (seat === 0 && opts?.invitedSeat !== 0 && !canInviteToSeat(senderUid, 0, this.authority())) {
+      return false;
+    }
+    // Trancada só com convite explícito para aquela cadeira.
+    if (this.opts.lockedSeats().includes(seat) && opts?.invitedSeat !== seat) return false;
+    const subjectSeat = opts?.subjectUid ? this.seatByUid.get(opts.subjectUid) : undefined;
+    const occupied = new Set([...this.opts.occupiedSeats(), ...this.occupiedSeatList()]);
+    if (subjectSeat !== null && subjectSeat !== undefined) occupied.delete(subjectSeat);
+    if (occupied.has(seat)) return false;
+    return true;
+  }
+
   /** Sinal de assento recebido pelo motor (salas só locais). */
   handleSignal(msg: SeatSignal): void {
     if (msg.type === 'seat-request') {
       if (!this.opts.isHost) return;
+      // Pedido é só pedido (quem decide é o dono), mas remetente
+      // identificado diferente do pedinte é forja: descarta. Sem
+      // senderUid, o motor montou o sinal a partir do peer da
+      // conexão (PeerJS) e o uid é o desse peer.
+      if (msg.senderUid && msg.senderUid !== msg.uid) return;
+      if (msg.uid === this.opts.profile.uid) return;
       if (this.requests.some((r) => r.uid === msg.uid)) return;
       this.requests.push({
         uid: msg.uid,
@@ -766,6 +811,7 @@ export class SeatStore {
     if (msg.type === 'seat-invite') {
       // O host me convidou para uma cadeira — decido aceitar ou recusar.
       if (msg.uid !== this.opts.profile.uid) return;
+      if (msg.senderUid && msg.senderUid !== msg.fromUid) return;
       // Convite de quem comprovadamente não tem poder nem aparece
       // (a conferência final é no aceite, em acceptInvite).
       if (!inviteAuthorityOk(msg.fromUid, msg.seat, this.authority())) return;
@@ -786,8 +832,20 @@ export class SeatStore {
       return;
     }
     if (msg.type === 'seat-invite-accepted') {
-      // Dono/admin recebe: o convidado aceitou (e já subiu ou vai subir).
+      // Dono/admin recebe: o convidado aceitou (e já subiu ou vai
+      // subir). Só vale dito pelo próprio convidado e com convite
+      // meu correspondente aguardando resposta; cadeira declarada
+      // ainda precisa estar livre/destrancada (ou ser a convidada).
       if (!this.canModerateNow()) return;
+      if (!msg.senderUid || msg.senderUid !== msg.uid) return;
+      const inv = this.sentInvites.find((v) => v.uid === msg.uid);
+      if (!inv) return;
+      if (
+        msg.seat !== null &&
+        !this.signalSeatOk(msg.seat, msg.senderUid, { invitedSeat: inv.seat, subjectUid: msg.uid })
+      ) {
+        return;
+      }
       this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
       if (isStageSeat(msg.seat)) {
         this.seatByUid.set(msg.uid, msg.seat);
@@ -796,22 +854,31 @@ export class SeatStore {
       return;
     }
     if (msg.type === 'seat-invite-declined') {
+      // Recusa só do próprio convidado e com convite correspondente.
       if (!this.canModerateNow()) return;
+      if (!msg.senderUid || msg.senderUid !== msg.uid) return;
       const inv = this.sentInvites.find((v) => v.uid === msg.uid);
+      if (!inv) return;
       this.sentInvites = this.sentInvites.filter((v) => v.uid !== msg.uid);
       this.opts.onChange();
-      if (inv) this.opts.onInviteDeclined?.(inv.uid, inv.name);
+      this.opts.onInviteDeclined?.(inv.uid, inv.name);
       return;
     }
     if (msg.type === 'seat-cleared') {
-      // Descida/expulsão/lock de cadeira ocupada: a cadeira limpa para
-      // todo mundo na hora (salas só locais; com banco, o Realtime
-      // confirma). UID 1 e dono protegido nunca são limpos por sinal.
-      if (isAppOwner(msg.uid)) return;
+      // Descida/expulsão/lock de cadeira ocupada: a cadeira limpa
+      // para todo mundo na hora (salas só locais; com banco, o
+      // Realtime confirma). Só vale da própria pessoa (descida) ou
+      // de dono/admin conhecido; sem remetente, ignora. UID 1 e
+      // dono protegido nunca são limpos por sinal de terceiro.
+      if (!msg.senderUid) return;
+      const selfDescent = msg.senderUid === msg.uid;
+      if (!selfDescent && !this.senderHasKnownAuthority(msg.senderUid)) return;
+      if (isAppOwner(msg.uid) && !selfDescent) return;
       if (
         this.opts.hostUid &&
         msg.uid === this.opts.hostUid &&
-        !isAppOwner(this.opts.profile.uid)
+        !selfDescent &&
+        !isAppOwner(msg.senderUid)
       ) {
         return;
       }
@@ -827,14 +894,24 @@ export class SeatStore {
       return;
     }
     if (msg.type === 'seat-invite-cancelled') {
+      // Cancelamento só de dono/admin conhecido e com convite dele
+      // aguardando na minha tela.
       if (msg.uid !== this.opts.profile.uid) return;
-      this.invites = this.invites.filter((v) => v.uid !== msg.uid);
+      if (!this.senderHasKnownAuthority(msg.senderUid)) return;
+      if (!this.invites.some((v) => v.fromUid === msg.senderUid)) return;
+      this.invites = this.invites.filter((v) => v.fromUid !== msg.senderUid);
       this.opts.onChange();
       return;
     }
     if (msg.uid !== this.opts.profile.uid) return;
     if (msg.type === 'seat-approved') {
-      if (!isStageSeat(msg.seat)) return;
+      // Aprovação só senta com pedido meu correspondente aguardando,
+      // remetente com autoridade conhecida e cadeira livre,
+      // destrancada e dentro do tamanho da sala. Sem isso, o sinal
+      // é ignorado e continuo na plateia com o pedido de pé.
+      if (!this.myPending || this.mySeat !== null) return;
+      if (!this.senderHasKnownAuthority(msg.senderUid)) return;
+      if (!this.signalSeatOk(msg.seat, msg.senderUid, { subjectUid: msg.uid })) return;
       this.mySeat = msg.seat;
       this.resetSeatRepair();
       this.myPending = false;
@@ -843,8 +920,11 @@ export class SeatStore {
       this.opts.onGranted(msg.seat);
       return;
     }
-    // seat-denied (o UID 1 ignora: ele sobe direto, sem aprovação)
+    // seat-denied: só de dono/admin conhecido e com pedido meu
+    // correspondente (o UID 1 ignora: ele sobe direto, sem aprovação).
     if (isAppOwner(this.opts.profile.uid)) return;
+    if (!this.myPending) return;
+    if (!this.senderHasKnownAuthority(msg.senderUid)) return;
     this.myPending = false;
     this.opts.onChange();
     this.opts.onDenied();

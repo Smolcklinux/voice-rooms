@@ -395,16 +395,26 @@ export async function currentAuthEmail(): Promise<string | null> {
 /**
  * Restaura a conta de e-mail da nuvem neste aparelho (outro celular,
  * volta da confirmação ou da recuperação): mesmo UID, mesmo perfil,
- * sem criar conta nova. Null = ainda não há perfil na nuvem.
+ * sem criar conta nova. Null = ainda não há perfil na nuvem PARA ESTA
+ * SESSÃO: a restauração só vale se a sessão autenticada for a do mesmo
+ * e-mail informado — e-mail digitado de outra pessoa nunca é colado no
+ * perfil/UID da sessão atual (check-up 33).
  */
 export async function restoreEmailAccountFromCloud(
   email: string,
   password?: string,
 ): Promise<LocalAccount | null> {
   const norm = email.trim().toLowerCase();
+  if ((await currentAuthEmail()) !== norm) return null;
   const cloud = await getOwnCloudProfile(norm);
   if (!cloud) return null;
-  const existing = findAccountByEmail(norm);
+  // UID 1 é só do login Google do dono: restauração por e-mail nunca
+  // entrega o UID 1, mesmo se a linha na nuvem estiver inconsistente.
+  if (cloud.uid === '1') return null;
+  // Conta local com o mesmo e-mail mas OUTRO UID não é base nem
+  // fallback desta restauração: misturaria campos de duas contas.
+  const localByEmail = findAccountByEmail(norm);
+  const existing = localByEmail && localByEmail.uid === cloud.uid ? localByEmail : undefined;
   // Foto removida pela staff não volta pela restauração: a nuvem está
   // sem foto (lápide ativa) e o fallback para a foto local antiga era
   // um dos caminhos de "remove e a foto volta".
@@ -470,6 +480,10 @@ export async function completePendingEmailRegistration(
   password?: string,
 ): Promise<LocalAccount | null> {
   const norm = email.trim().toLowerCase();
+  // Sem sessão autenticada deste e-mail, não conclui nem restaura:
+  // tratar como sem perfil desta sessão, nunca misturar com a sessão
+  // de outra pessoa que esteja aberta no aparelho.
+  if ((await currentAuthEmail()) !== norm) return null;
   const restored = await restoreEmailAccountFromCloud(norm, password);
   if (restored) {
     clearPendingRegistration();
@@ -870,7 +884,18 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     country: account.profile.country,
     hideAge: account.profile.hideAge,
   });
-  if (!ensured?.uidChanged) return account;
+  if (!ensured) {
+    // ensureProfile não finge mais sucesso: null com nuvem configurada
+    // é falha de sincronização de verdade. A conta local continua
+    // valendo, mas a tela de acesso mostra o aviso (authWarning) em
+    // vez de a pessoa achar que o perfil já está na nuvem.
+    if (getSupabase()) {
+      account.authWarning =
+        'Não consegui sincronizar seu perfil com a nuvem agora. Confira a conexão e abra o app de novo para tentar outra vez.';
+    }
+    return account;
+  }
+  if (!ensured.uidChanged) return account;
   moveScopedUserData(account.uid, ensured.uidChanged);
   const used = new Set<string>(store.getJson<string[]>(KEYS.usedUids, []));
   used.add(ensured.uidChanged);
@@ -1092,6 +1117,9 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     // Perfil completo do próprio dono: em outro aparelho, gênero,
     // idade, pet, bio etc. voltam da nuvem e o cadastro não recomeça.
     const cloud = await getOwnCloudProfile(email);
+    // UID 1 só nasce para o e-mail do dono: perfil/local apontando
+    // UID 1 para outro e-mail Google é inconsistência, não restaura.
+    if (!isGabriel && (cloud?.uid === '1' || account?.uid === '1')) return null;
     let uid = cloud?.uid ?? account?.uid ?? null;
     if (!uid) {
       uid = await allocateUidOnline(isGabriel, email);
@@ -1243,6 +1271,11 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
     let photo: string | undefined;
     const { data } = await sb.auth.getSession();
     const user = data.session?.user;
+    // Sessão de outra pessoa aberta no aparelho não empresta foto nem
+    // perfil para esta conta: só a sessão do mesmo e-mail vale.
+    if (!user || (user.email ?? '').trim().toLowerCase() !== account.email.trim().toLowerCase()) {
+      return null;
+    }
     if (user) {
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
       photo = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;

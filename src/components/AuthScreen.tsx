@@ -89,7 +89,6 @@ export default function AuthScreen({
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState('');
 
-  const [socialProvider, setSocialProvider] = useState<AuthProvider>('google');
   const [pending, setPending] = useState<Pending>(null);
 
   const [name, setName] = useState(legacyName ?? '');
@@ -323,7 +322,7 @@ export default function AuthScreen({
       if (!res.ok) {
         if (res.reason === 'provider-disabled') {
           setGoogleError(
-            'O login com Google ainda não foi habilitado no painel do Supabase (Auth > Providers > Google). Avise o administrador.',
+            'O login com Google não está disponível agora. Tente de novo mais tarde ou use o e-mail.',
           );
         } else {
           setGoogleError('Não consegui abrir o login com Google. Tente de novo ou use o e-mail.');
@@ -339,7 +338,6 @@ export default function AuthScreen({
       return;
     }
     // Sem tela extra só de nome: o formulário de cadastro já pede o nome.
-    setSocialProvider(provider);
     setPending({ kind: 'social', provider });
     setStep('onboarding');
   };
@@ -583,13 +581,6 @@ export default function AuthScreen({
             Só o essencial para entrar. O nome e a cor do avatar podem mudar depois no perfil; o
             gênero, escolhido aqui, não pode ser alterado.
           </p>
-          {pending?.kind === 'social' && (
-            <p className="mt-2 text-xs leading-relaxed text-faint/50">
-              {socialProvider === 'apple'
-                ? 'Login com Apple ainda é local neste aparelho: o login Apple real exige conta paga de desenvolvedor e não está nesta versão.'
-                : 'Login local neste aparelho (sem Supabase configurado). Com o Supabase configurado, o login com Google é feito direto com a sua conta Google.'}
-            </p>
-          )}
 
           <label className="mt-5 block text-xs font-medium text-faint/70">Nome ou apelido</label>
           <input
@@ -672,7 +663,7 @@ export default function AuthScreen({
               </p>
             )}
             {!photo.cloudConfigured && (
-              <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
+              <p className="mt-2 text-xs text-faint/50">O envio de foto não está disponível agora. Você pode continuar sem foto.</p>
             )}
 
             <label className="mt-5 block text-xs font-medium text-faint/70">País</label>
@@ -915,7 +906,7 @@ export default function AuthScreen({
             Esqueci minha senha
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-            A senha é verificada com segurança pelo serviço de autenticação e guardada só como código de verificação (hash) — nem a equipe tem acesso a ela.
+            Sua senha é verificada com segurança — nem a equipe tem acesso a ela.
             Seu perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
           </p>
           <div className="mt-4">{acceptanceLine}</div>

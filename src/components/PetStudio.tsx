@@ -78,6 +78,10 @@ export default function PetStudio({
   const [reflying, setReflying] = useState<string[]>([]);
   const [equippedBadge, setEquippedBadge] = useState(0);
   const [toast, showToast] = useToast(3000);
+  // Item não possuído tocado, aguardando confirmação de compra:
+  // nenhum ouro sai antes de a pessoa confirmar com o preço na tela.
+  const [pendingBuy, setPendingBuy] = useState<AccessoryItem | null>(null);
+  const pendingBuyElRef = useRef<HTMLElement | null>(null);
   const petRef = useRef<HTMLDivElement>(null);
   // Fila de voos: tocar em outro item durante um voo espera a vez e
   // voa também (antes equipava na hora, sem animação nenhuma).
@@ -320,26 +324,9 @@ export default function PetStudio({
     );
   };
 
-  const tapItem = (item: AccessoryItem, el: HTMLElement) => {
-    if (pendingRef.current.has(item.id)) return; // já está voando
-    if (draft.includes(item.id)) {
-      flyItemBack(item, el);
-      toggleDraft(item);
-      showToast(`${item.name} retirado do pet.`);
-      return;
-    }
-    if (!owned.includes(item.id)) {
-      // Não tem: loja do pet é em OUROS (Gabriel, 2026-12-14) e já veste.
-      const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
-      if (gold < price || !spendGold(price)) {
-        showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
-        return;
-      }
-      ownAccessory('pet', item.id);
-      setOwned(loadAccessories().owned['pet'] ?? []);
-      setGold(loadWallet().gold);
-      showToast(`${item.name} comprado por ${price} ouros.`);
-    }
+  /** Veste um item que a pessoa já tem (ou acabou de comprar
+   * confirmado): voo até o pet e pouso no encaixe. */
+  const equipItem = (item: AccessoryItem, el: HTMLElement) => {
     pendingRef.current.add(item.id);
     // Troca no mesmo lugar do corpo: o antigo sai na decolagem, não
     // fica vestido por baixo do voo até o novo pousar.
@@ -348,6 +335,59 @@ export default function PetStudio({
       pendingRef.current.delete(item.id);
       setDraft((cur) => (cur.includes(item.id) ? cur : [...cur, item.id]));
     });
+  };
+
+  const tapItem = (item: AccessoryItem, el: HTMLElement) => {
+    if (pendingRef.current.has(item.id)) return; // já está voando
+    if (draft.includes(item.id)) {
+      flyItemBack(item, el);
+      toggleDraft(item);
+      showToast(`${item.name} retirado do pet.`);
+      return;
+    }
+    if (!owned.includes(item.id) && !isOwned('pet', item.id)) {
+      // Não tem: loja do pet é em OUROS (Gabriel, 2026-12-14), mas
+      // tocar NÃO compra na hora — pede confirmação com o preço
+      // antes de gastar. Cancelar ou fechar não gasta nada.
+      const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
+      if (price > 0 && gold < price) {
+        showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+        return;
+      }
+      if (price > 0) {
+        pendingBuyElRef.current = el;
+        setPendingBuy(item);
+        return;
+      }
+      ownAccessory('pet', item.id);
+      setOwned(loadAccessories().owned['pet'] ?? []);
+    }
+    equipItem(item, el);
+  };
+
+  /** Compra confirmada na folha: só aqui o ouro sai. Depois veste. */
+  const confirmBuy = () => {
+    const item = pendingBuy;
+    const el = pendingBuyElRef.current;
+    setPendingBuy(null);
+    pendingBuyElRef.current = null;
+    if (!item || !el) return;
+    const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
+    if (!spendGold(price, `Loja do pet: ${item.name}`)) {
+      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+      setGold(loadWallet().gold);
+      return;
+    }
+    ownAccessory('pet', item.id);
+    setOwned(loadAccessories().owned['pet'] ?? []);
+    setGold(loadWallet().gold);
+    showToast(`${item.name} comprado por ${price} ouros.`);
+    equipItem(item, el);
+  };
+
+  const cancelBuy = () => {
+    setPendingBuy(null);
+    pendingBuyElRef.current = null;
   };
 
   const save = () => {
@@ -573,7 +613,7 @@ export default function PetStudio({
               {gold.toLocaleString('pt-BR')}
               <span className="text-[11px] font-semibold text-faint">Ouros</span>
             </span>
-            <span className="text-xs font-semibold text-faint">Tocar veste, tocar de novo retira.</span>
+            <span className="text-xs font-semibold text-faint">Tocar veste, tocar de novo retira. Item que você ainda não tem pede confirmação antes de comprar.</span>
           </div>
         </section>
 
@@ -595,6 +635,50 @@ export default function PetStudio({
           Salvar e Equipar
         </button>
       </div>
+      {pendingBuy && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end justify-center bg-black/70"
+          onClick={cancelBuy}
+          data-testid="pet-studio-buy-sheet"
+        >
+          <div
+            className="w-full max-w-lg rounded-t-3xl bg-panel p-5 pb-8"
+            onClick={(e) => e.stopPropagation()}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Comprar ${pendingBuy.name}`}
+          >
+            <p className="text-base font-semibold text-paper">Comprar {pendingBuy.name}?</p>
+            <p className="mt-2 flex items-center gap-1.5 text-sm leading-relaxed text-mist/80">
+              Custa
+              <CurrencyIcon kind="gold" size={17} />
+              <span className="font-semibold text-paper">
+                {(pendingBuy.unlock.type === 'shop' ? pendingBuy.unlock.price : 0).toLocaleString('pt-BR')} ouros
+              </span>
+              — seu saldo é {gold.toLocaleString('pt-BR')} ouros.
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-mist/80">
+              A compra é feita agora e o item fica seu para sempre. Ele veste no pet aqui no
+              Estúdio; para o visual valer no app inteiro, toque em Salvar e Equipar.
+            </p>
+            <button
+              onClick={confirmBuy}
+              data-testid="pet-studio-buy-confirm"
+              className="mt-5 flex w-full items-center justify-center gap-1.5 rounded-xl bg-solargold py-3 text-sm font-semibold text-inkdeep active:scale-95"
+            >
+              <CurrencyIcon kind="gold" size={17} />
+              Comprar por {(pendingBuy.unlock.type === 'shop' ? pendingBuy.unlock.price : 0).toLocaleString('pt-BR')} ouros
+            </button>
+            <button
+              onClick={cancelBuy}
+              data-testid="pet-studio-buy-cancel"
+              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
+            >
+              Cancelar, não comprar
+            </button>
+          </div>
+        </div>
+      )}
       {toast && (
         <p className="fixed inset-x-4 bottom-6 z-[60] mx-auto max-w-md rounded-2xl bg-panel px-4 py-3 text-center text-sm font-medium text-paper shadow-2xl ring-1 ring-brand/40">
           {toast}

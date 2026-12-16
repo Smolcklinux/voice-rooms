@@ -1,5 +1,11 @@
 import type { ChatMessage, Gender, Language, Profile, RoomInfo } from './types';
-import { baseAdminPanelAccess, canManageAdminPanel, isAppOwner, type AdminPanelAccess } from './staff';
+import {
+  baseAdminPanelAccess,
+  canManageAdminPanel,
+  canonicalUid,
+  isAppOwner,
+  type AdminPanelAccess,
+} from './staff';
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { findAccessory, petItemsByIds, sanitizeFrameForUid } from './accessories';
@@ -53,6 +59,39 @@ export async function verifiedSessionEmail(): Promise<string | null> {
 function rpcMissing(error: unknown): boolean {
   const e = error as { code?: string; message?: string } | null;
   return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
+}
+
+/** Coluna de migração ainda não aplicada (update best-effort pode pular;
+ * qualquer outro erro de escrita é falha de verdade). */
+function columnMissing(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  return (
+    e?.code === 'PGRST204' ||
+    e?.code === '42703' ||
+    /could not find the .* column|column .* does not exist|schema cache/i.test(e?.message ?? '')
+  );
+}
+
+/**
+ * A sessão autenticada neste aparelho é mesmo a do e-mail informado?
+ * As RPCs de perfil próprio (migração 048) devolvem o perfil da SESSÃO,
+ * ignorando o e-mail que o chamador passou: sem esta conferência, um
+ * e-mail digitado de outra pessoa era colado no perfil/UID da sessão
+ * atual (restauração misturada). Sem sessão ou com e-mail divergente,
+ * não há perfil restaurável para aquele e-mail.
+ */
+async function sessionMatchesEmail(
+  sb: NonNullable<ReturnType<typeof getSupabase>>,
+  email: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await sb.auth.getSession();
+    if (error) return false;
+    const sessionEmail = data.session?.user?.email?.trim().toLowerCase();
+    return Boolean(sessionEmail) && sessionEmail === email.trim().toLowerCase();
+  } catch {
+    return false;
+  }
 }
 
 /* ---------------- remoção de foto pela staff (migrações 020/051) ----------------
@@ -1114,7 +1153,11 @@ export interface EnsureProfileInput {
 /**
  * Garante a linha do perfil no Supabase. Se o UID já pertencer a outro
  * e-mail (conta criada offline com UID que colidiu), devolve um UID novo
- * do servidor para a conta local ser corrigida. Null = sem Supabase/falha.
+ * do servidor para a conta local ser corrigida. Null = sem Supabase/falha
+ * DE VERDADE (insert/update recusado ou sem linha gravada): quem chama
+ * nunca recebe sucesso fingido. Campo omitido (undefined/vazio) não é
+ * gravado — o que já está no banco fica; default só vale em linha nova,
+ * pelo default da própria tabela.
  */
 export async function ensureProfile(
   input: EnsureProfileInput,
@@ -1122,10 +1165,14 @@ export async function ensureProfile(
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const uidNum = Number(input.uid);
+    // UID canônico: "01"/"1e0" não viram UID 1 por Number() (check-up 29/31).
+    const uidNum = canonicalUid(input.uid);
+    if (uidNum === null) return null;
     // Colisão de UID sem ler o e-mail gravado (migração 048 fecha a
     // coluna email): a RPC responde só sim/não. Antes da 048 (RPC
-    // inexistente), cai para a leitura antiga.
+    // inexistente), cai para a leitura antiga. Erro desconhecido na
+    // conferência = não escreve por cima de um perfil que pode ser de
+    // outra pessoa.
     if (input.email) {
       const collision = await sb.rpc('profile_uid_collision', {
         p_uid: uidNum,
@@ -1136,12 +1183,19 @@ export async function ensureProfile(
         return { uidChanged: fresh };
       }
       if (collision.error && rpcMissing(collision.error)) {
-        const { data } = await sb.from('profiles').select('email').eq('uid', uidNum).maybeSingle();
+        const { data, error } = await sb
+          .from('profiles')
+          .select('email')
+          .eq('uid', uidNum)
+          .maybeSingle();
+        if (error) return null;
         const stored = (data as { email: string | null } | null)?.email;
-        if (stored && stored !== input.email) {
+        if (stored && stored.trim().toLowerCase() !== input.email.trim().toLowerCase()) {
           const fresh = await nextUid();
           return { uidChanged: fresh };
         }
+      } else if (collision.error) {
+        return null;
       }
     }
     // photo_removed_at (migração 020) pode ainda não existir: sem a coluna,
@@ -1158,9 +1212,14 @@ export async function ensureProfile(
       .maybeSingle();
     if (!withPhoto.error) {
       row = withPhoto.data as typeof row;
-    } else {
-      const { data } = await sb.from('profiles').select('uid').eq('uid', uidNum).maybeSingle();
+    } else if (columnMissing(withPhoto.error)) {
+      const { data, error } = await sb.from('profiles').select('uid').eq('uid', uidNum).maybeSingle();
+      // Sem confirmar se a linha existe, não chuta insert (duplicaria ou
+      // sobrescreveria): falha honesta, o próximo sync tenta de novo.
+      if (error) return null;
       row = data ? {} : null;
+    } else {
+      return null;
     }
     // Remoção de foto pela staff ainda não aplicada neste aparelho: o
     // boot NÃO pode mandar a foto local de volta para a nuvem.
@@ -1172,54 +1231,94 @@ export async function ensureProfile(
       removedAt > 0 &&
       !row?.avatar_url &&
       (!Array.isArray(row?.cover_photos) || row.cover_photos.length === 0);
-    const fields = {
-      display_name: input.name,
-      email: input.email || null,
-      age_range: input.ageRange ?? null,
-      interests: input.interests ?? [],
-      language: LANG_TO_LABEL[input.language ?? 'pt-BR'],
-      vibe: input.vibe ?? 'Descontraída',
-      avatar_color: input.avatarColor,
-      is_admin: input.isAdmin ?? false,
-      provider: input.provider,
-      // Foto: só sobrescreve quando o chamador trouxe uma. Sem foto no
-      // perfil local, a foto que já estiver na nuvem é preservada — antes
-      // o boot apagava avatar_url com null e a foto sumia de todo o app.
-      ...(input.avatarUrl !== undefined && !photoRemovalActive
-        ? { avatar_url: input.avatarUrl }
-        : {}),
-    };
-    if (row) {
-      const { error } = await sb.from('profiles').update(fields).eq('uid', uidNum);
-      if (error) console.error('ensureProfile: update do perfil recusado', error.message);
-    } else {
-      const { error } = await sb.from('profiles').insert({
-        uid: uidNum,
-        coins: 1000,
-        xp: 0,
-        level: 1,
-        avatar_url: input.avatarUrl ?? null,
-        ...fields,
-      });
-      // Sem isto, INSERT recusado (ex.: UID 1 bloqueado pela trava antes
-      // da migração 038) sumia em silêncio e o painel quebrava depois.
-      if (error) console.error('ensureProfile: insert do perfil recusado', error.message);
+    // Só grava o que o chamador informou: campo omitido/vazio NÃO vira
+    // null/false/[] por cima do banco (antes todo sync apagava e-mail,
+    // interesses e is_admin de quem não trazia esses campos). Em linha
+    // nova, o omitido cai no default da tabela.
+    const fields: Record<string, unknown> = {};
+    if (input.name?.trim()) fields.display_name = input.name;
+    if (input.email?.trim()) fields.email = input.email.trim().toLowerCase();
+    if (input.ageRange !== undefined) fields.age_range = input.ageRange;
+    if (input.interests !== undefined) fields.interests = input.interests;
+    if (input.language !== undefined) fields.language = LANG_TO_LABEL[input.language];
+    if (input.vibe?.trim()) fields.vibe = input.vibe;
+    if (input.avatarColor?.trim()) fields.avatar_color = input.avatarColor;
+    // is_admin segue a faixa do UID: omitido preserva o banco, e um
+    // false perdido no sync nunca rebaixa UID 1–50 nem um true perdido
+    // promove usuário comum.
+    if (input.isAdmin !== undefined && input.isAdmin === (uidNum >= 1 && uidNum <= 50)) {
+      fields.is_admin = input.isAdmin;
     }
-    // Gênero em chamada separada e best-effort: se a coluna ainda não
-    // existe no banco (a coluna gender vai na migração 003_block.sql), nada quebra.
-    if (input.gender) {
-      try {
-        await sb.from('profiles').update({ gender: input.gender }).eq('uid', uidNum);
-      } catch {
-        // ignora — o perfil local continua valendo
+    if (input.provider?.trim()) fields.provider = input.provider;
+    // Foto: só sobrescreve quando o chamador trouxe uma. Sem foto no
+    // perfil local, a foto que já estiver na nuvem é preservada — antes
+    // o boot apagava avatar_url com null e a foto sumia de todo o app.
+    if (input.avatarUrl !== undefined && !photoRemovalActive) {
+      fields.avatar_url = input.avatarUrl;
+    }
+    if (row) {
+      if (Object.keys(fields).length > 0) {
+        const { data, error } = await sb
+          .from('profiles')
+          .update(fields)
+          .eq('uid', uidNum)
+          .select('uid');
+        // Erro ou 0 linhas (RLS barrou sem erro): falha de verdade,
+        // nunca { uidChanged: null } fingindo que sincronizou.
+        if (error || !data || data.length === 0) {
+          if (error) console.error('ensureProfile: update do perfil recusado', error.message);
+          return null;
+        }
+      }
+    } else {
+      const { data, error } = await sb
+        .from('profiles')
+        .insert({
+          uid: uidNum,
+          coins: 1000,
+          xp: 0,
+          level: 1,
+          // Linha nova de staff já nasce admin pela faixa do UID.
+          is_admin: uidNum >= 1 && uidNum <= 50,
+          ...fields,
+        })
+        .select('uid');
+      // INSERT recusado (ex.: UID 1 bloqueado pela trava antes da
+      // migração 038) não some mais em silêncio nem finge sucesso.
+      if (error || !data || data.length === 0) {
+        if (error) console.error('ensureProfile: insert do perfil recusado', error.message);
+        return null;
       }
     }
-    // Idade em chamada separada e best-effort (coluna age, migração 008).
+    // Updates secundários (colunas de migrações separadas): coluna que
+    // ainda não existe é pulada sem quebrar; qualquer outro erro é
+    // falha de verdade e o retorno final vira null (o perfil local
+    // continua valendo e o próximo sync tenta de novo).
+    let secondaryFailed = false;
+    const noteSecondary = (label: string, error: unknown, data?: unknown[] | null) => {
+      if (error && columnMissing(error)) return;
+      if (!error && data && data.length > 0) return;
+      if (error) {
+        console.error(`ensureProfile: update de ${label} recusado`, (error as { message?: string }).message);
+      }
+      secondaryFailed = true;
+    };
+    // Gênero em chamada separada (coluna gender, migração 003_block.sql).
+    if (input.gender) {
+      try {
+        const { data, error } = await sb.from('profiles').update({ gender: input.gender }).eq('uid', uidNum).select('uid');
+        noteSecondary('gênero', error, data);
+      } catch {
+        secondaryFailed = true;
+      }
+    }
+    // Idade em chamada separada (coluna age, migração 008).
     if (input.age != null) {
       try {
-        await sb.from('profiles').update({ age: input.age }).eq('uid', uidNum);
+        const { data, error } = await sb.from('profiles').update({ age: input.age }).eq('uid', uidNum).select('uid');
+        noteSecondary('idade', error, data);
       } catch {
-        // ignora — o perfil local continua valendo
+        secondaryFailed = true;
       }
     }
     // Capa/assinatura/tags em chamada separada e best-effort (colunas
@@ -1236,10 +1335,11 @@ export async function ensureProfile(
       if (input.bio !== undefined) extraFields.bio = input.bio;
       if (input.tags !== undefined) extraFields.tags = input.tags;
       if (Object.keys(extraFields).length > 0) {
-        await sb.from('profiles').update(extraFields).eq('uid', uidNum);
+        const { data, error } = await sb.from('profiles').update(extraFields).eq('uid', uidNum).select('uid');
+        noteSecondary('capa/assinatura/tags', error, data);
       }
     } catch {
-      // ignora — o perfil local continua valendo
+      secondaryFailed = true;
     }
     // Pet/nascimento/país/idade oculta + visual vestido, só quando o
     // chamador trouxe o dado: undefined não apaga a nuvem.
@@ -1250,30 +1350,43 @@ export async function ensureProfile(
       if (input.country !== undefined) reg.country = input.country;
       if (input.hideAge !== undefined) reg.hide_age = input.hideAge;
       if (Object.keys(reg).length > 0) {
-        await sb.from('profiles').update(reg).eq('uid', uidNum);
+        const { data, error } = await sb.from('profiles').update(reg).eq('uid', uidNum).select('uid');
+        noteSecondary('pet/nascimento/país', error, data);
       }
-    } catch { /* ignora */ }
+    } catch {
+      secondaryFailed = true;
+    }
     if (input.frameId !== undefined || input.bubbleId !== undefined) {
       try {
         const look: Record<string, unknown> = {};
         if (input.frameId !== undefined) look.equipped_frame = sanitizeFrameForUid(input.uid, input.frameId) ?? null;
         if (input.bubbleId !== undefined) look.equipped_bubble = input.bubbleId;
-        await sb.from('profiles').update(look).eq('uid', uidNum);
-      } catch { /* ignora */ }
+        const { data, error } = await sb.from('profiles').update(look).eq('uid', uidNum).select('uid');
+        noteSecondary('visual vestido', error, data);
+      } catch {
+        secondaryFailed = true;
+      }
     }
-    return { uidChanged: null };
+    return secondaryFailed ? null : { uidChanged: null };
   } catch {
     return null;
   }
 }
 
-/** Perfil na nuvem pelo e-mail (para o login Google reutilizar o UID existente). */
+/**
+ * Perfil na nuvem do PRÓPRIO dono (para o login reutilizar o UID
+ * existente). Só vale com sessão autenticada do MESMO e-mail informado:
+ * a RPC devolve o perfil da sessão, então e-mail informado divergente
+ * (ou sem sessão) é tratado como "sem perfil desta sessão" — nunca
+ * cola o perfil de uma sessão no e-mail de outra pessoa.
+ */
 export async function getProfileByEmail(
   email: string,
 ): Promise<{ uid: string; name: string; avatarUrl?: string } | null> {
   const sb = getSupabase();
   if (!sb || !email) return null;
   try {
+    if (!(await sessionMatchesEmail(sb, email))) return null;
     // Migração 048: e-mail de perfil não é mais legível nem filtrável com
     // a anon key. A RPC devolve o perfil do e-mail CONFIRMADO da sessão
     // (login Google) — é o único uso legítimo desta busca.
@@ -1335,6 +1448,10 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
   if (!sb || !email) return null;
   const norm = email.trim().toLowerCase();
   try {
+    // A RPC devolve o perfil da SESSÃO, não do e-mail informado: se a
+    // sessão autenticada não é a desse e-mail, não restaura nada (o
+    // perfil de outra sessão nunca é misturado com este e-mail).
+    if (!(await sessionMatchesEmail(sb, norm))) return null;
     // Migração 048: email/birth_date/terms não são mais legíveis direto.
     // A RPC devolve o perfil completo do e-mail confirmado da sessão.
     let row: Record<string, unknown> | null = null;
@@ -1367,6 +1484,15 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       return null;
     }
     if (!row) return null;
+    // Se a linha trouxer o e-mail gravado e ele divergir do informado/
+    // da sessão, descarta: restauração misturada nunca vale.
+    if (
+      typeof row.email === 'string' &&
+      row.email.trim() &&
+      row.email.trim().toLowerCase() !== norm
+    ) {
+      return null;
+    }
     const str = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
     const arr = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : undefined);
     return {
@@ -2839,25 +2965,62 @@ export async function listMomentsByUserOnCloud(
 }
 
 /**
- * Remove um post do Momento (soft-delete, migração 020): marca hidden e
- * ele some do feed para todo mundo, com curtidas/comentários junto da
- * exibição. Não apaga a linha — a migração 019 tirou o DELETE de
- * propósito e o soft-delete é reversível. False = sem migração/falha/já
- * removido.
+ * Quem pode ocultar/restaurar um Momento (conferido NA FUNÇÃO, não só
+ * na UI do painel — check-up 30):
+ * - o AUTOR sempre pode ocultar/restaurar o próprio Momento (inclusive
+ *   o UID 1 no dele);
+ * - Momento do UID 1 nunca é ocultado/restaurado por outra pessoa,
+ *   nem por staff 2/3;
+ * - staff limitada (UID 4–50) só mexe em Momento de usuário comum
+ *   (autor fora de 1–50) — foto/Momento é o limite dela;
+ * - painel completo (UID 1–3) mexe nos demais, como a UI do /pn já
+ *   decidia (alvo ≠ UID 1 e ≠ si mesmo pelo painel; si mesmo entra
+ *   pelo caminho de autor acima).
+ * Autor desconhecido/ator inválido/sem acesso confirmado = recusa.
+ * Isto é a trava do cliente honesto: a RPC admin_set_moment_hidden
+ * (migração 025) confere a sessão verificada no servidor e hoje só
+ * aceita staff 1–50 — autor comum e o próprio UID 1 ainda dependem de
+ * a RPC passar a aceitar o autor da sessão para a escrita valer.
  */
-export async function hideMomentOnCloud(
+async function canSetMomentHidden(postId: string, byUid: string): Promise<boolean> {
+  const actor = canonicalUid(byUid);
+  if (actor === null) return false;
+  const sb = getSupabase();
+  if (!sb || !postId || postId.startsWith('local-')) return false;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .select('uid')
+      .eq('id', postId)
+      .maybeSingle();
+    if (error || !data) return false;
+    const author = canonicalUid((data as { uid: number }).uid);
+    if (author === null) return false;
+    if (actor === author) return true;
+    if (author === 1) return false;
+    const access = await resolveAdminPanelAccess(String(actor));
+    if (!access) return false;
+    if (access === 'limited') return author > 50;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function setMomentHiddenOnCloud(
   postId: string,
   byUid: string,
+  hidden: boolean,
   reason?: string,
 ): Promise<boolean> {
-  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
+  if (!(await canSetMomentHidden(postId, byUid))) return false;
   const sb = getSupabase();
-  if (!sb || postId.startsWith('local-')) return false;
+  if (!sb) return false;
   try {
     const rpc = await sb.rpc('admin_set_moment_hidden', {
       p_post_id: postId,
-      p_hidden: true,
-      p_reason: reason?.slice(0, 300) ?? null,
+      p_hidden: hidden,
+      p_reason: hidden ? (reason?.slice(0, 300) ?? null) : null,
     });
     if (!rpc.error) return rpc.data === true;
     // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
@@ -2868,24 +3031,25 @@ export async function hideMomentOnCloud(
   }
 }
 
-/** Restaura um post removido pela staff (desfaz o soft-delete). */
+/**
+ * Remove um post do Momento (soft-delete, migração 020): marca hidden e
+ * ele some do feed para todo mundo, com curtidas/comentários junto da
+ * exibição. Não apaga a linha — a migração 019 tirou o DELETE de
+ * propósito e o soft-delete é reversível. False = sem permissão (autor/
+ * hierarquia conferidos em canSetMomentHidden), sem migração, falha ou
+ * já removido.
+ */
+export async function hideMomentOnCloud(
+  postId: string,
+  byUid: string,
+  reason?: string,
+): Promise<boolean> {
+  return setMomentHiddenOnCloud(postId, byUid, true, reason);
+}
+
+/** Restaura um Momento ocultado (mesma conferência de autor/hierarquia). */
 export async function restoreMomentOnCloud(postId: string, byUid: string): Promise<boolean> {
-  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
-  const sb = getSupabase();
-  if (!sb || postId.startsWith('local-')) return false;
-  try {
-    const rpc = await sb.rpc('admin_set_moment_hidden', {
-      p_post_id: postId,
-      p_hidden: false,
-      p_reason: null,
-    });
-    if (!rpc.error) return rpc.data === true;
-    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
-    // na tabela — o caminho antigo furava a sessão verificada da staff.
-    return false;
-  } catch {
-    return false;
-  }
+  return setMomentHiddenOnCloud(postId, byUid, false);
 }
 
 /** Comentários da nuvem para vários posts de uma vez (post_id → lista).
