@@ -953,14 +953,20 @@ button:active {
   to { transform: rotate(360deg); }
 }
 
+/* Brilho neon pulsa por opacity (compositor), não por box-shadow
+   animado (repintura a cada quadro em todo avatar da lista). A sombra
+   em si é fixa no ::after da moldura neon; só a opacidade respira. */
 @keyframes frame-glow-pulse {
-  0%, 100% { box-shadow: 0 0 4px #22d3ee, 0 0 10px #22d3ee88; }
-  50% { box-shadow: 0 0 12px #f472b6, 0 0 26px #f472b688; }
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
 }
 
+/* Neve desce por transform (compositor), não por background-position
+   (repintura). O padrão tem período de 26px: descer 26px e repetir é
+   contínuo, com a camada 26px mais alta e recortada pelo círculo. */
 @keyframes frame-snow-fall {
-  0% { background-position: 0 -30px, 20px -60px; }
-  100% { background-position: 0 90px, 20px 70px; }
+  from { transform: translateY(0); }
+  to { transform: translateY(26px); }
 }
 
 /* Moldura estática (molduras antigas sem animação): anel na cor do item. */
@@ -991,8 +997,16 @@ button:active {
   animation: frame-spin 2.5s linear infinite;
 }
 
-/* Moldura neon viva: brilho neon pulsante. */
-.avatar-frame-neon {
+/* Moldura neon viva: brilho neon pulsante no ::after (sombra fixa,
+   opacity animada), atrás da foto e sem repintar a lista. */
+.avatar-frame-neon::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: 9999px;
+  pointer-events: none;
+  box-shadow: 0 0 12px #22d3ee, 0 0 26px rgba(244, 114, 182, 0.55);
   animation: frame-glow-pulse 1.8s ease-in-out infinite;
 }
 .avatar-frame-neon::before {
@@ -1023,18 +1037,21 @@ button:active {
   background: conic-gradient(from 0deg, #166534, #dc2626, #22c55e, #ef4444, #166534);
   animation: frame-spin 4s linear infinite;
 }
+.avatar-frame-natal {
+  /* Recorta a camada de neve (mais alta que o avatar) no círculo. */
+  overflow: hidden;
+}
 .avatar-frame-natal::after {
   content: '';
   position: absolute;
-  inset: 0;
+  inset: -26px 0 0;
   z-index: 2;
-  border-radius: 9999px;
   pointer-events: none;
   background:
     radial-gradient(circle 1.5px at 8px 6px, #ffffff 98%, transparent),
     radial-gradient(circle 1.5px at 18px 14px, #ffffffcc 98%, transparent);
   background-size: 26px 26px, 26px 26px;
-  animation: frame-snow-fall 3.5s linear infinite;
+  animation: frame-snow-fall 0.9s linear infinite;
 }
 
 /* Moldura animada do LottieFiles por cima da foto: um pouco maior que
@@ -1088,9 +1105,32 @@ button:active {
   pointer-events: none;
   animation: constelacao-brilho 2.6s ease-in-out infinite;
 }
+/* Sem filter drop-shadow no loop: filter animado repinta a arte
+   inteira a cada quadro. O cintilar fica em opacity + scale, e as
+   partículas do frame-fx fazem o brilho por cima. */
 @keyframes constelacao-brilho {
-  0%, 100% { opacity: 0.92; transform: scale(1); filter: drop-shadow(0 0 3px rgba(236, 72, 153, 0.55)); }
-  50% { opacity: 1; transform: scale(1.03); filter: drop-shadow(0 0 7px rgba(168, 85, 247, 0.8)); }
+  0%, 100% { opacity: 0.92; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.03); }
+}
+
+/* Item 23: moldura fora da tela (ou aba escondida) pausa todos os
+   loops dela — anel CSS, arte pintada e partículas frame-fx. Quem
+   está na tela continua animando igual: momento alto, lista quieta. */
+.avatar-frame.frame-offscreen,
+.avatar-frame.frame-offscreen::before,
+.avatar-frame.frame-offscreen::after,
+.avatar-frame.frame-offscreen > .avatar-frame-img,
+.avatar-frame.frame-offscreen .frame-fx,
+.avatar-frame.frame-offscreen .frame-fx::before,
+.avatar-frame.frame-offscreen .frame-fx::after,
+html.fallou-tab-hidden .avatar-frame,
+html.fallou-tab-hidden .avatar-frame::before,
+html.fallou-tab-hidden .avatar-frame::after,
+html.fallou-tab-hidden .avatar-frame > .avatar-frame-img,
+html.fallou-tab-hidden .avatar-frame .frame-fx,
+html.fallou-tab-hidden .avatar-frame .frame-fx::before,
+html.fallou-tab-hidden .avatar-frame .frame-fx::after {
+  animation-play-state: paused !important;
 }
 
 /* ============ UX/animação (19 princípios, Gabriel 2026-12-12) ============
@@ -1229,6 +1269,7 @@ button {
   .avatar-frame-fofo::before,
   .avatar-frame-ouro::before,
   .avatar-frame-neon::before,
+  .avatar-frame-neon::after,
   .avatar-frame-natal::before,
   .avatar-frame-rainbow::before,
   .avatar-frame-natal::after,

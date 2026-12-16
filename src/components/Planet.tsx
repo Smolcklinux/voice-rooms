@@ -350,10 +350,41 @@ export default function Planet({
     const el = globeRef.current;
     if (!el || visible.length === 0) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const start = performance.now();
+    let start = performance.now();
     let raf = 0;
     let last = start;
+    let lastPaint = 0;
+    let pausedAt: number | null = null;
+    // Fora da tela (rolou para baixo) o globo não pinta: celular fraco.
+    let onScreen = true;
+    const io =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver((entries) => {
+            onScreen = entries[0]?.isIntersecting ?? true;
+          })
+        : null;
+    io?.observe(el);
     const frame = (now: number) => {
+      // Aba oculta ou globo fora da tela: sem rAF contínuo — confere
+      // 2-3x/s e desloca o relógio para as bolhas não saltarem ao voltar.
+      if (document.hidden || !onScreen) {
+        if (pausedAt === null) pausedAt = now;
+        raf = window.setTimeout(() => {
+          raf = requestAnimationFrame(frame);
+        }, 400);
+        return;
+      }
+      if (pausedAt !== null) {
+        start += now - pausedAt;
+        pausedAt = null;
+        last = now;
+      }
+      // Girando sozinho, ~30 quadros/s bastam; arrastando, taxa cheia.
+      if (!spinRef.current.dragging && now - lastPaint < 33) {
+        raf = requestAnimationFrame(frame);
+        return;
+      }
+      lastPaint = now;
       const t = (now - start) / 1000;
       const dt = Math.min((now - last) / 1000, 0.05);
       last = now;
@@ -398,6 +429,7 @@ export default function Planet({
     return () => {
       cancelAnimationFrame(raf);
       window.clearTimeout(raf);
+      io?.disconnect();
     };
   }, [visible, orbits]);
 
@@ -669,7 +701,6 @@ export default function Planet({
                   onClick={() => setSelected(u)}
                   data-testid={`globe-bubble-${u.uid}`}
                   className="absolute left-0 top-0 flex flex-col items-center gap-1 active:scale-95"
-                  style={{ willChange: 'transform' }}
                   aria-label={`Ver perfil de ${u.name}, compatibilidade ${compat}%${pet ? `, pet ${pet.name}` : ''}`}
                 >
                   <span
@@ -698,14 +729,16 @@ export default function Planet({
                       </span>
                     )}
                   </span>
-                  <span className="flex max-w-[104px] items-center justify-center gap-0.5 text-[11px] font-medium text-paper">
+                  <span className="flex max-w-[96px] items-center justify-center gap-0.5 text-[11px] font-medium leading-tight text-paper">
                     <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
                     <AdminBadges uid={u.uid} size={11} />
                     <FallouStarIcon until={u.starUntil} size={13} />
                   </span>
-                  <span className="flex items-center gap-1 whitespace-nowrap rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold text-paper ring-1 ring-paper/20">
+                  <span className="flex max-w-[96px] items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold leading-tight text-paper ring-1 ring-paper/20">
                     <Icon name="sparkles" size={10} />
-                    {compat}%{pet ? ` ${pet.name}` : ''}
+                    <span className="min-w-0 truncate">
+                      {compat}%{pet ? ` ${pet.name}` : ''}
+                    </span>
                   </span>
                 </button>
               );
@@ -905,7 +938,7 @@ export default function Planet({
           />
           <div
             data-testid="filter-sheet"
-            className="absolute bottom-0 left-0 right-0 mx-auto max-h-[85vh] max-w-3xl overflow-y-auto rounded-t-3xl bg-panel px-5 pb-8 pt-4 animate-pop-in"
+            className="absolute bottom-0 left-0 right-0 mx-auto max-h-[85dvh] max-w-3xl overflow-y-auto overscroll-contain rounded-t-3xl bg-panel px-5 pb-8 pt-4 animate-pop-in"
           >
             <div className="flex items-center justify-between">
               <h2 className="text-lg font-semibold text-paper">Filtrar usuário(a)</h2>
@@ -969,7 +1002,14 @@ export default function Planet({
       )}
 
       {selected && (
-        <Suspense fallback={null}>
+        <Suspense
+          fallback={
+            <div role="status" aria-live="polite" className="fixed inset-0 z-[65] flex flex-col items-center justify-center gap-3 bg-ink/70 px-6 text-center">
+              <span className="h-8 w-8 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
+              <p className="text-sm font-medium text-paper">Abrindo o perfil…</p>
+            </div>
+          }
+        >
         <UserProfile
           contact={selected}
           me={profile}
@@ -982,7 +1022,7 @@ export default function Planet({
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

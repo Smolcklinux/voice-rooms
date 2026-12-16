@@ -27,6 +27,7 @@ import { AvatarBadge, Icon } from './icons';
 import Pet, { myDisplayPetId, myPetAuraId } from './Pet';
 import CurrencyIcon from './CurrencyIcon';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
+import EntryPoster from './EntryPoster';
 
 /** Prévia do efeito de entrada — lazy para as imagens/CSS dos efeitos
  * não pesarem no carregamento inicial. */
@@ -78,6 +79,11 @@ export default function AccessoriesPanel({
   const ownedItems = category.items.filter((item) => (state.owned[tab] ?? []).includes(item.id));
 
   const [renewDays, setRenewDays] = useState<Record<string, number>>({});
+  // Item 25 do check-up 2026-12-16: prévia de entrada só no cartão
+  // selecionado (hover/foco/toque); sem seleção, a do item vestido.
+  // Os demais mostram pôster parado, sem montar todas as cenas.
+  const [selectedId, setSelectedId] = useState('');
+  const selectedEntryId = selectedId || state.equipped['entry'] || '';
   const [gold, setGold] = useState(() => loadWallet().gold);
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
@@ -166,7 +172,7 @@ export default function AccessoriesPanel({
           {ACCESSORY_CATEGORIES.map((c) => (
             <button
               key={c.id}
-              onClick={() => setTab(c.id)}
+              onClick={() => { setTab(c.id); setSelectedId(''); }}
               data-testid={`accessories-tab-${c.id}`}
               className={`shop-tab ${tab === c.id ? 'shop-tab-active' : ''}`}
             >
@@ -219,7 +225,10 @@ export default function AccessoriesPanel({
               return (
                 <div
                   key={item.id}
-                  onClick={() => tap(item)}
+                  onClick={() => { setSelectedId(item.id); tap(item); }}
+                  onMouseEnter={() => setSelectedId(item.id)}
+                  onFocus={() => setSelectedId(item.id)}
+                  tabIndex={tab === 'entry' ? 0 : undefined}
                   data-testid={`accessory-${item.id}`}
                   className={`shop-card relative cursor-pointer p-4 ring-1 active:scale-95 ${
                     equipped ? 'shop-card-selected ring-solargold' : 'ring-paper/10'
@@ -230,11 +239,15 @@ export default function AccessoriesPanel({
                       a cena congelada no meio da animação; balão mostra o
                       texto dentro do balão; o resto usa o fundo. */}
                   {tab === 'entry' ? (
-                    <Suspense
-                      fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-medium text-faint/70">Carregando prévia...</span>}
-                    >
-                      <EntryEffectPreview effectId={item.id} interactive={false} />
-                    </Suspense>
+                    selectedEntryId === item.id ? (
+                      <Suspense
+                        fallback={<span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40 text-xs font-medium text-faint/70">Carregando prévia...</span>}
+                      >
+                        <EntryEffectPreview effectId={item.id} interactive={false} />
+                      </Suspense>
+                    ) : (
+                      <EntryPoster item={item} hint="Toque para vestir e ver a prévia" />
+                    )
                   ) : tab === 'pet' ? (
                     <span className="shop-pedestal shop-pedestal-violet relative flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
                       <Pet size={72} accessoryId={item.id} />

@@ -520,6 +520,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   });
   const [ludo, setLudo] = useState<LudoState | null>(null);
   const [ludoWaiting, setLudoWaiting] = useState<number | null>(null);
+  // Item 46: partida nova NÃO abre sozinha para a plateia — quem não
+  // está jogando vê um aviso com botão para abrir quando quiser.
+  const [ludoNotice, setLudoNotice] = useState(false);
   const [ludoInvited, setLudoInvited] = useState<string[]>([]);
   const ludoRef = useRef<LudoState | null>(null);
   ludoRef.current = ludo;
@@ -555,6 +558,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     },
     [],
   );
+  /** Item 46: fechar o painel (ou tocar em Cancelar) durante a
+   * contagem de 10s cancela a partida antes dos bots completarem a
+   * mesa — nada começa sozinho depois que o dono fechou. */
+  const cancelLudoWaiting = () => {
+    if (ludoTimerRef.current === null) return false;
+    window.clearInterval(ludoTimerRef.current);
+    ludoTimerRef.current = null;
+    setLudoWaiting(null);
+    return true;
+  };
   const startLudo = () => {
     if (!isHost || ludoTimerRef.current !== null) return;
     setLudoWaiting(10);
@@ -945,7 +958,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ludoRef.current = clean;
           setLudo(clean);
           ludoLastStateAtRef.current = Date.now();
-          if (isNewGame) setShowGames(true);
+          if (isNewGame) {
+            // Item 46: só abre sozinho para quem joga (e para o dono);
+            // plateia recebe aviso discreto com botão de abrir.
+            const iPlay = clean.players.some((pl) => pl.uid === profile.uid && !pl.bot);
+            if (iPlay || isHostRef.current) {
+              setShowGames(true);
+              setLudoNotice(false);
+            } else {
+              setLudoNotice(true);
+            }
+          }
         } else if (msg.kind === 'ludo-roll') {
           const cur = ludoRef.current;
           if (ludoAuthorityMine(cur) && cur && !cur.finished && cur.players[cur.turn]?.uid === msg.uid) {
@@ -974,6 +997,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           } else {
             setLudo(null);
             setShowGames(false);
+            setLudoNotice(false);
           }
         } else if (msg.kind === 'room-mute') {
           // Dono protegido: admin não muta/desmuta o dono (só UID 1).
@@ -1301,8 +1325,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         // voo (Gabriel, 2026-12-13/14): os de vídeo e qualquer envio de
         // 499+ cristais — inclusive os exclusivos novos sem vídeo
         // (Iate 799 ... Planeta Fallou 4.999), que antes só voavam
-        // pequenininhos e nunca ganhavam a cena grande. O botão Combo
-        // flutuante fica por cima (z-80) para o combo continuar.
+        // pequenininhos e nunca ganhavam a cena grande.
+        // Item 42 (check-up 2026-12-16): a cena ESPERA o voo terminar
+        // (1,15s no CSS) — antes abria aos 900ms e o voo sumia atrás
+        // dela. O voo NÃO sobe acima da cena: presente grande continua
+        // limpo, só com o balão no topo. Com movimento reduzido não há
+        // voo visível, então a cena abre quase na hora.
         if (def?.video || event.price * (event.qty ?? 1) >= 499) {
           const comboCount = c.count;
           window.setTimeout(() => {
@@ -1318,7 +1346,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             }
             // Mesmo presente de novo (combo): a cena atual NÃO corta
             // nem reinicia; o selo de combo mostra a contagem.
-          }, 900);
+          }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 150 : 1200);
         }
       },
       onNotice: (msg) => {
@@ -2670,15 +2698,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     >
       {/* topo da sala — toque para abrir as informações da sala */}
       <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink/90 backdrop-blur">
-        <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
+        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
           <button
             onClick={onLeave}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
             aria-label="Sair da sala"
           >
             <Icon name="chevronLeft" size={20} />
           </button>
-          <button onClick={() => setShowInfo(true)} className="min-w-0 flex-1 text-left active:opacity-80">
+          <button onClick={() => setShowInfo(true)} className="min-h-11 min-w-[7rem] flex-1 text-left active:opacity-80">
             <p className="truncate font-bold text-paper">{roomState.name}</p>
             <p className="truncate text-xs text-faint/60">
               ID da sala: {roomState.code}
@@ -2686,45 +2714,45 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={toggleFollow}
-            className={`flex shrink-0 items-center gap-1 rounded-full px-3 py-1.5 text-xs font-medium ring-1 active:scale-95 ${
+            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ring-1 active:scale-95 ${
               following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-brand'
             }`}
             aria-label={following ? 'Deixar de seguir esta sala' : 'Seguir esta sala'}
           >
             <Icon name="heart" size={14} />
-            {following ? 'Seguindo' : 'Seguir'}
+            <span className="hidden min-[420px]:inline">{following ? 'Seguindo' : 'Seguir'}</span>
           </button>
           <button
             onClick={() => setShowRank(true)}
-            className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/20 active:scale-95"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 text-xs font-medium text-mist ring-1 ring-paper/20 active:scale-95"
             aria-label={`Calor da sala: ${heat} (${heatLabel}) — tocar para ver o rank`}
           >
             <Icon name="flame" size={14} className="text-orange-400" />
             {heat.toLocaleString('pt-BR')}
           </button>
-          <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 py-1.5 text-xs font-semibold text-paper ring-1 ring-brand/50" title="Nível da sala">
+          <span className="hidden min-h-11 shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 text-xs font-semibold text-paper ring-1 ring-brand/50 min-[480px]:flex" title="Nível da sala">
             Lv.{Math.min(10, 1 + Math.floor(giftCoinsSession / 500))}
           </span>
           {wealthHour[0] && (
-            <span className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 py-1.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50" title="Top 1 da hora">
-              <Icon name="crown" size={13} /> {wealthHour[0].name}
+            <span className="hidden min-h-11 max-w-[9rem] shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50 md:flex" title="Top 1 da hora">
+              <Icon name="crown" size={13} /> <span className="truncate">{wealthHour[0].name}</span>
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
-            <button onClick={claimTreasure} className="flex shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 py-1.5 text-xs font-semibold text-inkdeep active:scale-95">
+            <button onClick={claimTreasure} className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 text-xs font-semibold text-inkdeep active:scale-95">
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
           <button
             onClick={() => setShowGearMenu(true)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
             aria-label="Menu da sala"
           >
             <Icon name="settings" size={18} />
           </button>
           <button
             onClick={() => setShowFunCenter(true)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
             aria-label="Centro de Diversão"
           >
             <Icon name="dots" size={18} />
@@ -4696,7 +4724,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       )}
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[66] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl" role="status">
           {toast}
         </div>
       )}
@@ -4766,6 +4794,38 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
 
+      {/* Item 46: aviso do Ludo para a plateia — a partida não abre
+          sozinha sobre a sala; quem quiser assistir/jogar abre aqui.
+          Fica abaixo do presente grande (z-70) e da entrada (z-65). */}
+      {ludoNotice && ludo && !showGames && !ludo.finished && ludo.winner === null && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-3">
+          <div className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl bg-panel2/95 py-2 pl-4 pr-2 shadow-xl ring-1 ring-paper/15 animate-pop-in" role="status">
+            <Icon name="dice" size={20} className="shrink-0 text-mist" />
+            <p className="min-w-0 flex-1 text-sm font-medium text-paper">
+              O Ludo começou na sala.
+              <span className="block truncate text-xs font-normal text-faint/70">
+                {ludo.players.filter((pl) => !pl.bot).map((pl) => pl.name).join(', ')} jogando
+              </span>
+            </p>
+            <button
+              type="button"
+              onClick={() => { setLudoNotice(false); setShowGames(true); }}
+              className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
+            >
+              Abrir
+            </button>
+            <button
+              type="button"
+              onClick={() => setLudoNotice(false)}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              aria-label="Dispensar aviso do Ludo"
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* jogos dentro da sala */}
       {showGames && (
         <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center p-3">
@@ -4776,6 +4836,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               isHost={isHost}
               canManage={isHost || ludoAuthorityMine(ludo)}
               waiting={ludoWaiting}
+              onCancelWaiting={() => {
+                if (cancelLudoWaiting()) showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+              }}
               onStart={() => {
                 if (!isHost) { showToast('Só o dono da sala inicia o Ludo.'); return; }
                 startLudo();
@@ -4789,6 +4852,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 else engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
               }}
               onClose={() => {
+                // Item 46: fechar durante a contagem de 10s cancela a
+                // partida — os bots não completam a mesa depois.
+                if (cancelLudoWaiting()) {
+                  showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+                  setShowGames(false);
+                  return;
+                }
                 const cur = ludoRef.current;
                 if (cur && !cur.finished && cur.winner === null && (isHost || ludoAuthorityMine(cur))) {
                   // Dono/autoridade fechando no meio: encerra COM

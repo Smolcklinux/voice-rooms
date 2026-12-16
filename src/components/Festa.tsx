@@ -74,8 +74,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const searchRef = useRef<HTMLInputElement>(null);
   // Aba da Festa: salas por popularidade ou jogos.
   const [partyTab, setPartyTab] = useState<'popularidade' | 'jogos'>(initialTab ?? 'popularidade');
-  // Ordenação das salas: riqueza (presentes recebidos), popular (ouvintes) ou novatos (mais recentes).
-  const [sortFilter, setSortFilter] = useState<'riqueza' | 'popular' | 'novatos'>('popular');
+  // Ordenação das salas: calor (Em Alta: gente na sala agora, calor total
+  // desempata), riqueza (presentes recebidos), popular (ouvintes) ou
+  // novatos (mais recentes). Dado real: participants + giftTotals.
+  const [sortFilter, setSortFilter] = useState<'calor' | 'riqueza' | 'popular' | 'novatos'>('calor');
   const [giftTotals, setGiftTotals] = useState<Map<string, { total: number; count: number }>>(new Map());
   const [code, setCode] = useState('');
   const [joinError, setJoinError] = useState('');
@@ -99,8 +101,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // Reparo da sala só-local: uma tentativa por abertura da aba (o polling
   // de 5 s não pode ficar tentando gravar na nuvem sem parar).
   const repairTriedRef = useRef(false);
+  // Trava de carga: realtime, polling e botão podem pedir ao mesmo tempo;
+  // só uma carga roda por vez e pedidos durante ela viram UMA recarga
+  // silenciosa depois (sem empilhar requisições no celular fraco).
+  const loadInFlightRef = useRef(false);
+  const loadPendingRef = useRef(false);
 
-  const load = async (silent = false) => {
+  const load = async (silent = false): Promise<void> => {
+    if (loadInFlightRef.current) {
+      loadPendingRef.current = true;
+      if (!silent) setLoading(true);
+      return;
+    }
+    loadInFlightRef.current = true;
     if (!silent) setLoading(true);
     try {
     const [all, mine, totals] = await Promise.all([
@@ -127,6 +140,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       // Falha de rede não vira "nenhuma sala": avisa e mantém a lista.
       if (!silent) showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.');
     } finally {
+      loadInFlightRef.current = false;
+      if (loadPendingRef.current) {
+        loadPendingRef.current = false;
+        await load(true);
+      }
       if (!silent) setLoading(false);
     }
   };
@@ -173,7 +191,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     };
     document.addEventListener('visibilitychange', onVisible);
     const fallbackTimer = window.setTimeout(() => {
-      pollId = window.setInterval(() => void load(true), 5000);
+      pollId = window.setInterval(() => {
+        if (!document.hidden) void load(true);
+      }, 5000);
     }, 3000);
     const unsubscribe = subscribeRooms(
       () => void load(true),
@@ -324,6 +344,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     })
     .sort((a, b) => {
       if (sortFilter === 'novatos') return b.createdAt - a.createdAt;
+      if (sortFilter === 'calor') {
+        const pa = a.participants ?? 0;
+        const pb = b.participants ?? 0;
+        if (pb !== pa) return pb - pa;
+        const ha = heatScore(a, (a.dbId ? giftTotals.get(a.dbId)?.total : 0) ?? 0);
+        const hb = heatScore(b, (b.dbId ? giftTotals.get(b.dbId)?.total : 0) ?? 0);
+        return hb - ha || b.createdAt - a.createdAt;
+      }
       if (sortFilter === 'riqueza') {
         const ta = (a.dbId ? giftTotals.get(a.dbId)?.total : 0) ?? 0;
         const tb = (b.dbId ? giftTotals.get(b.dbId)?.total : 0) ?? 0;
@@ -451,7 +479,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <div className="mt-4">
             <Suspense
               fallback={
-                <p className="py-8 text-center text-sm text-faint/60">Carregando jogos…</p>
+                <p role="status" aria-live="polite" className="flex items-center justify-center gap-2 py-8 text-center text-sm text-faint/60">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
+                  Carregando jogos…
+                </p>
               }
             >
               <Ludo />
@@ -463,6 +494,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             <div className="mt-5 flex flex-wrap gap-2">
               {(
                 [
+                  ['calor', 'Em Alta'],
                   ['riqueza', 'Riqueza'],
                   ['popular', 'Popular'],
                   ['novatos', 'Novatos'],
@@ -491,7 +523,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       return;
                     }
                     setFilterInterest(c.topic ?? 'Todas');
-                    if (c.key === 'em-alta') setSortFilter('riqueza');
+                    if (c.key === 'em-alta') setSortFilter('calor');
                   }}
                   className={`${filterChip(category === c.key)} flex shrink-0 items-center gap-1.5`}
                 >
@@ -636,7 +668,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {/* modal criar sala */}
       {showCreate && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md animate-pop-in overflow-y-auto overscroll-contain rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-semibold text-paper">Criar sua sala</h3>
             <label className="mt-4 block text-xs font-medium text-faint/70">Nome da sala</label>
             <input
@@ -723,7 +755,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {/* modal perfil */}
       {showProfile && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md animate-pop-in overflow-y-auto overscroll-contain rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-semibold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
               <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
@@ -809,7 +841,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       {/* modal: você já tem uma sala (limite de 1 sala por usuário) */}
       {showMyRoom && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+          <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md animate-pop-in overflow-y-auto overscroll-contain rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-semibold text-paper">Você já tem uma sala</h3>
             <p className="mt-1 text-sm text-faint/70">
               Cada usuário tem 1 sala, com ID permanente. Você pode entrar nela ou resetar as
@@ -852,7 +884,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       )}
 
       {toast && (
-        <div className="fixed bottom-6 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

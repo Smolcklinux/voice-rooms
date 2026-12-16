@@ -124,7 +124,11 @@ export function AnimatedEmojiView({
   );
 }
 
-/** Botão de um emoji animado no seletor. */
+/** Botão de um emoji animado no seletor.
+ * Item 24 do check-up 2026-12-16: na grade vai o pôster parado (o
+ * caractere do emoji); o Lottie monta só no item sob hover/foco — não
+ * os 10 em loop ao mesmo tempo no celular fraco. No toque, envia
+ * direto e a animação acontece na sala, que é o momento. */
 export function AnimatedEmojiButton({
   def,
   size = 48,
@@ -134,13 +138,25 @@ export function AnimatedEmojiButton({
   size?: number;
   onTap: (def: AnimatedEmojiDef) => void;
 }) {
+  const [active, setActive] = useState(false);
   return (
     <button
       onClick={() => onTap(def)}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={() => setActive(false)}
+      onFocus={() => setActive(true)}
+      onBlur={() => setActive(false)}
+      data-animated={active || undefined}
       className="flex h-14 w-14 items-center justify-center rounded-xl bg-ink ring-1 ring-paper/10 active:scale-90"
       aria-label={def.label}
     >
-      <AnimatedEmojiView animId={def.id} size={size} />
+      {active ? (
+        <AnimatedEmojiView animId={def.id} size={size} />
+      ) : (
+        <span aria-hidden="true" style={{ fontSize: size, lineHeight: 1 }}>
+          {def.emoji}
+        </span>
+      )}
     </button>
   );
 }

@@ -200,7 +200,10 @@ export default function GiftShopSheet({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center" role="dialog" aria-label="Galeria de presentes">
+    // Item 43: z-[66] fica acima da entrada em vídeo (z-[65]) e abaixo
+    // do presente grande limpo (z-[70]) — a loja nunca cobre o vídeo
+    // de presente grande, que continua só com o balão no topo.
+    <div className="fixed inset-0 z-[66] flex items-end justify-center" role="dialog" aria-label="Galeria de presentes">
       {/* topo transparente: a sala continua visível; tocar fecha */}
       <button className="absolute inset-x-0 top-0 h-[42dvh] cursor-default" onClick={onClose} aria-label="Fechar galeria" />
       <div className="relative flex h-[58dvh] w-full max-w-md animate-pop-in flex-col rounded-t-[24px] bg-[#0d1220]/97 shadow-[0_-18px_50px_rgba(0,0,0,0.65)] ring-1 ring-[var(--fallou-border)] backdrop-blur">
@@ -210,7 +213,7 @@ export default function GiftShopSheet({
           <h2 className="text-[17px] font-semibold text-paper">Presentes Fallou</h2>
           <button
             onClick={onClose}
-            className="ml-auto flex h-8 w-8 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="ml-auto flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Fechar"
           >
             <Icon name="close" size={16} />

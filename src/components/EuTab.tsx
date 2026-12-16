@@ -50,6 +50,20 @@ import {
 import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
 import { useAdminPanelAccess } from '../lib/admin';
 
+/** Espera visível de painel lazy: toque não parece morto enquanto baixa. */
+function PanelFallback({ text }: { text: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-[75] flex flex-col items-center justify-center gap-3 bg-ink/70 px-6 text-center"
+    >
+      <span className="h-8 w-8 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
+      <p className="text-sm font-medium text-paper">{text}</p>
+    </div>
+  );
+}
+
 interface EuTabProps {
   profile: Profile;
   onProfileChange: (p: Profile) => void;
@@ -563,7 +577,7 @@ export default function EuTab({
       </main>
 
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[85] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}
@@ -584,7 +598,7 @@ export default function EuTab({
       {panel === 'settings' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Configurações</p>
@@ -699,7 +713,7 @@ export default function EuTab({
           }}
         >
           <div
-            className="max-h-[88vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-5 pb-8"
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-5 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             {accountDeletionBlockReason(profile.uid) ? (
@@ -811,7 +825,7 @@ export default function EuTab({
       {panel === 'visitors' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Meus Visitantes</p>
@@ -845,7 +859,7 @@ export default function EuTab({
       {panel === 'calls' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Histórico de chamadas</p>
@@ -889,7 +903,7 @@ export default function EuTab({
       {panel === 'invite' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Meu convite</p>
@@ -927,7 +941,7 @@ export default function EuTab({
       {panel === 'feedback' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Perguntas &amp; Feedback</p>
@@ -983,7 +997,7 @@ export default function EuTab({
       {panel === 'cp' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={() => setPanel('none')}>
           <div
-            className="w-full max-w-lg rounded-t-3xl bg-panel p-4 pb-8"
+            className="max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
             onClick={(e) => e.stopPropagation()}
           >
             <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">CP — Parceiro</p>
@@ -1052,7 +1066,7 @@ export default function EuTab({
         <PrivacyPanel profile={profile} onClose={() => setPanel('none')} />
       )}
       {panel === 'moderation' && panelAccess.access && (
-        <Suspense fallback={null}><ModerationPanel me={profile} onClose={() => setPanel('none')} /></Suspense>
+        <Suspense fallback={<PanelFallback text="Abrindo a moderação…" />}><ModerationPanel me={profile} onClose={() => setPanel('none')} /></Suspense>
       )}
       {panel === 'tasks' && (
         <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={() => setPanel('none')} />
@@ -1073,7 +1087,7 @@ export default function EuTab({
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={() => setPanel('none')} />}
       {panel === 'invite-earn' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<PanelFallback text="Abrindo seu convite…" />}>
           <InvitePanel profile={profile} onClose={() => setPanel('none')} />
         </Suspense>
       )}

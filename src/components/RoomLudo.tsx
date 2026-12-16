@@ -268,7 +268,7 @@ export function botToken(s: LudoState): number {
 }
 
 export default function RoomLudo({
-  state, myUid, isHost, canManage, waiting, onStart, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
+  state, myUid, isHost, canManage, waiting, onStart, onCancelWaiting, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
 }: {
   state: LudoState | null;
   myUid: string;
@@ -277,6 +277,8 @@ export default function RoomLudo({
   canManage?: boolean;
   waiting: number | null;
   onStart: () => void;
+  /** Item 46: cancela a contagem de 10s antes dos bots completarem. */
+  onCancelWaiting?: () => void;
   onRoll: () => void;
   onMove: (token: number) => void;
   onClose: () => void;
@@ -289,11 +291,11 @@ export default function RoomLudo({
   return (
     <div className="rounded-3xl bg-panel2 p-4 ring-1 ring-paper/15">
       <div className="flex items-center justify-between">
-        <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
+        <h3 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-paper">
           <Icon name="dice" size={20} /> Ludo da Galera
           <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-[var(--fallou-border)]">Modo Ludo</span>
         </h3>
-        <button onClick={onClose} className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
+        <button onClick={onClose} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar Ludo">
           <Icon name="close" size={18} />
         </button>
       </div>
@@ -301,9 +303,14 @@ export default function RoomLudo({
         <div className="py-6 text-center">
           <p className="text-sm leading-relaxed text-faint/80">
             {waiting !== null
-              ? `Aguardando jogadores subirem nas cadeiras... (${waiting}s) Se ninguém entrar, os parceiros completam a mesa.`
+              ? `Aguardando jogadores subirem nas cadeiras... (${waiting}s) Se ninguém entrar, os parceiros completam a mesa. Fechar cancela a contagem.`
               : 'Quem estiver nas cadeiras joga. Se faltar gente, os parceiros completam a mesa.'}
           </p>
+          {waiting !== null && isHost && onCancelWaiting && (
+            <button onClick={onCancelWaiting} className="mt-4 min-h-11 rounded-full bg-paper/10 px-6 text-sm font-semibold text-paper active:scale-95">
+              Cancelar contagem
+            </button>
+          )}
           {isHost && waiting === null && (
             <>
               {invitees.length > 0 && (

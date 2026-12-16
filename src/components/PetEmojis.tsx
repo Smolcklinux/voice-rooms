@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import Pet from './Pet';
 
 /**
@@ -34,13 +35,22 @@ export function PetEmojiButton({
   size?: number;
   onTap: (def: PetReactionDef) => void;
 }) {
+  // Item 24 do check-up 2026-12-16: os 4 pets da grade ficam parados
+  // (pôster); só o sob hover/foco anima. No toque, a reação animada
+  // acontece na sala.
+  const [active, setActive] = useState(false);
   return (
     <button
       onClick={() => onTap(def)}
+      onMouseEnter={() => setActive(true)}
+      onMouseLeave={() => setActive(false)}
+      onFocus={() => setActive(true)}
+      onBlur={() => setActive(false)}
+      data-animated={active || undefined}
       className="flex flex-col items-center gap-1.5 active:scale-90"
       aria-label={def.label}
     >
-      <span className={`relative block ${def.anim}`}>
+      <span className={`relative block ${active ? def.anim : ''}`}>
         <Pet size={size} />
         <span className="absolute -bottom-1 -right-1 flex h-6 w-6 items-center justify-center rounded-full bg-panel text-base ring-1 ring-paper/20">
           {def.emoji}

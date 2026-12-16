@@ -106,6 +106,37 @@ function BootFallback({ text }: { text: string }) {
   );
 }
 
+/**
+ * Espera visível de tela lazy aberta por toque (baú, chamada, perfil):
+ * sem isto o toque parece morto enquanto o pedaço do app baixa.
+ * Spinner discreto (estrutura quieta), sem cobrir presente grande:
+ * z-[65] fica abaixo do vídeo de presente (z-[70]) e do balão (z-[90]).
+ */
+function OverlayFallback({ text }: { text: string }) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed inset-0 z-[65] flex flex-col items-center justify-center gap-3 bg-ink/70 px-6 text-center"
+    >
+      <span className="h-8 w-8 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
+      <p className="text-sm font-medium text-paper">{text}</p>
+    </div>
+  );
+}
+
+/** Espera de aba: esqueleto com texto, para a troca de aba não parecer morta. */
+function TabFallback() {
+  return (
+    <div role="status" aria-live="polite" className="ux-skeleton mx-4 mt-6 flex h-40 items-center justify-center rounded-3xl">
+      <p className="flex items-center gap-2 text-sm text-faint/70">
+        <span className="h-4 w-4 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
+        Carregando…
+      </p>
+    </div>
+  );
+}
+
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
 export default function App() {
@@ -1395,7 +1426,7 @@ export default function App() {
         </Suspense>
         <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
         {welcomeChestOpen && profile.petId && (
-          <Suspense fallback={null}>
+          <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
             <WelcomeChest
               petId={profile.petId as PetId}
               onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
@@ -1404,21 +1435,17 @@ export default function App() {
           </Suspense>
         )}
         {levelParty && (
-          <Suspense fallback={null}>
-            {levelParty && (
-        <Suspense fallback={null}>
-          <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
-        </Suspense>
-      )}
+          <Suspense fallback={<OverlayFallback text="Carregando…" />}>
+            <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
           </Suspense>
         )}
         {joinNotice && (
-          <div className="fixed bottom-24 left-1/2 z-[95] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+          <div className="pointer-events-none fixed bottom-24 left-1/2 z-[65] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
             {joinNotice}
           </div>
         )}
         {callUi.status !== 'idle' && (
-          <Suspense fallback={null}>
+          <Suspense fallback={<OverlayFallback text="Abrindo a chamada…" />}>
             <CallOverlay
               call={callUi}
               audioRef={remoteAudioRef}
@@ -1437,21 +1464,23 @@ export default function App() {
   return (
     <div className="min-h-full">
       {joinNotice && (
-        <div className="fixed bottom-24 left-1/2 z-[70] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[75] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
           {joinNotice}
         </div>
       )}
+      {/* Ordem no topo: DM z-[62] primeiro; grant z-[61] desce para
+          baixo dela quando as duas aparecem juntas (sem se cobrirem). */}
       {grantToast && (
         <button
           onClick={() => setGrantToast('')}
-          className="fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98]"
+          className={`fixed left-1/2 z-[61] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 rounded-2xl bg-paper px-4 py-3 text-left text-ink shadow-xl active:scale-[0.98] ${dmToast ? 'top-28' : 'top-3'}`}
         >
           <span className="block text-xs font-medium opacity-60">Fallou Oficial</span>
           <span className="block text-sm">{grantToast}</span>
         </button>
       )}
       {tab === 'planeta' && (
-        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+        <Suspense fallback={<TabFallback />}>
           <Planet
             profile={profile}
             onJoin={joinRoom}
@@ -1467,7 +1496,7 @@ export default function App() {
         </Suspense>
       )}
       {tab === 'festa' && (
-        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+        <Suspense fallback={<TabFallback />}>
         <Festa
           key={festaTab}
           initialTab={festaTab}
@@ -1481,12 +1510,12 @@ export default function App() {
         </Suspense>
       )}
       {tab === 'momento' && (
-        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+        <Suspense fallback={<TabFallback />}>
           <Momento profile={profile} />
         </Suspense>
       )}
       {tab === 'mensagem' && (
-        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+        <Suspense fallback={<TabFallback />}>
         <Mensagem
           profile={profile}
           onJoinRoom={joinRoom}
@@ -1496,7 +1525,7 @@ export default function App() {
         </Suspense>
       )}
       {tab === 'eu' && (
-        <Suspense fallback={<div className="ux-skeleton mx-4 mt-6 h-40 rounded-3xl" />}>
+        <Suspense fallback={<TabFallback />}>
         <EuTab
           profile={profile}
           onProfileChange={updateProfile}
@@ -1513,7 +1542,7 @@ export default function App() {
         </Suspense>
       )}
       {dmToast && (
-        <div className="toast-slide-down fixed left-1/2 top-3 z-[60] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-3xl bg-panel2/95 shadow-2xl ring-1 ring-paper/20 backdrop-blur">
+        <div className="toast-slide-down fixed left-1/2 top-3 z-[62] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-3xl bg-panel2/95 shadow-2xl ring-1 ring-paper/20 backdrop-blur">
           <button
             onClick={() => {
               if (dmToast.fromUid !== OFFICIAL_UID) setPendingDmUid(dmToast.fromUid);
@@ -1558,7 +1587,7 @@ export default function App() {
       )}
       <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
       {welcomeChestOpen && profile.petId && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
           <WelcomeChest
             petId={profile.petId as PetId}
             onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
@@ -1576,7 +1605,7 @@ export default function App() {
         />
       )}
       {callUi.status !== 'idle' && (
-        <Suspense fallback={null}>
+        <Suspense fallback={<OverlayFallback text="Abrindo a chamada…" />}>
           <CallOverlay
             call={callUi}
             audioRef={remoteAudioRef}

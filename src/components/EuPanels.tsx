@@ -38,6 +38,7 @@ import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
 import { cappedGoldReward, crystalsSpentTodayCount, localDateKey } from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
+import EntryPoster from './EntryPoster';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
  * efeitos não pesarem no carregamento inicial. */
@@ -595,9 +596,16 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 <span className="shop-badge shop-badge-owned">{expired ? 'Expirado' : isEquipped ? 'Vestido' : 'Comprado'}</span>
               )}
               {tab === 'entry' ? (
-                <Suspense fallback={<span className="flex h-28 w-full items-center justify-center text-xs font-medium text-faint">Carregando prévia...</span>}>
-                  <EntryEffectPreview effectId={item.id} />
-                </Suspense>
+                // Item 25: prévia de verdade só no cartão selecionado;
+                // os demais mostram o pôster parado (sem montar cena,
+                // imagens e vídeo de todos os cartões de uma vez).
+                selected?.id === item.id ? (
+                  <Suspense fallback={<span className="flex h-24 w-full items-center justify-center text-xs font-medium text-faint">Carregando prévia...</span>}>
+                    <EntryEffectPreview effectId={item.id} />
+                  </Suspense>
+                ) : (
+                  <EntryPoster item={item} />
+                )
               ) : tab === 'pet' && item.image ? (
                 <span className="shop-pedestal shop-pedestal-violet relative flex h-28 w-full items-center justify-center">
                   <Pet size={82} accessoryId={item.id} />

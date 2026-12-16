@@ -75,21 +75,25 @@ export default function GiftAnnounceBalloon({
           setQueue((cur) => cur.slice(1));
           onOpenRoom(current.roomCode);
         }}
-        className={`gift-announce-balloon pointer-events-auto flex items-center gap-2.5 rounded-full py-2 pl-2 pr-4 text-left ring-1 ring-solargold/50 ${
+        className={`gift-announce-balloon pointer-events-auto flex min-h-11 max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-2 pl-2 pr-4 text-left ring-1 ring-solargold/50 ${
           reduced ? 'gift-announce-reduced mx-auto' : ''
         }`}
         aria-label={`${current.fromName} mandou um ${giftName} para ${current.toName}. Toque para entrar na sala.`}
       >
-        <AvatarBadge name={current.fromName} color="#8b5cf6" size={38} imageUrl={current.fromAvatarUrl} />
-        <span className="min-w-0 text-[13px] leading-tight text-paper">
-          <span className="font-black">{current.fromName}</span>{' '}
-          <span className="text-mist">mandou um</span>{' '}
-          <span className="font-black text-solargoldsoft">
+        <span className="shrink-0">
+          <AvatarBadge name={current.fromName} color="#8b5cf6" size={38} imageUrl={current.fromAvatarUrl} />
+        </span>
+        {/* Item 47: nomes longos truncam com reticências em vez de
+            deformar o balão; o texto completo fica no aria-label. */}
+        <span className="flex min-w-0 items-center gap-1 text-[13px] leading-tight text-paper">
+          <span className="min-w-0 max-w-[7.5rem] truncate font-black">{current.fromName}</span>
+          <span className="shrink-0 text-mist">mandou um</span>
+          <span className="min-w-0 max-w-[9rem] truncate font-black text-solargoldsoft">
             {giftName}
             {current.qty > 1 ? ` x${current.qty}` : ''}
-          </span>{' '}
-          <span className="text-mist">para</span>{' '}
-          <span className="font-black">{current.toName}</span>
+          </span>
+          <span className="shrink-0 text-mist">para</span>
+          <span className="min-w-0 max-w-[7.5rem] truncate font-black">{current.toName}</span>
         </span>
         <span className="relative shrink-0">
           <AvatarBadge name={current.toName} color="#ec4899" size={38} imageUrl={current.toAvatarUrl} />

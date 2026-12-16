@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Gift3DIcon } from './Gift3D';
 import type { CSSProperties, ReactElement } from 'react';
 import { findAccessory, frameClassFor, frameColorFor, loadFrameImage } from '../lib/accessories';
@@ -521,6 +521,38 @@ export const Icon = memo(function Icon({
   );
 });
 
+/* Moldura fora da tela não anima (item 23 do check-up 2026-12-16):
+   um IntersectionObserver compartilhado por todos os avatares marca quem
+   saiu da tela com .frame-offscreen (CSS pausa os loops) e quem voltou
+   retoma. Com 15 cadeiras + plateia no Redmi 15C, loop girando fora da
+   tela é pintura jogada fora. Aba escondida pausa todas de uma vez. */
+let frameObserver: IntersectionObserver | null = null;
+const frameCallbacks = new WeakMap<Element, (visible: boolean) => void>();
+
+function observeFrame(el: Element, cb: (visible: boolean) => void): () => void {
+  if (typeof IntersectionObserver === 'undefined') return () => undefined;
+  if (!frameObserver) {
+    frameObserver = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          frameCallbacks.get(entry.target)?.(entry.isIntersecting);
+        }
+      },
+      // Retoma um pouco antes de entrar na tela: sem piscar parado.
+      { rootMargin: '96px' },
+    );
+    document.addEventListener('visibilitychange', () => {
+      document.documentElement.classList.toggle('fallou-tab-hidden', document.hidden);
+    });
+  }
+  frameCallbacks.set(el, cb);
+  frameObserver.observe(el);
+  return () => {
+    frameCallbacks.delete(el);
+    frameObserver?.unobserve(el);
+  };
+}
+
 /** Avatar com a inicial do nome dentro de um círculo colorido (ou a foto enviada).
  * `frameId` (opcional): moldura de avatar vestida (id do catálogo) — anel
  * animado em volta da foto (loja, migração 015). Sem ele, o avatar é o de sempre. */
@@ -574,6 +606,16 @@ export const AvatarBadge = memo(function AvatarBadge({
     };
   }, [frameId]);
   const showPhoto = !!safeImage && !imgFailed;
+  // Só quem veste moldura paga o observador; avatar sem moldura, nada.
+  const frameCls = frameClassFor(frameId);
+  const hasFrame = !!frameImage || !!frameCls;
+  const frameRef = useRef<HTMLSpanElement>(null);
+  const [frameVisible, setFrameVisible] = useState(true);
+  useEffect(() => {
+    if (!hasFrame || !frameRef.current) return;
+    return observeFrame(frameRef.current, setFrameVisible);
+  }, [hasFrame]);
+  const framePausedCls = frameVisible ? '' : ' frame-offscreen';
   // Moldura: envolve o círculo num anel (animado nas molduras novas).
   // Moldura SVG (enviada por Gabriel): o SVG vai INLINE no DOM — nunca
   // em <img>, porque o navegador bloqueia as animações CSS dentro de
@@ -597,7 +639,7 @@ export const AvatarBadge = memo(function AvatarBadge({
       const top = 50 - (cy * scale) / 100;
       const box = { left: `${left}%`, top: `${top}%`, width: `${scale}%`, height: `${scale}%` };
       return (
-        <span className={`avatar-frame avatar-frame-image ${fill ? 'h-full w-full' : ''}`}>
+        <span ref={frameRef} className={`avatar-frame avatar-frame-image${framePausedCls} ${fill ? 'h-full w-full' : ''}`}>
           {badge}
           <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} />
           {item?.animClass && (
@@ -606,12 +648,12 @@ export const AvatarBadge = memo(function AvatarBadge({
         </span>
       );
     }
-    const frameCls = frameClassFor(frameId);
     if (!frameCls) return badge;
     const frameColor = frameColorFor(frameId);
     return (
       <span
-        className={`avatar-frame ${frameCls} ${fill ? 'h-full w-full' : ''}`}
+        ref={frameRef}
+        className={`avatar-frame ${frameCls}${framePausedCls} ${fill ? 'h-full w-full' : ''}`}
         style={
           frameColor
             ? ({ '--frame-color': frameColor } as CSSProperties)

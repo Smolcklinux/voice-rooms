@@ -2,8 +2,9 @@
  * Fatia 4 — Presente voando de uma cadeira para outra.
  *
  * Quando alguém na cadeira 1 envia um presente para a cadeira 2, o ícone
- * do presente voa em arco da cadeira de quem enviou até a de quem recebeu
- * (por cima da animação grande em tela cheia, que continua existindo).
+ * do presente voa em arco da cadeira de quem enviou até a de quem recebeu.
+ * Item 42: a cena grande ESPERA o voo (1,15s) terminar antes de abrir —
+ * o voo não passa por cima dela, para o presente grande ficar limpo.
  * Regra do Gabriel (2026-12-14): TODOS os presentes voam — da cadeira de
  * quem enviou ou da base/chat (plateia) até o avatar de quem recebeu,
  * com brilho na chegada; vídeo em tela cheia toca na chegada.
