@@ -294,6 +294,7 @@ export default function EuTab({
               fontSize={34}
               imageUrl={profile.avatarUrl}
               frameId={myFrameId}
+              petId={profile.petId}
             />
           </button>
           <div className="min-w-0 flex-1">

@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { markWelcomeChestPending } from '../lib/welcome';
 import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
 import { AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
 import {
@@ -420,6 +421,7 @@ export default function AuthScreen({
           if (url) onLatePhoto(account.uid, url);
         });
       }
+      markWelcomeChestPending(account.uid);
       loginExisting(account);
     } catch (e) {
       // Erro visível e específico (e-mail já cadastrado, confirmação

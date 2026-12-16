@@ -1666,11 +1666,23 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
   radial-gradient(circle at 14% 22%, rgba(253,224,71,.9) 0 2px, transparent 3px),
   radial-gradient(circle at 86% 22%, rgba(255,255,255,.9) 0 2px, transparent 3px);
   animation: fx-twinkle 2.2s ease-in-out infinite; }
+.frame-fx-constelacao-pet::before { content:''; position:absolute; inset:7%; border-radius:50%;
+  background: conic-gradient(from 0deg, transparent 0 76%, rgba(253,224,71,.85) 88%, transparent 96%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: frame-spin 5s ease-in-out infinite; }
+.frame-fx-constelacao-pet { background:
+  radial-gradient(circle at 16% 14%, rgba(253,224,71,.95) 0 2px, transparent 3px),
+  radial-gradient(circle at 84% 16%, rgba(255,255,255,.9) 0 2px, transparent 3px),
+  radial-gradient(circle at 90% 72%, rgba(253,224,71,.9) 0 2px, transparent 3px),
+  radial-gradient(circle at 10% 78%, rgba(196,181,253,.9) 0 2px, transparent 3px),
+  radial-gradient(circle at 50% 3%, rgba(255,255,255,.95) 0 2px, transparent 3px);
+  animation: fx-twinkle 2s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .frame-fx-coroa-real,.frame-fx-romance,.frame-fx-pulso-neon,.frame-fx-pulso-neon::before,
   .frame-fx-nevoa,.frame-fx-gelo,.frame-fx-jardim,.frame-fx-chamas,
   .frame-fx-ondas::before,.frame-fx-ondas::after,.frame-fx-celebracao,
-  .frame-fx-selo,.frame-fx-selo::before { animation: none !important; }
+  .frame-fx-selo,.frame-fx-selo::before,.frame-fx-constelacao-pet,.frame-fx-constelacao-pet::before { animation: none !important; }
 }
 .pet-accessory-img { position:absolute; inset:-16% -16% auto; width:132%; height:132%; max-width:none; z-index:2; pointer-events:none; object-fit:contain; }
 .pet-fx-brilho { animation: fx-twinkle 2s ease-in-out infinite; }

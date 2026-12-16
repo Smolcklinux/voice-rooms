@@ -11,7 +11,6 @@
 import type React from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
-import { Gift3DIcon } from './Gift3D';
 
 function reducedMotion(): boolean {
   try {
@@ -55,7 +54,7 @@ function RisingHearts({ color }: { color: string }) {
           className="fx-rise"
           style={{ left: `${SPREAD[i * 2]}%`, animationDelay: `${DELAYS[i]}s`, animationDuration: `${DURATIONS[i]}s` }}
         >
-          <Gift3DIcon icon="heart" color={i % 2 === 0 ? color : '#f472b6'} size={18 + (i % 3) * 10} />
+          <i className="fx-spark" style={{ background: i % 2 === 0 ? color : '#f472b6', width: 10 + (i % 3) * 5, height: 10 + (i % 3) * 5 }} />
         </span>
       ))}
     </>
@@ -132,7 +131,7 @@ function Stars() {
   );
 }
 
-function Scene({ giftId, color, preview }: { giftId: string; color: string; preview: boolean }) {
+function Scene({ giftId, color, preview: _preview }: { giftId: string; color: string; preview: boolean }) {
   switch (giftId) {
     case 'rose':
       return <Petals color={color} />;
@@ -147,7 +146,7 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
               className="fx-rise"
               style={{ left: `${SPREAD[i * 2]}%`, animationDelay: `${DELAYS[i]}s`, animationDuration: `${DURATIONS[i]}s` }}
             >
-              <Gift3DIcon icon="kiss" color={color} size={22 + (i % 2) * 12} />
+              <i className="fx-spark" style={{ background: color, width: 12 + (i % 2) * 6, height: 12 + (i % 2) * 6 }} />
             </span>
           ))}
           <RisingHearts color="#f472b6" />
@@ -157,12 +156,6 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
       return (
         <>
           <Bubbles />
-          <span className="fx-clink-l">
-            <Gift3DIcon icon="beer" color={color} size={preview ? 34 : 64} />
-          </span>
-          <span className="fx-clink-r">
-            <Gift3DIcon icon="beer" color="#fbbf24" size={preview ? 34 : 64} />
-          </span>
         </>
       );
     case 'cake':
@@ -178,9 +171,6 @@ function Scene({ giftId, color, preview }: { giftId: string; color: string; prev
       return (
         <>
           <span className="fx-road" />
-          <span className="fx-car">
-            <Gift3DIcon icon="car" color={color} size={preview ? 44 : 84} />
-          </span>
           <span className="fx-speed fx-speed-1" />
           <span className="fx-speed fx-speed-2" />
           <span className="fx-speed fx-speed-3" />
@@ -317,7 +307,7 @@ export function GiftAnimation({ giftId, preview = false }: { giftId: string; pre
               className={`gift3d-art${EXCLUSIVE_ENTRANCE[def.id] ? ' gift3d-art-exclusive' : ''}`}
             />
           ) : (
-            <Gift3DIcon icon={def.icon} color={def.color} size={size} />
+            <span aria-hidden="true" />
           )}
           <span className="gift3d-sheen" />
         </div>

@@ -1,14 +1,8 @@
-import { lazy, memo, Suspense, useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Gift3DIcon } from './Gift3D';
 import type { CSSProperties, ReactElement } from 'react';
-import { findAccessory, frameClassFor, frameColorFor, loadFrameImage, frameLottieFor, frameSvgFor } from '../lib/accessories';
+import { findAccessory, frameClassFor, frameColorFor, loadFrameImage } from '../lib/accessories';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
-// O overlay Lottie (lottie-web) só carrega quando um avatar veste uma
-// moldura Lottie legada — sem ela, o app inicial não paga esse peso
-// (otimização do bundle, fatia B). As molduras da loja hoje são SVG/CSS.
-const FrameLottieOverlay = lazy(() =>
-  import('./FrameLottie').then((m) => ({ default: m.FrameLottieOverlay })),
-);
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
 export type IconName =
@@ -537,6 +531,7 @@ export const AvatarBadge = memo(function AvatarBadge({
   fontSize,
   imageUrl,
   frameId,
+  petId: _petId,
   fill,
 }: {
   name: string;
@@ -545,6 +540,8 @@ export const AvatarBadge = memo(function AvatarBadge({
   fontSize?: number;
   imageUrl?: string;
   frameId?: string;
+  /** Pet oficial de quem veste (cor da Constelação do Pet). */
+  petId?: string;
   /** Preenche o pai (ex.: a cadeira do palco) em vez de ter tamanho fixo. */
   fill?: boolean;
 }) {
@@ -606,32 +603,6 @@ export const AvatarBadge = memo(function AvatarBadge({
           {item?.animClass && (
             <span aria-hidden="true" className={`frame-fx ${item.animClass}`} style={box} />
           )}
-        </span>
-      );
-    }
-    const svgMarkup = frameSvgFor(frameId);
-    if (svgMarkup) {
-      return (
-        <span className={`avatar-frame avatar-frame-svg ${fill ? 'h-full w-full' : ''}`}>
-          {badge}
-          {/* SVG confiável (arquivo do próprio app); as animações vêm do
-              molduras-animadas.css importado no main.tsx. */}
-          <span
-            className="avatar-frame-svg-anim"
-            aria-hidden="true"
-            dangerouslySetInnerHTML={{ __html: svgMarkup }}
-          />
-        </span>
-      );
-    }
-    const lottieFile = frameLottieFor(frameId);
-    if (lottieFile) {
-      return (
-        <span className={`avatar-frame avatar-frame-lottie ${fill ? 'h-full w-full' : ''}`}>
-          {badge}
-          <Suspense fallback={null}>
-            <FrameLottieOverlay file={lottieFile} />
-          </Suspense>
         </span>
       );
     }

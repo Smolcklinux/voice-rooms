@@ -44,6 +44,8 @@ import { isAppOwner } from './lib/staff';
 import { isBlacklisted } from './lib/roomModeration';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
+import { claimWelcomeChest, welcomeChestPending } from './lib/welcome';
+import type { PetId } from './lib/personality';
 import { startPresenceHeartbeat } from './lib/presence';
 import { levelFromXp } from './lib/level';
 import type { CelebrationData } from './components/Celebration';
@@ -89,6 +91,7 @@ const CompleteProfile = lazy(() => import('./components/CompleteProfile'));
 const PersonalityTest = lazy(() => import('./components/PersonalityTest'));
 const BannedScreen = lazy(() => import('./components/BannedScreen'));
 const TermsGate = lazy(() => import('./components/TermsGate'));
+const WelcomeChest = lazy(() => import('./components/WelcomeChest'));
 const InviteLanding = lazy(() =>
   import('./components/InvitePanel').then((m) => ({ default: m.InviteLanding })),
 );
@@ -121,6 +124,7 @@ export default function App() {
   const [crystals, setCrystals] = useState<number>(() => loadWallet().crystals);
   /** Celebração de subida de nível (estrela), uma por cruzamento. */
   const [levelParty, setLevelParty] = useState<CelebrationData | null>(null);
+  const [welcomeChestOpen, setWelcomeChestOpen] = useState(false);
   const [gold, setGold] = useState<number>(() => {
     migrateCoinsToGold();
     const w = loadWallet();
@@ -1313,6 +1317,12 @@ export default function App() {
     );
   }
 
+  // Baú de boas-vindas: cadastro novo com pet definido abre o baú ao
+  // entrar (1.000 cristais + moldura do pet permanente).
+  useEffect(() => {
+    if (profile?.petId && welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
+  }, [profile?.uid, profile?.petId]);
+
   // Aceite dos Termos/Política ainda não registrado nesta versão.
   void termsTick;
   if (needsTermsAcceptance(profile.uid)) {
@@ -1357,6 +1367,15 @@ export default function App() {
           />
         </Suspense>
         <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+        {welcomeChestOpen && profile.petId && (
+          <Suspense fallback={null}>
+            <WelcomeChest
+              petId={profile.petId as PetId}
+              onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
+              onClose={() => setWelcomeChestOpen(false)}
+            />
+          </Suspense>
+        )}
         {levelParty && (
           <Suspense fallback={null}>
             {levelParty && (
@@ -1511,6 +1530,15 @@ export default function App() {
         </div>
       )}
       <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+      {welcomeChestOpen && profile.petId && (
+        <Suspense fallback={null}>
+          <WelcomeChest
+            petId={profile.petId as PetId}
+            onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
+            onClose={() => setWelcomeChestOpen(false)}
+          />
+        </Suspense>
+      )}
       <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (

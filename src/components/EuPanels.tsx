@@ -543,7 +543,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   size={88}
                   fontSize={34}
                   imageUrl={profile.avatarUrl}
-                  frameId={tab === 'frame' ? selected?.id : equipped['frame']}
+                  frameId={tab === 'frame' ? selected?.id : equipped['frame']} petId={profile.petId}
                 />
               ) : (
                 <span className="text-sm font-medium text-faint">Seu avatar</span>
@@ -594,7 +594,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                 </span>
               ) : tab === 'frame' && profile ? (
                 <span className="shop-pedestal flex h-28 w-full items-center justify-center">
-                  <AvatarBadge name={profile.name} color={profile.color} size={72} fontSize={28} imageUrl={profile.avatarUrl} frameId={item.id} />
+                  <AvatarBadge name={profile.name} color={profile.color} size={72} fontSize={28} imageUrl={profile.avatarUrl} frameId={item.id} petId={profile.petId} />
                 </span>
               ) : tab === 'wave' ? (
                 <span className="relative flex h-28 w-full items-center justify-center">
