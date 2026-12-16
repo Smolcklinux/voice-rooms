@@ -106,19 +106,19 @@ export const ENTRY_EFFECT_META: Record<string, EntryEffectMeta> = {
     bannerBg: 'linear-gradient(90deg, rgba(69,10,10,.95), rgba(124,45,18,.95), rgba(120,53,15,.9))',
     bannerBorder: 'rgba(251,146,60,.6)',
     particles: ['#fb923c', '#fef08a', '#ef4444'],
-    images: [],
+    images: ['entry-fenix'],
   },
   'entry-nave': {
     bannerBg: 'linear-gradient(90deg, rgba(8,51,68,.95), rgba(15,23,42,.95), rgba(74,4,78,.9))',
     bannerBorder: 'rgba(34,211,238,.6)',
     particles: ['#22d3ee', '#e879f9', '#818cf8'],
-    images: [],
+    images: ['entry-nave'],
   },
   'entry-tapete': {
     bannerBg: 'linear-gradient(90deg, rgba(76,5,25,.95), rgba(59,7,100,.95), rgba(69,26,3,.9))',
     bannerBorder: 'rgba(251,191,36,.65)',
     particles: ['#fef08a', '#fbbf24', '#f43f5e', '#ffffff'],
-    images: [],
+    images: ['entry-tapete'],
   },
 };
 
@@ -133,10 +133,13 @@ let imagesCache: Record<string, string> | null = null;
 
 export function preloadEntryImages(): void {
   if (!imagesPromise) {
-    imagesPromise = import('../assets/entryImages')
-      .then((m) => {
-        imagesCache = m.ENTRY_IMAGES;
-        return m.ENTRY_IMAGES;
+    imagesPromise = Promise.all([
+      import('../assets/entryImages'),
+      import('../assets/entryPaintedArt'),
+    ])
+      .then(([m, painted]) => {
+        imagesCache = { ...m.ENTRY_IMAGES, ...painted.ENTRY_PAINTED_ART };
+        return imagesCache;
       })
       .catch(() => ({}));
   }
@@ -364,57 +367,23 @@ export function EntryEffectScene({
             style={imgStyle({ filter: 'drop-shadow(0 14px 24px rgba(0,0,0,0.85))' })}
           />
         </div>
-      ) : effectId === 'entry-fenix' ? (
-        <div className="fxe-phoenix flex justify-center" style={{ width: 260 }}>
-          <svg viewBox="0 0 240 160" className="h-auto w-full" style={{ filter: 'drop-shadow(0 10px 24px rgba(249,115,22,0.7))' }}>
-            <defs>
-              <linearGradient id="fxePhxFire" x1="0%" y1="100%" x2="100%" y2="0%">
-                <stop offset="0%" stopColor="#dc2626" />
-                <stop offset="55%" stopColor="#f97316" />
-                <stop offset="100%" stopColor="#fef08a" />
-              </linearGradient>
-            </defs>
-            <g className="fxe-wing">
-              <path d="M120,84 C84,42 36,28 16,52 C42,58 62,72 78,86 C48,80 28,88 20,104 C50,98 84,96 112,94 Z" fill="url(#fxePhxFire)" stroke="#fef9c3" strokeWidth="1.2" />
-              <path d="M120,84 C156,42 204,28 224,52 C198,58 178,72 162,86 C192,80 212,88 220,104 C190,98 156,96 128,94 Z" fill="url(#fxePhxFire)" stroke="#fef9c3" strokeWidth="1.2" />
-            </g>
-            <path d="M120,38 C128,54 134,76 120,126 C106,76 112,54 120,38 Z" fill="#fef08a" stroke="#ea580c" strokeWidth="1.5" />
-            <path d="M110,116 L120,152 L130,116 Z" fill="#f97316" />
-            <circle cx="116" cy="54" r="2.2" fill="#7f1d1d" />
-            <circle cx="124" cy="54" r="2.2" fill="#7f1d1d" />
-          </svg>
-        </div>
-      ) : effectId === 'entry-nave' ? (
-        <div className="fxe-ufo flex justify-center" style={{ width: 260 }}>
-          <svg viewBox="0 0 240 160" className="h-auto w-full" style={{ filter: 'drop-shadow(0 10px 24px rgba(34,211,238,0.65))' }}>
-            <defs>
-              <linearGradient id="fxeUfoBeam" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.75" />
-                <stop offset="100%" stopColor="#e879f9" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            <polygon className="fxe-beam" points="92,70 148,70 184,156 56,156" fill="url(#fxeUfoBeam)" />
-            <ellipse cx="120" cy="56" rx="34" ry="22" fill="#38bdf8" opacity="0.65" stroke="#e0f2fe" strokeWidth="1.5" />
-            <ellipse cx="120" cy="64" rx="78" ry="18" fill="#1e1b4b" stroke="#22d3ee" strokeWidth="2.5" />
-            <circle cx="72" cy="64" r="3.5" fill="#e879f9" />
-            <circle cx="96" cy="68" r="3.5" fill="#fef08a" />
-            <circle cx="120" cy="70" r="3.5" fill="#22d3ee" />
-            <circle cx="144" cy="68" r="3.5" fill="#fef08a" />
-            <circle cx="168" cy="64" r="3.5" fill="#e879f9" />
-          </svg>
-        </div>
-      ) : effectId === 'entry-tapete' ? (
-        <div className="flex flex-col items-center" style={{ width: 300 }}>
-          <svg viewBox="0 0 260 120" className="h-auto w-full">
-            <g className="fxe-crown">
-              <path d="M98,46 L104,22 L118,34 L130,14 L142,34 L156,22 L162,46 Z" fill="#fbbf24" stroke="#fef9c3" strokeWidth="1.5" strokeLinejoin="round" />
-              <circle cx="130" cy="34" r="4" fill="#e11d48" />
-            </g>
-            <g className="fxe-carpet">
-              <polygon points="40,74 220,74 246,110 14,110" fill="#9f1239" stroke="#fbbf24" strokeWidth="2.4" />
-              <line x1="48" y1="80" x2="212" y2="80" stroke="#fde047" strokeWidth="1.2" strokeDasharray="6 4" />
-            </g>
-          </svg>
+      ) : effectId === 'entry-fenix' || effectId === 'entry-nave' || effectId === 'entry-tapete' ? (
+        <div
+          className={
+            effectId === 'entry-fenix'
+              ? 'fxe-phoenix flex justify-center'
+              : effectId === 'entry-nave'
+                ? 'fxe-ufo flex justify-center'
+                : 'fxe-carpet flex justify-center'
+          }
+          style={{ width: 280 }}
+        >
+          <img
+            src={img(effectId)}
+            alt=""
+            className="h-auto w-full"
+            style={imgStyle({ filter: 'drop-shadow(0 14px 28px rgba(0,0,0,0.85))' })}
+          />
         </div>
       ) : null}
     </div>
