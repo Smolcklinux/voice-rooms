@@ -456,14 +456,16 @@ export default function AuthScreen({
   };
 
   const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
+  const [legalError, setLegalError] = useState(false);
   const openLegal = (doc: 'privacy' | 'terms') => {
     setLegalReturn(step);
     setLegalDoc(null);
+    setLegalError(false);
     setStep(doc);
     // Texto legal é chunk separado: só baixa ao tocar em ler.
     void import('../lib/legal')
       .then((legal) => setLegalDoc(doc === 'terms' ? legal.TERMS_DOC : legal.PRIVACY_DOC))
-      .catch(() => setLegalDoc(null));
+      .catch(() => setLegalError(true));
   };
 
   const closeLegal = () => {
@@ -501,7 +503,14 @@ export default function AuthScreen({
     if (!doc) {
       return (
         <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
-          <p className="text-sm text-faint/70">Abrindo o texto...</p>
+          <p className="text-sm text-faint/70">
+            {legalError ? 'Não consegui abrir o texto agora. Confira a internet.' : 'Abrindo o texto...'}
+          </p>
+          {legalError && (
+            <button onClick={() => openLegal(step)} className="mt-4 text-sm font-semibold text-paper active:scale-95">
+              Tentar de novo
+            </button>
+          )}
           <button onClick={closeLegal} className="mt-4 text-sm font-medium text-paper active:scale-95">
             Voltar
           </button>

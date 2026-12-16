@@ -223,7 +223,7 @@ export default function Mensagem({
           listJoinedRoomsOnCloud(profile.uid),
           fetchRooms(),
           getProfilesOnCloud(contactList.map((c) => c.uid)),
-          Promise.all(contactList.map((c) => getLastDirectMessage(profile.uid, c.uid))),
+          Promise.all(contactList.slice(0, 60).map((c) => getLastDirectMessage(profile.uid, c.uid).catch(() => null))),
           getLastDirectMessage(profile.uid, OFFICIAL_UID),
         ]);
       if (!alive) return;
@@ -289,7 +289,7 @@ export default function Mensagem({
       out.push(...sorted);
       if (alive) setThreads(out);
     };
-    void load();
+    void load().catch(() => { /* lista local continua; próximo abrir tenta de novo */ });
     return () => {
       alive = false;
     };
@@ -732,7 +732,7 @@ function ThreadView({
       // Marcar como lida em paralelo com a busca do histórico.
       void markDirectMessagesRead(OFFICIAL_UID, profile.uid);
       void (async () => {
-        const cloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200);
+        const cloud = await listDirectMessages(profile.uid, OFFICIAL_UID, 200).catch(() => null);
         if (cloud) {
           const merged = mergeDmThreads(local, cloud);
           setMessages([
@@ -781,7 +781,7 @@ function ThreadView({
       // (migração 015) e marcar como lida vai em paralelo.
       void markDirectMessagesRead(c.uid, profile.uid);
       void (async () => {
-        const cloud = await listDirectMessages(profile.uid, c.uid, 200);
+        const cloud = await listDirectMessages(profile.uid, c.uid, 200).catch(() => null);
         if (cloud) setMessages(toView(mergeDmThreads(loadDmThread(c.uid), cloud)));
       })();
       // Ao vivo: DM que chega da nuvem entra na conversa aberta.
@@ -823,7 +823,7 @@ function ThreadView({
           })),
         );
         setLoading(false);
-      });
+      }).catch(() => setLoading(false));
     } else {
       setLoading(false);
     }
@@ -897,7 +897,7 @@ function ThreadView({
           } else {
             setOfficialStatus(r.error ?? 'Não consegui limpar. Confira a conexão.');
           }
-        });
+        }).catch(() => setOfficialStatus('Não consegui limpar. Confira a conexão e tente de novo.'));
         return;
       }
       if (body.toLowerCase() === '/pn') {
@@ -906,7 +906,7 @@ function ThreadView({
         void resolveAdminPanelAccess(profile.uid).then((access) => {
           if (access) setShowAdminPanel(true);
           else setOfficialStatus('Seu acesso ao painel de administração foi retirado.');
-        });
+        }).catch(() => setOfficialStatus('Não consegui conferir seu acesso agora. Tente de novo.'));
         return;
       }
       if (!canBroadcastOfficial(profile.uid)) {
@@ -922,6 +922,7 @@ function ThreadView({
       ]);
       setText('');
       void (async () => {
+       try {
         // Fan-out como Fallou Oficial (UID 0) para TODAS as contas,
         // incluindo a do próprio UID 1 (histórico na nuvem). Falha para
         // alguém tenta de novo uma vez; o resultado aparece na tela —
@@ -936,30 +937,38 @@ function ThreadView({
         }
         let delivered = 0;
         const failed: string[] = [];
-        await Promise.all(
-          uids.map(async (u) => {
-            const first = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true });
-            if (first) delivered += 1;
-            else failed.push(u);
-          }),
-        );
-        if (failed.length > 0) {
-          const retry = [...failed];
-          failed.length = 0;
+        for (let i = 0; i < uids.length; i += 20) {
           await Promise.all(
-            retry.map(async (u) => {
-              const second = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true });
-              if (second) delivered += 1;
+            uids.slice(i, i + 20).map(async (u) => {
+              const first = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true }).catch(() => false);
+              if (first) delivered += 1;
               else failed.push(u);
             }),
           );
+        }
+        if (failed.length > 0) {
+          const retry = [...failed];
+          failed.length = 0;
+          for (let i = 0; i < retry.length; i += 20) {
+            await Promise.all(
+              retry.slice(i, i + 20).map(async (u) => {
+                const second = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true }).catch(() => false);
+                if (second) delivered += 1;
+                else failed.push(u);
+              }),
+            );
+          }
         }
         setOfficialStatus(
           failed.length === 0
             ? `Transmissão entregue para ${delivered} ${delivered === 1 ? 'usuário' : 'usuários'}.`
             : `Entregue para ${delivered} de ${uids.length} usuários. Falhou para: ${failed.join(', ')}.`,
         );
+       } catch {
+        setOfficialStatus('A transmissão falhou no meio. Confira a internet e envie de novo.');
+       } finally {
         setSendingOfficial(false);
+       }
       })();
       return;
     }
@@ -993,7 +1002,7 @@ function ThreadView({
     if (uploadingVoice || !thread.contact) return;
     setVoiceError('');
     setUploadingVoice(true);
-    const url = await uploadAudio(blob);
+    const url = await uploadAudio(blob).catch(() => null);
     setUploadingVoice(false);
     if (!url) {
       setVoiceError('Não consegui enviar o áudio. Verifique sua internet e tente de novo.');

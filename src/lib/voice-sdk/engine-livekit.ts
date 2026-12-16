@@ -1,4 +1,5 @@
 import { ParticipantEvent, Room, RoomEvent, Track } from 'livekit-client';
+import { withTimeout } from '../withTimeout';
 import type { Participant, RemoteParticipant } from 'livekit-client';
 import type { ChatMessage, GiftEvent, Profile, RoomCustomMessage, WireMessage } from '../types';
 import { avatarInitial, randomUid } from '../types';
@@ -178,7 +179,7 @@ export class LiveKitEngine implements MediaEngine {
     const room = new Room({ adaptiveStream: true, dynacast: true });
     this.room = room;
     this.attachRoomEvents(room);
-    await room.connect(res.token.url, res.token.token);
+    await withTimeout(room.connect(res.token.url, res.token.token), 12000);
     if (this.destroyed) {
       void room.disconnect(true).catch(() => undefined);
       throw new Error('livekit-aborted');

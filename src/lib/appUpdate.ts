@@ -1,3 +1,4 @@
+import { fetchWithTimeout } from './withTimeout';
 /**
  * Atualização do app para TODOS (Gabriel, 2026-12-14).
  *
@@ -65,10 +66,10 @@ export function currentAssetSignature(): string {
  */
 export async function fetchPublishedSignature(): Promise<string> {
   try {
-    const res = await fetch(`/?fallou-versao=${Date.now()}`, {
+    const res = await fetchWithTimeout(`/?fallou-versao=${Date.now()}`, {
       cache: 'no-store',
       headers: { 'Cache-Control': 'no-cache' },
-    });
+    }, 8000);
     if (!res.ok) return '';
     return assetSignature(await res.text());
   } catch {

@@ -131,6 +131,8 @@ export default function InvitePanel({
         say(`Baú ${p.recoveredChest} recuperado: ${chest?.rewardLabel ?? 'recompensa'} entrou na sua conta.`);
         setParty(celebration('crystal', 'Baú recuperado!', chest?.rewardLabel));
       }
+    }).catch(() => {
+      if (alive) say('Não consegui carregar seu link agora. Feche e abra de novo para tentar.');
     });
     return () => {
       alive = false;
@@ -143,6 +145,10 @@ export default function InvitePanel({
   const opened = progress?.openedChests ?? [];
 
   const copyLink = async () => {
+    if (!link) {
+      say('Seu link ainda não carregou. Feche e abra de novo para tentar.');
+      return;
+    }
     try {
       await navigator.clipboard.writeText(link);
       say('Link de convite copiado. Cole onde quiser e mande para os amigos.');
@@ -152,6 +158,10 @@ export default function InvitePanel({
   };
 
   const shareLink = async () => {
+    if (!link) {
+      say('Seu link ainda não carregou. Feche e abra de novo para tentar.');
+      return;
+    }
     // Sem o link dentro do texto: o campo url já leva o link (senão ele
     // aparecia duplicado no WhatsApp e afins).
     const text = `${profile.name} está te convidando para participar do Fallou. Entre com o link e ganhe ${INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais.`;
@@ -171,7 +181,10 @@ export default function InvitePanel({
   const openChest = async (n: number) => {
     if (opening) return;
     setOpening(n);
-    const result = await openInviteChest(n, profile.uid);
+    const result = await openInviteChest(n, profile.uid).catch(() => ({
+      ok: false as const,
+      error: 'Não consegui abrir o baú agora. Confira a internet e tente de novo.',
+    }));
     setOpening(0);
     if (!result.ok) {
       say(result.error);

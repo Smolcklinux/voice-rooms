@@ -244,11 +244,17 @@ export default function Planet({
     setSearching(true);
     let cancelled = false;
     const t = window.setTimeout(() => {
-      void searchUsers(q, profile.uid).then((list) => {
-        if (cancelled) return; // resposta fora de ordem: descarta
-        setSearchResults(list);
-        setSearching(false);
-      });
+      void searchUsers(q, profile.uid)
+        .then((list) => {
+          if (cancelled) return; // resposta fora de ordem: descarta
+          setSearchResults(list);
+        })
+        .catch(() => {
+          if (!cancelled) setSearchResults([]);
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false);
+        });
     }, 300);
     return () => {
       cancelled = true;
@@ -271,7 +277,11 @@ export default function Planet({
   };
 
   /** Matchmaking simples e local: entra numa sala pública com gente. */
+  const matchmakingRef = useRef(false);
   const matchmake = async (mode: 'voice' | 'soulmate') => {
+    if (matchmakingRef.current) return;
+    matchmakingRef.current = true;
+    try {
     // Voz: sala com mais gente agora. Alma gêmea: a mais compatível.
     const pick =
       mode === 'soulmate'
@@ -293,6 +303,9 @@ export default function Planet({
     }
     setNotice('');
     joinRoom(fresh);
+    } finally {
+      matchmakingRef.current = false;
+    }
   };
 
   /* ---------- filtros do globo ---------- */

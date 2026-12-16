@@ -277,6 +277,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [snap, setSnap] = useState<SdkSnapshot | null>(null);
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(true);
+  // Teto de espera da entrada (lote 2): sem snapshot nem erro em 15s,
+  // sai do "Entrando na sala..." com aviso e caminho de tentar de novo.
+  useEffect(() => {
+    if (!joining) return;
+    const timer = window.setTimeout(() => {
+      setJoining(false);
+      setError('A sala demorou demais para responder. Confira a internet, saia e entre de novo.');
+    }, 15000);
+    return () => window.clearTimeout(timer);
+  }, [joining]);
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
   // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);

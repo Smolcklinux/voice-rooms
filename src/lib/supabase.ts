@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import { fetchWithTimeout } from './withTimeout';
 
 /**
  * Cliente Supabase (plano gratuito) — criado preguiçosamente.
@@ -44,6 +45,10 @@ export function getSupabase(): SupabaseClient | null {
     client = null;
     return null;
   }
-  client = createClient(url, key);
+  // Toda chamada REST/Auth do Supabase com teto de 15s (lote 2 do
+  // check-up): rede pendurada vira erro visível, não tela travada.
+  client = createClient(url, key, {
+    global: { fetch: (input, init) => fetchWithTimeout(input as RequestInfo, init, 15000) },
+  });
   return client;
 }

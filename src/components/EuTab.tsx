@@ -194,7 +194,10 @@ export default function EuTab({
     if (deleteBusy) return;
     setDeleteBusy(true);
     setDeleteError('');
-    const result = await deleteAccount(profile.uid);
+    const result = await deleteAccount(profile.uid).catch(() => ({
+      ok: false as const,
+      error: 'Não consegui excluir agora. Confira a internet e tente de novo.',
+    }));
     setDeleteBusy(false);
     if (!result.ok) {
       // Falhou na nuvem: nada foi apagado, a conta continua logada.
@@ -208,7 +211,7 @@ export default function EuTab({
 
   const openVisitors = async () => {
     setPanel('visitors');
-    setVisitors(await listVisitors(profile.uid));
+    setVisitors(await listVisitors(profile.uid).catch(() => []));
   };
 
   const openCalls = () => {

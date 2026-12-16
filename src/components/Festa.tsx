@@ -124,7 +124,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     }
     if (totals) setGiftTotals(totals);
     } catch {
-      // lista atual continua na tela; o próximo refresh tenta de novo
+      // Falha de rede não vira "nenhuma sala": avisa e mantém a lista.
+      if (!silent) showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.');
     } finally {
       if (!silent) setLoading(false);
     }
@@ -150,7 +151,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       }
       openCreate();
       onAutoCreateConsumed?.();
-    })();
+    })().catch(() => {
+      openCreate();
+      onAutoCreateConsumed?.();
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCreate]);
 
@@ -216,7 +220,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const resetMyRoom = async () => {
     const room = showMyRoom;
     if (!room) return;
-    const { room: reset, cloudSaved } = await resetRoom(room, profile.uid);
+    let reset; let cloudSaved;
+    try {
+      ({ room: reset, cloudSaved } = await resetRoom(room, profile.uid));
+    } catch {
+      showToast('Não consegui resetar a sala agora. Confira a internet e tente de novo.');
+      return;
+    }
     // A sala continua sendo sua, com o mesmo ID e a mesma privacidade —
     // só as configurações voltam ao padrão.
     saveMyRoom(reset.code);
@@ -252,7 +262,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       language: roomLanguage,
       vibe: roomVibe,
     };
-    const created = await registerRoom(room, profile);
+    let created;
+    try {
+      created = await registerRoom(room, profile);
+    } catch {
+      setCreating(false);
+      showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.');
+      return;
+    }
     saveMyRoom(created.room.code);
     if (created.existing) setMyRoomOnline(created.room);
     setCreating(false);
@@ -277,7 +294,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     const c = code.trim().toUpperCase();
     if (!c) return;
     setJoinError('');
-    const found = await fetchRoomByCode(c);
+    const found = await fetchRoomByCode(c).catch(() => null);
     if (!found) {
       setJoinError('Sala não encontrada. Confira o código e tente de novo.');
       return;

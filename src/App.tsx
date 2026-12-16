@@ -308,6 +308,8 @@ export default function App() {
           }
           showGrantToast(`Você recebeu do Fallou Oficial: ${received.labels.join(', ')}.`);
         } while (queued && alive);
+      } catch {
+        // Rede falhou: não trava o vigia; o próximo ciclo tenta de novo.
       } finally {
         running = false;
       }
@@ -777,6 +779,9 @@ export default function App() {
           return;
         }
         joinRoomChecked(room, isHost);
+      }).catch(() => {
+        setJoinNotice('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
+        window.setTimeout(() => setJoinNotice(''), 4000);
       });
       return;
     }
@@ -840,6 +845,9 @@ export default function App() {
         });
       }
       setView({ kind: 'room', room, isHost });
+    }).catch(() => {
+      setJoinNotice('Não consegui entrar agora. Confira a internet e tente de novo.');
+      window.setTimeout(() => setJoinNotice(''), 4000);
     });
   };
 
@@ -857,6 +865,9 @@ export default function App() {
         return;
       }
       joinRoom(room, room.hostUid === profile?.uid);
+    }).catch(() => {
+      setJoinNotice('Não consegui abrir a sala do convite. Tente de novo.');
+      window.setTimeout(() => setJoinNotice(''), 4000);
     });
   };
   /**
@@ -882,6 +893,9 @@ export default function App() {
         return;
       }
       joinRoom(room, room.hostUid === profile?.uid);
+    }).catch(() => {
+      setJoinNotice('Não consegui abrir essa sala agora. Tente de novo.');
+      window.setTimeout(() => setJoinNotice(''), 4000);
     });
   };
 

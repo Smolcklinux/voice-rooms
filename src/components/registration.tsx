@@ -150,9 +150,15 @@ export function usePhotoUpload(initialUrl?: string) {
     });
     setPhotoUploading(true);
     const pending = (async (): Promise<string | undefined> => {
-      const result = await uploadImageDetailed(f);
+      let result;
+      try {
+        result = await uploadImageDetailed(f);
+      } catch {
+        result = { ok: false as const, reason: 'network' as const, detail: undefined };
+      } finally {
+        if (token === tokenRef.current) setPhotoUploading(false);
+      }
       if (token !== tokenRef.current) return undefined; // removida/trocada no meio
-      setPhotoUploading(false);
       if (!result.ok) {
         setPhotoError(uploadFailureMessage(result.reason));
         setPhotoPreview('');
@@ -220,14 +226,17 @@ export function LegalAcceptance({
 }) {
   const [doc, setDoc] = useState<LegalDoc | null>(null);
   const [loadingDoc, setLoadingDoc] = useState(false);
+  const [docError, setDocError] = useState('');
 
   const openDoc = async (kind: 'terms' | 'privacy') => {
     setLoadingDoc(true);
+    setDocError('');
     try {
       const legal = await import('../lib/legal');
       setDoc(kind === 'terms' ? legal.TERMS_DOC : legal.PRIVACY_DOC);
     } catch {
       setDoc(null);
+      setDocError('Não consegui abrir o texto agora. Toque de novo para tentar.');
     } finally {
       setLoadingDoc(false);
     }
@@ -305,6 +314,7 @@ export function LegalAcceptance({
         . Declaro que tenho 18 anos ou mais. O Fallou Chat Voice é um aplicativo somente para
         maiores de idade.
         {loadingDoc && <span className="mt-1 block font-medium text-paper">Abrindo o texto...</span>}
+        {docError && <span className="mt-1 block font-medium text-rose-300">{docError}</span>}
       </span>
     </label>
   );

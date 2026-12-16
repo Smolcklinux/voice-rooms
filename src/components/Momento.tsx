@@ -75,7 +75,7 @@ export function MomentCard({
       name: me.name,
       text: text.slice(0, 200),
       at: Date.now(),
-    });
+    }).catch(() => ({ post: null, cloudSaved: false }));
     if (next) setComments(next.comments);
     setComment('');
     if (!cloudSaved) {
@@ -84,7 +84,7 @@ export function MomentCard({
   };
 
   const deletePost = async () => {
-    const { cloudDeleted } = await deleteOwnMoment(post, me.uid);
+    const { cloudDeleted } = await deleteOwnMoment(post, me.uid).catch(() => ({ cloudDeleted: false }));
     onDeleted?.(post.id);
     onNotice?.(
       cloudDeleted
@@ -97,7 +97,7 @@ export function MomentCard({
     const target = comments.find((c) => c.id === commentId);
     if (!target) return;
     setComments((cur) => cur.filter((c) => c.id !== commentId));
-    const { cloudDeleted } = await deleteOwnMomentComment(post.id, target, me.uid);
+    const { cloudDeleted } = await deleteOwnMomentComment(post.id, target, me.uid).catch(() => ({ cloudDeleted: false }));
     if (!cloudDeleted) {
       onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.');
     }
@@ -263,6 +263,8 @@ function FollowButton({
         await followUser({ uid, name, color, avatarUrl }, me.uid);
         setFollowing(true);
       }
+    } catch {
+      // mantém o estado anterior; tocar de novo tenta outra vez
     } finally {
       setBusy(false);
     }
@@ -344,7 +346,7 @@ export default function Momento({ profile }: { profile: Profile }) {
     setUploading(true);
     let imageUrl: string | undefined;
     if (photo) {
-      const result = await uploadImageDetailed(photo);
+      const result = await uploadImageDetailed(photo).catch(() => ({ ok: false as const, reason: 'network' as const, detail: undefined }));
       if (result.ok) imageUrl = momentImageUrl(result.url);
       else showToast(`${uploadFailureMessage(result.reason)} — post publicado só com texto.`);
     }
@@ -373,7 +375,11 @@ export default function Momento({ profile }: { profile: Profile }) {
   };
 
   const like = async (m: MomentPost) => {
-    const next = await toggleMomentLike(m, profile.uid);
+    const next = await toggleMomentLike(m, profile.uid).catch(() => null);
+    if (!next) {
+      showToast('Não consegui curtir agora. Confira a internet e tente de novo.');
+      return;
+    }
     setPosts((cur) => cur.map((x) => (x.id === m.id ? next : x)));
     if (!next.likeSynced) {
       showToast('Não consegui registrar a curtida na nuvem. Confira a internet e tente de novo.');

@@ -1,4 +1,5 @@
 import { getSupabase } from '../supabase';
+import { fetchWithTimeout } from '../withTimeout';
 import type { Profile } from '../types';
 import { loadAccessories } from '../social';
 
@@ -66,7 +67,7 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
   }
   let res: Response;
   try {
-    res = await fetch(endpoint(), {
+    res = await fetchWithTimeout(endpoint(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -80,7 +81,7 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
         frame: loadAccessories().equipped['frame'] ?? undefined,
         accessToken: await supabaseAccessToken(),
       }),
-    });
+    }, 10000);
   } catch {
     return { ok: false, reason: 'network' };
   }
@@ -135,7 +136,7 @@ export async function requestStagePermission(
   grant: boolean,
 ): Promise<boolean> {
   try {
-    const res = await fetch(endpoint(), {
+    const res = await fetchWithTimeout(endpoint(), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -144,7 +145,7 @@ export async function requestStagePermission(
         action: grant ? 'stage-grant' : 'stage-revoke',
         accessToken: await supabaseAccessToken(),
       }),
-    });
+    }, 10000);
     const d = (await res.json().catch(() => null)) as { ok?: boolean } | null;
     return d?.ok === true;
   } catch {

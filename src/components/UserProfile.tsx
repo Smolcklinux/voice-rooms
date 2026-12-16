@@ -128,12 +128,8 @@ export default function UserProfile({
     let alive = true;
     // Abrir o perfil de outro usuário registra a visita (Meus Visitantes).
     if (!isMe) recordVisit(contact.uid, me);
-    void getUserProfile(contact.uid).then((p) => {
-      if (alive && p) setPerson(p);
-    });
-    void getFollowCounts(contact.uid, me.uid).then((c) => {
-      if (alive && c) setCounts(c);
-    });
+    void getUserProfile(contact.uid).then((p) => { if (alive && p) setPerson(p); }).catch(() => undefined);
+    void getFollowCounts(contact.uid, me.uid).then((c) => { if (alive && c) setCounts(c); }).catch(() => undefined);
     if (isMe) {
       const follows = loadFollows();
       setFriendsCount(follows.following.filter((c) => isFriend(c.uid)).length);
@@ -142,7 +138,7 @@ export default function UserProfile({
       if (!alive) return;
       setMoments(all.filter((m) => m.uid === contact.uid));
       setLoaded(true);
-    });
+    }).catch(() => { if (alive) setLoaded(true); });
     void listReceivedGiftsOnCloud(contact.uid).then((cloud) => {
       if (!alive) return;
       const mapped: ReceivedGift[] = (cloud ?? []).map((g) => {
@@ -164,7 +160,7 @@ export default function UserProfile({
       } else {
         setGifts(mapped);
       }
-    });
+    }).catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -186,7 +182,7 @@ export default function UserProfile({
       const all = await fetchRooms();
       if (!alive) return;
       setRoom(all.find((r) => r.hostUid === contact.uid && !r.isPrivate) ?? null);
-    })();
+    })().catch(() => undefined);
     return () => {
       alive = false;
     };
@@ -215,30 +211,38 @@ export default function UserProfile({
       if (!synced.ok) {
         showToast(`Salvo neste aparelho, mas não na nuvem: ${synced.error}`);
       }
-    });
+    }).catch(() => showToast('Salvo neste aparelho, mas a nuvem não respondeu. Tente de novo.'));
   };
 
   const toggleFollow = async () => {
-    if (following) {
-      await unfollowUser(person.uid, me.uid);
-      setFollowing(false);
-    } else {
-      await followUser(person, me.uid);
-      setFollowing(true);
+    try {
+      if (following) {
+        await unfollowUser(person.uid, me.uid);
+        setFollowing(false);
+      } else {
+        await followUser(person, me.uid);
+        setFollowing(true);
+      }
+      onFollowChange();
+    } catch {
+      showToast('Não consegui atualizar agora. Confira a internet e tente de novo.');
     }
-    onFollowChange();
   };
 
   const like = async (m: MomentPost) => {
-    const next = await toggleMomentLike(m, me.uid);
-    setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
+    try {
+      const next = await toggleMomentLike(m, me.uid);
+      setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
+    } catch {
+      showToast('Não consegui curtir agora. Tente de novo.');
+    }
   };
 
   // Apagar momento meu da lista do perfil, igual ao feed (Momento):
   // lixeira, confirmação e aviso honesto se a nuvem não confirmar.
   const deleteMoment = async (m: MomentPost) => {
     setConfirmDeleteMoment(null);
-    const { cloudDeleted } = await deleteOwnMoment(m, me.uid);
+    const { cloudDeleted } = await deleteOwnMoment(m, me.uid).catch(() => ({ cloudDeleted: false }));
     setMoments((cur) => cur.filter((x) => x.id !== m.id));
     showToast(
       cloudDeleted
@@ -296,7 +300,9 @@ export default function UserProfile({
       return;
     }
     setUploadingCover(true);
-    const result = await uploadImageDetailed(file);
+    const result = await uploadImageDetailed(file).catch(
+      () => ({ ok: false as const, reason: 'network' as const, detail: undefined }),
+    );
     setUploadingCover(false);
     if (!result.ok) {
       showToast(uploadFailureMessage(result.reason, result.detail));
