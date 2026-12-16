@@ -44,7 +44,7 @@ import { isAppOwner } from './lib/staff';
 import { isBlacklisted } from './lib/roomModeration';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
-import { claimWelcomeChest, welcomeChestPending } from './lib/welcome';
+import { claimWelcomeChest, markWelcomeChestPending, welcomeChestPending } from './lib/welcome';
 import type { PetId } from './lib/personality';
 import { startPresenceHeartbeat } from './lib/presence';
 import { levelFromXp } from './lib/level';
@@ -399,13 +399,21 @@ export default function App() {
       return;
     }
     let alive = true;
+    // Nunca tela preta esperando o servidor (Gabriel, 2026-12-16): se a
+    // verificação passar de 7s, mostra a tela de acesso e a sessão, se
+    // chegar depois, entra sozinha.
+    const timer = window.setTimeout(() => {
+      if (alive) setCheckingGoogle(false);
+    }, 7000);
     void loadGoogleSessionProfile().then((p) => {
       if (!alive) return;
+      window.clearTimeout(timer);
       if (p) setProfile(p);
       setCheckingGoogle(false);
     });
     return () => {
       alive = false;
+      window.clearTimeout(timer);
     };
     // só na abertura do app
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1320,7 +1328,12 @@ export default function App() {
   // Baú de boas-vindas: cadastro novo com pet definido abre o baú ao
   // entrar (1.000 cristais + moldura do pet permanente).
   useEffect(() => {
-    if (profile?.petId && welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
+    if (!profile?.petId) return;
+    const createdAt = accountCreatedAt(profile.uid);
+    if (createdAt && createdAt >= Date.parse('2026-12-15T21:40:00-03:00')) {
+      markWelcomeChestPending(profile.uid);
+    }
+    if (welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
   }, [profile?.uid, profile?.petId]);
 
   // Aceite dos Termos/Política ainda não registrado nesta versão.
