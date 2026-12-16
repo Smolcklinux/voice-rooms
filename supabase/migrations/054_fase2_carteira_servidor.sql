@@ -53,6 +53,10 @@
 
 begin;
 
+-- Banco tem função antiga gift_refund referenciando tabela que não
+-- existe mais; sem isto a compilação dela derruba a migração.
+set local check_function_bodies = off;
+
 -- ============ A. Tabelas ============
 create table if not exists public.wallets (
   uid bigint primary key,
