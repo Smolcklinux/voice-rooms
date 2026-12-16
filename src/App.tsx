@@ -44,7 +44,7 @@ import { isAppOwner } from './lib/staff';
 import { isBlacklisted } from './lib/roomModeration';
 import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
-import { claimWelcomeChest, markWelcomeChestPending, welcomeChestPending } from './lib/welcome';
+import { claimWelcomeChestOnServer, markWelcomeChestPending, welcomeChestPending } from './lib/welcome';
 import type { PetId } from './lib/personality';
 import { startPresenceHeartbeat } from './lib/presence';
 import { levelFromXp } from './lib/level';
@@ -1451,7 +1451,7 @@ export default function App() {
           <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
             <WelcomeChest
               petId={profile.petId as PetId}
-              onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
+              onClaim={async () => (await claimWelcomeChestOnServer(profile.uid, profile.petId as PetId)) !== 'failed'}
               onClose={() => setWelcomeChestOpen(false)}
             />
           </Suspense>
@@ -1612,7 +1612,7 @@ export default function App() {
         <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
           <WelcomeChest
             petId={profile.petId as PetId}
-            onClaim={() => claimWelcomeChest(profile.uid, profile.petId as PetId)}
+            onClaim={async () => (await claimWelcomeChestOnServer(profile.uid, profile.petId as PetId)) !== 'failed'}
             onClose={() => setWelcomeChestOpen(false)}
           />
         </Suspense>

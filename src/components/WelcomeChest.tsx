@@ -21,7 +21,7 @@ export default function WelcomeChest({
   onClose,
 }: {
   petId: PetId;
-  onClaim: () => boolean;
+  onClaim: () => boolean | Promise<boolean>;
   onClose: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -39,18 +39,23 @@ export default function WelcomeChest({
     if (reduced) setOpen(true);
   }, []);
 
-  const claim = () => {
+  const [claiming, setClaiming] = useState(false);
+  const claim = async () => {
     if (claimed) {
       onClose();
       return;
     }
+    if (claiming) return;
+    setClaiming(true);
     // Item 64: resgate que falha NÃO fecha mudo — explica, mantém o baú
     // aberto e deixa tentar de novo (ou fechar por escolha da pessoa).
     let ok = false;
     try {
-      ok = onClaim();
+      ok = await onClaim();
     } catch {
       ok = false;
+    } finally {
+      setClaiming(false);
     }
     if (!ok) {
       setClaimError(
