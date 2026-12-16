@@ -419,6 +419,17 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Baú de boas-vindas: cadastro novo com pet definido abre o baú ao
+  // entrar (1.000 cristais + moldura do pet permanente).
+  useEffect(() => {
+    if (!profile?.petId) return;
+    const createdAt = accountCreatedAt(profile.uid);
+    if (createdAt && createdAt >= Date.parse('2026-12-15T21:40:00-03:00')) {
+      markWelcomeChestPending(profile.uid);
+    }
+    if (welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
+  }, [profile?.uid, profile?.petId]);
+
   // Cadastro/entrar direto sem espera: pré-carrega a PRÓXIMA tela em
   // paralelo, em vez de baixar o chunk só depois do toque.
   // - Sem sessão, enquanto confere o Google: tela de acesso.
@@ -1324,17 +1335,6 @@ export default function App() {
       </Suspense>
     );
   }
-
-  // Baú de boas-vindas: cadastro novo com pet definido abre o baú ao
-  // entrar (1.000 cristais + moldura do pet permanente).
-  useEffect(() => {
-    if (!profile?.petId) return;
-    const createdAt = accountCreatedAt(profile.uid);
-    if (createdAt && createdAt >= Date.parse('2026-12-15T21:40:00-03:00')) {
-      markWelcomeChestPending(profile.uid);
-    }
-    if (welcomeChestPending(profile.uid)) setWelcomeChestOpen(true);
-  }, [profile?.uid, profile?.petId]);
 
   // Aceite dos Termos/Política ainda não registrado nesta versão.
   void termsTick;

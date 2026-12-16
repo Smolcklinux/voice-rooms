@@ -70,7 +70,7 @@ const room = read('src/components/RoomView.tsx');
 assert.match(room, /if \(def\?\.video\) void loadGiftVideo\(event\.giftId\)/, 'vídeo aquecido na chegada');
 
 // --- (2) Loja fecha ao enviar + combo flutuante ---------------------
-assert.match(sheet, /const ok = await onSend\(gift\.id, fromBag \? 1 : qty, fromBag, false\);[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'enviou com sucesso, a loja fecha sozinha');
+assert.match(sheet, /onSend\(gift\.id, fromBag \? 1 : qty, fromBag, false\)[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'enviou com sucesso, a loja fecha sozinha');
 assert.doesNotMatch(sheet, /gift\.video \|\| gift\.price/, 'fechamento não depende mais de vídeo/preço');
 assert.doesNotMatch(sheet, /COMBO_WINDOW_MS|gift-combo-btn/, 'combo não mora mais dentro da loja');
 assert.match(room, /if \(!comboTap && !gift\.video\) \{\s*setFloatCombo\(/, 'combo flutuante para todo presente sem vídeo');

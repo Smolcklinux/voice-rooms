@@ -313,6 +313,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     count: number;
     endsAt: number;
   } | null>(null);
+  const [selectedGiftId, setSelectedGiftId] = useState<string | null>(null);
   const floatComboRef = useRef(floatCombo);
   floatComboRef.current = floatCombo;
   // Trava central de envio de presente (crítico 2026-12-14): toque
@@ -2452,13 +2453,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // erro real e nada é debitado nem animado à toa.
     if (room.dbId) {
       for (const recipient of recipients) {
-        const err = await db.logGift(
-          room.dbId,
-          profile.uid,
-          recipient.meta.uid,
-          gift.id,
-          gift.price * count,
-        );
+        const err = await Promise.race([
+          db.logGift(room.dbId, profile.uid, recipient.meta.uid, gift.id, gift.price * count),
+          new Promise<string>((resolve) =>
+            window.setTimeout(() => resolve('tempo esgotado, confira a internet'), 12000),
+          ),
+        ]);
         if (err) {
           showToast(`O banco recusou o presente: ${err}`);
           return false;
@@ -3617,9 +3617,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   return (
                   <button
                     key={g.id}
-                    onClick={() => void sendGift(g.id)}
+                    onClick={() => setSelectedGiftId(g.id)}
                     disabled={!targetPeer || giftSending}
-                    className="flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
+                    className={`flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 transition active:scale-90 disabled:opacity-40 ${selectedGiftId === g.id ? 'ring-2 ring-violet-400' : 'ring-1 ring-paper/10'}`}
                   >
                     <span className="relative block h-16 w-full overflow-hidden bg-panel/60">
                       <img src={GIFT_ART[g.id]} alt={g.name} loading="lazy" className={`h-full w-full object-cover ${isLocked ? 'opacity-55' : ''}`} />
@@ -3641,8 +3641,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   );
                 })}
               </div>
+              {selectedGiftId && (
+                <button
+                  type="button"
+                  disabled={!targetPeer || giftSending}
+                  onClick={() => void sendGift(selectedGiftId)}
+                  className="mt-3 w-full rounded-2xl bg-violet-500 py-3 text-sm font-bold text-white transition active:scale-[0.98] disabled:opacity-40"
+                >
+                  Enviar {GIFT_CATALOG.find((g) => g.id === selectedGiftId)?.name} para {targetPeer?.meta.name ?? 'quem está no palco'}
+                </button>
+              )}
               <p className="mt-3 text-xs leading-relaxed text-faint/50">
-                Cada presente tem sua própria animação e som — a prévia aparece no cartão.
+                Toque num presente para selecionar e depois em Enviar — nada é gasto no toque de seleção.
                 Ao enviar, ele voa até quem recebeu, presente grande abre a animação em
                 tela cheia para todo mundo na sala e conta no ranking. Presente custa
                 cristal; seu saldo fica salvo neste aparelho.
@@ -3668,7 +3678,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       </div>
 
       {/* item 9 — animação grande do presente + efeito de entrada */}
-      {comboBanner && (
+      {comboBanner && !bigGift && (
         <div className="pointer-events-none fixed inset-x-0 top-[30%] z-[75] flex justify-center" aria-live="polite">
           <span key={comboBanner.key} className="gift-combo-banner flex items-center gap-2 rounded-full bg-inkdeep/85 px-5 py-2 text-xl font-black italic text-solargoldsoft shadow-[0_0_28px_rgba(245,158,11,0.55)] ring-1 ring-solargold/70">
             <img src={GIFT_ART[comboBanner.giftId]} alt="" className="h-8 w-8 rounded-lg object-cover" />
@@ -3676,7 +3686,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </span>
         </div>
       )}
-      {luckyReturn && <LuckyReturnBurst key={luckyReturn.key} amount={luckyReturn.amount} pending={luckyReturn.pending} milestone={luckyReturn.milestone} giftId={luckyReturn.giftId} name={luckyReturn.name} mine={luckyReturn.mine} />}
+      {luckyReturn && !bigGift && <LuckyReturnBurst key={luckyReturn.key} amount={luckyReturn.amount} pending={luckyReturn.pending} milestone={luckyReturn.milestone} giftId={luckyReturn.giftId} name={luckyReturn.name} mine={luckyReturn.mine} />}
       {bigGift && (
         <GiftOverlay
           gift={bigGift}
@@ -3690,7 +3700,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       )}
       {/* Combo flutuante: todo presente sem vídeo — loja fechada ao
           enviar e este botão pequeno no canto para tocar o combo. */}
-      {floatCombo && (
+      {floatCombo && !bigGift && (
         <button
           type="button"
           disabled={giftSending}

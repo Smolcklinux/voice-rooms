@@ -176,7 +176,10 @@ export default function GiftShopSheet({
     }
     setSending(true);
     try {
-      const ok = await onSend(gift.id, fromBag ? 1 : qty, fromBag, false);
+      const ok = await Promise.race([
+        onSend(gift.id, fromBag ? 1 : qty, fromBag, false),
+        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 15000)),
+      ]);
       if (ok) {
         setNotice('');
         // Gabriel (2026-12-15): enviou, a loja FECHA sozinha — sempre,
@@ -189,6 +192,8 @@ export default function GiftShopSheet({
       } else {
         setNotice('Não consegui enviar agora — nada foi debitado.');
       }
+    } catch {
+      setNotice('Não consegui enviar agora — nada foi debitado.');
     } finally {
       setSending(false);
     }

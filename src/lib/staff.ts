@@ -27,14 +27,24 @@ export function isAppOwner(uid: string | number | undefined | null): boolean {
   return uid !== undefined && uid !== null && String(uid) === OWNER_UID;
 }
 
+
+/** UID canônico: só dígitos, sem zero à esquerda, sem notação (check-up 2026-12-16). */
+export function canonicalUid(uid: string | number | undefined | null): number | null {
+  if (uid === undefined || uid === null) return null;
+  const s = String(uid);
+  if (!/^[1-9]\d*$/.test(s)) return null;
+  const n = Number(s);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** Nível base do painel /pn pelo UID (antes de conferir revogação). */
 export type AdminPanelAccess = 'full' | 'limited';
 
 export function baseAdminPanelAccess(
   uid: string | number | undefined | null,
 ): AdminPanelAccess | null {
-  const n = Number(uid);
-  if (!Number.isInteger(n)) return null;
+  const n = canonicalUid(uid);
+  if (n === null) return null;
   if (n >= 1 && n <= 3) return 'full';
   if (n >= 4 && n <= 50) return 'limited';
   return null;
@@ -52,9 +62,9 @@ export function canManageAdminPanel(
   actorUid: string | number | undefined | null,
   targetUid: string | number | undefined | null,
 ): boolean {
-  const actor = Number(actorUid);
-  const target = Number(targetUid);
-  if (!Number.isInteger(actor) || !Number.isInteger(target)) return false;
+  const actor = canonicalUid(actorUid);
+  const target = canonicalUid(targetUid);
+  if (actor === null || target === null) return false;
   if (target === 1 || target < 2 || target > 50) return false;
   if (actor === target) return false;
   if (actor === 1) return true;
@@ -121,7 +131,7 @@ export function chatTagFor(
   // SEGURANÇA: displayTag só é honrada para o UID 1 (único que tem o
   // seletor). Antes qualquer usuário comum podia gravar/enviar
   // displayTag:'oficial' e aparecer com TAG de dono/Admin/Staff.
-  const n = Number(uid);
+  const n = canonicalUid(uid) ?? 0;
   if (n >= 1 && n <= 3) {
     if (displayTag === 'none') return null;
     // Oficial é só do UID 1; UID 2/3 escolhem as demais.
@@ -140,7 +150,7 @@ export function profileTagFor(
   uid: string | number | undefined | null,
   displayTag?: string | null,
 ): StaffRoleInfo | null {
-  const n = Number(uid);
+  const n = canonicalUid(uid) ?? 0;
   if (n >= 1 && n <= 3) {
     if (displayTag === 'none') return null;
     if (displayTag && displayTag in ROLES && (n === 1 || displayTag !== 'oficial')) return ROLES[displayTag as StaffRole];

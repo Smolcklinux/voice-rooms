@@ -31,7 +31,7 @@ assert.doesNotMatch(room, /if \(crystals < total\)/, 'checagem não usa mais a p
 assert.match(room, /const total = fromBag \? 0 : gift\.price \* count \* recipients\.length;/, 'total = preço x qtd x destinatários');
 assert.match(room, /Math\.max\(1, Math\.min\(100, Math\.floor\(qty\) \|\| 1\)\)/, 'quantidade limitada a 100');
 // Registro no banco continua ANTES do débito.
-const logAt = room.indexOf('await db.logGift(');
+const logAt = room.indexOf('db.logGift(');
 const debitAt = room.indexOf('onCrystalsChange(balanceNow - total');
 assert.ok(logAt > 0 && debitAt > logAt, 'registro no banco antes do débito');
 // Combo só sem vídeo e balão global preservados.

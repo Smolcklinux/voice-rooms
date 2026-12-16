@@ -59,7 +59,8 @@ async function supabaseAccessToken(): Promise<string | undefined> {
  * nunca lança exceção.
  */
 export async function fetchLiveKitToken(roomCode: string, profile: Profile): Promise<TokenResult> {
-  const cached = cache.get(roomCode);
+  const cacheKey = `${roomCode}:${profile.uid}`;
+  const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.fetchedAt < (cached.token.expiresIn - 300) * 1000) {
     return { ok: true, token: cached.token };
   }
@@ -114,7 +115,7 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
     expiresIn: d.expiresIn ?? 3600,
     canPublish: d.canPublish === true,
   };
-  cache.set(roomCode, { token, fetchedAt: Date.now() });
+  cache.set(cacheKey, { token, fetchedAt: Date.now() });
   return { ok: true, token };
 }
 
