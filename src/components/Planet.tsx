@@ -184,8 +184,7 @@ export default function Planet({
       if (!alive) return;
       setRooms(allRooms);
 
-      // Quem está online: só a nuvem sabe (presença recente em sala
-      // pública). Sem nuvem, ninguém é inventado como online — dono de
+      // Quem está online: só a nuvem sabe (presença recente no app). Sem nuvem, ninguém é inventado como online — dono de
       // sala local não conta online para sempre.
       const cloudOnline = await listOnlineUsers();
       if (!alive) return;
@@ -317,7 +316,13 @@ export default function Planet({
 
   /** Bolhas visíveis: filtro rápido + aba + gênero + tipo de filtro, ordenadas. */
   const visible = useMemo(() => {
-    const base = quickFilter === 'online' || tab === 'recommend' ? onlineVisible : recentVisible;
+    // Recomendados: online primeiro, completando com novatos — o
+    // Planeta nunca fica vazio só porque ninguém está em sala agora.
+    const base = quickFilter === 'online'
+      ? onlineVisible
+      : tab === 'recommend'
+        ? [...onlineVisible, ...recentVisible.filter((u) => !onlineVisible.some((o) => o.uid === u.uid))]
+        : recentVisible;
     let list = base;
     if (quickFilter === 'same-pet') {
       list = profile.petId ? list.filter((u) => u.petId === profile.petId) : [];

@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const db = readFileSync('src/lib/db.ts', 'utf8');
+const planet = readFileSync('src/components/Planet.tsx', 'utf8');
+assert.match(db, /PLANET_ONLINE_WINDOW_MS = 3 \* 60 \* 1000/);
+assert.match(db, /\.gte\('last_seen_at', since\)/, 'online pelo heartbeat, não só sala pública');
+assert.match(db, /sala privada nunca é revelada/i);
+assert.doesNotMatch(db.slice(db.indexOf('export async function listOnlineUsers'), db.indexOf('export async function listRecentProfiles')), /publicMembers\.length === 0/, 'sem sala pública não zera o Planeta');
+assert.match(planet, /online primeiro, completando com novatos/);
+console.log('planeta usuarios online ok');

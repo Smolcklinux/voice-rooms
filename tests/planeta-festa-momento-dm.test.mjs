@@ -36,7 +36,8 @@ assert.match(festa, /key: 'jogos', label: 'Jogos', icon: 'gamepad', topic: 'Jogo
 // --- Planeta ---
 assert.match(planet, /window\.setInterval\(\(\) => \{\n      if \(!document\.hidden\) void load\(true\);\n    \}, 30000\)/, 'Planeta atualiza aberto');
 assert.doesNotMatch(planet, /nearby|Ao redor|requestLocation/, 'sem pedir localização para retornar vazio');
-assert.match(db, /publicMembers = members\.filter/, 'sala privada fora do globo');
+assert.match(db, /sala privada nunca é revelada/, 'sala privada fora do globo');
+assert.match(db, /gte\('last_seen_at', since\)/, 'online pelo heartbeat no app');
 assert.doesNotMatch(db, /for \(const r of rooms\) uids\.add\(r\.owner_uid\)/, 'dono fora do online automático');
 assert.match(planet, /liveRooms = publicRooms\.filter\(\(r\) => \(r\.participants \?\? 0\) > 0\)/, 'matchmaking só sala com gente');
 assert.match(planet, /fresh\.isPrivate \|\| \(fresh\.participants \?\? 0\) === 0/, 'matchmaking confere na hora');

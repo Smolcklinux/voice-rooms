@@ -3082,44 +3082,54 @@ export async function listVisitorsOnCloud(uid: string): Promise<ProfileVisitRow[
 /* ---------------- globo do Planeta: quem está online / novatos ---------------- */
 
 /**
- * Usuários online de verdade: quem está dentro de uma sala PÚBLICA
- * agora (room_members com presença recente). Dono de sala não conta
- * online para sempre e sala privada não aparece no globo.
- * Null = sem Supabase/falha. Sem ninguém, devolve lista vazia.
+ * Usuários online de verdade no Planeta: quem está com o app aberto
+ * agora (heartbeat last_seen_at recente), esteja ou não numa sala.
+ * Antes só contava quem estava DENTRO de sala pública — quem estava
+ * no app fora de sala, ou em sala privada, sumia do Planeta (bug
+ * relatado por Gabriel em 2026-12-16: nenhum usuário aparecia).
+ * Sala privada continua privada: a pessoa aparece online, mas sem
+ * revelar em que sala está. Banido/cadastro incompleto fora.
+ * Null = sem Supabase/falha.
  */
+export const PLANET_ONLINE_WINDOW_MS = 3 * 60 * 1000;
+
 export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const [membersRes, roomsRes] = await Promise.all([
+    const since = new Date(Date.now() - PLANET_ONLINE_WINDOW_MS).toISOString();
+    const [profilesRes, membersRes, roomsRes] = await Promise.all([
+      sb.from('profiles').select(PROFILE_COLUMNS)
+        .gte('last_seen_at', since)
+        .order('last_seen_at', { ascending: false })
+        .limit(100),
       sb.from('room_members').select('room_id,uid,joined_at').limit(500),
       sb.from('rooms').select('id,code,title,theme,owner_uid,is_public').eq('is_public', true).limit(100),
     ]);
-    if (membersRes.error || roomsRes.error) return null;
-    const members = (membersRes.data ?? []) as { room_id: string; uid: number; joined_at?: string | null }[];
-    const rooms = (roomsRes.data ?? []) as {
-      id: string;
-      code: string;
-      title: string;
-      theme: string;
-      owner_uid: number;
-      is_public: boolean;
-    }[];
-    const roomById = new Map(rooms.map((r) => [r.id, r]));
-    // Só membros de sala pública: quem está em sala privada não aparece
-    // no globo, e dono de sala pública NÃO conta online para sempre —
-    // online é estar dentro da sala agora, com presença recente.
-    const publicMembers = members.filter((m) => roomById.has(m.room_id));
-    if (publicMembers.length === 0) return [];
-    const contacts = await contactsByUids([...new Set(publicMembers.map((m) => m.uid))]);
+    if (profilesRes.error) return null;
     const now = Date.now();
+    const contacts = ((profilesRes.data ?? []) as DbProfileRow[]).map(toCloudContact);
+    await attachPetIds(contacts);
     const byUid = new Map<number, GlobeUser>();
-    for (const m of publicMembers) {
-      const c = contacts.get(m.uid);
-      if (!c || c.banned || !isPublicCloudProfile(c)) continue; // banido/incompleto não aparece no Planeta
-      if (!isFreshRoomPresence(m.joined_at, c.lastSeenAt, now)) continue;
-      const r = roomById.get(m.room_id)!;
-      byUid.set(m.uid, { ...c, roomCode: r.code, roomName: r.title, roomTopic: r.theme });
+    for (const c of contacts) {
+      if (c.banned || !isPublicCloudProfile(c)) continue;
+      // Futuro além da tolerância de relógio não é online.
+      if (!c.lastSeenAt || c.lastSeenAt - now > 60_000) continue;
+      byUid.set(Number(c.uid), { ...c });
+    }
+    // Quem está em sala pública ganha o atalho da sala no globo;
+    // sala privada nunca é revelada aqui.
+    if (!membersRes.error && !roomsRes.error) {
+      const rooms = (roomsRes.data ?? []) as { id: string; code: string; title: string; theme: string }[];
+      const roomById = new Map(rooms.map((r) => [r.id, r]));
+      const members = (membersRes.data ?? []) as { room_id: string; uid: number; joined_at?: string | null }[];
+      for (const m of members) {
+        const room = roomById.get(m.room_id);
+        const user = byUid.get(m.uid);
+        if (!room || !user) continue;
+        if (!isFreshRoomPresence(m.joined_at, user.lastSeenAt, now)) continue;
+        byUid.set(m.uid, { ...user, roomCode: room.code, roomName: room.title, roomTopic: room.theme });
+      }
     }
     return [...byUid.values()];
   } catch {
