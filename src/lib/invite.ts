@@ -115,7 +115,9 @@ function creditChestReward(chest: InviteChest, starUntil: number): void {
     const current =
       loadAccessories().expires?.[expiryKey(chest.item.category, chest.item.id)] ?? 0;
     const base = Math.max(Date.now(), current);
-    ownAccessory(chest.item.category, chest.item.id, base + chest.item.days * 86_400_000);
+    ownAccessory(chest.item.category, chest.item.id, {
+      expiresAt: base + chest.item.days * 86_400_000,
+    });
   }
   if (chest.star && starUntil > 0) saveStarUntil(starUntil);
 }
@@ -166,7 +168,12 @@ export function clearPendingInviteCode(): void {
 /** Selo por conta: sem sessão, nenhum selo aparece (não vaza). */
 export function saveStarUntil(untilMs: number): void {
   if (!store.getString(KEYS.session)) return;
-  if (untilMs > Date.now()) store.setString(KEYS.inviteStarUntil, String(untilMs));
+  // Selo vale 90 dias: validade absurda vinda de fora não vira selo eterno.
+  const plausible =
+    Number.isFinite(untilMs) &&
+    untilMs > Date.now() &&
+    untilMs <= Date.now() + (STAR_DAYS + 2) * 86_400_000;
+  if (plausible) store.setString(KEYS.inviteStarUntil, String(untilMs));
   else store.remove(KEYS.inviteStarUntil);
 }
 
@@ -277,6 +284,22 @@ export async function lookupInviter(code: string): Promise<InviterInfo | null> {
   }
 }
 
+/**
+ * Erro para a pessoa, sem texto técnico bruto do servidor: só passa a
+ * mensagem de regra já escrita em português (código inválido, já usou,
+ * faltam convidados...); o resto vira um aviso simples com retry.
+ */
+function friendlyInviteError(msg: string, fallback: string): string {
+  const clean = msg.trim();
+  const technical =
+    /supabase|migraç|postgres|postgrest|schema|relation|function .* does not exist|permission denied|violates|duplicate key|syntax|column|table|rpc|sql/i;
+  const knownRule =
+    /inválid|já usou|já foi aberto|si mesmo|conta nova|só vale|não encontrad|faltam convidados|sessão verificada/i;
+  return clean && clean.length <= 200 && !technical.test(clean) && knownRule.test(clean)
+    ? clean
+    : fallback;
+}
+
 export type RedeemResult =
   | { ok: true; crystals: number }
   // retry: sessão verificada ainda não pronta (ex.: confirmação de
@@ -323,11 +346,28 @@ export async function redeemPendingInvite(myUid: string): Promise<RedeemResult |
       if (/inválid|já|si mesmo|antiga|conta nova|só vale|não encontrad/i.test(msg)) {
         clearPendingInviteCode();
       }
-      if (/sessão verificada/i.test(msg)) return { ok: false, error: msg, retry: true };
-      return { ok: false, error: msg || 'Não consegui validar o convite.' };
+      if (/sessão verificada/i.test(msg)) {
+        return {
+          ok: false,
+          error: friendlyInviteError(msg, 'Não consegui validar o convite agora.'),
+          retry: true,
+        };
+      }
+      return { ok: false, error: friendlyInviteError(msg, 'Não consegui validar o convite agora. Tente de novo.') };
     }
-    const row = (Array.isArray(data) ? data[0] : data) as { crystals?: number } | null;
-    const crystals = Math.max(0, Math.floor(Number(row?.crystals) || 0));
+    const row = (Array.isArray(data) ? data[0] : data) as { crystals?: unknown } | null;
+    // O valor do convite é fixo: só os 1.000 cristais da regra creditam.
+    // Zero, fracionário ou valor arbitrário vindo do servidor é recusado
+    // SEM concluir — código e diário ficam pendentes para a próxima
+    // tentativa/recuperação, nada entra na carteira (item 68).
+    const crystals = row?.crystals;
+    if (crystals !== INVITE_CRYSTALS) {
+      return {
+        ok: false,
+        error: 'Não consegui confirmar os cristais do convite agora. Eles não foram perdidos: tente abrir o app de novo.',
+        retry: true,
+      };
+    }
     clearPendingInviteCode();
     if (crystals > 0) addCrystals(crystals, 'Convide e Ganhe: convite aceito');
     journal.redeemCredited = true;
@@ -377,10 +417,24 @@ export async function openInviteChest(n: number, uid = ''): Promise<OpenChestRes
         journal.pendingChest = undefined;
         saveJournal(uid, journal);
       }
-      return { ok: false, error: msg };
+      return { ok: false, error: friendlyInviteError(msg, 'Não consegui abrir o baú agora. Tente de novo.') };
     }
     const row = (Array.isArray(data) ? data[0] : data) as { star_until?: string | null } | null;
-    const starUntil = row?.star_until ? Date.parse(row.star_until) || 0 : loadStarUntil();
+    // A recompensa creditada é a do catálogo fixo (INVITE_CHESTS), nunca
+    // um valor vindo do servidor. No baú do selo, a validade precisa ser
+    // plausível (futura, até ~90 dias): fora disso não credita nem marca
+    // concluído — a intenção fica no diário para recuperar (item 68).
+    const parsedStar = row?.star_until ? Date.parse(row.star_until) || 0 : 0;
+    if (
+      chest.star &&
+      (parsedStar <= Date.now() || parsedStar > Date.now() + (STAR_DAYS + 2) * 86_400_000)
+    ) {
+      return {
+        ok: false,
+        error: 'Não consegui confirmar a recompensa do baú agora. Ela não foi perdida: abra esta tela de novo.',
+      };
+    }
+    const starUntil = chest.star ? parsedStar : loadStarUntil();
     creditChestReward(chest, starUntil);
     journal.chestsCredited = [...journal.chestsCredited, n];
     journal.pendingChest = undefined;

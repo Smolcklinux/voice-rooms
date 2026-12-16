@@ -40,13 +40,16 @@ export function welcomeFrameId(petId: PetId): string {
 export function claimWelcomeChest(uid: string, petId: PetId): boolean {
   if (!welcomeChestPending(uid)) return false;
   try {
+    // Grava o resgate ANTES de creditar e confere a gravação: se não
+    // salvar, não credita (senão reabrir pagaria de novo).
     localStorage.setItem(key(uid), 'claimed');
+    if (localStorage.getItem(key(uid)) !== 'claimed') return false;
   } catch {
-    /* ignora */
+    return false;
   }
   addCrystals(WELCOME_CRYSTALS, 'Baú de boas-vindas');
   const frameId = welcomeFrameId(petId);
-  ownAccessory('frame', frameId); // sem prazo: permanente
+  ownAccessory('frame', frameId, { permanent: true }); // baú: permanente explícito
   const s = loadAccessories();
   saveAccessories({ ...s, equipped: { ...s.equipped, frame: frameId } });
   return true;

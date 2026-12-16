@@ -233,7 +233,9 @@ export default function EuTab({
     setPanel('calls');
   };
 
-  const sendFeedback = () => {
+  // Item 58: feedback ainda NÃO tem canal de envio — salva só neste
+  // aparelho e a tela diz isso, sem prometer que a equipe recebeu.
+  const saveFeedbackLocally = () => {
     const text = feedbackText.trim();
     if (text.length < 2) {
       showToast('Escreva sua dúvida ou sugestão.');
@@ -243,7 +245,7 @@ export default function EuTab({
     setFeedback(next);
     store.setJson(KEYS.feedback, next);
     setFeedbackText('');
-    showToast('Obrigado pelo feedback!');
+    showToast('Feedback salvo neste aparelho. Ele ainda não foi enviado para a equipe.');
   };
 
   const inviteLink = myRoom
@@ -963,8 +965,11 @@ export default function EuTab({
               </p>
             </div>
             <label className="mt-4 block px-2 text-xs font-medium text-faint/70">
-              Mande sua dúvida ou sugestão
+              Escreva sua dúvida ou sugestão
             </label>
+            <p className="mt-1 px-2 text-xs leading-relaxed text-faint/60">
+              Ainda não temos um canal para receber isso: o texto fica salvo só neste aparelho e a equipe não recebe.
+            </p>
             <textarea
               value={feedbackText}
               onChange={(e) => setFeedbackText(e.target.value.slice(0, 500))}
@@ -973,14 +978,14 @@ export default function EuTab({
               className="mt-1 w-full resize-none rounded-xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
             <button
-              onClick={sendFeedback}
+              onClick={saveFeedbackLocally}
               className="mt-2 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
-              Enviar feedback
+              Salvar neste aparelho
             </button>
             {feedback.length > 0 && (
               <p className="mt-3 px-2 text-xs text-faint/60">
-                {feedback.length} {feedback.length === 1 ? 'feedback enviado' : 'feedbacks enviados'} neste aparelho.
+                {feedback.length} {feedback.length === 1 ? 'feedback salvo' : 'feedbacks salvos'} neste aparelho — ainda não {feedback.length === 1 ? 'enviado' : 'enviados'} para a equipe.
               </p>
             )}
             <button

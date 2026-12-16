@@ -167,7 +167,7 @@ assert.equal(inviteAuthorityOk(HOST, 0, auth), true);
 assert.match(seats, /conferido no aceite/, 'aceite confere poder/validade/cadeira');
 assert.match(seats, /inviteAuthorityOk\(inv\.fromUid, inv\.seat, this\.authority\(\)\)/, 'SeatStore confere quem convidou');
 assert.match(sdk, /A cadeira do dono só o dono da sala pode oferecer/, 'SDK barra oferta da cadeira do dono por admin');
-assert.match(room, /s !== 0 \|\| isHost \|\| isAppOwner\(profile\.uid\)/, 'tela não oferece cadeira do dono para admin');
+assert.match(room, /canInviteToThisSeat=\{seatSheet\.seat !== 0 \|\| isHost \|\| isAppOwner\(profile\.uid\)\}/, 'tela não oferece cadeira do dono para admin');
 // Cadeira convidada trancada vale; ocupada/inválida move com aviso.
 assert.deepEqual(
   resolveSeatChoice({ wanted: 3, occupied: [], locked: [3], seatCount: 8, explicitInvite: true }),

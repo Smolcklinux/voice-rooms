@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
@@ -36,7 +36,7 @@ import { syncEquippedLook, syncPetLook } from '../lib/db';
 import CurrencyIcon from './CurrencyIcon';
 import { FallouStarMedal } from './InvitePanel';
 import { loadStarUntil } from '../lib/invite';
-import { cappedGoldReward, crystalsSpentTodayCount, localDateKey } from '../lib/economy';
+import { cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining, localDateKey } from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import EntryPoster from './EntryPoster';
 
@@ -265,22 +265,43 @@ function FamilyExtras({ uid }: { uid: string }) {
     { label: 'Resgatar 1 tarefa diária', done: Object.keys(day.claimed).length > 0, hint: `${Object.keys(day.claimed).length} resgatada(s) hoje` },
   ];
   const doneCount = tasks.filter((t) => t.done).length;
+  const claimingRef = useRef(false);
   const openChest = () => {
-    if (claimed || doneCount < tasks.length) return;
-    const gold = cappedGoldReward(30);
+    // Item 58: grava o resgate ANTES de creditar e confere a gravação —
+    // reabrir o painel (ou tocar duas vezes) não credita de novo.
+    if (claimed || claimingRef.current || doneCount < tasks.length) return;
+    try {
+      if (localStorage.getItem(`fallou.family.treasure:${uid}`) === today) {
+        setClaimed(true);
+        return;
+      }
+    } catch { /* segue para a tentativa de gravar abaixo */ }
+    const gold = Math.min(30, goldEarnRemaining());
     if (gold <= 0) {
       setFeedback('Teto de 300 ouros de hoje já atingido — o baú fica guardado para amanhã.');
       return;
     }
-    addGold(gold, 'Baú da família');
-    try { localStorage.setItem(`fallou.family.treasure:${uid}`, today); } catch { /* ignora */ }
+    claimingRef.current = true;
+    try {
+      localStorage.setItem(`fallou.family.treasure:${uid}`, today);
+      if (localStorage.getItem(`fallou.family.treasure:${uid}`) !== today) {
+        setFeedback('Não consegui salvar o resgate neste aparelho — nada foi creditado. Tente de novo.');
+        return;
+      }
+    } catch {
+      setFeedback('Não consegui salvar o resgate neste aparelho — nada foi creditado. Tente de novo.');
+      return;
+    } finally {
+      claimingRef.current = false;
+    }
     setClaimed(true);
+    const credited = addGold(cappedGoldReward(30), 'Baú da família');
     setFeedback(
-      gold < 30
-        ? `Baú aberto: +${gold} ouros (o teto diário cortou ${30 - gold}).`
-        : `Baú aberto: +${gold} ouros na sua carteira.`,
+      credited < 30
+        ? `Baú aberto: +${credited} ouros (o teto diário cortou ${30 - credited}).`
+        : `Baú aberto: +${credited} ouros na sua carteira.`,
     );
-    setParty(celebration('gold', `+${gold} ouros`, 'Baú da família aberto.'));
+    setParty(celebration('gold', `+${credited} ouros`, 'Baú da família aberto.'));
   };
   return (
     <>
@@ -443,7 +464,10 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     const newExpiry = timed
       ? Math.max(Date.now(), currentExpiry) + days * 86_400_000
       : undefined;
-    ownAccessory(tab, item.id, newExpiry);
+    // Sem prazo (item do pet) é permanente dito explicitamente; com
+    // prazo, a validade vai no expiresAt. Nunca permanente por omissão.
+    if (newExpiry !== undefined) ownAccessory(tab, item.id, { expiresAt: newExpiry });
+    else ownAccessory(tab, item.id, { permanent: true });
     // Compra já veste — sem desligar quem já estava vestido (o toggle
     // desligava e o aviso mentia "já vestido").
     const wearingNow =

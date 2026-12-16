@@ -386,7 +386,7 @@ export default function Ludo({
         </div>
       )}
       <p className="mt-3 text-center text-[11px] text-faint/50">
-        Jogo local: as peças e o dado ficam só neste aparelho.
+        Partida rápida nesta tela — para jogar com a sala, abra o Ludo dentro de uma sala de voz.
       </p>
     </div>
   );

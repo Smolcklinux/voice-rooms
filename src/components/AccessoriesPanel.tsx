@@ -99,7 +99,7 @@ export default function AccessoriesPanel({
     }
     const current = state.expires?.[expiryKey(tab, item.id)] ?? 0;
     const newExpiry = Math.max(Date.now(), current) + days * 86_400_000;
-    ownAccessory(tab, item.id, newExpiry);
+    ownAccessory(tab, item.id, { expiresAt: newExpiry });
     setGold(loadWallet().gold);
     setState(loadAccessories());
     setGlowId(item.id);

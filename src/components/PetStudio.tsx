@@ -359,7 +359,7 @@ export default function PetStudio({
         setPendingBuy(item);
         return;
       }
-      ownAccessory('pet', item.id);
+      ownAccessory('pet', item.id, { permanent: true });
       setOwned(loadAccessories().owned['pet'] ?? []);
     }
     equipItem(item, el);
@@ -378,7 +378,7 @@ export default function PetStudio({
       setGold(loadWallet().gold);
       return;
     }
-    ownAccessory('pet', item.id);
+    ownAccessory('pet', item.id, { permanent: true });
     setOwned(loadAccessories().owned['pet'] ?? []);
     setGold(loadWallet().gold);
     showToast(`${item.name} comprado por ${price} ouros.`);

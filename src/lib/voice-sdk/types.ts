@@ -100,22 +100,22 @@ export interface VoiceSdk {
   /** Senta numa cadeira específica (host senta direto; plateia pede aquele assento). */
   takeSeat(seat: number): Promise<void>;
   /** O host aprova o pedido (o assento é o primeiro livre). */
-  approveSeat(uid: string): Promise<void>;
+  approveSeat(uid: string): Promise<boolean>;
   /** O host recusa o pedido. */
-  rejectSeat(uid: string): Promise<void>;
+  rejectSeat(uid: string): Promise<boolean>;
   /** O host convida alguém da plateia para uma cadeira (o convidado decide). `seat` = cadeira oferecida (null = primeira livre). */
   inviteToSeat(
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
-  ): Promise<void>;
+  ): Promise<boolean>;
   /** Aceito o convite do host para a cadeira (false = palco cheio). */
   acceptSeatInvite(id: string): Promise<boolean>;
   /** Recuso o convite do host para a cadeira. */
-  declineSeatInvite(id: string): void;
+  declineSeatInvite(id: string): Promise<boolean>;
   /** O host cancela um convite enviado que ainda aguarda resposta. */
-  cancelSeatInvite(uid: string): void;
+  cancelSeatInvite(uid: string): Promise<boolean>;
   /** Desce do palco para a plateia. */
-  leaveSeat(): void;
+  leaveSeat(): Promise<boolean>;
 
   setMic(on: boolean): void;
   /** O host muta alguém do palco. */

@@ -93,6 +93,11 @@ export function clearEconomyForUid(uid: string): void {
 
 /** Teto de ouro ganho por dia em tarefas + presença (anti-farm). */
 export const DAILY_GOLD_EARN_CAP = 300;
+/** Teto de saldo da carteira (cristais e ouros), por moeda. É o mesmo
+ * limite que a carteira local aplica ao gravar (social.ts) — entrega do
+ * painel acima disto seria cortada em silêncio no resgate, então o
+ * painel recusa antes (check-up 2026-12-16, item 66). */
+export const MAX_WALLET_BALANCE = 10_000_000;
 /** Troca cristal -> ouro: 100 cristais viram 70 ouros. */
 export const EXCHANGE_CRYSTALS = 100;
 export const EXCHANGE_GOLD = 70;

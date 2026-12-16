@@ -8,6 +8,7 @@ import {
 } from './db';
 import { findAccessory } from './accessories';
 import { addCrystals, ownAccessory } from './social';
+import { MAX_WALLET_BALANCE } from './economy';
 import { baseAdminPanelAccess, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
 
 /**
@@ -221,22 +222,31 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
     const claimed = await claimAdminGrant(grant.id);
     if (!claimed) continue; // outro aparelho resgatou primeiro
     if (grant.kind === 'crystals') {
-      const amount = Math.max(0, Math.floor(grant.amount ?? 0));
-      if (amount > 0) {
-        addCrystals(amount);
-        crystals += amount;
-        received.push(`${amount.toLocaleString('pt-BR')} cristais`);
+      // Valor fora do teto da carteira ou não-inteiro não credita nem
+      // anuncia sucesso (a entrega já foi marcada resgatada acima).
+      const amount = grant.amount ?? 0;
+      if (Number.isInteger(amount) && amount > 0 && amount <= MAX_WALLET_BALANCE) {
+        const credited = addCrystals(amount);
+        if (credited > 0) {
+          crystals += credited;
+          received.push(`${credited.toLocaleString('pt-BR')} cristais`);
+        }
       }
     } else if (grant.itemId) {
       const item = findAccessory('frame', grant.itemId);
-      const expiresAt =
-        grant.durationDays != null ? Date.now() + grant.durationDays * 86_400_000 : undefined;
-      ownAccessory('frame', grant.itemId, expiresAt);
-      received.push(
-        item
-          ? `${item.name}${grant.durationDays != null ? ` (${grant.durationDays} dias)` : ' (permanente)'}`
-          : 'uma moldura',
-      );
+      // Constelação do baú de boas-vindas é só do pet de quem se
+      // cadastrou — entrega antiga do painel com ela não entra.
+      if (!item || item.unlock.type === 'welcome') continue;
+      // Prazo inválido nunca vira permanente: sem prazo só é permanente
+      // quando a entrega veio sem duração (null), dito explicitamente.
+      const days = grant.durationDays;
+      if (days != null && (!Number.isInteger(days) || days <= 0)) continue;
+      const applied =
+        days != null
+          ? ownAccessory('frame', grant.itemId, { expiresAt: Date.now() + days * 86_400_000 })
+          : ownAccessory('frame', grant.itemId, { permanent: true });
+      if (!applied) continue;
+      received.push(`${item.name}${days != null ? ` (${days} dias)` : ' (permanente)'}`);
     }
   }
   return { labels: received, crystals };

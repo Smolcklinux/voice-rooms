@@ -970,7 +970,11 @@ export default function App() {
   const callConnRef = useRef<MediaConnection | null>(null);
   const callStreamRef = useRef<MediaStream | null>(null);
   const callTimeoutRef = useRef<number | null>(null);
+  const callRingingRef = useRef<number | null>(null);
   const callDurationRef = useRef<number | null>(null);
+  // Item 80: prazo único da chamada tocando (quem liga e quem recebe
+  // usam o mesmo, senão um lado desiste antes do prazo do outro).
+  const CALL_RING_SECONDS = 45;
   const ringtoneRef = useRef<ReturnType<CallModule['createRingtone']> | null>(null);
   const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
 
@@ -978,6 +982,10 @@ export default function App() {
     if (callTimeoutRef.current !== null) {
       window.clearTimeout(callTimeoutRef.current);
       callTimeoutRef.current = null;
+    }
+    if (callRingingRef.current !== null) {
+      window.clearInterval(callRingingRef.current);
+      callRingingRef.current = null;
     }
   };
   const clearCallDuration = () => {
@@ -1002,7 +1010,7 @@ export default function App() {
     window.setTimeout(() => setJoinNotice(''), 3000);
   };
 
-  type CallEndReason = 'ended' | 'declined' | 'no-answer' | 'offline' | 'missed' | 'mic-denied';
+  type CallEndReason = 'ended' | 'declined' | 'no-answer' | 'offline' | 'missed' | 'ringing-expired' | 'mic-denied';
   const endCall = (reason: CallEndReason, target?: CallTarget) => {
     const cur = callUiRef.current;
     if (cur.status === 'idle') return;
@@ -1044,6 +1052,10 @@ export default function App() {
       recordCallNote(peer.uid, 'Chamada recusada', me.uid);
     } else if (reason === 'offline') {
       showCallNotice('Usuário offline.');
+    } else if (reason === 'ringing-expired' && cur.incoming) {
+      // Item 80: expiração visível, não só registro silencioso.
+      showCallNotice(`Chamada de ${peer.name} expirou — ficou como perdida.`);
+      recordCallNote(peer.uid, 'Chamada perdida', peer.uid);
     } else if (reason === 'missed' && cur.incoming) {
       recordCallNote(peer.uid, 'Chamada perdida', peer.uid);
     } else if (reason === 'ended' && cur.status === 'in-call') {
@@ -1076,11 +1088,11 @@ export default function App() {
       seconds: 0,
     });
     // Timeout desde o clique: buscar peer, pedir microfone e conectar
-    // contam nos 30 s — nada de esperar minutos com "Chamando...".
+    // contam nos 45 s — nada de esperar minutos com "Chamando...".
     clearCallTimeout();
     callTimeoutRef.current = window.setTimeout(() => {
       if (callUiRef.current.status === 'calling') endCall('no-answer', target);
-    }, 30000);
+    }, CALL_RING_SECONDS * 1000);
     // Sem peer na nuvem = o outro lado não está com o app aberto (ou sem Supabase).
     const peerId = await getPeerIdOnCloud(target.uid);
     if (!peerId || !isCalling()) {
@@ -1187,11 +1199,21 @@ export default function App() {
       muted: false,
       speaker: true,
       seconds: 0,
+      ringingLeft: CALL_RING_SECONDS,
     });
     ringtoneRef.current?.start();
+    // Item 80: contagem visível do prazo para atender; ao zerar, a
+    // chamada expira com aviso e fica registrada como perdida.
+    const ringingEndsAt = Date.now() + CALL_RING_SECONDS * 1000;
+    clearCallTimeout();
+    callRingingRef.current = window.setInterval(() => {
+      if (callUiRef.current.status !== 'ringing') return;
+      const left = Math.max(0, Math.ceil((ringingEndsAt - Date.now()) / 1000));
+      setCallUi((cur) => (cur.status === 'ringing' && cur.ringingLeft !== left ? { ...cur, ringingLeft: left } : cur));
+    }, 500);
     callTimeoutRef.current = window.setTimeout(() => {
-      if (callUiRef.current.status === 'ringing') endCall('missed');
-    }, 30000);
+      if (callUiRef.current.status === 'ringing') endCall('ringing-expired');
+    }, CALL_RING_SECONDS * 1000);
     call.on('close', () => {
       const cur = callUiRef.current;
       if (cur.status === 'ringing') endCall('missed');
@@ -1228,7 +1250,7 @@ export default function App() {
         remoteAudioRef.current.srcObject = remote;
         void remoteAudioRef.current.play().catch(() => undefined);
       }
-      setCallUi((cur) => (cur.status === 'ringing' ? { ...cur, status: 'in-call' } : cur));
+      setCallUi((cur) => (cur.status === 'ringing' ? { ...cur, status: 'in-call', ringingLeft: undefined } : cur));
       startDurationTimer();
     });
     conn.answer(stream);

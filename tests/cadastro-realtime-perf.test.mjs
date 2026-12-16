@@ -28,7 +28,7 @@ assert.doesNotMatch(app, /kick em até ~1 minuto/);
 // Celebração ao receber cristais do painel e do convite.
 assert.match(app, /received\.crystals > 0/);
 assert.match(app, /makeCelebration\(\s*'crystal'/);
-assert.match(admin, /crystals \+= amount/);
+assert.match(admin, /crystals \+= credited/); // só o que entrou de verdade (teto da carteira)
 assert.match(admin, /return \{ labels: received, crystals \}/);
 // Migração preparada (publication) + rollback, sem replica identity full.
 assert.match(migration, /alter publication supabase_realtime add table public\.profiles/);

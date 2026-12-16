@@ -37,17 +37,21 @@ import {
 import { canManageAdminPanel, isAppOwner } from '../lib/staff';
 import { signInWithGoogle } from '../lib/auth';
 import { purgeContactPhoto, type MomentPost } from '../lib/social';
+import { MAX_WALLET_BALANCE } from '../lib/economy';
 import { AvatarBadge, Icon, type IconName } from './icons';
 import '../admin-panel.css';
 
 type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
 
-/** Molduras que o painel pode entregar — TODAS, inclusive a Oficial e a
- * Constelação (Gabriel, 2026-12-12: a Oficial entra no painel para ele
- * mandar quando quiser; a Constelação é só do painel, nunca da loja).
- * A Oficial só aparece para o UID 1 (filtro no componente). */
-const GRANTABLE_FRAMES =
-  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? [];
+/** Molduras que o painel pode entregar: a Oficial e a Constelação antiga
+ * entram (Gabriel, 2026-12-12), mas as Constelações do baú de
+ * boas-vindas NÃO — são do pet de quem se cadastrou e não vão para
+ * outra pessoa pelo painel (check-up 2026-12-16, item 66; o banco/lib
+ * também recusa em createAdminGrant). A Oficial só aparece para o
+ * UID 1 (filtro no componente). */
+const GRANTABLE_FRAMES = (
+  ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? []
+).filter((i) => i.unlock.type !== 'welcome');
 
 /** Prazos da moldura entregue: os mesmos da loja + permanente (presente
  * do admin é a exceção à regra "toda moldura tem prazo"). */
@@ -132,9 +136,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [panelState, setPanelState] = useState<AdminPanelState | null>(null);
   const [panelStateLoading, setPanelStateLoading] = useState(false);
   const [banned, setBanned] = useState<BannedUser[] | null>(null);
+  const [bannedFailed, setBannedFailed] = useState(false);
   const [moments, setMoments] = useState<MomentPost[] | null>(null);
   const [momentsLoading, setMomentsLoading] = useState(false);
   const [adminSlots, setAdminSlots] = useState<AdminSlot[] | null>(null);
+  const [slotsFailed, setSlotsFailed] = useState(false);
   const [newUid, setNewUid] = useState('');
   const [acting, setActing] = useState(false);
   // Trava síncrona anti clique-duplo: o estado `acting` só vale no próximo
@@ -169,14 +175,33 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     noticeTimerRef.current = window.setTimeout(() => setNotice(''), 5000);
   };
 
+  // Carregando (null), falha (flag) e vazio são três estados diferentes:
+  // falha nunca vira "ninguém banido"/"IDs livres" (item 73).
+  const loadBanned = async () => {
+    setBanned(null);
+    setBannedFailed(false);
+    const list = await listBannedUsers().catch(() => null);
+    if (list === null) setBannedFailed(true);
+    else setBanned(list);
+  };
+  const loadSlots = async () => {
+    setAdminSlots(null);
+    setSlotsFailed(false);
+    const list = await listAdminSlotsOnCloud().catch(() => null);
+    if (list === null) setSlotsFailed(true);
+    else setAdminSlots(list);
+  };
+
   useEffect(() => {
     if (section !== 'banned' || access !== 'full') return;
-    void listBannedUsers().then(setBanned);
+    void loadBanned();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, access]);
 
   useEffect(() => {
     if ((section !== 'promote' && section !== 'panel') || access !== 'full') return;
-    void listAdminSlotsOnCloud().then(setAdminSlots);
+    void loadSlots();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, access]);
 
   // Estado do painel do ADM escolhido (ativo/retirado), direto da nuvem.
@@ -277,21 +302,28 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     const seq = ++searchSeqRef.current;
     setSearching(true);
     let found: CloudContact[] = [];
+    let failed = false;
     try {
-      found = (await searchProfilesOnCloud(q, { includeIncomplete: true })) ?? [];
-    // UID exato que a busca parcial não trouxe (ex.: perfil sem nome igual).
-    if (/^\d+$/.test(q) && !found.some((c) => c.uid === q)) {
-      const exact = await getProfileOnCloud(q, { allowIncomplete: true });
-      if (exact) found = [exact, ...found];
-    }
+      const searched = await searchProfilesOnCloud(q, { includeIncomplete: true });
+      if (searched === null) failed = true;
+      else found = searched;
+      // UID exato que a busca parcial não trouxe (ex.: perfil sem nome igual).
+      if (!failed && /^\d+$/.test(q) && !found.some((c) => c.uid === q)) {
+        const exact = await getProfileOnCloud(q, { allowIncomplete: true });
+        if (exact) found = [exact, ...found];
+      }
     } catch {
-      found = [];
+      failed = true;
     } finally {
       if (seq === searchSeqRef.current) setSearching(false);
     }
     if (seq !== searchSeqRef.current) return;
     setResults(found.filter((c) => c.uid !== OFFICIAL_UID));
-    if (found.length === 0) showNotice('Nenhum usuário encontrado. Confira o UID ou o nome.');
+    if (failed) {
+      showNotice('Não consegui buscar agora. Confira a internet e tente de novo.');
+    } else if (found.length === 0) {
+      showNotice('Nenhum usuário encontrado. Confira o UID ou o nome.');
+    }
   };
 
   const pickTarget = (c: CloudContact) => {
@@ -346,17 +378,24 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       durationDays: frameDays,
       createdBy: me.uid,
     });
-    releaseActing();
     if (!result.ok) {
+      releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
       return;
     }
-    notifyOfficial(
+    // Aviso aguardado e sem antecipar: a moldura só entra na mochila
+    // quando a pessoa abrir o app e resgatar a entrega.
+    const notified = await notifyOfficial(
       t.uid,
-      `Você recebeu a moldura "${item.name}"${frameDays ? ` por ${frameDays} dias` : ' permanente'}! Ela já está na sua mochila (Eu → Meus acessórios).`,
+      `Uma moldura "${item.name}"${frameDays ? ` por ${frameDays} dias` : ' permanente'} foi enviada para você! Ela entra na sua mochila quando você abrir o app (Eu → Meus acessórios).`,
     );
-    showNotice(`Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}).`);
+    releaseActing();
+    showNotice(
+      notified
+        ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app; a pessoa foi avisada no canal oficial.`
+        : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   const sendCrystals = async () => {
@@ -366,9 +405,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     }
     const t = needTarget();
     if (!t || acting || !(await ensureAccess('full'))) return;
-    const amount = Math.floor(Number(crystals));
-    if (!Number.isFinite(amount) || amount <= 0) {
-      showNotice('Digite uma quantidade de diamantes maior que zero.');
+    const amount = Number(crystals);
+    if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_WALLET_BALANCE) {
+      showNotice(
+        `Digite de 1 a ${MAX_WALLET_BALANCE.toLocaleString('pt-BR')} diamantes (teto da carteira).`,
+      );
       return;
     }
     if (!claimActing()) return;
@@ -378,14 +419,22 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       amount,
       createdBy: me.uid,
     });
-    releaseActing();
     if (!result.ok) {
+      releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
       return;
     }
-    notifyOfficial(t.uid, `Você recebeu ${amount} cristais! O saldo já foi atualizado na sua carteira.`);
-    showNotice(`${amount} diamantes enviados para ${t.name} (UID ${t.uid}).`);
+    const notified = await notifyOfficial(
+      t.uid,
+      `${amount.toLocaleString('pt-BR')} cristais foram enviados para você! Eles entram no seu saldo quando você abrir o app.`,
+    );
+    releaseActing();
+    showNotice(
+      notified
+        ? `${amount.toLocaleString('pt-BR')} diamantes enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando ele abrir o app; a pessoa foi avisada no canal oficial.`
+        : `${amount.toLocaleString('pt-BR')} diamantes enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando ele abrir o app. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   const ban = async () => {
@@ -436,15 +485,23 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     if (acting || !(await ensureAccess('full'))) return;
     if (!claimActing()) return;
     const result = await clearBanOnCloud(u.uid, me.uid);
-    releaseActing();
     if (!result.ok) {
+      releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
       return;
     }
     setBanned((cur) => (cur ?? []).filter((x) => x.uid !== u.uid));
-    notifyOfficial(u.uid, 'Sua conta foi liberada. Bem-vindo de volta ao Fallou Chat Voice!');
-    showNotice(`${u.name} (UID ${u.uid}) foi desbanido.`);
+    const notified = await notifyOfficial(
+      u.uid,
+      'Sua conta foi liberada. Bem-vindo de volta ao Fallou Chat Voice!',
+    );
+    releaseActing();
+    showNotice(
+      notified
+        ? `${u.name} (UID ${u.uid}) foi desbanido. A pessoa foi avisada no canal oficial.`
+        : `${u.name} (UID ${u.uid}) foi desbanido. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   /** Staff limitada não mexe em foto/momentos do dono (UID 1–3). */
@@ -479,9 +536,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     }
     if (!claimActing()) return;
     const result = await removeUserPhotosOnCloud(t.uid, me.uid);
-    releaseActing();
     setConfirmPhoto(false);
     if (!result.ok) {
+      releaseActing();
       // Erro real do banco (sessão Google, hierarquia, migração): antes
       // qualquer falha virava "migração 020 aplicada?" e a staff não
       // sabia que faltava entrar com o Google.
@@ -499,6 +556,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       t.uid,
       'Sua foto de perfil e suas fotos de capa foram removidas pela moderação do Fallou por violarem as regras da comunidade. Você pode enviar uma nova foto no seu perfil.',
     );
+    releaseActing();
     showNotice(
       notified
         ? `Fotos de ${t.name} (UID ${t.uid}) removidas. A pessoa foi avisada no canal oficial.`
@@ -515,20 +573,25 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     }
     if (!claimActing()) return;
     const ok = await hideMomentOnCloud(post.id, me.uid);
-    releaseActing();
     setConfirmMomentId('');
     if (!ok) {
+      releaseActing();
       showNotice('Não consegui remover o momento. Confira a sessão verificada do Google e tente de novo.');
       return;
     }
     setMoments((cur) =>
       (cur ?? []).map((p) => (p.id === post.id ? { ...p, hidden: true, hiddenBy: me.uid } : p)),
     );
-    notifyOfficial(
+    const notified = await notifyOfficial(
       t.uid,
       'Um momento seu foi removido pela moderação do Fallou por violar as regras da comunidade.',
     );
-    showNotice(`Momento de ${t.name} removido do feed. A pessoa foi avisada no canal oficial.`);
+    releaseActing();
+    showNotice(
+      notified
+        ? `Momento de ${t.name} removido do feed. A pessoa foi avisada no canal oficial.`
+        : `Momento de ${t.name} removido do feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   const restoreMoment = async (post: MomentPost) => {
@@ -536,8 +599,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     if (!t || acting || !moderationGuard(t) || !(await ensureAccess('limited'))) return;
     if (!claimActing()) return;
     const ok = await restoreMomentOnCloud(post.id, me.uid);
-    releaseActing();
     if (!ok) {
+      releaseActing();
       showNotice('Não consegui restaurar o momento. Tente de novo.');
       return;
     }
@@ -546,8 +609,16 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         p.id === post.id ? { ...p, hidden: false, hiddenAt: undefined, hiddenBy: undefined } : p,
       ),
     );
-    notifyOfficial(t.uid, 'Um momento seu que tinha sido removido foi restaurado pela moderação do Fallou.');
-    showNotice(`Momento de ${t.name} restaurado no feed.`);
+    const notified = await notifyOfficial(
+      t.uid,
+      'Um momento seu que tinha sido removido foi restaurado pela moderação do Fallou.',
+    );
+    releaseActing();
+    showNotice(
+      notified
+        ? `Momento de ${t.name} restaurado no feed. A pessoa foi avisada no canal oficial.`
+        : `Momento de ${t.name} restaurado no feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+    );
   };
 
   const occupied = new Map((adminSlots ?? []).map((s) => [s.uid, s]));
@@ -557,6 +628,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     if (!t || acting || !(await ensureAccess('full'))) return;
     if (t.uid === '1' || t.uid === me.uid) {
       showNotice('Não dá para trocar o ID do UID 1 nem o seu próprio por aqui.');
+      return;
+    }
+    if (adminSlots === null) {
+      showNotice('Ainda não consegui carregar os IDs ocupados. Tente de novo antes de trocar.');
       return;
     }
     if (!newUid) {
@@ -577,24 +652,27 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     }
     if (!claimActing()) return;
     const result = await promoteUserToAdminUid(t.uid, newUid);
-    releaseActing();
     setConfirmPromote(false);
     if (!result.ok) {
+      releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
       showNotice(result.error);
       return;
     }
     const role = adminRoleLabel(newUid);
-    notifyOfficial(
+    const notified = await notifyOfficial(
       newUid,
       `Parabéns! Seu ID mudou para ${newUid} e agora você é ${role} da equipe Fallou. Feche e abra o app para o novo ID valer no seu aparelho.`,
     );
+    releaseActing();
     setTarget({ ...t, uid: newUid, isAdmin: true });
     setResults((cur) => cur.map((c) => (c.uid === t.uid ? { ...c, uid: newUid, isAdmin: true } : c)));
     setNewUid('');
-    void listAdminSlotsOnCloud().then(setAdminSlots);
+    void loadSlots();
     showNotice(
-      `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos (perfil, busca e conversas), sem perder a conta.`,
+      notified
+        ? `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos (perfil, busca e conversas), sem perder a conta. A pessoa foi avisada no canal oficial.`
+        : `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos, sem perder a conta. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
     );
   };
 
@@ -634,9 +712,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       reason: panelReason,
       byUid: me.uid,
     });
-    releaseActing();
     setConfirmPanel(false);
     if (!result.ok) {
+      releaseActing();
       showNotice(result.error);
       return;
     }
@@ -663,16 +741,20 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       ),
     );
     setPanelReason('');
-    notifyOfficial(
+    const notified = await notifyOfficial(
       t.uid,
       revoked
         ? `Seu acesso ao painel de administração do Fallou foi retirado.${result.state.reason ? ` Motivo: ${result.state.reason}` : ''} Sua conta, seu UID e sua TAG continuam os mesmos.`
         : 'Seu acesso ao painel de administração do Fallou foi devolvido. Digite /pn no canal oficial para abrir.',
     );
+    releaseActing();
     showNotice(
-      revoked
+      (revoked
         ? `Painel de ${t.name} (UID ${t.uid}) retirado. Ele mantém conta, UID e TAG; /pn não abre mais para ele.`
-        : `Painel de ${t.name} (UID ${t.uid}) devolvido.`,
+        : `Painel de ${t.name} (UID ${t.uid}) devolvido.`) +
+        (notified
+          ? ' A pessoa foi avisada no canal oficial.'
+          : ' O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.'),
     );
   };
 
@@ -909,7 +991,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </label>
             <input
               value={crystals}
-              onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 9))}
+              onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
               inputMode="numeric"
               placeholder="Ex.: 500"
               className="pn-input mt-2"
@@ -923,7 +1005,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               {acting ? 'Enviando...' : 'Enviar diamantes'}
             </button>
             <p className="pn-hint text-center">
-              Os diamantes somam no saldo de cristais quando a pessoa abrir o app. Só o UID 1 distribui.
+              Os diamantes somam no saldo de cristais quando a pessoa abrir o app. Só o UID 1
+              distribui, até {MAX_WALLET_BALANCE.toLocaleString('pt-BR')} por envio (teto da
+              carteira).
             </p>
           </div>
         )}
@@ -990,10 +1074,26 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
         {section === 'banned' && access === 'full' && (
           <div className="pn-section">
-            {banned === null && (
-              <p className="pn-empty">
-                Carregando banidos... (sem a migração 020, esta lista não carrega)
-              </p>
+            {banned === null && !bannedFailed && (
+              <p className="pn-empty">Carregando banidos...</p>
+            )}
+            {bannedFailed && (
+              <div className="pn-empty">
+                <p className="text-base font-semibold text-paper">
+                  Não consegui carregar os banidos
+                </p>
+                <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+                  Confira a internet e tente de novo. Isso não quer dizer que ninguém está
+                  banido.
+                </p>
+                <button
+                  onClick={() => void loadBanned()}
+                  className="pn-btn-secondary mt-4"
+                  style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }}
+                >
+                  Tentar de novo
+                </button>
+              </div>
             )}
             {banned !== null && banned.length === 0 && (
               <div className="pn-empty">
@@ -1104,9 +1204,22 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               <p className="pn-empty">Carregando momentos...</p>
             )}
             {target && !momentsLoading && moments === null && (
-              <p className="pn-empty">
-                Não consegui carregar os momentos. A migração 020 já foi aplicada no Supabase?
-              </p>
+              <div className="pn-empty">
+                <p>Não consegui carregar os momentos. Confira a internet e tente de novo.</p>
+                <button
+                  onClick={() => {
+                    setMomentsLoading(true);
+                    void listMomentsByUserOnCloud(target.uid)
+                      .then(setMoments)
+                      .catch(() => setMoments(null))
+                      .finally(() => setMomentsLoading(false));
+                  }}
+                  className="pn-btn-secondary mt-4"
+                  style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }}
+                >
+                  Tentar de novo
+                </button>
+              </div>
             )}
             {target && !momentsLoading && moments !== null && moments.length === 0 && (
               <p className="pn-empty">
@@ -1185,7 +1298,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   if (!claimActing()) return;
                   try {
                     const r = await adminDeleteRoom(target.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.` : (r.error ?? 'Erro ao resetar sala.'));
+                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.` : (r.error ?? 'Não consegui resetar a sala. Nada foi feito; tente de novo.'));
                   } finally {
                     releaseActing();
                   }
@@ -1217,8 +1330,19 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <label className="pn-label mt-5">
               Novo ID administrativo
             </label>
-            {adminSlots === null && (
+            {adminSlots === null && !slotsFailed && (
               <p className="mt-2 text-sm text-faint/70">Carregando IDs ocupados...</p>
+            )}
+            {slotsFailed && (
+              <div className="pn-alert pn-alert-inline mt-2">
+                <p className="text-sm font-medium leading-relaxed text-amber-200">
+                  Não consegui carregar os IDs ocupados. Não escolha um ID agora: ele pode já
+                  estar em uso. Confira a internet e tente de novo.
+                </p>
+                <button onClick={() => void loadSlots()} className="pn-btn-secondary mt-3">
+                  Tentar de novo
+                </button>
+              </div>
             )}
             <div className="mt-2 grid grid-cols-5 gap-2">
               {Array.from({ length: 49 }, (_, i) => String(i + 2)).map((uid) => {
@@ -1227,7 +1351,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 return (
                   <button
                     key={uid}
-                    disabled={Boolean(slot)}
+                    disabled={Boolean(slot) || adminSlots === null}
                     onClick={() => {
                       setNewUid(uid);
                       setConfirmPromote(false);
@@ -1257,7 +1381,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </p>
             <button
               onClick={() => void promote()}
-              disabled={acting}
+              disabled={acting || adminSlots === null}
               className="pn-btn-primary mt-5"
             >
               {acting
@@ -1281,8 +1405,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <label className="pn-label mt-5">
               ADMs atuais
             </label>
-            {adminSlots === null && (
+            {adminSlots === null && !slotsFailed && (
               <p className="mt-2 text-sm text-faint/70">Carregando ADMs...</p>
+            )}
+            {slotsFailed && (
+              <div className="pn-alert pn-alert-inline mt-2">
+                <p className="text-sm font-medium leading-relaxed text-amber-200">
+                  Não consegui carregar os ADMs. Confira a internet e tente de novo.
+                </p>
+                <button onClick={() => void loadSlots()} className="pn-btn-secondary mt-3">
+                  Tentar de novo
+                </button>
+              </div>
             )}
             {adminSlots !== null &&
               adminSlots.filter((slot) => !isAppOwner(slot.uid)).length === 0 && (
@@ -1372,8 +1506,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 {!panelStateLoading && panelState && !panelState.known && (
                   <>
                     <p className="pn-alert pn-alert-inline text-sm font-medium leading-relaxed text-amber-200">
-                      Não consegui confirmar o estado do painel de {target.name} na nuvem
-                      (internet ou migração 024 ainda não aplicada). Nada foi mudado.
+                      Não consegui confirmar o estado do painel de {target.name}. Confira a
+                      internet e tente de novo. Nada foi mudado.
                     </p>
                     <button
                       onClick={() => void refreshPanelState()}

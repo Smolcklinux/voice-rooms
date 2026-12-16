@@ -29,7 +29,7 @@ export default function VoiceRecorder({
   disabled?: boolean;
   onActiveChange?: (active: boolean) => void;
 }) {
-  const [state, setState] = useState<'idle' | 'recording' | 'preview'>('idle');
+  const [state, setState] = useState<'idle' | 'starting' | 'recording' | 'preview'>('idle');
   const [seconds, setSeconds] = useState(0);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [previewUrl, setPreviewUrl] = useState('');
@@ -39,6 +39,14 @@ export default function VoiceRecorder({
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef(0);
+  // Item 55 (check-up 2026-12-16): toque duplo não abre dois microfones,
+  // desmontar no meio não vaza stream/recorder e a URL revogada é sempre
+  // a da prévia atual (ref, não o estado velho do primeiro render).
+  const startingRef = useRef(false);
+  const stoppingRef = useRef(false);
+  const sentRef = useRef(false);
+  const mountedRef = useRef(true);
+  const previewUrlRef = useRef('');
 
   const clearTimer = () => {
     if (timerRef.current !== null) {
@@ -52,39 +60,69 @@ export default function VoiceRecorder({
     onActiveChange?.(state !== 'idle');
   }, [state, onActiveChange]);
 
+  const revokePreview = () => {
+    if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
+    previewUrlRef.current = '';
+  };
+
   const stopStream = () => {
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
   };
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
       clearTimer();
+      const rec = mediaRef.current;
+      mediaRef.current = null;
+      if (rec) {
+        // Sem onstop: desmontar não cria prévia nem URL nova.
+        rec.ondataavailable = null;
+        rec.onstop = null;
+        rec.onerror = null;
+        if (rec.state !== 'inactive') {
+          try { rec.stop(); } catch { /* já parou */ }
+        }
+      }
       stopStream();
-      if (previewUrl) URL.revokeObjectURL(previewUrl);
-    },
+      revokePreview();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [],
-  );
+  }, []);
 
   const stop = () => {
+    if (stoppingRef.current) return;
+    stoppingRef.current = true;
     clearTimer();
     const rec = mediaRef.current;
-    if (rec && rec.state !== 'inactive') rec.stop();
-    else {
+    if (rec && rec.state !== 'inactive') {
+      try { rec.stop(); } catch { stopStream(); setState('idle'); }
+    } else {
       stopStream();
       setState('idle');
     }
   };
 
   const start = async () => {
+    if (startingRef.current || state !== 'idle') return;
     setError('');
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
       setError('Este navegador não suporta gravação de áudio.');
       return;
     }
+    startingRef.current = true;
+    stoppingRef.current = false;
+    sentRef.current = false;
+    setState('starting');
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
       const mime = pickMimeType();
       const rec = new MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
@@ -92,17 +130,31 @@ export default function VoiceRecorder({
       rec.ondataavailable = (e) => {
         if (e.data.size > 0) chunksRef.current.push(e.data);
       };
+      rec.onerror = () => {
+        clearTimer();
+        stopStream();
+        mediaRef.current = null;
+        if (mountedRef.current) {
+          setError('A gravação falhou. Tente de novo.');
+          setState('idle');
+        }
+      };
       rec.onstop = () => {
         stopStream();
+        mediaRef.current = null;
+        if (!mountedRef.current) return;
         const b = new Blob(chunksRef.current, { type: rec.mimeType || 'audio/webm' });
         const dur = Math.max(1, Math.round((Date.now() - startedAtRef.current) / 1000));
+        revokePreview();
+        const url = URL.createObjectURL(b);
+        previewUrlRef.current = url;
         setBlob(b);
-        setPreviewUrl(URL.createObjectURL(b));
+        setPreviewUrl(url);
         setSeconds(dur);
         setState('preview');
       };
-      rec.start(250);
       mediaRef.current = rec;
+      rec.start(250);
       startedAtRef.current = Date.now();
       setSeconds(0);
       setState('recording');
@@ -112,12 +164,21 @@ export default function VoiceRecorder({
         if (s >= MAX_SECONDS) stop();
       }, 250);
     } catch {
-      setError('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+      // Permissão negada ou recorder que não nasceu: nenhum stream fica aberto.
+      stream?.getTracks().forEach((t) => t.stop());
+      if (streamRef.current === stream) streamRef.current = null;
+      mediaRef.current = null;
+      if (mountedRef.current) {
+        setError('Não consegui acessar o microfone. Permita o acesso e tente de novo.');
+        setState('idle');
+      }
+    } finally {
+      startingRef.current = false;
     }
   };
 
   const discard = () => {
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    revokePreview();
     setPreviewUrl('');
     setBlob(null);
     setSeconds(0);
@@ -125,7 +186,8 @@ export default function VoiceRecorder({
   };
 
   const send = () => {
-    if (!blob) return;
+    if (!blob || sentRef.current) return;
+    sentRef.current = true;
     onSend(blob, seconds);
     discard();
   };
@@ -180,7 +242,7 @@ export default function VoiceRecorder({
       {error && <span className="max-w-44 text-xs leading-snug text-red-300">{error}</span>}
       <button
         onClick={start}
-        disabled={disabled}
+        disabled={disabled || state === 'starting'}
         data-testid="btn-voice-record"
         aria-label="Gravar mensagem de voz"
         className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel2 text-paper ring-1 ring-paper/20 active:scale-90 disabled:opacity-40"

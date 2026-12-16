@@ -42,6 +42,13 @@ interface SeatSheetProps {
   onReport: (peer: PeerState) => void;
   /** Silenciar só para mim (volume local). */
   onMuteLocal: (peerId: string) => void;
+  /** Item 45: volume deste participante só para mim (0 a 1) + mudo local.
+   * Liga de verdade no <audio> da cadeira (LiveKit e PeerJS entregam
+   * o stream do participante para esse elemento). */
+  /** Cadeira do dono só o dono (ou UID 1) oferece — admin nem vê Convidar nela. */
+  canInviteToThisSeat?: boolean;
+  peerVolume?: { volume: number; muted: boolean };
+  onPeerVolume?: (peerId: string, volume: number) => void;
 }
 
 function ActionButton({
@@ -194,7 +201,7 @@ export default function SeatSheet(props: SeatSheetProps) {
                     }}
                   />
                 )}
-                {!peer && (
+                {!peer && props.canInviteToThisSeat !== false && (
                   <ActionButton
                     icon="share"
                     label="Convidar"
@@ -294,14 +301,6 @@ export default function SeatSheet(props: SeatSheetProps) {
                       }}
                     />
                     <ActionButton
-                      icon="volumeOff"
-                      label="Silenciar p/ mim"
-                      onClick={() => {
-                        props.onMuteLocal(peer.meta.peerId);
-                        props.onClose();
-                      }}
-                    />
-                    <ActionButton
                       icon="flag"
                       label="Denunciar"
                       onClick={() => {
@@ -334,6 +333,40 @@ export default function SeatSheet(props: SeatSheetProps) {
               </>
             )}
           </div>
+          {peer && !isSelf && props.peerVolume && props.onPeerVolume && (
+            <div className="mt-5 border-t border-paper/10 pt-4">
+              <p className="text-xs font-medium text-faint/80">
+                Volume de {peer.meta.name} para você
+              </p>
+              <div className="mt-2 flex items-center gap-3">
+                <button
+                  onClick={() => props.onMuteLocal(peer.meta.peerId)}
+                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${
+                    props.peerVolume.muted
+                      ? 'bg-paper/20 text-paper ring-paper/30'
+                      : 'bg-paper/10 text-paper ring-paper/20'
+                  }`}
+                  aria-label={props.peerVolume.muted ? `Ativar som de ${peer.meta.name} para você` : `Silenciar ${peer.meta.name} só para você`}
+                >
+                  <Icon name={props.peerVolume.muted ? 'volumeOff' : props.peerVolume.volume <= 0.35 ? 'volumeLow' : 'volume'} size={18} />
+                </button>
+                <input
+                  type="range"
+                  min={0}
+                  max={100}
+                  value={Math.round(props.peerVolume.volume * 100)}
+                  disabled={props.peerVolume.muted}
+                  onChange={(e) => props.onPeerVolume?.(peer.meta.peerId, Number(e.target.value) / 100)}
+                  className="min-h-11 flex-1 accent-paper disabled:opacity-40"
+                  aria-label={`Volume de ${peer.meta.name} para você`}
+                />
+                <span className="w-10 shrink-0 text-right text-xs font-medium text-faint/80">
+                  {props.peerVolume.muted ? 'Mudo' : `${Math.round(props.peerVolume.volume * 100)}%`}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-faint/60">Só você ouve assim; não muda para o resto da sala.</p>
+            </div>
+          )}
           </>
         )}
         {lockedForMe && !peer && (

@@ -18,6 +18,7 @@ export type IconName =
   | 'search'
   | 'plus'
   | 'volume'
+  | 'volumeLow'
   | 'volumeOff'
   | 'soundTest'
   | 'close'
@@ -154,6 +155,14 @@ const PATHS: Record<IconName, ReactElement> = {
       <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
       <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
       <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+    </>
+  ),
+  // Item 80: volume baixo é alto-falante com um arco só — nunca o X
+  // de mudo, que significa som desligado.
+  volumeLow: (
+    <>
+      <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+      <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
     </>
   ),
   volumeOff: (

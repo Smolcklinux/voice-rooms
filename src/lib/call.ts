@@ -15,7 +15,8 @@ import type { MediaConnection } from 'peerjs';
  *
  * O convite é a própria chamada de mídia do PeerJS: quem recebe vê a tela
  * de aceite/recusa; aceitar responde com o microfone dele. Sem resposta
- * em 30 s, quem ligou vê "sem resposta". Recusar fecha a conexão e quem
+ * em 45 s, quem ligou vê "sem resposta" e quem recebeu vê a chamada
+ * expirar (fica registrada como perdida). Recusar fecha a conexão e quem
  * ligou vê "recusou a chamada".
  */
 

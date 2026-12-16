@@ -444,11 +444,11 @@ class FallouVoiceSdk implements VoiceSdk {
     }
   }
 
-  approveSeat(uid: string): Promise<void> {
+  approveSeat(uid: string): Promise<boolean> {
     return this.seats.approve(uid);
   }
 
-  rejectSeat(uid: string): Promise<void> {
+  rejectSeat(uid: string): Promise<boolean> {
     // Pedido do UID 1 não pode ser recusado (imunidade): recusar vira aprovar.
     if (isAppOwner(uid)) return this.seats.approve(uid);
     return this.seats.reject(uid);
@@ -462,10 +462,10 @@ class FallouVoiceSdk implements VoiceSdk {
   inviteToSeat(
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
-  ): Promise<void> {
+  ): Promise<boolean> {
     if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
       this.opts.cb.onNotice?.('A cadeira do dono só o dono da sala pode oferecer.');
-      return Promise.resolve();
+      return Promise.resolve(false);
     }
     return this.seats.invite(target, seat);
   }
@@ -487,17 +487,18 @@ class FallouVoiceSdk implements VoiceSdk {
     return true;
   }
 
-  declineSeatInvite(id: string): void {
-    void this.seats.declineInvite(id);
+  declineSeatInvite(id: string): Promise<boolean> {
+    return this.seats.declineInvite(id);
   }
 
-  cancelSeatInvite(uid: string): void {
-    void this.seats.cancelInvite(uid);
+  cancelSeatInvite(uid: string): Promise<boolean> {
+    return this.seats.cancelInvite(uid);
   }
 
-  leaveSeat(): void {
-    void this.seats.leaveSeat();
+  async leaveSeat(): Promise<boolean> {
+    const ok = await this.seats.leaveSeat();
     this.media?.leaveStage();
+    return ok;
   }
 
   private moderator = false;
@@ -857,7 +858,7 @@ class FallouVoiceSdk implements VoiceSdk {
         );
         if (alt === null) {
           this.opts.cb.onNotice?.('Alguém sentou na sua cadeira ao mesmo tempo e o palco encheu. Você voltou para a plateia.');
-          this.leaveSeat();
+          void this.leaveSeat();
           return;
         }
         await this.seats.setMySeat(alt);

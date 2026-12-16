@@ -383,13 +383,13 @@ export class SeatStore {
    * O host aprova — o pedido ganha um assento. O assento pode vir pronto
    * (o SDK já escolheu o primeiro livre); sem ele, escolhe aqui.
    */
-  async approve(uid: string, seatHint?: number): Promise<void> {
-    if (!this.canModerateNow()) return;
+  async approve(uid: string, seatHint?: number): Promise<boolean> {
+    if (!this.canModerateNow()) return false;
     const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
     const seat = (isStageSeat(seatHint) && seatHint > 0 && seatHint <= maxSeat ? seatHint : null) ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats(), maxSeat);
     if (seat === null) {
       await this.reject(uid);
-      return;
+      return false;
     }
     const req = this.requests.find((r) => r.uid === uid);
     this.requests = this.requests.filter((r) => r.uid !== uid);
@@ -420,12 +420,13 @@ export class SeatStore {
     // entregar a exclusão do pedido antes da escrita do assento; sem este
     // sinal, o convidado ficava esperando e nunca subia).
     this.opts.sendSignal({ type: 'seat-approved', uid, seat, senderUid: this.opts.profile.uid });
+    return true;
   }
 
   /** O host recusa o pedido. */
-  async reject(uid: string): Promise<void> {
-    if (!this.canModerateNow()) return;
-    if (isAppOwner(uid)) return; // pedido do UID 1 nunca é recusado (imunidade)
+  async reject(uid: string): Promise<boolean> {
+    if (!this.canModerateNow()) return false;
+    if (isAppOwner(uid)) return false; // pedido do UID 1 nunca é recusado (imunidade)
     this.requests = this.requests.filter((r) => r.uid !== uid);
     this.opts.onChange();
     if (this.useSupabase) {
@@ -434,13 +435,14 @@ export class SeatStore {
       if (sb && roomId) {
         try {
           await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
-          return;
+          return true;
         } catch {
           this.useSupabase = false;
         }
       }
     }
     this.opts.sendSignal({ type: 'seat-denied', uid, senderUid: this.opts.profile.uid });
+    return true;
   }
 
   // ---------- convite do host para a cadeira ----------
@@ -449,9 +451,9 @@ export class SeatStore {
   async invite(
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
-  ): Promise<void> {
-    if (!this.opts.isHost && !this.opts.canInvite?.()) return;
-    if (this.sentInvites.some((v) => v.uid === target.uid)) return;
+  ): Promise<boolean> {
+    if (!this.opts.isHost && !this.opts.canInvite?.()) return false;
+    if (this.sentInvites.some((v) => v.uid === target.uid)) return false;
     // Cadeira do dono só o dono/UID 1 convidam para ela; cadeira fora
     // do tamanho da sala não é oferecida (convite genérico no lugar).
     const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
@@ -510,6 +512,7 @@ export class SeatStore {
       fromUid: this.opts.profile.uid,
       fromName: this.opts.profile.name,
     });
+    return true;
   }
 
   /**
@@ -569,9 +572,9 @@ export class SeatStore {
   }
 
   /** Recuso o convite do host para a cadeira (fico na plateia). */
-  async declineInvite(id: string): Promise<void> {
+  async declineInvite(id: string): Promise<boolean> {
     const inv = this.invites.find((v) => v.id === id);
-    if (!inv) return;
+    if (!inv) return false;
     this.invites = this.invites.filter((v) => v.id !== id);
     this.opts.onChange();
     if (this.useSupabase) {
@@ -586,13 +589,14 @@ export class SeatStore {
       }
     }
     this.opts.sendSignal({ type: 'seat-invite-declined', uid: this.opts.profile.uid, senderUid: this.opts.profile.uid });
+    return true;
   }
 
   /** O host cancela um convite enviado que ainda aguarda resposta. */
-  async cancelInvite(uid: string): Promise<void> {
-    if (!this.canModerateNow() && !this.opts.canInvite?.()) return;
+  async cancelInvite(uid: string): Promise<boolean> {
+    if (!this.canModerateNow() && !this.opts.canInvite?.()) return false;
     const inv = this.sentInvites.find((v) => v.uid === uid);
-    if (!inv) return;
+    if (!inv) return false;
     this.sentInvites = this.sentInvites.filter((v) => v.uid !== uid);
     this.opts.onChange();
     if (this.useSupabase) {
@@ -607,11 +611,12 @@ export class SeatStore {
       }
     }
     this.opts.sendSignal({ type: 'seat-invite-cancelled', uid, senderUid: this.opts.profile.uid });
+    return true;
   }
 
   /** Eu desço do palco (meu assento volta a ficar livre). */
-  async leaveSeat(): Promise<void> {
-    if (this.mySeat === null) return;
+  async leaveSeat(): Promise<boolean> {
+    if (this.mySeat === null) return false;
     this.mySeat = null;
     this.resetSeatRepair();
     this.opts.onChange();
@@ -630,6 +635,7 @@ export class SeatStore {
         }
       }
     }
+    return true;
   }
 
   /** Meu assento, vindo do motor (PeerJS): espelha no Supabase. */

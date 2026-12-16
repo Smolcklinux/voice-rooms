@@ -128,7 +128,7 @@ export function assumeLudo(state: LudoState, successorUid: string): LudoState {
     authorityUid: successorUid,
     authorityEpoch: (state.authorityEpoch ?? 0) + 1,
     seq: (state.seq ?? 0) + 1,
-    log: state.finished || state.winner !== null ? state.log : `${state.log} (autoridade assumida por outro aparelho)`,
+    log: state.finished || state.winner !== null ? state.log : `${state.log} (outro jogador assumiu a partida)`,
   };
 }
 
@@ -200,6 +200,42 @@ export function bumpLudo(s: LudoState): LudoState {
   return { ...s, seq: (s.seq ?? 0) + 1, finished: s.finished === true || s.winner !== null };
 }
 
+/** Item 26: prazo de cada ação da vez (rolar ou mover), em segundos.
+ * A autoridade impõe; todo aparelho mostra a contagem. */
+export const LUDO_TURN_SECONDS = 30;
+/** Item 26: folga para o jogador da vez que sumiu da sala antes do
+ * pulo automático (queda rápida de conexão não perde a vez). */
+export const LUDO_ABSENT_SKIP_SECONDS = 8;
+
+/** Próximo jogador que não desistiu, a partir de `from` (exclusive). */
+function nextActiveTurn(s: LudoState, from: number): number {
+  let turn = from;
+  do { turn = (turn + 1) % s.players.length; } while (s.players[turn].quit && turn !== from);
+  return turn;
+}
+
+/**
+ * Item 26: pulo automático da vez — jogador saiu da sala ou ficou
+ * sem agir até o prazo. Não é desistência: ele continua na partida
+ * e joga quando a vez voltar (se estiver de volta). Sem captura e
+ * sem mexer em peça nenhuma; dado pendente é descartado.
+ */
+export function ludoSkipTurn(s: LudoState, reason: string): LudoState {
+  if (s.finished || s.winner !== null) return s;
+  const current = s.players[s.turn];
+  if (!current || current.quit) return s;
+  const active = s.players.filter((p) => !p.quit);
+  if (active.length <= 1) return s;
+  const turn = nextActiveTurn(s, s.turn);
+  return {
+    ...s,
+    turn,
+    dice: 0,
+    rolled: false,
+    log: `${current.name} perdeu a vez — ${reason} Vez de ${s.players[turn].name}.`,
+  };
+}
+
 /** Dado justo: aleatório do aparelho da autoridade, sem manipulação. */
 export function ludoQuit(s: LudoState, uid: string): LudoState {
   const players = s.players.map((p) => (p.uid === uid ? { ...p, quit: true } : p));
@@ -236,16 +272,15 @@ export function ludoMove(s: LudoState, token: number): LudoState {
   const captured = false;
   const winner = tokens[p].every((t) => t === 56) ? p : null;
   const extra = s.dice === 6 || captured || next === 56;
+  const nextTurn = winner !== null || extra ? p : nextActiveTurn(s, p);
   return {
     ...s, tokens, dice: 0, rolled: false, winner,
-    turn: winner !== null || extra ? p : (() => { let t = p; do { t = (t + 1) % s.players.length; } while (s.players[t].quit); return t; })(),
+    turn: nextTurn,
     log: winner !== null
       ? `${s.players[p].name} venceu o Ludo!`
-      : captured
+      : extra
         ? `${s.players[p].name} joga de novo.`
-        : extra
-          ? `${s.players[p].name} joga de novo.`
-          : `Vez de ${s.players[(p + 1) % s.players.length].name}.`,
+        : `Vez de ${s.players[nextTurn].name}.`,
   };
 }
 
@@ -268,7 +303,7 @@ export function botToken(s: LudoState): number {
 }
 
 export default function RoomLudo({
-  state, myUid, isHost, canManage, waiting, onStart, onCancelWaiting, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
+  state, myUid, isHost, canManage, waiting, turnLeft, onStart, onCancelWaiting, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
 }: {
   state: LudoState | null;
   myUid: string;
@@ -276,6 +311,8 @@ export default function RoomLudo({
   /** Autoridade atual da partida (pode ser sucessor, não só o dono). */
   canManage?: boolean;
   waiting: number | null;
+  /** Item 26: segundos restantes da vez (humano); null fora de vez humana. */
+  turnLeft?: number | null;
   onStart: () => void;
   /** Item 46: cancela a contagem de 10s antes dos bots completarem. */
   onCancelWaiting?: () => void;
@@ -288,6 +325,37 @@ export default function RoomLudo({
   onInvite: (uid: string) => void;
 }) {
   const myTurn = state ? state.players[state.turn]?.uid === myUid : false;
+  // Item 27: peças na mesma casa se deslocam em leque/grade em vez de
+  // se cobrirem — cada uma continua visível e tocável pelo número.
+  const tokenStacks = new Map<string, { dx: number; dy: number; count: number }>();
+  if (state) {
+    const byCell = new Map<string, string[]>();
+    state.tokens.forEach((t, p) => t.forEach((pos, i) => {
+      const [r, c] = cellOf(p, pos, i);
+      const key = `${r},${c}`;
+      byCell.set(key, [...(byCell.get(key) ?? []), `${p}-${i}`]);
+    }));
+    for (const keys of byCell.values()) {
+      const count = keys.length;
+      keys.forEach((key, idx) => {
+        let dx = 0;
+        let dy = 0;
+        if (count === 2) dx = idx === 0 ? -1.6 : 1.6;
+        else if (count === 3) { dx = [-1.6, 1.6, 0][idx]; dy = [-1.3, -1.3, 1.5][idx]; }
+        else if (count === 4) { dx = idx % 2 === 0 ? -1.6 : 1.6; dy = idx < 2 ? -1.6 : 1.6; }
+        else if (count > 4) {
+          const cols = Math.ceil(Math.sqrt(count));
+          const rows = Math.ceil(count / cols);
+          dx = ((idx % cols) - (cols - 1) / 2) * 2.1;
+          dy = (Math.floor(idx / cols) - (rows - 1) / 2) * 2.1;
+        }
+        tokenStacks.set(key, { dx, dy, count });
+      });
+    }
+  }
+  const movableTokens = state && myTurn && state.rolled && !state.finished && state.winner === null
+    ? state.tokens[state.turn].map((pos, i) => (canMove(pos, state.dice) ? i : -1)).filter((i) => i >= 0)
+    : [];
   return (
     <div className="rounded-3xl bg-panel2 p-4 ring-1 ring-paper/15">
       <div className="flex items-center justify-between">
@@ -318,14 +386,14 @@ export default function RoomLudo({
                   <p className="text-xs font-medium text-faint/70">Convidar quem está na sala:</p>
                   <div className="mt-2 flex flex-wrap justify-center gap-1.5">
                     {invitees.map((u) => (
-                      <button key={u.uid} onClick={() => onInvite(u.uid)} className={`rounded-full px-3 py-1.5 text-xs font-medium active:scale-95 ${invited.includes(u.uid) ? 'bg-brand text-paper' : 'bg-paper/10 text-mist'}`}>
+                      <button key={u.uid} onClick={() => onInvite(u.uid)} className={`min-h-11 rounded-full px-4 text-xs font-medium active:scale-95 ${invited.includes(u.uid) ? 'bg-brand text-paper' : 'bg-paper/10 text-mist'}`}>
                         {invited.includes(u.uid) ? 'Convidado: ' : 'Convidar '}{u.name}
                       </button>
                     ))}
                   </div>
                 </div>
               )}
-              <button onClick={onStart} className="mt-4 rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95">
+              <button onClick={onStart} className="mt-4 min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95">
                 Iniciar Ludo
               </button>
             </>
@@ -378,16 +446,35 @@ export default function RoomLudo({
             {state.tokens.flatMap((t, p) => t.map((pos, i) => {
               const [r, c] = cellOf(p, pos, i);
               const mine = myTurn && p === state.turn && state.rolled && canMove(pos, state.dice);
+              const stack = tokenStacks.get(`${p}-${i}`) ?? { dx: 0, dy: 0, count: 1 };
+              const visual = stack.count <= 1 ? '5.6%' : stack.count <= 4 ? '4.8%' : '3.6%';
               return (
                 <button
                   key={`${p}-${i}`}
                   disabled={!mine}
                   onClick={() => onMove(i)}
-                  className={`absolute z-10 flex items-center justify-center rounded-full text-[11px] font-semibold text-white shadow-[0_3px_6px_rgba(0,0,0,.55),inset_0_2px_3px_rgba(255,255,255,.65)] ring-2 transition-[background-color,border-color,color,opacity,transform] duration-500 ${mine ? 'animate-bounce ring-paper' : 'ring-black/40'}`}
-                  style={{ left: `${(c / 15) * 100 + 0.4}%`, top: `${(r / 15) * 100 + 0.4}%`, width: '5.6%', height: '5.6%', background: `radial-gradient(circle at 35% 30%, #ffffff88, transparent 42%), ${LUDO_COLORS[p]}` }}
-                  aria-label={`Peça ${i + 1} de ${state.players[p].name}`}
+                  // Item 27: peça que pode mover ganha alvo de toque de
+                  // 44px (a casa tem ~24px); as outras não capturam toque.
+                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center ${mine ? 'z-20' : 'pointer-events-none z-10'}`}
+                  style={{
+                    left: `${((c + 0.5) / 15) * 100 + stack.dx}%`,
+                    top: `${((r + 0.5) / 15) * 100 + stack.dy}%`,
+                    width: mine ? 44 : visual,
+                    height: mine ? 44 : undefined,
+                    aspectRatio: mine ? undefined : '1',
+                  }}
+                  aria-label={mine ? `Mover peça ${i + 1} de ${state.players[p].name}` : `Peça ${i + 1} de ${state.players[p].name}`}
                 >
-                  {i + 1}
+                  <span
+                    className={`flex items-center justify-center rounded-full text-[11px] font-semibold text-white shadow-[0_3px_6px_rgba(0,0,0,.55),inset_0_2px_3px_rgba(255,255,255,.65)] ring-2 transition-[background-color,border-color,color,opacity,transform] duration-500 ${mine ? 'animate-bounce ring-paper' : 'ring-black/40'}`}
+                    style={{
+                      width: mine ? 22 : '100%',
+                      height: mine ? 22 : '100%',
+                      background: `radial-gradient(circle at 35% 30%, #ffffff88, transparent 42%), ${LUDO_COLORS[p]}`,
+                    }}
+                  >
+                    {i + 1}
+                  </span>
                 </button>
               );
             }))}
@@ -395,8 +482,29 @@ export default function RoomLudo({
           <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-medium text-mist ring-1 ring-[var(--fallou-border)]">
             <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
             {state.finished || state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
+            {turnLeft !== null && turnLeft !== undefined && !state.finished && state.winner === null && (
+              <span className={turnLeft <= 10 ? 'font-semibold text-amber-300' : 'text-faint/80'}>
+                Tempo da vez: {Math.max(0, turnLeft)}s
+              </span>
+            )}
           </p>
           <p className="mt-2.5 text-center text-sm font-medium text-paper">{state.log}</p>
+          {movableTokens.length > 0 && (
+            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
+              <span className="text-xs font-medium text-faint/80">Mover:</span>
+              {movableTokens.map((i) => (
+                <button
+                  key={i}
+                  onClick={() => onMove(i)}
+                  className="min-h-11 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+                  aria-label={`Mover peça ${i + 1}`}
+                >
+                  Peça {i + 1}
+                  {state.tokens[state.turn][i] === -1 ? ' (sair da base)' : ''}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="mt-3 flex items-center justify-center gap-3">
             <Pet size={52} />
             <span className="grid h-14 w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-2xl bg-gradient-to-br from-white to-[#dbeafe] p-2 shadow-[0_10px_24px_rgba(0,0,0,0.45),0_0_20px_rgba(245,158,11,0.35)] ring-1 ring-solargold/50">
@@ -409,23 +517,23 @@ export default function RoomLudo({
               <button
                 disabled={!myTurn || state.rolled}
                 onClick={onRoll}
-                className="rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-40"
+                className="min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95 disabled:opacity-40"
               >
                 {myTurn ? 'Rolar dado' : `Vez de ${state.players[state.turn]?.name}`}
               </button>
             )}
             {(state.finished || state.winner !== null) && (canManage ?? isHost) && (
               <>
-                <button onClick={onStart} className="rounded-full bg-brand px-6 py-3 text-sm font-semibold text-paper active:scale-95">
+                <button onClick={onStart} className="min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95">
                   Jogar de novo
                 </button>
-                <button onClick={onClose} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-medium text-paper active:scale-95">
+                <button onClick={onClose} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
                   Fechar jogo
                 </button>
               </>
             )}
             {!state.finished && state.winner === null && state.players.some((p) => p.uid === myUid && !p.quit) && (
-              <button onClick={onQuit} className="rounded-full bg-paper/10 px-5 py-3 text-sm font-medium text-paper active:scale-95">
+              <button onClick={onQuit} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
                 Sair da partida
               </button>
             )}

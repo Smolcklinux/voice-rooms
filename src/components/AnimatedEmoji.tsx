@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import lottie from 'lottie-web/build/player/lottie_light';
+import { fetchWithTimeout } from '../lib/withTimeout';
 
 /**
  * Emojis animados da sala — Animated Noto Emoji, do Google.
@@ -49,7 +50,8 @@ const lottieCache = new Map<string, Promise<unknown>>();
 function loadLottieData(id: string): Promise<unknown> {
   const cached = lottieCache.get(id);
   if (cached) return cached;
-  const p = fetch(`/animated-emoji/${id}.json`).then((r) => {
+  // Item 56: teto de espera — JSON pendurado não deixa o emoji em branco.
+  const p = fetchWithTimeout(`/animated-emoji/${id}.json`, {}, 8000).then((r) => {
     if (!r.ok) throw new Error(`emoji animado ${id} não encontrado`);
     return r.json() as Promise<unknown>;
   });
@@ -77,10 +79,17 @@ export function AnimatedEmojiView({
   loop?: boolean;
 }) {
   const hostRef = useRef<HTMLSpanElement>(null);
-  const [failed, setFailed] = useState(
-    () => window.matchMedia('(prefers-reduced-motion: reduce)').matches,
-  );
+  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [failed, setFailed] = useState(reduced);
+  const [ready, setReady] = useState(false);
   const def = findAnimatedEmoji(animId);
+
+  // Trocar de emoji recomeça: falha de um não condena o próximo.
+  useEffect(() => {
+    setFailed(reduced());
+    setReady(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animId]);
 
   useEffect(() => {
     if (!def || !hostRef.current || failed) return;
@@ -96,6 +105,7 @@ export function AnimatedEmojiView({
           autoplay: true,
           animationData: data as object,
         });
+        setReady(true);
       })
       .catch(() => {
         if (alive) setFailed(true);
@@ -114,13 +124,25 @@ export function AnimatedEmojiView({
       </span>
     );
   }
+  // Enquanto o Lottie não monta, o caractere do emoji fica visível —
+  // nunca um vão em branco esperando a rede.
   return (
     <span
-      ref={hostRef}
       role="img"
       aria-label={def.label}
-      style={{ display: 'inline-block', width: size, height: size, lineHeight: 1 }}
-    />
+      style={{ display: 'inline-block', position: 'relative', width: size, height: size, lineHeight: 1 }}
+    >
+      {!ready && (
+        <span aria-hidden="true" style={{ fontSize: size, lineHeight: 1 }}>
+          {def.emoji}
+        </span>
+      )}
+      <span
+        ref={hostRef}
+        aria-hidden="true"
+        style={{ position: 'absolute', inset: 0, display: 'block', width: size, height: size }}
+      />
+    </span>
   );
 }
 

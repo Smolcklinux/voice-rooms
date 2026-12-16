@@ -14,6 +14,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { playEntryEffectSound } from '../lib/fx';
 import { isEntryVideoEffect, loadEntryVideo } from '../lib/entryVideo';
+import { withTimeout } from '../lib/withTimeout';
 import {
   ENTRADA_METEORO_PET_POSTER,
   ENTRADA_TAPETE_REAL_POSTER,
@@ -131,34 +132,44 @@ export function isEntryEffect(effectId?: string | null): boolean {
 let imagesPromise: Promise<Record<string, string>> | null = null;
 let imagesCache: Record<string, string> | null = null;
 
-export function preloadEntryImages(): void {
+export function preloadEntryImages(): Promise<Record<string, string>> {
   if (!imagesPromise) {
-    imagesPromise = Promise.all([
+    const p = Promise.all([
       import('../assets/entryImages'),
       import('../assets/entryPaintedArt'),
-    ])
-      .then(([m, painted]) => {
-        imagesCache = { ...m.ENTRY_IMAGES, ...painted.ENTRY_PAINTED_ART };
-        return imagesCache;
-      })
-      .catch(() => ({}));
+    ]).then(([m, painted]) => {
+      imagesCache = { ...m.ENTRY_IMAGES, ...painted.ENTRY_PAINTED_ART };
+      return imagesCache;
+    });
+    imagesPromise = p;
+    // Item 57: falha NÃO fica em cache — a próxima entrada/prévia tenta
+    // de novo em vez de repetir a cena vazia até recarregar o app.
+    p.catch(() => {
+      if (imagesPromise === p) imagesPromise = null;
+    });
   }
+  return imagesPromise;
 }
 
-function useEntryImages(needed: boolean): Record<string, string> | null {
+function useEntryImages(needed: boolean): { images: Record<string, string> | null; failed: boolean } {
   const [images, setImages] = useState<Record<string, string> | null>(imagesCache);
+  const [failed, setFailed] = useState(false);
   useEffect(() => {
     if (!needed || images) return;
-    preloadEntryImages();
     let alive = true;
-    void imagesPromise?.then((imgs) => {
-      if (alive) setImages(imgs);
-    });
+    setFailed(false);
+    withTimeout(preloadEntryImages(), 12000)
+      .then((imgs) => {
+        if (alive) setImages(imgs);
+      })
+      .catch(() => {
+        if (alive) setFailed(true);
+      });
     return () => {
       alive = false;
     };
   }, [needed, images]);
-  return images;
+  return { images, failed };
 }
 
 const SPREAD = [4, 12, 20, 28, 36, 44, 52, 60, 68, 76, 84, 92, 16, 80];
@@ -199,19 +210,35 @@ export function EntryEffectScene({
   particles?: boolean;
 }) {
   const meta = ENTRY_EFFECT_META[effectId];
-  const images = useEntryImages(!!meta && meta.images.length > 0);
+  const { images, failed: loadFailed } = useEntryImages(!!meta && meta.images.length > 0);
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => setImgFailed(false), [effectId]);
   if (!meta) return null;
   const img = (key: string) => images?.[key];
-  const ready = meta.images.length === 0 || !!images;
+  // Pronta só com TODAS as artes da cena; faltando uma, é falha visível,
+  // não cena pela metade em silêncio.
+  const ready = meta.images.length === 0 || (!!images && meta.images.every((k) => !!images[k]));
+  const failed = loadFailed || imgFailed || (!!images && !ready);
 
   return (
     <div
       className={`fxe-scene relative flex items-center justify-center ${animate ? '' : 'fxe-frozen'}`}
       style={{ width: 360, height: 200 }}
-      aria-hidden
+      onErrorCapture={() => setImgFailed(true)}
     >
       {particles && <Particles colors={meta.particles} />}
-      {!ready ? null : meta.video ? (
+      {failed ? (
+        <p
+          role="status"
+          className="max-w-[280px] rounded-2xl bg-inkdeep/80 px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-paper/20"
+        >
+          Não consegui carregar a arte desta entrada. Confira sua internet e tente de novo.
+        </p>
+      ) : !ready ? (
+        <p role="status" className="rounded-full bg-inkdeep/70 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/15">
+          Carregando a entrada…
+        </p>
+      ) : meta.video ? (
         <img
           src={meta.poster}
           alt=""
@@ -429,6 +456,8 @@ export function EntryEffectPreview({
 }) {
   const [playing, setPlaying] = useState(0);
   const [videoSrc, setVideoSrc] = useState('');
+  const [videoError, setVideoError] = useState(false);
+  const playTokenRef = useRef(0);
   const timer = useRef<number | undefined>(undefined);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const isVideo = isEntryVideoEffect(effectId);
@@ -437,14 +466,30 @@ export function EntryEffectPreview({
     if (isVideo) {
       // Prévia silenciosa: miniatura muda em loop; tocar de novo para.
       if (playing > 0) {
+        playTokenRef.current += 1;
         setPlaying(0);
         return;
       }
+      setVideoError(false);
       setPlaying(1);
+      const token = ++playTokenRef.current;
       const load = loadEntryVideo(effectId);
-      if (load) {
-        void load.then((src) => setVideoSrc(src)).catch(() => undefined);
+      if (!load) {
+        setPlaying(0);
+        setVideoError(true);
+        return;
       }
+      // Item 57: falha da prévia avisa e volta para o pôster — não fica
+      // "tocando" uma tela parada em silêncio.
+      void withTimeout(load, 12000)
+        .then((src) => {
+          if (playTokenRef.current === token) setVideoSrc(src);
+        })
+        .catch(() => {
+          if (playTokenRef.current !== token) return;
+          setPlaying(0);
+          setVideoError(true);
+        });
       return;
     }
     setPlaying((n) => n + 1);
@@ -465,6 +510,11 @@ export function EntryEffectPreview({
           playsInline
           className="absolute inset-0 h-full w-full object-cover"
           aria-label="Prévia silenciosa do efeito de entrada"
+          onError={() => {
+            setPlaying(0);
+            setVideoSrc('');
+            setVideoError(true);
+          }}
         />
       ) : (
         <img
@@ -474,7 +524,12 @@ export function EntryEffectPreview({
           style={imgStyle()}
         />
       )}
-      {interactive && playing === 0 && (
+      {videoError && (
+        <span role="status" className="absolute inset-x-2 bottom-2 rounded-xl bg-inkdeep/85 px-3 py-2 text-center text-xs font-medium text-paper ring-1 ring-paper/20">
+          Não consegui carregar a prévia. Toque para tentar de novo.
+        </span>
+      )}
+      {interactive && playing === 0 && !videoError && (
         <span className="absolute bottom-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper ring-1 ring-paper/30">
           <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
             <path d="M2 1 L9 5 L2 9 Z" fill="currentColor" />

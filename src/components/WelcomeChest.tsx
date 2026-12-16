@@ -26,6 +26,7 @@ export default function WelcomeChest({
 }) {
   const [open, setOpen] = useState(false);
   const [claimed, setClaimed] = useState(false);
+  const [claimError, setClaimError] = useState('');
   const [party, setParty] = useState<CelebrationData | null>(null);
   const pet = PETS.find((p) => p.id === petId) ?? PETS[1];
   const frame = findAccessory('frame', welcomeFrameId(petId));
@@ -43,10 +44,21 @@ export default function WelcomeChest({
       onClose();
       return;
     }
-    if (!onClaim()) {
-      onClose();
+    // Item 64: resgate que falha NÃO fecha mudo — explica, mantém o baú
+    // aberto e deixa tentar de novo (ou fechar por escolha da pessoa).
+    let ok = false;
+    try {
+      ok = onClaim();
+    } catch {
+      ok = false;
+    }
+    if (!ok) {
+      setClaimError(
+        'Não consegui resgatar agora. Pode ser que a recompensa já tenha sido resgatada ou que o aparelho não tenha conseguido salvar. Toque para tentar de novo.',
+      );
       return;
     }
+    setClaimError('');
     setClaimed(true);
     setParty(
       celebration(
@@ -96,7 +108,7 @@ export default function WelcomeChest({
         {!open && <p className="welcome-chest-tap">Toque no baú para abrir</p>}
         {open && (
           <div className="welcome-reward-window" role="status">
-            <p className="welcome-reward-title">Você recebeu</p>
+            <p className="welcome-reward-title">{claimed ? 'Você recebeu' : 'Dentro do baú'}</p>
             <div className="welcome-reward-grid">
               <div className="welcome-reward-slot">
                 {WELCOME_ART[welcomeFrameId(petId)] && (
@@ -108,14 +120,24 @@ export default function WelcomeChest({
               <div className="welcome-reward-slot">
                 <img className="welcome-reward-crystal" src={CRYSTAL_ART} alt="" draggable={false} />
                 <strong>1.000 cristais</strong>
-                <span>Na sua carteira</span>
+                <span>{claimed ? 'Na sua carteira' : 'Ao resgatar'}</span>
               </div>
             </div>
           </div>
         )}
+        {claimError && (
+          <p role="alert" className="welcome-chest-note" style={{ color: '#fda4af' }}>
+            {claimError}
+          </p>
+        )}
         <button type="button" className="welcome-chest-button" onClick={claim} disabled={!open}>
-          {claimed ? 'Entrar no Fallou' : 'Resgatar recompensa'}
+          {claimed ? 'Entrar no Fallou' : claimError ? 'Tentar resgatar de novo' : 'Resgatar recompensa'}
         </button>
+        {claimError && !claimed && (
+          <button type="button" className="welcome-chest-note" onClick={onClose} style={{ textDecoration: 'underline' }}>
+            Fechar e resgatar depois
+          </button>
+        )}
         <p className="welcome-chest-note">
           {WELCOME_CRYSTALS.toLocaleString('pt-BR')} cristais entram na sua carteira e a moldura
           já fica vestida no seu avatar.

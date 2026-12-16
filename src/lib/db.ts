@@ -14,6 +14,7 @@ import { findWallpaperPreset, wallpaperPresetId } from './wallpapers';
 import { levelFromXp } from './level';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
+import { MAX_WALLET_BALANCE } from './economy';
 
 /**
  * Operações no Supabase (plano gratuito).
@@ -59,6 +60,24 @@ export async function verifiedSessionEmail(): Promise<string | null> {
 function rpcMissing(error: unknown): boolean {
   const e = error as { code?: string; message?: string } | null;
   return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
+}
+
+/**
+ * Erro do painel para a pessoa (check-up 2026-12-16, item 73): nunca
+ * texto técnico/migração/error.message bruto. Só passa a mensagem de
+ * regra já escrita em português pelas funções do servidor (hierarquia,
+ * sessão verificada, já ocupado...); qualquer outra coisa vira um aviso
+ * simples dizendo que nada foi feito e para tentar de novo.
+ */
+function friendlyPanelError(msg: string, fallback: string): string {
+  const clean = (msg ?? '').trim();
+  const technical =
+    /supabase|migraç|postgres|postgrest|schema|relation|does not exist|permission denied|violates|duplicate key|syntax|column|table|function|rpc|sql|jwt|auth/i;
+  const knownRule =
+    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens/i;
+  return clean && clean.length <= 240 && !technical.test(clean) && knownRule.test(clean)
+    ? clean
+    : fallback;
 }
 
 /** Coluna de migração ainda não aplicada (update best-effort pode pular;
@@ -203,10 +222,19 @@ export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promi
     if (rpc.error) {
       const msg = rpc.error.message ?? '';
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'A função de remover foto não existe no banco (migração 025 não aplicada).' };
+        return { ok: false, error: 'Remover foto pelo painel não está ativo no servidor. Nada foi feito.' };
       }
-      if (/sessão verificada|google/i.test(msg)) return { ok: false, error: msg, needsGoogle: true };
-      return { ok: false, error: msg || 'O banco recusou a remoção da foto.' };
+      if (/sessão verificada|google/i.test(msg)) {
+        return {
+          ok: false,
+          needsGoogle: true,
+          error: friendlyPanelError(
+            msg,
+            'Falta a sessão verificada: entre com o Google para remover foto pelo painel.',
+          ),
+        };
+      }
+      return { ok: false, error: friendlyPanelError(msg, 'Não consegui remover a foto. Nada foi feito; tente de novo.') };
     }
     if (rpc.data !== true) return { ok: false, error: 'Usuário não encontrado na nuvem.' };
     // Confirma relendo: sucesso só com avatar/capa zerados e a lápide
@@ -215,12 +243,12 @@ export async function removeUserPhotosOnCloud(uid: string, byUid: string): Promi
     if (!isPhotoRemovalActive(status)) {
       return {
         ok: false,
-        error: 'O banco respondeu, mas a foto ainda aparece na nuvem. Tente remover de novo.',
+        error: 'A foto ainda aparece para os outros. Tente remover de novo.',
       };
     }
     return { ok: true, removedAt: status.removedAt };
-  } catch (e) {
-    return { ok: false, error: e instanceof Error ? e.message : 'Falha de rede ao remover a foto.' };
+  } catch {
+    return { ok: false, error: 'Não consegui remover a foto (sem rede?). Confira a internet e tente de novo.' };
   }
 }
 
@@ -785,15 +813,22 @@ export async function setMemberSpeaker(
 export async function listMessages(roomId: string, limit = 100): Promise<ChatMessage[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
+  const safeLimit = Number.isInteger(limit) && limit > 0 ? Math.min(limit, 500) : 100;
   try {
+    // Recentes primeiro no banco (desc + limite) e revertido para a
+    // ordem de leitura: antes asc+limite trazia as 100 MAIS ANTIGAS e
+    // o chat novo nunca aparecia em sala movimentada (item 69).
     const { data, error } = await sb
       .from('messages')
       .select('*')
       .eq('room_id', roomId)
-      .order('created_at', { ascending: true })
-      .limit(limit);
+      .order('created_at', { ascending: false })
+      .limit(safeLimit);
     if (error || !data) return null;
-    return (data as DbMessageRow[]).map(toChatMessage).filter((m): m is ChatMessage => m !== null);
+    return (data as DbMessageRow[])
+      .map(toChatMessage)
+      .filter((m): m is ChatMessage => m !== null)
+      .reverse();
   } catch {
     return null;
   }
@@ -2172,25 +2207,28 @@ export async function unfollowOnCloud(myUid: string, targetUid: string): Promise
   }
 }
 
-/** Seguir a sala na nuvem (migração 014): o usuário vira membro da sala. Sem a tabela, o follow local já vale. */
-export async function followRoomOnCloud(roomId: string, uid: string): Promise<void> {
+/** Seguir a sala na nuvem (migração 014): true só com a nuvem confirmando
+ * (já ser membro também conta). Item 53: a tela não promete sucesso antes. */
+export async function followRoomOnCloud(roomId: string, uid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb.from('room_followers').insert({ room_id: roomId, uid: Number(uid) });
+    const { error } = await sb.from('room_followers').insert({ room_id: roomId, uid: Number(uid) });
+    return !error || error.code === '23505';
   } catch {
-    // o follow local já vale — a nuvem sincroniza na próxima vez
+    return false;
   }
 }
 
-/** Deixar de seguir a sala na nuvem (migração 014). */
-export async function unfollowRoomOnCloud(roomId: string, uid: string): Promise<void> {
+/** Deixar de seguir a sala na nuvem (migração 014): true só com confirmação. */
+export async function unfollowRoomOnCloud(roomId: string, uid: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
-    await sb.from('room_followers').delete().eq('room_id', roomId).eq('uid', Number(uid));
+    const { error } = await sb.from('room_followers').delete().eq('room_id', roomId).eq('uid', Number(uid));
+    return !error;
   } catch {
-    // ignora
+    return false;
   }
 }
 
@@ -3567,7 +3605,7 @@ export async function setAdminPanelRevokedOnCloud(input: {
     };
   }
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   try {
     const { data, error } = await sb.rpc('set_admin_panel_revoked', {
       p_target_uid: Number(input.targetUid),
@@ -3579,7 +3617,7 @@ export async function setAdminPanelRevokedOnCloud(input: {
       if (/does not exist|schema cache|Could not find/i.test(msg)) {
         return {
           ok: false,
-          error: 'A migração 024 ainda não foi aplicada no Supabase — tirar/devolver painel não está ativo.',
+          error: 'Tirar/devolver painel não está ativo no servidor. Nada foi feito.',
         };
       }
       if (/permission denied/i.test(msg)) {
@@ -3589,7 +3627,7 @@ export async function setAdminPanelRevokedOnCloud(input: {
             'Sem sessão verificada: tirar/devolver painel exige entrar com o Google (conta UID 1–3). Conta só de e-mail local não consegue.',
         };
       }
-      return { ok: false, error: msg || 'Não consegui mudar o painel. Tente de novo.' };
+      return { ok: false, error: friendlyPanelError(msg, 'Não consegui mudar o painel. Nada foi feito; tente de novo.') };
     }
     const row = (Array.isArray(data) ? data[0] : data) as
       | {
@@ -3679,12 +3717,10 @@ export type UnbanResult =
 
 /**
  * Bane/suspende um usuário (painel /pn): grava data/hora, motivo, quem
- * baniu, duração e protocolo. `durationDays` null/undefined = permanente;
- * com dias, banned_until = agora + dias e a suspensão vence sozinha.
- * Erro volta com a mensagem de verdade do banco — antes qualquer falha
- * virava null e o painel mostrava "a migração 020 já foi aplicada?",
- * escondendo a causa (2026-12-13: perfil UID 1 ausente na nuvem depois
- * do reset fazia o banco recusar a sessão do dono; migração 038).
+ * baniu, duração e protocolo. `durationDays` null/undefined = permanente
+ * EXPLÍCITO; com dias (inteiro positivo), a suspensão vence sozinha.
+ * Duração inválida (0, negativa, fracionária, NaN) é recusada aqui —
+ * nunca vira permanente por erro (check-up 2026-12-16, item 66).
  */
 export async function setBanOnCloud(
   uid: string,
@@ -3695,11 +3731,20 @@ export async function setBanOnCloud(
   if (isAppOwner(uid)) {
     return { ok: false, error: 'O UID 1 é o dono do app e nunca pode ser banido.' };
   }
+  if (durationDays != null && (!Number.isInteger(durationDays) || durationDays <= 0)) {
+    return {
+      ok: false,
+      error: 'Duração do banimento inválida. Escolha os dias ou permanente; nada foi feito.',
+    };
+  }
+  if (!reason.trim()) {
+    return { ok: false, error: 'Digite o motivo do banimento. Nada foi feito.' };
+  }
   if (!(await actorHasPanelAccess(byUid, 'full'))) {
     return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi feito.' };
   }
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   if (!(await verifiedSessionEmail())) {
     return {
       ok: false,
@@ -3715,7 +3760,8 @@ export async function setBanOnCloud(
     const rpc = await sb.rpc('admin_set_ban', {
       p_target_uid: Number(uid),
       p_reason: reason.slice(0, 500),
-      p_duration_days: durationDays != null && durationDays > 0 ? Math.floor(durationDays) : null,
+      // Já validado acima: inteiro positivo ou null (permanente explícito).
+      p_duration_days: durationDays ?? null,
     });
     if (!rpc.error) {
       const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as {
@@ -3749,7 +3795,7 @@ export async function setBanOnCloud(
     return {
       ok: false,
       needsGoogle: /sessão verificada|permission denied/i.test(msg),
-      error: msg || 'Não consegui banir. Tente de novo.',
+      error: friendlyPanelError(msg, 'Não consegui banir. Nada foi feito; tente de novo.'),
     };
   } catch {
     return { ok: false, error: 'Não consegui banir (sem rede?). Confira a internet e tente de novo.' };
@@ -3765,7 +3811,7 @@ export async function clearBanOnCloud(uid: string, byUid: string): Promise<Unban
     return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi feito.' };
   }
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   if (!(await verifiedSessionEmail())) {
     return {
       ok: false,
@@ -3790,7 +3836,7 @@ export async function clearBanOnCloud(uid: string, byUid: string): Promise<Unban
     return {
       ok: false,
       needsGoogle: /sessão verificada|permission denied/i.test(msg),
-      error: msg || 'Não consegui desbanir. Tente de novo.',
+      error: friendlyPanelError(msg, 'Não consegui desbanir. Nada foi feito; tente de novo.'),
     };
   } catch {
     return { ok: false, error: 'Não consegui desbanir (sem rede?). Confira a internet e tente de novo.' };
@@ -3893,11 +3939,12 @@ export type CreateGrantResult =
 
 /**
  * Cria uma entrega do painel /pn (moldura ou diamantes/cristais).
- * Regras do Gabriel (2026-12-12), também travadas no banco (migração
- * 026): diamantes SÓ o UID 1 distribui (UID 2/3 abrem o painel, mas
- * sem essa opção); a Moldura Oficial só o UID 1 envia; a Constelação é
- * só do painel. Erro volta com a mensagem de verdade — nada de aviso
- * genérico escondendo o motivo.
+ * Regras do Gabriel (2026-12-12), também travadas no banco: diamantes
+ * SÓ o UID 1 distribui (UID 2/3 abrem o painel, mas sem essa opção);
+ * a Moldura Oficial só o UID 1 envia; a Constelação antiga é só do
+ * painel. Constelações do baú de boas-vindas NÃO são entregáveis para
+ * outra pessoa (são do pet de quem se cadastrou) e cristais têm o teto
+ * da carteira — acima dele o resgate cortaria em silêncio (item 66).
  */
 export async function createAdminGrant(input: {
   toUid: string;
@@ -3913,11 +3960,35 @@ export async function createAdminGrant(input: {
   if (input.kind === 'frame' && input.itemId === 'frame-oficial' && input.createdBy !== '1') {
     return { ok: false, error: 'A Moldura Oficial só o UID 1 pode enviar pelo painel.' };
   }
+  if (input.kind === 'crystals') {
+    const amount = input.amount ?? 0;
+    if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_WALLET_BALANCE) {
+      return {
+        ok: false,
+        error: `Quantidade de diamantes inválida. Envie de 1 a ${MAX_WALLET_BALANCE.toLocaleString('pt-BR')} (teto da carteira); nada foi enviado.`,
+      };
+    }
+  } else {
+    const item = input.itemId ? findAccessory('frame', input.itemId) : null;
+    if (!item) return { ok: false, error: 'Escolha uma moldura válida. Nada foi enviado.' };
+    if (item.unlock.type === 'welcome') {
+      return {
+        ok: false,
+        error: 'A Constelação do baú de boas-vindas é só do pet de quem se cadastrou; ela não pode ser enviada para outra pessoa.',
+      };
+    }
+    if (
+      input.durationDays !== undefined &&
+      (!Number.isInteger(input.durationDays) || input.durationDays <= 0)
+    ) {
+      return { ok: false, error: 'Prazo da moldura inválido. Escolha os dias ou permanente; nada foi enviado.' };
+    }
+  }
   if (!(await actorHasPanelAccess(input.createdBy, 'full'))) {
     return { ok: false, error: 'Seu acesso ao painel não foi confirmado na nuvem. Nada foi enviado.' };
   }
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   if (!(await verifiedSessionEmail())) {
     return {
       ok: false,
@@ -3930,9 +4001,9 @@ export async function createAdminGrant(input: {
     const rpc = await sb.rpc('admin_create_grant', {
       p_to_uid: Number(input.toUid),
       p_kind: input.kind,
-      p_item_id: input.itemId ?? null,
-      p_amount: input.amount ?? null,
-      p_duration_days: input.durationDays ?? null,
+      p_item_id: input.kind === 'frame' ? (input.itemId ?? null) : null,
+      p_amount: input.kind === 'crystals' ? (input.amount ?? null) : null,
+      p_duration_days: input.kind === 'frame' ? (input.durationDays ?? null) : null,
     });
     if (!rpc.error) {
       const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as DbGrantRow | null;
@@ -3945,7 +4016,7 @@ export async function createAdminGrant(input: {
       return {
         ok: false,
         needsGoogle: /sessão verificada|permission denied/i.test(msg),
-        error: msg || 'Não consegui entregar. Tente de novo.',
+        error: friendlyPanelError(msg, 'Não consegui entregar. Nada foi enviado; tente de novo.'),
       };
     }
     return { ok: false, error: 'A entrega pelo painel não está ativa no servidor. Nada foi enviado.' };
@@ -4085,7 +4156,7 @@ export async function promoteUserToAdminUid(
   newUid: string,
 ): Promise<PromoteResult> {
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   if (!(await verifiedSessionEmail())) {
     return {
       ok: false,
@@ -4104,19 +4175,20 @@ export async function promoteUserToAdminUid(
       if (/does not exist|schema cache|Could not find/i.test(msg)) {
         return {
           ok: false,
-          error: 'A migração 020 ainda não foi aplicada no Supabase — a troca de ID não está ativa.',
+          error: 'A troca de ID não está ativa no servidor. Nada foi feito.',
         };
       }
       if (/permission denied|sessão verificada/i.test(msg)) {
         return {
           ok: false,
           needsGoogle: true,
-          error:
-            msg ||
+          error: friendlyPanelError(
+            msg,
             'Sem sessão verificada: a troca de ID exige entrar com o Google (conta UID 1–3).',
+          ),
         };
       }
-      return { ok: false, error: msg || 'Não consegui trocar o ID. Tente de novo.' };
+      return { ok: false, error: friendlyPanelError(msg, 'Não consegui trocar o ID. Nada foi feito; tente de novo.') };
     }
     const row = (Array.isArray(data) ? data[0] : data) as
       | { old_uid?: number; new_uid?: number }
@@ -4282,26 +4354,26 @@ export async function syncTermsAcceptance(
 /** Painel: gerar novo ID (código) da sala do usuário. Só UID 1–3. */
 export async function adminNewRoomCode(ownerUid: string): Promise<{ ok: boolean; code?: string; error?: string }> {
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   const { data, error } = await sb.rpc('admin_new_room_code', { p_owner_uid: Number(ownerUid) });
-  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao gerar ID.' };
+  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.') };
   return { ok: true, code: String(data) };
 }
 
 /** Painel: deletar a sala do usuário. Só UID 1–3; sala do UID 1 nunca. */
 export async function adminDeleteRoom(ownerUid: string): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   const { error } = await sb.rpc('admin_delete_room', { p_owner_uid: Number(ownerUid) });
-  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao deletar sala.' };
+  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui resetar a sala. Nada foi feito; tente de novo.') };
   return { ok: true };
 }
 
 /** /clear: apaga o histórico do canal oficial de todos. Só UID 1–3. */
 export async function adminClearOfficial(): Promise<{ ok: boolean; count?: number; error?: string }> {
   const sb = getSupabase();
-  if (!sb) return { ok: false, error: 'Supabase não configurado.' };
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
   const { data, error } = await sb.rpc('admin_clear_official');
-  if (error) return { ok: false, error: (error as { message?: string }).message ?? 'Erro ao limpar.' };
+  if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui limpar o canal oficial. Nada foi feito; tente de novo.') };
   return { ok: true, count: Number(data ?? 0) };
 }

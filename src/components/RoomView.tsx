@@ -28,6 +28,8 @@ import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
 import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
 import { fetchRoomByCode, reportGift } from '../lib/roomsApi';
+import { withTimeout } from '../lib/withTimeout';
+import { useToast } from '../lib/useToast';
 import * as db from '../lib/db';
 import {
   loadAccessories,
@@ -80,7 +82,7 @@ import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
-import RoomLudo, { LUDO_BOTS, newLudoState, ludoRoll, ludoMove, ludoQuit, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, type LudoState } from './RoomLudo';
+import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, type LudoState } from './RoomLudo';
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
@@ -115,7 +117,6 @@ interface PeerAudioSetting {
 function VideoTile({
   peer,
   isSelf,
-  selected,
   volume,
   muted,
   onSelect,
@@ -124,7 +125,6 @@ function VideoTile({
 }: {
   peer: PeerState;
   isSelf: boolean;
-  selected: boolean;
   volume: number;
   muted: boolean;
   onSelect: () => void;
@@ -171,7 +171,7 @@ function VideoTile({
         aria-label={peer.meta.name}
         className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-[background-color,border-color,color,opacity,transform] duration-300 ${
           peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
-        } ${selected ? 'ring-brand' : ''}`}
+        }`}
         style={{ background: peer.meta.color + '33' }}
       >
         <span className="absolute inset-0">
@@ -292,7 +292,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [micOn, setMicOn] = useState(false);
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
-  const [selectedPeer, setSelectedPeer] = useState<string | null>(null);
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
   // Galeria nova: várias pessoas selecionadas no "Para".
   const [giftTargets, setGiftTargets] = useState<string[]>([]);
@@ -300,7 +299,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [comboBanner, setComboBanner] = useState<{ count: number; giftId: string; key: number } | null>(null);
   const [luckyReturn, setLuckyReturn] = useState<{ amount: number; pending: number; milestone: number; giftId: string; name: string; mine: boolean; key: number } | null>(null);
   const [giftChatNotice, setGiftChatNotice] = useState<ChatMessage | null>(null);
-  const [toast, setToast] = useState('');
   // Item 9 — efeitos da sala: chaves do usuário, presente grande em tela
   // cheia, efeito de entrada e folha de configurações.
   const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
@@ -459,6 +457,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [giftLog, setGiftLog] = useState<{ toUid: string; toName: string; fromName?: string; price: number; at: number }[]>([]);
   // Seguir a sala: o usuário vira membro da sala (migração 014).
   const [following, setFollowing] = useState(() => isFollowingRoom(room.code, profile.uid));
+  const [followBusy, setFollowBusy] = useState(false);
   const [members, setMembers] = useState<Contact[]>(() => loadRoomFollowersLocal(room.code));
   // Funções estilo SoulChill: administradores da sala, lista negra da sala
   // e saco da sorte (lucky bag) — via canal custom da sala.
@@ -604,6 +603,55 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       broadcastLudo(cur.rolled ? ludoMove(cur, botToken(cur)) : ludoRoll(cur));
     }, 1100);
     return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ludo]);
+
+  // Item 26: timer da vez do Ludo. Cada ação humana (rolar/mover) tem
+  // LUDO_TURN_SECONDS; a contagem aparece para todo mundo e a
+  // autoridade pula a vez de quem ficou sem agir — ou de quem saiu
+  // da sala, após a folga de LUDO_ABSENT_SKIP_SECONDS. Pular não é
+  // desistir: a pessoa continua na partida. Bots não entram aqui
+  // (jogam pelo efeito acima, só na autoridade).
+  const [ludoTurnLeft, setLudoTurnLeft] = useState<number | null>(null);
+  const ludoTurnRef = useRef<{ key: string; deadline: number; absentSince: number | null } | null>(null);
+  useEffect(() => {
+    const player = ludo?.players[ludo.turn];
+    if (!ludo || ludo.finished || ludo.winner !== null || !player || player.bot || player.quit) {
+      setLudoTurnLeft(null);
+      ludoTurnRef.current = null;
+      return;
+    }
+    const key = `${ludo.id ?? ''}:${ludo.seq ?? 0}:${ludo.turn}:${ludo.rolled ? 'move' : 'roll'}`;
+    if (ludoTurnRef.current?.key !== key) {
+      ludoTurnRef.current = { key, deadline: Date.now() + LUDO_TURN_SECONDS * 1000, absentSince: null };
+    }
+    const tick = () => {
+      const cur = ludoRef.current;
+      const track = ludoTurnRef.current;
+      if (!cur || !track || track.key !== key) return;
+      const current = cur.players[cur.turn];
+      setLudoTurnLeft(Math.max(0, Math.ceil((track.deadline - Date.now()) / 1000)));
+      if (!ludoAuthorityMine(cur) || !current || current.bot || current.quit) return;
+      const present = current.uid === profile.uid || presentUidsNow().includes(current.uid);
+      if (!present) {
+        if (track.absentSince === null) {
+          track.absentSince = Date.now();
+        } else if (Date.now() - track.absentSince >= LUDO_ABSENT_SKIP_SECONDS * 1000) {
+          ludoTurnRef.current = null;
+          broadcastLudo(ludoSkipTurn(cur, 'saiu da sala.'));
+          return;
+        }
+      } else {
+        track.absentSince = null;
+      }
+      if (Date.now() >= track.deadline) {
+        ludoTurnRef.current = null;
+        broadcastLudo(ludoSkipTurn(cur, 'ficou sem agir.'));
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
@@ -1062,7 +1110,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             // da sala (só ele mesmo ou o UID 1); UID 1 nunca desce.
             const cinemaCanDescendMe = !isHostRef.current || senderUid === profile.uid || senderUid === '1';
             if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid) && cinemaCanDescendMe) {
-              engineRef.current?.leaveSeat();
+              void engineRef.current?.leaveSeat();
               setMicOn(false);
               showToast('Modo Cinema: você desceu para a plateia');
             }
@@ -1364,8 +1412,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engine.setModerator(isHost || isAppOwner(profile.uid));
     recordJoinedRoom(room.code);
     roomSinceRef.current = Date.now();
-    engine.start().catch((e: unknown) => {
-      setError('Não consegui conectar à sala. Verifique sua internet e entre de novo. ' + String(e));
+    engine.start().catch(() => {
+      setError('Não consegui conectar à sala. Verifique sua internet e entre de novo.');
       setJoining(false);
     });
     return () => {
@@ -1452,9 +1500,25 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     peersRef.current = peers;
   });
 
-  const showToast = (msg: string) => {
-    setToast(msg);
-    window.setTimeout(() => setToast(''), 2600);
+  // Item 78: timer do toast antigo não apaga o novo (useToast cancela o
+  // anterior); o aviso em si já não bloqueia toque e tem largura máxima.
+  const [toast, showToast] = useToast();
+
+  // Item 54: ação de cadeira só comemora depois do resultado — espera com
+  // teto, falha vira aviso visível, nunca sucesso prometido antes.
+  const seatAction = async (
+    action: Promise<boolean> | undefined,
+    successMsg: string,
+    failMsg: string,
+  ): Promise<boolean> => {
+    try {
+      const ok = action ? await withTimeout(action, 12000) : false;
+      showToast(ok ? successMsg : failMsg);
+      return ok;
+    } catch {
+      showToast(failMsg);
+      return false;
+    }
   };
 
   // Totais reais da sala (presentes desta sessão, via PeerJS).
@@ -2052,19 +2116,33 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (loadWallet().gold < MEGAPHONE_COST_GOLD) { showToast('Megafone custa 500 ouros'); return; }
     setTrumpetSending(true);
     try {
-      const all = await db.listRecentProfiles(100);
+      // Item 53: teto de tempo em tudo — lista com limite, envios em
+      // lotes pequenos (nunca 100 pendurados em sequência) e prazo total.
+      const all = await withTimeout(db.listRecentProfiles(100), 12000);
       const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
       if (targets.length === 0) {
         showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
         return;
       }
       let sent = 0;
-      for (const c of targets) {
-        const ok = await db.sendDirectMessage(profile.uid, c.uid, `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`);
-        if (ok) sent += 1;
+      let attempted = 0;
+      const deadline = Date.now() + 30000;
+      for (let i = 0; i < targets.length; i += 10) {
+        if (Date.now() > deadline) break;
+        const batch = targets.slice(i, i + 10);
+        attempted += batch.length;
+        const results = await Promise.allSettled(
+          batch.map((c) =>
+            withTimeout(
+              db.sendDirectMessage(profile.uid, c.uid, `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`),
+              8000,
+            ),
+          ),
+        );
+        sent += results.filter((r) => r.status === 'fulfilled' && r.value).length;
       }
       if (sent === 0) {
-        showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
+        showToast('Megafone não chegou a ninguém agora — nada foi debitado. Confira sua internet e tente de novo.');
         return;
       }
       const freshGold = loadWallet().gold;
@@ -2074,32 +2152,55 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       markMegaphoneSent(profile.uid);
       setShowTrumpet(false);
       setTrumpetText('');
-      showToast(`Megafone enviado para ${sent} pessoas (${debit} ouros)`);
+      showToast(
+        attempted < targets.length
+          ? `Megafone enviado para ${sent} pessoas (${debit} ouros). O resto não recebeu desta vez.`
+          : `Megafone enviado para ${sent} pessoas (${debit} ouros)`,
+      );
+    } catch {
+      showToast('Não consegui enviar o megafone agora — nada foi debitado. Confira sua internet e tente de novo.');
     } finally {
       setTrumpetSending(false);
     }
   };
 
-  /** Seguir/deixar de seguir a sala: o usuário vira membro da sala (migração 014). */
-  const toggleFollow = () => {
-    if (following) {
-      void unfollowRoom(room.code, room.dbId, profile.uid);
-      setMembers((cur) => cur.filter((c) => c.uid !== profile.uid));
-      setFollowing(false);
-      showToast('Você deixou de seguir esta sala');
-      return;
+  /** Seguir/deixar de seguir a sala (item 53): a tela só muda e comemora
+   * depois da confirmação; falha mantém o estado e avisa. */
+  const toggleFollow = async () => {
+    if (followBusy) return;
+    setFollowBusy(true);
+    try {
+      if (following) {
+        const ok = await withTimeout(unfollowRoom(room.code, room.dbId, profile.uid), 12000);
+        if (!ok) {
+          showToast('Não consegui deixar de seguir agora. Confira sua internet e tente de novo.');
+          return;
+        }
+        setMembers((cur) => cur.filter((c) => c.uid !== profile.uid));
+        setFollowing(false);
+        showToast('Você deixou de seguir esta sala');
+        return;
+      }
+      const me: Contact = {
+        uid: profile.uid,
+        name: profile.name,
+        color: profile.color,
+        avatarUrl: profile.avatarUrl,
+        isAdmin: profile.isAdmin,
+      };
+      const ok = await withTimeout(followRoom(room.code, room.dbId, me), 12000);
+      if (!ok) {
+        showToast('Não consegui seguir esta sala agora. Confira sua internet e tente de novo.');
+        return;
+      }
+      setMembers((cur) => (cur.some((c) => c.uid === me.uid) ? cur : [...cur, me]));
+      setFollowing(true);
+      showToast('Você agora é membro desta sala');
+    } catch {
+      showToast('Não consegui atualizar agora. Confira sua internet e tente de novo.');
+    } finally {
+      setFollowBusy(false);
     }
-    const me: Contact = {
-      uid: profile.uid,
-      name: profile.name,
-      color: profile.color,
-      avatarUrl: profile.avatarUrl,
-      isAdmin: profile.isAdmin,
-    };
-    void followRoom(room.code, room.dbId, me);
-    setMembers((cur) => (cur.some((c) => c.uid === me.uid) ? cur : [...cur, me]));
-    setFollowing(true);
-    showToast('Você agora é membro desta sala');
   };
 
   const startPk = () => {
@@ -2357,13 +2458,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const audioFor = (peerId: string): PeerAudioSetting =>
     peerAudio[peerId] ?? { volume: 1, muted: false };
 
+  // Item 45: volume/mudo por participante, só para mim — aplicado no
+  // <audio> da cadeira (VideoTile), vale nos dois motores de voz.
   const setPeerVolume = (peerId: string, volume: number) => {
-    setPeerAudio((prev) => ({ ...prev, [peerId]: { ...audioFor(peerId), volume } }));
+    const clamped = Math.min(1, Math.max(0, volume));
+    setPeerAudio((prev) => ({
+      ...prev,
+      [peerId]: { volume: clamped, muted: prev[peerId]?.muted ?? false },
+    }));
   };
 
   const togglePeerMuted = (peerId: string) => {
     setPeerAudio((prev) => {
-      const cur = audioFor(peerId);
+      const cur = prev[peerId] ?? { volume: 1, muted: false };
       return { ...prev, [peerId]: { ...cur, muted: !cur.muted } };
     });
   };
@@ -2389,28 +2496,36 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const text = chatText.trim();
     if (!text) return;
     setChatText('');
-    recordMessageSent();
     if (sbChat !== null && room.dbId) {
-      // Chat compartilhado: salva no Supabase (o Realtime devolve para todos).
-      void db
-        .sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200), undefined, {
+      // Item 53: mensagem que falha NÃO some em silêncio — o texto volta
+      // para o campo (se ele estiver livre) e o erro aparece na tela.
+      const restore = () => {
+        setChatText((cur) => (cur.trim() ? cur : text));
+        showToast('Sua mensagem não foi enviada. O texto voltou para o campo — confira a internet e tente de novo.');
+      };
+      void withTimeout(
+        db.sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200), undefined, {
           bubble: loadAccessories().equipped['bubble'],
-        })
+        }),
+        12000,
+      )
         .then((msg) => {
-        if (msg) {
+          if (!msg) {
+            restore();
+            return;
+          }
+          recordMessageSent();
           setSbChat((cur) => {
             if (!cur) return [msg];
             if (cur.some((m) => m.id === msg.id)) return cur;
             return [...cur, msg].slice(-200);
           });
-        } else {
-          // Falhou: manda pelo PeerJS como antes.
-          engineRef.current?.sendChat(text.slice(0, 200));
-        }
-      });
+        })
+        .catch(restore);
       return;
     }
     engineRef.current?.sendChat(text.slice(0, 200));
+    recordMessageSent();
   };
 
   // Envio de verdade — só roda pela trava do sendGift abaixo, um de
@@ -2498,7 +2613,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ),
         ]);
         if (err) {
-          showToast(`O banco recusou o presente: ${err}`);
+          showToast('Não consegui registrar o presente agora — nada foi debitado. Confira sua internet e tente de novo.');
           return false;
         }
       }
@@ -2713,8 +2828,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </p>
           </button>
           <button
-            onClick={toggleFollow}
-            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ring-1 active:scale-95 ${
+            onClick={() => void toggleFollow()}
+            disabled={followBusy}
+            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ring-1 active:scale-95 disabled:opacity-50 ${
               following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-brand'
             }`}
             aria-label={following ? 'Deixar de seguir esta sala' : 'Seguir esta sala'}
@@ -2971,7 +3087,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
-                    selected={selectedPeer === p.meta.peerId}
                     volume={setting.volume}
                     muted={setting.muted}
                     onSelect={() => {
@@ -3087,14 +3202,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   />
                   <span className="flex-1 truncate text-sm font-bold text-paper">{r.name}</span>
                   <button
-                    onClick={() => void engineRef.current?.approveSeat(r.uid)}
+                    onClick={() => void seatAction(engineRef.current?.approveSeat(r.uid), `${r.name} subiu no palco`, `Não consegui aprovar ${r.name} agora. Tente de novo.`)}
                     className="rounded-full bg-brand px-4 py-2 text-xs font-semibold text-paper active:scale-95"
                   >
                     Aprovar
                   </button>
                   {!isAppOwner(r.uid) && (
                   <button
-                    onClick={() => void engineRef.current?.rejectSeat(r.uid)}
+                    onClick={() => void seatAction(engineRef.current?.rejectSeat(r.uid), `Pedido de ${r.name} recusado`, `Não consegui recusar o pedido de ${r.name} agora. Tente de novo.`)}
                     className="rounded-full bg-paper/10 px-4 py-2 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                   >
                     Recusar
@@ -3145,12 +3260,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <div className="mt-3 flex gap-2">
                       <button
                         onClick={async () => {
-                          const ok = (await engineRef.current?.acceptSeatInvite(inv.id)) ?? false;
+                          const ok = await seatAction(
+                            engineRef.current?.acceptSeatInvite(inv.id),
+                            'Você subiu no palco!',
+                            'Não foi possível subir no palco. Tente de novo.',
+                          );
                           if (ok) {
                             setMicOn(!mutedRef.current.includes(profile.uid) || isAppOwner(profile.uid));
-                            showToast('Você subiu no palco!');
-                          } else {
-                            showToast('Não foi possível subir no palco. Tente de novo.');
                           }
                         }}
                         className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
@@ -3158,10 +3274,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         Aceitar e subir
                       </button>
                       <button
-                        onClick={() => {
-                          engineRef.current?.declineSeatInvite(inv.id);
-                          showToast('Você recusou o convite.');
-                        }}
+                        onClick={() => void seatAction(
+                          engineRef.current?.declineSeatInvite(inv.id),
+                          'Você recusou o convite.',
+                          'Não consegui recusar o convite agora. Tente de novo.',
+                        )}
                         className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
                       >
                         Recusar
@@ -3282,268 +3399,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 Fechar resultado
               </button>
             </div>
-          </div>
-        )}
-
-        {/* ações sobre o participante selecionado */}
-        {selectedPeer && (
-          <div className="mt-4 border-y border-paper/10 py-4">
-            {(() => {
-              const p = peers.find((x) => x.meta.peerId === selectedPeer);
-              if (!p) return null;
-              const isSelf = p.meta.peerId === snap?.selfId;
-              const setting = audioFor(p.meta.peerId);
-              return (
-                <div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <AvatarBadge name={p.meta.name} color={p.meta.color} size={40} fontSize={18} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
-                    <div className="min-w-0 flex-1">
-                      <p className="flex items-center gap-1.5 truncate font-bold text-paper">
-                        {displayName(p.meta.uid, p.meta.name)}
-                        {p.meta.isHost && (
-                          <span className="flex items-center gap-1 text-xs font-medium text-mist">
-                            <Icon name="home" size={12} />
-                            Dono da sala
-                          </span>
-                        )}
-                      </p>
-                      <p className="text-xs text-faint/60">
-                        {p.meta.onStage ? 'No palco' : 'Na plateia'} •{' '}
-                        {p.meta.micOn ? 'Mic ligado' : 'Mic desligado'}
-                      </p>
-                    </div>
-                    {!isSelf && (
-                      <button
-                        onClick={() => {
-                          setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl });
-                        }}
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                      >
-                        <Icon name="user" size={16} />
-                        Perfil
-                      </button>
-                    )}
-                    {!isSelf && (
-                      <button
-                        onClick={() => {
-                          setGiftTarget(p.meta.peerId);
-                          setTab('gifts');
-                          setSelectedPeer(null);
-                        }}
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                      >
-                        <Icon name="gift" size={16} />
-                        Presentear
-                      </button>
-                    )}
-                    {!isSelf && (
-                      <button
-                        onClick={() => {
-                          setReportPeer({ uid: p.meta.uid, name: displayName(p.meta.uid, p.meta.name), color: p.meta.color, avatarUrl: p.meta.avatarUrl });
-                          setSelectedPeer(null);
-                        }}
-                        data-testid="room-report-participant-btn"
-                        className="flex items-center gap-1.5 rounded-full bg-panel2 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                      >
-                        <Icon name="flag" size={16} />
-                        Denunciar
-                      </button>
-                    )}
-                    {isHost && !isSelf && isAppOwner(p.meta.uid) && (
-                      <span className="rounded-full bg-paper/10 px-4 py-2 text-xs font-medium text-mist ring-1 ring-paper/20">
-                        {OWNER_IMMUNITY_NOTICE}
-                      </span>
-                    )}
-                    {isRoomAdmin && !isSelf && (
-                      <>
-                        {canModerateUid(p.meta.uid) && (
-                        <button
-                          onClick={() => {
-                            const muted = !mutedUids.includes(p.meta.uid);
-                            stateKnownRef.current.muted = true;
-                            setMutedUids((cur) => applyRoomMute(cur, p.meta.uid, muted));
-                            engineRef.current?.sendCustom({ kind: 'room-mute', uid: p.meta.uid, muted });
-                            if (muted) engineRef.current?.hostMute(p.meta.peerId);
-                            showToast(muted ? `${p.meta.name} foi mutado` : `${p.meta.name} foi desmutado`);
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium active:scale-95"
-                        >
-                          <Icon name="micOff" size={15} />
-                          {mutedUids.includes(p.meta.uid) ? 'Desmutar' : 'Mutar'}
-                        </button>
-                        )}
-                        {p.meta.onStage && canModerateUid(p.meta.uid) && (
-                          <button
-                            onClick={() => {
-                              engineRef.current?.removeFromStage(p.meta.peerId);
-                              setSelectedPeer(null);
-                              showToast(`${p.meta.name} desceu do palco`);
-                            }}
-                            className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                          >
-                            <Icon name="leave" size={15} />
-                            Descer do palco
-                          </button>
-                        )}
-                        {!p.meta.onStage &&
-                          (sentSeatInvites.some((v) => v.uid === p.meta.uid) ? (
-                            <button
-                              onClick={() => {
-                                engineRef.current?.cancelSeatInvite(p.meta.uid);
-                                showToast('Convite cancelado');
-                              }}
-                              className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                            >
-                              <Icon name="close" size={15} />
-                              Cancelar convite
-                            </button>
-                          ) : (
-                            <button
-                              onClick={() => {
-                                // No Cinema só existem as cadeiras 1-4 na
-                                // tela: convite sem cadeira cairia na
-                                // primeira livre, inclusive invisível.
-                                const cinemaSeat = cinemaMode
-                                  ? [1, 2, 3, 4].find((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s))
-                                  : undefined;
-                                if (cinemaMode && cinemaSeat === undefined) {
-                                  showToast('As 4 cadeiras do Cinema estão ocupadas ou trancadas.');
-                                  return;
-                                }
-                                void engineRef.current?.inviteToSeat(
-                                  {
-                                    uid: p.meta.uid,
-                                    name: p.meta.name,
-                                    avatarUrl: p.meta.avatarUrl,
-                                    color: p.meta.color,
-                                  },
-                                  cinemaSeat,
-                                );
-                                showToast(`Convite enviado para ${p.meta.name}`);
-                              }}
-                              className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95"
-                            >
-                              <Icon name="mic" size={15} />
-                              Convidar p/ cadeira
-                            </button>
-                          ))}
-                        {canModerateUid(p.meta.uid) && (
-                        <button
-                          onClick={() => {
-                            engineRef.current?.hostKick(p.meta.peerId);
-                            setSelectedPeer(null);
-                            showToast(`${p.meta.name} foi expulso`);
-                          }}
-                          className="rounded-full bg-paper/15 px-4 py-2 text-sm font-medium text-paper active:scale-95"
-                        >
-                          Expulsar
-                        </button>
-                        )}
-                      </>
-                    )}
-                    {isSelf && p.meta.onStage && (
-                      <>
-                        <button
-                          onClick={() => {
-                            engineRef.current?.leaveSeat();
-                            setSelectedPeer(null);
-                            showToast('Você desceu do palco');
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                        >
-                          <Icon name="leave" size={15} />
-                          Descer do palco
-                        </button>
-                        <button
-                          onClick={() => {
-                            toggleMic();
-                            setSelectedPeer(null);
-                          }}
-                          className="flex items-center gap-1.5 rounded-full bg-paper/10 px-4 py-2 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                        >
-                          <Icon name={micOn ? 'micOff' : 'mic'} size={15} />
-                          {micOn ? 'Me mutar' : 'Desmutar'}
-                        </button>
-                      </>
-                    )}
-                    {isSelf && !p.meta.onStage && (
-                      <span className="text-xs leading-relaxed text-faint/60">
-                        Você está na plateia — toque numa cadeira vazia para subir.
-                      </span>
-                    )}
-                    {isRoomAdmin && !isSelf && !p.meta.onStage && (
-                      <span className="flex flex-wrap items-center gap-1.5">
-                        <span className="text-xs font-semibold text-faint/70">Convidar para a cadeira:</span>
-                        {(cinemaMode ? [1, 2, 3, 4] : Array.from({ length: seatCount }, (_, s) => s))
-                          .filter((s) => !stage.some((x) => x.meta.seat === s) && !lockedSeats.includes(s) && (s !== 0 || isHost || isAppOwner(profile.uid)))
-                          .map((s) => (
-                            <button
-                              key={s}
-                              onClick={() => {
-                                void engineRef.current?.inviteToSeat(
-                                  {
-                                    uid: p.meta.uid,
-                                    name: p.meta.name,
-                                    avatarUrl: p.meta.avatarUrl,
-                                    color: p.meta.color,
-                                  },
-                                  s,
-                                );
-                                setSelectedPeer(null);
-                                showToast(`Convite enviado para ${p.meta.name} — cadeira Nº${s + 1}`);
-                              }}
-                              className="flex h-8 w-8 items-center justify-center rounded-full bg-brand text-xs font-semibold text-paper active:scale-90"
-                              aria-label={`Convidar ${p.meta.name} para a cadeira Nº${s + 1}`}
-                            >
-                              {s + 1}
-                            </button>
-                          ))}
-                      </span>
-                    )}
-                    <button
-                      onClick={() => setSelectedPeer(null)}
-                      className="flex h-8 w-8 items-center justify-center rounded-full bg-paper/5 text-sm font-medium active:scale-95"
-                      aria-label="Fechar"
-                    >
-                      <Icon name="close" size={16} />
-                    </button>
-                  </div>
-                  {!isSelf && (
-                    <div className="mt-3 border-t border-paper/10 pt-3">
-                      <p className="text-xs font-medium text-faint/70">
-                        Volume de {p.meta.name}
-                      </p>
-                      <div className="mt-2 flex items-center gap-3">
-                        <button
-                          onClick={() => togglePeerMuted(p.meta.peerId)}
-                          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${
-                            setting.muted
-                              ? 'bg-paper/20 text-paper ring-paper/30'
-                              : 'bg-paper/10 text-paper ring-paper/20'
-                          }`}
-                          aria-label={setting.muted ? 'Ativar som deste participante' : 'Silenciar este participante'}
-                        >
-                          <Icon name={setting.muted ? 'volumeOff' : 'volume'} size={17} />
-                        </button>
-                        <input
-                          type="range"
-                          min={0}
-                          max={100}
-                          value={Math.round(setting.volume * 100)}
-                          disabled={setting.muted}
-                          onChange={(e) => setPeerVolume(p.meta.peerId, Number(e.target.value) / 100)}
-                          className="flex-1 accent-paper disabled:opacity-40"
-                          aria-label={`Volume de ${p.meta.name}`}
-                        />
-                        <span className="w-10 text-right text-xs font-medium text-faint/80">
-                          {setting.muted ? 'Mudo' : `${Math.round(setting.volume * 100)}%`}
-                        </span>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              );
-            })()}
           </div>
         )}
 
@@ -3693,7 +3548,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 Toque num presente para selecionar e depois em Enviar — nada é gasto no toque de seleção.
                 Ao enviar, ele voa até quem recebeu, presente grande abre a animação em
                 tela cheia para todo mundo na sala e conta no ranking. Presente custa
-                cristal; seu saldo fica salvo neste aparelho.
+                cristal.
               </p>
             </div>
           )}
@@ -3795,22 +3650,30 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast('Esta cadeira está trancada pelo dono ou admin da sala.');
               return;
             }
-            void engineRef.current?.takeSeat(seat);
+            void withTimeout(engineRef.current?.takeSeat(seat) ?? Promise.resolve(), 12000).catch(() =>
+              showToast('Não consegui subir no palco agora. Tente de novo.'),
+            );
           }}
           onInvite={(peer, seat) => {
             if (seat === 0 && !isHost && !isAppOwner(profile.uid)) {
               showToast('A cadeira do dono só o dono da sala pode oferecer.');
               return;
             }
-            void engineRef.current?.inviteToSeat(
-              { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
-              seat,
+            void seatAction(
+              engineRef.current?.inviteToSeat(
+                { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
+                seat,
+              ),
+              `Convite enviado para ${peer.meta.name} — cadeira Nº${seat + 1}`,
+              `Não consegui convidar ${peer.meta.name} agora. Tente de novo.`,
             );
-            showToast(`Convite enviado para ${peer.meta.name} — cadeira Nº${seat}`);
           }}
           onCancelInvite={(uid) => {
-            engineRef.current?.cancelSeatInvite(uid);
-            showToast('Convite cancelado');
+            void seatAction(
+              engineRef.current?.cancelSeatInvite(uid),
+              'Convite cancelado',
+              'Não consegui cancelar o convite agora. Tente de novo.',
+            );
           }}
           onMute={(peerId) => {
             const target = peers.find((x) => x.meta.peerId === peerId);
@@ -3832,8 +3695,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onToggleLock={toggleSeatLock}
           onTakeDown={(peerId) => {
             if (peerId === snap?.selfId) {
-              engineRef.current?.leaveSeat();
-              showToast('Você desceu do palco');
+              void seatAction(
+                engineRef.current?.leaveSeat(),
+                'Você desceu do palco',
+                'Não consegui descer do palco agora. Tente de novo.',
+              );
               return;
             }
             const target = peers.find((x) => x.meta.peerId === peerId);
@@ -3841,8 +3707,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser descido pelo dono do app.');
               return;
             }
-            engineRef.current?.removeFromStage(peerId);
-            showToast('Desceu do palco');
+            if (engineRef.current) {
+              engineRef.current.removeFromStage(peerId);
+              showToast('Desceu do palco');
+            } else {
+              showToast('Não consegui descer do palco agora. Tente de novo.');
+            }
           }}
           onOpenProfile={(peer) => {
             setProfilePeer({ uid: peer.meta.uid, name: peer.meta.name, color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
@@ -3855,6 +3725,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             setReportPeer({ uid: peer.meta.uid, name: displayName(peer.meta.uid, peer.meta.name), color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
           }}
           onMuteLocal={togglePeerMuted}
+          canInviteToThisSeat={seatSheet.seat !== 0 || isHost || isAppOwner(profile.uid)}
+          peerVolume={seatSheet.peerId ? audioFor(seatSheet.peerId) : undefined}
+          onPeerVolume={setPeerVolume}
         />
       )}
 
@@ -3867,7 +3740,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           wealthHour={wealthHour}
           members={members}
           following={following}
-          onToggleFollow={toggleFollow}
+          onToggleFollow={() => void toggleFollow()}
           onClose={() => setShowRank(false)}
         />
       )}
@@ -4084,7 +3957,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               Ouvir exemplo de som de efeito de entrada
             </button>
             <p className="mt-3 text-center text-xs text-faint/50">
-              As chaves valem só para você, neste aparelho.
+              As chaves valem só para você.
             </p>
           </div>
         </div>
@@ -4454,7 +4327,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     // UID 1 nunca desce da cadeira pelo Cinema, nem
                     // quando é ele quem liga pelo menu.
                     if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid)) {
-                      engineRef.current?.leaveSeat();
+                      void engineRef.current?.leaveSeat();
                       setMicOn(false);
                     }
                   }
@@ -4717,7 +4590,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onRecharge={(amount) => {
             onCrystalsChange(crystals + amount);
             setShowRecharge(false);
-            showToast(`+${amount} cristais adicionados (recarga simulada)`);
+            showToast(`+${amount} cristais adicionados à sua carteira`);
           }}
           onClose={() => setShowRecharge(false)}
         />
@@ -4836,6 +4709,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               isHost={isHost}
               canManage={isHost || ludoAuthorityMine(ludo)}
               waiting={ludoWaiting}
+              turnLeft={ludoTurnLeft}
               onCancelWaiting={() => {
                 if (cancelLudoWaiting()) showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
               }}

@@ -248,8 +248,7 @@ export default function RoomInfoPanel({
         </div>
 
         <p className="mt-4 text-center text-[11px] text-faint/40">
-          Nível e tarefas usam presentes reais da sala
-          {room.dbId ? ' (Supabase)' : ' (sessão local)'}.
+          Nível e tarefas usam os presentes reais da sala.
         </p>
       </div>
     </div>

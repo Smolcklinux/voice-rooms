@@ -73,7 +73,10 @@ assert.match(room, /self\.meta\.seat > 4\) && !isAppOwner\(profile\.uid\)/, 'UID
 assert.equal((room.match(/seat > 4\) && !isAppOwner\(profile\.uid\)/g) ?? []).length >= 2, true, 'UID 1 protegido também no menu');
 // 5. Convite durante o Cinema só oferece as cadeiras visíveis 1-4;
 // fora dele, todas as cadeiras da sala (lote 1: até 15 no total).
-assert.match(room, /cinemaMode \? \[1, 2, 3, 4\] : Array\.from\(\{ length: seatCount \}/, 'convite limitado às cadeiras do Cinema');
+// Lote 5 (item 45): convite nasce da folha da cadeira tocada; no Cinema
+// só as cadeiras 1-4 são renderizadas, então o limite continua estrutural.
+assert.match(room, /cinemaMode \? 5 : seatCount/, 'Cinema renderiza só dono + cadeiras 1-4');
+assert.match(room, /engineRef\.current\?\.inviteToSeat\(/, 'convite pela folha da cadeira tocada');
 // Menores: erro pula a fila sem loop; scrub não trava no cancel/blur.
 assert.match(room, /const cinemaPlayerError/, 'erro do player tratado por quem controla');
 assert.match(room, /cinemaErrorHandledRef/, 'erro repetido não queima a fila');

@@ -4,9 +4,9 @@ import type { Contact } from './social';
 
 /**
  * Seguir a sala / membros da sala (migração 014).
- * Seguir é local na hora e espelha no Supabase quando configurado (tabela
- * room_followers). Sem a tabela, o follow local já vale — os membros só não
- * aparecem para quem entra de outro aparelho.
+ * Item 53 (check-up 2026-12-16): sala com nuvem confirma lá primeiro e só
+ * depois grava o espelho local — a tela nunca mostra sucesso antes da
+ * hora. Sala só local (sem dbId) tem o registro local como o oficial.
  */
 
 type RoomFollowersState = Record<string, Contact[]>;
@@ -27,31 +27,33 @@ export function isFollowingRoom(roomCode: string, myUid: string): boolean {
   return loadRoomFollowersLocal(roomCode).some((c) => c.uid === myUid);
 }
 
-/** Segue a sala: vira membro na hora (local) e espelha na nuvem quando há dbId. */
+/** Segue a sala: true só depois de confirmar (nuvem quando há dbId). */
 export async function followRoom(
   roomCode: string,
   roomDbId: string | undefined,
   me: Contact,
-): Promise<void> {
+): Promise<boolean> {
+  if (roomDbId && !(await db.followRoomOnCloud(roomDbId, me.uid))) return false;
   const all = loadAll();
   const list = all[roomCode] ?? [];
   if (!list.some((c) => c.uid === me.uid)) {
     all[roomCode] = [...list, me];
     saveAll(all);
   }
-  if (roomDbId) await db.followRoomOnCloud(roomDbId, me.uid);
+  return true;
 }
 
-/** Deixa de seguir a sala: sai dos membros na hora (local) e na nuvem quando há dbId. */
+/** Deixa de seguir a sala: true só depois de confirmar (nuvem quando há dbId). */
 export async function unfollowRoom(
   roomCode: string,
   roomDbId: string | undefined,
   myUid: string,
-): Promise<void> {
+): Promise<boolean> {
+  if (roomDbId && !(await db.unfollowRoomOnCloud(roomDbId, myUid))) return false;
   const all = loadAll();
   all[roomCode] = (all[roomCode] ?? []).filter((c) => c.uid !== myUid);
   saveAll(all);
-  if (roomDbId) await db.unfollowRoomOnCloud(roomDbId, myUid);
+  return true;
 }
 
 /** Puxa os membros da nuvem (quando configurada) e mescla com os locais. */

@@ -24,6 +24,8 @@ export interface CallUiState {
   muted: boolean;
   speaker: boolean;
   seconds: number;
+  /** Item 80: segundos restantes para atender (só em ringing). */
+  ringingLeft?: number;
 }
 
 interface CallOverlayProps {
@@ -76,7 +78,12 @@ export default function CallOverlay({
         <p className="mt-3 text-base font-semibold text-mist">{statusText}</p>
         {call.status === 'calling' && (
           <p className="mt-1 text-xs text-faint/60">
-            Sem resposta em 30 s, a chamada encerra sozinha.
+            Sem resposta em 45 s, a chamada encerra sozinha.
+          </p>
+        )}
+        {call.status === 'ringing' && (
+          <p className={`mt-1 text-xs ${(call.ringingLeft ?? 45) <= 10 ? 'font-semibold text-amber-300' : 'text-faint/60'}`}>
+            Atenda em até {Math.max(0, call.ringingLeft ?? 45)} s — depois a chamada expira.
           </p>
         )}
       </div>
@@ -141,7 +148,7 @@ export default function CallOverlay({
               }`}
               aria-label={call.speaker ? 'Volume baixo' : 'Volume alto'}
             >
-              <Icon name={call.speaker ? 'volume' : 'volumeOff'} size={22} />
+              <Icon name={call.speaker ? 'volume' : 'volumeLow'} size={22} />
             </button>
             <span className="text-xs font-medium text-faint">{call.speaker ? 'Volume alto' : 'Volume baixo'}</span>
           </div>

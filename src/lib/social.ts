@@ -5,7 +5,7 @@ import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
 import { isAppOwner } from './staff';
-import { crystalsSpentTodayCount, recordLedger } from './economy';
+import { MAX_WALLET_BALANCE, crystalsSpentTodayCount, recordLedger } from './economy';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -813,7 +813,17 @@ export interface WalletState {
 
 function clampBalance(raw: unknown): number {
   const n = Number(raw);
-  return Number.isFinite(n) ? Math.min(10_000_000, Math.max(0, Math.floor(n))) : 0;
+  return Number.isFinite(n) ? Math.min(MAX_WALLET_BALANCE, Math.max(0, Math.floor(n))) : 0;
+}
+
+/**
+ * Valor de carteira válido: inteiro positivo, nada além disso.
+ * Fracionário/NaN/negativo/zero/infinito é RECUSADO (check-up
+ * 2026-12-16, item 67) — antes 0,5 virava floor 0, debitava nada e
+ * retornava sucesso, e NaN zerava total acumulado ao gravar.
+ */
+function isWalletAmount(n: number): boolean {
+  return Number.isInteger(n) && n > 0;
 }
 
 export function loadWallet(): WalletState {
@@ -865,17 +875,20 @@ export function saveWallet(w: WalletState): void {
   }
 }
 
-/** Registra um presente enviado (soma no Nível de Riqueza). */
-export function recordGiftSent(price: number): void {
+/** Registra um presente enviado (soma no Nível de Riqueza).
+ * Preço inválido (fracionário/NaN/negativo) não soma nada. */
+export function recordGiftSent(price: number): boolean {
+  if (!isWalletAmount(price)) return false;
   const w = loadWallet();
-  w.totalGiftSpent += Math.max(0, price);
+  w.totalGiftSpent += price;
   saveWallet(w);
+  return true;
 }
 
-/** Gasta cristais (registra para o exp diário do Upgrade Tips). */
+/** Gasta cristais (registra para o exp diário do Upgrade Tips).
+ * Só inteiro positivo debita; o resto retorna false sem tocar no saldo. */
 export function spendCrystals(n: number, label = 'Gasto em cristais'): boolean {
-  if (!Number.isFinite(n) || n <= 0) return false;
-  n = Math.floor(n);
+  if (!isWalletAmount(n)) return false;
   const w = loadWallet();
   if (w.crystals < n) return false;
   w.crystals -= n;
@@ -885,11 +898,9 @@ export function spendCrystals(n: number, label = 'Gasto em cristais'): boolean {
   return true;
 }
 
-/** Soma cristais (entrega do painel /pn, migração 020). */
 /** Gasta ouros (loja do pet e renovação de moldura expirada — Gabriel, 2026-12-14). */
 export function spendGold(n: number, label = 'Gasto em ouros'): boolean {
-  if (!Number.isFinite(n) || n <= 0) return false;
-  n = Math.floor(n);
+  if (!isWalletAmount(n)) return false;
   const w = loadWallet();
   if (w.gold < n) return false;
   w.gold -= n;
@@ -898,23 +909,33 @@ export function spendGold(n: number, label = 'Gasto em ouros'): boolean {
   return true;
 }
 
-export function addCrystals(n: number, label = 'Cristais recebidos'): void {
-  if (!Number.isFinite(n) || n <= 0) return;
+/**
+ * Soma cristais e devolve quanto ENTROU de verdade (0 = recusado ou
+ * carteira já no teto). O extrato registra só o que entrou — nunca o
+ * valor pedido cortado pelo teto em silêncio.
+ */
+export function addCrystals(n: number, label = 'Cristais recebidos'): number {
+  if (!isWalletAmount(n)) return 0;
   const w = loadWallet();
-  w.crystals = Math.max(0, w.crystals + Math.floor(n));
+  const credited = Math.min(n, MAX_WALLET_BALANCE - w.crystals);
+  if (credited <= 0) return 0;
+  w.crystals += credited;
   saveWallet(w);
-  recordLedger('crystal', Math.floor(n), label);
+  recordLedger('crystal', credited, label);
+  return credited;
 }
 
-/** Soma ouros (recompensa de jogo/tarefa, já com teto aplicado fora). */
+/** Soma ouros (recompensa de jogo/tarefa, já com teto aplicado fora).
+ * Devolve quanto entrou de verdade, igual a addCrystals. */
 export function addGold(n: number, label = 'Ouros ganhos'): number {
-  if (!Number.isFinite(n) || n <= 0) return 0;
-  const amount = Math.floor(n);
+  if (!isWalletAmount(n)) return 0;
   const w = loadWallet();
-  w.gold = Math.max(0, w.gold + amount);
+  const credited = Math.min(n, MAX_WALLET_BALANCE - w.gold);
+  if (credited <= 0) return 0;
+  w.gold += credited;
   saveWallet(w);
-  recordLedger('gold', amount, label);
-  return amount;
+  recordLedger('gold', credited, label);
+  return credited;
 }
 
 /* ---------------- tarefas diárias ---------------- */
@@ -1027,14 +1048,16 @@ export function recordLudoGame(): void {
 /** Soma corações ao ciclo (recompensa de tarefa) e concede o prêmio ao bater a meta. */
 export function addHearts(n: number): DayProgress {
   const p = loadDayProgress();
+  if (!isWalletAmount(n)) return p;
   p.hearts += n;
   if (p.hearts >= HEARTS_GOAL && !p.rewardsGranted) {
     p.rewardsGranted = true;
     const w = loadWallet();
     w.voiceMatchVouchers += 1;
-    w.crystals += 50;
     saveWallet(w);
-    recordLedger('crystal', 50, 'Ciclo de tarefas completo');
+    // Cristais pelo helper (teto + extrato do que entrou), não direto
+    // no saldo por fora dele.
+    addCrystals(50, 'Ciclo de tarefas completo');
   }
   saveDay(p);
   return p;
@@ -1227,22 +1250,52 @@ export function savePetEquipped(ids: readonly string[]): AccessoriesState {
   return next;
 }
 
-export function ownAccessory(category: string, id: string, expiresAt?: number): void {
+export interface OwnAccessoryOptions {
+  /** Validade até esta época (ms). Entrega com prazo. */
+  expiresAt?: number;
+  /** Posse permanente — SÓ quando quem entrega diz isso explicitamente
+   * (baú de boas-vindas, painel sem prazo, item do pet comprado). */
+  permanent?: boolean;
+}
+
+/**
+ * Dá a posse de um item. Permanente é decisão explícita de quem entrega
+ * (check-up 2026-12-16, item 67): chamada sem `expiresAt` e sem
+ * `permanent: true` NÃO torna item novo permanente nem apaga a validade
+ * de quem já tinha — item novo sem prazo nem permanente é recusado
+ * (retorna false, nada muda); quem já tinha mantém a validade exata.
+ * `expiresAt` inválido (NaN/passado) e prazo+permanente juntos também
+ * são recusados sem mudar nada.
+ */
+export function ownAccessory(
+  category: string,
+  id: string,
+  options: OwnAccessoryOptions = {},
+): boolean {
   const item = findAccessory(category, id);
-  if (!item) return;
+  if (!item) return false;
+  const { expiresAt, permanent } = options;
+  if (permanent && expiresAt !== undefined) return false;
+  if (expiresAt !== undefined && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
+    return false;
+  }
   // Sem trava de exclusividade aqui: a Oficial só chega a outro UID como
   // entrega do painel do UID 1 (ou posse do próprio dono).
   const s = loadAccessories();
   const list = s.owned[category] ?? [];
-  if (!list.includes(id)) {
+  const alreadyOwned = list.includes(id);
+  if (!alreadyOwned && expiresAt === undefined && !permanent) return false;
+  if (!alreadyOwned) {
     s.owned[category] = [...list, id];
   }
   const expires = { ...(s.expires ?? {}) };
   const key = expiryKey(category, id);
-  if (expiresAt === undefined) {
-    // Entrega permanente: some a validade.
+  if (permanent) {
+    // Entrega permanente explícita: some a validade.
     delete expires[key];
-  } else if (list.includes(id) && expires[key] === undefined) {
+  } else if (expiresAt === undefined) {
+    // Sem intenção declarada: a validade de quem já tinha fica intacta.
+  } else if (alreadyOwned && expires[key] === undefined) {
     // Já era permanente: uma entrega com prazo (baú, painel) nunca
     // transforma item permanente em item que vence.
   } else {
@@ -1251,6 +1304,7 @@ export function ownAccessory(category: string, id: string, expiresAt?: number): 
     expires[key] = Math.max(expires[key] ?? 0, expiresAt);
   }
   saveAccessories({ ...s, expires });
+  return true;
 }
 
 /** Coleta um item de nível na aba de Nível (só quando o nível permite e
@@ -1261,10 +1315,10 @@ export function collectLevelItem(category: string, id: string, level: number): b
   if (!item || item.unlock.type !== 'level') return false;
   if (level < item.unlock.level) return false;
   if (isOwned(category, id)) return false;
-  const expiresAt =
-    category === 'frame' ? Date.now() + LEVEL_FRAME_DAYS * 86_400_000 : undefined;
-  ownAccessory(category, id, expiresAt);
-  return true;
+  // Moldura de nível tem prazo; o resto coletado é permanente explícito.
+  return category === 'frame'
+    ? ownAccessory(category, id, { expiresAt: Date.now() + LEVEL_FRAME_DAYS * 86_400_000 })
+    : ownAccessory(category, id, { permanent: true });
 }
 
 /** Migração única: remove TODAS as molduras de todo mundo, exceto a
