@@ -9,6 +9,7 @@
  * mostra só o presente parado, ainda com o acabamento 3D.
  */
 import type React from 'react';
+import { useEffect, useState } from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
 
@@ -274,7 +275,18 @@ function tiltClass(giftId: string): string {
   }
 }
 
+let palcoCache = '';
 export function GiftAnimation({ giftId, preview = false }: { giftId: string; preview?: boolean }) {
+  const [palco, setPalco] = useState(palcoCache);
+  useEffect(() => {
+    if (palcoCache) return;
+    let alive = true;
+    void import('../assets/giftSceneArt').then((m) => {
+      palcoCache = m.GIFT_SCENE_ART.palco;
+      if (alive) setPalco(palcoCache);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
   if (!def) return null;
   const size = preview ? 56 : 216;
@@ -286,8 +298,9 @@ export function GiftAnimation({ giftId, preview = false }: { giftId: string; pre
       style={{ '--gift-color': def.color } as React.CSSProperties}
       aria-hidden
     >
-      <span className="gift3d-halo" />
-      <span className="gift3d-beam" />
+      {palco && (
+        <img src={palco} alt="" draggable={false} className="gift3d-palco" />
+      )}
       {!still && <Scene giftId={giftId} color={def.color} preview={preview} />}
       <span className="gift3d-orbit gift3d-orbit-a"><i /></span>
       <span className="gift3d-orbit gift3d-orbit-b"><i /></span>
@@ -312,7 +325,6 @@ export function GiftAnimation({ giftId, preview = false }: { giftId: string; pre
           <span className="gift3d-sheen" />
         </div>
       </div>
-      <span className="gift3d-pedestal" />
       <span className="gift3d-shadow" />
     </div>
   );

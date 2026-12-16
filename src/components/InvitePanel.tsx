@@ -82,22 +82,30 @@ export function FallouStarBadge({ until }: { until?: number }) {
 }
 
 function ChestArt({ state }: { state: 'locked' | 'ready' | 'opened' }) {
-  const body = state === 'opened' ? '#3b2d5c' : state === 'ready' ? '#7c3aed' : '#2a2140';
-  const trim = state === 'locked' ? '#6b5b8f' : '#f59e0b';
+  const [art, setArt] = useState('');
+  useEffect(() => {
+    let alive = true;
+    void import('../assets/giftSceneArt').then((m) => {
+      if (alive) setArt(m.GIFT_SCENE_ART.bauConvide);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
+  if (!art) return <span className="block h-20 w-20" aria-hidden />;
   return (
-    <svg width="64" height="56" viewBox="0 0 64 56" aria-hidden>
-      <path d="M8 24 Q8 8 32 8 Q56 8 56 24 L56 26 L8 26 Z" fill={body} stroke={trim} strokeWidth="2" />
-      <rect x="8" y="26" width="48" height="22" rx="4" fill={body} stroke={trim} strokeWidth="2" />
-      <rect x="8" y="26" width="48" height="5" fill={trim} opacity="0.85" />
-      <rect x="27" y="22" width="10" height="14" rx="3" fill={trim} />
-      <circle cx="32" cy="28" r="2.6" fill="#1e1633" />
-      {state === 'opened' && (
-        <path d="M14 12 L18 4 M32 10 L32 2 M50 12 L46 4" stroke="#fbbf24" strokeWidth="2.4" strokeLinecap="round" />
-      )}
-      {state === 'ready' && (
-        <path d="M12 14 l1.8 3.6 L17.5 19 l-3.7 1.4 L12 24 l-1.8-3.6 L6.5 19 l3.7-1.4 Z" fill="#fde68a" />
-      )}
-    </svg>
+    <img
+      src={art}
+      alt=""
+      draggable={false}
+      className="h-20 w-20 object-contain"
+      style={{
+        filter:
+          state === 'locked'
+            ? 'grayscale(0.85) brightness(0.55)'
+            : state === 'opened'
+              ? 'brightness(0.8) saturate(0.7)'
+              : 'drop-shadow(0 8px 18px rgba(245,158,11,0.45))',
+      }}
+    />
   );
 }
 
@@ -315,11 +323,7 @@ export default function InvitePanel({
                     : 'tab-card ring-paper/10'
                 } ${justOpened === chest.n ? 'invite-chest-opening' : ''}`}
               >
-                {chest.star ? (
-                  <FallouStarMedal size={56} />
-                ) : (
-                  <ChestArt state={state} />
-                )}
+                <ChestArt state={state} />
                 <p className="mt-2 text-sm font-semibold text-paper">Baú {chest.n}</p>
                 <p className="text-xs font-medium text-faint">
                   {chest.goal} convidados

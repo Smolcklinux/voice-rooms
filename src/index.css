@@ -2009,3 +2009,7 @@ button.tab-card { transition: transform .16s ease, box-shadow .16s ease; }
 @media (prefers-reduced-motion: reduce) {
   .shop-card, .shop-buy, .shop-tab { transition: none; }
 }
+
+/* Palco pintado do Gemini (2026-12-16): pedestal+feixe atrás da arte. */
+.gift3d-palco{position:absolute;inset:0;margin:auto;width:100%;height:100%;object-fit:contain;pointer-events:none;user-select:none}
+.gift-announce-balloon{background-size:100% 100%;background-position:center;background-repeat:no-repeat}

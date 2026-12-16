@@ -32,6 +32,14 @@ export default function GiftAnnounceBalloon({
   onOpenRoom: (roomCode: string) => void;
 }) {
   const [queue, setQueue] = useState<GiftAnnouncement[]>([]);
+  const [balaoArt, setBalaoArt] = useState('');
+  useEffect(() => {
+    let alive = true;
+    void import('../assets/giftSceneArt').then((m) => {
+      if (alive) setBalaoArt(m.GIFT_SCENE_ART.balao);
+    }).catch(() => undefined);
+    return () => { alive = false; };
+  }, []);
   const guardRef = useRef(new GiftAnnounceGuard());
   const current = queue[0] ?? null;
 
@@ -75,9 +83,10 @@ export default function GiftAnnounceBalloon({
           setQueue((cur) => cur.slice(1));
           onOpenRoom(current.roomCode);
         }}
-        className={`gift-announce-balloon pointer-events-auto flex min-h-11 max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-2 pl-2 pr-4 text-left ring-1 ring-solargold/50 ${
+        className={`gift-announce-balloon pointer-events-auto flex min-h-11 max-w-[calc(100vw-1.5rem)] items-center gap-2.5 rounded-full py-3 pl-5 pr-6 text-left ring-1 ring-solargold/50 ${
           reduced ? 'gift-announce-reduced mx-auto' : ''
         }`}
+        style={balaoArt ? { backgroundImage: `url(${balaoArt})` } : undefined}
         aria-label={`${current.fromName} mandou um ${giftName} para ${current.toName}. Toque para entrar na sala.`}
       >
         <span className="shrink-0">
