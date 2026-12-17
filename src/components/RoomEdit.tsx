@@ -59,14 +59,14 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     const preview = URL.createObjectURL(f);
     setCoverPreview(preview);
     setUploadingCover(true);
-    const uploaded = await uploadImageDetailed(f);
+    const uploaded = await uploadImageDetailed(f, 'room');
     setUploadingCover(false);
     if (!uploaded.ok) {
       // Antes a falha era silenciosa: a prévia sumia e o usuário não
       // sabia por que a foto não entrou.
       URL.revokeObjectURL(preview);
       setCoverPreview('');
-      setCoverError(uploadFailureMessage(uploaded.reason));
+      setCoverError(uploadFailureMessage(uploaded.reason, uploaded.detail));
       return;
     }
     setCoverUrl(coverImageUrl(uploaded.url));
@@ -187,7 +187,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
               accept="image/*"
               className="hidden"
               disabled={!cloudConfigured || uploadingCover}
-              onChange={(e) => void pickCover(e.target.files?.[0] ?? null)}
+              onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void pickCover(f); }}
             />
           </label>
           {coverUrl && (

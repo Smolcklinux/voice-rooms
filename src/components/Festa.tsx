@@ -14,6 +14,7 @@ import { AvatarBadge, Icon, type IconName } from './icons';
 import { SkeletonGrid } from './Ux';
 import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
+import { coverImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 // O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
 // paga esse peso (otimização do bundle, fatia B).
 const Ludo = lazy(() => import('./Ludo'));
@@ -101,6 +102,27 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [roomLanguage, setRoomLanguage] = useState<Language>(profile.language ?? 'pt-BR');
   const [roomVibe, setRoomVibe] = useState(profile.vibe ?? 'Descontraída');
   const [creating, setCreating] = useState(false);
+  const [roomCoverUrl, setRoomCoverUrl] = useState<string | undefined>(undefined);
+  const [roomCoverPreview, setRoomCoverPreview] = useState('');
+  const [uploadingCover, setUploadingCover] = useState(false);
+  const [coverError, setCoverError] = useState('');
+  const pickRoomCover = async (f: File | null) => {
+    if (!f) return;
+    setCoverError('');
+    if (roomCoverPreview) URL.revokeObjectURL(roomCoverPreview);
+    const preview = URL.createObjectURL(f);
+    setRoomCoverPreview(preview);
+    setUploadingCover(true);
+    const uploaded = await uploadImageDetailed(f, 'room');
+    setUploadingCover(false);
+    if (!uploaded.ok) {
+      URL.revokeObjectURL(preview);
+      setRoomCoverPreview('');
+      setCoverError(uploadFailureMessage(uploaded.reason, uploaded.detail));
+      return;
+    }
+    setRoomCoverUrl(coverImageUrl(uploaded.url));
+  };
   // Sala própria vista pelo banco (null = nenhuma; undefined = modo local).
   const [myRoomOnline, setMyRoomOnline] = useState<RoomInfo | null | undefined>(undefined);
   // Reparo da sala só-local: uma tentativa por abertura da aba (o polling
@@ -290,6 +312,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       participants: 0,
       language: roomLanguage,
       vibe: roomVibe,
+      coverUrl: roomCoverUrl,
     };
     let created;
     try {
@@ -326,6 +349,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     setCreating(false);
     setShowCreate(false);
     setRoomName('');
+    setRoomCoverUrl(undefined); setRoomCoverPreview(''); setCoverError('');
     if (!created.cloudSaved) {
       // A sala existe só neste aparelho — antes o app fingia que estava
       // tudo certo e o código não funcionava em nenhum outro aparelho.
@@ -395,7 +419,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     lang === 'en' ? 'US' : lang === 'es' ? 'ES' : 'BR';
 
   const filterChip = (active: boolean) =>
-    `fallou-chip rounded-full px-3.5 py-2 text-xs font-medium ring-1 active:scale-95 ${
+    `fallou-chip shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium ring-1 active:scale-95 ${
       active
         ? 'fallou-chip-active text-white ring-brand/60'
         : 'bg-panel text-mist ring-[var(--fallou-border)]'
@@ -523,8 +547,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           </div>
         ) : (
           <>
-            {/* ordenação: Riqueza / Popular / Novatos */}
-            <div className="mt-5 flex flex-wrap gap-2">
+            {/* filtros numa fileira só: ordenação + categorias (sem duplicar) */}
+            <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
               {(
                 [
                   ['calor', 'Em Alta'],
@@ -542,9 +566,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   {label}
                 </button>
               ))}
-            </div>
-            {/* categorias Fallou 2026 */}
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+              <span className="mx-1 w-px shrink-0 bg-paper/15" aria-hidden="true" />
               {PARTY_CATEGORIES.map((c) => (
                 <button
                   key={c.key}
@@ -586,9 +608,15 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               {featured && (
                 <button
                   onClick={() => onJoin(featured, featured.hostUid === profile.uid)}
-                  className="fallou-featured mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
+                  className="fallou-featured relative mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
                 >
-                  <div className="flex items-center gap-2">
+                  {featured.coverUrl && featured.coverUrl.startsWith('http') && (
+                    <>
+                      <img src={featured.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" />
+                      <span className="absolute inset-0 bg-gradient-to-t from-inkdeep/90 via-inkdeep/40 to-transparent" aria-hidden="true" />
+                    </>
+                  )}
+                  <div className="relative flex items-center gap-2">
                     <span className="rounded-full bg-solargold px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-inkdeep">
                       Destaque
                     </span>
@@ -606,8 +634,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <span className="h-4" /><span className="h-6" /><span className="h-3" />
                     </span>
                   </div>
-                  <p className="mt-3 truncate text-xl font-bold text-paper">{featured.name}</p>
-                  <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
+                  <p className="relative mt-3 truncate text-xl font-bold text-paper">{featured.name}</p>
+                  <p className="relative mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
                     <span
                       className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
                       style={{ background: safeColor(featured.color) }}
@@ -644,9 +672,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                         background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)`,
                       }}
                     >
-                      <span className="text-4xl font-bold text-white/90">
-                        {(room.name.trim().charAt(0) || 'F').toUpperCase()}
-                      </span>
+                      {room.coverUrl && room.coverUrl.startsWith('http') ? (
+                        <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                      ) : (
+                        <span className="text-4xl font-bold text-white/90">
+                          {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+                        </span>
+                      )}
                       <span className="absolute left-2 top-2 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
                         {countryCode(room.language)}
                       </span>
@@ -715,6 +747,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               maxLength={40}
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
+            <label className="mt-4 block text-xs font-medium text-faint/70">Banner da sala (foto)</label>
+            {(roomCoverPreview || roomCoverUrl) && (
+              <img src={roomCoverPreview || roomCoverUrl} alt="Banner da sala" className="mt-2 h-28 w-full rounded-xl object-cover" />
+            )}
+            <label className="mt-2 flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
+              <Icon name="image" size={16} />
+              {uploadingCover ? 'Enviando banner...' : roomCoverUrl ? 'Trocar banner' : 'Enviar banner da sala'}
+              <input type="file" accept="image/*" className="hidden" disabled={uploadingCover}
+                onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void pickRoomCover(f); }} />
+            </label>
+            {coverError && (
+              <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 ring-1 ring-red-500/30">{coverError}</p>
+            )}
             <label className="mt-4 block text-xs font-medium text-faint/70">Tema</label>
             <div className="mt-2 flex flex-wrap gap-2">
               {ROOM_THEMES.map((t) => (
@@ -794,10 +839,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               </button>
               <button
                 onClick={() => void createRoom()}
-                disabled={creating}
+                disabled={creating || uploadingCover}
                 className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
               >
-                {creating ? 'Criando...' : 'Criar e entrar'}
+                {uploadingCover ? 'Enviando banner...' : creating ? 'Criando...' : 'Criar e entrar'}
               </button>
             </div>
           </div>

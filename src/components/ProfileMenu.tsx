@@ -49,6 +49,9 @@ export default function ProfileMenu({
   onClose,
   onBlockChange,
   onRemarkChange,
+  following,
+  onToggleFollow,
+  initialView = 'menu',
 }: {
   contact: Contact;
   me: Profile;
@@ -57,9 +60,12 @@ export default function ProfileMenu({
   onBlockChange?: (uid?: string) => void;
   /** Chamado quando o apelido muda (para o perfil atualizar o nome exibido). */
   onRemarkChange?: () => void;
+  following?: boolean;
+  onToggleFollow?: () => void;
+  initialView?: 'menu' | 'report';
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'menu-perfil');
-  const [view, setView] = useState<View>('menu');
+  const [view, setView] = useState<View>(initialView);
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
   const [nickname, setNickname] = useState(() => getRemark(contact.uid) ?? '');
   const [savingNick, setSavingNick] = useState(false);
@@ -228,6 +234,21 @@ export default function ProfileMenu({
             </div>
           ) : (
             <div className="mt-4 space-y-1">
+              {following && onToggleFollow && (
+                <button
+                  onClick={() => { onToggleFollow(); onClose(); }}
+                  data-testid="profilemenu-unfollow-btn"
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                >
+                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
+                    <Icon name="close" size={17} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-medium text-paper">Deixar de seguir</span>
+                    <span className="block text-xs text-faint/70">Parar de acompanhar {display}</span>
+                  </span>
+                </button>
+              )}
               <button
                 onClick={() => setView('nickname')}
                 data-testid="profilemenu-nickname-btn"

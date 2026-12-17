@@ -694,6 +694,7 @@ export async function createRoom(
         language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
         vibe: room.vibe ?? 'Descontraída',
         is_public: !room.isPrivate,
+        cover_url: safeRoomCoverUrl(room.coverUrl) ?? null,
       })
       .select('*')
       .single();

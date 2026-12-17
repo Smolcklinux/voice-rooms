@@ -331,7 +331,7 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
  * Cloudinary, upload fora do app passa a ser recusado (auditoria
  * 2026-12-12, item 12).
  */
-async function signedUploadParams(): Promise<Record<string, string> | 'unauthorized' | null> {
+async function signedUploadParams(purpose = 'avatar', format = 'jpg'): Promise<Record<string, string> | 'unauthorized' | null> {
   try {
     let accessToken: string | undefined;
     try {
@@ -347,7 +347,7 @@ async function signedUploadParams(): Promise<Record<string, string> | 'unauthori
       res = await fetch('/api/upload-sign', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken }),
+        body: JSON.stringify({ accessToken, purpose, format }),
         signal: ctrl.signal,
       });
     } finally {
@@ -363,22 +363,29 @@ async function signedUploadParams(): Promise<Record<string, string> | 'unauthori
       signature?: string;
     };
     if (!data.configured || !data.apiKey || !data.signature || !data.timestamp) return null;
-    return {
+    const out: Record<string, string> = {
       api_key: data.apiKey,
       timestamp: String(data.timestamp),
       folder: data.folder ?? FOLDER,
       signature: data.signature,
     };
+    const extra = data as unknown as Record<string, unknown>;
+    if (extra.publicId) out.public_id = String(extra.publicId);
+    if (extra.allowedFormats) out.allowed_formats = String(extra.allowedFormats);
+    if (extra.overwrite !== undefined) out.overwrite = String(extra.overwrite);
+    if (extra.uniqueFilename !== undefined) out.unique_filename = String(extra.uniqueFilename);
+    return out;
   } catch {
     return null;
   }
 }
 
 /** Monta o FormData: assinado quando o servidor assina, senão o atual. */
-async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }): Promise<FormData> {
+async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }, purpose = 'avatar'): Promise<FormData> {
   const form = new FormData();
   form.append('file', file);
-  const signed = await signedUploadParams();
+  const format = file.type.includes('png') ? 'png' : file.type.includes('webp') ? 'webp' : file.type.includes('gif') ? 'gif' : 'jpg';
+  const signed = await signedUploadParams(purpose, format);
   // Servidor assinando, mas esta conta não tem sessão verificada (conta
   // local/e-mail sem login Google — a maioria): antes isto recusava TODO
   // upload dessas contas. Cair para o preset unsigned não fura trava
@@ -453,7 +460,7 @@ async function prepareImageForUpload(file: File | Blob): Promise<Blob | null> {
  * honesto. Valida pela assinatura dos bytes, não só pelo MIME: a
  * galeria do Android às vezes entrega a foto com tipo vazio/genérico.
  */
-export async function uploadImageDetailed(file: File | Blob): Promise<UploadResult> {
+export async function uploadImageDetailed(file: File | Blob, purpose = 'avatar'): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
   if (file.size === 0) return { ok: false, reason: 'not-image' };
   if (file.size > MAX_SOURCE_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
@@ -466,7 +473,7 @@ export async function uploadImageDetailed(file: File | Blob): Promise<UploadResu
   const prepared = await prepareImageForUpload(file);
   if (!prepared) return { ok: false, reason: 'unsupported' };
   if (prepared.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
-  const form = await buildUploadForm(prepared, cfg);
+  const form = await buildUploadForm(prepared, cfg, purpose);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
 }
 

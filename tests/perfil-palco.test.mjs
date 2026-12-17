@@ -47,11 +47,11 @@ assert.match(profile, /Nível Social \{xpKnown \? level\.level : '—'\}/, 'nív
 assert.match(profile, /para o próximo nível|Nível \{level\.level\} →/, 'nível sem ambiguidade no cartão');
 
 // Ações nomeadas e funcionais
-for (const label of ['Seguir', 'Conversar', 'Presentear', 'Editar perfil', 'Compartilhar', 'Entrar na sala']) {
+for (const label of ['Seguir', 'Denunciar', 'Editar perfil', 'Compartilhar', 'Entrar na sala']) {
   assert.ok(profile.includes(label), `ação nomeada: ${label}`);
 }
 assert.match(profile, /sendGiftOnServer\(me\.uid/, 'presentear pelo servidor, entre aparelhos');
-assert.match(profile, /requestDm\(person\)/, 'conversar abre DM real');
+assert.match(profile, /userprofile-report-btn/, 'denunciar visível no perfil alheio');
 assert.match(profile, /followUser\(person, me\.uid\)/, 'seguir real');
 assert.match(profile, /unfollowUser\(person\.uid, me\.uid\)/, 'desseguir real');
 assert.match(profile, /cristais[\s\S]{0,500}ouros/, 'carteira com cristais E ouro');
@@ -71,7 +71,7 @@ assert.doesNotMatch(profile, /épico|raro|lendário/i, 'sem épico/raro/lendári
 assert.doesNotMatch(profile, />Vídeo</, 'sem selo Vídeo');
 
 // UID 1 sem moderação em nenhuma camada do perfil/menu
-assert.match(profile, /tier !== 'dono'/, 'menu nem abre contra o UID 1');
+assert.match(profile, /tier !== 'dono'/, 'denunciar nunca contra o UID 1; engrenagem só deixar de seguir');
 assert.match(menu, /isOwner \? null : blocked/, 'bloquear some para o UID 1');
 assert.match(menu, /!isOwner && \(/, 'denunciar some para o UID 1');
 

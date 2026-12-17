@@ -29,7 +29,6 @@ import {
   loadWallet,
   recordGiftSent,
   recordVisit,
-  requestDm,
   spendCrystals,
   toggleMomentLike,
   unblockUser,
@@ -203,7 +202,7 @@ export default function UserProfile({
   const [follower, setFollower] = useState(() => isFollower(contact.uid));
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
   const [followBusy, setFollowBusy] = useState(false);
-  const [showMenu, setShowMenu] = useState(false);
+  const [showMenu, setShowMenu] = useState<false | 'menu' | 'report'>(false);
   const [remarkTick, setRemarkTick] = useState(0);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [countsError, setCountsError] = useState(false);
@@ -403,15 +402,13 @@ export default function UserProfile({
       }
       setLoaded(true);
     })();
-    void loadGifts();
-    void loadRoom();
+    if (isMe) { void loadGifts(); void loadRoom(); }
     // Sem precisar recarregar: voltar para a aba relê perfil,
     // contagens, presentes e sala; carteira acompanha o evento.
     const onVisible = () => {
       if (!document.hidden) {
         void refreshSocial();
-        void loadGifts();
-        void loadRoom();
+        if (isMe) { void loadGifts(); void loadRoom(); }
       }
     };
     const onWallet = () => setWalletTick((t) => t + 1);
@@ -921,6 +918,7 @@ export default function UserProfile({
             <Icon name="chevronLeft" size={20} />
           </button>
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Perfil</h1>
+          {isMe && (
           <button
             onClick={() => void shareProfile()}
             data-testid="userprofile-share-btn"
@@ -929,16 +927,17 @@ export default function UserProfile({
           >
             <Icon name="share" size={19} />
           </button>
+          )}
           {/* Menu só de outra pessoa e nunca contra o UID 1: no dono
               não existe denunciar/bloquear em nenhuma camada. */}
-          {!isMe && tier !== 'dono' && (
+          {!isMe && (
             <button
-              onClick={() => setShowMenu(true)}
+              onClick={() => setShowMenu('menu')}
               data-testid="userprofile-menu-btn"
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-              aria-label="Opções do perfil"
+              aria-label={tier === 'dono' ? 'Configurações do perfil: deixar de seguir' : 'Configurações do perfil: deixar de seguir ou denunciar'}
             >
-              <Icon name="dots" size={20} />
+              <Icon name="settings" size={20} />
             </button>
           )}
         </div>
@@ -950,8 +949,8 @@ export default function UserProfile({
           className={`perfil-palco ${tier === 'dono' ? 'perfil-palco-dono' : ''} px-4 pb-4 pt-5`}
           data-testid="userprofile-stage"
         >
-          {cover && <img src={safeImageUrl(cover)} alt="" aria-hidden className="perfil-palco-capa" />}
-          {cover && <span className="perfil-palco-veu" aria-hidden />}
+          {isMe && cover && <img src={safeImageUrl(cover)} alt="" aria-hidden className="perfil-palco-capa" />}
+          {isMe && cover && <span className="perfil-palco-veu" aria-hidden />}
           <div className="relative flex items-end justify-between gap-2">
             <div className="flex min-w-0 flex-1 flex-col items-center">
               <button
@@ -980,7 +979,7 @@ export default function UserProfile({
                   </span>
                 )}
               </button>
-              {presenceView && (
+              {isMe && presenceView && (
                 <p
                   className="mt-3 inline-flex min-h-[32px] items-center gap-2 whitespace-nowrap rounded-full bg-ink/70 px-3 py-1 text-[11px] font-semibold text-paper ring-1 ring-paper/20"
                   data-testid="userprofile-presence"
@@ -990,7 +989,7 @@ export default function UserProfile({
                 </p>
               )}
             </div>
-            {petDef && (
+            {isMe && petDef && (
               <div className="flex shrink-0 flex-col items-center" data-testid="userprofile-pet">
                 <Pet
                   size={104}
@@ -1006,7 +1005,7 @@ export default function UserProfile({
               </div>
             )}
           </div>
-          {(covers.length > 1 || isMe) && (
+          {isMe && (covers.length > 1 || isMe) && (
             <div className="relative mt-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
                 {covers.length > 1 &&
@@ -1148,7 +1147,7 @@ export default function UserProfile({
 
           {/* chips: bandeirinha desenhada, idade/oculta, gênero
               travado, nível rotulado, equipe menor */}
-          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5" data-testid="userprofile-chips">
+          {isMe && (<div className="mt-3 flex flex-wrap items-center justify-center gap-1.5" data-testid="userprofile-chips">
             {shownCountry && (
               <span className="perfil-chip">
                 <CountryFlag country={shownCountry} size={24} />
@@ -1195,10 +1194,10 @@ export default function UserProfile({
               Carisma {charisma ? `nível ${charisma.level}` : '—'}
             </span>
             {follower && !following && <span className="perfil-chip">Segue você</span>}
-          </div>
+          </div>)}
 
           {/* bio que colapsa sem buraco */}
-          {person.bio?.trim() ? (
+          {isMe && person.bio?.trim() ? (
             <div className="mt-3 max-w-md">
               <p className={`whitespace-pre-wrap break-words text-sm leading-relaxed text-mist ${bioExpanded ? '' : 'line-clamp-3'}`}>
                 {person.bio}
@@ -1227,7 +1226,7 @@ export default function UserProfile({
         </div>
 
         {/* ---------- estatísticas ---------- */}
-        <div className="mt-5 grid grid-cols-3 gap-2 text-center">
+        {isMe && (<div className="mt-5 grid grid-cols-3 gap-2 text-center">
           <div className="perfil-cartao px-2 py-3">
             <p className="text-lg font-bold text-paper">
               {counts ? counts.followers.toLocaleString('pt-BR') : '—'}
@@ -1253,7 +1252,8 @@ export default function UserProfile({
             <p className="mt-0.5 text-xs font-medium text-faint">{isMe ? 'Amigos' : 'Presentes'}</p>
           </div>
         </div>
-        {countsError && !counts && (
+        )}
+        {isMe && countsError && !counts && (
           <p className="mt-2 text-center text-xs text-faint/70">
             Não foi possível carregar seguidores agora.{' '}
             <button onClick={() => void refreshSocial()} className="min-h-[44px] px-1 font-semibold text-[#c4b5fd]">
@@ -1267,7 +1267,7 @@ export default function UserProfile({
           blocked ? (
             <div className="perfil-cartao mt-4 p-4 text-center">
               <p className="text-sm leading-relaxed text-faint/85">
-                Você bloqueou esta pessoa. Seguir, conversar e presentear ficam indisponíveis até desbloquear.
+                Você bloqueou esta pessoa. Seguir fica indisponível até desbloquear.
               </p>
               <button
                 onClick={() => void doUnblock()}
@@ -1279,7 +1279,7 @@ export default function UserProfile({
             </div>
           ) : (
             <>
-              <div className="mt-4 grid grid-cols-3 gap-2">
+              <div className="mt-4 grid grid-cols-2 gap-2">
                 <button
                   onClick={() => void toggleFollow()}
                   disabled={followBusy}
@@ -1291,51 +1291,20 @@ export default function UserProfile({
                   <Icon name={following ? 'check' : 'plus'} size={16} />
                   {followBusy ? 'Aguarde...' : following ? 'Seguindo' : 'Seguir'}
                 </button>
-                <button
-                  onClick={() => {
-                    requestDm(person);
-                    onBack();
-                  }}
-                  data-testid="userprofile-message-btn"
-                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-paper/10 px-2 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
-                >
-                  <Icon name="chat" size={16} />
-                  Conversar
-                </button>
-                <button
-                  onClick={() => setShowGiftShop(true)}
-                  data-testid="userprofile-gift-btn"
-                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-voicecyan/15 px-2 text-sm font-semibold text-[#67e8f9] ring-1 ring-voicecyan/50 active:scale-95"
-                >
-                  <Icon name="gift" size={16} />
-                  Presentear
-                </button>
-              </div>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  onClick={() =>
-                    void import('../lib/call')
-                      .then((m) => m.requestCall({
-                        uid: person.uid,
-                        name: person.name,
-                        color: person.color,
-                        avatarUrl: shownPhoto(person.avatarUrl),
-                      }))
-                      .catch(() => showToast('Não consegui iniciar a chamada agora. Tente de novo.'))
-                  }
-                  data-testid="userprofile-call-btn"
-                  className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-paper/5 px-3 text-sm font-semibold text-mist ring-1 ring-paper/15 active:scale-95"
-                >
-                  <Icon name="phone" size={16} />
-                  Ligar
-                </button>
-                <button
-                  onClick={() => void shareProfile()}
-                  className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-paper/5 px-3 text-sm font-semibold text-mist ring-1 ring-paper/15 active:scale-95"
-                >
-                  <Icon name="share" size={16} />
-                  Compartilhar
-                </button>
+                {tier !== 'dono' ? (
+                  <button
+                    onClick={() => setShowMenu('report')}
+                    data-testid="userprofile-report-btn"
+                    className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-paper/10 px-2 text-sm font-semibold text-red-300 ring-1 ring-paper/20 active:scale-95"
+                  >
+                    <Icon name="flag" size={16} />
+                    Denunciar
+                  </button>
+                ) : (
+                  <span className="flex min-h-[48px] items-center justify-center rounded-xl bg-paper/5 px-2 text-sm font-semibold text-faint ring-1 ring-paper/15">
+                    Dono do Fallou
+                  </span>
+                )}
               </div>
             </>
           )
@@ -1386,7 +1355,7 @@ export default function UserProfile({
         )}
 
         {/* ---------- sala ao vivo ---------- */}
-        {room ? (
+        {isMe && room ? (
           <section
             className="mt-4 overflow-hidden rounded-[20px] bg-voicecyan/10 ring-1 ring-voicecyan/40"
             data-testid="userprofile-room-card"
@@ -1426,24 +1395,26 @@ export default function UserProfile({
               {room.hasPassword && !isMe && !isAppOwner(me.uid) ? 'Entrar com senha' : 'Entrar na sala'}
             </button>
           </section>
-        ) : roomCheck === 'error' ? (
+        ) : isMe && roomCheck === 'error' ? (
           <p className="mt-4 text-center text-sm text-faint/80">
             Não foi possível verificar a sala agora.{' '}
             <button onClick={() => void loadRoom()} className="min-h-[44px] px-1 font-semibold text-[#c4b5fd]">
               Tentar de novo
             </button>
           </p>
-        ) : roomCheck === 'loading' ? (
+        ) : isMe && roomCheck === 'loading' ? (
           <p className="mt-4 text-center text-sm text-faint/70">Procurando a sala...</p>
         ) : null}
 
         {/* ---------- abas Perfil / Momentos ---------- */}
         <div className="mt-6 flex gap-1 border-b border-paper/10" role="tablist" aria-label="Seções do perfil">
           {(
-            [
-              { id: 'profile', label: 'Perfil' },
-              { id: 'moments', label: `Momentos · ${moments.length}` },
-            ] as { id: 'profile' | 'moments'; label: string }[]
+            (isMe
+              ? [
+                  { id: 'profile', label: 'Perfil' },
+                  { id: 'moments', label: `Momentos · ${moments.length}` },
+                ]
+              : [{ id: 'moments', label: `Momentos · ${moments.length}` }]) as { id: 'profile' | 'moments'; label: string }[]
           ).map((t) => (
             <button
               key={t.id}
@@ -1460,7 +1431,7 @@ export default function UserProfile({
           ))}
         </div>
 
-        {subTab === 'moments' ? (
+        {!isMe || subTab === 'moments' ? (
           <div className="space-y-4 pt-4">
             {!loaded && <p className="py-8 text-center text-sm text-faint/80">Carregando momentos...</p>}
             {loaded && moments.length === 0 && (
@@ -1998,7 +1969,7 @@ export default function UserProfile({
 
       {/* Menu do perfil: apelido, bloquear, denunciar, compartilhar,
           copiar UID — nunca contra o UID 1 (nem abre para ele). */}
-      {showMenu && !isMe && tier !== 'dono' && (
+      {showMenu && !isMe && (
         <ProfileMenu
           contact={person}
           me={me}
@@ -2011,6 +1982,9 @@ export default function UserProfile({
             if (uid && isBlocked(uid)) onBack();
           }}
           onRemarkChange={() => setRemarkTick((t) => t + 1)}
+          following={following}
+          onToggleFollow={() => void toggleFollow()}
+          initialView={showMenu === 'report' ? 'report' : 'menu'}
         />
       )}
 
