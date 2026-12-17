@@ -40,6 +40,8 @@ import { cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining, localDate
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import { claimGoldOnServer, shopBuyOnServer, spendCrystalsOnServer, syncOwnedFromServer } from '../lib/walletServer';
 import EntryPoster from './EntryPoster';
+import { AdminBadges, SealBadge } from './AdminBadge';
+import { canonicalUid } from '../lib/staff';
 
 /** Prévia animada do efeito de entrada — lazy para as imagens/CSS dos
  * efeitos não pesarem no carregamento inicial. */
@@ -200,7 +202,7 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
         <p className="text-sm leading-relaxed text-faint/80">
           Crie sua família: o rank sobe com os presentes que você recebe e as
           tarefas diárias da família pagam ouros. Por enquanto ela começa só com
-          você e fica neste celular.
+          você e fica só neste aparelho.
         </p>
         <label className="mt-5 block text-xs font-medium text-faint/70">Nome da família</label>
         <input
@@ -221,7 +223,8 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
           Criar família
         </button>
         <p className="mt-3 text-xs leading-relaxed text-faint/60">
-          Por enquanto a família tem só você como membro. Convide amigos pelas salas.
+          Por enquanto a família tem só você como membro e fica só neste aparelho — ainda não dá para
+          convidar amigos para ela.
         </p>
       </PanelShell>
     );
@@ -237,11 +240,16 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
         <p className="mt-1 text-xs text-faint/60">
           Presentes recebidos: {giftsValue.toLocaleString('pt-BR')} cristais em valor
         </p>
+        <p className="mt-2 text-xs leading-relaxed text-faint/70">
+          Por enquanto só neste aparelho — a família ainda não aparece entre
+          aparelhos nem dá para convidar amigos para ela.
+        </p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-medium text-paper">Membros</p>
-        <p className="mt-2 text-sm text-mist">
-          {profile.name} (você) — UID {profile.uid}
+        <p className="mt-2 flex flex-wrap items-center gap-1.5 text-sm text-mist">
+          <span>{profile.name} (você) — UID {profile.uid}</span>
+          <AdminBadges uid={profile.uid} isAdmin={profile.isAdmin} size={14} />
         </p>
       </div>
       <FamilyExtras uid={profile.uid} />
@@ -361,6 +369,45 @@ function FamilyExtras({ uid }: { uid: string }) {
   );
 }
 
+/**
+ * Selo grande da equipe (20px, teto do SealBadge) + rótulo da faixa,
+ * derivado SÓ do UID canônico: UID 1 Dono do Fallou, 2–3 Super Admin,
+ * 4–10 Admin, 11–50 Moderador. Comum/UID não canônico: nada.
+ * `isAdmin={false}` explícito esconde, igual ao AdminBadges.
+ */
+export function StaffSealLarge({
+  uid,
+  isAdmin,
+  className = '',
+}: {
+  uid: string;
+  isAdmin?: boolean;
+  className?: string;
+}) {
+  const n = canonicalUid(uid);
+  if (n === null || n < 1 || n > 50 || isAdmin === false) return null;
+  const tier =
+    n === 1
+      ? { kind: 'dono' as const, label: 'Dono do Fallou', cls: 'bg-[#3b1470] text-[#f2d492] ring-[#c9a227]/70' }
+      : n <= 3
+        ? { kind: 'equipe' as const, label: 'Super Admin', cls: 'bg-[#4c1d95] text-[#ddd6fe] ring-[#8b5cf6]/60' }
+        : {
+            kind: 'staff' as const,
+            label: n <= 10 ? 'Admin' : 'Moderador',
+            cls: 'bg-[#1e3a5f] text-[#bfdbfe] ring-[#3b82f6]/50',
+          };
+  return (
+    <SealBadge
+      kind={tier.kind}
+      label={tier.label}
+      aria={`${tier.label} verificado`}
+      size={20}
+      labelClassName={tier.cls}
+      className={className}
+    />
+  );
+}
+
 /** Medalhas: conquistas reais medidas no app. */
 export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   const level = levelFromXp(profile.xp ?? 0).level;
@@ -378,11 +425,33 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
   ];
   const earnedCount = medals.filter((m) => m.earned).length;
   const starUntil = loadStarUntil();
+  // Selo real da equipe (Gabriel: selo em tudo), só UID canônico
+  // 1–50; usuário comum não vê este cartão. A explicação diz a faixa
+  // da pessoa e onde ela fica na hierarquia.
+  const uidNum = canonicalUid(profile.uid);
+  const isTeam = uidNum !== null && uidNum >= 1 && uidNum <= 50;
+  const faixaTexto =
+    uidNum === 1
+      ? 'Sua faixa: UID 1, dono do Fallou — acima de Super Admin (UID 2–3) e da equipe (UID 4–50).'
+      : uidNum !== null && uidNum <= 3
+        ? 'Sua faixa: UID 2–3, Super Admin com painel completo — abaixo só do dono (UID 1) e acima da equipe (UID 4–50).'
+        : uidNum !== null && uidNum <= 10
+          ? 'Sua faixa: UID 4–10, Admin da equipe — abaixo do dono (UID 1) e dos Super Admins (UID 2–3); Moderadores são UID 11–50.'
+          : 'Sua faixa: UID 11–50, Moderador da equipe — abaixo do dono (UID 1), dos Super Admins (UID 2–3) e dos Admins (UID 4–10).';
   return (
     <PanelShell title="Medalha" onClose={onClose} testId="medals-back">
       <p className="text-sm text-faint/80">
         {earnedCount} de {medals.length} medalhas conquistadas.
       </p>
+      {isTeam && (
+        <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10" data-testid="medals-staff-seal">
+          <StaffSealLarge uid={profile.uid} />
+          <p className="mt-2 text-xs leading-relaxed text-faint/80">
+            {faixaTexto} O selo vem do servidor pelo UID e ninguém compra
+            nem copia por nome ou bio.
+          </p>
+        </div>
+      )}
       <div className={`mt-4 flex items-center gap-3 rounded-2xl p-4 ring-1 ${starUntil ? 'bg-amber-500/10 ring-amber-400/50' : 'bg-panel ring-paper/10 opacity-70'}`}>
         <FallouStarMedal size={52} />
         <div className="min-w-0 flex-1">

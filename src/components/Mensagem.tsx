@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
@@ -53,9 +53,13 @@ import { AvatarBadge, Icon } from './icons';
 import { AdminBadges, OfficialBadge } from './AdminBadge';
 import { SkeletonList } from './Ux';
 import { formatLastSeen, useFriendPresence } from '../lib/presence';
+import { useToast } from '../lib/useToast';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
+import { DmBlockedBanner, DmCallButton, DmSafetyMenuButton } from './DmCallBlock';
+import { DmOwnerAntiImitationCard } from './DmGiftOwner';
+import { isDmPeerBlocked } from '../lib/dmCallBlock';
 import { PET_IMAGES } from '../assets/pets';
 import Pet from './Pet';
 import { PETS, type PetId } from '../lib/personality';
@@ -111,6 +115,62 @@ function dayLabel(at: number): string {
 }
 function clockTime(at: number): string {
   return new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
+/** Foto do canal Fallou Oficial (Gabriel, 2026-12-17): o pet
+ * institucional anterior — Carismático oficial, arte que já existe no
+ * app (`PET_IMAGES.carismatico`, a mesma dos stickers). O selo oficial
+ * NUNCA é o avatar: ele entra só pequeno, como etiqueta ao lado do
+ * nome (OfficialBadge), para canal não virar medalha ambulante. */
+const OFFICIAL_PET_AVATAR = PET_IMAGES.carismatico;
+
+/** Selo legível por faixa (correção do combinado A: 14px era borrão):
+ * dono no teto do SealBadge (20px), equipe/staff um degrau acima do
+ * antigo. A etiqueta de cargo (texto) acompanha sempre — quem lê o
+ * cargo é selo + etiqueta juntos, nunca só a arte pequena.
+ * INTEGRAÇÃO (dev presente/selo dono): selo maior que 20px e a cor da
+ * etiqueta do dono (hoje dourada em AdminBadge) são do componente
+ * deles; aqui só pedimos o tamanho — sem dourado novo neste arquivo. */
+function sealSizeForUid(uid: string): number {
+  return uid === '1' ? 20 : 18;
+}
+
+/** Conexão real do aparelho (offline honesto do combinado A): sem
+ * inventar presença nem "enviado" — a tela avisa e mostra o salvo. */
+function useOnline(): boolean {
+  const [online, setOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+  useEffect(() => {
+    const on = () => setOnline(true);
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+    };
+  }, []);
+  return online;
+}
+
+/** Foto do canal: img direta (o AvatarBadge só aceita URL https da
+ * nuvem e rejeitaria a arte embutida do pet). Quadrada de canal,
+ * preenchendo o espaço inteiro — pessoa continua redonda. */
+function OfficialPetAvatar({ size }: { size: number }) {
+  return (
+    <img
+      src={OFFICIAL_PET_AVATAR}
+      alt="Pet Carismático, foto do canal Fallou Oficial"
+      width={size}
+      height={size}
+      loading="lazy"
+      decoding="async"
+      draggable={false}
+      className="shrink-0 select-none rounded-2xl object-cover ring-2 ring-brand/60"
+      style={{ width: size, height: size }}
+    />
+  );
 }
 
 const OFFICIAL_WELCOME =
@@ -169,6 +229,8 @@ export default function Mensagem({
   // Seguir/deixar de seguir dentro do perfil aberto daqui precisa
   // atualizar as listas (antes elas só recarregavam ao trocar de aba).
   const [followTick, setFollowTick] = useState(0);
+  const online = useOnline();
+  const [toast, showToast] = useToast();
   const family = loadFamily();
 
   useEffect(() => {
@@ -202,6 +264,8 @@ export default function Mensagem({
       subtitle: last ? last.text : OFFICIAL_WELCOME,
       avatarName: 'Fallou',
       avatarColor: '#7c3aed',
+      // Foto do canal = pet institucional (Carismático), nunca o selo.
+      avatarUrl: OFFICIAL_PET_AVATAR,
       at: last?.at ?? 0,
     });
 
@@ -332,10 +396,17 @@ export default function Mensagem({
   const confirmDeleteAllDMs = async () => {
     if (deleting) return;
     setDeleting(true);
+    let ok = false;
     try {
-      await deleteAllMyDMs(profile.uid);
+      ok = await deleteAllMyDMs(profile.uid);
     } finally {
       setDeleting(false);
+    }
+    // Sem confirmação da nuvem: modal fica aberto e o toast explica
+    // — nada some fingindo exclusão.
+    if (!ok) {
+      showToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+      return;
     }
     setOpen(null);
     setShowDeleteConfirm(false);
@@ -389,11 +460,15 @@ export default function Mensagem({
   }, [openDmUid, loading]);
 
   const friends = useMemo(() => {
+    // Amigos = follow mútuo (S14, mesmo critério do FollowList):
+    // seguindo ∩ seguidores. Contato conhecido de sala/Planeta não
+    // é amigo só por ter aparecido neste aparelho.
     const follows = loadFollows();
     const blocked = loadBlockedUids();
+    const followerUids = new Set(follows.followers.map((c) => c.uid));
     const map = new Map<string, Contact>();
-    for (const c of [...follows.following, ...follows.followers, ...listKnownContacts()]) {
-      if (c.uid !== profile.uid && !blocked.has(c.uid)) map.set(c.uid, c);
+    for (const c of follows.following) {
+      if (c.uid !== profile.uid && !blocked.has(c.uid) && followerUids.has(c.uid)) map.set(c.uid, c);
     }
     return [...map.values()];
   }, [profile.uid, followTick]);
@@ -416,12 +491,12 @@ export default function Mensagem({
       <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-start justify-between gap-3 px-4 py-3">
           <div className="min-w-0">
-            <h1 className="text-xl font-bold leading-tight text-paper">Mensagem</h1>
+            <h1 className="text-xl font-bold leading-tight text-paper">Mensagens</h1>
             <p className="text-xs text-faint/60">Suas conversas e avisos do app</p>
           </div>
           <button
             onClick={() => setShowDeleteConfirm(true)}
-            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
             aria-label="Excluir conversas"
             title="Excluir conversas"
           >
@@ -440,7 +515,7 @@ export default function Mensagem({
               key={t.id}
               onClick={() => setTab(t.id)}
               data-testid={`msg-tab-${t.id}`}
-              className={`rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
+              className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
                 tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
               }`}
             >
@@ -450,6 +525,11 @@ export default function Mensagem({
         </div>
       </header>
 
+      {toast && (
+        <p role="status" className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl bg-inkdeep/95 px-4 py-3 text-center text-sm font-medium text-paper shadow-xl ring-1 ring-red-400/50">
+          {toast}
+        </p>
+      )}
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteConfirm(false)}>
           <div
@@ -480,15 +560,30 @@ export default function Mensagem({
       )}
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
+        {!online && (
+          <div role="status" className="mb-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-voicecyan/40">
+            <p className="text-sm font-semibold text-paper">Sem conexão agora</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-faint/80">
+              Mostrando as conversas salvas neste aparelho. Presença e mensagens novas
+              só voltam quando a conexão voltar — nada aqui finge estar ao vivo.
+            </p>
+            <button
+              onClick={() => setFollowTick((t) => t + 1)}
+              className="mt-2 min-h-11 rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95"
+            >
+              Tentar de novo
+            </button>
+          </div>
+        )}
         {loading && <SkeletonList rows={6} />}
         {!loading && tab === 'friends' && friends.length === 0 && (
           <div className="py-12 text-center">
             <div className="mx-auto flex justify-center">
               <Pet size={88} />
             </div>
-            <p className="mt-3 text-base font-semibold text-paper">Nenhum contato ainda</p>
+            <p className="mt-3 text-base font-semibold text-paper">Nenhum amigo ainda</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Conheça pessoas nas salas e no feed Momento — quem você seguir ou quem seguir você aparece aqui.
+              Amigo é quem segue você de volta: siga pessoas nas salas e no feed Momento e, quando seguirem você também, aparecem aqui.
             </p>
           </div>
         )}
@@ -521,10 +616,10 @@ export default function Mensagem({
                         <span className="block truncate font-bold text-paper">
                           {nameOf(c.uid, c.name)}
                         </span>
-                        <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
+                        <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={sealSizeForUid(c.uid)} />
                         <OfficialBadge uid={c.uid} />
                       </span>
-                      <span className="block truncate text-xs text-faint/70">
+                      <span className="block text-xs leading-relaxed text-faint/70 [overflow-wrap:anywhere]">
                         {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
                         {lastMsg
                           ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : dmPreviewText(lastMsg.text)}`
@@ -546,7 +641,7 @@ export default function Mensagem({
                         contact: c,
                       })
                     }
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
                     aria-label={`Conversar com ${c.name}`}
                   >
                     <Icon name="chat" size={18} />
@@ -557,32 +652,72 @@ export default function Mensagem({
           </div>
         ) : (
           <div className="ux-stagger">
-          {shown.map((t) => (
-            <button
+          {shown.map((t) => {
+            const isOfficial = t.kind === 'official';
+            const isOwner = t.kind === 'dm' && t.contact?.uid === '1';
+            return (
+            <div
               key={t.key}
-              onClick={() => openThread(t)}
-              className="tab-row flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left active:bg-paper/5"
-              data-testid={`msg-thread-${t.key}`}
+              className={
+                isOfficial
+                  ? // Cartão de canal fixo no topo (combinado A): alfinete +
+                    // FIXO + pet institucional de foto; selo oficial só
+                    // pequeno como etiqueta ao lado do nome, nunca avatar.
+                    'mb-2 flex w-full items-center gap-3 rounded-3xl bg-gradient-to-br from-brand/25 via-panel to-voicecyan/10 px-3 py-3 ring-1 ring-brand/50'
+                  : 'tab-row flex w-full items-center gap-3 rounded-2xl px-2 py-3'
+              }
             >
-              <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} />
+              <button
+                onClick={() => openThread(t)}
+                className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-80"
+                data-testid={`msg-thread-${t.key}`}
+              >
+              {isOfficial ? (
+                <OfficialPetAvatar size={52} />
+              ) : (
+                <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} />
+              )}
               <span className="min-w-0 flex-1">
-                <span className="flex items-center gap-2">
-                  <span className="truncate font-bold text-paper">
+                <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                  {/* Dono nunca trunca: nome inteiro quebra de linha se
+                      precisar; os demais cortam com reticências. */}
+                  <span className={isOwner ? 'font-bold text-paper [overflow-wrap:anywhere]' : 'truncate font-bold text-paper'}>
                     {t.kind === 'dm' && t.contact ? nameOf(t.contact.uid, t.title) : t.title}
                   </span>
                   {t.kind === 'dm' && t.contact && (
-                    <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={14} />
+                    <AdminBadges uid={t.contact.uid} isAdmin={t.contact.isAdmin} size={sealSizeForUid(t.contact.uid)} />
                   )}
-                  {t.kind === 'dm' && t.contact && <OfficialBadge uid={t.contact.uid} />}
+                  {t.kind === 'dm' && t.contact && <OfficialBadge uid={t.contact.uid} size={18} />}
                   {t.kind === 'room' && family && t.room?.hostUid === profile.uid && (
                     <span className="shrink-0 rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-semibold text-paper ring-1 ring-brand/40">
                       Família {family.name}
                     </span>
                   )}
-                  {t.kind === 'official' && <OfficialBadge />}
+                  {isOfficial && (
+                    <>
+                      <OfficialBadge size={18} />
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink/60 px-2 py-0.5 text-[11px] font-bold tracking-wide text-voicecyan ring-1 ring-voicecyan/50">
+                        <Icon name="pin" size={12} /> FIXO
+                      </span>
+                    </>
+                  )}
                 </span>
-                <span className={`block truncate text-sm ${(unread[t.key] ?? 0) > 0 ? 'font-semibold text-paper' : 'text-faint/70'}`}>{t.subtitle}</span>
+                {isOfficial && (
+                  <span className="block text-[11px] font-semibold uppercase tracking-wide text-faint/70">
+                    Canal da plataforma · só leitura
+                  </span>
+                )}
+                {/* Prévia inteira legível: até 2 linhas quebrando, em vez
+                    de uma linha truncada que esconde o sentido. */}
+                <span className={`block text-sm leading-snug [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden ${(unread[t.key] ?? 0) > 0 ? 'font-semibold text-paper' : 'text-faint/70'}`}>{t.subtitle}</span>
+                {t.kind === 'room' && t.room && online && typeof t.room.participants === 'number' && t.room.participants > 0 && (
+                  <span className="block text-xs text-voicecyan">
+                    {t.room.participants} {t.room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora
+                    {t.room.hasPassword ? ' · pede senha de 4 dígitos' : ''}
+                  </span>
+                )}
               </span>
+              </button>
               <span className="flex shrink-0 flex-col items-end gap-1">
                 <span className={`text-[11px] ${(unread[t.key] ?? 0) > 0 ? 'font-bold text-neonemerald' : 'text-faint/50'}`}>{formatThreadTime(t.at)}</span>
                 {(unread[t.key] ?? 0) > 0 && (
@@ -590,9 +725,20 @@ export default function Mensagem({
                     {unread[t.key]}
                   </span>
                 )}
+                {t.kind === 'room' && t.room && (
+                  <button
+                    onClick={() => onJoinRoom(t.room!, t.room!.hostUid === profile.uid)}
+                    data-testid={`msg-room-enter-${t.room.code}`}
+                    className="mt-1 flex min-h-11 items-center rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
+                    aria-label={`Entrar na sala ${t.title}`}
+                  >
+                    Entrar
+                  </button>
+                )}
               </span>
-            </button>
-          ))}
+            </div>
+            );
+          })}
           </div>
         )}
       </main>
@@ -696,13 +842,52 @@ function ThreadView({
   // campo do canal oficial nem aparece e /pn não abre nada. UID 1 é
   // completo na hora. Só confere no canal oficial (DM não espera rede).
   const panelAccess = useAdminPanelAccess(profile.uid, thread.kind === 'official');
+  const online = useOnline();
   const [voiceError, setVoiceError] = useState('');
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [showStickers, setShowStickers] = useState(false);
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
+  const [peerBlocked, setPeerBlocked] = useState(() => thread.kind === 'dm' && thread.contact ? isDmPeerBlocked(thread.contact.uid) : false);
+  const [dmNotice, setDmNotice] = useState('');
+  const [ownerCardDismissed, setOwnerCardDismissed] = useState(false);
   const [deletingOne, setDeletingOne] = useState(false);
+  const [deleteToast, showDeleteToast] = useToast();
+  // Rolagem da conversa (caça-bugs S1): abre no fim, mensagem nova
+  // entra visível; quem rolou para cima lendo histórico não é
+  // arrastado — ganha botão "mensagens novas" para descer.
+  const mainRef = useRef<HTMLElement | null>(null);
+  const stickToBottomRef = useRef(true);
+  const initialScrollDoneRef = useRef(false);
+  const lastMsgIdRef = useRef<string | null>(null);
+  const [unseenBelow, setUnseenBelow] = useState(0);
+  const scrollToBottom = (smooth = false) => {
+    const el = mainRef.current;
+    if (!el) return;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    stickToBottomRef.current = true;
+    setUnseenBelow(0);
+  };
+  useEffect(() => {
+    const last = messages[messages.length - 1];
+    if (!last) return;
+    const isNewLast = lastMsgIdRef.current !== last.id;
+    const firstLoad = !initialScrollDoneRef.current;
+    lastMsgIdRef.current = last.id;
+    const mine = last.fromUid === profile.uid;
+    // Histórico da nuvem fundindo (mesma última, mais mensagens
+    // acima) também desce se eu estava no fim — senão o fim foge.
+    if (!isNewLast && !firstLoad && !stickToBottomRef.current) return;
+    if (firstLoad || stickToBottomRef.current || mine) {
+      initialScrollDoneRef.current = true;
+      // Depois do paint (histórico da nuvem/fotos mudam a altura).
+      requestAnimationFrame(() => scrollToBottom(false));
+    } else if (isNewLast) {
+      setUnseenBelow((n) => n + 1);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [messages]);
 
   // Conversa aberta: registra a chave para o contador de não lidas e
   // o toast global não tratarem como nova o que está sendo lido agora.
@@ -722,10 +907,16 @@ function ThreadView({
   const confirmDeleteOneDm = async () => {
     if (deletingOne || thread.kind !== 'dm' || !thread.contact) return;
     setDeletingOne(true);
+    let ok = false;
     try {
-      await deleteDmWith(profile.uid, thread.contact.uid);
+      ok = await deleteDmWith(profile.uid, thread.contact.uid);
     } finally {
       setDeletingOne(false);
+    }
+    // Nuvem recusou: conversa e confirmação ficam, toast avisa.
+    if (!ok) {
+      showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+      return;
     }
     setShowDeleteOneConfirm(false);
     onThreadDeleted?.();
@@ -866,7 +1057,7 @@ function ThreadView({
             );
           if (existing) {
             byId.delete(existing.id);
-            byId.set(m.id, { ...existing, id: m.id, status: m.status ?? existing.status });
+            byId.set(m.id, { ...existing, id: m.id, status: m.status ?? existing.status, readAt: m.readAt ?? existing.readAt });
           } else {
             byId.set(m.id, {
               id: m.id,
@@ -877,6 +1068,7 @@ function ThreadView({
               audioDuration: m.audioDuration,
               at: m.at,
               status: m.status,
+              readAt: m.readAt,
             });
           }
         }
@@ -1073,7 +1265,7 @@ function ThreadView({
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Voltar"
           >
             <Icon name="chevronLeft" size={20} />
@@ -1083,64 +1275,80 @@ function ThreadView({
             className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
           >
             <span className="relative shrink-0">
-              <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact ? sanitizeFrameForUid(thread.contact.uid, thread.contact.frameId, { petId: thread.contact.petId }) : undefined} />
-              <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />
+              {thread.kind === 'official' ? (
+                <OfficialPetAvatar size={44} />
+              ) : (
+                <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact ? sanitizeFrameForUid(thread.contact.uid, thread.contact.frameId, { petId: thread.contact.petId }) : undefined} />
+              )}
+              {online && <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />}
             </span>
             <span className="min-w-0">
-              <span className="flex items-center gap-1.5 font-medium text-paper">
-                <span className="block truncate">
+              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-medium text-paper">
+                {/* Dono (UID 1) sem truncar, igual na lista. */}
+                <span className={thread.contact?.uid === '1' ? 'block [overflow-wrap:anywhere]' : 'block truncate'}>
                   {thread.kind === 'dm' && thread.contact
                     ? displayName(thread.contact.uid, thread.title)
                     : thread.title}
                 </span>
                 {thread.kind === 'dm' && thread.contact && (
-                  <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={14} />
+                  <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={sealSizeForUid(thread.contact.uid)} />
                 )}
-                {thread.kind === 'official' ? <OfficialBadge /> : thread.contact && <OfficialBadge uid={thread.contact.uid} />}
+                {thread.kind === 'official' ? <OfficialBadge size={18} /> : thread.contact && <OfficialBadge uid={thread.contact.uid} size={18} />}
               </span>
-              {presenceText ? (
+              {!online && thread.kind === 'dm' ? (
+                <span className="block text-xs text-faint/60">Sem conexão — presença indisponível</span>
+              ) : presenceText ? (
                 <PresenceLabel lastSeenAt={presence.lastSeenAt} now={presence.now} />
               ) : (
                 <span className="block text-xs text-faint/60">
-                  {thread.kind === 'room' ? 'Chat da sala' : thread.kind === 'official' ? 'Canal oficial' : `UID ${thread.contact?.uid ?? ''}`}
+                  {thread.kind === 'room'
+                    ? 'Chat da sala'
+                    : thread.kind === 'official'
+                      ? 'Canal da plataforma · só leitura'
+                      : thread.contact?.uid === '1'
+                        ? 'Dono do Fallou'
+                        : `UID ${thread.contact?.uid ?? ''}`}
                 </span>
               )}
             </span>
           </button>
+          {/* INTEGRAÇÃO (dev chamada/bloqueio): o botão de ligação 1 a 1
+              atual fica aqui; menu bloquear/denunciar entra ao lado dele
+              (nunca no canal oficial, nunca contra o UID 1). Nao
+              duplicar chamada em outro ponto do cabeçalho. */}
           {/* Ligação 1 a 1 (item 8): só na DM — na sala a voz é do palco. */}
           {thread.kind === 'dm' && thread.contact && (
-            <button
-              onClick={() =>
-                void import('../lib/call').then((m) => m.requestCall({
-                  uid: thread.contact!.uid,
-                  name: thread.contact!.name,
-                  color: thread.contact!.color,
-                  avatarUrl: thread.contact!.avatarUrl,
-                }))
-              }
-              data-testid="dm-call-btn"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
-              aria-label={`Ligar para ${thread.title}`}
-            >
-              <Icon name="phone" size={18} />
-            </button>
-          )}
-          {/* Excluir SÓ esta conversa (DM): lixeira no cabeçalho da conversa. */}
-          {thread.kind === 'dm' && thread.contact && (
-            <button
-              onClick={() => setShowDeleteOneConfirm(true)}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
-              aria-label="Excluir esta conversa"
-              title="Excluir esta conversa"
-            >
-              <Icon name="trash" size={18} />
-            </button>
+            <>
+              <DmCallButton myUid={profile.uid} peer={thread.contact} blocked={peerBlocked} onNotice={setDmNotice} />
+              <DmSafetyMenuButton myUid={profile.uid} peer={thread.contact} blocked={peerBlocked} onBlockedChange={setPeerBlocked} onNotice={setDmNotice} onOpenProfile={() => thread.contact && onOpenUser(thread.contact)} onDeleteConversation={() => setShowDeleteOneConfirm(true)} />
+            </>
           )}
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4"
+      <main ref={mainRef} data-testid="dm-thread-scroll"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const nearBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 140;
+          stickToBottomRef.current = nearBottom;
+          if (nearBottom) setUnseenBelow(0);
+        }}
+        className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4"
         style={{ background: 'radial-gradient(circle at 15% 10%, rgba(139,92,246,0.10), transparent 45%), radial-gradient(circle at 85% 90%, rgba(6,182,212,0.08), transparent 45%)' }}>
+        {!online && (
+          <div role="status" className="mb-3 rounded-2xl bg-panel px-4 py-3 text-center ring-1 ring-voicecyan/40">
+            <p className="text-sm font-semibold text-paper">Sem conexão agora</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-faint/80">
+              Você está vendo o histórico salvo neste aparelho. Mensagem enviada agora
+              fica marcada como não enviada até a conexão voltar.
+            </p>
+          </div>
+        )}
+        {/* INTEGRAÇÃO (dev presente/selo dono): cartão anti-imitação do
+            dono e cena de presente entram aqui/no balão, usando o selo
+            grande deles; o núcleo já garante nome inteiro + selo com
+            etiqueta de cargo no cabeçalho e na lista. */}
+        {thread.kind === 'dm' && thread.contact?.uid === '1' && !ownerCardDismissed && (<div className="mb-3"><DmOwnerAntiImitationCard uid={thread.contact.uid} ownerName={thread.title} onDismiss={() => setOwnerCardDismissed(true)} /></div>)}
         {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando histórico...</p>}
         {!loading && messages.length === 0 && (
           <div className="py-12 text-center">
@@ -1200,7 +1408,9 @@ function ThreadView({
                     {clockTime(m.at)}
                     {mine && thread.kind === 'dm' && m.status === 'sending' && <span aria-label="Enviando">…</span>}
                     {mine && thread.kind === 'dm' && m.status === 'sent' && !m.readAt && (
-                      <span className="flex" aria-label="Enviado"><Icon name="check" size={13} /><span className="-ml-2"><Icon name="check" size={13} /></span></span>
+                      // Um check só: 'sent' é a nuvem confirmando o
+                      // envio, não entrega no aparelho do outro (S4).
+                      <span className="flex" aria-label="Enviado"><Icon name="check" size={13} /></span>
                     )}
                     {mine && thread.kind === 'dm' && m.readAt && (
                       <span className="flex text-voicecyan" aria-label="Lido"><Icon name="check" size={13} /><span className="-ml-2"><Icon name="check" size={13} /></span></span>
@@ -1222,6 +1432,16 @@ function ThreadView({
         </div>
       </main>
 
+      {unseenBelow > 0 && (
+        <button
+          onClick={() => scrollToBottom(true)}
+          data-testid="dm-new-messages-btn"
+          className="absolute bottom-28 left-1/2 z-10 -translate-x-1/2 rounded-full bg-brand px-4 py-2 text-xs font-semibold text-paper shadow-lg ring-1 ring-paper/25 active:scale-95"
+        >
+          {unseenBelow === 1 ? '1 mensagem nova' : `${unseenBelow} mensagens novas`} — tocar para ver
+        </button>
+      )}
+      {dmNotice && <p role="status" className="mx-auto w-full max-w-3xl px-4 py-2 text-center text-sm font-medium text-paper bg-panel ring-1 ring-paper/15">{dmNotice}</p>}
       <footer className="border-t border-paper/10 bg-ink/95 pb-6">
         {voiceError && (
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs text-red-300">{voiceError}</p>
@@ -1248,8 +1468,16 @@ function ThreadView({
             </div>
           </div>
         )}
-        <div className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-3">
-          {thread.kind === 'dm' ? (
+        {/* Composer 360px (combinado A): microfone 44 + stickers 44 +
+            campo flexível + enviar 48, todos sempre visíveis com o
+            teclado aberto; o campo encolhe, os botões não somem.
+            INTEGRAÇÃO (dev presente/selo dono): botão de presente entra
+            nesta fileira trocando o espaço dos stickers ou ao lado dele
+            mantendo 44px — sem expulsar microfone nem enviar. */}
+        <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-3">
+          {thread.kind === 'dm' && peerBlocked && thread.contact ? (
+            <DmBlockedBanner myUid={profile.uid} peer={thread.contact} onBlockedChange={setPeerBlocked} onNotice={setDmNotice} />
+          ) : thread.kind === 'dm' ? (
             <>
               <VoiceRecorder onSend={sendVoiceDm} disabled={uploadingVoice} onActiveChange={setVoiceActive} />
               {!voiceActive && (
@@ -1267,14 +1495,14 @@ function ThreadView({
                     value={text}
                     onChange={(e) => setText(e.target.value.slice(0, 500))}
                     placeholder="Escreva uma mensagem..."
-                    className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                    className="min-h-11 min-w-0 flex-1 rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') send();
                     }}
                   />
                   <button
                     onClick={send}
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
                     aria-label="Enviar"
                   >
                     <Icon name="send" size={18} />
@@ -1285,7 +1513,7 @@ function ThreadView({
           ) : thread.kind === 'room' && thread.room ? (
             <button
               onClick={() => onJoinRoom(thread.room!, thread.room!.hostUid === profile.uid)}
-              className="w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+              className="min-h-11 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
               Entrar na sala para conversar
             </button>
@@ -1301,7 +1529,7 @@ function ThreadView({
                       ? `Anunciar como [${signedRole}] ${profile.name}... (/pn abre o painel)`
                       : 'Digite /pn para abrir o painel'
                 }
-                className="w-full rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                className="min-h-11 min-w-0 flex-1 rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') send();
                 }}
@@ -1323,6 +1551,11 @@ function ThreadView({
         </div>
       </footer>
 
+      {deleteToast && (
+        <p role="status" className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl bg-inkdeep/95 px-4 py-3 text-center text-sm font-medium text-paper shadow-xl ring-1 ring-red-400/50">
+          {deleteToast}
+        </p>
+      )}
       {showDeleteOneConfirm && thread.kind === 'dm' && thread.contact && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteOneConfirm(false)}>
           <div

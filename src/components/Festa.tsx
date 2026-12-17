@@ -10,7 +10,7 @@ import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
 import { SkeletonGrid } from './Ux';
-import { AdminBadges } from './AdminBadge';
+import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
 // O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
 // paga esse peso (otimização do bundle, fatia B).
@@ -600,7 +600,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                     </span>
                     <span className="flex items-center gap-1">
                       Host: {featured.hostName}
-                      <AdminBadges uid={featured.hostUid ?? ''} size={12} />
+                      <AdminBadges uid={featured.hostUid ?? ''} size={14} />
+                      {featured.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
                     </span>
                     <span className="flex items-center gap-1 text-voicecyan">
                       <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
@@ -665,7 +666,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                         </span>
                         <span className="flex items-center gap-1 text-[11px] text-faint/60">
                           Host: {room.hostName}
-                          <AdminBadges uid={room.hostUid ?? ''} size={12} />
+                          <AdminBadges uid={room.hostUid ?? ''} size={14} />
+                          {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
                         </span>
                       </p>
                       <p className="mt-1 text-[11px] text-faint/50">Código: {room.code}</p>

@@ -8,8 +8,8 @@ export type TabId = 'planeta' | 'festa' | 'momento' | 'mensagem' | 'eu';
 const TABS: { id: TabId; label: string; icon: IconName; testId: string }[] = [
   { id: 'planeta', label: 'Planeta', icon: 'globe', testId: 'nav-planeta' },
   { id: 'festa', label: 'Festa', icon: 'music', testId: 'nav-festa' },
-  { id: 'momento', label: 'Momento', icon: 'camera', testId: 'nav-momento' },
-  { id: 'mensagem', label: 'Mensagem', icon: 'chat', testId: 'nav-mensagem' },
+  { id: 'momento', label: 'Momentos', icon: 'camera', testId: 'nav-momento' },
+  { id: 'mensagem', label: 'Mensagens', icon: 'chat', testId: 'nav-mensagem' },
   { id: 'eu', label: 'Eu', icon: 'user', testId: 'nav-eu' },
 ];
 
