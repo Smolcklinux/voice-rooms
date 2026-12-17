@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GIFT_CATALOG } from '../src/lib/gifts';
+import { GIFT_CATALOG } from '../src/lib/gifts.js';
 
 export default function handler(req: VercelRequest, res: VercelResponse) {
   // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).

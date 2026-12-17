@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import webpush from 'web-push';
-import { clientIp, rateLimited, requireActor } from './_server';
+import * as webpush from 'web-push';
+import { clientIp, rateLimited, requireActor } from './_server.js';
 
 // Push autenticado (Lote 6 — V21; validador lote4 S21 e lote5 #23).
 // - accessToken obrigatório; ator/nome saem do perfil da sessão.

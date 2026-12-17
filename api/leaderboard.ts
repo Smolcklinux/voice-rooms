@@ -4,7 +4,7 @@ import {
   clientIp,
   rateLimited,
   requireActor,
-} from './_server';
+} from './_server.js';
 
 // Placar de presentes a partir do banco (Lote 6 — V30).
 // - POST exige sessão e prova de presente gravado: giftLogId de

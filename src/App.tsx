@@ -1,5 +1,4 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
-import { beginDmCallStageGuard, endDmCallStageGuard } from './lib/dmCallBlock';
 import type { Profile, RoomInfo } from './lib/types';
 import {
   getLegacyGuestName,
@@ -19,35 +18,21 @@ import { KEYS, store } from './lib/store';
 import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
-import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
+import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
-import type { CallTarget, MediaConnection } from './lib/call';
-// Perf: PeerJS (chamada 1 a 1) só carrega depois do login, fora do
-// JavaScript inicial.
-type CallModule = typeof import('./lib/call');
-let callModulePromise: Promise<CallModule> | null = null;
-function loadCallModule(): Promise<CallModule> {
-  callModulePromise ??= import('./lib/call');
-  return callModulePromise;
-}
-import { formatVoiceDuration } from './components/VoicePlayer';
-// Chamada 1 a 1 só carrega quando há chamada (pré-carregada no idle).
-const CallOverlay = lazy(() => import('./components/CallOverlay'));
 import RoomInviteModal from './components/RoomInviteModal';
 import RoomPasswordGate from './components/RoomPasswordGate';
 import { canOpenRoomFromBalloon, needsRoomPassword } from './lib/roomPassword';
 import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
 import GlobalAnnouncementBubble from './components/GlobalAnnouncementBubble';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
-import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import { isAppOwner } from './lib/staff';
 import { isBlacklisted } from './lib/roomModeration';
-import { cleanText, isValidUid, safeColor, safeImageUrl } from './lib/wireGuard';
 import { isProfileIncomplete } from './lib/profile';
 import { claimWelcomeChestOnServer, closeWelcomeChest, reconcileWelcomeChest, registerLocalWelcomeClaim } from './lib/welcome';
 import type { PetId } from './lib/personality';
@@ -114,7 +99,7 @@ function BootFallback({ text }: { text: string }) {
 }
 
 /**
- * Espera visível de tela lazy aberta por toque (baú, chamada, perfil):
+ * Espera visível de tela lazy aberta por toque (baú, perfil):
  * sem isto o toque parece morto enquanto o pedaço do app baixa.
  * Spinner discreto (estrutura quieta), sem cobrir presente grande:
  * z-[65] fica abaixo do vídeo de presente (z-[70]) e do balão (z-[90]).
@@ -514,7 +499,6 @@ export default function App() {
         () => import('./components/Momento'),
         () => import('./components/EuTab'),
         () => import('./components/Celebration'),
-        () => import('./components/CallOverlay'),
       ];
       chunks.forEach((load, i) => {
         timers.push(
@@ -863,6 +847,17 @@ export default function App() {
   };
 
   const joinRoomGate = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
+    // Banimento só da sala (074): sala suspensa não abre para ninguém,
+    // nem o dono — mas o usuário dono continua normal no resto do app.
+    // UID 1 entra para fiscalizar.
+    if (!isAppOwner(profile?.uid) && room.roomBannedUntil &&
+        (room.roomBannedUntil === 'infinity' || Date.parse(room.roomBannedUntil) > Date.now())) {
+      setJoinNotice(room.roomBanReason
+        ? `Esta sala está suspensa: ${room.roomBanReason}`
+        : 'Esta sala está suspensa pela moderação.');
+      window.setTimeout(() => setJoinNotice(''), 4000);
+      return;
+    }
     // Senha da sala (4 dígitos do dono): vale para qualquer usuário
     // comum, por qualquer caminho (Festa, Planeta, código, convite,
     // balão, perfil) — todos passam por aqui. Dono e UID 1 entram
@@ -1015,392 +1010,14 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  /* ---------------- chamada de voz 1 a 1 (item 8) ---------------- */
-  const [callUi, setCallUi] = useState<CallUiState>({
-    status: 'idle',
-    peerUid: '',
-    peerName: '',
-    peerColor: '',
-    incoming: false,
-    muted: false,
-    speaker: true,
-    seconds: 0,
-  });
-  const callUiRef = useRef(callUi);
+  // Vigia de versão nova: dentro de sala, atualização automática espera sair.
   useEffect(() => {
-    callUiRef.current = callUi;
-  }, [callUi]);
-  // Vigia de versão nova: dentro de sala ou em chamada, a atualização
-  // automática espera a pessoa sair (ninguém cai da voz no meio).
-  useEffect(() => {
-    document.body.dataset.fallouBusy =
-      view.kind === 'room' || callUi.status !== 'idle' ? '1' : '0';
-  }, [view.kind, callUi.status]);
-  const callPeerRef = useRef<ReturnType<CallModule['createCallPeer']> | null>(null);
-  const callConnRef = useRef<MediaConnection | null>(null);
-  const callStreamRef = useRef<MediaStream | null>(null);
-  const callTimeoutRef = useRef<number | null>(null);
-  const callRingingRef = useRef<number | null>(null);
-  const callDurationRef = useRef<number | null>(null);
-  // Item 80: prazo único da chamada tocando (quem liga e quem recebe
-  // usam o mesmo, senão um lado desiste antes do prazo do outro).
-  const CALL_RING_SECONDS = 45;
-  const ringtoneRef = useRef<ReturnType<CallModule['createRingtone']> | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
-
-  const clearCallTimeout = () => {
-    if (callTimeoutRef.current !== null) {
-      window.clearTimeout(callTimeoutRef.current);
-      callTimeoutRef.current = null;
-    }
-    if (callRingingRef.current !== null) {
-      window.clearInterval(callRingingRef.current);
-      callRingingRef.current = null;
-    }
-  };
-  const clearCallDuration = () => {
-    if (callDurationRef.current !== null) {
-      window.clearInterval(callDurationRef.current);
-      callDurationRef.current = null;
-    }
-  };
-  const stopCallMedia = () => {
-    callStreamRef.current?.getTracks().forEach((t) => t.stop());
-    callStreamRef.current = null;
-    if (remoteAudioRef.current) remoteAudioRef.current.srcObject = null;
-  };
-  const startDurationTimer = () => {
-    clearCallDuration();
-    callDurationRef.current = window.setInterval(() => {
-      setCallUi((cur) => (cur.status === 'in-call' ? { ...cur, seconds: cur.seconds + 1 } : cur));
-    }, 1000);
-  };
-  const showCallNotice = (msg: string) => {
-    setJoinNotice(msg);
-    window.setTimeout(() => setJoinNotice(''), 3000);
-  };
-
-  type CallEndReason = 'ended' | 'declined' | 'no-answer' | 'offline' | 'missed' | 'ringing-expired' | 'mic-denied';
-  const endCall = (reason: CallEndReason, target?: CallTarget) => {
-    void endDmCallStageGuard();
-    const cur = callUiRef.current;
-    if (cur.status === 'idle') return;
-    const me = profileRef.current;
-    const peer: CallTarget = target ?? {
-      uid: cur.peerUid,
-      name: cur.peerName,
-      color: cur.peerColor,
-      avatarUrl: cur.peerAvatarUrl,
-    };
-    // Marca encerrada antes de fechar a conexão: o 'close' que vem depois não faz nada.
-    setCallUi({
-      status: 'idle',
-      peerUid: '',
-      peerName: '',
-      peerColor: '',
-      incoming: false,
-      muted: false,
-      speaker: true,
-      seconds: 0,
-    });
-    clearCallTimeout();
-    clearCallDuration();
-    ringtoneRef.current?.stop();
-    const conn = callConnRef.current;
-    callConnRef.current = null;
-    try {
-      conn?.close();
-    } catch {
-      // ignora
-    }
-    stopCallMedia();
-    if (!me) return;
-    if (reason === 'no-answer') {
-      showCallNotice('Sem resposta.');
-      recordCallNote(peer.uid, 'Chamada não atendida', me.uid);
-    } else if (reason === 'declined' && !cur.incoming) {
-      showCallNotice('A chamada foi recusada.');
-      recordCallNote(peer.uid, 'Chamada recusada', me.uid);
-    } else if (reason === 'offline') {
-      showCallNotice('Usuário offline.');
-    } else if (reason === 'ringing-expired' && cur.incoming) {
-      // Item 80: expiração visível, não só registro silencioso.
-      showCallNotice(`Chamada de ${peer.name} expirou — ficou como perdida.`);
-      recordCallNote(peer.uid, 'Chamada perdida', peer.uid);
-    } else if (reason === 'missed' && cur.incoming) {
-      recordCallNote(peer.uid, 'Chamada perdida', peer.uid);
-    } else if (reason === 'ended' && cur.status === 'in-call') {
-      recordCallNote(peer.uid, `Chamada de voz • ${formatVoiceDuration(cur.seconds)}`, me.uid);
-    } else if (reason === 'mic-denied') {
-      showCallNotice('Não consegui acessar o microfone.');
-    }
-  };
-
-  /** Ligar para um usuário (botão na DM e no perfil). */
-  const startCall = async (target: CallTarget) => {
-    const me = profileRef.current;
-    if (!me) return;
-    if (callUiRef.current.status !== 'idle') {
-      showCallNotice('Você já está em uma chamada.');
-      return;
-    }
-    if (target.uid === me.uid) return;
-    // Leitura fresca do status (sem narrowing do TS no guard acima).
-    const isCalling = () => callUiRef.current.status === 'calling';
-    setCallUi({
-      status: 'calling',
-      peerUid: target.uid,
-      peerName: target.name,
-      peerColor: target.color,
-      peerAvatarUrl: target.avatarUrl,
-      incoming: false,
-      muted: false,
-      speaker: true,
-      seconds: 0,
-    });
-    // Timeout desde o clique: buscar peer, pedir microfone e conectar
-    // contam nos 45 s — nada de esperar minutos com "Chamando...".
-    clearCallTimeout();
-    callTimeoutRef.current = window.setTimeout(() => {
-      if (callUiRef.current.status === 'calling') endCall('no-answer', target);
-    }, CALL_RING_SECONDS * 1000);
-    // Sem peer na nuvem = o outro lado não está com o app aberto (ou sem Supabase).
-    const peerId = await getPeerIdOnCloud(target.uid);
-    if (!peerId || !isCalling()) {
-      if (isCalling()) endCall('offline', target);
-      return;
-    }
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      if (isCalling()) endCall('mic-denied', target);
-      return;
-    }
-    if (!isCalling()) {
-      stream.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    callStreamRef.current = stream;
-    const peer = callPeerRef.current;
-    if (!peer) {
-      if (isCalling()) endCall('offline', target);
-      return;
-    }
-    let conn: MediaConnection;
-    try {
-      conn = peer.call(peerId, stream, {
-        metadata: {
-          fromUid: me.uid,
-          fromName: me.name,
-          fromColor: me.color,
-          fromAvatarUrl: me.avatarUrl,
-        },
-      });
-    } catch {
-      if (isCalling()) endCall('offline', target);
-      return;
-    }
-    callConnRef.current = conn;
-    ringtoneRef.current?.start();
-    conn.on('stream', (remote) => {
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remote;
-        void remoteAudioRef.current.play().catch(() => undefined);
-      }
-      ringtoneRef.current?.stop();
-      clearCallTimeout();
-      setCallUi((cur) => (cur.status === 'calling' ? { ...cur, status: 'in-call' } : cur));
-      startDurationTimer();
-    });
-    conn.on('close', () => {
-      const cur = callUiRef.current;
-      if (cur.status === 'calling') endCall('declined', target);
-      else if (cur.status === 'in-call') endCall('ended', target);
-    });
-    conn.on('error', () => {
-      const cur = callUiRef.current;
-      if (cur.status === 'calling') endCall('offline', target);
-      else if (cur.status === 'in-call') endCall('ended', target);
-    });
-  };
-
-  /** Chamada chegando: toca e mostra aceite/recusa (recusa automática se ocupado ou bloqueado). */
-  const handleIncomingCall = (call: MediaConnection) => {
-    const meta = (call.metadata ?? {}) as {
-      fromUid?: string;
-      fromName?: string;
-      fromColor?: string;
-      fromAvatarUrl?: string;
-      callRefused?: unknown;
-    };
-    // B9: chamada já recusada pelo call.ts (forja com meu UID ou
-    // anti-spam de toque) chega aqui com a flag no metadata e a
-    // conexão fechada — ignora por completo, sem tela de ringing,
-    // sem ringtone e sem registro de perdida.
-    if (meta.callRefused === true) return;
-    // Identidade vem do peerId real da conexão
-    // (fallou-call-<uid>-<aleatório>), não do metadata alegado — sem
-    // isso qualquer um ligava como UID 1.
-    const peerUid = String(call.peer ?? '').match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/)?.[1] ?? '';
-    const fromUid = isValidUid(peerUid) && meta.fromUid === peerUid ? peerUid : '';
-    const meUid = profileRef.current?.uid;
-    const dndOn = meUid ? localStorage.getItem(`fallou.dnd:${meUid}`) === '1' : false;
-    if (fromUid && dndOn && callUiRef.current.status === 'idle' && !isBlocked(fromUid)) {
-      // Não perturbe: a chamada não toca nem abre tela; fica registrada
-      // como perdida na DM para a pessoa ver depois.
-      try {
-        call.close();
-      } catch {
-        // ignora
-      }
-      recordCallNote(fromUid, 'Chamada perdida (não perturbe)', fromUid);
-      return;
-    }
-    if (!fromUid || callUiRef.current.status !== 'idle' || isBlocked(fromUid)) {
-      try {
-        call.close();
-      } catch {
-        // ignora
-      }
-      return;
-    }
-    callConnRef.current = call;
-    setCallUi({
-      status: 'ringing',
-      peerUid: fromUid,
-      peerName: cleanText(meta.fromName, 20, 'Alguém'),
-      peerColor: safeColor(meta.fromColor),
-      peerAvatarUrl: safeImageUrl(meta.fromAvatarUrl),
-      incoming: true,
-      muted: false,
-      speaker: true,
-      seconds: 0,
-      ringingLeft: CALL_RING_SECONDS,
-    });
-    ringtoneRef.current?.start();
-    // Item 80: contagem visível do prazo para atender; ao zerar, a
-    // chamada expira com aviso e fica registrada como perdida.
-    const ringingEndsAt = Date.now() + CALL_RING_SECONDS * 1000;
-    clearCallTimeout();
-    callRingingRef.current = window.setInterval(() => {
-      if (callUiRef.current.status !== 'ringing') return;
-      const left = Math.max(0, Math.ceil((ringingEndsAt - Date.now()) / 1000));
-      setCallUi((cur) => (cur.status === 'ringing' && cur.ringingLeft !== left ? { ...cur, ringingLeft: left } : cur));
-    }, 500);
-    callTimeoutRef.current = window.setTimeout(() => {
-      if (callUiRef.current.status === 'ringing') endCall('ringing-expired');
-    }, CALL_RING_SECONDS * 1000);
-    call.on('close', () => {
-      const cur = callUiRef.current;
-      if (cur.status === 'ringing') endCall('missed');
-      else if (cur.status === 'in-call') endCall('ended');
-    });
-    call.on('error', () => {
-      if (callUiRef.current.status !== 'idle') endCall('ended');
-    });
-  };
-
-  const acceptingCallRef = useRef(false);
-  const acceptCall = async () => {
-    void beginDmCallStageGuard();
-    const conn = callConnRef.current;
-    if (!conn || callUiRef.current.status !== 'ringing' || acceptingCallRef.current) return;
-    acceptingCallRef.current = true;
-    let stream: MediaStream;
-    try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-    } catch {
-      acceptingCallRef.current = false;
-      endCall('mic-denied');
-      return;
-    }
-    acceptingCallRef.current = false;
-    if (callUiRef.current.status !== 'ringing' || callConnRef.current !== conn) {
-      stream.getTracks().forEach((t) => t.stop());
-      return;
-    }
-    callStreamRef.current = stream;
-    ringtoneRef.current?.stop();
-    clearCallTimeout();
-    conn.on('stream', (remote) => {
-      if (remoteAudioRef.current) {
-        remoteAudioRef.current.srcObject = remote;
-        void remoteAudioRef.current.play().catch(() => undefined);
-      }
-      setCallUi((cur) => (cur.status === 'ringing' ? { ...cur, status: 'in-call', ringingLeft: undefined } : cur));
-      startDurationTimer();
-    });
-    conn.answer(stream);
-  };
-
-  const toggleCallMute = () => {
-    const track = callStreamRef.current?.getAudioTracks()[0];
-    if (track) track.enabled = !track.enabled;
-    setCallUi((cur) => ({ ...cur, muted: !(track?.enabled ?? true) }));
-  };
-
-  const toggleCallSpeaker = () => {
-    const next = !callUiRef.current.speaker;
-    if (remoteAudioRef.current) remoteAudioRef.current.volume = next ? 1 : 0.25;
-    setCallUi((cur) => ({ ...cur, speaker: next }));
-  };
-
-  // Kick do banimento: se cair na tela de banido no meio de uma chamada
-  // 1 a 1, encerra a chamada também (a sala já desmonta sozinha).
-  useEffect(() => {
-    if (!profile && callUiRef.current.status !== 'idle') endCall('ended');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile]);
-  useEffect(() => {
-    if (banInfo && callUiRef.current.status !== 'idle') endCall('ended');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [banInfo]);
-
-  // Peer persistente de chamadas 1 a 1: criado ao logar, destruído ao sair.
-  useEffect(() => {
-    if (!profile) return;
-    let stopped = false;
-    let peer: ReturnType<CallModule['createCallPeer']> | null = null;
-    let mod: CallModule | null = null;
-    void loadCallModule().then((loaded) => {
-      if (stopped) return;
-      mod = loaded;
-      if (!ringtoneRef.current) ringtoneRef.current = loaded.createRingtone();
-      loaded.setCallRequestHandler((c) => void startCall(c));
-      peer = loaded.createCallPeer(profile.uid);
-      callPeerRef.current = peer;
-      peer.on('open', (id: string) => {
-        // Id aleatório por sessão: grava o id REAL aberto, para quem
-        // ligar descobrir pela nuvem (nunca um id previsível novo).
-        void setMyPeerId(profile.uid, id);
-      });
-      peer.on('call', (call) => handleIncomingCall(call));
-      peer.on('error', (err) => {
-        if (err?.type === 'peer-unavailable' && callUiRef.current.status === 'calling') {
-          endCall('offline');
-        }
-      });
-    });
-    return () => {
-      stopped = true;
-      mod?.setCallRequestHandler(null);
-      try {
-        peer?.destroy();
-      } catch {
-        // ignora
-      }
-      callPeerRef.current = null;
-    };
-    // só ao entrar/sair da conta
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [profile?.uid]);
+    document.body.dataset.fallouBusy = view.kind === 'room' ? '1' : '0';
+  }, [view.kind]);
 
   /* ---------------- voltar do celular (pilha única, backStack.ts) ----------------
    * Raiz é o Planeta: voltar nele sai do app; outra aba volta ao Planeta.
-   * Sala, senha, convite, baú e celebração são camadas acima da aba.
-   * Chamada tocando/chamando: voltar recusa/cancela; em chamada, veta —
-   * ninguém cai da ligação por um voltar sem querer (desligar é o botão). */
+   * Sala, senha, convite, baú e celebração são camadas acima da aba. */
   const inAppProper =
     !!profile && !banInfo && !isProfileIncomplete(profile) && !!profile.petId &&
     !needsTermsAcceptance(profile.uid);
@@ -1426,16 +1043,6 @@ export default function App() {
     },
     BACK_PRIORITY.modal,
     'bau-boas-vindas',
-  );
-  useBackClose(
-    callUi.status !== 'idle',
-    () => {
-      if (callUi.status === 'ringing') endCall('declined');
-      else if (callUi.status === 'calling') endCall('ended');
-      else return false;
-    },
-    BACK_PRIORITY.call,
-    'chamada',
   );
   useBackClose(
     !profile && !!inviteCode && !inviteDismissed,
@@ -1617,19 +1224,6 @@ export default function App() {
             {joinNotice}
           </div>
         )}
-        {callUi.status !== 'idle' && (
-          <Suspense fallback={<OverlayFallback text="Abrindo a chamada…" />}>
-            <CallOverlay
-              call={callUi}
-              audioRef={remoteAudioRef}
-              onAccept={() => void acceptCall()}
-              onDecline={() => endCall('declined')}
-              onEnd={() => endCall('ended')}
-              onToggleMute={toggleCallMute}
-              onToggleSpeaker={toggleCallSpeaker}
-            />
-          </Suspense>
-        )}
       </>
     );
   }
@@ -1791,19 +1385,6 @@ export default function App() {
           onAccept={acceptRoomInvite}
           onDecline={declineRoomInvite}
         />
-      )}
-      {callUi.status !== 'idle' && (
-        <Suspense fallback={<OverlayFallback text="Abrindo a chamada…" />}>
-          <CallOverlay
-            call={callUi}
-            audioRef={remoteAudioRef}
-            onAccept={() => void acceptCall()}
-            onDecline={() => endCall('declined')}
-            onEnd={() => endCall('ended')}
-            onToggleMute={toggleCallMute}
-            onToggleSpeaker={toggleCallSpeaker}
-          />
-        </Suspense>
       )}
     </div>
   );

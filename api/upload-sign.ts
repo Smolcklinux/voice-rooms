@@ -6,7 +6,7 @@ import {
   requireActor,
   requireConfirmedSession,
   userClient,
-} from './_server';
+} from './_server.js';
 
 // Assinatura de upload amarrada (Lote 6 — V13/V26).
 // - Sem fallback unsigned no servidor: sem Cloudinary configurado,

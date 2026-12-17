@@ -7,7 +7,7 @@ import {
   requireActor,
   safeImageUrl,
   type ActorProfile,
-} from './_server';
+} from './_server.js';
 
 // Token de voz do LiveKit (Lote 6 — V05/V09/V27).
 // - accessToken obrigatório para TODO UID; ator sai da sessão/perfil
@@ -38,7 +38,7 @@ interface TokenBody {
   blacklist?: unknown;
 }
 
-const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
+const ROOM_CODE_RE = /^[A-Z0-9]{6}$/; // numérico novo ou código antigo na transição
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const FRAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -49,6 +49,8 @@ interface RoomRow {
   has_password: boolean;
   seat_count: number | null;
   stage_invite_only: boolean | null;
+  banned_until?: string | null;
+  code?: string;
 }
 
 function fail(res: VercelResponse, status: number, code: string, reason: string) {
@@ -69,9 +71,19 @@ async function checkEntry(
   actor: ActorProfile,
 ): Promise<{ error?: [number, string, string]; seated: boolean; muted: boolean }> {
   const uid = actor.uid;
-  const { data: member } = await admin.from('room_members')
+  let { data: member, error: memberError } = await admin.from('room_members')
     .select('seat,last_seen_at').eq('room_id', room.id).eq('uid', uid)
     .maybeSingle();
+  if (memberError) {
+    // Banco ainda sem last_seen_at (migração 063 pendente): lê só a
+    // cadeira — sentado de verdade não fica sem microfone por isso.
+    // Sessão, senha, blacklist e mute continuam conferidos abaixo.
+    const fallback = await admin.from('room_members')
+      .select('seat').eq('room_id', room.id).eq('uid', uid)
+      .maybeSingle();
+    member = fallback.data as typeof member;
+    memberError = fallback.error;
+  }
   const seat = typeof (member as { seat?: unknown } | null)?.seat === 'number'
     ? ((member as { seat: number }).seat as number) : null;
   const lastSeen = (member as { last_seen_at?: unknown } | null)?.last_seen_at;
@@ -79,12 +91,25 @@ async function checkEntry(
     Date.now() - Date.parse(lastSeen) < 90_000;
   const seated = seat !== null && seat >= 0 &&
     seat < (room.seat_count ?? 15) &&
-    (fresh || uid === room.owner_uid || uid === 1);
+    (fresh || lastSeen === undefined || uid === room.owner_uid || uid === 1);
 
   if (uid !== 1 && uid !== room.owner_uid) {
-    const { data: black } = await admin.from('room_blacklist').select('uid')
+    // Lista negra com prazo (063): vencido não barra. Pré-063 a
+    // coluna/tabela não existe — relê só o uid e, sem tabela,
+    // segue (a lista do fio/local é quem barra no cliente).
+    let { data: black, error: blackError } = await admin
+      .from('room_blacklist').select('uid,banned_until')
       .eq('room_id', room.id).eq('uid', uid).maybeSingle();
-    if (black) return { error: [403, 'room_blacklisted', 'Você foi removido desta sala.'], seated, muted: false };
+    if (blackError) {
+      const fallback = await admin.from('room_blacklist').select('uid')
+        .eq('room_id', room.id).eq('uid', uid).maybeSingle();
+      black = fallback.data as typeof black;
+    }
+    const bannedUntil = (black as { banned_until?: unknown } | null)?.banned_until;
+    const blacklisted = Boolean(black) &&
+      (bannedUntil === null || bannedUntil === undefined ||
+        (typeof bannedUntil === 'string' && Date.parse(bannedUntil) > Date.now()));
+    if (blacklisted) return { error: [403, 'room_blacklisted', 'Você foi removido desta sala.'], seated, muted: false };
     const { data: blocks } = await admin.from('blocked_users')
       .select('blocker_uid').eq('blocker_uid', room.owner_uid)
       .eq('blocked_uid', uid).limit(1);
@@ -172,15 +197,36 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(429).json({ ok: false, code: 'rate_limited', reason: 'Muitas tentativas, tente de novo em um minuto.' });
     return;
   }
-  const { data: roomData, error: roomError } = await admin.from('rooms')
-    .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only')
+  let { data: roomData, error: roomError } = await admin.from('rooms')
+    .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code')
     .eq('code', roomCode).maybeSingle();
+  if (roomError) {
+    // Banco ainda sem a 074: lê sem banned_until/legacy.
+    const fb = await admin.from('rooms')
+      .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only')
+      .eq('code', roomCode).maybeSingle();
+    roomData = fb.data as typeof roomData; roomError = fb.error;
+  }
+  if (!roomData && !roomError) {
+    const legacy = await admin.from('rooms')
+      .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code')
+      .eq('legacy_code', roomCode).maybeSingle();
+    if (!legacy.error && legacy.data) {
+      roomData = legacy.data as typeof roomData;
+    }
+  }
   if (roomError || !roomData) {
     fail(res, 404, 'room_not_found', 'Sala não encontrada.');
     return;
   }
   const room = roomData as RoomRow;
-  const entry = await checkEntry(admin, room, roomCode, actor);
+  const canonicalCode = room.code ?? roomCode;
+  if (actor.uid !== 1 && room.banned_until &&
+      (room.banned_until === 'infinity' || Date.parse(room.banned_until) > Date.now())) {
+    fail(res, 403, 'room_banned', 'Esta sala está suspensa pela moderação.');
+    return;
+  }
+  const entry = await checkEntry(admin, room, canonicalCode, actor);
   if (entry.error) {
     fail(res, entry.error[0], entry.error[1], entry.error[2]);
     return;
@@ -189,7 +235,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     url.replace(/^wss:/, 'https:').replace(/^ws:/, 'http:'),
     apiKey, apiSecret,
   );
-  const lkRoom = `fallou-${roomCode}`;
+  const lkRoom = `fallou-${canonicalCode}`;
   const staff13 = actor.uid >= 1 && actor.uid <= 3 && !actor.panel_revoked_at;
 
   if (action === 'stage-grant') {

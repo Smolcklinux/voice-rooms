@@ -4,7 +4,7 @@ import {
   clientIp,
   rateLimited,
   requireActor,
-} from './_server';
+} from './_server.js';
 
 // Salas a partir do banco (Lote 6 — V30). A memória forjável foi
 // aposentada: POST exige sessão e a sala precisa existir no banco
@@ -15,7 +15,7 @@ import {
 // presença viva (5 min)/convidado válido (7 dias)/passe. Banco
 // indisponível: falha fechado.
 
-const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
+const ROOM_CODE_RE = /^[A-Z0-9]{6}$/; // numérico novo ou código antigo na transição
 
 interface RoomRow {
   id: string;
