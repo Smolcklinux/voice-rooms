@@ -231,14 +231,7 @@ assert.match(auth, /\.finally\(\(\) => clearSupabaseTokenKeysIfUnchanged\(before
 assert.match(auth, /clearSupabaseTokenKeysIfUnchanged\(before\);\n  \}\n\}/, 'finally do signOutFromCloud idem');
 assert.ok(!auth.includes('.finally(() => clearSupabaseTokenKeys())'), 'finally não apaga sb-* às cegas');
 
-// Extra B9 (validação lote3): chamada forjada/anti-spam recusada no
-// call.ts não abre ringing no App — flag no metadata + ignore cedo.
-const callSrc = read('src/lib/call.ts');
-assert.match(callSrc, /markCallRefused\(conn, 'forged-self'\)/, 'forja marca recusa');
-assert.match(callSrc, /markCallRefused\(conn, 'rate-limit'\)/, 'anti-spam marca recusa');
-assert.match(callSrc, /holder\.metadata\.callRefused = true/, 'flag vai no metadata da conexão');
-const incomingSrc = app.slice(app.indexOf('const handleIncomingCall ='), app.indexOf('const acceptingCallRef'));
-assert.match(incomingSrc, /if \(meta\.callRefused === true\) return;/, 'App ignora chamada recusada');
-assert.ok(incomingSrc.indexOf('callRefused') < incomingSrc.indexOf("status: 'ringing'"), 'ignore antes de abrir ringing');
+// Sem chamada 1 a 1 (Gabriel 2026-12-17): nada de ringing no App.
+assert.doesNotMatch(app, /handleIncomingCall|CallOverlay|fallou-call/, 'sem chamada recebida');
 
 console.log('lote1b-parciais: OK');

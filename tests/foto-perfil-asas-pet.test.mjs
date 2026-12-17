@@ -21,11 +21,11 @@ const css = read('src/index.css');
 // --- foto: validação e compressão ---
 assert.match(cloud, /MAX_SOURCE_IMAGE_BYTES = 25 \* 1024 \* 1024/, 'foto original grande é aceita p/ comprimir');
 assert.match(cloud, /prepareImageForUpload/, 'compressão no aparelho antes de subir');
-assert.match(cloud, /createImageBitmap\(file, \{ imageOrientation: 'from-image' \}\)/, 'orientação EXIF respeitada');
+assert.match(cloud, /decode\(\{ imageOrientation: 'from-image' \}\)/, 'orientação EXIF respeitada');
 assert.match(cloud, /MAX_IMAGE_DIMENSION = 1600/, 'foto reduzida a 1600px');
 assert.doesNotMatch(cloud, /if \(!file\.type\.startsWith\('image\/'\)\) return \{ ok: false, reason: 'not-image' \}/,
   'MIME vazio/genérico da galeria não recusa foto válida');
-assert.match(cloud, /hasImageSignature\(await readHead\(file\)\)/, 'validação pela assinatura dos bytes');
+assert.match(cloud, /hasImageSignature\(head\)/, 'validação pela assinatura dos bytes');
 assert.match(cloud, /heic\|heix\|hevc/, 'marcas HEIC ampliadas');
 
 // --- foto: configuração nunca desativa o botão ---
@@ -36,7 +36,7 @@ assert.doesNotMatch(picker, /cloudConfigured/, 'botão de foto nunca nasce desat
 // --- foto: upload assinado não barra conta sem sessão verificada ---
 assert.match(cloud, /signed !== 'unauthorized'/, '401 do upload-sign cai para o preset unsigned');
 assert.doesNotMatch(cloud, /if \(signed === 'unauthorized'\) return null/, 'sem recusa total no 401');
-assert.match(cloud, /AbortController\(\);\s*\n\s*const timer = window\.setTimeout\(\(\) => ctrl\.abort\(\), 8000\)/,
+assert.match(cloud, /AbortController\(\);\s*\n\s*const timer = window\.setTimeout\(\(\) => ctrl\.abort\(\), 6000\)/,
   'pedido de assinatura com timeout (não trava no Enviando)');
 
 // --- foto: erro real visível e input reutilizável ---
@@ -45,7 +45,7 @@ assert.match(cloud, /Não consegui enviar a foto: \$\{real\}/, 'erro real entra 
 assert.match(picker, /e\.target\.value = ''/, 'input limpa: mesma foto pode ser escolhida de novo');
 assert.match(picker, /role="alert"/, 'erro visível na folha, não só toast que some');
 assert.match(picker, /uploadFailureMessage\(result\.reason, result\.detail\)/, 'picker mostra o erro real');
-assert.match(profile, /uploadImageDetailed\(file\)/, 'capa usa o mesmo upload detalhado');
+assert.match(profile, /uploadImageDetailed\(file, 'cover'\)/, 'capa usa o upload detalhado com finalidade cover');
 assert.match(profile, /uploadFailureMessage\(result\.reason, result\.detail\)/, 'capa mostra o erro real');
 
 // --- foto: salvar na nuvem confirmado (perfil/sala/Planeta/DM dos outros) ---

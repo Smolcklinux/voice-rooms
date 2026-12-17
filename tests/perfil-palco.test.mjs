@@ -43,7 +43,8 @@ assert.match(
 assert.doesNotMatch(profile, /countryFlag\(/, 'sem bandeira emoji no perfil');
 assert.match(profile, /Idade oculta/, 'idade oculta rotulada');
 // Forma nova (Eu A): chip nomeado "Nível Social", honesto sem dado.
-assert.match(profile, /Nível Social \{xpKnown \? level\.level : '—'\}/, 'nível social rotulado no chip, sem número inventado');
+assert.match(profile, />\s*Nível Social\s*</, 'nível social dentro do cartão de nível');
+assert.doesNotMatch(profile, /Progresso no Fallou/, 'progresso não fica solto com título próprio');
 assert.match(profile, /para o próximo nível|Nível \{level\.level\} →/, 'nível sem ambiguidade no cartão');
 
 // Ações nomeadas e funcionais
@@ -54,7 +55,7 @@ assert.match(profile, /sendGiftOnServer\(me\.uid/, 'presentear pelo servidor, en
 assert.match(profile, /userprofile-report-btn/, 'denunciar visível no perfil alheio');
 assert.match(profile, /followUser\(person, me\.uid\)/, 'seguir real');
 assert.match(profile, /unfollowUser\(person\.uid, me\.uid\)/, 'desseguir real');
-assert.match(profile, /cristais[\s\S]{0,500}ouros/, 'carteira com cristais E ouro');
+assert.doesNotMatch(profile, /userprofile-wallet-btn|WalletPanel/, 'carteira fora do perfil, só no Eu');
 assert.match(profile, /fallou:join-room/, 'entrar pede o portão do App quando não há handler');
 assert.match(profile, /cloud.isPrivate && !isMe/, 'sala privada de outra pessoa não vaza');
 assert.match(profile, /Sala com senha/, 'sala com senha avisada sem ocupantes');

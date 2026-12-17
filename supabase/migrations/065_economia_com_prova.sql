@@ -1239,7 +1239,8 @@ begin
                     where (b.blocker_uid = u and b.blocked_uid = me)
                        or (b.blocker_uid = me and b.blocked_uid = u))
         or exists (select 1 from public.room_blacklist bl
-                    where bl.room_id = room_row.id and bl.uid = u)
+                    where bl.room_id = room_row.id and bl.uid = u
+                      and (bl.banned_until is null or bl.banned_until > now()))
   ) then
     raise exception 'Destinatário precisa estar na sala agora.'
       using errcode = '42501';

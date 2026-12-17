@@ -65,7 +65,7 @@ assert.match(presence, /keepAliveWhenHidden/, 'opção de manter presença');
 assert.match(presence, /!document\.hidden \|\| opts\.keepAliveWhenHidden/);
 assert.match(app, /keepAliveWhenHidden: view\.kind === 'room'/, 'só na sala, não no lobby');
 
-// 6) Não perturbe avisa que também bloqueia chamada.
-assert.match(eu, /sem tocar chamada \(fica registrada como perdida\)/, 'DND menciona chamada');
+// 6) Não perturbe só mensagens (sem chamadas).
+assert.doesNotMatch(eu, /tocar chamada|chamadas avisam/, 'DND sem chamada');
 
 console.log('integracao-final-corrija-tudo: OK');

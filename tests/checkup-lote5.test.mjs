@@ -68,9 +68,11 @@ assert.match(entry, /Não consegui carregar a prévia\. Toque para tentar de nov
 assert.match(entry, /setVideoError\(true\)/, 'prévia em vídeo: estado de erro');
 
 /* 58 — feedback honesto; baú da família grava antes de creditar */
-assert.doesNotMatch(eu, /feedback enviado/, 'feedback: não diz enviado se é só local');
-assert.match(eu, /a equipe não recebe/, 'feedback: explica que é só neste aparelho');
-assert.match(eu, /Salvar neste aparelho/, 'feedback: botão honesto');
+// 2026-12-17: a caixa ganhou fila no servidor (077); só diz enviado
+// depois que submitFeedback confirma, e falha mantém o texto.
+assert.match(eu, /submitFeedback\(/, 'feedback: envia para a fila do servidor');
+assert.match(eu, /Enviar para a equipe/, 'feedback: botão de envio real');
+assert.doesNotMatch(eu, /a equipe não recebe/, 'feedback: não diz mais que é só local');
 const family = euPanels.slice(euPanels.indexOf('const openChest'));
 assert.ok(
   family.indexOf('localStorage.setItem(`fallou.family.treasure:') <

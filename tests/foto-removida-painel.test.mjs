@@ -89,9 +89,14 @@ assert.match(mensagem, /recordCloudContact\(fresh\)/, 'lista de DM limpa o cache
 assert.match(db, /avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame/,
   'getProfilesOnCloud traz capa e marca de remoção para a DM');
 
-// Retratos novos (Momento/visitantes) de aparelho velho não ressuscitam
-assert.match(db, /visitorAvatarUrl && isPhotoRemovalActive\(await getPhotoRemovalStatus\(visitorUid\)\)/,
-  'visita nova não regravar retrato removido');
+// Retratos novos de aparelho velho não ressuscitam. Visitantes saíram
+// do app (2026-12-17, tests/sem-chamadas-visitantes.test.mjs): o cliente
+// não coleta visita nenhuma, então não há retrato de visitante para
+// regravar — garantia mais forte que a trava antiga no recordVisit.
+// Cliente velho que ainda grave visita cai no trigger da migração 051
+// (conferido abaixo) e a RPC de remoção zera o retrato já gravado.
+assert.doesNotMatch(db, /recordVisit|listVisitors|getVisitCount|profile_visits|visitorAvatarUrl/,
+  'sem coleta de visita no cliente: retrato removido não volta como visitante');
 assert.match(db, /author\.avatarUrl && isPhotoRemovalActive\(await getPhotoRemovalStatus\(author\.uid\)\)/,
   'Momento novo não regravar retrato removido');
 
@@ -126,6 +131,10 @@ assert.match(migration, /actor_uid = p_target_uid/, 'RPC barra remover a própri
 assert.match(migration, /create trigger falou_photo_removal_guard/, 'trigger anti-retorno em profiles');
 assert.match(migration, /NEW\.avatar_url = removed_avatar/, 'URL removida anulada no update');
 assert.match(migration, /create trigger falou_photo_snapshot_guard/, 'trigger de retratos Momento/visitantes');
+assert.match(migration, /before insert or update on public\.profile_visits/,
+  'trigger de retrato cobre visita gravada por cliente velho');
+assert.match(migration, /update public\.profile_visits\s+set visitor_avatar_url = null/,
+  'RPC de remoção zera retrato de visitante já gravado');
 assert.match(migration, /Única exceção: limpar a lápide inteira junto com foto nova/,
   'lápide só limpa com foto nova diferente');
 assert.ok(rollback.length > 0, 'rollback da 051 existe');

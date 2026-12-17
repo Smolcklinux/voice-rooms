@@ -555,6 +555,10 @@ begin
     NEW.vibe := 'Descontraída';
   end if;
   if NEW.cover_url is not null
+     and NEW.cover_url not in (
+       'preset:aurora','preset:galaxia','preset:neon','preset:dourado',
+       'preset:menta','preset:coral','preset:violeta','preset:oceano',
+       'preset:por-do-sol','preset:floresta','preset:rosa','preset:noite')
      and not public.falou_safe_image_url(NEW.cover_url) then
     raise exception 'Capa da sala inválida.' using errcode = '42501';
   end if;

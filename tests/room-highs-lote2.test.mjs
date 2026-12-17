@@ -212,9 +212,9 @@ assert.equal(fallbackRetryDelay(0), 20_000);
 assert.equal(fallbackRetryDelay(2), 180_000);
 assert.equal(fallbackRetryDelay(3), null, 'teto de tentativas: sem loop');
 assert.match(sdk, /scheduleFallbackRetry/, 'volta ao LiveKit programada');
-assert.match(sdk, /Tentando voltar ao modo de voz principal/, 'troca de motor é avisada');
-assert.match(sdk, /usando o modo compatível por enquanto/, 'fallback avisa, não divide em silêncio');
-assert.match(sdk, /A conexão principal de voz caiu/, 'queda no meio da sala avisa e cai para compatível');
+// Gabriel 2026-12-17: reconexão/troca silenciosa, erro só real final.
+assert.doesNotMatch(sdk, /Tentando voltar ao modo de voz principal|Voltei ao modo|A conexão principal de voz caiu/, 'troca de motor silenciosa');
+assert.doesNotMatch(sdk, /Continuo no modo compatível|modo de voz principal não está configurado/, 'sem notificação de modo (Gabriel 2026-12-17)');
 assert.doesNotMatch(sdk, /cai em silêncio para o PeerJS \(é o/, 'sem fallback silencioso no SDK');
 
 /* ---------- preservados: lote 1 e regras do Gabriel ---------- */

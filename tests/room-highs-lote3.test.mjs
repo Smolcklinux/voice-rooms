@@ -88,10 +88,10 @@ assert.match(db, /safeDisplayName\(row\.display_name/, 'chat nuvem sem oficial f
 assert.match(db, /official\?: boolean/, 'DM oficial só declarada');
 assert.match(db, /LIMITE FASE 2/, 'RLS Fase 2 documentado');
 
-// 5) câmera morta removida, Cinema YouTube preservado, chamada 1:1 preservada
+// 5) câmera morta removida, Cinema YouTube preservado, sem chamada 1:1
 assert.doesNotMatch(room + voice + lk + sdkTypes, /camOn|setCam\(|toggleCam/, 'sem telão/estado de câmera na sala');
 assert.match(room, /CinemaPlayer/, 'Cinema YouTube preservado');
-assert.match(read('src/lib/call.ts'), /uidFromCallPeerId/, 'chamada 1:1 preservada com id aleatório');
+assert.doesNotMatch(room, /lib\/call/, 'sem chamada 1:1 na sala');
 assert.match(lk, /track de câmera.*IGNORADA|IGNORADA/, 'câmera de cliente antigo ignorada');
 // preservados lote1/2
 assert.match(room, /giftSendingRef = useRef\(false\)/);

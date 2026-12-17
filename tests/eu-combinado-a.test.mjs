@@ -142,7 +142,7 @@ assert.match(eu, /panel === 'invite-earn' && \([\s\S]{0,200}<InvitePanel/, 'conv
 // Tarefas.
 assert.match(eu, /label: 'Tarefas'|>\s*Tarefas\s*</, 'Tarefas nomeada na Eu');
 assert.match(eu, /panel === 'tasks' && \(?\s*<TasksPanel/, 'painel tarefas abre de verdade');
-// Minha sala (atalho + cartão da sala com entrar/editar).
+// Minha sala (cartão único com ocupantes, entrar/editar; sem atalho duplicado).
 assert.match(eu, /label: 'Minha sala'|>\s*Minha sala\s*</, 'Minha sala nomeada na Eu');
 assert.match(eu, /Entrar na sala/, 'minha sala: entrar');
 assert.match(eu, /Editar sala/, 'minha sala: editar');

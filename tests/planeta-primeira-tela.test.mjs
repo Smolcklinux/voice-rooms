@@ -36,7 +36,7 @@ assert.match(planet, /Ainda não tem gente por aqui/);
 assert.match(planet, /stageOnlyEmpty/, 'globo não duplica o vazio do palco');
 
 // Bases por aba sobre UMA base só; filtros e contadores honestos.
-assert.match(planet, /if \(tab === 'popular'\) return online;/);
+assert.match(planet, /Popular também mostra gente real recente/, 'Popular não abre vazio com conta novata');
 assert.match(planet, /quickCounts\[key\]/, 'contador do chip vem do mesmo filtro');
 assert.match(planet, /applyPlanetFilters\(base, quickFilter, draft\.gender/);
 assert.match(planet, /tabSubtitle/, 'linha honesta de contagem por aba');

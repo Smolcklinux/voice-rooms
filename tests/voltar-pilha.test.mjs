@@ -154,18 +154,18 @@ function setup(entries, index) {
   assert.deepEqual(closed, ['conversa', 'aba']);
 }
 
-// Veto: chamada em andamento / envio do /pn pela metade não fecha.
+// Veto: envio do /pn pela metade não fecha.
 {
   const { history, stack, closed, layer } = setup();
   let veto = true;
-  layer('chamada', BACK_PRIORITY.call, () => (veto ? false : closed.push('chamada')));
+  layer('overlay', BACK_PRIORITY.overlay, () => (veto ? false : closed.push('overlay')));
   history.pressBack();
   assert.deepEqual(closed, [], 'veto mantém a camada');
   assert.equal(stack.depth, 1);
   assert.equal(history.exited, false);
   veto = false;
   history.pressBack();
-  assert.deepEqual(closed, ['chamada'], 'sem veto, o próximo voltar fecha');
+  assert.deepEqual(closed, ['overlay'], 'sem veto, o próximo voltar fecha');
   history.pressBack();
   assert.equal(history.exited, true);
 }
@@ -263,19 +263,19 @@ assert.match(admin, /onClick=\{requestClose\}[\s\S]{0,120}data-testid="pn-exit"/
 assert.match(admin, /pn-enviar-passo/, 'passo do Enviar empilha');
 assert.match(admin, /pn-sair-sem-enviar/, 'folha de saída do /pn: voltar cancela');
 
-// App: aba raiz, sala, senha, convite, baú, chamada com veto.
+// App: aba raiz, sala, senha, convite, baú (sem chamada).
 assert.match(app, /tab !== 'planeta'/, 'outra aba volta ao Planeta');
 assert.match(app, /BACK_PRIORITY\.room/, 'sala é camada acima da aba');
 assert.match(app, /'senha-da-sala'/);
 assert.match(app, /'convite-de-sala'/);
-assert.match(app, /'chamada'/);
+assert.doesNotMatch(app, /'chamada'/, 'sem camada de chamada');
 assert.match(app, /replaceState\(window\.history\.state/, 'replaceState preserva o marcador da pilha');
 
 // Conversa DM e confirmações destrutivas (voltar = cancelar).
 assert.match(mensagem, /'conversa'/, 'conversa fecha no voltar');
 assert.match(mensagem, /confirmar-excluir-conversa/);
 assert.match(euTab, /openPanelFrom\('settings'/, 'subpainel volta para Configurações (E5/E6)');
-assert.match(euTab, /openPanelFrom\('pet-studio', 'shop'\)/, 'loja volta para o Estúdio do Pet');
+assert.match(euTab, /openPanelFrom\('pet-studio', 'shop-pet'\)/, 'loja volta para o Estúdio do Pet');
 assert.match(euTab, /'excluir-conta'/, 'excluir conta: voltar cancela');
 
 // Sala: folhas inline registradas; cinema (modo sincronizado) não empilha.

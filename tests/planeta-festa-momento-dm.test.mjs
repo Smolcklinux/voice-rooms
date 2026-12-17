@@ -10,7 +10,6 @@ const planet = read('src/components/Planet.tsx');
 const momento = read('src/components/Momento.tsx');
 const mensagem = read('src/components/Mensagem.tsx');
 const app = read('src/App.tsx');
-const call = read('src/components/CallOverlay.tsx');
 
 // --- Online/Festa honestos ---
 assert.doesNotMatch(db, /counts\.get\((r|row)\.id\) \?\? 1/, 'dono não conta online para sempre');
@@ -79,11 +78,7 @@ assert.match(app, /isDmThreadOpen\(`dm:\$\{msg\.fromUid\}`\)/, 'toast não avisa
 assert.match(db, /\.order\('created_at', \{ ascending: false \}\)\n      \.limit\(limit\);/, 'DM pega as recentes, não as antigas');
 assert.match(mensagem, /<Pet size=\{88\} \/>/, 'vazio de Mensagem com pet');
 
-// --- Chamada 1:1 ---
-assert.doesNotMatch(call, /Alto-falante/, 'botão não promete alto-falante');
-assert.match(call, /Volume alto/);
-assert.match(call, /<Pet size=\{56\} \/>/, 'chamada com pet');
-assert.match(app, /Chamada perdida \(não perturbe\)/, 'DND bloqueia chamada');
-assert.match(app, /Timeout desde o clique/, 'timeout conta desde o clique');
+// --- Sem chamada 1:1 (Gabriel 2026-12-17) ---
+assert.doesNotMatch(app + mensagem, /CallOverlay|DmCallButton|Chamada perdida/, 'sem chamada na DM/App');
 
 console.log('planeta-festa-momento-dm: OK');

@@ -224,7 +224,8 @@ begin
     select 1 from unnest(array[p_team_a_uid, p_team_b_uid]) as u
      where public.falou_room_banned(u)
         or exists (select 1 from public.room_blacklist bl
-                    where bl.room_id = r.id and bl.uid = u)
+                    where bl.room_id = r.id and bl.uid = u
+                        and (bl.banned_until is null or bl.banned_until > now()))
         or not exists (select 1 from public.room_members m
                         where m.room_id = r.id and m.uid = u
                           and m.last_seen_at > now() - interval '5 minutes')
@@ -482,7 +483,8 @@ begin
                     where (b.blocker_uid = u and b.blocked_uid = me)
                        or (b.blocker_uid = me and b.blocked_uid = u))
         or exists (select 1 from public.room_blacklist bl
-                    where bl.room_id = room_row.id and bl.uid = u)
+                    where bl.room_id = room_row.id and bl.uid = u
+                      and (bl.banned_until is null or bl.banned_until > now()))
   ) then
     raise exception 'Destinatário precisa estar na sala agora.'
       using errcode = '42501';

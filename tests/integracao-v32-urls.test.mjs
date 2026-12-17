@@ -86,6 +86,6 @@ assert.ok(!/saved !== \(profile\.avatarUrl/.test(db), 'conferência contra valor
 assert.ok(!/image_url: (imageUrl|mediaUrl) \?\?/.test(db), 'momento/story sem mídia crua');
 assert.ok(!/\(author\.avatarUrl \?\? null\)/.test(db), 'autor sem avatar cru');
 assert.ok(!/\(visitorAvatarUrl \?\? null\)/.test(db), 'visita sem avatar cru');
-assert.match(db, /mediaType === 'audio' \? safeAudioUrl\(mediaUrl\) : safeImageUrl\(mediaUrl\)/, 'story por tipo');
+assert.match(db, /body: '', image_url: storyImageUrl/, 'story só foto com URL segura');
 
 console.log('integracao-v32-urls: ok');

@@ -111,13 +111,44 @@ const walk = (dir) => {
 };
 walk('src');
 let uidRegexCount = 0;
+const uidRegexFiles = [];
 for (const f of srcFiles) {
   const s = read(f);
   assert.doesNotMatch(s, /\[1-9\]\\d\{7\}/, `${f}: regex de UID ainda no piso antigo (8 dígitos)`);
   assert.doesNotMatch(s, />=\s*10000000/, `${f}: validação ainda no piso antigo 10000000`);
-  uidRegexCount += (s.match(/\[1-9\]\\d\{5,\}/g) ?? []).length;
+  // Padrão completo do UID (equipe 1–50 OU comum >= 100000), não só o
+  // fragmento do piso: fragmento solto aceitaria 51–99999 ou barraria
+  // a equipe sem este teste perceber.
+  const hits = (s.match(/\[1-9\]\|\[1-4\]\\d\|50\|\[1-9\]\\d\{5,\}/g) ?? []).length;
+  uidRegexCount += hits;
+  if (hits > 0) uidRegexFiles.push(f);
 }
-assert.ok(uidRegexCount >= 11, `regexes de UID no piso novo em todo o cliente (${uidRegexCount} ocorrências)`);
+// As demais frentes reusam isValidUid (wireGuard) em vez de redefinir a
+// regex — restam estas 7 definições locais. Lista explícita (não contagem
+// solta): se uma sumir ou nascer outra, o teste obriga a conferir o piso
+// naquele ponto em vez de passar com número menor.
+assert.deepEqual(
+  uidRegexFiles.sort(),
+  [
+    'src/lib/economy.ts',
+    'src/lib/ludoEngine.ts',
+    'src/lib/social.ts',
+    'src/lib/store.ts',
+    'src/lib/voice.ts',
+    'src/lib/walletServer.ts',
+    'src/lib/wireGuard.ts',
+  ],
+  'definições locais da regex de UID no piso novo (1–50 ou >=100000)',
+);
+assert.equal(uidRegexCount, 7, `uma regex de UID por arquivo listado (${uidRegexCount} ocorrências)`);
+// ID da sala é outro domínio: exatamente 6 dígitos, separado do UID —
+// não entra na contagem acima e não pode virar teto do UID (o
+// comportamento já prova UID 10000000 válido).
+assert.match(
+  read('src/lib/types.ts'),
+  /export function isNumericRoomId\(code: string\): boolean \{\s*return \/\^\[0-9\]\{6\}\$\/\.test\(code\.trim\(\)\);\s*\}/,
+  'ID da sala continua exatamente 6 dígitos, separado do piso do UID',
+);
 assert.match(read('src/components/RoomView.tsx'), /n >= 100000\)/, 'RoomView valida presente a partir de 100000');
 assert.match(read('src/lib/registrationDecision.ts'), /export const FIRST_USER_UID = 100000;/, 'piso novo declarado na decisão única (auth reexporta)');
 assert.match(read('src/lib/auth.ts'), /export const SESSION_VERSION = 5;/, 'auth declara o bump de sessão');

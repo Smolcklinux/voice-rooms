@@ -288,7 +288,9 @@ assert.match(room, /claimGoldOnServer\(profile\.uid, 'treasure'/, 'baú do tesou
 assert.match(room, /isGoldServerMode\(profile\.uid\)\) return;/, 'wire não credita saco com a 055');
 
 const walletPanel = read('../src/components/WalletPanel.tsx');
-assert.match(walletPanel, /claimGoldOnServer\(profile\.uid, 'checkin'/, 'check-in no servidor');
+const checkinAction = read('../src/lib/checkinAction.ts');
+assert.match(checkinAction, /claimGoldOnServer\(uid, 'checkin'/, 'check-in no servidor');
+assert.match(walletPanel, /performCheckin\(profile\.uid\)/, 'carteira usa o check-in compartilhado');
 assert.match(walletPanel, /exchangeOnServer\(profile\.uid\)/, 'troca no servidor');
 assert.match(walletPanel, /ouro só do aparelho, sem prova, não migra/, 'aviso honesto na carteira');
 

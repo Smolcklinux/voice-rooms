@@ -356,7 +356,8 @@ assert.ok(
   'tarefa via maybeRecord no broadcast, no receptor e no fechamento',
 );
 assert.doesNotMatch(roomView, /^\s*recordLudoGame\(\);/m, 'nada de recordLudoGame incondicional na sala');
-assert.match(festa, /<Ludo onGamePlayed=\{\(\) => recordLudoGame\(\)\} \/>/, 'Festa liga o solo na tarefa');
+assert.doesNotMatch(festa, /<Ludo|from '.\/Ludo'/, 'Festa Jogos é lista de salas, nunca Ludo solo contra parceiro');
+assert.match(festa, /filterGameCinemaRooms\(visibleRooms\)/, 'aba Jogos filtra salas com jogo/Cinema rolando');
 // Snapshot para quem entrou no meio (item 1 do validador): depois da
 // posse, quem retransmite é o sucessor (authorityUid do estado), não
 // o dono que saiu — seq > 0 aceita a autoridade do estado como

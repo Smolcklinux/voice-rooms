@@ -29,6 +29,62 @@ assert.match(serverRpc, /PGRST202/);
 assert.match(serverRpc, /could not find the function/);
 assert.match(serverRpc, /isUnverifiedSessionError/);
 
+// isRpcMissingError estreito: só FUNÇÃO ausente conta. Coluna/
+// tabela/schema-cache genérico é migração parcial ou erro interno
+// da função presente — virar "missing" cairia para a escrita
+// direta antiga e reabriria o buraco que a RPC fecha (refused).
+{
+  const fn = serverRpc.match(
+    /export function isRpcMissingError[\s\S]*?\n\}/,
+  )?.[0];
+  assert.ok(fn, 'isRpcMissingError existe');
+  assert.doesNotMatch(fn, /\|does not exist\|schema cache/);
+  // Comportamento do padrão extraído da fonte (códigos + mensagem).
+  const codes = [...fn.matchAll(/e\?\.code === '([A-Z0-9]+)'/g)].map((m) => m[1]);
+  assert.deepEqual(codes.sort(), ['42883', 'PGRST202']);
+  const pattern = fn.match(/\/(.+)\/i\.test/);
+  assert.ok(pattern, 'regex de mensagem presente');
+  const re = new RegExp(pattern[1], 'i');
+  const isMissing = (error) =>
+    codes.includes(error?.code) || re.test(error?.message ?? '');
+  // Função ausente de verdade (servidor pré-migração).
+  assert.equal(isMissing({
+    code: 'PGRST202',
+    message: 'Could not find the function public.room_join(p_code) in the schema cache',
+  }), true);
+  assert.equal(isMissing({
+    code: '42883',
+    message: 'function public.room_join(text) does not exist',
+  }), true);
+  assert.equal(isMissing({
+    message: 'function public.gift_event_verify(uuid) does not exist',
+  }), true);
+  // NÃO é RPC ausente: coluna/tabela faltando, schema cache de
+  // coluna/tabela, recusa de regra e erro genérico.
+  assert.equal(isMissing({
+    code: '42703',
+    message: 'column rooms.legacy_code does not exist',
+  }), false);
+  assert.equal(isMissing({
+    code: '42P01',
+    message: 'relation "public.room_members" does not exist',
+  }), false);
+  assert.equal(isMissing({
+    code: 'PGRST204',
+    message: "Could not find the 'legacy_code' column of 'rooms' in the schema cache",
+  }), false);
+  assert.equal(isMissing({
+    code: 'PGRST205',
+    message: "Could not find the table 'public.rooms' in the schema cache",
+  }), false);
+  assert.equal(isMissing({
+    code: '42501',
+    message: 'Você não pode entrar nesta sala agora.',
+  }), false);
+  assert.equal(isMissing(null), false);
+  assert.equal(isMissing({ message: 'schema cache' }), false);
+}
+
 // register_profile: alocação de UID e cadastro/vínculo, com termos.
 assert.match(db, /rpc\('register_profile', \{\}\)/);
 assert.match(db, /rpc\('register_profile', \{/);
@@ -74,6 +130,21 @@ assert.match(tasks, /xpGranted/);
 assert.match(wallet, /rpc\('megaphone_send', \{/);
 assert.match(roomView, /megaphoneSendOnServer\(/);
 assert.match(roomView, /megaphoneConfirmOnServer\(profile\.uid\)/);
+
+// Cadeira/convite/listagem da 063 (detalhe em
+// sala-rpc-063-064-cliente.test.mjs): RPC primeiro, fallback
+// direto só pré-063/sessão não vinculada.
+const seats = read('src/lib/voice-sdk/seats.ts');
+const roomInvites = read('src/lib/roomInvites.ts');
+assert.match(serverRpc, /export async function callServerRpc/);
+assert.match(seats, /seatRpc\('room_seat_take'/);
+assert.match(seats, /seatRpc\('room_seat_leave'/);
+assert.match(seats, /seatRpc\('seat_request_create'/);
+assert.match(seats, /seatRpc\('seat_invite_create'/);
+assert.match(roomInvites, /'room_invite_create'/);
+assert.match(db, /'room_list_public'/);
+assert.match(db, /'room_get_by_code'/);
+assert.match(db, /'room_heartbeat'/);
 
 // Recarga gratuita do Gabriel não foi fechada nesta integração.
 assert.doesNotMatch(wallet, /test_recharge.*recusad/i);

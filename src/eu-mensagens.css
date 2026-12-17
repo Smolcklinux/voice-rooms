@@ -24,12 +24,13 @@
   box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
-/* Palco do anfitrião: pet grande sobre pedestal de luz, balão ao lado. */
+/* Palco do anfitrião: pet grande sobre pedestal de luz, centrado e
+   sem balão de descrição (Gabriel 2026-12-17). */
 .em-palco {
   display: flex;
   align-items: center;
-  gap: 12px;
-  margin-top: 14px;
+  justify-content: center;
+  margin-top: 10px;
 }
 .em-pet-palco {
   position: relative;
@@ -49,7 +50,7 @@
   position: absolute;
   left: 12%;
   right: 12%;
-  bottom: 34px;
+  bottom: 20px;
   height: 18px;
   border-radius: 50%;
   background: radial-gradient(ellipse, rgba(6, 182, 212, 0.5), rgba(139, 92, 246, 0.28) 55%, transparent 72%);
@@ -73,36 +74,6 @@
   line-height: 1.25;
   color: #c4b5fd;
 }
-.em-pet-estudio small {
-  display: block;
-  font-size: 11px;
-  font-weight: 500;
-  color: rgba(238, 241, 246, 0.62);
-}
-
-/* Balão de pensamento/fala do pet, rabinho apontando para o palco. */
-.em-balao {
-  position: relative;
-  flex: 1 1 auto;
-  min-width: 0;
-  border-radius: 18px;
-  padding: 12px 14px;
-  background: rgba(11, 14, 20, 0.58);
-  border: 1px solid rgba(139, 92, 246, 0.32);
-}
-.em-balao::before {
-  content: '';
-  position: absolute;
-  left: -6px;
-  top: 38px;
-  width: 12px;
-  height: 12px;
-  transform: rotate(45deg);
-  background: rgba(11, 14, 20, 0.58);
-  border-left: 1px solid rgba(139, 92, 246, 0.32);
-  border-bottom: 1px solid rgba(139, 92, 246, 0.32);
-}
-
 /* Selo de cargo no palco do Eu: arte legível (30px dono) + etiqueta
    maior que a das listas; um selo só, sem duplicar ao lado do nome. */
 .em-selo-palco > span:last-child {
@@ -268,14 +239,11 @@ button.em-card:active { border-color: rgba(6, 182, 212, 0.5); }
   button.em-card { transition: none; }
 }
 
-/* Teste real 2026-12-17: Eu cortava nome/UID e texto do balão em
-   tela estreita (moldura transbordando + palco apertado). */
+/* Teste real 2026-12-17: Eu cortava nome/UID em tela estreita
+   (moldura transbordando + palco apertado). */
 .em-casa .truncate { min-width: 0; }
 @media (max-width: 430px) {
-  .em-palco { flex-wrap: wrap; }
   .em-pet-palco { width: 118px; }
-  .em-balao { flex: 1 1 150px; }
-  .em-balao p { overflow-wrap: anywhere; }
 }
 
 .em-filtro button:focus-visible,.em-presente-btn:focus-visible{outline:2px solid #06b6d4;outline-offset:2px}

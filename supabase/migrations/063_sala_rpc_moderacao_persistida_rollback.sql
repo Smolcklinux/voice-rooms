@@ -30,7 +30,7 @@ drop function if exists public.room_seat_take(text, integer);
 drop function if exists public.room_seat_leave(text);
 drop function if exists public.room_stage_remove(text, bigint, boolean);
 drop function if exists public.room_mute_set(text, bigint, integer);
-drop function if exists public.room_blacklist_set(text, bigint, boolean);
+drop function if exists public.room_blacklist_set(text, bigint, boolean, integer);
 drop function if exists public.room_admin_set(text, bigint, boolean);
 drop function if exists public.room_settings_set(text, integer, boolean, boolean);
 drop function if exists public.room_seat_lock_set(text, integer, boolean);

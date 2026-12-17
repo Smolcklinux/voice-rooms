@@ -7,8 +7,6 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert';
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
 const room = read('src/components/RoomView.tsx');
-const call = read('src/lib/call.ts');
-const overlay = read('src/components/CallOverlay.tsx');
 const dm = read('src/components/Mensagem.tsx');
 const momento = read('src/components/Momento.tsx');
 const player = read('src/components/CinemaPlayer.tsx');
@@ -31,24 +29,8 @@ assert.match(room, /Também no palco:/, 'faixa visível de quem está fora da gr
 assert.doesNotMatch(room, /Modo Cinema: você desceu para a plateia/, 'Cinema não desce ninguém');
 assert.doesNotMatch(room, /removeFromStage\(p\.meta\.peerId\)/, 'ligar Cinema não desce ocupante');
 
-// ---- B9/V15: chamada fecha mic do palco, ringing não prende ----
-assert.match(call, /registerStageMicCloser/, 'sala registra fechamento do mic do palco');
-assert.match(call, /export function requestCall\(c: CallTarget\): void \{\n  if \(!handler\) return;\n  \/\/ Ligar de dentro da sala: palco fecha antes de discar\.\n  closeStageMicForCall\(\);/, 'ligar fecha o palco antes de discar');
-assert.match(call, /conn\.answer = \(stream\?: MediaStream\) => \{[\s\S]*?closeStageMicForCall\(\);/, 'aceitar fecha o palco');
-assert.match(call, /CALL_ANSWER_STREAM_TIMEOUT_MS = 20_000/, 'prazo do áudio após aceitar');
-assert.match(call, /if \(!streamArrived\) \{\n          try \{ conn\.close\(\); \}/, 'sem stream fecha e sai do ringing');
-assert.match(room, /Microfone da sala fechado para a chamada 1 a 1/, 'aviso na sala ao fechar o mic');
-assert.match(overlay, /microfone do palco da sala é fechado/, 'aviso na tela da chamada');
-// Reconexão do peer
-assert.match(call, /peer\.on\('disconnected', scheduleReconnect\)/, 'disconnected reconecta');
-assert.match(call, /peer\.reconnect\(\)/, 'reconnect no mesmo peer id');
-// Identidade sem se passar por UID 1
-assert.match(call, /isUnverifiedStaffCallUid/, 'UID 1-50 declarado é não verificado');
-assert.match(call, /Usuário não verificado/, 'nome oficial neutralizado');
-assert.doesNotMatch(overlay, /AdminBadges/, 'sem selo de equipe na chamada');
-assert.match(overlay, /UID de equipe sem prova nesta chamada/, 'aviso de identidade sem prova');
-assert.match(call, /CALL_INCOMING_PER_MINUTE = 3/, 'anti-spam de toque');
-assert.match(call, /claimedUid === uid/, 'chamada forjada como eu mesmo fecha');
+// ---- B9/V15: Fallou não tem chamada 1 a 1 (Gabriel 2026-12-17) ----
+assert.doesNotMatch(room, /lib\/call|registerStageMicCloser/, 'sala sem registro de chamada');
 
 // ---- S1: DM rola para o fim, mensagem nova visível ----
 assert.match(dm, /data-testid="dm-thread-scroll"/, 'main da conversa com ref de rolagem');
@@ -62,7 +44,7 @@ const heldClick = (heldMs) => heldMs >= 250 ? 'engole' : 'navega';
 assert.equal(heldClick(3000), 'engole', 'segurar 3s e soltar não avança');
 assert.equal(heldClick(80), 'navega', 'toque curto navega');
 assert.match(momento, /if \(heldMs >= 250\) return;/, 'limiar toque x segurar no código');
-assert.match(momento, /storyVideoRef/, 'segurar pausa também o vídeo');
+assert.doesNotMatch(momento, /storyVideoRef/, 'story só foto, sem vídeo');
 
 // ---- B7: chat corrida na entrada + TTL 15min reaplicado ----
 assert.match(room, /if \(room\.dbId && db\.isSupabaseConfigured\(\)\) \{\n      \/\/ Corrida na entrada/, 'envio pela nuvem mesmo com histórico carregando');
@@ -75,7 +57,7 @@ assert.equal(ttl([{ at: 0 }, { at: 14 * 60 * 1000 }], 15 * 60 * 1000).length, 1,
 
 // ---- B8: subir em cadeira ocupada tem erro visível ----
 assert.match(room, /Esta cadeira acabou de ser ocupada por/, 'ocupada avisa na hora');
-assert.match(room, /Você já está subindo no palco/, 'segundo toque avisa');
+assert.doesNotMatch(room, /Você já está subindo no palco/, 'segundo toque silencioso (Gabriel 2026-12-17)');
 
 // ---- B10: segundo presente grande do mesmo id não perde a cena ----
 let queue = [];
@@ -115,11 +97,11 @@ assert.match(momento, /listMomentsResult\(profile\.uid\)/, 'S11 consome cloudOk'
 assert.match(momento, /Sem conexão para carregar/, 'S11 vazio x rede honesto');
 assert.match(momento, /Nada foi publicado — sua foto continua aqui/, 'S6 toast único, nada publicado');
 assert.doesNotMatch(momento, /post publicado só com texto/, 'S6 sem toast contraditório');
-assert.match(momento, /onLoadedMetadata/, 'S12 duração real da mídia');
+assert.match(momento, /const duration = 6000;/, 'story só foto dura 6s');
 assert.match(momento, /Anterior no primeiro story reinicia/, 'S12 anterior no 1º reinicia');
 assert.match(momento, /\[\.\.\.all\.map\(\(p\) => p\.uid\), \.\.\.\(storyList \?\? \[\]\)\.map/, 'S13 pet/moldura também nos stories');
 assert.match(momento, /sendingComment/, 'S24 trava de comentário');
 assert.match(room, /recipientUids: recipients\.map\(\(r\) => r\.meta\.uid\)/, 'B11 combo guarda UID');
 assert.match(room, /hasPassword: room\.hasPassword/, 'lote1 SDK sabe da senha');
-assert.match(momento, /muted=\{storyMuted\}/, 'V33 story autoplay mudo');
+assert.doesNotMatch(momento, /storyMuted/, 'story só foto, sem som');
 console.log('lote3-integracoes-lote4-5-1: OK');

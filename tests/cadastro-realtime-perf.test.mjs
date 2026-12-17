@@ -69,7 +69,7 @@ assert.match(auth, /import\('\.\/PersonalityTest'\)/);
 /* 9) Performance: lazy do que não é a primeira tela. */
 assert.match(app, /const Planet = lazy/);
 assert.match(app, /const Celebration = lazy/);
-assert.match(app, /const CallOverlay = lazy/);
+assert.doesNotMatch(app, /CallOverlay/, 'sem overlay de chamada');
 assert.match(auth, /const PersonalityTest = lazy/);
 // Texto legal fora do chunk do cadastro (só ao tocar em ler).
 assert.doesNotMatch(auth, /import \{ PRIVACY_DOC, TERMS_DOC \}/);

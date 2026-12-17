@@ -1,7 +1,7 @@
-// Combinado A (2026-12-17), dev 2: chamada 1 a 1 + bloquear/denunciar
+// Combinado A (2026-12-17), dev 2: bloquear/denunciar (sem chamadas)
 // da DM — as frentes que as 7 telas combinadas não desenharam.
 // Arquivos novos (DmCallBlock.tsx + lib/dmCallBlock.ts), sem tocar em
-// Mensagem.tsx/social.ts/db.ts: reuso de call.ts, social.ts, reports.ts.
+// reuso de social.ts e reports.ts.
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert';
 const read = (p) => readFileSync(new URL('../' + p, import.meta.url), 'utf8');
@@ -20,18 +20,10 @@ assert.match(ui, /nenhuma punição automática/, 'denúncia contra o dono avisa
 assert.match(lib, /from '\.\/social'/, 'bloqueio reusa social.ts');
 assert.match(lib, /await blockUser\(contact, myUid\)/, 'bloquear é o blockUser existente');
 assert.match(lib, /await submitReport\(\{/, 'denúncia é o submitReport existente');
-assert.match(lib, /call\.requestCall\(\{/, 'chamada é o requestCall existente');
 assert.doesNotMatch(lib + ui, /from '\.\/db'|from '\.\.\/lib\/db'/, 'nada de db.ts direto nos arquivos novos');
 
-// ---- palco fechado no servidor durante a chamada 1 a 1 ----
-assert.match(lib, /action: grant \? 'stage-grant' : 'stage-revoke'/, 'fecha/devolve canPublish pelo endpoint existente');
-assert.match(lib, /targetUid: Number\(myUid\)/, 'auto-revogação: alvo sou eu mesmo');
-assert.match(api, /const self = targetUid === actor\.uid;/, 'servidor aceita auto-revogação sem ser admin');
-assert.match(lib, /canPublish === true\) return \{ clientMicClosed, server: 'kept-owner' \}/, 'dono da sala mantém canPublish: limite honesto, não fingido');
-assert.match(lib, /closeStageMicForCall\(\)/, 'camada 1: mic do palco fechado no cliente');
-assert.match(lib, /export async function startDmCall[\s\S]*?await beginDmCallStageGuard\(\)[\s\S]*?call\.requestCall/, 'palco fecha ANTES de discar');
-assert.match(lib, /export async function endDmCallStageGuard/, 'fim da chamada devolve a permissão (mic continua fechado)');
-assert.match(lib, /isBlocked\(peer\.uid\)/, 'não liga para pessoa bloqueada');
+// Fallou não tem chamadas 1 a 1 (Gabriel 2026-12-17).
+assert.doesNotMatch(lib + ui, /requestCall|startDmCall|DmCallButton|dm-call-btn/, 'sem botão/fluxo de chamada na DM');
 
 // ---- tela: alvos 44px+, sem emoji, sem barra duplicada, teclado ----
 assert.doesNotMatch(ui, /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, 'sem emoji na interface nova');
@@ -45,6 +37,5 @@ assert.match(ui, /useBackClose\(true, onClose, BACK_PRIORITY\.modal/, 'voltar do
 assert.match(ui, /role="radiogroup"/, 'motivos da denúncia como radiogroup');
 assert.match(ui, /Também bloquear/, 'denunciar oferece bloquear junto');
 assert.match(ui, /export function DmBlockedBanner/, 'conversa bloqueada tem faixa própria no lugar do composer');
-assert.match(ui, /data-testid="dm-call-btn"/, 'botão de ligar mantém o testid atual da DM');
 
 console.log('dm-call-block: ok');

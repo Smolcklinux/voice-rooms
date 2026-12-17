@@ -121,14 +121,14 @@ assert.doesNotMatch(shop, /Loja simulada/, 'texto de loja simulada saiu');
 
 // --- Eu: cartões grandes juntos, sem duplicar nas grades ---
 assert.match(eu, /data-testid="eu-backpack-card"/, 'cartão Minha mochila no Eu');
-// Forma nova (Eu A): Loja é atalho da grade com testId próprio;
-// o botão renderiza data-testid a partir dele — mesmo cartão,
-// mesmo destino (painel shop), sem voltar ao cartão grande antigo.
+// Dedupe: a única entrada de loja é o cartão Loja do Pet
+// (eu-pet-shop -> painel shop-pet); sem atalho Loja duplicado.
 assert.match(
   eu,
-  /\{ label: 'Loja', icon: 'store', onClick: \(\) => setPanel\('shop'\), testId: 'eu-shop-card' \}/,
-  'atalho Loja no Eu abre a loja com testId eu-shop-card',
+  /onClick=\{\(\) => setPanel\('shop-pet'\)\} data-testid="eu-pet-shop"/,
+  'Loja do Pet abre a loja com testId eu-pet-shop',
 );
+assert.doesNotMatch(eu, /label: 'Loja'|eu-shop-card/, 'sem Loja duplicada na grade');
 assert.match(
   eu,
   /data-testid=\{shortcut\.testId \?\? `eu-shortcut-\$\{shortcut\.label\}`\}/,

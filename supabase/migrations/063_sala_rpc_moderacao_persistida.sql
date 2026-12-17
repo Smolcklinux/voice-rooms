@@ -17,6 +17,19 @@
 -- dono configura cadeiras/só-convidados por room_settings_set e
 -- tranca por room_seat_lock_set. Token de voz continua na API,
 -- que passa a conferir as mesmas tabelas.
+-- Moderação persistida (cliente chama, fio/local é o fallback
+-- pré-063): room_admin_set (só dono/UID 1 nomeia), room_mute_set
+-- e room_blacklist_set (dono/admin/UID 1; UID 1 e dono protegidos).
+-- SEMÂNTICA DO SILENCIAR (decisão registrada): silenciar é SÓ o
+-- microfone — a pessoa FICA na cadeira, pode continuar no chat e
+-- voltar a sentar; quem trava a publicação é o token de voz
+-- (sentado e não mutado publica). Descer, expulsar e banir são
+-- ações separadas (room_stage_remove / room_blacklist_set), então
+-- room_mute_set NÃO desce ninguém e room_seat_take/room_chat_send
+-- NÃO barram mutado. p_minutes: null = desmutar, 0 = até desmutar
+-- (muted_until null), 1..10080 = prazo. Lista negra tem prazo
+-- opcional (banned_until; p_hours null/0 = até desbanir) para o
+-- "Banir 24h" da tela não virar banimento permanente invisível.
 -- Rollback: 063_..._rollback.sql (tabelas novas saem; moderação
 -- persistida se perde — dito lá).
 
@@ -60,9 +73,14 @@ create table if not exists public.room_blacklist (
   uid bigint not null references public.profiles (uid)
     on delete cascade on update cascade,
   banned_by bigint not null,
+  -- null = até desbanir; com prazo, vencido não barra mais (a
+  -- linha velha some no próximo ban/desban da mesma pessoa).
+  banned_until timestamptz,
   created_at timestamptz not null default now(),
   primary key (room_id, uid)
 );
+alter table public.room_blacklist
+  add column if not exists banned_until timestamptz;
 alter table public.room_blacklist enable row level security;
 
 create table if not exists public.room_mutes (
@@ -214,7 +232,9 @@ begin
     return false;
   end if;
   if exists (select 1 from public.room_blacklist b
-              where b.room_id = r.id and b.uid = p_uid) then
+              where b.room_id = r.id and b.uid = p_uid
+                and (b.banned_until is null
+                     or b.banned_until > now())) then
     return false;
   end if;
   if exists (select 1 from public.blocked_users b
@@ -263,7 +283,9 @@ begin
     return true;
   end if;
   if exists (select 1 from public.room_blacklist b
-              where b.room_id = r.id and b.uid = p_uid) then
+              where b.room_id = r.id and b.uid = p_uid
+                and (b.banned_until is null
+                     or b.banned_until > now())) then
     return false;
   end if;
   if r.has_password
@@ -672,12 +694,8 @@ begin
     raise exception 'Você não pode entrar nesta sala agora.'
       using errcode = '42501';
   end if;
-  if exists (select 1 from public.room_mutes mu
-              where mu.room_id = r.id and mu.uid = me
-                and (mu.muted_until is null or mu.muted_until > now())) then
-    raise exception 'Você está silenciado nesta sala.'
-      using errcode = '42501';
-  end if;
+  -- Silenciado PODE sentar: silenciar é só o microfone (ver
+  -- cabeçalho); o token de voz não deixa mutado publicar.
 
   invited := exists (
     select 1 from public.room_invites i
@@ -874,21 +892,23 @@ begin
       using errcode = '42501';
   end if;
   if p_minutes is null then
+    -- Desmutar.
     delete from public.room_mutes
      where room_id = r.id and uid = p_target_uid;
   else
-    if p_minutes < 1 or p_minutes > 10080 then
-      raise exception 'Tempo de silêncio inválido (1 minuto a 7 dias).';
+    if p_minutes < 0 or p_minutes > 10080 then
+      raise exception 'Tempo de silêncio inválido (0 = até desmutar, ou 1 minuto a 7 dias).';
     end if;
+    -- Silenciar é só o microfone: NÃO desce da cadeira (descer é
+    -- room_stage_remove). O token de voz trava a publicação de
+    -- quem está mutado, mesmo sentado.
     insert into public.room_mutes (room_id, uid, muted_by, muted_until)
     values (r.id, p_target_uid, me,
-            now() + make_interval(mins => p_minutes))
+            case when p_minutes = 0 then null
+                 else now() + make_interval(mins => p_minutes) end)
     on conflict (room_id, uid) do update
       set muted_by = excluded.muted_by,
           muted_until = excluded.muted_until;
-    update public.room_members
-       set seat = null, is_speaker = false
-     where room_id = r.id and uid = p_target_uid;
   end if;
   return true;
 end;
@@ -900,7 +920,8 @@ grant execute on function public.room_mute_set(text, bigint, integer)
   to authenticated;
 
 create or replace function public.room_blacklist_set(
-  p_code text, p_target_uid bigint, p_banned boolean
+  p_code text, p_target_uid bigint, p_banned boolean,
+  p_hours integer default null
 )
 returns boolean
 language plpgsql
@@ -917,7 +938,9 @@ begin
     raise exception 'Sala não encontrada ou sessão necessária.'
       using errcode = '42501';
   end if;
-  if p_target_uid = 1 or r.owner_uid = p_target_uid then
+  -- Banir UID 1/dono nunca; desbanir sempre pode (limpa linha
+  -- velha improvável sem prender ninguém na lista).
+  if p_banned and (p_target_uid = 1 or r.owner_uid = p_target_uid) then
     raise exception 'Esta pessoa não pode entrar na lista negra da sala.'
       using errcode = '42501';
   end if;
@@ -927,9 +950,17 @@ begin
       using errcode = '42501';
   end if;
   if p_banned then
-    insert into public.room_blacklist (room_id, uid, banned_by)
-    values (r.id, p_target_uid, me)
-    on conflict (room_id, uid) do nothing;
+    if p_hours is not null and (p_hours < 0 or p_hours > 24 * 31) then
+      raise exception 'Tempo de banimento inválido (0 = até desbanir, ou 1 hora a 31 dias).';
+    end if;
+    insert into public.room_blacklist
+      (room_id, uid, banned_by, banned_until)
+    values (r.id, p_target_uid, me,
+            case when coalesce(p_hours, 0) = 0 then null
+                 else now() + make_interval(hours => p_hours) end)
+    on conflict (room_id, uid) do update
+      set banned_by = excluded.banned_by,
+          banned_until = excluded.banned_until;
     delete from public.room_members
      where room_id = r.id and uid = p_target_uid;
     delete from public.room_password_grants
@@ -942,9 +973,9 @@ begin
 end;
 $$;
 
-revoke all on function public.room_blacklist_set(text, bigint, boolean)
+revoke all on function public.room_blacklist_set(text, bigint, boolean, integer)
   from public, anon;
-grant execute on function public.room_blacklist_set(text, bigint, boolean)
+grant execute on function public.room_blacklist_set(text, bigint, boolean, integer)
   to authenticated;
 
 create or replace function public.room_admin_set(
@@ -970,6 +1001,10 @@ begin
       using errcode = '42501';
   end if;
   if p_admin then
+    if p_target_uid = 1 then
+      raise exception 'O UID 1 já pode tudo na sala; não precisa virar admin.'
+        using errcode = '42501';
+    end if;
     if not public.falou_is_complete(p_target_uid)
        or p_target_uid = r.owner_uid then
       raise exception 'Admin da sala precisa ser usuário completo.';
@@ -1383,12 +1418,8 @@ begin
     raise exception 'Entre na sala antes de falar no chat.'
       using errcode = '42501';
   end if;
-  if exists (select 1 from public.room_mutes mu
-              where mu.room_id = r.id and mu.uid = me
-                and (mu.muted_until is null or mu.muted_until > now())) then
-    raise exception 'Você está silenciado nesta sala.'
-      using errcode = '42501';
-  end if;
+  -- Silenciado pode escrever no chat: silenciar é só o
+  -- microfone (ver cabeçalho). Banido já caiu no can_enter acima.
   if (select count(*) from public.messages m
        where m.uid = me
          and m.created_at > now() - interval '1 minute') >= 30 then
@@ -1631,5 +1662,29 @@ revoke all on function public.room_password_verify(text, text)
   from public, anon;
 grant execute on function public.room_password_verify(text, text)
   to authenticated;
+
+-- ============ Moderação sincronizada sem refresh ============
+-- Admin/mute/lista negra/tranca mudados num aparelho chegam nos
+-- outros pelo Realtime (a leitura continua fechada pela RLS: a
+-- 064 define quem lê cada tabela; sem política, nada vaza).
+do $$
+declare
+  t text;
+begin
+  foreach t in array array[
+    'room_admins', 'room_mutes', 'room_blacklist', 'room_seat_locks'
+  ] loop
+    if not exists (
+      select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime'
+         and schemaname = 'public'
+         and tablename = t
+    ) then
+      execute format(
+        'alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end;
+$$;
 
 commit;

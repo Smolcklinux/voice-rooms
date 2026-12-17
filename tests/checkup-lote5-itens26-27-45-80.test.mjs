@@ -7,7 +7,6 @@ const ludo = read('src/components/RoomLudo.tsx');
 const ludoEngine = read('src/lib/ludoEngine.ts');
 const room = read('src/components/RoomView.tsx');
 const seat = read('src/components/SeatSheet.tsx');
-const call = read('src/components/CallOverlay.tsx');
 const app = read('src/App.tsx');
 const icons = read('src/components/icons.tsx');
 
@@ -43,15 +42,8 @@ assert.match(room, /el\.volume = volume/, 'volume aplicado no <audio> da cadeira
 assert.match(room, /el\.muted = muted/, 'mudo local aplicado no <audio> da cadeira');
 assert.match(room, /prev\[peerId\]\?\.muted/, 'setter de volume sem closure velha');
 
-// 80) Chamada recebida com prazo visível + expiração avisada;
-// volume baixo não usa ícone de mudo.
-assert.match(app, /CALL_RING_SECONDS = 45/, 'prazo de 45s da chamada');
-assert.match(app, /ringingLeft: CALL_RING_SECONDS/, 'contagem começa no prazo cheio');
-assert.match(app, /endCall\('ringing-expired'\)/, 'expiração encerra a chamada');
-assert.match(app, /expirou — ficou como perdida/, 'expiração é visível para quem recebeu');
-assert.match(call, /Atenda em até \{Math\.max\(0, call\.ringingLeft \?\? 45\)\} s/, 'prazo visível na tela de ringing');
-assert.match(call, /call\.speaker \? 'volume' : 'volumeLow'/, 'volume baixo usa ícone próprio');
-assert.doesNotMatch(call, /volumeOff/, 'tela da chamada não usa ícone de mudo para volume baixo');
+// 80) Sem chamada 1 a 1; ícone volume baixo continua próprio.
+assert.doesNotMatch(app, /CallOverlay|CALL_RING_SECONDS|endCall/, 'sem fluxo de chamada no App');
 const lowBlock = icons.slice(icons.indexOf('volumeLow: ('), icons.indexOf('volumeOff: ('));
 assert.match(lowBlock, /M15\.54 8\.46a5 5 0 0 1 0 7\.07/, 'volume baixo tem um arco');
 assert.doesNotMatch(lowBlock, /<line/, 'volume baixo não tem o X de mudo');
