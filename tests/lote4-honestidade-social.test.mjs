@@ -43,10 +43,12 @@ assert.match(db, /fallou:dm-read/);
 assert.match(social, /applyDmReadReceipt/);
 assert.match(social, /addEventListener\('fallou:dm-read'/);
 
-// S10 contador x bolhas
+// S10 contador x lista (final 88: lista corta em 20 com saída real)
 assert.match(planet, /planet-hidden-count/);
-assert.match(planet, /Mostrando \{visible\.length\} de \{filteredTotal\}/);
-assert.strictEqual(30 - Array.from({ length: 30 }).slice(0, 12).length, 18, '+18 honesto');
+assert.match(planet, /filteredList\.slice\(0, 20\)/, 'corte da lista é 20');
+assert.match(planet, /Mostrando \{showAllPeople \? filteredList\.length : 20\} de \{filteredList\.length\} pessoas neste filtro\./, 'contador bate com o corte');
+assert.match(planet, /planet-show-all-people/, 'ver todas: ninguém além dos 20 fica inalcançável');
+assert.strictEqual(30 - Array.from({ length: 30 }).slice(0, 20).length, 10, '+10 honesto');
 
 // S15 DM de desconhecido registra contato
 assert.match(social, /export function receiveDm[\s\S]{0,900}recordContact\(\{ uid, name: `UID \$\{uid\}`/);

@@ -28,6 +28,7 @@ import Pet, { PET_AURAS } from './Pet';
 import { RoomCover } from './RoomCover';
 // Perf: perfil de outro usuário só carrega ao tocar numa pessoa.
 const UserProfile = lazy(() => import('./UserProfile'));
+import './planeta.css';
 
 /**
  * Tela Planeta — primeira tela do app (pedido do Gabriel, 2026-12-16):
@@ -36,8 +37,11 @@ const UserProfile = lazy(() => import('./UserProfile'));
  * (amigos/seguindo reais) com "Entrar junto" na sala pública dela;
  * quem não tem conhecido online (ou é novato) vê gente e salas reais
  * para conhecer — a tela nunca abre vazia nem inventa pessoa.
- * Modelo aprovado: fallou-motion/primeira-tela-apk/rodada2-palco/
- * 2-palco-vivo/refinado2 (palco vivo). Marca, nome e textos do Fallou.
+ * Modelo final 88: fallou-motion/criativa-2x/planeta/final — casa
+ * (turma/novato), Combinam com seu pet, sala viva, filtros,
+ * constelação dos 6 numa fileira; abaixo da dobra salas do Popular,
+ * lista completa, matchmaking, Sala de Voz e Games. Sem botão
+ * fantasma: todo botão age sobre dado real ou não entra na tela.
  *
  * O globo continua abaixo do palco: céu estrelado escuro, bolhas de
  * usuários reais em órbitas circulares, girando sem parar (com
@@ -113,7 +117,8 @@ export function compatForUser(u: Contact, me: Profile): number {
   if ((u.language ?? 'pt-BR') === (me.language ?? 'pt-BR')) matches += 1;
   if ((me.interests ?? []).some((i) => (u.interests ?? []).includes(i))) matches += 1;
   if ((u.vibe ?? 'Descontraída') === (me.vibe ?? 'Descontraída')) matches += 1;
-  return Math.min(92, 30 + matches * 15 + petBonus);
+  // Teto honesto 82 (final 88): nem com tudo em comum passa disso.
+  return Math.min(82, 30 + matches * 15 + petBonus);
 }
 
 /**
@@ -275,6 +280,7 @@ export default function Planet({
   const [follows, setFollows] = useState<FollowState>(() => loadFollows());
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [petFilter, setPetFilter] = useState<string | null>(null);
+  const [showAllPeople, setShowAllPeople] = useState(false);
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
   // Folha de filtros aberta é camada; o filtro em si não empilha.
@@ -282,6 +288,8 @@ export default function Planet({
   const [draft, setDraft] = useState<FilterState>(DEFAULT_FILTER);
   // S19 (lote 5): "Compatibilidade" explica o que é, em vez de span morto.
   const [showCompatInfo, setShowCompatInfo] = useState(false);
+  const [showCompatExplain, setShowCompatExplain] = useState(false);
+  const peopleListRef = useRef<HTMLElement | null>(null);
   // Fatia 6 — busca de usuário por nome ou UID (lupa no topo).
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -508,6 +516,15 @@ export default function Planet({
   const stageHotRoom = stageHotPerson?.roomCode
     ? publicRooms.find((r) => r.code === stageHotPerson.roomCode) ?? null
     : popularRooms[0] ?? null;
+  /** Combinam com seu pet: gente real fora da fileira do palco,
+   * ordenada pela compatibilidade (teto 82). Sem gente, a seção
+   * não entra — nada de cartão vazio nem botão fantasma. */
+  const combinamPeople = useMemo(() => {
+    const onStage = new Set(stagePeople.slice(0, 4).map((u) => u.uid));
+    return meetPeople.filter((u) => !onStage.has(u.uid)).slice(0, 2);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meetPeople, knownOnline]);
+  const liveRoom = popularRooms[0] ?? null;
 
   const toggleFollow = async (c: Contact) => {
     if (followingUids.has(c.uid)) await unfollowUser(c.uid, profile.uid);
@@ -572,15 +589,18 @@ export default function Planet({
     [tab, onlineVisible, recentVisible],
   );
   /** Contador de cada chip = quantos aparecem ao tocar nele (com o gênero atual). */
+  // Contadores que batem (final 88): sobre a mesma base + gênero,
+  // sem o filtro de pet — Todos é a soma da constelação e Mesmo Pet
+  // é a contagem do pet da pessoa nela. Tocar num chip limpa o pet,
+  // então o resultado é exatamente o número do chip.
   const quickCounts = useMemo(
     () => ({
-      all: applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
-      'same-pet': applyPlanetFilters(base, 'same-pet', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
-      online: applyPlanetFilters(base, 'online', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
+      all: applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).length,
+      'same-pet': applyPlanetFilters(base, 'same-pet', filter.gender, onlineUids, profile.petId).length,
+      online: applyPlanetFilters(base, 'online', filter.gender, onlineUids, profile.petId).length,
     }),
-    [base, filter.gender, onlineUids, profile.petId, petFilter],
+    [base, filter.gender, onlineUids, profile.petId],
   );
-  const filteredTotal = quickCounts[quickFilter];
   /** Lista filtrada inteira da aba (globo mostra 12; a lista abaixo, todas). */
   const filteredList = useMemo(() => {
     const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter);
@@ -603,15 +623,9 @@ export default function Planet({
     return sorted;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, quickFilter, base, onlineUids, filter, profile.petId, roomParticipants, petFilter]);
-  const visible = useMemo(() => filteredList.slice(0, 12), [filteredList]);
-
-  const featured = visible[0] ?? null;
-  const featuredRoom = featured?.roomCode
-    ? publicRooms.find((r) => r.code === featured.roomCode) ?? null
-    : null;
   const myPet = PETS.find((p) => p.id === profile.petId) ?? null;
   const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
-  const filteredEmpty = !loading && visible.length === 0 && !totallyEmpty;
+  const filteredEmpty = !loading && filteredList.length === 0 && !totallyEmpty;
   /** Sem gente nenhuma e sem sala com gente: o palco vira o estado vazio
    * honesto com saída, e o globo some para não duplicar o vazio. */
   const stageOnlyEmpty = totallyEmpty && popularRooms.length === 0;
@@ -641,7 +655,7 @@ export default function Planet({
             onClick={() => setShowSearch((v) => !v)}
             data-testid="btn-search"
             aria-label="Buscar usuário por nome ou UID"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
           >
             <Icon name="search" size={19} />
           </button>
@@ -649,7 +663,7 @@ export default function Planet({
             onClick={openFilter}
             data-testid="btn-filter"
             aria-label="Filtrar usuários"
-            className="flex h-10 w-10 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
           >
             <Icon name="filter" size={19} />
           </button>
@@ -671,7 +685,7 @@ export default function Planet({
                 <button
                   onClick={() => setSearchQuery('')}
                   aria-label="Limpar busca"
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                  className="-mr-3 flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
                 >
                   <Icon name="close" size={14} />
                 </button>
@@ -760,28 +774,24 @@ export default function Planet({
           </div>
         )}
 
-        {/* PALCO (modelo Palco Vivo refinado 2): conhecidos online logo
-            ao abrir; sem conhecido, gente/salas reais para conhecer. */}
+        {/* CASA (final 88): o pet recebe, a turma conhecida online
+            aparece logo ao abrir; novato sem turma vê gente real
+            para conhecer — nunca vazio, nunca conhecido fingido. */}
         <section
           data-testid="planet-stage"
           aria-label={knownOnline.length > 0 ? 'Sua turma online agora' : 'Gente para conhecer agora'}
-          className="mt-3 rounded-b-3xl rounded-t-[56px] p-4 pt-6 ring-1 ring-brand/30"
-          style={{
-            background:
-              'radial-gradient(ellipse 90% 80% at 50% 0%, rgba(139,92,246,0.22) 0%, transparent 65%), linear-gradient(180deg, #171e2c 0%, #131924 100%)',
-            boxShadow: '0 18px 42px rgba(0,0,0,0.34)',
-          }}
+          className="mt-3"
         >
           {loading ? (
-            <div className="flex items-center gap-3 py-2">
-              <Pet size={52} />
+            <div className="planet-hero flex items-center gap-3 rounded-3xl p-4 ring-1 ring-brand/30">
+              <Pet size={56} />
               <div>
                 <p className="font-bold text-paper">Procurando sua turma...</p>
                 <p className="text-sm text-faint/70">Conferindo quem está online agora.</p>
               </div>
             </div>
           ) : stagePeople.length === 0 && !stageHotRoom ? (
-            <div className="flex flex-col items-center px-2 py-2 text-center">
+            <div className="planet-hero flex flex-col items-center rounded-3xl px-4 py-5 text-center ring-1 ring-brand/30">
               <Pet size={64} />
               <p className="mt-2 font-bold text-paper">
                 {loadError ? 'Não consegui carregar o Planeta' : 'Ainda não tem gente por aqui'}
@@ -789,7 +799,7 @@ export default function Planet({
               <p className="mt-1 text-sm leading-relaxed text-faint/70">
                 {loadError
                   ? 'Parece falha de rede — não dá para afirmar que não há ninguém. Confira a internet e volte a esta aba.'
-                  : 'Quando alguém entrar, aparece aqui no palco. Abra sua sala e seja a primeira pessoa da casa.'}
+                  : 'Quando alguém entrar, aparece aqui em casa. Abra sua sala e seja a primeira pessoa da casa.'}
               </p>
               <div className="mt-4 grid w-full grid-cols-2 gap-3">
                 <button
@@ -798,142 +808,389 @@ export default function Planet({
                 >
                   Abrir minha sala
                 </button>
-                <button
-                  onClick={() => setTab('newcomer')}
-                  className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
-                >
-                  Ver Novatos
-                </button>
+                {tab !== 'newcomer' ? (
+                  <button
+                    onClick={() => setTab('newcomer')}
+                    className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                  >
+                    Ver Novatos
+                  </button>
+                ) : (
+                  <button
+                    onClick={onGoGames}
+                    className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                  >
+                    Ver Games
+                  </button>
+                )}
               </div>
             </div>
           ) : (
             <>
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <div className="mb-2 flex items-center gap-3"><Pet size={56} /><p className="rounded-2xl rounded-bl-sm bg-paper/10 px-3 py-2 text-sm font-medium text-paper ring-1 ring-paper/15">{knownOnline.length > 0 ? 'Sua turma já chegou. Entra, a casa é sua.' : 'Ainda não tenho turma aqui. Vamos conhecer gente?'}</p></div>
-                  <h2 className="text-[17px] font-bold leading-tight text-paper">
+              <div className="planet-hero flex items-center gap-3 rounded-3xl p-4 ring-1 ring-brand/30">
+                <span className="shrink-0 rounded-full ring-2 ring-brand/60">
+                  <Pet size={64} />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="inline-block rounded-2xl rounded-bl-sm bg-paper/10 px-3 py-1.5 text-[13px] font-medium leading-snug text-paper ring-1 ring-paper/15">
+                    {knownOnline.length > 0
+                      ? 'Sua turma já chegou. Entra, a casa é sua.'
+                      : hasAnyKnown
+                        ? 'Sua turma está descansando. Vamos conhecer gente?'
+                        : 'Bem-vindo à casa nova! Eu te apresento.'}
+                  </p>
+                  <h2 className="mt-2 text-lg font-bold leading-tight text-paper">
                     {knownOnline.length > 0
                       ? 'Sua turma em casa'
                       : hasAnyKnown
                         ? 'Nenhum conhecido online'
-                        : 'Gente para conhecer'}
+                        : 'Vamos conhecer gente?'}
                   </h2>
+                  <p className="mt-1 flex items-center gap-1.5 text-[13px] text-faint/85">
+                    {onlineVisible.length > 0 && (
+                      <span className="fallou-online-dot h-2.5 w-2.5 shrink-0 rounded-full bg-neonemerald" aria-hidden="true" />
+                    )}
+                    {knownOnline.length > 0
+                      ? `${knownOnline.length} ${knownOnline.length === 1 ? 'conhecido online' : 'conhecidos online'} · ${onlineVisible.length} no Fallou agora`
+                      : onlineVisible.length > 0
+                        ? `${onlineVisible.length} online · sua turma começa no Seguir`
+                        : `${stagePeople.length} ${stagePeople.length === 1 ? 'pessoa' : 'pessoas'} para conhecer · sua turma começa no Seguir`}
+                  </p>
                 </div>
-                {onlineVisible.length > 0 && (
-                  <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-semibold text-paper ring-1 ring-paper/15">
-                    <span className="fallou-online-dot h-2.5 w-2.5 rounded-full bg-neonemerald" aria-hidden="true" />
-                    {onlineVisible.length} online
-                  </span>
-                )}
               </div>
 
-              <p className="mt-1 text-sm text-faint/80">
-                {knownOnline.length > 0
-                  ? `${knownOnline.length} ${knownOnline.length === 1 ? 'conhecido online agora' : 'conhecidos online agora'}`
-                  : 'Sem compromisso: entre numa sala ou siga alguém para virar sua turma.'}
-              </p>
               {stagePeople.length > 0 && (
-                <div className="mt-4 grid grid-cols-4 gap-2">
-                  {stagePeople.slice(0, 4).map((u) => {
-                    const pet = PETS.find((p) => p.id === u.petId) ?? null;
-                    const isOnline = onlineUids.has(u.uid);
-                    const where = u.roomName
-                      ? u.roomName
-                      : isOnline
-                        ? 'no Planeta'
-                        : (newcomerWhen(u.createdAt) ?? (pet ? `pet ${pet.name}` : 'no Fallou'));
-                    return (
-                      <button
-                        key={u.uid}
-                        data-testid={`stage-person-${u.uid}`}
-                        onClick={() => setSelected(u)}
-                        aria-label={`Ver perfil de ${u.name}, ${where}${isOnline ? ', online agora' : ''}`}
-                        className="flex min-w-0 flex-col items-center gap-1 active:scale-95"
-                      >
-                        <span
-                          className="relative block rounded-full"
-                          style={{
-                            boxShadow: pet
-                              ? `0 0 0 2px ${pet.color}99, 0 0 18px ${pet.color}44`
-                              : '0 0 0 2px rgba(238,241,246,0.18)',
-                          }}
+                <>
+                  <div className="mt-4 flex items-center justify-between gap-3">
+                    <h3 className="text-base font-bold text-paper">
+                      {knownOnline.length > 0
+                        ? 'Conhecidos online'
+                        : stagePeople.some((u) => onlineUids.has(u.uid))
+                          ? 'Gente online para conhecer'
+                          : 'Gente para conhecer'}
+                    </h3>
+                    <button
+                      data-testid="stage-see-all"
+                      onClick={() => {
+                        setTab('discover');
+                        setQuickFilter('all');
+                        setPetFilter(null);
+                        window.setTimeout(
+                          () => peopleListRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                          60,
+                        );
+                      }}
+                      className="min-h-11 shrink-0 rounded-full px-2 text-sm font-semibold text-[#c4b5fd] active:scale-95"
+                    >
+                      Ver todos
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-4 gap-2">
+                    {stagePeople.slice(0, 4).map((u) => {
+                      const pet = PETS.find((x) => x.id === u.petId) ?? null;
+                      const isOnline = onlineUids.has(u.uid);
+                      const where = u.roomName
+                        ? u.roomName
+                        : isOnline
+                          ? 'no Planeta'
+                          : (newcomerWhen(u.createdAt) ?? (pet ? `pet ${pet.name}` : 'no Fallou'));
+                      return (
+                        <button
+                          key={u.uid}
+                          data-testid={`stage-person-${u.uid}`}
+                          onClick={() => setSelected(u)}
+                          aria-label={`Ver perfil de ${u.name}, ${where}${isOnline ? ', online agora' : ''}`}
+                          className="flex min-h-11 min-w-0 flex-col items-center gap-1 active:scale-95"
                         >
-                          <AvatarBadge name={u.name} color={u.color} size={58} imageUrl={u.avatarUrl} frameId={u.frameId} />
-                          {isOnline && (
-                            <span
-                              className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-[18px] w-[18px] rounded-full bg-neonemerald ring-[3px] ring-[#131924]"
-                              aria-hidden="true"
-                            />
-                          )}
-                          {u.petId && (
-                            <span className="absolute -bottom-1 -right-1" aria-hidden="true">
-                              <Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
-                            </span>
-                          )}
-                        </span>
-                        <span className="flex w-full items-center justify-center gap-0.5 text-[13px] font-semibold leading-tight text-paper">
-                          <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
-                          <AdminBadges uid={u.uid} size={11} />
-                        </span>
-                        <span className="w-full truncate text-center text-[11px] leading-tight text-faint/80">
-                          {where}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-              {stagePeople.length > 4 && (
-                <p className="mt-2 text-center text-xs text-faint/70">
-                  +{stagePeople.length - 4} {knownOnline.length > 0 ? 'conhecidos online' : 'pessoas para conhecer'} abaixo
-                </p>
+                          <span
+                            className="relative block rounded-full"
+                            style={{
+                              boxShadow: pet
+                                ? `0 0 0 2px ${pet.color}99, 0 0 18px ${pet.color}44`
+                                : '0 0 0 2px rgba(238,241,246,0.18)',
+                            }}
+                          >
+                            <AvatarBadge name={u.name} color={u.color} size={58} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                            {isOnline && (
+                              <span
+                                className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-[18px] w-[18px] rounded-full bg-neonemerald ring-[3px] ring-[#131924]"
+                                aria-hidden="true"
+                              />
+                            )}
+                            {u.petId && (
+                              <span className="absolute -bottom-1 -right-1" aria-hidden="true">
+                                <Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
+                              </span>
+                            )}
+                          </span>
+                          <span className="flex w-full items-center justify-center gap-0.5 text-[13px] font-semibold leading-tight text-paper">
+                            <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
+                            <AdminBadges uid={u.uid} size={11} />
+                          </span>
+                          <span className="w-full truncate text-center text-[11px] leading-tight text-faint/80">
+                            {where}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {stagePeople.length > 4 && (
+                    <p className="mt-2 text-center text-xs text-faint/70">
+                      +{stagePeople.length - 4} {knownOnline.length > 0 ? 'conhecidos online' : 'pessoas para conhecer'} na lista abaixo
+                    </p>
+                  )}
+                </>
               )}
 
               {stageHotRoom ? (
-                <button
-                  data-testid="stage-join"
-                  onClick={() => joinRoom(stageHotRoom)}
-                  className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.98]"
-                >
-                  <Icon name="users" size={19} />
-                  <span className="min-w-0 truncate">
-                    {stageHotPerson
-                      ? `Entrar junto com ${displayName(stageHotPerson.uid, stageHotPerson.name)}`
-                      : `Entrar na sala · ${stageHotRoom.name}`}
-                  </span>
-                  {stageHotRoom.hasPassword && (
-                    <span className="flex shrink-0 items-center gap-1 rounded-full bg-paper/20 px-2 py-0.5 text-[11px] font-semibold">
-                      <Icon name="lock" size={11} /> senha
+                <div className="planet-cta-row mt-4">
+                  <button
+                    data-testid="stage-join"
+                    onClick={() => joinRoom(stageHotRoom)}
+                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-brand px-3 py-3 text-sm font-bold leading-snug text-paper active:scale-[0.98]"
+                  >
+                    <Icon name="mic" size={18} />
+                    <span className="min-w-0">
+                      {stageHotPerson
+                        ? `Entrar junto com ${displayName(stageHotPerson.uid, stageHotPerson.name)}`
+                        : `Entrar na sala ${stageHotRoom.name}`}
+                      {` · ${stageHotRoom.participants ?? 0} falando`}
+                      {stageHotRoom.hasPassword ? ' · com senha' : ''}
                     </span>
-                  )}
-                  <span className="shrink-0 text-sm font-semibold text-paper/85">
-                    {stageHotRoom.participants ?? 0} falando
-                  </span>
-                </button>
-              ) : null}
-              <div className="mt-3 grid grid-cols-2 gap-3">
-                <button
-                  onClick={() => setTab(knownOnline.length > 0 ? 'popular' : 'newcomer')}
-                  className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
-                >
-                  {knownOnline.length > 0 ? 'Ver o Popular' : 'Ver Novatos'}
-                </button>
-                <button
-                  onClick={onGoFesta}
-                  className="flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
-                >
-                  <Icon name="home" size={16} />
-                  Abrir minha sala
-                </button>
-              </div>
+                  </button>
+                  <button
+                    onClick={onGoFesta}
+                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-panel2 px-3 py-3 text-sm font-semibold text-paper ring-1 ring-paper/15 active:scale-95"
+                  >
+                    <Icon name="home" size={17} />
+                    Minha sala
+                  </button>
+                </div>
+              ) : (
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <button
+                    onClick={onGoFesta}
+                    className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-brand px-3 py-3 text-sm font-bold text-paper active:scale-[0.98]"
+                  >
+                    <Icon name="home" size={17} />
+                    Abrir minha sala
+                  </button>
+                  <button
+                    onClick={() => setTab(tab === 'popular' ? 'newcomer' : 'popular')}
+                    className="min-h-[52px] rounded-2xl bg-panel2 px-3 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                  >
+                    {tab === 'popular' ? 'Ver Novatos' : 'Ver o Popular'}
+                  </button>
+                </div>
+              )}
             </>
           )}
         </section>
 
-        {/* Aba Popular: salas públicas movimentadas agora. */}
-        {tab === 'popular' && !loading && (
-          <section className="mt-4" aria-label="Salas populares agora" data-testid="planet-popular-rooms">
-            <h2 className="text-base font-bold text-paper">Salas movimentadas agora</h2>
+        {/* Combinam com seu pet (final 88): sugestão calculada neste
+            aparelho, teto 82. Entrar junto só em sala pública real
+            onde a pessoa está; senão Seguir real. */}
+        {!loading && combinamPeople.length > 0 && (
+          <section className="mt-5" aria-label="Combinam com seu pet" data-testid="planet-combinam">
+            <div className="flex items-center justify-between gap-3">
+              <h2 className="text-base font-bold text-paper">Combinam com seu pet</h2>
+              <button
+                data-testid="compat-how"
+                aria-expanded={showCompatExplain}
+                onClick={() => setShowCompatExplain((v) => !v)}
+                className="min-h-11 shrink-0 rounded-full px-2 text-sm font-semibold text-[#c4b5fd] active:scale-95"
+              >
+                Como calculamos?
+              </button>
+            </div>
+            {showCompatExplain && (
+              <p className="mt-1 rounded-2xl bg-panel p-3 text-xs leading-relaxed text-faint/80 ring-1 ring-paper/10">
+                A % é uma sugestão calculada neste aparelho: começa em 30 e soma idioma,
+                interesse em comum e vibe (15 cada), mais o bônus do pet — com teto de 82%.
+                Não é um dado do outro usuário nem medida real de afinidade.
+              </p>
+            )}
+            <ul className="mt-2 space-y-2">
+              {combinamPeople.map((u) => {
+                const pet = PETS.find((x) => x.id === u.petId) ?? null;
+                const isOnline = onlineUids.has(u.uid);
+                const room = u.roomCode
+                  ? publicRooms.find((r) => r.code === u.roomCode) ?? null
+                  : null;
+                const following = followingUids.has(u.uid);
+                const sub = [
+                  pet ? `Pet ${pet.name}` : null,
+                  u.roomName
+                    ? `sala ${u.roomName}`
+                    : u.vibe
+                      ? u.vibe.toLowerCase()
+                      : isOnline
+                        ? 'online no Planeta'
+                        : newcomerWhen(u.createdAt),
+                ].filter(Boolean).join(' · ');
+                return (
+                  <li key={u.uid} className="tab-card flex items-center gap-3 rounded-3xl p-3 ring-1 ring-paper/10">
+                    <button
+                      onClick={() => setSelected(u)}
+                      aria-label={`Ver perfil de ${u.name}`}
+                      className="relative shrink-0 rounded-full active:scale-95"
+                    >
+                      <AvatarBadge name={u.name} color={u.color} size={50} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                      {isOnline && (
+                        <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />
+                      )}
+                      {u.petId && (
+                        <span className="absolute -bottom-1 -right-1" aria-hidden="true">
+                          <Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
+                        </span>
+                      )}
+                    </button>
+                    <button onClick={() => setSelected(u)} className="min-h-11 min-w-0 flex-1 text-left">
+                      <span className="flex items-center gap-2">
+                        <span className="min-w-0 truncate text-sm font-bold text-paper">{displayName(u.uid, u.name)}</span>
+                        <AdminBadges uid={u.uid} size={12} />
+                        <span className="planet-compat-chip shrink-0">{compatForUser(u, profile)}% compatível</span>
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-faint/80">{sub}</span>
+                    </button>
+                    {room ? (
+                      <button
+                        data-testid={`combinam-join-${u.uid}`}
+                        onClick={() => joinRoom(room)}
+                        className="min-h-11 shrink-0 rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
+                      >
+                        Entrar junto
+                      </button>
+                    ) : (
+                      <button
+                        data-testid={`combinam-follow-${u.uid}`}
+                        aria-pressed={following}
+                        onClick={() => void toggleFollow(u)}
+                        className={`min-h-11 shrink-0 rounded-full px-4 py-2.5 text-sm font-semibold ring-1 active:scale-95 ${
+                          following
+                            ? 'bg-paper/10 text-mist ring-paper/20'
+                            : 'bg-panel2 text-paper ring-brand/50'
+                        }`}
+                      >
+                        {following ? 'Seguindo' : 'Seguir'}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
+
+        {/* Sala viva (final 88): a pública mais movimentada agora.
+            Sem sala com gente, a faixa não entra. */}
+        {!loading && liveRoom && (
+          <div className="planet-live-strip mt-3 flex items-center gap-3 rounded-3xl p-3.5" data-testid="planet-live-room">
+            <span className="fallou-eq shrink-0" aria-hidden="true">
+              {[12, 20, 9, 24, 14].map((h, i) => <span key={i} style={{ height: h }} />)}
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-bold text-paper">Sala {liveRoom.name}</p>
+              <p className="mt-0.5 truncate text-xs text-faint/80">
+                {liveRoom.participants ?? 0} falando agora · pública{liveRoom.hasPassword ? ', com senha' : ', sem senha'}
+              </p>
+            </div>
+            <button
+              data-testid="live-room-join"
+              onClick={() => joinRoom(liveRoom)}
+              className="min-h-11 shrink-0 rounded-full px-3 text-sm font-bold text-voicecyan active:scale-95"
+            >
+              Entrar
+            </button>
+          </div>
+        )}
+
+        {/* filtros rápidos do Fallou 2026: todos, mesmo pet e online */}
+        {!stageOnlyEmpty && (
+        <>
+        <div className="mb-3 mt-4 flex gap-2 pb-1" aria-label="Filtros rápidos do Planeta">
+          {(
+            [
+              ['all', 'Todos', null],
+              ['same-pet', 'Mesmo Pet', 'paw'],
+              ['online', 'Online', null],
+            ] as const
+          ).map(([key, label, icon]) => {
+            const active = quickFilter === key;
+            const count = quickCounts[key];
+            return (
+              <button
+                key={key}
+                data-testid={`planet-quick-${key}`}
+                onClick={() => { setQuickFilter(key); setPetFilter(null); }}
+                aria-pressed={active}
+                className={`fallou-chip flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 text-[13px] font-medium ring-1 active:scale-95 ${
+                  active
+                    ? 'fallou-chip-active text-paper ring-brand/60'
+                    : 'bg-panel text-mist ring-paper/15'
+                }`}
+              >
+                {icon ? <Icon name={icon} size={17} /> : null}
+                {key === 'online' && (
+                  <span className="fallou-online-dot h-2.5 w-2.5 rounded-full bg-neonemerald" aria-hidden="true" />
+                )}
+                {label}
+                {count !== null && (
+                  <span className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none ${active ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-faint'}`}>
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Constelação dos 6 pets oficiais numa fileira só (final 88):
+            tocar filtra a lista; contagem real da base da aba +
+            gênero, somando o chip Todos. Pet com zero continua
+            tocável e mostra o vazio explicado — sem botão morto. */}
+        <section aria-label="Constelação dos seis pets" data-testid="planet-constellation" className="rounded-3xl bg-panel p-3.5 ring-1 ring-paper/10">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="min-w-0 text-[15px] font-bold text-paper">
+              Constelação dos pets <span className="text-xs font-medium text-faint/70">· toque para filtrar</span>
+            </h2>
+            {petFilter && (
+              <button onClick={() => setPetFilter(null)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95">Limpar pet</button>
+            )}
+          </div>
+          <div className="planet-constellation-grid mt-2">
+            {PETS.map((pet) => {
+              const count = applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).filter((u) => u.petId === pet.id).length;
+              const active = petFilter === pet.id;
+              return (
+                <button key={pet.id} data-testid={`constellation-pet-${pet.id}`} aria-pressed={active}
+                  aria-label={`Filtrar pelo pet ${pet.name}: ${count} ${count === 1 ? 'pessoa' : 'pessoas'} nesta aba`}
+                  onClick={() => { setPetFilter(active ? null : pet.id); setQuickFilter('all'); }}
+                  className={`flex min-h-[76px] min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-0.5 py-2 ring-1 active:scale-95 ${active ? 'bg-brand/25 ring-brand/60' : 'bg-panel2 ring-paper/10'}`}
+                  style={{ boxShadow: `inset 0 0 0 1px ${pet.color}33` }}>
+                  <Pet size={32} petId={pet.id} />
+                  <span className="w-full truncate text-center text-[10px] font-semibold leading-tight text-paper">{pet.name}</span>
+                  <span className="text-[11px] leading-tight text-faint/80">{count}</span>
+                </button>
+              );
+            })}
+          </div>
+          {loading ? (
+            <p className="py-4 text-center text-sm text-faint/60">Procurando sua turma...</p>
+          ) : filteredEmpty ? (
+            <div className="flex flex-col items-center px-2 py-4 text-center">
+              <p className="font-medium text-paper">Constelação apagada neste filtro</p>
+              <p className="mt-1 text-sm text-faint/60">Ninguém passa nesse filtro agora. Limpe para ver todo mundo.</p>
+              <button onClick={() => { setQuickFilter('all'); setFilter(DEFAULT_FILTER); setPetFilter(null); setTab('discover'); }} className="mt-3 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">Limpar filtros e ver todos</button>
+            </div>
+          ) : null}
+        </section>
+
+        {/* Abaixo da dobra (final 88): salas do Popular, públicas
+            com gente agora, mais movimentadas primeiro. */}
+        {!loading && (popularRooms.length > 0 || tab === 'popular') && (
+          <section className="mt-5" aria-label="Salas movimentadas agora" data-testid="planet-popular-rooms">
+            <h2 className="text-base font-bold text-paper">Salas do Popular</h2>
             {popularRooms.length === 0 ? (
               <div className="tab-card mt-2 rounded-3xl p-4 text-center ring-1 ring-paper/10">
                 <p className="font-medium text-paper">Nenhuma sala movimentada agora</p>
@@ -1002,191 +1259,26 @@ export default function Planet({
           </section>
         )}
 
-        {/* filtros rápidos do Fallou 2026: todos, mesmo pet e online */}
-        {!stageOnlyEmpty && (
-        <>
-        <div className="mb-3 mt-4 flex gap-2 pb-1" aria-label="Filtros rápidos do Planeta">
-          {(
-            [
-              ['all', 'Todos', null],
-              ['same-pet', 'Mesmo Pet', 'paw'],
-              ['online', 'Online', null],
-            ] as const
-          ).map(([key, label, icon]) => {
-            const active = quickFilter === key;
-            const count = quickCounts[key];
-            return (
-              <button
-                key={key}
-                data-testid={`planet-quick-${key}`}
-                onClick={() => setQuickFilter(key)}
-                aria-pressed={active}
-                className={`fallou-chip flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 text-[13px] font-medium ring-1 active:scale-95 ${
-                  active
-                    ? 'fallou-chip-active text-paper ring-brand/60'
-                    : 'bg-panel text-mist ring-paper/15'
-                }`}
-              >
-                {icon ? <Icon name={icon} size={17} /> : null}
-                {key === 'online' && (
-                  <span className="fallou-online-dot h-2.5 w-2.5 rounded-full bg-neonemerald" aria-hidden="true" />
-                )}
-                {label}
-                {count !== null && (
-                  <span className={`rounded-full px-1.5 py-0.5 text-[11px] leading-none ${active ? 'bg-paper/20 text-paper' : 'bg-paper/10 text-faint'}`}>
-                    {count}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Constelação dos 6 pets: identidade Fallou, sem globo genérico.
-            Tocar num pet filtra a lista; contagem real da base da aba. */}
-        <section aria-label="Constelação dos seis pets" data-testid="planet-constellation" className="rounded-3xl bg-panel p-4 ring-1 ring-paper/10">
-          <div className="flex items-baseline justify-between gap-3">
-            <h2 className="text-base font-bold text-paper">Constelação dos pets</h2>
-            {petFilter && (
-              <button onClick={() => setPetFilter(null)} className="min-h-11 rounded-full bg-paper/10 px-3 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95">Limpar pet</button>
-            )}
-          </div>
-          <p className="mt-1 text-xs text-faint/70">Toque num pet para ver só quem é daquele universo nesta aba.</p>
-          <div className="mt-3 grid grid-cols-3 gap-2">
-            {PETS.map((pet) => {
-              const count = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId).filter((u) => u.petId === pet.id).length;
-              const active = petFilter === pet.id;
-              return (
-                <button key={pet.id} data-testid={`constellation-pet-${pet.id}`} aria-pressed={active} disabled={count === 0 && !active}
-                  onClick={() => setPetFilter(active ? null : pet.id)}
-                  className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 ring-1 active:scale-95 disabled:opacity-40 ${active ? 'bg-brand/25 ring-brand/60' : 'bg-panel2 ring-paper/10'}`}
-                  style={{ boxShadow: `inset 0 0 0 1px ${pet.color}33` }}>
-                  <Pet size={36} petId={pet.id} />
-                  <span className="text-xs font-semibold text-paper">{pet.name}</span>
-                  <span className="text-[11px] text-faint/80">{count} {count === 1 ? 'pessoa' : 'pessoas'}</span>
-                </button>
-              );
-            })}
-          </div>
-          {loading ? (
-            <p className="py-6 text-center text-sm text-faint/60">Procurando sua turma...</p>
-          ) : totallyEmpty ? (
-            <div className="flex flex-col items-center px-2 py-5 text-center">
-              <Pet size={64} />
-              <p className="mt-2 font-medium text-paper">{loadError ? 'Não consegui carregar o Planeta' : 'A casa está quieta agora'}</p>
-              <p className="mt-1 text-sm text-faint/60">{loadError ? 'Parece falha de rede — confira a internet e volte a esta aba.' : 'Quando alguém entrar, aparece aqui. Abra sua sala e seja a primeira pessoa da casa.'}</p>
-              <button onClick={onGoFesta} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">Abrir minha sala</button>
-            </div>
-          ) : filteredEmpty || visible.length === 0 ? (
-            <div className="flex flex-col items-center px-2 py-5 text-center">
-              <Pet size={64} />
-              <p className="mt-2 font-medium text-paper">Constelação apagada neste filtro</p>
-              <p className="mt-1 text-sm text-faint/60">Ninguém passa nesse filtro agora. Limpe para ver todo mundo.</p>
-              <button onClick={() => { setQuickFilter('all'); setFilter(DEFAULT_FILTER); setPetFilter(null); setTab('discover'); }} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">Limpar filtros e ver todos</button>
-            </div>
-          ) : (
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              {visible.map((u) => {
-                const pet = PETS.find((x) => x.id === u.petId) ?? null;
-                const isOnline = onlineUids.has(u.uid);
-                return (
-                  <button key={u.uid} data-testid={`constellation-person-${u.uid}`} onClick={() => setSelected(u)}
-                    aria-label={`Ver perfil de ${u.name}${pet ? `, pet ${pet.name}` : ''}${isOnline ? ', online agora' : ''}`}
-                    className="flex min-w-0 flex-col items-center gap-1 rounded-2xl bg-panel2 px-1 py-3 ring-1 ring-paper/10 active:scale-95">
-                    <span className="relative block rounded-full" style={{ boxShadow: pet ? `0 0 0 2px ${pet.color}99` : '0 0 0 2px rgba(238,241,246,0.18)' }}>
-                      <AvatarBadge name={u.name} color={u.color} size={52} imageUrl={u.avatarUrl} frameId={u.frameId} />
-                      {isOnline && <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />}
-                      {u.petId && <span className="absolute -bottom-1 -right-1" aria-hidden="true"><Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} /></span>}
-                    </span>
-                    <span className="flex w-full items-center justify-center gap-0.5 text-[12px] font-semibold text-paper"><span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span><AdminBadges uid={u.uid} size={11} /></span>
-                    <span className="w-full truncate text-center text-[11px] text-faint/80">{pet ? pet.name : 'Fallou'}{tab !== 'newcomer' ? ` · ${compatForUser(u, profile)}%` : ''}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-          {filteredTotal > visible.length && !petFilter && (
-            <p className="mt-3 text-center text-xs text-faint/70" data-testid="planet-hidden-count">Mostrando {visible.length} de {filteredTotal} pessoas</p>
-          )}
-        </section>
-
-        {/* destaque do Planeta: perfil e entrada direta na sala real */}
-        {featured && (
-          <section className="tab-card mt-3 rounded-[24px] p-4 ring-1 ring-brand/25" aria-label="Pessoa em destaque no Planeta">
-            <div className="flex items-center gap-3">
-              <span className="relative shrink-0 rounded-full" style={{ boxShadow: '0 0 0 2px rgba(6,182,212,0.9), 0 0 20px rgba(6,182,212,0.35)' }}>
-                <AvatarBadge name={featured.name} color={featured.color} size={58} imageUrl={featured.avatarUrl} frameId={featured.frameId} />
-                {onlineVisible.some((u) => u.uid === featured.uid) && (
-                  <span className="fallou-online-dot absolute bottom-0 right-0 h-4 w-4 rounded-full bg-neonemerald" aria-hidden="true" />
-                )}
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="flex min-w-0 items-center gap-1.5 font-bold text-paper">
-                  <span className="truncate">{displayName(featured.uid, featured.name)}</span>
-                  <AdminBadges uid={featured.uid} size={14} />
-                  <FallouStarIcon until={featured.starUntil} size={16} />
-                  <span className="shrink-0 text-faint">•</span>
-                  <span className="flex shrink-0 items-center gap-1 text-brand">
-                    <Icon name="sparkles" size={15} />
-                    {compatForUser(featured, profile)}% compatível
-                  </span>
-                </p>
-                <p className="mt-1 flex items-center gap-2 truncate text-sm text-faint">
-                  <span className="fallou-eq" aria-hidden="true">
-                    {[14, 22, 10, 26, 16, 24, 12].map((h, i) => <span key={i} style={{ height: h }} />)}
-                  </span>
-                  <span className="truncate">
-                    {featured.roomName
-                      ? `Na sala: ${featured.roomName}`
-                      : featured.petId
-                        ? `Pet ${PETS.find((p) => p.id === featured.petId)?.name ?? ''} no Planeta`
-                        : 'Descoberto agora no Planeta'}
-                  </span>
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-3">
-              <button
-                onClick={() => setSelected(featured)}
-                className="rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
-              >
-                Perfil
-              </button>
-              <button
-                onClick={() => (featuredRoom ? joinRoom(featuredRoom) : onGoFesta())}
-                className="flex items-center justify-center gap-2 rounded-2xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
-              >
-                {featuredRoom ? 'Ir para Sala' : 'Ver salas'}
-                <Icon name="arrowRight" size={17} />
-              </button>
-            </div>
-          </section>
-        )}
-
-        {/* Lista da aba: todas as pessoas do filtro (o globo mostra 12).
-            Seguir guarda a pessoa na sua turma do palco; Entrar junto só
-            aparece para sala pública real onde ela está agora. */}
+        {/* Lista completa da aba: todas as pessoas do filtro. Seguir
+            guarda a pessoa na sua turma; Entrar junto só aparece para
+            sala pública real onde ela está agora. */}
         {!loading && filteredList.length > 0 && (
-          <section className="mt-5" aria-label="Pessoas desta aba" data-testid="planet-people-list">
+          <section ref={peopleListRef} className="mt-5 scroll-mt-4" aria-label="Pessoas desta aba" data-testid="planet-people-list">
             <div className="flex items-baseline justify-between gap-3">
-              <h2 className="text-base font-bold text-paper">
-                {tab === 'popular'
-                  ? 'Quem está por aqui'
-                  : tab === 'discover'
-                    ? 'Pessoas para conhecer'
-                    : 'Novatos recentes'}
-              </h2>
+              <h2 className="text-base font-bold text-paper">Lista completa</h2>
               <span className="shrink-0 text-xs text-faint/70">
                 {filteredList.length} {filteredList.length === 1 ? 'pessoa' : 'pessoas'}
               </span>
             </div>
             <p className="mt-1 text-xs leading-relaxed text-faint/60">
               {tab === 'newcomer'
-                ? 'Novatos são as contas mais recentes do app. Seguir guarda a pessoa na sua turma do palco.'
-                : 'Seguir guarda a pessoa na sua turma do palco. A % é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e pet — não é um dado do outro usuário.'}
+                ? 'Novatos recentes: as contas mais novas do app. Seguir guarda a pessoa na sua turma do palco.'
+                : tab === 'popular'
+                  ? 'Quem está por aqui agora. Seguir guarda a pessoa na sua turma do palco; a % é sugestão calculada neste aparelho (teto 82).'
+                  : 'Pessoas para conhecer. Seguir guarda a pessoa na sua turma do palco; a % é sugestão calculada neste aparelho (teto 82).'}
             </p>
             <ul className="mt-3 space-y-2">
-              {filteredList.slice(0, 20).map((u) => {
+              {(showAllPeople ? filteredList : filteredList.slice(0, 20)).map((u) => {
                 const pet = PETS.find((p) => p.id === u.petId) ?? null;
                 const isOnline = onlineUids.has(u.uid);
                 const room = u.roomCode
@@ -1210,11 +1302,14 @@ export default function Planet({
                         <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />
                       )}
                     </button>
-                    <button onClick={() => setSelected(u)} className="min-w-0 flex-1 text-left">
+                    <button data-testid={`constellation-person-${u.uid}`} onClick={() => setSelected(u)} className="min-h-11 min-w-0 flex-1 text-left">
                       <span className="flex items-center gap-1 truncate text-sm font-semibold text-paper">
                         <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
                         <AdminBadges uid={u.uid} size={12} />
                         <FallouStarIcon until={u.starUntil} size={14} />
+                        {tab !== 'newcomer' && (
+                          <span className="planet-compat-chip shrink-0">{compatForUser(u, profile)}% compatível</span>
+                        )}
                         {knownUids.has(u.uid) && (
                           <span className="shrink-0 rounded-full bg-brand/25 px-2 py-0.5 text-[10px] font-semibold text-[#c4b5fd] ring-1 ring-brand/40">
                             sua turma
@@ -1224,7 +1319,6 @@ export default function Planet({
                       <span className="mt-0.5 block truncate text-xs text-faint/80">
                         {sub}
                         {pet ? ` · pet ${pet.name}` : ''}
-                        {tab !== 'newcomer' ? ` · ${compatForUser(u, profile)}%` : ''}
                       </span>
                     </button>
                     {room && (
@@ -1253,9 +1347,19 @@ export default function Planet({
               })}
             </ul>
             {filteredList.length > 20 && (
-              <p className="mt-2 text-center text-xs text-faint/60">
-                Mostrando 20 de {filteredList.length} pessoas neste filtro.
-              </p>
+              <div className="mt-2 text-center">
+                <p className="text-xs text-faint/60" data-testid="planet-hidden-count">
+                  Mostrando {showAllPeople ? filteredList.length : 20} de {filteredList.length} pessoas neste filtro.
+                </p>
+                <button
+                  onClick={() => setShowAllPeople((v) => !v)}
+                  data-testid="planet-show-all-people"
+                  aria-expanded={showAllPeople}
+                  className="mt-1 min-h-11 rounded-full bg-paper/10 px-4 py-2 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+                >
+                  {showAllPeople ? 'Mostrar menos' : 'Ver todas as pessoas'}
+                </button>
+              </div>
             )}
           </section>
         )}
@@ -1329,6 +1433,7 @@ export default function Planet({
             <span className="block text-base font-semibold text-paper">Sala de Voz</span>
             <span className="block text-xs text-faint/70">Ver todas as salas e criar a sua</span>
           </span>
+          <span className="shrink-0 rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">Ver salas</span>
         </button>
 
         {/* Games */}
@@ -1368,7 +1473,7 @@ export default function Planet({
               <button
                 onClick={() => setShowFilter(false)}
                 aria-label="Fechar filtros"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
               >
                 <Icon name="close" size={18} />
               </button>

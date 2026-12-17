@@ -1,0 +1,43 @@
+/* Planeta final 88 — só desta tela. Um brilho só no topo da casa,
+   sem animação pesada (leve no Redmi 15C). Cores do app: roxo/ciano. */
+
+/* Casa: pet recebendo a turma / apresentando o novato. */
+.planet-hero {
+  background:
+    radial-gradient(ellipse 90% 90% at 18% 0%, rgba(139, 92, 246, 0.28) 0%, transparent 62%),
+    linear-gradient(180deg, #1b1430 0%, #131924 100%);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.32);
+}
+
+/* Entrar junto (maior) + Minha sala, lado a lado como no modelo. */
+.planet-cta-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  gap: 0.75rem;
+}
+
+/* % de compatibilidade (teto 82): selo ciano discreto. */
+.planet-compat-chip {
+  border-radius: 999px;
+  padding: 0.15rem 0.55rem;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.35;
+  color: #67e8f9;
+  background: rgba(6, 182, 212, 0.12);
+  box-shadow: inset 0 0 0 1px rgba(6, 182, 212, 0.4);
+  white-space: nowrap;
+}
+
+/* Sala viva: faixa ciano fina, sem roubar o lugar da turma. */
+.planet-live-strip {
+  background: linear-gradient(180deg, rgba(6, 182, 212, 0.08), rgba(19, 25, 36, 0.6));
+  box-shadow: inset 0 0 0 1px rgba(6, 182, 212, 0.35);
+}
+
+/* Constelação: os 6 pets oficiais numa fileira só, acima da barra. */
+.planet-constellation-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.35rem;
+}

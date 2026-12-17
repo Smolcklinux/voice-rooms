@@ -40,7 +40,11 @@ assert.match(db, /gte\('last_seen_at', since\)/, 'online pelo heartbeat no app')
 assert.doesNotMatch(db, /for \(const r of rooms\) uids\.add\(r\.owner_uid\)/, 'dono fora do online automático');
 assert.match(planet, /liveRooms = publicRooms\.filter\(\(r\) => \(r\.participants \?\? 0\) > 0\)/, 'matchmaking só sala com gente');
 assert.match(planet, /fresh\.isPrivate \|\| \(fresh\.participants \?\? 0\) === 0/, 'matchmaking confere na hora');
-assert.match(planet, /return Math\.min\(92, 30 \+ matches \* 15 \+ petBonus\)/, 'compatibilidade sem inflar');
+assert.match(planet, /return Math\.min\(82, 30 \+ matches \* 15 \+ petBonus\)/, 'compatibilidade sem inflar (teto 82 do final 88)');
+assert.doesNotMatch(planet, /Math\.min\(92,/, 'teto antigo de 92 não volta');
+// Contador do chip = resultado ao tocar: mesma base e chip limpa o pet.
+assert.match(planet, /quickCounts = useMemo/, 'contador sobre a mesma base do filtro');
+assert.match(planet, /onClick=\{\(\) => \{ setQuickFilter\(key\); setPetFilter\(null\); \}\}/, 'chip limpa o pet: contador bate com a lista');
 assert.doesNotMatch(planet, /80 \+ Math\.round/, 'compatibilidade não começa em 80');
 // busca sem banido e sem oficial falso
 assert.match(db, /map\(toCloudContact\)\.filter\(\(c\) => !c\.banned\)/, 'busca sem banido');
