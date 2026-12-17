@@ -101,7 +101,7 @@ for (const pet of PET_IDS) {
 
 // Tela: sem menção às 12 perguntas, com trava anti toque-duplo
 assert.doesNotMatch(screen, /12 respostas|de 12|12 perguntas/, 'tela não fala mais em 12 perguntas');
-assert.match(screen, /answeringRef/, 'trava anti toque-duplo na resposta');
-assert.match(screen, /Pergunta \{step \+ 1\} de \{total\}/, 'contador usa o total real (6)');
+assert.match(screen, /if \(lockRef\.current \|\| stage !== 'pergunta'\) return;/, 'trava anti toque-duplo na resposta');
+assert.match(screen, /PERGUNTA \{step \+ 1\} DE \{total\}/, 'contador usa o total real (6)');
 
 console.log(`personality-pet-6: ok (vitórias por pet: ${JSON.stringify(wins)})`);

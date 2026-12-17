@@ -68,9 +68,10 @@ assert.match(room, /info\.playerState === 0 \|\| info\.currentTime >= info\.dura
 assert.match(room, /info\.videoId === cine\.videoId/, 'fim só vale com duração deste vídeo');
 assert.match(room, /const cinemaTakeover/, 'posse só dono/admin/UID 1 sem o controlador');
 assert.match(room, /Só restaram comuns e o filme acabou/, 'comum pausa no fim, sem zumbi');
-// 4. UID 1 nunca desce da cadeira pelo Cinema (recebido ou pelo menu).
-assert.match(room, /self\.meta\.seat > 4\) && !isAppOwner\(profile\.uid\)/, 'UID 1 protegido ao receber cinema on');
-assert.equal((room.match(/seat > 4\) && !isAppOwner\(profile\.uid\)/g) ?? []).length >= 2, true, 'UID 1 protegido também no menu');
+// 4. Cinema não desce ninguém (lote 3, B4): dono/UID 1/acima da 4
+// ficam no palco e audíveis pelo HiddenPeerAudio.
+assert.doesNotMatch(room, /Modo Cinema: você desceu para a plateia/, 'Cinema não desce ninguém');
+assert.match(room, /HiddenPeerAudio/, 'quem está fora da grade continua audível');
 // 5. Convite durante o Cinema só oferece as cadeiras visíveis 1-4;
 // fora dele, todas as cadeiras da sala (lote 1: até 15 no total).
 // Lote 5 (item 45): convite nasce da folha da cadeira tocada; no Cinema

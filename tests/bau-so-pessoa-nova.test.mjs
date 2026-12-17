@@ -1,6 +1,6 @@
-// Baú só para pessoa nova, só na primeira entrada (Gabriel,
-// 2026-12-16): conta antiga não vê, nova vê uma vez, fechar sem
-// resgatar não reaparece, resgate credita uma vez.
+// Baú só para pessoa nova (Gabriel, 2026-12-16): conta antiga não vê,
+// nova vê, recarregar com ele aberto sem resgatar NÃO perde (reaparece),
+// dispensar de propósito não reaparece, resgate credita uma vez.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
@@ -13,7 +13,7 @@ const rollback = read('../supabase/migrations/056_bau_so_pessoa_nova_rollback.sq
 
 // Lógica pura (mesma regra de welcomeClaim.ts, sem importar TS).
 function decideOpen(state, legacy) {
-  if (state === 'pending') return 'show';
+  if (state === 'pending' || state === 'seen') return 'show';
   if (state !== null) return 'hide';
   if (legacy === 'pending') return 'dismiss-legacy';
   if (legacy === 'claimed') return 'adopt-legacy-claimed';
@@ -27,9 +27,16 @@ assert.equal(decideOpen(null, 'pending'), 'dismiss-legacy', 'conta antiga não v
 assert.equal(decideOpen('resolved', 'pending'), 'hide', 'resolvido nunca reaparece');
 assert.equal(decideOpen(null, null), 'hide', 'entrar de novo não abre baú');
 
-// Pessoa nova: cadastro marca pending, primeira entrada mostra uma vez.
+// Pessoa nova: cadastro marca pending, primeira entrada mostra.
+// Recarregar com o baú aberto sem resgatar (estado 'seen') reaparece:
+// visto não é resgatado nem dispensado, a recompensa não se perde.
 assert.equal(decideOpen('pending', null), 'show', 'pessoa nova vê na primeira entrada');
-assert.equal(decideOpen('seen', null), 'hide', 'visto não reaparece na próxima entrada');
+assert.equal(decideOpen('seen', null), 'show', 'recarregou sem resgatar: baú reaparece');
+assert.match(
+  read('../src/lib/welcomeClaim.ts'),
+  /state === 'pending' \|\| state === 'seen'\) return 'show'/,
+  'regra real: seen reabre até resgatar/dispensar',
+);
 
 // Fechar sem resgatar resolve para sempre; resgatado fica resgatado.
 assert.equal(closeState('seen'), 'resolved', 'fechar sem resgatar resolve');

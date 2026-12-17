@@ -132,6 +132,14 @@ assert.match(room, /sendGiftOnServer\(profile\.uid/, 'sala usa débito no servid
 assert.match(room, /sent\.status === 'failed'/, 'falha não cai para débito local');
 const walletPanel = readFileSync(new URL('../src/components/WalletPanel.tsx', import.meta.url), 'utf8');
 assert.match(walletPanel, /fetchServerStatement/, 'extrato do servidor na carteira');
-assert.match(walletPanel, /Recarga de verdade ainda não está ativa/, 'recarga simulada não finge crédito no servidor');
+// Recarga gratuita da fase de teste (Gabriel, 2026-12-16): credita
+// de verdade via fonte provada test_recharge, com texto honesto de
+// que nenhum pagamento real é feito — sem o texto antigo.
+assert.doesNotMatch(walletPanel, /Recarga de verdade ainda não está ativa/, 'texto antigo da recarga inativa saiu');
+assert.match(walletPanel, /creditProvenSource\(profile\.uid, 'test_recharge'/, 'recarga de teste credita pela fonte provada no servidor');
+assert.match(walletPanel, /Recarga gratuita da fase de teste — nenhum pagamento real é feito/, 'texto honesto na carteira');
+assert.match(walletPanel, /credit\.status === 'failed'/, 'falha da recarga não credita nem finge sucesso');
+const rechargeModal = readFileSync(new URL('../src/components/RechargeModal.tsx', import.meta.url), 'utf8');
+assert.match(rechargeModal, /Recarga gratuita da fase de teste — nenhum pagamento real é feito e nenhuma cobrança acontece/, 'texto honesto no modal de recarga');
 
 console.log('fase2-fatia-b: OK');

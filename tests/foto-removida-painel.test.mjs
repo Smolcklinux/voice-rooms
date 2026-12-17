@@ -45,8 +45,8 @@ assert.match(db, /removalActive && !removalApplied && carriesPhoto/,
   'syncProfileFields barra foto de aparelho que não aplicou a remoção');
 assert.match(db, /Sua foto foi removida pela moderação\. Feche e abra o app/,
   'erro visível ao salvar com a foto removida');
-assert.match(db, /photoWriteBlocked \? null : \(profile\.avatarUrl \?\? null\)/,
-  'insert do sync não grava foto com a lápide ativa');
+assert.match(db, /avatar_url: photoWriteBlocked \? null : safeAvatarUrl/,
+  'insert do sync não grava foto com a lápide ativa (e fora dela só URL validada)');
 
 // Google/restauração: ack não readota foto automática nem local antiga
 assert.doesNotMatch(auth, /photoRemovalAcknowledged/,
@@ -55,8 +55,8 @@ assert.match(auth, /const photoRemoved = isPhotoRemovalActive\(await getPhotoRem
   'restauração por e-mail respeita a lápide');
 assert.match(auth, /avatarUrl: photoRemoved \? undefined : \(cloud\.avatarUrl \?\? existing\?\.profile\.avatarUrl\)/,
   'restauração não volta para a foto local antiga');
-assert.match(auth, /const photoRemoved = isPhotoRemovalActive\(await getPhotoRemovalStatus\(uid\)\)/,
-  'login Google respeita a lápide sem ack');
+assert.match(auth, /const photoRemoved =\s*isPhotoRemovalActive\(await getPhotoRemovalStatus\(uid\)\) \|\|\s*\(await photoRemovedLocally\(uid\)\)/,
+  'login Google respeita a lápide sem ack (nuvem ou marca local)');
 assert.match(auth, /avatarUrl: photoRemoved \? undefined : \(cloud\?\.avatarUrl \?\? avatarUrl\)/,
   'conta Google nova não readota a foto do Google removida');
 assert.match(auth, /coverPhotos: photoRemoved \? \[\] : cloud\?\.coverPhotos/,

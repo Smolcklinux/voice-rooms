@@ -85,13 +85,13 @@ assert.match(euPanels, /selected\?\.id === item\.id \? \(/, 'loja: prévia só n
 assert.match(euPanels, /<EntryPoster item=\{item\} \/>/, 'loja: pôster nos demais cartões');
 assert.equal((euPanels.match(/<EntryEffectPreview/g) ?? []).length, 1, 'loja: um único ponto de prévia');
 
-// Mochila (AccessoriesPanel): seleção por hover/foco/toque, padrão o vestido.
-assert.match(accessories, /selectedEntryId === item\.id \? \(/, 'mochila: prévia só no selecionado');
-assert.match(accessories, /const selectedEntryId = selectedId \|\| state\.equipped\['entry'\] \|\| '';/, 'mochila: padrão é o item vestido');
-assert.match(accessories, /onMouseEnter=\{\(\) => setSelectedId\(item\.id\)\}/, 'mochila: hover seleciona');
+// Mochila-Casa (AccessoriesPanel): toque no cartão seleciona a prévia
+// no palco (não equipa); prévia animada só no selecionado ou vestido.
+assert.match(accessories, /isSelected \? \(/, 'mochila: prévia só no selecionado');
+assert.match(accessories, /onClick=\{\(\) => setSelected\(\{ category, id: item\.id \}\)\}/, 'mochila: toque seleciona sem equipar');
 assert.match(accessories, /<EntryPoster item=\{item\} hint=/, 'mochila: pôster nos demais cartões');
 assert.equal((accessories.match(/<EntryEffectPreview/g) ?? []).length, 1, 'mochila: um único ponto de prévia');
-// Tocar continua vestindo (comportamento da mochila preservado).
-assert.match(accessories, /onClick=\{\(\) => \{ setSelectedId\(item\.id\); tap\(item\); \}\}/, 'mochila: toque seleciona e veste');
+// Mochila-Casa: quem veste é o botão Equipar, não o toque no cartão.
+assert.match(accessories, /onClick=\{\(\) => equip\(category, item\)\}/, 'mochila: botão equipa');
 
 console.log('perf-lote4-itens23-25: ok');

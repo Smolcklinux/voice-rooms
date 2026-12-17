@@ -19,7 +19,7 @@ assert.match(planet, /Nenhum novato está com o app aberto agora/);
 
 // Stories: fileira, visualizador, publicar, 24h, quem viu.
 assert.match(momento, /StoriesRow/);
-assert.match(momento, /Seu story/);
+assert.match(momento, /Só hoje/, 'linguagem do Diário do Pet (Casa dos Momentos)');
 assert.match(momento, /conic-gradient/, 'anel do universo do pet');
 assert.match(momento, /StoryViewer/);
 assert.match(momento, /Story anterior/);

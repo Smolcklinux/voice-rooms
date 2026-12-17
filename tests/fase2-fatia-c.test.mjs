@@ -71,8 +71,11 @@ assert.match(sql, /'gold', 70, 'Troca de cristais'/, 'credita 70 ouros');
 assert.match(sql, /existing\.delta <> -100/, 'chave repetida devolve prova sem trocar de novo');
 
 // Catálogo do servidor espelha accessories.ts (preço/moeda/prazo).
+// A 071 (Mochila-Casa) republicou o catálogo com a bolha com prazo;
+// a paridade é contra a versão mais nova, o resto do teste é da 055.
 const accessories = read('../src/lib/accessories.ts');
-const catalogMatch = sql.match(/falou_shop_catalog\(\)[\s\S]*?select '(\{[\s\S]*?\})'::jsonb/);
+const catalogSql = read('../supabase/migrations/071_mochila_casa_bolha_prazo.sql');
+const catalogMatch = catalogSql.match(/falou_shop_catalog\(\)[\s\S]*?select '(\{[\s\S]*?\})'::jsonb/);
 assert.ok(catalogMatch, 'catálogo JSON no SQL');
 const serverCatalog = JSON.parse(catalogMatch[1]);
 const cats = accessories.split(/\n  \{\n    id: '(\w+)',/);
@@ -80,16 +83,17 @@ let shopCount = 0;
 for (let i = 1; i < cats.length; i += 2) {
   const cat = cats[i];
   const body = cats[i + 1];
-  const re = /\{ id: '([^']+)',(?: frameScale:[^,]+, frameCenter: \[[^\]]+\],)? name: '([^']+)',.*?unlock: \{ type: 'shop', price: (\d+) \}(?:, price7: (\d+))?/g;
+  const re = /\{ id: '([^']+)',(?: frameScale:[^,]+, frameCenter: \[[^\]]+\],)?(?: price7: (\d+),)? name: '([^']+)',.*?unlock: \{ type: 'shop', price: (\d+) \}(?:, price7: (\d+))?/g;
   for (const m of body.matchAll(re)) {
     shopCount += 1;
-    const [, id, name, price, price7] = m;
+    const [, id, price7Before, name, price, price7After] = m;
+    const price7 = price7Before ?? price7After;
     const entry = serverCatalog[`${cat}:${id}`];
     assert.ok(entry, `catálogo do servidor tem ${cat}:${id}`);
     assert.equal(entry[0], cat === 'pet' ? 'gold' : 'crystal', `${id} moeda`);
     assert.equal(entry[1], Number(price), `${id} preço base`);
     assert.equal(entry[2], Number(price7 ?? 0), `${id} price7`);
-    assert.equal(entry[3], cat === 'frame' || cat === 'entry', `${id} prazo`);
+    assert.equal(entry[3], cat === 'frame' || cat === 'entry' || cat === 'bubble', `${id} prazo`);
     assert.equal(entry[4], name, `${id} nome`);
   }
 }

@@ -59,14 +59,19 @@ assert.match(invite, /creditJournal/, 'diário de crédito do baú');
 assert.match(invite, /recoveredChest/, 'crédito recuperado na abertura');
 assert.match(invite, /já foi aberto/, 'resposta perdida recupera pelo diário');
 
-// Push: os 27 presentes do catálogo estão na lista do servidor.
+// Push autenticado (lote 6): sem lista de nomes nem título/corpo
+// livres — o presente é provado em gifts_log (ator→alvo, recente) e o
+// texto é genérico do servidor. Qualquer presente do catálogo que
+// virou fato gravado anuncia; nome inventado pelo cliente, nunca.
 const gifts = read('src/lib/gifts.ts');
 const names = [...gifts.matchAll(/name: '([^']+)'/g)].map((m) => m[1]);
 assert.equal(names.length, 27, 'catálogo com 27 presentes');
 const apiPush = read('api/push.ts');
-for (const name of names) {
-  assert.ok(apiPush.includes(`'${name}'`), `push aceita ${name}`);
-}
+assert.match(apiPush, /requireActor\(body\.accessToken\)/, 'push exige sessão verificada');
+assert.match(apiPush, /from\('gifts_log'\)[\s\S]{0,200}eq\('from_uid', actor\.uid\)\.eq\('to_uid', targetUid\)/,
+  'push de presente só com fato gravado ator→alvo');
+assert.match(apiPush, /event_unproven/, 'sem prova no servidor, push recusado');
+assert.doesNotMatch(apiPush, /body\.(title|text|body|giftName)/, 'cliente não manda título/texto/nome do presente');
 const push = read('src/lib/push.ts');
 assert.match(push, /export async function notifyUsers/, 'push para todos os destinatários');
 

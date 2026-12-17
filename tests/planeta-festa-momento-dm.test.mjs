@@ -48,7 +48,7 @@ assert.match(db, /map\(toCloudContact\)\.filter\(\(c\) => !c\.banned\)/, 'busca 
 assert.match(db, /name: safeDisplayName\(row\.display_name, String\(row\.uid\), 20\)/, 'oficial falso vira Usuário');
 
 // --- Momento ---
-assert.match(momento, /30000/, 'Momento atualiza aberto');
+assert.match(momento, /postgres_changes/, 'Momento atualiza aberto em tempo real (Casa dos Momentos)');
 assert.match(db, /likedByMeIds/, 'curtida vem da nuvem');
 assert.match(social, /likeSynced: false/, 'curtida recusada desfaz otimismo');
 assert.match(db, /onConflict: 'post_id,uid', ignoreDuplicates: true/, 'curtir de novo não duplica');
@@ -61,7 +61,7 @@ assert.doesNotMatch(momento, /bumpMomentViews/, 'sem views fictícias no feed');
 assert.match(momento, /item\.views/, 'views reais só no próprio story');
 assert.match(momento, /visibleCount/, 'paginação de exibição');
 assert.match(momento, /Ver mais momentos/);
-assert.match(momento, /<Pet size=\{88\} \/>/, 'vazio do Momento com pet');
+assert.match(momento, /<Pet size=\{84\} petId=\{profile\.petId\} \/>/, 'vazio do Momento com o pet do usuário');
 
 // --- DM ---
 assert.match(social, /status\?: 'sending' \| 'sent' \| 'failed'/);

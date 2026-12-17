@@ -149,8 +149,8 @@ assert.match(studio, /const confirmBuy[\s\S]*?spendGold\(price,/, 'estúdio do p
 const shop = read('src/components/EuPanels.tsx');
 assert.match(shop, /if \(petGold\) \{[\s\S]*?spendGold\(price, label\)[\s\S]*?spendCrystalsOnServer\(/, 'loja: pet ouro local, resto cristal no servidor');
 const backpack = read('src/components/AccessoriesPanel.tsx');
-assert.match(backpack, /frameRenewalGoldFor/, 'renovação de moldura em ouro');
-assert.match(read('src/lib/social.ts'), /category !== 'frame' && category !== 'entry'/, 'moldura e entrada expiradas ficam na mochila');
+assert.match(backpack, /renewalGoldFor/, 'renovação em ouro (moldura, entrada e bolha)');
+assert.match(read('src/lib/social.ts'), /!isTimedCategory\(category\)/, 'moldura, entrada e bolha expiradas ficam na mochila');
 
 assert.match(sheet, /\{ id: 'popular', label: 'Popular', match: \(\) => true \}/, 'Popular mostra todos');
 assert.match(sheet, /label: 'Exclusivo', match: \(g\) => g\.categories\.includes\('exclusivos'\)/, 'Exclusivo só exclusivos');

@@ -31,7 +31,18 @@ assert.equal(isValid('12345'), false);
 // Todos os caminhos passam pelo portão central do App.
 assert.match(app, /needsRoomPassword\(room, profile\?\.uid\)/);
 assert.match(app, /<RoomPasswordGate/);
-assert.match(app, /room\.isPrivate && !room\.hasPassword/, 'balão em sala privada com senha pede a senha');
+assert.match(app, /canOpenRoomFromBalloon\(room, profile\?\.uid\)/, 'balão fail-closed: privada/com senha de outro não abre nem pede senha (lote 1)');
+{
+  const { canOpenRoomFromBalloon, isRoomAnnounceable, needsRoomPassword } =
+    await import('../src/lib/roomPassword.ts');
+  const fechada = { isPrivate: true, hasPassword: true, hostUid: '10000010' };
+  assert.equal(canOpenRoomFromBalloon(fechada, '10000011'), false, 'outro não entra pelo balão em sala fechada');
+  assert.equal(canOpenRoomFromBalloon(fechada, '10000010'), true, 'dono entra direto pelo balão');
+  assert.equal(canOpenRoomFromBalloon(fechada, '1'), true, 'UID 1 entra direto pelo balão (imunidade)');
+  assert.equal(canOpenRoomFromBalloon({ isPrivate: false, hasPassword: false, hostUid: '10000010' }, '10000011'), true, 'pública sem senha abre pelo balão');
+  assert.equal(isRoomAnnounceable(fechada), false, 'sala fechada nem é anunciada');
+  assert.equal(needsRoomPassword(fechada, '10000011'), true, 'pelos caminhos normais, senha continua pedida');
+}
 
 // Janela desenhada: 4 casas, teclado numérico, foco, erro, 44px.
 assert.match(gate, /inputMode="numeric"/);
@@ -59,6 +70,7 @@ assert.match(db, /'missing'/, 'fallback honesto sem a 057');
 
 // Token de voz amarrado ao passe da senha.
 assert.match(token, /room_password_grants/);
-assert.match(token, /sala protegida por senha/);
+assert.match(token, /'password_required', 'Sala protegida por senha\.'/,
+  'token sem passe é recusado com código próprio');
 
 console.log('senha-sala-4-digitos: ok');

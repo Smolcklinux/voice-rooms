@@ -42,7 +42,7 @@ assert.match(overlay, /onEnded=\{onClose\}/, 'vídeo de entrada fecha ao termina
 assert.match(overlay, /loadRoomFx\(\)\.entrySound/, 'som original respeita a chave de som');
 assert.match(overlay, /prefers-reduced-motion/, 'movimento reduzido só faixa');
 assert.match(overlay, /poster=\{ENTRY_EFFECT_META\[entry\.effectId\]\?\.poster\}/, 'pôster enquanto o vídeo carrega, sem tela preta');
-assert.match(overlay, /\[entry\.key, videoSrc\]/, 'teto de fechamento recomeça quando o vídeo chega');
+assert.match(overlay, /\[entry\.key, videoSrc, videoError\]/, 'teto de fechamento recomeça quando o vídeo chega (e no erro)');
 
 const room = read('src/components/RoomView.tsx');
 assert.match(room, /entryQueueRef\.current\.length < 3/, 'fila de entradas mantida');

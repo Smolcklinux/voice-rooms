@@ -1,11 +1,11 @@
 -- Fallou Chat Voice — schema do Supabase (plano gratuito)
 -- Rode este arquivo inteiro no SQL Editor do Supabase (projeto fallou-chat-voice).
 -- Tabelas: profiles, rooms, room_members, messages, gifts_log.
--- UID numérico: usuários comuns começam em 10000000 (8 dígitos);
+-- UID numérico: usuários comuns começam em 100000;
 -- IDs 1 a 50 são reservados para administradores (Gabriel = 1).
 
--- Sequência de UID (8 dígitos em diante)
-create sequence if not exists user_uid_seq start with 10000000 increment by 1;
+-- Sequência de UID comum (a partir de 100000; 1–50 são admins, Gabriel = 1)
+create sequence if not exists user_uid_seq start with 100000 increment by 1;
 
 create or replace function next_user_uid()
 returns bigint

@@ -93,12 +93,16 @@ const cinemaPlayer = read('src/components/CinemaPlayer.tsx');
 assert.match(cinemaPlayer, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
 assert.doesNotMatch(cinemaPlayer, /youtube\.com\/iframe_api/, 'cinema não carrega script externo do YouTube');
 const signApi = read('api/upload-sign.ts');
-assert.match(signApi, /auth\.getUser\(accessToken\)/, 'assinatura de upload exige sessão verificada');
+assert.match(signApi, /requireActor\(body\.accessToken/, 'assinatura de upload exige sessão verificada');
+assert.match(read('api/_server.ts'), /admin\.auth\.getUser\(accessToken\)/, 'requireActor confere a sessão no servidor');
+assert.match(read('api/_server.ts'), /email_confirmed_at/, 'requireActor exige e-mail confirmado');
 for (const f of ['api/gifts.ts','api/leaderboard.ts','api/livekit-token.ts','api/push.ts','api/rooms.ts']) {
   assert.doesNotMatch(read(f), /Access-Control-Allow-Origin', '\*'/, `${f} sem CORS aberto`);
 }
 const livekit = read('api/livekit-token.ts');
-assert.match(livekit, /auth_id/, 'token LiveKit confere vínculo do UID');
+assert.match(livekit, /requireActor\(body\.accessToken\)/, 'token LiveKit exige sessão verificada');
+assert.match(livekit, /String\(body\.uid\) !== String\(actor\.uid\)/, 'token LiveKit recusa UID declarado diferente do ator da sessão');
+assert.match(read('api/_server.ts'), /\.eq\('auth_id', user\.id\)/, 'ator sai do perfil vinculado ao auth_id da sessão');
 const db = read('src/lib/db.ts');
 assert.doesNotMatch(db, /\.from\('admin_grants'\)\s*\.insert/, 'sem fallback de entrega direta');
 console.log('auditoria-2026-12-13: OK');
@@ -172,14 +176,16 @@ console.log('fix-ban-painel: OK');
   assert.doesNotMatch(pushClient, /listPushSubscriptions/, 'push do cliente sem ler inscrição alheia');
   assert.match(pushClient, /targetUid/, 'push manda só o UID do destinatário');
   const pushApi = read('api/push.ts');
-  assert.match(pushApi, /SUPABASE_SERVICE_ROLE_KEY/, 'push lê inscrição só no servidor');
+  assert.match(pushApi, /from\('push_subscriptions'\)/, 'push lê inscrição no servidor');
+  assert.match(read('api/_server.ts'), /SUPABASE_SERVICE_ROLE_KEY/, 'chave de servidor só no _server (nunca no cliente)');
+  assert.doesNotMatch(pushClient, /SUPABASE_SERVICE_ROLE_KEY|service_role/, 'cliente sem chave de servidor');
 
   const lk = read('api/livekit-token.ts');
   assert.match(lk, /stage-grant/, 'palco libera publicação pelo servidor');
   assert.match(lk, /updateParticipant/, 'permissão ajustada no participante conectado');
   assert.match(lk, /canPublish: publish/, 'token nasce ouvinte sem cadeira/dono/admin');
   assert.doesNotMatch(lk, /TrackSource\.CAMERA/, 'sem publicação de câmera do usuário');
-  assert.match(lk, /SUPABASE_SERVICE_ROLE_KEY/);
+  assert.match(lk, /requireActor\(body\.accessToken\)/, 'LiveKit usa o ator verificado do _server (chave de servidor centralizada lá)');
   const engine = read('src/lib/voice-sdk/engine-livekit.ts');
   assert.match(engine, /requestStagePermission/, 'cliente pede o palco ao servidor');
   console.log('dados-pessoais-048: OK');

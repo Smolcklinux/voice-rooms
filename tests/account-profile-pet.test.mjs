@@ -95,7 +95,7 @@ assert.match(db, /Sem birth_date de terceiros/, 'idade pronta sem data de nascim
 // Gênero travado, foto NÃO trava avanço (2026-12-15), voltar no teste
 assert.match(complete, /genderLocked/, 'gênero travado no CompleteProfile');
 assert.match(complete, /disabled=\{genderLocked\}/, 'picker de gênero desabilitado quando travado');
-assert.match(complete, /gender: profile\.gender \?\? gender/, 'salvar nunca troca gênero travado');
+assert.match(complete, /gender: \(profile\.gender \?\? gender\) as Gender/, 'salvar nunca troca gênero travado');
 assert.match(auth, /gender: current\.profile\.gender \?\? profile\.gender/, 'gravação da conta trava o gênero');
 assert.doesNotMatch(screen, /Espera a foto terminar/, 'foto enviando não trava cadastro');
 assert.doesNotMatch(complete, /Espera a foto terminar/, 'foto enviando não trava completar cadastro');

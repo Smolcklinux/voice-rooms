@@ -45,7 +45,7 @@ assert.ok((src.match(/h-11/g) ?? []).length >= 3, 'botões com 44px de altura');
 
 // Limite honesto escrito: sem caminho provado de débito no privado.
 assert.ok(src.includes('NÃO existe caminho provado'), 'limite do débito declarado');
-assert.ok(src.includes('exige'), 'motivo do limite citado sem arrastar frente de economia');
+assert.ok(src.includes('Presente precisa de uma sala'), 'motivo real da RPC citado');
 assert.ok(!src.includes('sendGiftOnServer('), 'não chama débito fingindo DM');
 
 console.log('dm-gift-owner: ok');

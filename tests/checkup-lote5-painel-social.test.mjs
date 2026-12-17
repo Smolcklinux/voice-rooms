@@ -16,17 +16,18 @@ const accessories = read('src/lib/accessories.ts');
 /* 66 — painel oferece as Constelações únicas do Pet (Gabriel, 2026-12-16) */
 assert.equal((accessories.match(/unlock: \{ type: 'welcome' \}/g) ?? []).length, 6,
   'existem 6 Constelações do baú (uma por pet)');
-assert.doesNotMatch(panel, /unlock\.type !== 'welcome'/,
-  'grade do painel inclui as molduras únicas do Pet');
-assert.match(panel, /Única — Constelação do Pet/, 'selo de moldura única na grade');
+assert.match(panel, /title: 'Constelações do Pet'/,
+  'grade agrupada inclui as molduras únicas do Pet');
+assert.match(panel, /unlock\.type === 'welcome'/, 'grupo das Únicas vem do catálogo');
+assert.match(panel, /'Única'/, 'selo de moldura única na grade');
 assert.doesNotMatch(admin, /item\.unlock\.type === 'welcome'\) continue/,
   'resgate de entrega com Constelação do Pet entra na mochila');
 
 /* 66 — aviso oficial aguardado, sem antecipar crédito */
 assert.doesNotMatch(panel, /(?<!await )notifyOfficial\(/,
   'nenhum aviso oficial disparado sem aguardar');
-assert.equal((panel.match(/const notified = await notifyOfficial\(/g) ?? []).length, 9,
-  'as 9 ações aguardam o aviso e conferem se gravou');
+assert.equal((panel.match(/const notified = await notifyOfficial\(/g) ?? []).length, 10,
+  'as 10 ações (incl. punição de denúncia) aguardam o aviso e conferem se gravou');
 assert.doesNotMatch(panel, /já está na sua mochila|saldo já foi atualizado/,
   'aviso não antecipa crédito que só entra ao abrir o app');
 assert.match(panel, /entra na sua mochila quando você abrir o app/);
@@ -80,8 +81,10 @@ assert.match(welcome, /ownAccessory\('frame', frameId, \{ permanent: true \}\)/,
   'baú de boas-vindas continua permanente legítimo');
 assert.match(admin, /ownAccessory\('frame', grant\.itemId, \{ permanent: true \}\)/,
   'painel sem prazo continua permanente legítimo');
-assert.match(invite, /ownAccessory\(chest\.item\.category, chest\.item\.id, \{\s*expiresAt:/,
+assert.match(invite, /ownAccessory\(chest\.item\.category, chest\.item\.id, \{ expiresAt \}\)/,
   'item do baú de convite entra com prazo');
+assert.match(invite, /recordProvenOwnedItem\([\s\S]{0,200}expiresAt, permanent: false/,
+  'prova do item do baú no servidor também com prazo, nunca permanente');
 
 /* 68 — convite valida o valor creditado */
 assert.match(invite, /if \(crystals !== INVITE_CRYSTALS\) \{/,
@@ -117,8 +120,10 @@ assert.match(panel, /Não consegui carregar os momentos\. Confira a internet/,
 assert.match(invite, /function friendlyInviteError\(/, 'convite também sem erro bruto');
 
 /* Regras de hierarquia preservadas */
-assert.match(panel, /FULL_TABS\.filter\(\(t\) => t\.id !== 'crystals' \|\| me\.uid === '1'\)/,
-  'aba de diamantes só para UID 1; painel completo 1–3');
+assert.match(panel, /Cristais trancados para UID 2 e 3/,
+  'aba de cristais visível e trancada para UID 2/3; painel completo 1–3');
+assert.match(panel, /sendKind === 'crystals' && me\.uid === '1'/,
+  'envio de cristais só renderiza para o UID 1');
 assert.match(panel, /const LIMITED_TABS[\s\S]{0,200}id: 'photo'[\s\S]{0,120}id: 'moments'/,
   'staff 4–50 só foto e momentos');
 

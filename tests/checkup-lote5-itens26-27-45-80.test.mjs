@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const read = (p) => readFileSync(p, 'utf8');
 const ludo = read('src/components/RoomLudo.tsx');
+// Regras moram na engine pura; RoomLudo é só apresentação.
+const ludoEngine = read('src/lib/ludoEngine.ts');
 const room = read('src/components/RoomView.tsx');
 const seat = read('src/components/SeatSheet.tsx');
 const call = read('src/components/CallOverlay.tsx');
@@ -11,11 +13,11 @@ const icons = read('src/components/icons.tsx');
 
 // 26) Timer de vez + pulo automático (sem captura, bots só jogam,
 // só dono abre/convida — regras que já existiam e não podem cair).
-assert.match(ludo, /LUDO_TURN_SECONDS = 30/, 'prazo da vez definido');
-assert.match(ludo, /LUDO_ABSENT_SKIP_SECONDS = 8/, 'folga de ausência definida');
+assert.match(ludoEngine, /LUDO_TURN_SECONDS = 30/, 'prazo da vez definido');
+assert.match(ludoEngine, /LUDO_ABSENT_SKIP_SECONDS = 8/, 'folga de ausência definida');
 assert.match(ludo, /export function ludoSkipTurn/, 'pulo de vez puro existe');
-assert.match(ludo, /perdeu a vez/, 'pulo é explicado no log da partida');
-assert.match(ludo, /const captured = false/, 'continua sem captura de peças');
+assert.match(ludoEngine, /perdeu a vez/, 'pulo é explicado no log da partida');
+assert.match(ludoEngine, /SEM captura/, 'continua sem captura de peças');
 assert.match(room, /ludoSkipTurn\(cur, 'saiu da sala\.'\)/, 'autoridade pula quem saiu');
 assert.match(room, /ludoSkipTurn\(cur, 'ficou sem agir\.'\)/, 'autoridade pula quem não agiu');
 assert.match(room, /turnLeft=\{ludoTurnLeft\}/, 'contagem da vez chega na tela');

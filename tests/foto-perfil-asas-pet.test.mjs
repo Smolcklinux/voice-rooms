@@ -51,7 +51,9 @@ assert.match(profile, /uploadFailureMessage\(result\.reason, result\.detail\)/, 
 // --- foto: salvar na nuvem confirmado (perfil/sala/Planeta/DM dos outros) ---
 assert.match(db, /export type ProfileSyncResult/, 'sync devolve resultado');
 assert.match(db, /const \{ error: coreError \}/, 'núcleo nome/cor/foto em update próprio');
-assert.match(db, /\.select\('avatar_url'\)[\s\S]{0,400}saved !== \(profile\.avatarUrl \?\? null\)/,
+assert.match(db, /const safeAvatarUrl = safeImageUrl\(profile\.avatarUrl\) \?\? null/,
+  'foto gravada é a URL validada (V32), não a crua do aparelho');
+assert.match(db, /\.select\('avatar_url'\)[\s\S]{0,400}saved !== safeAvatarUrl/,
   'confirma a foto lendo de volta (RLS 0 linhas não passa em silêncio)');
 assert.match(picker, /const synced = await syncProfileFields\(next\)/, 'picker aguarda a nuvem');
 assert.match(picker, /if \(!synced\.ok\)/, 'falha na nuvem mantém a folha aberta p/ tentar de novo');

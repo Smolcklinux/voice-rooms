@@ -59,8 +59,8 @@ assert.match(complete, /requireTermsAcceptance/);
 assert.match(app, /requireTermsAcceptance=\{needsTermsAcceptance\(profile\.uid\)\}/);
 assert.match(registration, /Declaro que tenho 18 anos ou mais/);
 // 18+ e gênero travado intactos.
-assert.match(auth, /O Fallou é para maiores de 18 anos/);
-assert.match(complete, /gender: profile\.gender \?\? gender/);
+assert.match(auth, /O Fallou é só para maiores de 18 anos/);
+assert.match(complete, /gender: \(profile\.gender \?\? gender\) as Gender/);
 assert.match(complete, /disabled=\{genderLocked\}/);
 // Pet continua obrigatório depois do cadastro (teste pré-carregado).
 assert.match(app, /if \(!profile\.petId\)/);
