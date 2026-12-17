@@ -247,3 +247,88 @@ button.em-card:active { border-color: rgba(6, 182, 212, 0.5); }
 }
 
 .em-filtro button:focus-visible,.em-presente-btn:focus-visible{outline:2px solid #06b6d4;outline-offset:2px}
+
+/* ===== Mensagens final 88 (Casa quieta refinada, 2026-12-17) =====
+   Só Mensagens/DM: fundo violeta+ciano do modelo, folha de apagar,
+   amigos, offline, bolhas e composer. Sem laranja, sem blur. */
+.em-mensagens {
+  background:
+    radial-gradient(90% 42% at 15% 0%, rgba(124, 58, 237, 0.2), transparent 55%),
+    radial-gradient(80% 38% at 95% 92%, rgba(6, 182, 212, 0.1), transparent 55%);
+}
+.em-entrar-sala {
+  flex: 0 0 auto;
+  background: rgba(6, 182, 212, 0.12) !important;
+  color: #a5f3fc !important;
+  border: 1px solid rgba(6, 182, 212, 0.55);
+}
+.em-apagar-folha {
+  border-radius: 26px 26px 0 0;
+  border-top: 1px solid rgba(139, 92, 246, 0.45);
+  background: #121625;
+  padding: 20px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  box-shadow: 0 -14px 36px rgba(0, 0, 0, 0.45);
+}
+.em-apagar-cancelar,
+.em-apagar-perigo {
+  flex: 1 1 0;
+  min-height: 50px;
+  border-radius: 999px;
+  border: 0;
+  font-size: 14px;
+  font-weight: 800;
+}
+.em-apagar-cancelar { background: rgba(238, 241, 246, 0.11); color: #fff; }
+.em-apagar-perigo { background: #dc2626; color: #fff; }
+.em-aviso-offline {
+  display: flex;
+  gap: 10px;
+  padding: 13px;
+  border-radius: 19px;
+  background: #141a29;
+  border: 1px solid rgba(6, 182, 212, 0.4);
+}
+.em-amigo-chat,
+.em-composer-btn {
+  display: flex;
+  height: 44px;
+  width: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: #ddd6fe;
+  background: rgba(124, 58, 237, 0.2);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+}
+.em-composer-btn-on {
+  color: #fff;
+  background: linear-gradient(140deg, #7c3aed, rgba(6, 182, 212, 0.6));
+}
+.em-convite-amigos {
+  text-align: center;
+  padding: 26px 24px 8px;
+}
+.em-convite-amigos img {
+  width: 104px;
+  height: 104px;
+  margin: 0 auto;
+  border-radius: 32px;
+  object-fit: cover;
+  box-shadow: 0 0 0 2px rgba(139, 92, 246, 0.55);
+}
+.em-bolha-dela { background: #171c28; }
+.em-bolha-minha { background: linear-gradient(140deg, #7c3aed, #6d28d9); }
+.em-enviar { background: linear-gradient(140deg, #8b5cf6, #6d28d9); }
+.em-uid1-box {
+  padding: 13px;
+  border-radius: 20px;
+  border: 1px dashed rgba(6, 182, 212, 0.55);
+  background: rgba(6, 182, 212, 0.07);
+}
+.em-amigo-chat:focus-visible,
+.em-composer-btn:focus-visible,
+.em-apagar-cancelar:focus-visible,
+.em-apagar-perigo:focus-visible,
+.em-entrar-sala:focus-visible,
+.em-enviar:focus-visible { outline: 2px solid #06b6d4; outline-offset: 2px; }

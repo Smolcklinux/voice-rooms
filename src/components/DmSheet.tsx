@@ -35,7 +35,7 @@ export default function DmSheet({
           </h3>
           <button
             onClick={onClose}
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Fechar"
           >
             <Icon name="close" size={18} />

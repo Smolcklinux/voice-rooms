@@ -518,7 +518,7 @@ export default function Mensagem({
         : threads.filter((t) => t.kind === 'dm' && t.contact && friendUids.has(t.contact.uid));
 
   return (
-    <div className="tab-shell min-h-full pb-28">
+    <div className="tab-shell em-mensagens min-h-full pb-28">
       <header className="tab-header">
         <div className="em-msg-topo mx-auto max-w-3xl px-4 py-2.5">
           <h1 className="em-msg-titulo">Mensagens</h1>
@@ -542,6 +542,7 @@ export default function Mensagem({
               </button>
             ))}
           </div>
+          {threads.some((t) => t.kind === 'dm') && (
           <button
             onClick={() => setShowDeleteConfirm(true)}
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint/50 active:scale-90 active:bg-paper/10"
@@ -550,6 +551,7 @@ export default function Mensagem({
           >
             <Icon name="trash" size={20} />
           </button>
+          )}
         </div>
       </header>
 
@@ -559,26 +561,30 @@ export default function Mensagem({
         </p>
       )}
       {showDeleteConfirm && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteConfirm(false)}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setShowDeleteConfirm(false)}>
           <div
-            className="ux-pop w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            role="dialog" aria-label="Excluir todas as conversas"
+            className="em-apagar-folha ux-pop w-full max-w-lg"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="text-base font-semibold text-paper">Excluir todas as conversas?</p>
-            <p className="mt-2 text-sm leading-relaxed text-faint/80">
-              Isso apaga as conversas com pessoas, para você e para a outra pessoa. O canal Fallou Oficial fica. Não dá para desfazer.
+            <p className="text-lg font-bold text-paper">Excluir todas as conversas?</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              Isso apaga as conversas com pessoas, para você e para a outra pessoa. Não dá para desfazer.
             </p>
-            <div className="mt-4 flex gap-2">
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              O canal Fallou Oficial fica — não entra nisso, ele fica fixo no topo.
+            </p>
+            <div className="mt-5 flex gap-2.5">
               <button
                 onClick={() => setShowDeleteConfirm(false)}
-                className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
+                className="em-apagar-cancelar active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={() => void confirmDeleteAllDMs()}
                 disabled={deleting}
-                className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50"
+                className="em-apagar-perigo active:scale-95 disabled:opacity-50"
               >
                 {deleting ? 'Excluindo...' : 'Excluir todas'}
               </button>
@@ -588,15 +594,18 @@ export default function Mensagem({
       )}
 
       {deleteTarget && deleteTarget.kind === 'dm' && deleteTarget.contact && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setDeleteTarget(null)}>
-          <div className="ux-pop w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
-            <p className="text-base font-semibold text-paper">Apagar esta conversa?</p>
-            <p className="mt-2 text-sm leading-relaxed text-faint/80">
-              Isso apaga as mensagens com {deleteTarget.title} para você e para a outra pessoa. Não dá para desfazer.
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setDeleteTarget(null)}>
+          <div role="dialog" aria-label="Apagar esta conversa" className="em-apagar-folha ux-pop w-full max-w-lg" onClick={(e) => e.stopPropagation()}>
+            <p className="text-lg font-bold text-paper">Apagar esta conversa?</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              Isso apaga as mensagens com <b className="text-paper">{deleteTarget.title}</b> para você e para a outra pessoa. Não dá para desfazer.
             </p>
-            <div className="mt-4 flex gap-2">
-              <button onClick={() => setDeleteTarget(null)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95">Cancelar</button>
-              <button onClick={() => void confirmDeleteTarget()} disabled={deletingTarget} className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50">
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              O canal <b className="text-paper">Fallou Oficial</b> não entra nisso — ele fica fixo no topo.
+            </p>
+            <div className="mt-5 flex gap-2.5">
+              <button onClick={() => setDeleteTarget(null)} className="em-apagar-cancelar active:scale-95">Cancelar</button>
+              <button onClick={() => void confirmDeleteTarget()} disabled={deletingTarget} className="em-apagar-perigo active:scale-95 disabled:opacity-50">
                 {deletingTarget ? 'Apagando...' : 'Apagar conversa'}
               </button>
             </div>
@@ -606,7 +615,9 @@ export default function Mensagem({
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
         {!online && (
-          <div role="status" className="mb-3 rounded-2xl bg-panel px-4 py-3 ring-1 ring-voicecyan/40">
+          <div role="status" className="em-aviso-offline mb-3">
+            <span className="shrink-0 text-voicecyan"><Icon name="chat" size={22} /></span>
+            <div className="min-w-0">
             <p className="text-sm font-semibold text-paper">Sem conexão agora</p>
             <p className="mt-0.5 text-xs leading-relaxed text-faint/80">
               Mostrando as conversas salvas neste aparelho. Presença e mensagens novas
@@ -618,19 +629,14 @@ export default function Mensagem({
             >
               Tentar de novo
             </button>
+            </div>
           </div>
         )}
         {loading && <SkeletonList rows={6} />}
-        {!loading && tab === 'friends' && friends.length === 0 && shown.length === 0 && (
-          <div className="py-12 text-center">
-            <div className="mx-auto flex justify-center">
-              <Pet size={88} />
-            </div>
-            <p className="mt-3 text-base font-semibold text-paper">Nenhum amigo ainda</p>
-            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Amigo é quem segue você de volta: siga pessoas nas salas e no feed Momento e, quando seguirem você também, aparecem aqui.
-            </p>
-          </div>
+        {!loading && tab === 'friends' && (
+          <p className="px-1 pb-2 text-[13px] leading-relaxed text-faint/80">
+            Amigo é quem segue você de volta. Quem você só conheceu numa sala fica em Todas.
+          </p>
         )}
         {!loading && tab !== 'friends' && shown.length === 0 && (
           <div className="py-12 text-center">
@@ -665,7 +671,7 @@ export default function Mensagem({
                         <OfficialBadge uid={c.uid} />
                       </span>
                       <span className="block text-xs leading-relaxed text-faint/70 [overflow-wrap:anywhere]">
-                        {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}UID {c.uid}
+                        {remarks[c.uid]?.remark?.trim() ? `${c.name} • ` : ''}Amigo · UID {c.uid}
                         {lastMsg
                           ? ` • ${lastMsg.audioUrl ? `Mensagem de voz • ${formatVoiceDuration(lastMsg.audioDuration ?? 0)}` : dmPreviewText(lastMsg.text)}`
                           : ' • Toque para conversar'}
@@ -686,7 +692,7 @@ export default function Mensagem({
                         contact: c,
                       })
                     }
-                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                    className="em-amigo-chat active:scale-90"
                     aria-label={`Conversar com ${c.name}`}
                   >
                     <Icon name="chat" size={18} />
@@ -758,8 +764,8 @@ export default function Mensagem({
                     de uma linha truncada que esconde o sentido. */}
                 <span className={`block text-sm leading-snug [overflow-wrap:anywhere] [display:-webkit-box] [-webkit-box-orient:vertical] [-webkit-line-clamp:2] overflow-hidden ${(unread[t.key] ?? 0) > 0 ? 'font-semibold text-paper' : 'text-faint/70'}`}>{t.subtitle}</span>
                 {t.kind === 'room' && t.room && online && typeof t.room.participants === 'number' && t.room.participants > 0 && (
-                  <span className="block text-xs text-voicecyan">
-                    {t.room.participants} {t.room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora
+                  <span className="flex items-center gap-1 text-xs text-voicecyan">
+                    <Icon name="mic" size={13} /> {t.room.participants} {t.room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora
                     {t.room.hasPassword ? ' · pede senha de 4 dígitos' : ''}
                   </span>
                 )}
@@ -772,6 +778,7 @@ export default function Mensagem({
                     {unread[t.key]}
                   </span>
                 )}
+              </span>
                 {t.kind === 'dm' && t.contact && (
                   <button
                     onClick={() => setDeleteTarget(t)}
@@ -787,13 +794,12 @@ export default function Mensagem({
                   <button
                     onClick={() => onJoinRoom(t.room!, t.room!.hostUid === profile.uid)}
                     data-testid={`msg-room-enter-${t.room.code}`}
-                    className="mt-1 flex min-h-11 items-center rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
+                    className="em-entrar-sala flex min-h-11 items-center rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
                     aria-label={`Entrar na sala ${t.title}`}
                   >
                     Entrar
                   </button>
                 )}
-              </span>
             </div>
             );
           })}
@@ -805,11 +811,20 @@ export default function Mensagem({
                 <span className="block text-xs text-faint/70">Amigo · UID {c.uid} · toque para conversar</span>
               </span>
               <button onClick={() => openThread({ key: `dm:${c.uid}`, kind: 'dm', title: c.name, subtitle: '', avatarName: c.name, avatarColor: c.color, avatarUrl: c.avatarUrl, at: Date.now(), contact: c })}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label={`Conversar com ${c.name}`}>
+                className="em-amigo-chat active:scale-90" aria-label={`Conversar com ${c.name}`}>
                 <Icon name="chat" size={18} />
               </button>
             </div>
           ))}
+          </div>
+        )}
+        {!loading && tab === 'friends' && (
+          <div className="em-convite-amigos">
+            <img src={OFFICIAL_PET_AVATAR} alt="Pet Carismático" loading="lazy" decoding="async" draggable={false} />
+            <p className="mt-3 text-base font-bold text-paper">Conheça gente nas salas</p>
+            <p className="mx-auto mt-1.5 max-w-xs text-[13px] leading-relaxed text-faint/80">
+              Siga quem você curtir no Planeta ou numa sala. Quando a pessoa seguir você também, ela aparece aqui como amiga.
+            </p>
           </div>
         )}
       </main>
@@ -1347,14 +1362,16 @@ function ThreadView({
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
             onClick={onClose}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-paper active:scale-90 active:bg-paper/10"
             aria-label="Voltar"
           >
             <Icon name="chevronLeft" size={20} />
           </button>
+          {thread.contact ? (
           <button
             onClick={() => thread.contact && onOpenUser(thread.contact)}
             className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
+            aria-label={`Ver perfil de ${thread.title}`}
           >
             <span className="relative shrink-0">
               {thread.kind === 'official' ? (
@@ -1394,6 +1411,33 @@ function ThreadView({
               )}
             </span>
           </button>
+          ) : (
+          <div className="flex min-w-0 flex-1 items-center gap-3">
+            <span className="relative shrink-0">
+              {thread.kind === 'official' ? (
+                <OfficialPetAvatar size={44} />
+              ) : (
+                <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} />
+              )}
+            </span>
+            <span className="min-w-0">
+              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 font-medium text-paper">
+                <span className="block truncate">{thread.title}</span>
+                {thread.kind === 'official' && (
+                  <>
+                    <OfficialBadge size={18} />
+                    <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-ink/60 px-2 py-0.5 text-[11px] font-bold tracking-wide text-voicecyan ring-1 ring-voicecyan/50">
+                      <Icon name="pin" size={12} /> FIXO
+                    </span>
+                  </>
+                )}
+              </span>
+              <span className="block text-xs text-faint/60">
+                {thread.kind === 'official' ? 'Canal da plataforma · só leitura' : 'Chat da sala'}
+              </span>
+            </span>
+          </div>
+          )}
           {/* Fallou não tem chamadas: cabeçalho da DM só tem opções de segurança. */}
           {thread.kind === 'dm' && thread.contact && (
             <>
@@ -1446,6 +1490,7 @@ function ThreadView({
             const grouped = !!prev && prev.fromUid === m.fromUid && !newDay && m.at - prev.at < 5 * 60 * 1000;
             // Balão de chat vestido: o meu ou o do contato (loja, migração 015).
             const bubbleId = mine ? myBubbleId : thread.contact?.bubbleId;
+            const isSticker = /^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(m.text.trim());
             return (
               <div key={m.id} className="contents">
               {newDay && (
@@ -1455,19 +1500,21 @@ function ThreadView({
               )}
               <div className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${grouped ? '' : 'mt-2'}`}>
                 <div
-                  className={`max-w-[80%] break-words px-3.5 py-2 text-sm leading-relaxed shadow-sm [overflow-wrap:anywhere] ${grouped ? 'rounded-2xl' : mine ? 'rounded-2xl rounded-br-md' : 'rounded-2xl rounded-bl-md'} ${
-                    mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
-                  } ${bubbleClassFor(bubbleId)}`}
-                  style={bubbleStyleFor(bubbleId)}
+                  className={isSticker
+                    ? 'max-w-[80%]'
+                    : `em-bolha max-w-[80%] break-words px-3.5 py-2.5 text-sm leading-relaxed shadow-sm [overflow-wrap:anywhere] ${grouped ? 'rounded-[19px]' : mine ? 'rounded-[19px] rounded-br-md' : 'rounded-[19px] rounded-bl-md'} ${
+                        mine ? 'em-bolha-minha bg-brand text-paper' : 'em-bolha-dela bg-panel text-paper ring-1 ring-paper/10'
+                      } ${bubbleClassFor(bubbleId)}`}
+                  style={isSticker ? undefined : bubbleStyleFor(bubbleId)}
                 >
-                  {!mine && thread.kind !== 'official' && (
+                  {!mine && thread.kind === 'room' && (
                     <p className="mb-0.5 text-xs font-semibold text-faint">
                       {senderNames.get(m.fromUid ?? '') ?? m.from}
                     </p>
                   )}
                   {m.audioUrl ? (
                     <VoicePlayer url={m.audioUrl} duration={m.audioDuration} />
-                  ) : /^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(m.text.trim()) ? (
+                  ) : isSticker ? (
                     <img
                       src={PET_IMAGES[m.text.trim().slice(13, -1)]}
                       alt="Sticker do pet"
@@ -1497,7 +1544,7 @@ function ThreadView({
                 <span className="mt-0.5 flex items-center gap-2 px-1 text-[11px]">
                   <span className="font-bold text-red-300">Não enviado</span>
                   <button onClick={() => thread.contact && retryDm(thread.contact.uid, m.id, profile.uid)}
-                    className="font-medium text-paper underline active:scale-95">Reenviar</button>
+                    className="flex min-h-11 items-center font-semibold text-paper underline active:scale-95">Reenviar</button>
                 </span>
               )}
               </div>
@@ -1548,6 +1595,17 @@ function ThreadView({
             teclado aberto; o campo encolhe, os botões não somem.
             Botão de presente (44px) ao lado dos stickers, sem
             expulsar microfone nem enviar. */}
+        {thread.kind === 'official' && asOfficial && (
+          <div className="mx-auto max-w-3xl px-4 pt-3">
+            <div className="em-uid1-box" role="note">
+              <p className="text-[13px] leading-relaxed text-faint/90">
+                <b className="text-paper">Só você (UID 1) vê esta parte.</b> Você transmite como
+                Fallou Oficial e é o único que pode limpar o canal para todos com{' '}
+                <b className="font-mono text-paper">/clear</b>. Nenhum outro UID apaga o Oficial.
+              </p>
+            </div>
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-3">
           {thread.kind === 'dm' && peerBlocked && thread.contact ? (
             <DmBlockedBanner myUid={profile.uid} peer={thread.contact} onBlockedChange={setPeerBlocked} onNotice={setDmNotice} />
@@ -1557,7 +1615,8 @@ function ThreadView({
               {!voiceActive && (
                 <button
                   onClick={() => setShowStickers((v) => !v)}
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full ring-1 active:scale-90 ${showStickers ? 'bg-brand text-white ring-brand' : 'bg-panel text-mist ring-[var(--fallou-border)]'}`}
+                  className={`em-composer-btn active:scale-90 ${showStickers ? 'em-composer-btn-on' : ''}`}
+                  aria-pressed={showStickers}
                   aria-label="Stickers do pet"
                 >
                   <Icon name="paw" size={20} />
@@ -1592,7 +1651,8 @@ function ThreadView({
                   />
                   <button
                     onClick={send}
-                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
+                    disabled={!text.trim()}
+                    className="em-enviar flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-40"
                     aria-label="Enviar"
                   >
                     <Icon name="send" size={18} />
@@ -1614,9 +1674,9 @@ function ThreadView({
                 onChange={(e) => setText(e.target.value.slice(0, 500))}
                 enterKeyHint="send"
                 autoComplete="off"
-                placeholder={
+                    placeholder={
                   asOfficial
-                    ? 'Transmitir como Fallou Oficial... (/pn abre o painel)'
+                    ? 'Transmitir como Fallou Oficial... (/clear limpa, /pn painel)'
                     : signedRole
                       ? `Anunciar como [${signedRole}] ${profile.name}... (/pn abre o painel)`
                       : 'Digite /pn para abrir o painel'
@@ -1628,16 +1688,17 @@ function ThreadView({
               />
               <button
                 onClick={send}
-                disabled={sendingOfficial}
-                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-60"
+                disabled={sendingOfficial || !text.trim()}
+                className="em-enviar flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-40"
                 aria-label="Transmitir"
               >
                 <Icon name="send" size={18} />
               </button>
             </>
           ) : (
-            <p className="w-full py-2 text-center text-xs text-faint/60">
+            <p className="w-full py-2 text-center text-[13px] leading-relaxed text-faint/70">
               Este é o canal oficial do app — não recebe respostas.
+              <br />Sem lixeira aqui: o Oficial fica.
             </p>
           )}
         </div>
@@ -1687,28 +1748,32 @@ function ThreadView({
         </p>
       )}
       {showDeleteOneConfirm && thread.kind === 'dm' && thread.contact && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setShowDeleteOneConfirm(false)}>
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setShowDeleteOneConfirm(false)}>
           <div
-            className="w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15"
+            role="dialog" aria-label="Apagar esta conversa"
+            className="em-apagar-folha w-full max-w-lg"
             onClick={(e) => e.stopPropagation()}
           >
-            <p className="text-base font-semibold text-paper">Excluir esta conversa?</p>
-            <p className="mt-1 text-sm leading-relaxed text-faint/70">
-              Isso apaga as mensagens com {thread.title} para você e para a outra pessoa. Não dá para desfazer.
+            <p className="text-lg font-bold text-paper">Apagar esta conversa?</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              Isso apaga as mensagens com <b className="text-paper">{thread.title}</b> para você e para a outra pessoa. Não dá para desfazer.
             </p>
-            <div className="mt-4 flex gap-2">
+            <p className="mt-2 text-sm leading-relaxed text-faint/90">
+              O canal <b className="text-paper">Fallou Oficial</b> não entra nisso — ele fica fixo no topo.
+            </p>
+            <div className="mt-5 flex gap-2.5">
               <button
                 onClick={() => setShowDeleteOneConfirm(false)}
-                className="flex-1 rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                className="em-apagar-cancelar active:scale-95"
               >
                 Cancelar
               </button>
               <button
                 onClick={confirmDeleteOneDm}
                 disabled={deletingOne}
-                className="flex-1 rounded-xl bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-60"
+                className="em-apagar-perigo active:scale-95 disabled:opacity-50"
               >
-                {deletingOne ? 'Excluindo...' : 'Excluir conversa'}
+                {deletingOne ? 'Apagando...' : 'Apagar conversa'}
               </button>
             </div>
           </div>
