@@ -66,6 +66,13 @@ import Pet from './Pet';
  * (correção de Gabriel: sem resposta em áudio nos Momentos);
  * publicar foto/vídeo/voz continua.
  *
+ * Final criativa 2x (88/100, 2026-12-17): dobra compacta sem
+ * subtítulo, anfitrião em linha fina, foto maior, reações em linha
+ * única (top-2 + "+ pets" abre os 6), stories com ponto online e
+ * motivo/tempo restante, e nenhum aviso de vazio — aba quieta vira
+ * gente real (na sala/online/popular/seguindo/novato) + grade.
+ * Erro de conexão continua honesto com "Tentar de novo".
+ *
  * Servidor: reações tipadas, comunicado fixado do dono e media_type
  * no diário vivem na migração 067 (RPCs). Antes dela, cada caminho
  * degrada com aviso visível e guarda local — nunca botão morto.
@@ -253,15 +260,16 @@ function PresenceStrip({
         )}
         {room.hasPassword && <span className="text-mist"> · com senha</span>}
       </p>
-      <button
-        onClick={() => onJoin?.(room)}
-        disabled={!onJoin}
-        data-testid="momento-entrar-sala"
-        className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-voicecyan px-4 text-sm font-bold text-inkdeep active:scale-95 disabled:opacity-50"
-      >
-        Entrar
-        <Icon name="arrowRight" size={15} />
-      </button>
+      {onJoin && (
+        <button
+          onClick={() => onJoin(room)}
+          data-testid="momento-entrar-sala"
+          className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-voicecyan px-4 text-sm font-bold text-inkdeep active:scale-95"
+        >
+          Entrar
+          <Icon name="arrowRight" size={15} />
+        </button>
+      )}
     </div>
   );
 }
@@ -494,7 +502,7 @@ function PostMedia({ post, dense = false }: { post: MomentPost; dense?: boolean 
         controls
         playsInline
         preload="none"
-        className={`mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : 'max-h-80'}`}
+        className={`mom-card-video mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : ''}`}
       />
     );
   }
@@ -503,7 +511,7 @@ function PostMedia({ post, dense = false }: { post: MomentPost; dense?: boolean 
       src={cloudinaryTransform(post.imageUrl, 'w_800,c_limit,q_auto,f_auto')}
       alt=""
       loading="lazy"
-      className={`mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : 'max-h-80'}`}
+      className={`mom-card-photo mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : ''}`}
     />
   );
 }
@@ -539,12 +547,19 @@ export function MomentCard({
   const [sendingComment, setSendingComment] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [showAllReactions, setShowAllReactions] = useState(false);
   useBackClose(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.sheet, 'menu-momento');
   useBackClose(confirmDelete, () => setConfirmDelete(false), BACK_PRIORITY.modal, 'confirmar-apagar-momento');
   const isMine = post.uid === me.uid;
   const isOwner = canonicalUid(post.uid) === 1;
   const myPet = (MOMENT_REACTIONS.some((r) => r.pet === me.petId) ? me.petId : 'carismatico') as ReactionPet;
   const totalReactions = MOMENT_REACTIONS.reduce((n, r) => n + (reactions?.counts[r.pet] ?? 0), 0);
+  // Linha única: minha reação (botão principal) + top-2 dos outros
+  // pets com contagem; "+ pets" abre os 6 oficiais — nenhum some.
+  const topReactions = MOMENT_REACTIONS
+    .filter((r) => r.pet !== reactions?.mine && (reactions?.counts[r.pet] ?? 0) > 0)
+    .sort((a, b) => (reactions?.counts[b.pet] ?? 0) - (reactions?.counts[a.pet] ?? 0))
+    .slice(0, 2);
 
   useEffect(() => {
     setComments((cur) => {
@@ -615,7 +630,7 @@ export function MomentCard({
             <span className="flex items-center gap-1.5">
               <span className="truncate font-bold text-paper">{displayName(post.uid, post.authorName)}</span>
               <AdminBadges uid={post.uid} size={14} />
-              {post.authorPetId && <Pet size={20} petId={post.authorPetId} />}
+              {post.authorPetId && <Pet size={24} petId={post.authorPetId} />}
             </span>
             <span className="block truncate text-xs text-faint">
               {getRemark(post.uid) ? `${post.authorName} · ` : ''}UID {post.uid} · {timeAgo(post.at)}
@@ -681,64 +696,88 @@ export function MomentCard({
         </div>
       )}
 
+      <PostMedia post={post} />
       {post.text.trim() && (
         <p className="mt-2.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-paper [overflow-wrap:anywhere]">{post.text}</p>
       )}
-      <PostMedia post={post} />
 
-      {/* Reagir num toque: botão principal usa o meu pet; a fileira
-          mostra os 6 pets oficiais com contagem. */}
-      <div className="mt-2.5 flex items-center gap-1">
+      {/* Reagir num toque, linha única: botão principal usa o meu
+          pet, top-2 dos outros ao lado e "+ pets" abre os 6
+          oficiais com nome e contagem — nenhum pet some. */}
+      <div className="mom-no-scrollbar -mx-1 mt-2.5 flex items-center gap-1 overflow-x-auto px-1 pb-0.5">
         <button
           onClick={() => actions.onReact(post, reactions?.mine ?? myPet)}
           data-testid={`momento-reagir-${post.id}`}
           aria-pressed={Boolean(reactions?.mine)}
           aria-label={reactions?.mine ? 'Tirar minha reação' : 'Reagir com meu pet'}
-          className={`flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 text-sm active:scale-95 ${reactions?.mine ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'text-faint'}`}
+          className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm active:scale-95 ${reactions?.mine ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-faint ring-1 ring-paper/10'}`}
         >
-          <Pet size={26} petId={reactions?.mine ?? myPet} />
+          <Pet size={24} petId={reactions?.mine ?? myPet} />
           {reactions?.mine
             ? MOMENT_REACTIONS.find((r) => r.pet === reactions.mine)?.label
             : 'Reagir'}
           {totalReactions > 0 && <span className="text-xs">{totalReactions}</span>}
           {post.likes > 0 && <span className="flex items-center gap-0.5 text-xs"><Icon name="heart" size={13} />{post.likes}</span>}
         </button>
+        {topReactions.map((r) => (
+          <button
+            key={r.pet}
+            onClick={() => actions.onReact(post, r.pet)}
+            data-testid={`momento-reacao-top-${r.pet}-${post.id}`}
+            aria-pressed={false}
+            aria-label={`Reagir: ${r.label}`}
+            className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-paper/5 px-2 text-[12px] text-mist ring-1 ring-paper/10 active:scale-95"
+          >
+            <Pet size={20} petId={r.pet} />
+            <span className="font-semibold">{reactions?.counts[r.pet] ?? 0}</span>
+          </button>
+        ))}
+        <button
+          onClick={() => setShowAllReactions((v) => !v)}
+          data-testid={`momento-mais-pets-${post.id}`}
+          aria-expanded={showAllReactions}
+          aria-label={showAllReactions ? 'Fechar reações dos pets' : 'Ver reações dos 6 pets'}
+          className={`flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-[12px] font-bold active:scale-95 ${showAllReactions ? 'bg-brand/25 text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-mist ring-1 ring-paper/10'}`}
+        >
+          {showAllReactions ? '− pets' : '+ pets'}
+        </button>
         <button
           onClick={() => setShowComments((v) => !v)}
           data-testid={`momento-comentarios-${post.id}`}
-          className="flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 text-sm text-faint active:scale-95"
+          className="ml-auto flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm text-faint active:scale-95"
           aria-label="Comentários"
           aria-expanded={showComments}
         >
           <Icon name="chat" size={18} /> {comments.length}
         </button>
       </div>
-      <div className="mom-no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5" aria-label="Reações dos pets">
-        {MOMENT_REACTIONS.map((r) => {
-          const count = reactions?.counts[r.pet] ?? 0;
-          const active = reactions?.mine === r.pet;
-          return (
-            <button
-              key={r.pet}
-              onClick={() => actions.onReact(post, r.pet)}
-              data-testid={`momento-reacao-${r.pet}-${post.id}`}
-              aria-pressed={active}
-              aria-label={`Reagir: ${r.label}`}
-              className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] active:scale-95 ${
-                active ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-mist ring-1 ring-paper/10'
-              }`}
-            >
-              <Pet size={22} petId={r.pet} />
-              {r.label}
-              {count > 0 && <span className="font-semibold">{count}</span>}
-            </button>
-          );
-        })}
-      </div>
+      {showAllReactions && (
+        <div className="mom-no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5" aria-label="Reações dos pets">
+          {MOMENT_REACTIONS.map((r) => {
+            const count = reactions?.counts[r.pet] ?? 0;
+            const active = reactions?.mine === r.pet;
+            return (
+              <button
+                key={r.pet}
+                onClick={() => actions.onReact(post, r.pet)}
+                data-testid={`momento-reacao-${r.pet}-${post.id}`}
+                aria-pressed={active}
+                aria-label={`Reagir: ${r.label}`}
+                className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] active:scale-95 ${
+                  active ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-mist ring-1 ring-paper/10'
+                }`}
+              >
+                <Pet size={22} petId={r.pet} />
+                {r.label}
+                {count > 0 && <span className="font-semibold">{count}</span>}
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {showComments && (
         <div className="mt-2 border-t border-paper/10 pt-3">
-          {comments.length === 0 && <p className="text-sm text-faint">Seja o primeiro a comentar.</p>}
           {comments.map((c) => (
             <div key={c.id} className="mt-2 flex items-start gap-2 text-sm leading-relaxed text-mist">
               <p className="min-w-0 flex-1">
@@ -875,8 +914,38 @@ function groupStories(
     (b.items[b.items.length - 1]?.at ?? 0) - (a.items[a.items.length - 1]?.at ?? 0));
 }
 
-function StoriesRow({ profile, groups, onOpen, onAdd }: {
-  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void;
+/** Tempo que falta para o story sumir (24h da foto mais nova). */
+function storyRemaining(group: StoryGroup): string {
+  const latest = group.items[group.items.length - 1]?.at ?? Date.now();
+  const leftMs = Math.max(0, latest + 24 * 3600000 - Date.now());
+  const hours = Math.floor(leftMs / 3600000);
+  if (hours >= 1) return `${hours}h`;
+  return `${Math.max(1, Math.ceil(leftMs / 60000))}min`;
+}
+
+/**
+ * Motivo visível da ordem do story (a rotação online/popular/
+ * seguindo já existia no código, ninguém via o porquê): na sala
+ * agora > online > já viu > popular > seguindo > tempo restante.
+ */
+function storyReason(
+  group: StoryGroup,
+  signals: { presence: Map<string, AuthorPresence>; onlineUids: Set<string>; followingUids: Set<string>; followers: Map<string, number> },
+): { label: string; live: boolean } {
+  const left = storyRemaining(group);
+  if (signals.presence.has(group.uid)) return { label: 'na sala agora', live: true };
+  if (signals.onlineUids.has(group.uid)) return { label: `online · ${left}`, live: true };
+  if (group.allSeen) return { label: 'já viu', live: false };
+  if ((signals.followers.get(group.uid) ?? 0) >= 10) return { label: `popular · ${left}`, live: false };
+  if (signals.followingUids.has(group.uid)) return { label: `seguindo · ${left}`, live: false };
+  return { label: `some em ${left}`, live: false };
+}
+
+function StoriesRow({ profile, groups, presence, onlineUids, followingUids, followers, onOpen, onAdd }: {
+  profile: Profile; groups: StoryGroup[];
+  presence: Map<string, AuthorPresence>; onlineUids: Set<string>;
+  followingUids: Set<string>; followers: Map<string, number>;
+  onOpen: (g: StoryGroup) => void; onAdd: () => void;
 }) {
   return (
     <section aria-label="Stories de hoje" data-testid="stories-hoje">
@@ -885,8 +954,8 @@ function StoriesRow({ profile, groups, onOpen, onAdd }: {
         <span className="text-xs text-faint">foto · somem em 24h</span>
       </div>
     <div className="mom-no-scrollbar -mx-4 overflow-x-auto px-4">
-      <div className="flex gap-3.5">
-        <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95" aria-label="Publicar foto só hoje (story de 24h)">
+      <div className="flex gap-3">
+        <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-0.5 active:scale-95" aria-label="Publicar foto só hoje (story de 24h)">
           <span className="relative">
             <AvatarBadge name={profile.name} color={profile.color} size={58} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
             <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink">
@@ -894,25 +963,37 @@ function StoriesRow({ profile, groups, onOpen, onAdd }: {
             </span>
           </span>
           <span className="w-full truncate text-center text-[11px] font-semibold text-paper">Seu story</span>
+          <span className="w-full truncate text-center text-[10px] text-faint">só foto</span>
         </button>
-        {groups.map((g) => (
+        {groups.map((g) => {
+          const reason = storyReason(g, { presence, onlineUids, followingUids, followers });
+          return (
           <button key={g.uid} onClick={() => onOpen(g)} data-testid={`story-${g.uid}`}
-            className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95"
-            aria-label={`Ver story de ${g.name}${g.allSeen ? ' (já visto)' : ''}`}>
-            <span className={`rounded-full p-[3px] ${canonicalUid(g.uid) === 1 ? 'mom-owner-foil' : ''}`} style={canonicalUid(g.uid) === 1 ? undefined : {
-              background: g.allSeen
-                ? 'rgba(238,241,246,0.18)'
-                : `conic-gradient(from 210deg, ${petColor(g.petId)}, #06b6d4, #ec4899, ${petColor(g.petId)})`,
-            }}>
-              <span className="block rounded-full bg-ink p-[2px]">
-                <AvatarBadge name={g.name} color={g.color} size={54} imageUrl={g.avatarUrl} frameId={g.frameId} />
+            className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-0.5 active:scale-95"
+            aria-label={`Ver story de ${g.name} (${reason.label})`}>
+            <span className="relative">
+              <span className={`block rounded-full p-[3px] ${canonicalUid(g.uid) === 1 ? 'mom-owner-foil' : ''}`} style={canonicalUid(g.uid) === 1 ? undefined : {
+                background: g.allSeen
+                  ? 'rgba(238,241,246,0.18)'
+                  : `conic-gradient(from 210deg, ${petColor(g.petId)}, #06b6d4, #ec4899, ${petColor(g.petId)})`,
+              }}>
+                <span className="block rounded-full bg-ink p-[2px]">
+                  <AvatarBadge name={g.name} color={g.color} size={54} imageUrl={g.avatarUrl} frameId={g.frameId} />
+                </span>
               </span>
+              {reason.live && (
+                <span className="mom-story-online-dot absolute bottom-0.5 right-0.5 h-3.5 w-3.5 rounded-full ring-2 ring-ink" aria-hidden="true" />
+              )}
             </span>
-            <span className={`w-full truncate text-center text-[11px] ${g.allSeen ? 'text-faint' : 'font-semibold text-paper'}`}>
+            <span className={`w-full truncate text-center text-[11px] ${g.allSeen && !reason.live ? 'text-faint' : 'font-semibold text-paper'}`}>
               {g.uid === profile.uid ? 'Você' : displayName(g.uid, g.name)}
             </span>
+            <span className={`w-full truncate text-center text-[10px] ${reason.live ? 'font-semibold text-voicecyan' : 'text-faint'}`} data-testid={`story-motivo-${g.uid}`}>
+              {reason.label}
+            </span>
           </button>
-        ))}
+          );
+        })}
       </div>
     </div>
     </section>
@@ -1027,6 +1108,7 @@ function StoryViewer({
             <span className="flex items-center gap-1.5 font-semibold text-paper">
               <span className="truncate">{displayName(group.uid, group.name)}</span>
               <AdminBadges uid={group.uid} size={13} />
+              {group.petId && <Pet size={22} petId={group.petId} />}
             </span>
             <span className="block text-xs text-paper/70">{timeAgo(item.at)} · some em 24h</span>
           </span>
@@ -1123,6 +1205,129 @@ function StoryViewer({
   );
 }
 
+/* ---------------- gente real no lugar de aviso de vazio ---------------- */
+
+interface MeetPerson extends Contact {
+  petId?: string;
+  createdAt?: number;
+}
+
+/**
+ * Pessoas reais para conhecer (aba quieta nunca mostra aviso de
+ * vazio): quem está numa sala pública agora ganha Entrar; quem está
+ * online/popular/novato ganha Seguir. Linha inteira abre o perfil.
+ */
+function PeopleRows({ people, me, presence, onlineUids, followers, followingUids, onOpenUser, onJoinRoom, onNotice }: {
+  people: MeetPerson[]; me: Profile;
+  presence: Map<string, AuthorPresence>; onlineUids: Set<string>;
+  followers: Map<string, number>; followingUids: Set<string>;
+  onOpenUser: (c: Contact) => void;
+  onJoinRoom?: (room: RoomInfo) => void;
+  onNotice: (msg: string) => void;
+}) {
+  const weekAgo = Date.now() - 7 * 86400000;
+  return (
+    <div className="space-y-2">
+      {people.map((c) => {
+        const here = presence.get(c.uid);
+        const isOwner = canonicalUid(c.uid) === 1;
+        const online = onlineUids.has(c.uid);
+        const popular = (followers.get(c.uid) ?? 0) >= 10;
+        const novato = c.createdAt != null && c.createdAt >= weekAgo;
+        return (
+          <div key={c.uid} className="flex items-center gap-3 rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid={`momento-gente-${c.uid}`}>
+            <button onClick={() => onOpenUser(c)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+              <OwnerAvatar name={c.name} color={c.color} size={44} imageUrl={c.avatarUrl} uid={c.uid} />
+              <span className="min-w-0">
+                <span className="flex items-center gap-1.5">
+                  <span className="truncate font-semibold text-paper">{displayName(c.uid, c.name)}</span>
+                  <AdminBadges uid={c.uid} size={13} />
+                  {c.petId && <Pet size={20} petId={c.petId} />}
+                </span>
+                <span className="block truncate text-xs text-faint">
+                  {isOwner
+                    ? 'Dono do Fallou · UID 1'
+                    : here
+                      ? <><span className="font-bold text-emerald-400">● na sala</span>{' '}<span className="font-semibold text-voicecyan">{here.room.name}</span></>
+                      : online
+                        ? <><span className="font-bold text-emerald-400">● online agora</span>{popular ? ' · popular hoje' : ''}</>
+                        : followingUids.has(c.uid)
+                          ? `Você segue · UID ${c.uid}`
+                          : novato
+                            ? `Chegou esta semana · UID ${c.uid}`
+                            : popular
+                              ? `Popular hoje · UID ${c.uid}`
+                              : `UID ${c.uid}`}
+                </span>
+              </span>
+            </button>
+            {here && onJoinRoom ? (
+              <button
+                onClick={() => onJoinRoom(here.room)}
+                data-testid={`momento-gente-entrar-${c.uid}`}
+                className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-voicecyan px-4 text-sm font-bold text-inkdeep active:scale-95"
+              >
+                Entrar
+                <Icon name="arrowRight" size={15} />
+              </button>
+            ) : !isOwner ? (
+              <FollowButton uid={c.uid} name={c.name} color={c.color} avatarUrl={c.avatarUrl} me={me} onNotice={onNotice} />
+            ) : null}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Grade de momentos (Descobrir e aba quieta): miniatura leve, toque abre o cartão. */
+function MomentGrid({ list, reactions, presence, onOpenDetail }: {
+  list: MomentPost[];
+  reactions: Record<string, ReactionState>;
+  presence: Map<string, AuthorPresence>;
+  onOpenDetail: (p: MomentPost) => void;
+}) {
+  return (
+    <div className="grid grid-cols-2 gap-2" data-testid="momento-grade-descobrir">
+      {list.map((p) => {
+        const thumb = thumbUrl(p);
+        const kind = inferMediaType(p);
+        const total = MOMENT_REACTIONS.reduce((n, r) => n + (reactions[p.id]?.counts[r.pet] ?? 0), 0);
+        return (
+          <button
+            key={p.id}
+            onClick={() => onOpenDetail(p)}
+            data-testid={`momento-grade-${p.id}`}
+            className="relative overflow-hidden rounded-3xl bg-panel text-left ring-1 ring-paper/10 active:scale-[0.98]"
+            aria-label={`Abrir momento de ${p.authorName}`}
+          >
+            {thumb ? (
+              <img src={thumb} alt="" loading="lazy" className="mom-grid-thumb w-full object-cover" />
+            ) : (
+              <span className="mom-grid-thumb flex w-full flex-col items-center justify-center gap-2 bg-panel2 px-3 text-center">
+                <Pet size={56} petId={p.authorPetId} />
+                <span className="line-clamp-3 text-sm font-medium leading-snug text-paper">{p.text}</span>
+                {kind === 'audio' && <span className="flex items-center gap-1 text-xs font-semibold text-voicecyan"><Icon name="volume" size={14} /> Voz</span>}
+              </span>
+            )}
+            <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/80 to-transparent px-2.5 pb-2 pt-6">
+              <AvatarBadge name={p.authorName} color={p.authorColor} size={24} imageUrl={p.authorAvatarUrl} frameId={p.authorFrameId} />
+              <span className="min-w-0 flex-1 truncate text-xs font-bold text-paper">{displayName(p.uid, p.authorName)}</span>
+              {presence.has(p.uid) && <span className="mom-presence-dot h-2 w-2 shrink-0 rounded-full" aria-label="Está numa sala agora" />}
+              {total > 0 && <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-paper"><Pet size={16} petId={reactions[p.id]?.mine ?? 'carismatico'} />{total}</span>}
+            </span>
+            {canonicalUid(p.uid) === 1 && (
+              <span className="mom-owner-strip absolute left-2 top-2 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-black">
+                <Icon name="crown" size={12} /> Dono · UID 1
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /* ---------------- aba Momentos: a Casa ---------------- */
 
 type FeedTab = 'turma' | 'descobrir' | 'novatos';
@@ -1154,7 +1359,7 @@ export default function Momento({
   const [storyFollowers, setStoryFollowers] = useState<Map<string, number>>(new Map());
   const [storyOnlineUids, setStoryOnlineUids] = useState<Set<string>>(new Set());
   const [authors, setAuthors] = useState<Map<string, AuthorInfo>>(new Map());
-  const [recentPeople, setRecentPeople] = useState<Contact[]>([]);
+  const [recentPeople, setRecentPeople] = useState<MeetPerson[]>([]);
   const [pinnedId, setPinnedId] = useState<string | null>(() => readJson<string | null>(PIN_LOCAL_KEY, null));
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set(readJson<string[]>(HIDDEN_LOCAL_KEY, [])));
   const [fly, setFly] = useState<{ postId: string; pet: ReactionPet } | null>(null);
@@ -1193,8 +1398,11 @@ export default function Momento({
       ]);
       const all = result?.posts ?? [];
       setFeedCloudOk(result ? result.cloudOk : false);
-      const uids = [...new Set([...all.map((p) => p.uid), ...(storyList ?? []).map((p) => p.uid)])];
-      const storyUids = [...new Set((storyList ?? []).map((p) => p.uid))];
+      // Sinais (presença/online/seguidores) também para a gente de
+      // "Gente para conhecer": aba quieta ordena pessoa real por
+      // na sala/online/popular, não só quem postou.
+      const uids = [...new Set([...all.map((p) => p.uid), ...(storyList ?? []).map((p) => p.uid), ...(recent ?? []).map((c) => c.uid)])];
+      const storyUids = [...new Set([...(storyList ?? []).map((p) => p.uid), ...(recent ?? []).map((c) => c.uid)])];
       const [profiles, presenceMap, cloudReactions, followerCounts, lastSeen] = await Promise.all([
         uids.length ? getProfilesOnCloud(uids).catch(() => null) : Promise.resolve(null),
         fetchAuthorPresence(uids),
@@ -1228,7 +1436,7 @@ export default function Momento({
       if (recent) {
         setRecentPeople(recent
           .filter((c) => c.uid !== profile.uid && !c.banned)
-          .map((c) => ({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl, petId: c.petId, createdAt: c.createdAt } as Contact & { createdAt?: number })));
+          .map((c) => ({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl, petId: c.petId, createdAt: c.createdAt })));
         for (const c of recent) {
           if (!authorMap.has(c.uid)) authorMap.set(c.uid, { petId: c.petId, createdAt: c.createdAt, name: c.name, color: c.color, avatarUrl: c.avatarUrl });
         }
@@ -1502,6 +1710,12 @@ export default function Momento({
     const follows = loadFollows();
     return new Set([profile.uid, ...follows.following.map((c) => c.uid), ...follows.followers.map((c) => c.uid)]);
   }, [profile.uid, posts.length]);
+  const followingUids = useMemo(
+    () => new Set(loadFollows().following.map((c) => c.uid)),
+    // posts.length: relê depois de seguir pelo cartão/lista e recarregar o feed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [profile.uid, posts.length],
+  );
 
   const visiblePosts = useMemo(
     () => posts.filter((p) => !hiddenIds.has(p.id)),
@@ -1567,19 +1781,36 @@ export default function Momento({
     try { localStorage.setItem(hostKey, '1'); } catch { /* sessão */ }
   };
 
+  // Gente real para conhecer, rodando como os stories: na sala
+  // agora primeiro, depois online, popular (seguidores), seguindo
+  // e novato — com a rotação estável do dia desempatando, para a
+  // lista não ser sempre as mesmas caras nem pular a cada refresh.
+  const peopleToMeet = useMemo(() => {
+    const weekAgo = Date.now() - 7 * 86400000;
+    const score = (c: MeetPerson) =>
+      (presence.has(c.uid) ? 4000 : 0)
+      + (storyOnlineUids.has(c.uid) ? 2000 : 0)
+      + Math.log10((storyFollowers.get(c.uid) ?? 0) + 1) * 300
+      + (followingUids.has(c.uid) ? 150 : 0)
+      + (c.createdAt != null && c.createdAt >= weekAgo ? 120 : 0)
+      + storyRotation(c.uid) * 180;
+    return [...recentPeople].sort((a, b) => score(b) - score(a));
+  }, [recentPeople, presence, storyOnlineUids, storyFollowers, followingUids]);
+
   const novatoPeople = useMemo(() => {
     const weekAgo = Date.now() - 7 * 86400000;
-    const fromRecent = recentPeople.filter((c) => {
-      const created = (c as Contact & { createdAt?: number }).createdAt;
-      return created == null || created >= weekAgo;
-    });
-    return fromRecent.slice(0, 8);
-  }, [recentPeople]);
+    return peopleToMeet
+      .filter((c) => c.createdAt == null || c.createdAt >= weekAgo)
+      .slice(0, 8);
+  }, [peopleToMeet]);
 
   const actions: MomentCardActions = {
     onReact: (post, pet) => void react(post, pet),
     onOpenUser: setSelected,
-    onDeleted: (id) => setPosts((cur) => cur.filter((x) => x.id !== id)),
+    onDeleted: (id) => {
+      setPosts((cur) => cur.filter((x) => x.id !== id));
+      setDetail((cur) => (cur?.id === id ? null : cur));
+    },
     onNotice: showToast,
     onJoinRoom,
     onReport: setReportPost,
@@ -1600,14 +1831,62 @@ export default function Momento({
     />
   );
 
+  // Aba quieta sem aviso de vazio: gente real + grade dos momentos
+  // que existem. Só quando não há pessoa nem momento nenhum (casa
+  // recém-aberta) sobra o convite para publicar o primeiro.
+  const gradeFallback = useMemo(() => {
+    const score = (p: MomentPost) =>
+      MOMENT_REACTIONS.reduce((n, r) => n + (reactions[p.id]?.counts[r.pet] ?? 0), 0) + p.likes + p.comments.length;
+    return [...visiblePosts].sort((a, b) => score(b) - score(a) || b.at - a.at).slice(0, 4);
+  }, [visiblePosts, reactions]);
+
+  const renderPeople = (people: MeetPerson[], heading: string) => (
+    people.length > 0 ? (
+      <section aria-label={heading} className="space-y-2">
+        <p className="text-sm font-bold text-paper">{heading}</p>
+        <PeopleRows
+          people={people}
+          me={profile}
+          presence={presence}
+          onlineUids={storyOnlineUids}
+          followers={storyFollowers}
+          followingUids={followingUids}
+          onOpenUser={setSelected}
+          onJoinRoom={onJoinRoom}
+          onNotice={showToast}
+        />
+      </section>
+    ) : null
+  );
+
+  const renderPublishCta = () => (
+    <div className="rounded-3xl bg-panel px-4 py-6 text-center ring-1 ring-paper/10">
+      <div className="flex justify-center"><Pet size={72} petId={profile.petId} /></div>
+      <p className="mt-3 text-base font-semibold text-paper">Guarde o primeiro momento da casa</p>
+      <button onClick={() => openComposer('diario')} className="mt-4 min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">
+        Publicar
+      </button>
+    </div>
+  );
+
+  const renderQuietTab = (people: MeetPerson[]) => {
+    if (!feedCloudOk && people.length === 0 && gradeFallback.length === 0) return null;
+    return (
+      <div className="space-y-3" data-testid="momento-gente-conhecer">
+        {renderPeople(people.slice(0, 4), 'Gente para conhecer')}
+        {gradeFallback.length > 0 && (
+          <MomentGrid list={gradeFallback} reactions={reactions} presence={presence} onOpenDetail={setDetail} />
+        )}
+        {people.length === 0 && gradeFallback.length === 0 && renderPublishCta()}
+      </div>
+    );
+  };
+
   return (
     <div className="tab-shell min-h-full pb-28">
       <header className="tab-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2.5">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold leading-tight text-paper">Momentos</h1>
-            <p className="truncate text-xs text-faint">Sua turma, stories de hoje e salas ao vivo</p>
-          </div>
+          <h1 className="min-w-0 flex-1 text-xl font-bold leading-tight text-paper">Momentos</h1>
           <button
             onClick={() => openComposer('diario')}
             data-testid="momento-new"
@@ -1619,23 +1898,31 @@ export default function Momento({
       </header>
 
       <main className="mx-auto max-w-3xl space-y-3 px-4 pt-3">
-        <StoriesRow profile={profile} groups={storyGroups} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
+        <StoriesRow
+          profile={profile}
+          groups={storyGroups}
+          presence={presence}
+          onlineUids={storyOnlineUids}
+          followingUids={followingUids}
+          followers={storyFollowers}
+          onOpen={setOpenStory}
+          onAdd={() => openComposer('hoje')}
+        />
 
         {!hostDismissed && !loading && (
-          <section className="rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião"><div className="flex items-center gap-3">
-            <Pet size={44} petId={profile.petId} />
-            <p className="min-w-[110px] flex-1 text-[13px] leading-snug text-paper">
-              Oi, <span className="font-bold">{profile.name.split(' ')[0]}</span>!{' '}
+          <section className="mom-hostline flex items-center gap-2 rounded-full py-1 pl-2.5 pr-1" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião">
+            <Pet size={30} petId={profile.petId} />
+            <p className="min-w-0 flex-1 truncate text-[13px] text-paper">
               {turmaToday > 0
-                ? `Sua turma guardou ${turmaToday} ${turmaToday === 1 ? 'momento' : 'momentos'} hoje.`
-                : 'Sua turma ainda não postou hoje. Que tal abrir o diário?'}
+                ? <><span className="font-bold">{turmaToday} {turmaToday === 1 ? 'momento' : 'momentos'}</span> da turma hoje</>
+                : <>Oi, <span className="font-bold">{profile.name.split(' ')[0]}</span>! Que tal guardar um momento hoje?</>}
             </p>
-            </div><div className="mt-1.5 flex justify-end gap-2"><button onClick={() => { dismissHost(); openComposer('diario'); }} className="min-h-[44px] shrink-0 rounded-full bg-brand px-3 text-[13px] font-semibold text-paper active:scale-95">
+            <button onClick={() => { dismissHost(); openComposer('diario'); }} className="min-h-[44px] shrink-0 rounded-full bg-brand px-3.5 text-[13px] font-semibold text-paper active:scale-95">
               Publicar
             </button>
-            <button onClick={dismissHost} data-testid="momento-anfitriao-depois" className="min-h-[44px] shrink-0 rounded-full bg-paper/10 px-3 text-[13px] font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
-              Depois
-            </button></div>
+            <button onClick={dismissHost} data-testid="momento-anfitriao-depois" aria-label="Depois" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint active:scale-90 active:bg-paper/10">
+              <Icon name="close" size={16} />
+            </button>
           </section>
         )}
 
@@ -1662,30 +1949,13 @@ export default function Momento({
             <div className="flex items-center gap-2.5">
               <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
               <div className="min-w-0 flex-1">
-                <p className="truncate font-bold text-paper">{profile.name}</p>
+                <p className="flex items-center gap-1.5 truncate font-bold text-paper">{profile.name}{profile.petId && <Pet size={24} petId={profile.petId} />}</p>
                 <p className="text-xs text-faint">Todo mundo no Fallou pode ver</p>
               </div>
               <button onClick={() => setComposing(false)} aria-label="Fechar compositor" className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90">
                 <Icon name="close" size={17} />
               </button>
             </div>
-            {destino === 'diario' && <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value.slice(0, 500))}
-              rows={3}
-              maxLength={500}
-              placeholder="O que está acontecendo?"
-              data-testid="momento-text"
-              className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
-            />}
-            {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
-            {destino === 'diario' && preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
-            {destino === 'diario' && preview && fileKind === 'audio' && (
-              <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
-                <Pet size={40} petId={profile.petId} />
-                <VoicePlayer url={preview} />
-              </div>
-            )}
             <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Destino da publicação">
               <button
                 onClick={() => chooseDestino('diario')}
@@ -1706,24 +1976,41 @@ export default function Momento({
                 <span className="block text-xs text-faint">Foto no story · some em 24h</span>
               </button>
             </div>
+            {destino === 'diario' && <textarea
+              value={text}
+              onChange={(e) => setText(e.target.value.slice(0, 500))}
+              rows={3}
+              maxLength={500}
+              placeholder="O que está acontecendo?"
+              data-testid="momento-text"
+              className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
+            />}
+            {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
+            {destino === 'diario' && preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
+            {destino === 'diario' && preview && fileKind === 'audio' && (
+              <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
+                <Pet size={40} petId={profile.petId} />
+                <VoicePlayer url={preview} />
+              </div>
+            )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
-              <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
+              {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="camera" size={17} /> Câmera
-                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden" disabled={!cloudConfigured}
+                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden"
                   onChange={(e) => { const f = e.target.files?.[0] ?? null; if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; } setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
-              </label>
-              <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
+              </label>}
+              {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="image" size={17} /> Galeria
-                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden" disabled={!cloudConfigured}
+                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0] ?? null;
                     if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; }
                     setPickedFile(f, f?.type.startsWith('video/') ? 'video' : f?.type.startsWith('audio/') ? 'audio' : 'image');
                   }} />
-              </label>
-              {destino === 'diario' && <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
+              </label>}
+              {cloudConfigured && destino === 'diario' && <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
                 <VoiceRecorder
-                  disabled={!cloudConfigured || publishing}
+                  disabled={publishing}
                   onSend={(blob) => setPickedFile(new File([blob], 'voz.webm', { type: blob.type || 'audio/webm' }), 'audio')}
                 />
               </span>}
@@ -1761,122 +2048,25 @@ export default function Momento({
           </div>
         )}
 
-        {!loading && feedCloudOk && tab === 'turma' && tabPosts.length === 0 && (
-          <div className="py-8 text-center">
-            <div className="flex justify-center"><Pet size={84} petId={profile.petId} /></div>
-            <p className="mt-3 text-base font-semibold text-paper">Sua turma ainda está quieta</p>
-            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
-              Publique o primeiro momento ou conheça gente nova em Descobrir e Novatos.
-            </p>
-            <div className="mt-4 flex justify-center gap-2">
-              <button onClick={() => openComposer('diario')} className="min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">Publicar</button>
-              <button onClick={() => setTab('descobrir')} className="min-h-[44px] rounded-full bg-paper/10 px-5 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">Descobrir</button>
-            </div>
-            {novatoPeople.length > 0 && (
-              <div className="mt-6 space-y-2 text-left">
-                <p className="text-sm font-bold text-paper">Gente para conhecer</p>
-                {novatoPeople.slice(0, 4).map((c) => (
-                  <div key={c.uid} className="flex items-center gap-3 rounded-2xl bg-panel px-3 py-2 ring-1 ring-paper/10">
-                    <button onClick={() => setSelected(c)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
-                      <AvatarBadge name={c.name} color={c.color} size={42} imageUrl={c.avatarUrl} />
-                      <span className="min-w-0">
-                        <span className="block truncate font-semibold text-paper">{c.name}</span>
-                        <span className="block text-xs text-faint">UID {c.uid}</span>
-                      </span>
-                    </button>
-                    <FollowButton uid={c.uid} name={c.name} color={c.color} avatarUrl={c.avatarUrl} me={profile} onNotice={showToast} />
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
+        {!loading && tab === 'turma' && tabPosts.length === 0 && renderQuietTab(peopleToMeet)}
 
         {!loading && tab === 'descobrir' && (
-          tabPosts.length === 0 ? (
-            <div className="py-8 text-center">
-              <div className="flex justify-center"><Pet size={84} petId={profile.petId} /></div>
-              <p className="mt-3 text-base font-semibold text-paper">Nada novo para descobrir agora</p>
-              <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
-                Quando gente de fora da sua turma publicar, aparece aqui em grade.
-              </p>
-              <button onClick={() => setTab('novatos')} className="mt-4 min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">
-                Ver novatos
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-2" data-testid="momento-grade-descobrir">
-              {tabPosts.slice(0, visibleCount).map((p) => {
-                const thumb = thumbUrl(p);
-                const kind = inferMediaType(p);
-                const total = MOMENT_REACTIONS.reduce((n, r) => n + (reactions[p.id]?.counts[r.pet] ?? 0), 0);
-                return (
-                  <button
-                    key={p.id}
-                    onClick={() => setDetail(p)}
-                    data-testid={`momento-grade-${p.id}`}
-                    className="relative overflow-hidden rounded-3xl bg-panel text-left ring-1 ring-paper/10 active:scale-[0.98]"
-                    aria-label={`Abrir momento de ${p.authorName}`}
-                  >
-                    {thumb ? (
-                      <img src={thumb} alt="" loading="lazy" className="mom-grid-thumb w-full object-cover" />
-                    ) : (
-                      <span className="mom-grid-thumb flex w-full flex-col items-center justify-center gap-2 bg-panel2 px-3 text-center">
-                        <Pet size={56} petId={p.authorPetId} />
-                        <span className="line-clamp-3 text-sm font-medium leading-snug text-paper">{p.text}</span>
-                        {kind === 'audio' && <span className="flex items-center gap-1 text-xs font-semibold text-voicecyan"><Icon name="volume" size={14} /> Voz</span>}
-                      </span>
-                    )}
-                    <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/80 to-transparent px-2.5 pb-2 pt-6">
-                      <AvatarBadge name={p.authorName} color={p.authorColor} size={24} imageUrl={p.authorAvatarUrl} frameId={p.authorFrameId} />
-                      <span className="min-w-0 flex-1 truncate text-xs font-bold text-paper">{displayName(p.uid, p.authorName)}</span>
-                      {presence.has(p.uid) && <span className="mom-presence-dot h-2 w-2 shrink-0 rounded-full" aria-label="Está numa sala agora" />}
-                      {total > 0 && <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-paper"><Pet size={16} petId={reactions[p.id]?.mine ?? 'carismatico'} />{total}</span>}
-                    </span>
-                    {canonicalUid(p.uid) === 1 && (
-                      <span className="mom-owner-strip absolute left-2 top-2 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-black">
-                        <Icon name="crown" size={12} /> Dono · UID 1
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
-          )
+          tabPosts.length === 0
+            ? renderQuietTab(peopleToMeet)
+            : <MomentGrid list={tabPosts.slice(0, visibleCount)} reactions={reactions} presence={presence} onOpenDetail={setDetail} />
         )}
 
         {!loading && tab === 'novatos' && (
           <div className="space-y-3">
-            {novatoPeople.length > 0 && (
-              <section aria-label="Novatos para conhecer" className="space-y-2">
-                <p className="text-sm font-bold text-paper">Chegaram agora — dê as boas-vindas</p>
-                {novatoPeople.map((c) => (
-                  <div key={c.uid} className="flex items-center gap-3 rounded-2xl bg-panel px-3 py-2 ring-1 ring-paper/10">
-                    <button onClick={() => setSelected(c)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
-                      <AvatarBadge name={c.name} color={c.color} size={42} imageUrl={c.avatarUrl} />
-                      <span className="min-w-0">
-                        <span className="flex items-center gap-1.5">
-                          <span className="truncate font-semibold text-paper">{c.name}</span>
-                          {(c as Contact & { petId?: string }).petId && <Pet size={18} petId={(c as Contact & { petId?: string }).petId} />}
-                        </span>
-                        <span className="block text-xs text-faint">Novato · UID {c.uid}</span>
-                      </span>
-                    </button>
-                    <FollowButton uid={c.uid} name={c.name} color={c.color} avatarUrl={c.avatarUrl} me={profile} onNotice={showToast} />
-                  </div>
-                ))}
-              </section>
-            )}
+            {novatoPeople.length > 0
+              ? renderPeople(novatoPeople, 'Chegaram agora — dê as boas-vindas')
+              : renderPeople(peopleToMeet.slice(0, 4), 'Gente para conhecer')}
             {tabPosts.length > 0 ? (
               <div className="space-y-3">{tabPosts.slice(0, visibleCount).map(renderCard)}</div>
+            ) : gradeFallback.length > 0 ? (
+              <MomentGrid list={gradeFallback} reactions={reactions} presence={presence} onOpenDetail={setDetail} />
             ) : (
-              <div className="py-6 text-center">
-                <div className="flex justify-center"><Pet size={72} petId={profile.petId} /></div>
-                <p className="mt-3 text-base font-semibold text-paper">Nenhum novato publicou ainda</p>
-                <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
-                  Siga quem chegou agora e os primeiros momentos deles aparecem aqui e na sua turma.
-                </p>
-              </div>
+              feedCloudOk && novatoPeople.length === 0 && peopleToMeet.length === 0 && renderPublishCta()
             )}
           </div>
         )}

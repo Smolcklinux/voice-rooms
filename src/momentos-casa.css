@@ -38,6 +38,24 @@
   100% { transform: translateY(-120px) scale(1.15) rotate(8deg); opacity: 0; }
 }
 
+/* Final criativa 2x (88): anfitrião em linha fina, ponto online
+   no story e foto/vídeo maiores no cartão. Sem animação nova. */
+.mom-hostline {
+  background: #131924;
+  border: 1px solid rgba(139,92,246,.35);
+}
+.mom-story-online-dot {
+  background: #10b981;
+}
+.mom-card-photo {
+  aspect-ratio: 3 / 2;
+  max-height: 420px;
+}
+.mom-card-video {
+  aspect-ratio: 16 / 9;
+  max-height: 420px;
+}
+
 .mom-grid-thumb { aspect-ratio: 3 / 4; }
 .mom-no-scrollbar { scrollbar-width: none; }
 .mom-no-scrollbar::-webkit-scrollbar { display: none; }
