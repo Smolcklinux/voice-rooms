@@ -8,7 +8,7 @@ import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, r
 import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { loadAccessories, loadBlockedUids } from '../lib/social';
-import { filterGameCinemaRooms, roomGameCinemaKind } from '../lib/festaGames';
+import { filterGameCinemaRooms, isRoomSuspended, roomGameCinemaKind } from '../lib/festaGames';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -387,8 +387,12 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // Jogos filtra só jogo/Cinema rolando, sem herdar categoria velha.
   const visibleRooms = rooms
     // Salas de quem eu bloqueei não aparecem; sala privada só aparece
-    // para o dono (as locais de outra conta neste aparelho ficam fora).
-    .filter((r) => !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
+    // para o dono (as locais de outra conta neste aparelho ficam fora);
+    // sala suspensa pela moderação (074) não aparece em nenhuma aba
+    // da Festa — nem Popularidade, nem Jogos, nem destaque/busca.
+    // Entrar pelo código continua passando pelo portão do App, que
+    // avisa o motivo (e deixa o UID 1 fiscalizar).
+    .filter((r) => !isRoomSuspended(r) && !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
     .filter((r) => {
       const q = foldSearchText(search);
       return (
