@@ -7,7 +7,8 @@ import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoom
 import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
-import { loadAccessories, loadBlockedUids } from '../lib/social';
+import { listKnownContacts, loadAccessories, loadBlockedUids } from '../lib/social';
+import '../festa.css';
 import { filterGameCinemaRooms, isRoomSuspended, roomGameCinemaKind } from '../lib/festaGames';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
@@ -53,6 +54,49 @@ function formatHeat(value: number): string {
   return String(value);
 }
 
+/**
+ * Cadeiras da sala no cartão (modelo final 88). A lista pública só
+ * traz a CONTAGEM de gente — identidade de ocupante não viaja — então
+ * cadeira ocupada é anônima, vazia é só desenho (span, sem botão
+ * fantasma) e sala com senha mostra "?" sem revelar quem está dentro.
+ */
+function SeatRow({ room, hideOccupants }: { room: RoomInfo; hideOccupants: boolean }) {
+  const seats = [4, 8, 12, 15].includes(room.seatCount ?? 0) ? (room.seatCount as number) : 8;
+  const shown = Math.min(seats, 8);
+  const occupied = Math.min(room.participants ?? 0, seats);
+  if (hideOccupants) {
+    return (
+      <span className="festa88-seats" role="img" aria-label="Ocupantes ocultos até entrar com a senha">
+        {Array.from({ length: shown }, (_, i) => (
+          <span key={i} className="festa88-seat festa88-seat-hidden" aria-hidden="true">?</span>
+        ))}
+      </span>
+    );
+  }
+  return (
+    <span
+      className="festa88-seats"
+      role="img"
+      aria-label={`${occupied} de ${seats} cadeiras ocupadas`}
+    >
+      {Array.from({ length: shown }, (_, i) =>
+        i < occupied ? (
+          <span
+            key={i}
+            className="festa88-seat festa88-seat-full"
+            style={{ background: safeColor(room.color) }}
+            aria-hidden="true"
+          >
+            <Icon name="users" size={12} />
+          </span>
+        ) : (
+          <span key={i} className="festa88-seat festa88-seat-empty" aria-hidden="true">+</span>
+        ),
+      )}
+    </span>
+  );
+}
+
 interface FestaProps {
   profile: Profile;
   onProfileChange: (p: Profile) => void;
@@ -80,6 +124,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // desempata), riqueza (presentes recebidos), popular (ouvintes) ou
   // novatos (mais recentes). Dado real: participants + giftTotals.
   const [sortFilter, setSortFilter] = useState<'calor' | 'riqueza' | 'popular' | 'novatos'>('calor');
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [giftTotals, setGiftTotals] = useState<Map<string, { total: number; count: number }>>(new Map());
   const [code, setCode] = useState('');
   const [joinError, setJoinError] = useState('');
@@ -149,6 +194,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       isSupabaseConfigured() ? roomGiftTotals() : Promise.resolve(null),
     ]);
     setRooms(all);
+    setHasLoaded(true);
     if (mine !== undefined) setMyRoomOnline(mine);
     // Sala criada só neste aparelho (nuvem falhou na criação): tenta gravar
     // na nuvem com o mesmo código antes que o usuário perceba que o código
@@ -367,7 +413,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   const joinByCode = async () => {
     const c = code.trim().toUpperCase();
-    if (!c) return;
+    if (!c) {
+      // Botão nunca é fantasma: tocar sem código explica o que falta.
+      setJoinError('Digite o código numérico da sala para entrar direto.');
+      return;
+    }
     setJoinError('');
     const found = await fetchRoomByCode(c).catch(() => null);
     if (!found) {
@@ -444,6 +494,131 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // (sinal ao vivo fresco com gente agora; tema nunca substitui).
   const gameRooms = filterGameCinemaRooms(visibleRooms);
 
+  // Conhecidos dentro agora (final 88): contato real deste aparelho
+  // cuja sala conhecida bate com uma sala visível com gente. Sala com
+  // senha alheia fica fora — nem o trilho nem o cartão revelam
+  // ocupante dela. Tocar entra junto na sala.
+  const knownInside = listKnownContacts()
+    .filter((c) => c.uid !== profile.uid && !blockedUids.has(c.uid) && c.roomCode)
+    .map((contact) => ({
+      contact,
+      room: visibleRooms.find((r) => r.code === contact.roomCode) ?? null,
+    }))
+    .filter(
+      (x): x is { contact: (typeof x)['contact']; room: RoomInfo } =>
+        !!x.room &&
+        (x.room.participants ?? 0) > 0 &&
+        (!x.room.hasPassword || x.room.hostUid === profile.uid),
+    )
+    .slice(0, 12);
+  const knownNamesByRoom = new Map<string, string[]>();
+  for (const { contact, room } of knownInside) {
+    knownNamesByRoom.set(room.code, [...(knownNamesByRoom.get(room.code) ?? []), contact.name]);
+  }
+  const knownLine = (room: RoomInfo): string | null => {
+    const names = knownNamesByRoom.get(room.code) ?? [];
+    if (names.length === 0) return null;
+    if (names.length === 1) return `Você conhece ${names[0]}`;
+    if (names.length === 2) return `Você conhece ${names[0]} e ${names[1]}`;
+    return `Você conhece ${names[0]}, ${names[1]} e mais ${names.length - 2}`;
+  };
+  const updatedLabel = loading
+    ? 'atualizando…'
+    : hasLoaded
+      ? 'atualizado agora'
+      : 'toque em Atualizar lista';
+
+  // Cartão de sala do final 88 (lista e Jogos usam o mesmo cartão).
+  const roomCard = (room: RoomInfo, onClick: () => void, testId?: string) => {
+    const kind = roomGameCinemaKind(room);
+    const locked = Boolean(room.isPrivate || room.hasPassword);
+    const hideOccupants = Boolean(room.hasPassword) && room.hostUid !== profile.uid;
+    const known = hideOccupants ? null : knownLine(room);
+    const heat = formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0));
+    return (
+      <button
+        key={room.code}
+        data-testid={testId}
+        onClick={onClick}
+        className="tab-card flex w-full items-stretch gap-3 overflow-hidden rounded-3xl p-3 text-left transition active:scale-[0.98]"
+      >
+        <span
+          className="festa88-card-cover flex h-[76px] w-[76px] items-center justify-center rounded-2xl"
+          style={{ background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)` }}
+        >
+          {room.coverUrl && room.coverUrl.startsWith('http') ? (
+            <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+          ) : (
+            <span className="text-3xl font-bold text-white/90">
+              {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+            </span>
+          )}
+          <span className="absolute left-1.5 top-1.5 rounded-full bg-inkdeep/70 px-1.5 py-0.5 text-[10px] font-semibold text-paper">
+            {countryCode(room.language)}
+          </span>
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="flex flex-wrap items-center gap-1.5">
+            {kind ? (
+              <span className="flex items-center gap-1.5 rounded-full bg-neonemerald/15 px-2 py-0.5 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/30">
+                <span className="festa88-live-dot" aria-hidden="true" />
+                <Icon name={kind.key === 'cinema' ? 'film' : 'dice'} size={11} />
+                {kind.label}
+              </span>
+            ) : (
+              <span
+                className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+                style={{ background: safeColor(room.color) }}
+              >
+                <Icon name={topicIcon(room.topic)} size={11} />
+                {room.topic}
+              </span>
+            )}
+            {locked && (
+              <span className="flex items-center gap-1 text-[11px] font-semibold text-solargoldsoft">
+                <Icon name="lock" size={11} />
+                com senha
+              </span>
+            )}
+            <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-solargoldsoft">
+              <Icon name="flame" size={11} />
+              {heat}
+            </span>
+          </span>
+          <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
+          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-faint/60">
+            <span className="flex items-center gap-1">
+              Host: {room.hostName}
+              <AdminBadges uid={room.hostUid ?? ''} size={14} />
+              {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
+            </span>
+            <span>· ID {room.code}</span>
+            <span>
+              ·{' '}
+              {(room.participants ?? 0) > 0
+                ? `${(room.participants ?? 0).toLocaleString('pt-BR')} na sala`
+                : 'Ninguém agora'}
+            </span>
+          </span>
+          {hideOccupants ? (
+            <span className="mt-1.5 block text-[11px] font-medium text-solargoldsoft">
+              Ocupantes ocultos até entrar com a senha
+            </span>
+          ) : known ? (
+            <span className="mt-1.5 block truncate text-[11px] font-medium text-voicecyan">{known}</span>
+          ) : null}
+          <span className="mt-2 flex items-center justify-between gap-2">
+            <SeatRow room={room} hideOccupants={hideOccupants} />
+            <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3.5 py-2 text-xs font-semibold text-white">
+              {kind?.key === 'pk' ? 'Assistir' : 'Entrar'}
+              <Icon name="arrowRight" size={13} />
+            </span>
+          </span>
+        </span>
+      </button>
+    );
+  };
+
   return (
     <div className="tab-shell min-h-full pb-28">
       {/* topo */}
@@ -452,7 +627,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <Pet size={40} />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-xl font-bold leading-tight text-paper">Festa</h1>
-            <p className="text-xs text-faint/60">Salas ao vivo, jogos e gente nova</p>
+            <p className="truncate text-xs text-faint/60">Quem está dentro, antes de entrar</p>
           </div>
           <button
             data-testid="btn-profile"
@@ -460,7 +635,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               setNameDraft(profile.name);
               setShowProfile(true);
             }}
-            className="rounded-full ring-2 ring-paper/20 active:scale-95"
+            className="shrink-0 rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
             <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
@@ -469,28 +644,31 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       </header>
 
       <main className="mx-auto max-w-3xl px-4 pt-5">
-        {/* ações rápidas */}
-        <div className="flex flex-wrap gap-2">
+        {/* Botões antigos de volta, rotulados e com respiro: nada de
+            ícone no topo com label grudado embaixo (bug do modelo). */}
+        <div className="festa88-top-actions">
           <button
             data-testid="btn-create-room"
             onClick={() => void openCreate()}
-            className="flex items-center gap-2 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
+            className="rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
           >
             <Icon name="plus" size={16} />
-            Criar sala
+            Criar minha sala
           </button>
           <button
+            data-testid="btn-refresh-rooms"
             onClick={() => void load()}
-            className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95"
+            aria-busy={loading}
+            className={`rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95 ${loading ? 'festa88-refreshing' : ''}`}
           >
-            <Icon name="switchCamera" size={16} />
+            <Icon name="refresh" size={16} />
             Atualizar lista
           </button>
         </div>
 
         {/* busca + código */}
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <div className="tab-card flex flex-1 items-center gap-2 rounded-2xl px-3 focus-within:ring-2 focus-within:ring-brand/60">
+        <div className="mt-4 flex flex-col gap-2">
+          <div className="tab-card flex items-center gap-2 rounded-2xl px-3 focus-within:ring-2 focus-within:ring-brand/60">
             <span className="text-faint/50">
               <Icon name="search" size={18} />
             </span>
@@ -499,49 +677,110 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Buscar sala, tema, host ou ID..."
+              aria-label="Buscar sala, tema, host ou ID"
               className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-faint/40"
             />
           </div>
           <div className="flex gap-2">
-            <input
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase())}
-              placeholder="ID da sala"
-              inputMode={/^[0-9]*$/.test(code) ? 'numeric' : 'text'}
-              maxLength={6}
-              className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-semibold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-            />
+            <label className="sr-only" htmlFor="festa-room-code">Código da sala (só números)</label>
+            <div className="tab-card flex flex-1 items-center gap-2 rounded-2xl px-3 focus-within:ring-2 focus-within:ring-brand/60">
+              <span className="font-bold text-faint/50" aria-hidden="true">#</span>
+              <input
+                id="festa-room-code"
+                value={code}
+                onChange={(e) => {
+                  // ID novo é só números; código antigo com letras
+                  // continua aceito para a sala antiga não quebrar.
+                  setCode(e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase());
+                  if (joinError) setJoinError('');
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') void joinByCode();
+                }}
+                placeholder="ID da sala"
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={6}
+                className="w-full bg-transparent py-3 text-sm font-semibold tracking-[0.15em] outline-none placeholder:font-normal placeholder:tracking-normal placeholder:text-faint/40"
+              />
+            </div>
             <button
+              data-testid="btn-join-by-code"
               onClick={() => void joinByCode()}
-              className="rounded-xl bg-panel2 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+              className="shrink-0 rounded-2xl bg-panel2 px-4 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
             >
-              Entrar
+              Ir para a sala
             </button>
           </div>
         </div>
-        {joinError && <p className="mt-2 text-sm text-paper">{joinError}</p>}
+        {joinError && <p className="mt-2 text-sm text-paper" role="alert">{joinError}</p>}
 
-        {/* abas Jogos / Popularidade */}
-        <div className="mt-6 flex gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10">
+        {/* filtros numa fileira só: Em Alta/Riqueza/Popular/Novatos
+            ordenam a Popularidade; Jogos (ponto verde) lista só
+            jogo/Cinema rolando. Sem aba duplicada. */}
+        <div className="festa88-chips mt-5">
           {(
             [
-              ['popularidade', 'Popularidade', 'trophy'],
-              ['jogos', 'Jogos', 'dice'],
+              ['calor', 'Em Alta'],
+              ['riqueza', 'Riqueza'],
+              ['popular', 'Popular'],
+              ['novatos', 'Novatos'],
             ] as const
-          ).map(([key, label, icon]) => (
+          ).map(([key, label]) => (
             <button
               key={key}
-              data-testid={`festa-tab-${key}`}
-              onClick={() => setPartyTab(key)}
-              className={`flex flex-1 items-center justify-center gap-2 rounded-full py-2 text-sm font-medium active:scale-95 ${
-                partyTab === key ? 'bg-paper/15 text-paper' : 'text-faint/60'
-              }`}
+              data-testid={`festa-sort-${key}`}
+              aria-pressed={partyTab === 'popularidade' && sortFilter === key}
+              onClick={() => {
+                setSortFilter(key);
+                setPartyTab('popularidade');
+              }}
+              className={filterChip(partyTab === 'popularidade' && sortFilter === key)}
             >
-              <Icon name={icon} size={16} />
               {label}
             </button>
           ))}
+          <button
+            data-testid="festa-tab-jogos"
+            aria-pressed={partyTab === 'jogos'}
+            onClick={() => setPartyTab('jogos')}
+            className={`${filterChip(partyTab === 'jogos')} flex items-center gap-1.5`}
+          >
+            <span className="festa88-live-dot" aria-hidden="true" />
+            Jogos
+          </button>
         </div>
+
+        {/* conhecidos dentro agora: só contato real em sala visível
+            sem senha alheia; tocar entra junto. Sem conhecido, a
+            seção nem aparece (nada de trilho fantasma). */}
+        {knownInside.length > 0 && (
+          <section aria-label="Conhecidos dentro agora">
+            <div className="mt-5 flex items-baseline justify-between gap-3">
+              <h2 className="text-base font-semibold text-mist">Conhecidos dentro agora</h2>
+              <span className="shrink-0 text-xs text-voicecyan">tocar entra junto</span>
+            </div>
+            <div className="festa88-known mt-2">
+              {knownInside.map(({ contact, room }) => (
+                <button
+                  key={contact.uid}
+                  data-testid={`festa-known-${contact.uid}`}
+                  onClick={() => onJoin(room, room.hostUid === profile.uid)}
+                  aria-label={`Entrar na sala ${room.name} com ${contact.name}`}
+                  className="active:scale-95"
+                >
+                  <span className="festa88-known-ring">
+                    <AvatarBadge name={contact.name} color={contact.color} size={52} imageUrl={contact.avatarUrl} frameId={contact.frameId} />
+                  </span>
+                  <span className="w-full truncate text-xs font-semibold text-paper">{contact.name}</span>
+                  <span className="w-full truncate text-[11px] text-faint/60">
+                    {roomGameCinemaKind(room)?.label.replace(' rolando', '') ?? room.topic}
+                  </span>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {partyTab === 'jogos' ? (
           <>
@@ -574,17 +813,17 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   Quando uma sala abrir Ludo, PK ou o modo Cinema, ela aparece aqui
                   enquanto estiver rolando.
                 </p>
-                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <div className="festa88-top-actions mt-4 justify-center">
                   <button
                     onClick={() => void load()}
-                    className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95"
+                    className="rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95"
                   >
-                    <Icon name="switchCamera" size={16} />
+                    <Icon name="refresh" size={16} />
                     Atualizar lista
                   </button>
                   <button
                     onClick={() => setPartyTab('popularidade')}
-                    className="flex items-center gap-2 rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
+                    className="rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
                   >
                     <Icon name="trophy" size={16} />
                     Ver Popularidade
@@ -593,101 +832,26 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               </div>
             ) : (
               <div className="ux-stagger mt-3 flex flex-col gap-3">
-                {gameRooms.map((room) => {
-                  const kind = roomGameCinemaKind(room);
-                  if (!kind) return null;
-                  const isCinema = kind.key === 'cinema';
-                  return (
-                    <button
-                      key={room.code}
-                      data-testid={`festa-jogos-sala-${room.code}`}
-                      onClick={() => onJoin(room, room.hostUid === profile.uid)}
-                      className="tab-card flex w-full items-center gap-3 overflow-hidden rounded-3xl p-3 text-left transition active:scale-[0.98]"
-                    >
-                      <span
-                        className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl"
-                        style={{
-                          background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)`,
-                        }}
-                      >
-                        {room.coverUrl && room.coverUrl.startsWith('http') ? (
-                          <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
-                        ) : (
-                          <span className="text-2xl font-bold text-white/90">
-                            {(room.name.trim().charAt(0) || 'F').toUpperCase()}
-                          </span>
-                        )}
-                        {(room.isPrivate || room.hasPassword) && (
-                          <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
-                            <Icon name="lock" size={10} />
-                          </span>
-                        )}
-                      </span>
-                      <span className="min-w-0 flex-1">
-                        <span className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className="flex items-center gap-1 rounded-full bg-neonemerald/15 px-2 py-0.5 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/30"
-                          >
-                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
-                            <Icon name={isCinema ? 'film' : 'dice'} size={11} />
-                            {kind.label}
-                          </span>
-                          <span className="flex items-center gap-1 text-[11px] font-semibold text-voicecyan">
-                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
-                            {(room.participants ?? 0).toLocaleString('pt-BR')} na sala agora
-                          </span>
-                        </span>
-                        <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint/60">
-                          <span className="flex items-center gap-1">
-                            Host: {room.hostName}
-                            <AdminBadges uid={room.hostUid ?? ''} size={14} />
-                            {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
-                          </span>
-                          <span>ID: {room.code}</span>
-                        </span>
-                      </span>
-                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3 py-2 text-xs font-semibold text-white">
-                        Entrar
-                        <Icon name="arrowRight" size={13} />
-                      </span>
-                    </button>
-                  );
-                })}
+                {gameRooms.map((room) =>
+                  roomCard(room, () => onJoin(room, room.hostUid === profile.uid), `festa-jogos-sala-${room.code}`),
+                )}
               </div>
             )}
           </>
         ) : (
           <>
-            {/* filtros numa fileira só: ordenação + categorias (sem duplicar) */}
-            <div className="mt-5 flex gap-2 overflow-x-auto pb-1">
-              {(
-                [
-                  ['calor', 'Em Alta'],
-                  ['riqueza', 'Riqueza'],
-                  ['popular', 'Popular'],
-                  ['novatos', 'Novatos'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  data-testid={`festa-sort-${key}`}
-                  onClick={() => setSortFilter(key)}
-                  className={filterChip(sortFilter === key)}
-                >
-                  {label}
-                </button>
-              ))}
-              <span className="mx-1 w-px shrink-0 bg-paper/15" aria-hidden="true" />
+            {/* categorias da Popularidade (função antiga mantida) */}
+            <div className="festa88-chips mt-2">
               {PARTY_CATEGORIES.map((c) => (
                 <button
                   key={c.key}
                   data-testid={`festa-cat-${c.key}`}
+                  aria-pressed={category === c.key}
                   onClick={() => {
                     setCategory(c.key);
                     setFilterInterest(c.topic ?? 'Todas');
                   }}
-                  className={`${filterChip(category === c.key)} flex shrink-0 items-center gap-1.5`}
+                  className={`${filterChip(category === c.key)} flex items-center gap-1.5`}
                 >
                   <Icon name={c.icon} size={14} />
                   {c.label}
@@ -695,8 +859,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               ))}
             </div>
 
-            {/* cartões de sala */}
-            <h2 className="mt-6 text-base font-semibold text-mist">Salas</h2>
+            <div className="mt-6 flex items-baseline justify-between gap-3">
+              <h2 className="text-base font-semibold text-mist">Acontecendo agora</h2>
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-faint/60">
+                <span className="festa88-live-dot" aria-hidden="true" />
+                {updatedLabel}
+              </span>
+            </div>
             {loading ? (
               <SkeletonGrid cards={4} />
             ) : filtered.length === 0 ? (
@@ -717,124 +886,93 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               </div>
             ) : (
               <>
-              {featured && (
-                <button
-                  onClick={() => onJoin(featured, featured.hostUid === profile.uid)}
-                  className="fallou-featured relative mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
-                >
-                  {featured.coverUrl && featured.coverUrl.startsWith('http') && (
-                    <>
-                      <img src={featured.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" />
-                      <span className="absolute inset-0 bg-gradient-to-t from-inkdeep/90 via-inkdeep/40 to-transparent" aria-hidden="true" />
-                    </>
-                  )}
-                  <div className="relative flex items-center gap-2">
-                    <span className="rounded-full bg-solargold px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-inkdeep">
-                      Destaque
-                    </span>
-                    <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2.5 py-1 text-[11px] font-semibold text-solargoldsoft ring-1 ring-solargold/30">
-                      <Icon name="flame" size={12} />
-                      {formatHeat(heatScore(featured, (featured.dbId ? giftTotals.get(featured.dbId)?.total : 0) ?? 0))} calor
-                    </span>
-                    {(featured.isPrivate || featured.hasPassword) && (
-                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper" aria-label="Sala protegida por senha">
-                        <Icon name="lock" size={12} />
-                      </span>
-                    )}
-                    <span className="fallou-eq ml-auto" aria-hidden="true">
-                      <span className="h-3" /><span className="h-5" /><span className="h-7" />
-                      <span className="h-4" /><span className="h-6" /><span className="h-3" />
-                    </span>
-                  </div>
-                  <p className="relative mt-3 truncate text-xl font-bold text-paper">{featured.name}</p>
-                  <p className="relative mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
-                    <span
-                      className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                      style={{ background: safeColor(featured.color) }}
-                    >
-                      {featured.topic}
-                    </span>
-                    <span className="flex items-center gap-1">
-                      Host: {featured.hostName}
-                      <AdminBadges uid={featured.hostUid ?? ''} size={14} />
-                      {featured.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
-                    </span>
-                    <span className="flex items-center gap-1 text-voicecyan">
-                      <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
-                      {(featured.participants ?? 0).toLocaleString('pt-BR')} ouvindo agora
-                    </span>
-                  </p>
-                  <span className="mt-3 inline-flex items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white">
-                    <Icon name="mic" size={15} />
-                    Entrar na sala
-                  </span>
-                </button>
-              )}
-              <div className="ux-stagger mt-3 grid grid-cols-2 gap-3">
-                {gridRooms.map((room) => (
+                {featured && (
                   <button
-                    key={room.code}
-                    onClick={() => onJoin(room, room.hostUid === profile.uid)}
-                    className="tab-card overflow-hidden rounded-3xl text-left transition active:scale-[0.98]"
+                    onClick={() => onJoin(featured, featured.hostUid === profile.uid)}
+                    className="fallou-featured relative mt-3 w-full overflow-hidden rounded-[24px] p-4 text-left ring-1 ring-solargold/30 transition active:scale-[0.98]"
                   >
-                    {/* capa: selo com inicial na cor da sala */}
-                    <div
-                      className="relative flex h-24 items-center justify-center"
-                      style={{
-                        background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)`,
-                      }}
-                    >
-                      {room.coverUrl && room.coverUrl.startsWith('http') ? (
-                        <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                    {featured.coverUrl && featured.coverUrl.startsWith('http') && (
+                      <>
+                        <img src={featured.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" />
+                        <span className="absolute inset-0 bg-gradient-to-t from-inkdeep/90 via-inkdeep/40 to-transparent" aria-hidden="true" />
+                      </>
+                    )}
+                    <span className="relative flex flex-wrap items-center gap-2">
+                      {roomGameCinemaKind(featured) ? (
+                        <span className="flex items-center gap-1.5 rounded-full bg-neonemerald/20 px-2.5 py-1 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/40">
+                          <span className="festa88-live-dot" aria-hidden="true" />
+                          {roomGameCinemaKind(featured)?.label}
+                        </span>
                       ) : (
-                        <span className="text-4xl font-bold text-white/90">
-                          {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+                        <span className="rounded-full bg-solargold px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-inkdeep">
+                          Destaque
                         </span>
                       )}
-                      <span className="absolute left-2 top-2 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
-                        {countryCode(room.language)}
+                      <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2.5 py-1 text-[11px] font-semibold text-solargoldsoft ring-1 ring-solargold/30">
+                        <Icon name="flame" size={12} />
+                        {formatHeat(heatScore(featured, (featured.dbId ? giftTotals.get(featured.dbId)?.total : 0) ?? 0))} calor
                       </span>
-                      {(room.isPrivate || room.hasPassword) && (
-                        <span className="absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
+                      {(featured.isPrivate || featured.hasPassword) && (
+                        <span className="flex items-center gap-1 text-[11px] font-semibold text-solargoldsoft">
                           <Icon name="lock" size={12} />
+                          com senha
                         </span>
                       )}
-                      <span className="absolute bottom-2 right-2 flex items-center gap-1 rounded-full bg-inkdeep/70 px-2 py-0.5 text-[11px] font-semibold text-paper">
-                        {(room.participants ?? 0) > 0 ? (
-                          <>
-                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
-                            {(room.participants ?? 0).toLocaleString('pt-BR')} ouvindo agora
-                          </>
-                        ) : (
-                          'Ninguém agora'
-                        )}
+                      <span className="fallou-eq ml-auto" aria-hidden="true">
+                        <span className="h-3" /><span className="h-5" /><span className="h-7" />
+                        <span className="h-4" /><span className="h-6" /><span className="h-3" />
                       </span>
-                    </div>
-                    <div className="px-3 py-2.5">
-                      <p className="truncate font-bold text-paper">{room.name}</p>
-                      <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                        <span
-                          className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                          style={{ background: safeColor(room.color) }}
-                        >
-                          <Icon name={topicIcon(room.topic)} size={11} />
-                          {room.topic}
-                        </span>
-                        <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-solargoldsoft">
-                          <Icon name="flame" size={11} />
-                          {formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0))}
-                        </span>
-                        <span className="flex items-center gap-1 text-[11px] text-faint/60">
-                          Host: {room.hostName}
-                          <AdminBadges uid={room.hostUid ?? ''} size={14} />
-                          {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
-                        </span>
-                      </p>
-                      <p className="mt-1 text-[11px] text-faint/50">ID: {room.code}</p>
-                    </div>
+                    </span>
+                    <span className="relative mt-3 block truncate text-xl font-bold text-paper">{featured.name}</span>
+                    <span className="relative mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs text-mist">
+                      <span
+                        className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+                        style={{ background: safeColor(featured.color) }}
+                      >
+                        {featured.topic}
+                      </span>
+                      <span className="flex items-center gap-1">
+                        Host: {featured.hostName}
+                        <AdminBadges uid={featured.hostUid ?? ''} size={14} />
+                        {featured.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
+                      </span>
+                      <span>· ID {featured.code}</span>
+                      <span>
+                        · {featured.hasPassword || featured.isPrivate ? 'entrada com senha' : 'entrada livre'}
+                      </span>
+                      <span className="flex items-center gap-1 text-voicecyan">
+                        <span className="festa88-live-dot" aria-hidden="true" />
+                        {(featured.participants ?? 0).toLocaleString('pt-BR')} na sala
+                      </span>
+                    </span>
+                    <span className="relative mt-3 flex items-end justify-between gap-3">
+                      <span className="min-w-0">
+                        {featured.hasPassword && featured.hostUid !== profile.uid ? (
+                          <span className="mb-1.5 block text-[11px] font-medium text-solargoldsoft">
+                            Ocupantes ocultos até entrar com a senha
+                          </span>
+                        ) : knownLine(featured) ? (
+                          <span className="mb-1.5 block truncate text-xs font-semibold text-paper">
+                            {knownLine(featured)}
+                          </span>
+                        ) : null}
+                        <SeatRow
+                          room={featured}
+                          hideOccupants={Boolean(featured.hasPassword) && featured.hostUid !== profile.uid}
+                        />
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white">
+                        <Icon name="mic" size={15} />
+                        Entrar
+                      </span>
+                    </span>
                   </button>
-                ))}
-              </div>
+                )}
+                <div className="ux-stagger mt-3 flex flex-col gap-3">
+                  {gridRooms.map((room) =>
+                    roomCard(room, () => onJoin(room, room.hostUid === profile.uid)),
+                  )}
+                </div>
               </>
             )}
           </>
@@ -933,7 +1071,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             <input
               value={roomPin}
               onChange={(e) => setRoomPin(sanitizeRoomPin(e.target.value))}
-              inputMode={/^[0-9]*$/.test(code) ? 'numeric' : 'text'}
+              inputMode="numeric"
               pattern="[0-9]*"
               maxLength={4}
               placeholder="Ex.: 1234 — vazio entra sem senha"

@@ -82,13 +82,16 @@ test('Festa Jogos é lista rolável de salas, nunca tela de Ludo solo', () => {
   assert.doesNotMatch(festa, /<Ludo|from '.\/Ludo'|recordLudoGame/);
   assert.match(festa, /Jogos e Cinema</);
   assert.match(festa, /filterGameCinemaRooms\(visibleRooms\)/);
-  assert.match(festa, /data-testid=\{`festa-jogos-sala-\$\{room\.code\}`\}/);
-  assert.match(festa, /onClick=\{\(\) => onJoin\(room, room\.hostUid === profile\.uid\)\}/);
+  assert.match(festa, /`festa-jogos-sala-\$\{room\.code\}`/);
+  assert.match(festa, /roomCard\(room, \(\) => onJoin\(room, room\.hostUid === profile\.uid\)/);
   assert.match(festa, /Nenhum jogo ou Cinema rolando agora/);
   assert.doesNotMatch(festa, /tema Jogos\/Filmes|Sala de Jogos|Sala de Cinema/, 'tema fora da aba Jogos');
-  // Popularidade continua ao lado, com Em Alta/Riqueza/Popular.
-  assert.match(festa, /\['popularidade', 'Popularidade', 'trophy'\]/);
-  assert.match(festa, /\['jogos', 'Jogos', 'dice'\]/);
+  // Final 88: Em Alta/Riqueza/Popular/Jogos numa fileira só; chip
+  // Jogos (ponto verde) abre a lista, os outros voltam à Popularidade.
+  assert.match(festa, /data-testid="festa-tab-jogos"/);
+  assert.match(festa, /setPartyTab\('jogos'\)/);
+  assert.match(festa, /\['riqueza', 'Riqueza'\]/);
+  assert.match(festa, /\['popular', 'Popular'\]/);
   assert.match(festa, /\['calor', 'Em Alta'\]/);
 });
 

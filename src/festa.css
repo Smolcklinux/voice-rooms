@@ -1,0 +1,118 @@
+/* Festa final 88 (criativa-2x) — só a tela Festa.
+   Topo sem bug: recarregar/criar são os botões antigos rotulados,
+   label dentro do botão, com respiro — nada de label grudado
+   embaixo de ícone nem sobre o subtítulo. */
+
+.festa88-top-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.625rem;
+}
+.festa88-top-actions > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.festa88-refreshing svg {
+  animation: festa88-spin 0.9s linear infinite;
+}
+@keyframes festa88-spin {
+  to { transform: rotate(360deg); }
+}
+
+.festa88-chips {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.festa88-chips::-webkit-scrollbar { display: none; }
+.festa88-chips > button { flex: 0 0 auto; min-height: 2.5rem; }
+
+.festa88-known {
+  display: flex;
+  gap: 1rem;
+  overflow-x: auto;
+  padding: 0.25rem 0.125rem 0.5rem;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+.festa88-known::-webkit-scrollbar { display: none; }
+.festa88-known > button {
+  flex: 0 0 auto;
+  width: 4.25rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.125rem;
+  text-align: center;
+}
+.festa88-known-ring {
+  border-radius: 9999px;
+  padding: 2px;
+  box-shadow: 0 0 0 2px rgb(45 212 191 / 0.75);
+  line-height: 0;
+}
+
+.festa88-live-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: #34d399;
+  flex: 0 0 auto;
+  animation: festa88-pulse 1.6s ease-in-out infinite;
+}
+@keyframes festa88-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Cadeiras: ocupada anônima (a lista não recebe identidade de
+   ocupante), vazia é só desenho (span, nunca botão fantasma) e
+   sala com senha vira "?" sem revelar quem está dentro. */
+.festa88-seats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+}
+.festa88-seat {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.75rem;
+  font-weight: 700;
+  flex: 0 0 auto;
+}
+.festa88-seat-full {
+  color: #fff;
+  box-shadow: inset 0 0 0 2px rgb(45 212 191 / 0.8);
+}
+.festa88-seat-empty {
+  color: rgb(255 255 255 / 0.45);
+  box-shadow: inset 0 0 0 1.5px rgb(255 255 255 / 0.22);
+}
+.festa88-seat-hidden {
+  color: rgb(251 191 36 / 0.9);
+  box-shadow: inset 0 0 0 1.5px rgb(251 191 36 / 0.45);
+  background: rgb(251 191 36 / 0.08);
+}
+
+.festa88-card-cover {
+  position: relative;
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .festa88-live-dot,
+  .festa88-refreshing svg { animation: none; }
+}
