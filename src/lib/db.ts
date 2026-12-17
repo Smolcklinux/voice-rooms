@@ -467,6 +467,8 @@ export interface CloudDmMessage {
   audioUrl?: string;
   audioDuration?: number;
   at: number;
+  /** Quando a outra pessoa leu (read_at) — tick de lido honesto. */
+  readAt?: number;
 }
 
 /** Linha de DM da nuvem → mensagem direta local (mesmo formato). */
@@ -486,6 +488,7 @@ export function toDmMessage(row: DbDmRow): CloudDmMessage | null {
         ? Math.min(120, Math.max(0, Math.round(Number(row.audio_duration) || 0)))
         : undefined,
     at: Date.parse(row.created_at) || Date.now(),
+    readAt: row.read_at ? Date.parse(row.read_at) || undefined : undefined,
   };
 }
 
@@ -1107,7 +1110,7 @@ export async function listDirectMessages(
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     const { data, error } = await sb
       .from('direct_messages')
-      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at')
+      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at,read_at')
       .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
       .order('created_at', { ascending: false })
       .limit(limit);
@@ -1131,7 +1134,7 @@ export async function getLastDirectMessage(uidA: string, uidB: string): Promise<
     if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
     const { data, error } = await sb
       .from('direct_messages')
-      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at')
+      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at,read_at')
       .or(`and(from_uid.eq.${a},to_uid.eq.${b}),and(from_uid.eq.${b},to_uid.eq.${a})`)
       .order('created_at', { ascending: false })
       .limit(1);
@@ -3170,6 +3173,10 @@ interface DbMomentRow {
   created_at: string;
   /** Soft-delete pela staff — migração 020. */
   hidden_at?: string | null;
+  /** Stories (migração 059): kind/media_type/expires_at. */
+  kind?: string | null;
+  media_type?: string | null;
+  expires_at?: string | null;
   hidden_by?: number | null;
   hidden_reason?: string | null;
 }
@@ -3194,6 +3201,11 @@ function toMomentPost(
     views: 0,
     comments,
     hidden: Boolean(r.hidden_at),
+    kind: r.kind === 'story' ? 'story' : 'moment',
+    mediaType: (['image', 'video', 'audio', 'text'].includes(r.media_type ?? '')
+      ? r.media_type
+      : r.image_url ? 'image' : 'text') as import('./social').MomentPost['mediaType'],
+    expiresAt: r.expires_at ? Date.parse(r.expires_at) || undefined : undefined,
     hiddenAt: r.hidden_at ? Date.parse(r.hidden_at) || undefined : undefined,
     hiddenBy: r.hidden_by != null ? String(r.hidden_by) : undefined,
   };
@@ -3236,7 +3248,7 @@ export async function listMomentsOnCloud(
       error = retry.error;
     }
     if (error || !data) return null;
-    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at);
+    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.kind !== 'story');
     const likeCounts = new Map<string, number>();
     const likedByMeIds = new Set<string>();
     if (rows.length > 0) {
@@ -3498,6 +3510,83 @@ export async function createMomentOnCloud(
   } catch {
     return null;
   }
+}
+
+
+/** Stories vivos na nuvem (migração 059). Null = sem Supabase/059/falha. */
+export async function listStoriesOnCloud(myUid?: string): Promise<import('./social').MomentPost[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb
+      .from('moments_posts')
+      .select('*')
+      .eq('kind', 'story')
+      .is('hidden_at', null)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .limit(200);
+    if (error || !data) return null;
+    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at);
+    const posts = rows.map((r) => toMomentPost(r, 0, [], false));
+    // Visualizações dos MEUS stories (quem viu) — best-effort.
+    if (myUid) {
+      const mine = posts.filter((p) => p.uid === myUid).map((p) => p.id);
+      if (mine.length > 0) {
+        const { data: views } = await sb.from('story_views').select('post_id,uid').in('post_id', mine);
+        for (const v of (views ?? []) as { post_id: string; uid: number }[]) {
+          const post = posts.find((p) => p.id === v.post_id);
+          if (post && String(v.uid) !== myUid) post.views += 1;
+        }
+      }
+    }
+    return posts;
+  } catch {
+    return null;
+  }
+}
+
+export async function createStoryOnCloud(
+  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  text: string,
+  mediaUrl: string | undefined,
+  mediaType: 'image' | 'video' | 'audio' | 'text',
+): Promise<string | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const avatarUrl =
+      author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
+        ? null
+        : (author.avatarUrl ?? null);
+    const { data, error } = await sb
+      .from('moments_posts')
+      .insert({
+        uid: Number(author.uid), display_name: author.name,
+        avatar_color: author.color, avatar_url: avatarUrl,
+        body: text, image_url: mediaUrl ?? null,
+        kind: 'story', media_type: mediaType,
+        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+      })
+      .select('id')
+      .single();
+    if (error || !data) return null;
+    return (data as { id: string }).id;
+  } catch {
+    return null;
+  }
+}
+
+/** Marca que vi um story (quem viu, migração 059). Best-effort. */
+export async function markStoryViewOnCloud(postId: string, myUid: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return;
+  try {
+    await sb.from('story_views').upsert(
+      { post_id: postId, uid: Number(myUid) },
+      { onConflict: 'post_id,uid', ignoreDuplicates: true },
+    );
+  } catch { /* sem 059: visto fica só neste aparelho */ }
 }
 
 /**

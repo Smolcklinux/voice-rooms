@@ -68,6 +68,7 @@ export type UploadFailureReason =
   | 'not-configured'
   | 'not-image'
   | 'not-audio'
+  | 'not-video'
   | 'too-large'
   | 'preset'
   | 'timeout'
@@ -91,6 +92,8 @@ export function uploadFailureMessage(reason: UploadFailureReason, detail?: strin
       return 'Escolha um arquivo de imagem.';
     case 'not-audio':
       return 'Escolha um arquivo de áudio.';
+    case 'not-video':
+      return 'Escolha um arquivo de vídeo.';
     case 'too-large':
       return 'A foto é grande demais e não consegui reduzir neste aparelho. Escolha uma foto menor.';
     case 'preset':
@@ -392,4 +395,16 @@ export function coverImageUrl(url: string): string {
 /** Imagem de post de Momentos: largura máxima 800, sem recorte. */
 export function momentImageUrl(url: string): string {
   return cloudinaryTransform(url, 'w_800,c_limit');
+}
+
+const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB (story curto da galeria/câmera)
+
+/** Envia um vídeo curto (story) para o Cloudinary. Mesmo contrato honesto dos outros uploads. */
+export async function uploadVideoDetailed(file: File | Blob): Promise<UploadResult> {
+  const cfg = getCloudinaryConfig();
+  if (file.size === 0) return { ok: false, reason: 'not-video' };
+  if (file.size > MAX_VIDEO_BYTES) return { ok: false, reason: 'too-large' };
+  if (file.type && !file.type.startsWith('video/')) return { ok: false, reason: 'not-video' };
+  const form = await buildUploadForm(file, cfg);
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
 }

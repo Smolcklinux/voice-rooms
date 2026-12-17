@@ -57,7 +57,8 @@ assert.match(social, /deleteOwnMomentComment\(/, 'autor apaga próprio comentár
 assert.match(db, /delete_own_moment/, 'cliente pronto para RPC de exclusão');
 assert.match(momento, /Apagar meu momento/);
 assert.match(momento, /Salvo só neste aparelho — a nuvem não confirmou/, 'falha de nuvem avisa, não diz publicado');
-assert.doesNotMatch(momento, /bumpMomentViews|post\.views/, 'sem views fictícias');
+assert.doesNotMatch(momento, /bumpMomentViews/, 'sem views fictícias no feed');
+assert.match(momento, /item\.views/, 'views reais só no próprio story');
 assert.match(momento, /visibleCount/, 'paginação de exibição');
 assert.match(momento, /Ver mais momentos/);
 assert.match(momento, /<Pet size=\{88\} \/>/, 'vazio do Momento com pet');
@@ -65,7 +66,7 @@ assert.match(momento, /<Pet size=\{88\} \/>/, 'vazio do Momento com pet');
 // --- DM ---
 assert.match(social, /status\?: 'sending' \| 'sent' \| 'failed'/);
 assert.match(social, /export function retryDm/, 'reenvio de DM falha');
-assert.match(mensagem, /Enviando\.\.\./);
+assert.match(mensagem, /aria-label="Enviando"/);
 assert.match(mensagem, /Não enviado/);
 assert.match(mensagem, /Reenviar/);
 assert.match(social, /export function dmPreviewText/, 'sticker sem código cru');

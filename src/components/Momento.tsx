@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import type { Contact, MomentPost } from '../lib/social';
@@ -11,10 +11,18 @@ import {
   followUser,
   isFollowing,
   listMoments,
+  listStories,
+  createStory,
+  deleteOwnStory,
+  loadSeenStoryIds,
+  markStorySeenLocal,
   toggleMomentLike,
   unfollowUser,
 } from '../lib/social';
-import { isCloudinaryConfigured, momentImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
+import { isCloudinaryConfigured, momentImageUrl, uploadAudioDetailed, uploadFailureMessage, uploadImageDetailed, uploadVideoDetailed } from '../lib/cloudinary';
+import { getProfilesOnCloud, markStoryViewOnCloud } from '../lib/db';
+import { PETS } from '../lib/personality';
+import VoicePlayer from './VoicePlayer';
 import { displayName, getRemark } from '../lib/remarks';
 import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
@@ -117,12 +125,20 @@ export function MomentCard({
           }
           className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
         >
-          <AvatarBadge
-            name={post.authorName}
-            color={post.authorColor}
-            size={44}
-            imageUrl={post.authorAvatarUrl}
-          />
+          <span className="relative shrink-0">
+            <AvatarBadge
+              name={post.authorName}
+              color={post.authorColor}
+              size={46}
+              imageUrl={post.authorAvatarUrl}
+              frameId={post.authorFrameId}
+            />
+            {post.authorPetId && (
+              <span className="absolute -bottom-1 -left-1" aria-hidden="true">
+                <Pet size={24} petId={post.authorPetId} />
+              </span>
+            )}
+          </span>
           <span className="min-w-0">
             <span className="flex items-center gap-1.5">
               <span className="block truncate font-bold text-paper">
@@ -169,13 +185,13 @@ export function MomentCard({
 
       <p className="mt-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{post.text}</p>
       {post.imageUrl && (
-        <img src={post.imageUrl} alt="" className="mt-3 w-full rounded-xl object-cover" loading="lazy" />
+        <img src={post.imageUrl} alt="" className="mt-3 max-h-[520px] w-full rounded-2xl object-cover ring-1 ring-paper/10" loading="lazy" />
       )}
 
       <div className="mt-3 flex items-center gap-5 text-sm text-faint">
         <button
           onClick={() => onLike(post)}
-          className={`flex items-center gap-1.5 active:scale-95 ${post.likedByMe ? 'font-medium text-paper' : ''}`}
+          className={`flex min-h-[44px] items-center gap-1.5 rounded-full px-2 active:scale-95 ${post.likedByMe ? 'font-semibold text-hotrose' : ''}`}
           aria-label="Curtir"
         >
           <Icon name="heart" size={18} />
@@ -281,6 +297,186 @@ function FollowButton({
   );
 }
 
+
+/* ---------------- Stories (24h) ---------------- */
+
+interface StoryGroup { uid: string; name: string; color: string; avatarUrl?: string; petId?: string; frameId?: string; items: MomentPost[]; allSeen: boolean; }
+
+function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): StoryGroup[] {
+  const map = new Map<string, StoryGroup>();
+  for (const st of [...stories].sort((a, b) => a.at - b.at)) {
+    const g = map.get(st.uid) ?? {
+      uid: st.uid, name: st.authorName, color: st.authorColor,
+      avatarUrl: st.authorAvatarUrl, petId: st.authorPetId, frameId: st.authorFrameId,
+      items: [], allSeen: true,
+    };
+    g.items.push(st);
+    if (!seen.has(st.id)) g.allSeen = false;
+    map.set(st.uid, g);
+  }
+  // Não vistos primeiro; o meu por último na fileira (o botão + é o primeiro).
+  return [...map.values()].sort((a, b) =>
+    Number(a.uid === myUid) - Number(b.uid === myUid) ||
+    Number(a.allSeen) - Number(b.allSeen) ||
+    (b.items[b.items.length - 1]?.at ?? 0) - (a.items[a.items.length - 1]?.at ?? 0));
+}
+
+function petColor(petId?: string): string {
+  return PETS.find((p) => p.id === petId)?.color ?? '#8b5cf6';
+}
+
+function StoriesRow({ profile, groups, onOpen, onAdd }: {
+  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void;
+}) {
+  const mine = groups.find((g) => g.uid === profile.uid);
+  return (
+    <div className="-mx-4 overflow-x-auto px-4 pb-1" aria-label="Stories de hoje">
+      <div className="flex gap-4">
+        <button onClick={onAdd} data-testid="story-add" className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 active:scale-95" aria-label="Adicionar seu story">
+          <span className="relative">
+            <AvatarBadge name={profile.name} color={profile.color} size={62} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
+            <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink">
+              <Icon name="plus" size={15} />
+            </span>
+          </span>
+          <span className="w-full truncate text-center text-[11px] font-medium text-mist">Seu story</span>
+        </button>
+        {groups.filter((g) => g.uid !== profile.uid || mine).map((g) => (
+          <button key={g.uid} onClick={() => onOpen(g)} data-testid={`story-${g.uid}`}
+            className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 active:scale-95"
+            aria-label={`Ver story de ${g.name}${g.allSeen ? ' (já visto)' : ''}`}>
+            <span className="rounded-full p-[3px]" style={{
+              background: g.allSeen
+                ? 'rgba(238,241,246,0.18)'
+                : `conic-gradient(from 210deg, ${petColor(g.petId)}, #06b6d4, #ec4899, ${petColor(g.petId)})`,
+            }}>
+              <span className="block rounded-full bg-ink p-[2px]">
+                <AvatarBadge name={g.name} color={g.color} size={58} imageUrl={g.avatarUrl} frameId={g.frameId} />
+              </span>
+            </span>
+            <span className={`w-full truncate text-center text-[11px] ${g.allSeen ? 'text-faint/60' : 'font-semibold text-paper'}`}>
+              {g.uid === profile.uid ? 'Você' : displayName(g.uid, g.name)}
+            </span>
+          </button>
+        ))}
+        {groups.length === 0 && (
+          <p className="flex items-center text-sm text-faint/60">Nenhum story hoje. Toque em Seu story para publicar o primeiro.</p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
+  group: StoryGroup; profile: Profile; onClose: () => void;
+  onSeen: (id: string) => void; onDeleted: (id: string) => void; onNotice: (m: string) => void;
+}) {
+  const [index, setIndex] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const item = group.items[Math.min(index, group.items.length - 1)];
+  const duration = item?.mediaType === 'video' ? 15000 : 6000;
+
+  useEffect(() => { setProgress(0); }, [index]);
+  useEffect(() => {
+    if (!item) return;
+    onSeen(item.id);
+    void markStoryViewOnCloud(item.id, profile.uid);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [item?.id]);
+  useEffect(() => {
+    if (paused || !item) return;
+    const started = Date.now() - progress * duration;
+    const t = window.setInterval(() => {
+      const p = (Date.now() - started) / duration;
+      if (p >= 1) {
+        window.clearInterval(t);
+        if (index < group.items.length - 1) setIndex(index + 1);
+        else onClose();
+      } else setProgress(p);
+    }, 50);
+    return () => window.clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [index, paused, item?.id]);
+
+  if (!item) return null;
+  const next = () => (index < group.items.length - 1 ? setIndex(index + 1) : onClose());
+  const prev = () => setIndex(Math.max(0, index - 1));
+  return (
+    <div className="fixed inset-0 z-[70] flex flex-col bg-black" role="dialog" aria-label={`Story de ${group.name}`}>
+      <div className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden sm:my-4 sm:rounded-[28px]"
+        style={{ background: `linear-gradient(160deg, ${petColor(group.petId)}55, #0b0e14 55%)` }}>
+        {item.mediaType === 'image' && item.imageUrl && (
+          <img src={item.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        )}
+        {item.mediaType === 'video' && item.imageUrl && (
+          <video src={item.imageUrl} className="absolute inset-0 h-full w-full object-cover" autoPlay playsInline loop={false}
+            onEnded={next} />
+        )}
+        <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" aria-hidden="true" />
+        <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/70 to-transparent" aria-hidden="true" />
+        {/* barras de progresso */}
+        <div className="relative z-10 flex gap-1.5 px-3 pt-3">
+          {group.items.map((st, i) => (
+            <span key={st.id} className="h-1 flex-1 overflow-hidden rounded-full bg-paper/30">
+              <span className="block h-full rounded-full bg-paper" style={{ width: i < index ? '100%' : i === index ? `${Math.round(progress * 100)}%` : '0%' }} />
+            </span>
+          ))}
+        </div>
+        <div className="relative z-10 flex items-center gap-2.5 px-3 py-3">
+          <AvatarBadge name={group.name} color={group.color} size={38} imageUrl={group.avatarUrl} frameId={group.frameId} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5 font-semibold text-paper">
+              <span className="truncate">{displayName(group.uid, group.name)}</span>
+              <AdminBadges uid={group.uid} size={13} />
+            </span>
+            <span className="block text-xs text-paper/70">{timeAgo(item.at)} • some em 24h</span>
+          </span>
+          {group.uid === profile.uid && (
+            <span className="flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-paper" aria-label={`${item.views} visualizações`}>
+              <Icon name="eye" size={14} /> {item.views}
+            </span>
+          )}
+          {group.uid === profile.uid && (
+            <button aria-label="Apagar este story" className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90"
+              onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
+                onDeleted(item.id);
+                onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou.');
+                onClose();
+              })}>
+              <Icon name="trash" size={17} />
+            </button>
+          )}
+          <button onClick={onClose} aria-label="Fechar story" className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90">
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+        {/* toque: esquerda volta, direita avança; segurar pausa */}
+        <button aria-label="Story anterior" className="absolute bottom-0 left-0 top-24 z-[5] w-1/3"
+          onClick={prev} onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} />
+        <button aria-label="Próximo story" className="absolute bottom-0 right-0 top-24 z-[5] w-2/3"
+          onClick={next} onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} />
+        <div className="pointer-events-none relative z-10 mt-auto px-5 pb-8">
+          {item.mediaType === 'audio' && item.imageUrl && (
+            <div className="pointer-events-auto mb-4 flex justify-center"><Pet size={110} petId={group.petId} /></div>
+          )}
+          {item.mediaType === 'text' && (
+            <p className="mb-2 text-center text-2xl font-bold leading-snug text-paper">{item.text}</p>
+          )}
+          {item.mediaType !== 'text' && item.text.trim() && (
+            <p className="text-center text-base font-semibold leading-relaxed text-paper">{item.text}</p>
+          )}
+          {item.mediaType === 'audio' && item.imageUrl && (
+            <div className="pointer-events-auto mt-3 flex justify-center">
+              <VoicePlayer url={item.imageUrl} />
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /**
  * Aba Momento: feed de publicações da comunidade.
  * Posts locais + do Supabase quando configurado. Criar post com texto e
@@ -297,11 +493,30 @@ export default function Momento({ profile }: { profile: Profile }) {
   const [toast, showToast] = useToast();
   const [selected, setSelected] = useState<Contact | null>(null);
   const [visibleCount, setVisibleCount] = useState(20);
+  const [stories, setStories] = useState<MomentPost[]>([]);
+  const [seenStories, setSeenStories] = useState<Set<string>>(() => loadSeenStoryIds());
+  const [openStory, setOpenStory] = useState<StoryGroup | null>(null);
+  const [composingStory, setComposingStory] = useState(false);
+  const [storyText, setStoryText] = useState('');
+  const [storyFile, setStoryFile] = useState<File | null>(null);
+  const [storyPreview, setStoryPreview] = useState('');
+  const [publishingStory, setPublishingStory] = useState(false);
   const cloudConfigured = isCloudinaryConfigured();
 
   const refresh = () => {
+    void listStories(profile.uid).then(setStories).catch(() => undefined);
     void listMoments(profile.uid)
-      .then((all) => setPosts(all))
+      .then(async (all) => {
+        // Pet/moldura do autor no card (consulta única, best-effort).
+        const profiles = await getProfilesOnCloud([...new Set(all.map((p) => p.uid))]).catch(() => null);
+        if (profiles) {
+          for (const post of all) {
+            const c = profiles.get(post.uid);
+            if (c) { post.authorPetId = c.petId; post.authorFrameId = c.frameId; }
+          }
+        }
+        setPosts(all);
+      })
       .catch(() => undefined)
       .finally(() => setLoading(false));
   };
@@ -374,6 +589,48 @@ export default function Momento({ profile }: { profile: Profile }) {
     );
   };
 
+  const storyGroups = useMemo(
+    () => groupStories(stories, seenStories, profile.uid),
+    [stories, seenStories, profile.uid],
+  );
+
+  const publishStory = async () => {
+    if (publishingStory) return;
+    if (!storyFile && !storyText.trim()) return;
+    setPublishingStory(true);
+    let mediaUrl: string | undefined;
+    let mediaType: 'image' | 'video' | 'audio' | 'text' = 'text';
+    if (storyFile) {
+      const kind = storyFile.type.startsWith('video/') ? 'video'
+        : storyFile.type.startsWith('audio/') ? 'audio' : 'image';
+      const result = kind === 'video' ? await uploadVideoDetailed(storyFile)
+        : kind === 'audio' ? await uploadAudioDetailed(storyFile)
+        : await uploadImageDetailed(storyFile);
+      if (!result.ok) {
+        setPublishingStory(false);
+        showToast(uploadFailureMessage(result.reason, result.detail));
+        return;
+      }
+      mediaUrl = kind === 'image' ? momentImageUrl(result.url) : result.url;
+      mediaType = kind;
+    }
+    try {
+      const post = await createStory(
+        { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
+        storyText, mediaUrl, mediaType,
+      );
+      setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
+      setStoryText(''); setStoryFile(null); setStoryPreview(''); setComposingStory(false);
+      showToast(post.cloudSaved
+        ? 'Story publicado — some em 24h'
+        : 'Story salvo só neste aparelho — a nuvem ainda não confirmou (atualização do servidor pendente).');
+    } catch {
+      showToast('Não consegui publicar o story agora. Confira a internet e tente de novo.');
+    } finally {
+      setPublishingStory(false);
+    }
+  };
+
   const like = async (m: MomentPost) => {
     const next = await toggleMomentLike(m, profile.uid).catch(() => null);
     if (!next) {
@@ -392,7 +649,7 @@ export default function Momento({ profile }: { profile: Profile }) {
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold leading-tight text-paper">Momento</h1>
-            <p className="text-xs text-faint/60">Publicações da comunidade</p>
+            <p className="text-xs text-faint/60">Stories de hoje e publicações da comunidade</p>
           </div>
           <button
             onClick={() => setComposing((v) => !v)}
@@ -406,6 +663,43 @@ export default function Momento({ profile }: { profile: Profile }) {
       </header>
 
       <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
+        <StoriesRow profile={profile} groups={storyGroups} onOpen={setOpenStory} onAdd={() => setComposingStory((v) => !v)} />
+        {composingStory && (
+          <div className="tab-card rounded-3xl p-4" data-testid="story-composer">
+            <p className="font-semibold text-paper">Novo story</p>
+            <p className="mt-0.5 text-xs text-faint/60">Foto, vídeo curto, áudio ou só texto. Some em 24 horas.</p>
+            {storyPreview && storyFile?.type.startsWith('video/') ? (
+              <video src={storyPreview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />
+            ) : storyPreview && storyFile?.type.startsWith('image/') ? (
+              <img src={storyPreview} alt="Pré-visualização do story" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />
+            ) : null}
+            <input
+              value={storyText}
+              onChange={(e) => setStoryText(e.target.value.slice(0, 200))}
+              placeholder="Escreva uma legenda..."
+              data-testid="story-text"
+              className="mt-3 w-full rounded-full bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+            />
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
+                <Icon name="camera" size={17} /> Câmera
+                <input type="file" accept="image/*,video/*" capture="environment" className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setStoryFile(f); setStoryPreview(f ? URL.createObjectURL(f) : ''); }} />
+              </label>
+              <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
+                <Icon name="image" size={17} /> Galeria
+                <input type="file" accept="image/*,video/*,audio/*" className="hidden"
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setStoryFile(f); setStoryPreview(f ? URL.createObjectURL(f) : ''); }} />
+              </label>
+              {storyFile && <span className="min-w-0 flex-1 truncate text-xs text-faint/70">{storyFile.name}</span>}
+              <button onClick={() => void publishStory()} disabled={publishingStory || (!storyFile && !storyText.trim())}
+                data-testid="story-publish"
+                className="ml-auto min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95">
+                {publishingStory ? 'Publicando...' : 'Publicar story'}
+              </button>
+            </div>
+          </div>
+        )}
         {composing && (
           <div className="tab-card rounded-3xl p-4">
             <textarea
@@ -487,8 +781,14 @@ export default function Momento({ profile }: { profile: Profile }) {
         )}
       </main>
 
+      {openStory && (
+        <StoryViewer group={openStory} profile={profile} onClose={() => setOpenStory(null)}
+          onSeen={(id) => { markStorySeenLocal(id); setSeenStories(loadSeenStoryIds()); }}
+          onDeleted={(id) => setStories((cur) => cur.filter((x) => x.id !== id))}
+          onNotice={showToast} />
+      )}
       {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
+        <div className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
           {toast}
         </div>
       )}

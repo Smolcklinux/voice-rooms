@@ -136,6 +136,35 @@ export function compatFor(room: RoomInfo, profile: Profile): number {
   return 30 + matches * 12;
 }
 
+
+/**
+ * Filtros do Planeta sobre UMA base só (a da aba): Recomendados =
+ * online + novatos, Novatos = contas recentes. O filtro rápido e o
+ * gênero cortam essa mesma base — antes "Online" trocava a base sem
+ * avisar, "Mesmo Pet" contava só online ou só novatos (contador não
+ * batia com as bolhas) e trocar de aba com filtro ativo abria vazio
+ * sem explicação.
+ */
+export function planetBase(tab: PlanetTab, online: Contact[], recent: Contact[]): Contact[] {
+  if (tab === 'newcomer') return recent;
+  const seen = new Set(online.map((u) => u.uid));
+  return [...online, ...recent.filter((u) => !seen.has(u.uid))];
+}
+
+export function applyPlanetFilters(
+  base: Contact[],
+  quick: QuickFilter,
+  gender: GenderFilter,
+  onlineUids: Set<string>,
+  myPetId?: string,
+): Contact[] {
+  let list = base;
+  if (quick === 'online') list = list.filter((u) => onlineUids.has(u.uid));
+  if (quick === 'same-pet') list = myPetId ? list.filter((u) => u.petId === myPetId) : [];
+  if (gender !== 'todos') list = list.filter((u) => u.gender === gender);
+  return list;
+}
+
 export default function Planet({
   profile,
   onJoin,
@@ -314,22 +343,23 @@ export default function Planet({
     setShowFilter(true);
   };
 
-  /** Bolhas visíveis: filtro rápido + aba + gênero + tipo de filtro, ordenadas. */
+  /** Bolhas visíveis: aba define a base; filtro rápido + gênero cortam a mesma base. */
+  const onlineUids = useMemo(() => new Set(onlineVisible.map((u) => u.uid)), [onlineVisible]);
+  const base = useMemo(
+    () => planetBase(tab, onlineVisible, recentVisible),
+    [tab, onlineVisible, recentVisible],
+  );
+  /** Contador de cada chip = quantos aparecem ao tocar nele (com o gênero atual). */
+  const quickCounts = useMemo(
+    () => ({
+      all: applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).length,
+      'same-pet': applyPlanetFilters(base, 'same-pet', filter.gender, onlineUids, profile.petId).length,
+      online: applyPlanetFilters(base, 'online', filter.gender, onlineUids, profile.petId).length,
+    }),
+    [base, filter.gender, onlineUids, profile.petId],
+  );
   const visible = useMemo(() => {
-    // Recomendados: online primeiro, completando com novatos — o
-    // Planeta nunca fica vazio só porque ninguém está em sala agora.
-    const base = quickFilter === 'online'
-      ? onlineVisible
-      : tab === 'recommend'
-        ? [...onlineVisible, ...recentVisible.filter((u) => !onlineVisible.some((o) => o.uid === u.uid))]
-        : recentVisible;
-    let list = base;
-    if (quickFilter === 'same-pet') {
-      list = profile.petId ? list.filter((u) => u.petId === profile.petId) : [];
-    }
-    if (filter.gender !== 'todos') {
-      list = list.filter((u) => u.gender === filter.gender);
-    }
+    const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId);
     const sorted = [...list];
     if (tab === 'recommend' || quickFilter !== 'all') {
       sorted.sort((a, b) => compatForUser(b, profile) - compatForUser(a, profile));
@@ -340,7 +370,7 @@ export default function Planet({
     }
     return sorted.slice(0, 12);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, quickFilter, onlineVisible, recentVisible, filter, profile.petId]);
+  }, [tab, quickFilter, base, onlineUids, filter, profile.petId]);
 
   const stars = useMemo(() => starField(70), []);
   const orbits = useMemo(() => orbitsFor(visible.length), [visible]);
@@ -444,9 +474,6 @@ export default function Planet({
     ? publicRooms.find((r) => r.code === featured.roomCode) ?? null
     : null;
   const myPet = PETS.find((p) => p.id === profile.petId) ?? null;
-  const samePetCount = profile.petId
-    ? (tab === 'recommend' ? onlineVisible : recentVisible).filter((u) => u.petId === profile.petId).length
-    : 0;
   const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
   const filteredEmpty = !loading && visible.length === 0 && !totallyEmpty;
 
@@ -557,7 +584,7 @@ export default function Planet({
             ] as const
           ).map(([key, label, icon]) => {
             const active = quickFilter === key;
-            const count = key === 'online' ? onlineVisible.length : key === 'same-pet' ? samePetCount : null;
+            const count = quickCounts[key];
             return (
               <button
                 key={key}
@@ -674,20 +701,22 @@ export default function Planet({
               <p className="mt-1 text-sm leading-relaxed text-faint/60">
                 {quickFilter === 'same-pet'
                   ? profile.petId
-                    ? `Nenhum pet ${myPet?.name ?? ''} apareceu nesta lista agora. Quando alguém do seu universo entrar, ele surge aqui.`
+                    ? `Nenhum pet ${myPet?.name ?? ''} nesta lista (${tab === 'newcomer' ? 'Novatos' : 'Recomendados'})${filter.gender !== 'todos' ? ' com esse gênero' : ''} agora. Limpe os filtros para ver todo mundo.`
                     : 'Faça o teste de personalidade para descobrir seu pet e encontrar quem tem o mesmo.'
                   : quickFilter === 'online'
-                    ? 'Ninguém está em uma sala pública agora. Crie a sua e seja a primeira pessoa do planeta.'
-                    : 'Ninguém com esse filtro está online agora. Tente mudar os filtros ou volte mais tarde.'}
+                    ? tab === 'newcomer'
+                      ? 'Nenhum novato está com o app aberto agora. Toque em Ver todos para ver os novatos recentes.'
+                      : 'Ninguém está com o app aberto agora. Quando alguém entrar, aparece aqui.'
+                    : 'Ninguém passa nesse filtro agora. Limpe os filtros para ver todo mundo.'}
               </p>
               <button
                 onClick={() => {
-                  if (quickFilter !== 'all') setQuickFilter('all');
-                  else openFilter();
+                  setQuickFilter('all');
+                  setFilter(DEFAULT_FILTER);
                 }}
                 className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
               >
-                {quickFilter !== 'all' ? 'Ver todos' : 'Mudar filtros'}
+                {'Limpar filtros e ver todos'}
               </button>
             </div>
           ) : (
@@ -969,8 +998,8 @@ export default function Planet({
               {(
                 [
                   ['todos', 'Todos', 'users'],
-                  ['masculino', 'Masculino', 'user'],
-                  ['feminino', 'Feminino', 'user'],
+                  ['masculino', 'Homem', 'user'],
+                  ['feminino', 'Mulher', 'user'],
                 ] as const
               ).map(([value, label, icon]) => (
                 <button
@@ -992,6 +1021,12 @@ export default function Planet({
               Quem não informou o gênero aparece só em “Todos”.
             </p>
 
+            <p className="mt-4 text-center text-sm text-faint/70" role="status">
+              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).length}{' '}
+              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).length === 1
+                ? 'pessoa passa nesse filtro'
+                : 'pessoas passam nesse filtro'}
+            </p>
             <button
               onClick={() => {
                 setFilter(draft);

@@ -610,6 +610,12 @@ export interface MomentPost {
   cloudSaved?: boolean;
   /** Removido pela staff (soft-delete, migração 020): some do feed. */
   hidden?: boolean;
+  /** 'story' = some em 24h (migração 059); ausente = Momento normal. */
+  kind?: 'moment' | 'story';
+  mediaType?: 'image' | 'video' | 'audio' | 'text';
+  expiresAt?: number;
+  authorPetId?: string;
+  authorFrameId?: string;
   hiddenAt?: number;
   hiddenBy?: string;
 }
@@ -692,7 +698,7 @@ export async function listMoments(myUid: string, limit = 100): Promise<MomentPos
   const blocked = loadBlockedUids();
   const map = new Map<string, MomentPost>();
   const usable = (p: MomentPost) =>
-    !blocked.has(p.uid) && !p.hidden && !hiddenIds.has(p.id) && !deletedPosts.has(p.id);
+    p.kind !== 'story' && !blocked.has(p.uid) && !p.hidden && !hiddenIds.has(p.id) && !deletedPosts.has(p.id);
   const stripDeletedComments = (list: MomentComment[]) =>
     list.filter((c) => !deletedComments.has(c.id));
   // Local primeiro (base), nuvem por cima: curtidas e "curti" são os da
@@ -854,6 +860,84 @@ export function ensureMomentLocal(post: MomentPost): void {
   const list = loadMomentsLocal();
   if (list.some((p) => p.id === post.id)) return;
   saveMomentsLocal([post, ...list]);
+}
+
+
+/* ---------------- stories (24h, migração 059) ---------------- */
+
+const STORIES_KEY = 'fallou.social.stories.v1';
+const STORY_SEEN_KEY = 'fallou.social.stories.seen.v1';
+export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function loadStoriesLocal(): MomentPost[] {
+  const list = store.getJson<MomentPost[]>(STORIES_KEY, []);
+  const now = Date.now();
+  return (Array.isArray(list) ? list : []).filter(
+    (p) => p && p.kind === 'story' && (p.expiresAt ?? p.at + STORY_TTL_MS) > now,
+  );
+}
+function saveStoriesLocal(list: MomentPost[]): void {
+  const now = Date.now();
+  store.setJson(STORIES_KEY, list.filter((p) => (p.expiresAt ?? p.at + STORY_TTL_MS) > now).slice(0, 200));
+}
+export function loadSeenStoryIds(): Set<string> {
+  const list = store.getJson<string[]>(STORY_SEEN_KEY, []);
+  return new Set(Array.isArray(list) ? list : []);
+}
+export function markStorySeenLocal(id: string): void {
+  const seen = loadSeenStoryIds();
+  seen.add(id);
+  store.setJson(STORY_SEEN_KEY, [...seen].slice(-500));
+}
+
+/** Stories vivos: nuvem (059) + locais, sem bloqueados/ocultos/expirados. */
+export async function listStories(myUid: string): Promise<MomentPost[]> {
+  const local = loadStoriesLocal();
+  const cloud = await db.listStoriesOnCloud(myUid).catch(() => null);
+  const hiddenIds = new Set(await db.listHiddenMomentIdsOnCloud().catch(() => []));
+  const blocked = loadBlockedUids();
+  const tomb = new Set(loadMomentTombstones().posts);
+  const now = Date.now();
+  const map = new Map<string, MomentPost>();
+  for (const p of [...local, ...(cloud ?? [])]) {
+    if (blocked.has(p.uid) || p.hidden || hiddenIds.has(p.id) || tomb.has(p.id)) continue;
+    if ((p.expiresAt ?? p.at + STORY_TTL_MS) <= now) continue;
+    map.set(p.id, cloud?.some((c) => c.id === p.id) ? { ...p, cloudSaved: true } : p);
+  }
+  return [...map.values()].sort((a, b) => b.at - a.at);
+}
+
+export async function createStory(
+  author: { uid: string; name: string; color: string; avatarUrl?: string; petId?: string; frameId?: string },
+  text: string,
+  mediaUrl: string | undefined,
+  mediaType: 'image' | 'video' | 'audio' | 'text',
+): Promise<MomentPost> {
+  const now = Date.now();
+  const post: MomentPost = {
+    id: `local-${randomUid()}`, uid: author.uid, authorName: author.name,
+    authorColor: author.color, authorAvatarUrl: author.avatarUrl,
+    text: text.trim().slice(0, 200), imageUrl: mediaUrl, at: now,
+    likes: 0, likedByMe: false, views: 0, comments: [],
+    kind: 'story', mediaType, expiresAt: now + STORY_TTL_MS,
+    authorPetId: author.petId, authorFrameId: author.frameId,
+  };
+  saveStoriesLocal([post, ...loadStoriesLocal()]);
+  const cloudId = await db.createStoryOnCloud(author, post.text, mediaUrl, mediaType).catch(() => null);
+  post.cloudSaved = Boolean(cloudId);
+  if (cloudId) {
+    saveStoriesLocal(loadStoriesLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId, cloudSaved: true } : p)));
+    post.id = cloudId;
+  }
+  return post;
+}
+
+export async function deleteOwnStory(post: MomentPost, myUid: string): Promise<{ cloudDeleted: boolean }> {
+  if (post.uid !== myUid) return { cloudDeleted: false };
+  addMomentTombstone('posts', post.id);
+  saveStoriesLocal(loadStoriesLocal().filter((p) => p.id !== post.id));
+  if (post.id.startsWith('local-')) return { cloudDeleted: true };
+  return { cloudDeleted: await db.deleteOwnMomentOnCloud(post.id) };
 }
 
 export function bumpMomentViews(postId: string): void {
@@ -1530,6 +1614,8 @@ export interface DmMessage {
   /** Duração do áudio em segundos (arredondada). */
   audioDuration?: number;
   at: number;
+  /** Lida pela outra pessoa (read_at da nuvem) — tick azul honesto. */
+  readAt?: number;
 }
 
 export function loadDmThread(uid: string): DmMessage[] {
@@ -1649,6 +1735,7 @@ export function mergeDmThreads(local: DmMessage[], cloud: DmMessage[]): DmMessag
       // resposta se perdeu e o status local ficou enviando/falhou.
       localCopy.id = m.id;
       localCopy.status = 'sent';
+      if (m.readAt) localCopy.readAt = m.readAt;
       continue;
     }
     out.push({ ...m, status: 'sent' });

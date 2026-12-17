@@ -102,6 +102,17 @@ function formatThreadTime(at: number): string {
   return d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
 }
 
+function dayLabel(at: number): string {
+  const d = new Date(at); const now = new Date();
+  if (d.toDateString() === now.toDateString()) return 'Hoje';
+  const y = new Date(now); y.setDate(now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return 'Ontem';
+  return d.toLocaleDateString('pt-BR', { day: '2-digit', month: 'long', year: 'numeric' });
+}
+function clockTime(at: number): string {
+  return new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+}
+
 const OFFICIAL_WELCOME =
   'Bem-vindo ao Fallou Chat Voice! Aqui você recebe avisos do app. As conversas com pessoas aparecem quando você conhece alguém nas salas ou no Momento.';
 
@@ -550,7 +561,7 @@ export default function Mensagem({
             <button
               key={t.key}
               onClick={() => openThread(t)}
-              className="tab-row flex w-full items-center gap-3 py-3 text-left active:opacity-70"
+              className="tab-row flex w-full items-center gap-3 rounded-2xl px-2 py-3 text-left active:bg-paper/5"
               data-testid={`msg-thread-${t.key}`}
             >
               <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} />
@@ -570,12 +581,12 @@ export default function Mensagem({
                   )}
                   {t.kind === 'official' && <OfficialBadge />}
                 </span>
-                <span className="block truncate text-sm text-faint/70">{t.subtitle}</span>
+                <span className={`block truncate text-sm ${(unread[t.key] ?? 0) > 0 ? 'font-semibold text-paper' : 'text-faint/70'}`}>{t.subtitle}</span>
               </span>
               <span className="flex shrink-0 flex-col items-end gap-1">
-                <span className="text-[11px] text-faint/50">{formatThreadTime(t.at)}</span>
+                <span className={`text-[11px] ${(unread[t.key] ?? 0) > 0 ? 'font-bold text-neonemerald' : 'text-faint/50'}`}>{formatThreadTime(t.at)}</span>
                 {(unread[t.key] ?? 0) > 0 && (
-                  <span className="ux-badge-pulse flex h-6 w-6 items-center justify-center rounded-full bg-brand text-xs font-semibold text-paper">
+                  <span className="ux-badge-pulse flex h-6 min-w-6 items-center justify-center rounded-full bg-neonemerald px-1.5 text-xs font-bold text-ink">
                     {unread[t.key]}
                   </span>
                 )}
@@ -629,6 +640,7 @@ function ThreadView({
     audioDuration?: number;
     at: number;
     status?: 'sending' | 'sent' | 'failed';
+    readAt?: number;
   }
   // Histórico LOCAL já no primeiro render (sem tela vazia piscando);
   // a nuvem funde em seguida no efeito, sem duplicar.
@@ -655,6 +667,7 @@ function ThreadView({
         audioDuration: m.audioDuration,
         at: m.at,
         status: m.status,
+        readAt: m.readAt,
       }));
     }
     return [];
@@ -769,7 +782,7 @@ function ThreadView({
     }
     if (thread.kind === 'dm' && thread.contact) {
       const c = thread.contact;
-      const toView = (list: { id: string; fromUid: string; text: string; audioUrl?: string; audioDuration?: number; at: number; status?: 'sending' | 'sent' | 'failed' }[]) =>
+      const toView = (list: { id: string; fromUid: string; text: string; audioUrl?: string; audioDuration?: number; at: number; status?: 'sending' | 'sent' | 'failed'; readAt?: number }[]) =>
         list.map((m) => ({
           id: m.id,
           fromUid: m.fromUid,
@@ -779,6 +792,7 @@ function ThreadView({
           audioDuration: m.audioDuration,
           at: m.at,
           status: m.status,
+          readAt: m.readAt,
         }));
       // Histórico local já está na tela; a nuvem completa em seguida
       // (migração 015) e marcar como lida vai em paralelo.
@@ -1125,7 +1139,8 @@ function ThreadView({
         </div>
       </header>
 
-      <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4">
+      <main className="mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4 py-4"
+        style={{ background: 'radial-gradient(circle at 15% 10%, rgba(139,92,246,0.10), transparent 45%), radial-gradient(circle at 85% 90%, rgba(6,182,212,0.08), transparent 45%)' }}>
         {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando histórico...</p>}
         {!loading && messages.length === 0 && (
           <div className="py-12 text-center">
@@ -1140,15 +1155,24 @@ function ThreadView({
             </p>
           </div>
         )}
-        <div className="space-y-2 pb-4">
-          {messages.map((m) => {
+        <div className="space-y-1.5 pb-4">
+          {messages.map((m, mi) => {
             const mine = m.fromUid === profile.uid;
+            const prev = messages[mi - 1];
+            const newDay = m.at > 0 && (!prev || prev.at === 0 || new Date(prev.at).toDateString() !== new Date(m.at).toDateString());
+            const grouped = !!prev && prev.fromUid === m.fromUid && !newDay && m.at - prev.at < 5 * 60 * 1000;
             // Balão de chat vestido: o meu ou o do contato (loja, migração 015).
             const bubbleId = mine ? myBubbleId : thread.contact?.bubbleId;
             return (
-              <div key={m.id} className={`flex flex-col ${mine ? 'items-end' : 'items-start'}`}>
+              <div key={m.id} className="contents">
+              {newDay && (
+                <div className="flex justify-center py-2" aria-label={dayLabel(m.at)}>
+                  <span className="rounded-full bg-panel px-3 py-1 text-[11px] font-semibold text-faint ring-1 ring-paper/10">{dayLabel(m.at)}</span>
+                </div>
+              )}
+              <div className={`flex flex-col ${mine ? 'items-end' : 'items-start'} ${grouped ? '' : 'mt-2'}`}>
                 <div
-                  className={`max-w-[80%] break-words rounded-2xl px-4 py-2.5 text-sm leading-relaxed [overflow-wrap:anywhere] ${
+                  className={`max-w-[80%] break-words px-3.5 py-2 text-sm leading-relaxed shadow-sm [overflow-wrap:anywhere] ${grouped ? 'rounded-2xl' : mine ? 'rounded-2xl rounded-br-md' : 'rounded-2xl rounded-bl-md'} ${
                     mine ? 'bg-brand text-paper' : 'bg-panel text-paper ring-1 ring-paper/10'
                   } ${bubbleClassFor(bubbleId)}`}
                   style={bubbleStyleFor(bubbleId)}
@@ -1171,25 +1195,27 @@ function ThreadView({
                   ) : (
                     m.text
                   )}
-                </div>
                 {m.at > 0 && (
-                  <span className="mt-0.5 flex items-center gap-1.5 px-1 text-[11px] text-faint/50">
-                    {formatThreadTime(m.at)}
-                    {mine && thread.kind === 'dm' && m.status === 'sending' && <span>Enviando...</span>}
-                    {mine && thread.kind === 'dm' && m.status === 'sent' && <span>Enviado</span>}
-                    {mine && thread.kind === 'dm' && m.status === 'failed' && (
-                      <>
-                        <span className="font-bold text-red-300">Não enviado</span>
-                        <button
-                          onClick={() => thread.contact && retryDm(thread.contact.uid, m.id, profile.uid)}
-                          className="font-medium text-paper underline active:scale-95"
-                        >
-                          Reenviar
-                        </button>
-                      </>
+                  <span className={`mt-1 flex items-center justify-end gap-1 text-[10px] leading-none ${mine ? 'text-paper/75' : 'text-faint/60'}`}>
+                    {clockTime(m.at)}
+                    {mine && thread.kind === 'dm' && m.status === 'sending' && <span aria-label="Enviando">…</span>}
+                    {mine && thread.kind === 'dm' && m.status === 'sent' && !m.readAt && (
+                      <span className="flex" aria-label="Enviado"><Icon name="check" size={13} /><span className="-ml-2"><Icon name="check" size={13} /></span></span>
+                    )}
+                    {mine && thread.kind === 'dm' && m.readAt && (
+                      <span className="flex text-voicecyan" aria-label="Lido"><Icon name="check" size={13} /><span className="-ml-2"><Icon name="check" size={13} /></span></span>
                     )}
                   </span>
                 )}
+              </div>
+              {mine && thread.kind === 'dm' && m.status === 'failed' && (
+                <span className="mt-0.5 flex items-center gap-2 px-1 text-[11px]">
+                  <span className="font-bold text-red-300">Não enviado</span>
+                  <button onClick={() => thread.contact && retryDm(thread.contact.uid, m.id, profile.uid)}
+                    className="font-medium text-paper underline active:scale-95">Reenviar</button>
+                </span>
+              )}
+              </div>
               </div>
             );
           })}
