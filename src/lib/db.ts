@@ -23,6 +23,11 @@ import {
   markRpcMissing,
   markRpcPresent,
 } from './serverRpc';
+import {
+  classifyRegistrationSyncError,
+  decideServerUidChange,
+  isOwnerEmail,
+} from './registrationDecision';
 
 /**
  * Operações no Supabase (plano gratuito).
@@ -1468,7 +1473,20 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
           | null
           | undefined;
         const rpcUid = Number(rpcRow?.uid);
-        return Number.isInteger(rpcUid) && rpcUid > 0 ? String(rpcUid) : null;
+        if (!Number.isInteger(rpcUid) || rpcUid <= 0) return null;
+        // Fronteira do UID 1 (2026-12-17): dono verificado só aceita
+        // o 1 (UID 1 aposentado no reset não rebaixa o dono para
+        // comum em silêncio) e comum nunca recebe o 1.
+        const verdict = decideServerUidChange({
+          email,
+          requestedUid: isAdmin ? '1' : String(rpcUid),
+          serverUid: String(rpcUid),
+        });
+        if (!verdict.adopt) {
+          logDbError('alocação de UID recusada pela fronteira do UID 1', verdict.message);
+          return null;
+        }
+        return String(rpcUid);
       }
       if (rpcMissing(rpc.error)) {
         markRpcMissing('register_profile');
@@ -1481,22 +1499,17 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
       }
     }
     if (isAdmin) {
-      // Sem buscar e-mail de ninguém: quem já tem perfil (ex.: o dono
-      // voltando) é encontrado antes, pelo próprio e-mail verificado
-      // (getProfileByEmail). Aqui só interessa um UID livre.
+      // isAdmin aqui é o DONO verificado (único chamador): o UID dele
+      // é sempre o 1. A varredura antiga "primeiro livre em 1–50"
+      // rebaixava o dono para 2–50 quando a linha UID 1 existia mas
+      // a busca pelo e-mail falhava — conta do dono como staff
+      // comum, sem painel de dono. Linha UID 1 existente é dele (a
+      // trava do servidor, migração 038, só aceita gravar nela com a
+      // sessão verificada do dono); se estiver ocupada por outro
+      // e-mail, ensureProfile recusa com erro específico em vez de
+      // inventar outro UID. Sem buscar e-mail de ninguém.
       void email;
-      for (let uid = 1; uid <= 50; uid++) {
-        const { data, error } = await sb.from('profiles').select('uid').eq('uid', uid).maybeSingle();
-        // Erro de leitura NÃO é slot livre (item 32/34): tratar como
-        // livre podia entregar UID ocupado, inclusive o UID 1. A
-        // alocação atômica de verdade é RPC no servidor (Fase 2).
-        if (error) {
-          logDbError('slot administrativo não conferido', error);
-          return null;
-        }
-        if (!data) return String(uid);
-      }
-      return null;
+      return '1';
     }
     return await nextUid();
   } catch {
@@ -1549,13 +1562,29 @@ export interface EnsureProfileInput {
  */
 export async function ensureProfile(
   input: EnsureProfileInput,
-): Promise<{ uidChanged: string | null } | null> {
+): Promise<{ uidChanged: string | null } | { error: string } | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
     // UID canônico: "01"/"1e0" não viram UID 1 por Number() (check-up 29/31).
     const uidNum = canonicalUid(input.uid);
     if (uidNum === null) return null;
+    // Fronteira do UID 1 no cliente (2026-12-17): gravar no UID 1 só
+    // com o e-mail do dono; comum com UID 1 local/nuvem é
+    // inconsistência com erro específico, nunca escrita por cima da
+    // conta do dono nem rebaixamento silencioso para UID comum.
+    if (uidNum === 1 && !isOwnerEmail(input.email)) {
+      return {
+        error:
+          'Este aparelho tem uma conta com o ID 1 (dono do app), mas o e-mail dela não é o do dono. Saia e entre com a sua conta; nenhum dado foi apagado.',
+      };
+    }
+    if (uidNum !== 1 && isOwnerEmail(input.email)) {
+      return {
+        error:
+          'A conta do dono só grava como ID 1. Este aparelho tentou gravar como usuário comum; saia e entre com o botão Google para recriar/completar como UID 1.',
+      };
+    }
     // Colisão de UID sem ler o e-mail gravado (migração 048 fecha a
     // coluna email): a RPC responde só sim/não. Antes da 048 (RPC
     // inexistente), cai para a leitura antiga. Erro desconhecido na
@@ -1567,7 +1596,14 @@ export async function ensureProfile(
         p_email: input.email.trim().toLowerCase(),
       });
       if (!collision.error && collision.data === true) {
+        if (uidNum === 1) {
+          return {
+            error:
+              'O ID 1 já existe no servidor ligado a outro e-mail. Nada foi apagado nem criado como usuário comum; avise o suporte para liberar o ID 1 do dono.',
+          };
+        }
         const fresh = await nextUid();
+        if (fresh === '1') return { error: 'O servidor tentou entregar o ID 1 para uma conta comum. Cadastro interrompido por segurança.' };
         return { uidChanged: fresh };
       }
       if (collision.error && rpcMissing(collision.error)) {
@@ -1579,7 +1615,14 @@ export async function ensureProfile(
         if (error) return null;
         const stored = (data as { email: string | null } | null)?.email;
         if (stored && stored.trim().toLowerCase() !== input.email.trim().toLowerCase()) {
+          if (uidNum === 1) {
+            return {
+              error:
+                'O ID 1 já existe no servidor ligado a outro e-mail. Nada foi apagado nem criado como usuário comum; avise o suporte para liberar o ID 1 do dono.',
+            };
+          }
           const fresh = await nextUid();
+          if (fresh === '1') return { error: 'O servidor tentou entregar o ID 1 para uma conta comum. Cadastro interrompido por segurança.' };
           return { uidChanged: fresh };
         }
       } else if (collision.error) {
@@ -1719,9 +1762,17 @@ export async function ensureProfile(
           | undefined;
         const rpcUid = Number(rpcRow?.uid);
         if (!Number.isInteger(rpcUid) || rpcUid <= 0) return null;
-        // Servidor alocou/vinculou outro UID (ex.: dono verificado
-        // como 1, ou conta antiga do mesmo e-mail): quem chama corrige
-        // a conta local e o próximo sync completa os campos secundários.
+        // Servidor alocou/vinculou outro UID (ex.: conta antiga do
+        // mesmo e-mail): quem chama corrige a conta local e o próximo
+        // sync completa os campos secundários. Cruzar a fronteira do
+        // UID 1 (dono rebaixado por UID 1 aposentado, ou comum
+        // promovido a 1) nunca é adotado em silêncio.
+        const verdict = decideServerUidChange({
+          email: input.email,
+          requestedUid: String(uidNum),
+          serverUid: String(rpcUid),
+        });
+        if (!verdict.adopt) return { error: verdict.message };
         if (rpcUid !== uidNum) return { uidChanged: String(rpcUid) };
         mainViaRpc = true;
       } else if (rpcMissing(rpc.error)) {
@@ -1732,7 +1783,13 @@ export async function ensureProfile(
           'ensureProfile: register_profile recusado',
           rpc.error.message,
         );
-        return null;
+        // Recusa de regra com mensagem específica para a tela
+        // (aposentado, vinculado, nome reservado...), não null mudo.
+        return {
+          error:
+            classifyRegistrationSyncError(rpc.error.message) ??
+            'O servidor recusou concluir o cadastro agora. Confira os dados e tente de novo; nenhum dado foi apagado.',
+        };
       }
     }
     if (mainViaRpc) {
@@ -1748,7 +1805,8 @@ export async function ensureProfile(
         // nunca { uidChanged: null } fingindo que sincronizou.
         if (error || !data || data.length === 0) {
           if (error) console.error('ensureProfile: update do perfil recusado', error.message);
-          return null;
+          const specific = error ? classifyRegistrationSyncError(error.message) : null;
+          return specific ? { error: specific } : null;
         }
       }
     } else {
@@ -1765,10 +1823,12 @@ export async function ensureProfile(
         })
         .select('uid');
       // INSERT recusado (ex.: UID 1 bloqueado pela trava antes da
-      // migração 038) não some mais em silêncio nem finge sucesso.
+      // migração 038) não some mais em silêncio nem finge sucesso:
+      // recusa de regra conhecida vira erro específico para a tela.
       if (error || !data || data.length === 0) {
         if (error) console.error('ensureProfile: insert do perfil recusado', error.message);
-        return null;
+        const specific = error ? classifyRegistrationSyncError(error.message) : null;
+        return specific ? { error: specific } : null;
       }
     }
     // Updates secundários (colunas de migrações separadas): coluna que
@@ -2126,6 +2186,22 @@ export type ProfileSyncResult = { ok: true } | { ok: false; error: string };
 export async function syncProfileFields(profile: Profile): Promise<ProfileSyncResult> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'nuvem não configurada neste aparelho' };
+  // Fronteira do UID 1 também no salvar explícito (fim do cadastro):
+  // comum nunca grava no UID 1 e o dono nunca grava como comum.
+  if (profile.uid === '1' && !isOwnerEmail(profile.email)) {
+    return {
+      ok: false,
+      error:
+        'Este aparelho tem uma conta com o ID 1 (dono do app), mas o e-mail dela não é o do dono. Saia e entre com a sua conta; nenhum dado foi apagado.',
+    };
+  }
+  if (profile.uid !== '1' && isOwnerEmail(profile.email)) {
+    return {
+      ok: false,
+      error:
+        'A conta do dono só grava como ID 1. Saia e entre com o botão Google para recriar/completar como UID 1.',
+    };
+  }
   try {
     // Remoção de foto pela staff (migrações 020/051): salvar o perfil é
     // a via explícita de foto nova, mas só depois que este aparelho
@@ -2175,7 +2251,13 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
           avatar_url: photoWriteBlocked ? null : safeAvatarUrl,
           is_admin: profile.isAdmin ?? false,
         });
-        if (insertError) return { ok: false, error: insertError.message };
+        if (insertError) {
+          return {
+            ok: false,
+            error:
+              classifyRegistrationSyncError(insertError.message) ?? insertError.message,
+          };
+        }
       }
     } catch { /* segue para os updates abaixo */ }
     // Núcleo (nome/cor/FOTO) em update próprio, ANTES dos campos
@@ -2191,7 +2273,12 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
         ...(photoWriteBlocked ? {} : { avatar_url: safeAvatarUrl }),
       })
       .eq('uid', Number(profile.uid));
-    if (coreError) return { ok: false, error: coreError.message };
+    if (coreError) {
+      return {
+        ok: false,
+        error: classifyRegistrationSyncError(coreError.message) ?? coreError.message,
+      };
+    }
     // Confirma lendo de volta: update barrado pela RLS (conta vinculada
     // sem a sessão dela neste aparelho, migração 029) não dá erro, só
     // afeta 0 linhas — sem esta leitura a foto "salvava" e os outros

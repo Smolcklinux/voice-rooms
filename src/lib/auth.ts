@@ -13,6 +13,15 @@ import {
   markUidPromotionAdopted,
 } from './db';
 import { remapLocalUid } from './uidAdoption';
+import {
+  FIRST_USER_UID as FIRST_USER_UID_VALUE,
+  OWNER_EMAIL,
+  RESERVED_OWNER_MESSAGE,
+  decideRegistrationUid,
+  isOwnerEmail,
+  registrationMissingFields,
+} from './registrationDecision';
+import { isValidCountry } from './countries';
 import { getSupabase } from './supabase';
 import { LEGAL_VERSION } from './legalVersion';
 import { syncProfileFields, syncTermsAcceptance } from './db';
@@ -75,23 +84,25 @@ export class AuthFlowError extends Error {
 export function authErrorMessage(e: unknown): string {
   if (e instanceof AuthFlowError) return e.message;
   if (e instanceof Error && e.message === 'reserved-admin-email') {
-    return 'Este e-mail é do dono do app. Entre com o botão Google.';
+    return RESERVED_OWNER_MESSAGE;
   }
   return 'Não consegui concluir agora. Confira a conexão e tente de novo.';
 }
 
 /** Piso do UID comum (reset aprovado por Gabriel em 2026-12-16):
  * comum a partir de 100000; 1–50 reservados p/ admins (Gabriel = 1). */
-export const FIRST_USER_UID = 100000;
+export const FIRST_USER_UID = FIRST_USER_UID_VALUE;
 const ADMIN_UID_MIN = 1;
 const ADMIN_UID_MAX = 50;
 
-/** E-mail do Gabriel (primeiro administrador, UID 1). */
-export const ADMIN_EMAIL = 'gabrieln0661@gmail.com';
+/** E-mail do Gabriel (dono, UID 1) — definição única em
+ * registrationDecision.ts, compartilhada com db.ts sem ciclo. */
+export const ADMIN_EMAIL = OWNER_EMAIL;
+export { RESERVED_OWNER_MESSAGE };
 
 /** E-mail reservado ao login Google verificado (nunca cadastro por senha). */
 export function isReservedAdminEmail(email: string): boolean {
-  return email.trim().toLowerCase() === ADMIN_EMAIL;
+  return isOwnerEmail(email);
 }
 
 /**
@@ -258,7 +269,7 @@ function classifyAuthError(message: string): AuthErrorCode {
 }
 
 const AUTH_MESSAGES: Record<AuthErrorCode, string> = {
-  'reserved-admin-email': 'Este e-mail é do dono do app. Entre com o botão Google.',
+  'reserved-admin-email': RESERVED_OWNER_MESSAGE,
   'email-already-registered':
     'Este e-mail já tem conta no Fallou. Entre com sua senha ou use "Esqueci minha senha".',
   'email-confirmation-required':
@@ -691,14 +702,29 @@ async function createEmailAccountOnce(
   if (normEmail === ADMIN_EMAIL) {
     throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
   }
-  if (findAccountByEmail(normEmail)) {
-    throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+  // Conta existente NESTE aparelho não barra mais o cadastro
+  // (2026-12-17): quem foi resetado/incompleto completa o MESMO UID
+  // depois de provar a senha/sessão, em vez de bater em "já tem
+  // conta" e ficar preso fora. A prova vem antes de completar:
+  // sessão Auth do próprio e-mail (abaixo) ou senha local conferida.
+  const localExisting = findAccountByEmail(normEmail);
+  if (localExisting?.uid === '1') {
+    throw new AuthFlowError(
+      'reserved-admin-email',
+      'Este aparelho tem uma conta com o ID 1 (dono do app), mas este e-mail não é o do dono. Saia e entre com a sua conta; nenhum dado foi apagado.',
+    );
   }
   const sb = getSupabase();
   if (sb) {
     // Auth PRIMEIRO, antes de alocar UID: e-mail já cadastrado é
     // recusado aqui e nenhum UID é queimado nem duplicado.
+    // authProvedExisting: a sessão prova a conta que JÁ existia
+    // (sessão aberta ou signIn com a senha). SignUp recém-criado não
+    // prova a conta local antiga deste aparelho — completar ela
+    // exige também a senha local conferida (abaixo).
+    let authProvedExisting = false;
     const sessionEmail = await currentAuthEmail();
+    if (sessionEmail === normEmail) authProvedExisting = true;
     if (sessionEmail !== normEmail) {
       if (!password || password.length < 6) {
         throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
@@ -715,6 +741,7 @@ async function createEmailAccountOnce(
       }
       if (signIn.data.session) {
         // Sessão verificada: segue para restaurar ou criar o perfil.
+        authProvedExisting = true;
       } else {
         const signInCode = classifyAuthError(signIn.error?.message ?? '');
         if (signInCode === 'email-confirmation-required') {
@@ -737,7 +764,12 @@ async function createEmailAccountOnce(
         if (!signUp.data.session) {
           const identities = signUp.data.user?.identities ?? [];
           if (identities.length === 0) {
-            throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+            // Auth já existe e a senha digitada não entrou: é conta
+            // existente com senha diferente, não cadastro novo.
+            throw new AuthFlowError(
+              'wrong-password',
+              'Este e-mail já tem conta no Fallou, mas a senha não confere. Entre com a senha certa para completar o cadastro no mesmo ID, ou use "Esqueci minha senha".',
+            );
           }
           // Confirmação ligada no painel: guarda o cadastro (sem senha)
           // e pede a confirmação. Nenhuma conta/UID nasce antes disso.
@@ -753,27 +785,100 @@ async function createEmailAccountOnce(
     // em outro aparelho): restaura o mesmo UID em vez de criar outro.
     const restored = await restoreEmailAccountFromCloud(normEmail, password || undefined);
     if (restored) {
-      const complete =
-        restored.profile.name.trim().length >= 2 && restored.profile.gender && restored.profile.petId;
-      if (complete) return restored;
-      // Perfil incompleto na nuvem: completa com os dados do cadastro.
+      const missing = registrationMissingFields(restored.profile, {
+        ageFromBirthDate,
+        isValidCountry,
+      });
+      if (missing.length === 0 && restored.profile.petId) return restored;
+      // Perfil incompleto na nuvem: completa com os dados do cadastro,
+      // no mesmo UID. Gênero já escolhido nunca é trocado aqui.
       const next: LocalAccount = {
         ...restored,
         termsAcceptedAt: restored.termsAcceptedAt ?? Date.now(),
         termsVersion: restored.termsVersion ?? LEGAL_VERSION,
-        profile: { ...restored.profile, ...profile, uid: restored.uid, provider: 'email', email: normEmail },
+        profile: {
+          ...restored.profile,
+          ...profile,
+          uid: restored.uid,
+          provider: 'email',
+          email: normEmail,
+          gender: restored.profile.gender ?? profile.gender,
+        },
       };
       saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
       mirrorTermsAcceptance(next);
-      await syncProfileFields(next.profile);
+      const syncedFields = await syncProfileFields(next.profile);
+      if (!syncedFields.ok) next.authWarning = syncedFields.error;
       return next;
     }
+    if (localExisting) {
+      if (!authProvedExisting && !(await verifyPassword(localExisting, password))) {
+        throw new AuthFlowError(
+          'wrong-password',
+          'Este e-mail já tem conta neste aparelho, mas a senha não confere com a dela. Entre com a senha certa para completar o cadastro no mesmo ID.',
+        );
+      }
+      // Sessão verificada existe (signIn/signUp acima), mas a nuvem
+      // não tem perfil (reset apagou a linha, auth ficou): completa
+      // a conta local existente no mesmo UID e recria a linha na
+      // nuvem pelo sync — sem duplicar conta nem apagar dado local.
+      const next: LocalAccount = {
+        ...localExisting,
+        termsAcceptedAt: localExisting.termsAcceptedAt ?? Date.now(),
+        termsVersion: localExisting.termsVersion ?? LEGAL_VERSION,
+        profile: {
+          ...localExisting.profile,
+          ...profile,
+          uid: localExisting.uid,
+          provider: 'email',
+          email: normEmail,
+          gender: localExisting.profile.gender ?? profile.gender,
+          isAdmin: localExisting.profile.isAdmin,
+        },
+      };
+      saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
+      mirrorTermsAcceptance(next);
+      const synced = await syncAccountToCloud(next);
+      const linked = await linkAuthIdDetailed(synced.uid);
+      if (!linked.ok && !synced.authWarning) synced.authWarning = linked.message;
+      return synced;
+    }
+  } else if (localExisting) {
+    // Sem nuvem (dev): completar a conta local exige a senha dela.
+    if (password && !(await verifyPassword(localExisting, password))) {
+      throw new AuthFlowError('wrong-password', AUTH_MESSAGES['wrong-password']);
+    }
+    const next: LocalAccount = {
+      ...localExisting,
+      termsAcceptedAt: localExisting.termsAcceptedAt ?? Date.now(),
+      termsVersion: localExisting.termsVersion ?? LEGAL_VERSION,
+      profile: {
+        ...localExisting.profile,
+        ...profile,
+        uid: localExisting.uid,
+        provider: 'email',
+        email: normEmail,
+        gender: localExisting.profile.gender ?? profile.gender,
+        isAdmin: localExisting.profile.isAdmin,
+      },
+    };
+    saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
+    return next;
   }
   const onlineUid = sb ? await allocateUidOnline(false, normEmail) : null;
   if (sb && !onlineUid) {
     // Sem UID do servidor não cria conta local divergente: seria a
     // duplicidade entre aparelhos de volta.
-    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+    throw new AuthFlowError(
+      'network',
+      'Não consegui reservar seu ID no servidor agora. Confira a conexão e toque em concluir de novo — sua conta não foi duplicada e os dados do cadastro continuam aqui.',
+    );
+  }
+  if (onlineUid === '1') {
+    throw new AuthFlowError(
+      'link-failed',
+      'O servidor tentou entregar o ID 1 (dono do app) para uma conta comum. O cadastro foi interrompido por segurança; tente de novo e avise o suporte se continuar.',
+    );
   }
   const uid = onlineUid ?? allocateUid(false);
   const salt = newSalt();
@@ -1040,12 +1145,16 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     // sem a versão aceita a conta nasce rascunho no servidor novo.
     termsVersion: account.termsVersion,
   });
-  if (!ensured) {
+  if (!ensured || 'error' in ensured) {
     // ensureProfile não finge mais sucesso: null com nuvem configurada
-    // é falha de sincronização de verdade. A conta local continua
-    // valendo, mas a tela de acesso mostra o aviso (authWarning) em
-    // vez de a pessoa achar que o perfil já está na nuvem.
-    if (getSupabase()) {
+    // é falha de sincronização de verdade, e { error } é recusa de
+    // regra com mensagem específica (UID 1 ocupado/aposentado,
+    // vinculado...). A conta local continua valendo, mas a tela
+    // mostra o aviso (authWarning) em vez de a pessoa achar que o
+    // perfil já está na nuvem.
+    if (ensured && 'error' in ensured) {
+      account.authWarning = ensured.error;
+    } else if (getSupabase()) {
       account.authWarning =
         'Não consegui sincronizar seu perfil com a nuvem agora. Confira a conexão e abra o app de novo para tentar outra vez.';
     }
@@ -1081,14 +1190,20 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
   if (!account) return null;
   // Cadastro incompleto (Google ainda no Complete seu cadastro/teste)
   // não cria linha na nuvem: nada de aparecer como UID cru para os
-  // outros. A linha nasce ao salvar o cadastro completo.
+  // outros. A linha nasce ao salvar o cadastro completo. UID 1 sem
+  // isenção (2026-12-17): dono resetado completa o cadastro antes de
+  // a linha nascer, igual a qualquer conta.
   if (
-    profile.uid !== '1' &&
-    (profile.name.trim().length < 2 || !profile.gender || (profile.age == null && !profile.ageRange))
+    registrationMissingFields(profile, { ageFromBirthDate, isValidCountry }).length > 0
   ) {
     return null;
   }
   const next = await syncAccountToCloud(account);
+  if (next.authWarning) {
+    try {
+      localStorage.setItem('fallou.reloginNotice', next.authWarning);
+    } catch { /* ignora */ }
+  }
   // Fase 2 Fatia A: quem já estava logado (sessão Google/Auth ativa)
   // vincula o auth_id na abertura do app, sem precisar relogar. Só
   // vincula se o e-mail da sessão confere com o da conta — a função
@@ -1297,15 +1412,33 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     // Perfil completo do próprio dono: em outro aparelho, gênero,
     // idade, pet, bio etc. voltam da nuvem e o cadastro não recomeça.
     const cloud = await getOwnCloudProfile(email);
-    // UID 1 só nasce para o e-mail do dono: perfil/local apontando
-    // UID 1 para outro e-mail Google é inconsistência, não restaura.
-    if (!isGabriel && (cloud?.uid === '1' || account?.uid === '1')) return null;
-    let uid = cloud?.uid ?? account?.uid ?? null;
-    if (!uid) {
-      uid = await allocateUidOnline(isGabriel, email);
-      // Sem UID do servidor não inventa UID local: duplicaria a conta
-      // entre aparelhos. A tela de acesso mostra e a pessoa tenta de novo.
-      if (!uid) return null;
+    // Decisão de UID (registrationDecision.ts, 2026-12-17): dono
+    // verificado recria/completa SEMPRE como UID 1, mesmo se a nuvem
+    // ou este aparelho apontarem outro UID (reset/conta comum criada
+    // por engano não rebaixa o dono); usuário comum nunca vira UID 1
+    // e inconsistência vira erro específico na tela de acesso, nunca
+    // null mudo em loop. Alocação só para comum sem nuvem/local.
+    let allocatedUid: string | null = null;
+    if (!isGabriel && !cloud?.uid && !account?.uid) {
+      allocatedUid = await allocateUidOnline(false, email);
+    }
+    const decision = decideRegistrationUid({
+      verifiedEmail: email,
+      cloudUid: cloud?.uid ?? null,
+      localUid: account?.uid ?? null,
+      allocatedUid,
+    });
+    if (!decision.ok) {
+      try {
+        localStorage.setItem('fallou.reloginNotice', decision.message);
+      } catch { /* ignora */ }
+      return null;
+    }
+    const uid = decision.uid;
+    if (decision.staleUid && account && account.uid === decision.staleUid) {
+      // Dados locais da conta divergente do dono acompanham para o
+      // UID 1 (remapeia, não apaga).
+      remapLocalUid(decision.staleUid, uid);
     }
     const uidNum = Number(uid);
     const isAdmin = isGabriel || (uidNum >= 1 && uidNum <= 50);
@@ -1399,19 +1532,27 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
       saveAccounts([...listAccounts(), account]);
     }
     // Cadastro incompleto não cria linha na nuvem (não aparece para
-    // os outros como UID cru); a linha nasce ao completar o cadastro.
-    // UID 1 nunca é barrado por isto.
+    // os outros como UID cru); a linha nasce ao completar o cadastro
+    // na tela "Complete seu cadastro" (App). UID 1 sem isenção
+    // (2026-12-17): dono resetado completa nome/gênero/nascimento/
+    // país/foto como qualquer conta, já como UID 1 — antes ele
+    // pulava o cadastro e entrava com nome vazio.
     const incomplete =
-      uid !== '1' &&
-      (account.profile.name.trim().length < 2 ||
-        !account.profile.gender ||
-        (account.profile.age == null && !account.profile.ageRange));
+      registrationMissingFields(account.profile, {
+        ageFromBirthDate,
+        isValidCountry,
+      }).length > 0;
     if (incomplete) {
       setSession(account.uid);
       setLastMethod('google');
       return account.profile;
     }
     const synced = await syncAccountToCloud(account);
+    if (synced.authWarning) {
+      try {
+        localStorage.setItem('fallou.reloginNotice', synced.authWarning);
+      } catch { /* ignora */ }
+    }
     await linkAuthId(synced.uid);
     setSession(synced.uid);
     setLastMethod('google');
@@ -1675,6 +1816,31 @@ export function loadSessionProfile(): Profile | null {
   if (!uid) return null;
   const account = listAccounts().find((a) => a.uid === uid);
   if (!account) return null;
+  // Sessão velha divergente da fronteira do UID 1 (2026-12-17):
+  // encerra SÓ a sessão (conta/dados locais ficam) e a tela de
+  // acesso explica — UID 1 de outro e-mail nunca entra como dono, e
+  // dono gravado como usuário comum volta pelo Google como UID 1.
+  const accountEmail = account.email || account.profile.email || '';
+  if (uid === '1' && !isOwnerEmail(accountEmail)) {
+    clearSession();
+    try {
+      localStorage.setItem(
+        'fallou.reloginNotice',
+        'A sessão deste aparelho era do ID 1 (dono do app), mas a conta não é a do dono. Entre com a sua conta; nenhum dado foi apagado.',
+      );
+    } catch { /* ignora */ }
+    return null;
+  }
+  if (uid !== '1' && isOwnerEmail(accountEmail)) {
+    clearSession();
+    try {
+      localStorage.setItem(
+        'fallou.reloginNotice',
+        'Sua conta do dono estava gravada neste aparelho como usuário comum. Toque em "Continuar com o Google" para entrar e completar o cadastro como UID 1.',
+      );
+    } catch { /* ignora */ }
+    return null;
+  }
   return normalizeStoredProfile(account.profile);
 }
 

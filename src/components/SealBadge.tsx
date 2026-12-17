@@ -36,10 +36,11 @@ function loadSealArt(): Promise<Record<string, string>> {
   return sealArtPromise;
 }
 
-/** Selo pequeno: 14–20px conforme o uso (listas pedem 11–14, perfil 16+). */
+/** Selo legível: 14–30px conforme o uso (listas 19–22, dono 30 na
+ * lista/Eu e 24 no cabeçalho da conversa — combinado A). */
 export function clampSealSize(size: number | undefined): number {
   if (size === undefined || !Number.isFinite(size)) return 16;
-  return Math.min(20, Math.max(14, Math.round(size)));
+  return Math.min(30, Math.max(14, Math.round(size)));
 }
 
 export function SealBadge({
@@ -56,7 +57,7 @@ export function SealBadge({
   label: string;
   /** Texto acessível/tooltip; padrão: o próprio rótulo. */
   aria?: string;
-  /** Tamanho pedido do selo; limitado a 14–20px. */
+  /** Tamanho pedido do selo; limitado a 14–30px. */
   size?: number;
   showLabel?: boolean;
   labelClassName?: string;

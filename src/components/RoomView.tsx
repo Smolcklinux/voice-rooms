@@ -76,6 +76,7 @@ import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedE
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
+import GiftComboCard from './GiftComboCard';
 import { checkGiftRecipients, giftSendFingerprint, type GiftSendOutcome } from '../lib/giftGuard';
 import CurrencyIcon from './CurrencyIcon';
 import { LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, localDateKey, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagRefunded, markLuckyBagShareClaimed, markMegaphoneSent, pendingLuckyBagsFor, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
@@ -382,6 +383,14 @@ function LuckyReturnBurst({ amount, pending, milestone, giftId, name, mine }: {
   );
 }
 
+// Janela real do combo flutuante (sala V3, designer-2 rodada 3):
+// 12 s a partir do envio, renovada a cada toque no combo. A barra
+// de tempo e os segundos do botao leem deste mesmo prazo — ao
+// zerar, o botao some e so volta abrindo a loja de novo.
+const COMBO_WINDOW_MS = 12000;
+// Tempo do anel de destaque de quem acabou de chegar na plateia.
+const ARRIVAL_RING_MS = 6000;
+
 export default function RoomView({ room, profile, gold, crystals, isHost, onGoldChange, onCrystalsChange, onAwardXp, onLeave, onJoinRoom }: RoomViewProps) {
   const engineRef = useRef<VoiceSdk | null>(null);
   const startedRef = useRef(false);
@@ -400,7 +409,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const timer = window.setTimeout(() => {
       setJoining(false);
       setError('A sala demorou demais para responder. Confira a internet, saia e entre de novo.');
-    }, 15000);
+    }, 8000);
     return () => window.clearTimeout(timer);
   }, [joining]);
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
@@ -457,13 +466,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // próximo toque envia de novo.
   const giftSendingRef = useRef(false);
   const [giftSending, setGiftSending] = useState(false);
+  // Relogio do combo: alimenta a barra de tempo e os segundos do
+  // botao (100 ms para a barra andar suave) e apaga o combo no
+  // instante em que o prazo real zera.
+  const [comboNow, setComboNow] = useState(() => Date.now());
   useEffect(() => {
     if (!floatCombo) return;
+    setComboNow(Date.now());
+    const tick = window.setInterval(() => setComboNow(Date.now()), 100);
     const t = window.setTimeout(
       () => setFloatCombo(null),
       Math.max(0, floatCombo.endsAt - Date.now()),
     );
-    return () => window.clearTimeout(t);
+    return () => {
+      window.clearInterval(tick);
+      window.clearTimeout(t);
+    };
   }, [floatCombo?.endsAt]); // eslint-disable-line react-hooks/exhaustive-deps
   const [entryFx, setEntryFx] = useState<EntryFx | null>(null);
   // Fila de efeitos de entrada (um de cada vez; no máximo 3 esperando).
@@ -486,6 +504,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // cadeira/mic; quem sai e volta dispara de novo).
   const entrySeenRef = useRef<Map<string, number> | null>(null);
   const entryShownRef = useRef<Set<string>>(new Set());
+  // Visitante recem-chegado: UID -> instante em que o anel de
+  // destaque apaga. Quem ja estava na sala no primeiro snapshot
+  // nao ganha anel (mesma regra do efeito de entrada).
+  const [recentArrivals, setRecentArrivals] = useState<Record<string, number>>({});
   const [showRecharge, setShowRecharge] = useState(false);
   // Trava contra toque duplo na recarga gratuita de teste da sala.
   const rechargeBusyRef = useRef(false);
@@ -1152,8 +1174,23 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const present = new Set<string>();
           for (const p of s.peers) {
             present.add(p.meta.uid);
-            if (!seen.has(p.meta.uid)) seen.set(p.meta.uid, now);
+            const justArrived = !seen.has(p.meta.uid);
+            if (justArrived) seen.set(p.meta.uid, now);
             if (p.meta.uid === profile.uid) continue;
+            if (justArrived) {
+              // Anel de destaque na barrinha de visitantes por
+              // alguns segundos (sala V3): a sala ve quem chegou.
+              const arrivedUid = p.meta.uid;
+              setRecentArrivals((cur) => ({ ...cur, [arrivedUid]: now + ARRIVAL_RING_MS }));
+              window.setTimeout(() => {
+                setRecentArrivals((cur) => {
+                  if (!cur[arrivedUid] || cur[arrivedUid] > Date.now()) return cur;
+                  const next = { ...cur };
+                  delete next[arrivedUid];
+                  return next;
+                });
+              }, ARRIVAL_RING_MS + 50);
+            }
             // O 'look' com o efeito pode chegar um pouco depois de a
             // pessoa aparecer: dispara se ela entrou há menos de 8 s.
             if (
@@ -1769,7 +1806,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engine.setModerator(isHost || isAppOwner(profile.uid));
     recordJoinedRoom(room.code);
     roomSinceRef.current = Date.now();
-    engine.start().catch(() => {
+    engine.start().then(() => {
+      // Dono entrando na própria sala senta na cadeira dele (teste
+      // real: cadeira do dono vazia e ele na plateia). Se o mic for
+      // negado, o motor desfaz e ele fica como ouvinte.
+      if (isHost) void engine.takeSeat(0).catch(() => {});
+    }).catch(() => {
       setError('Não consegui conectar à sala. Verifique sua internet e entre de novo.');
       setJoining(false);
     });
@@ -2400,6 +2442,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     broadcastCinema(null);
     engineRef.current?.sendCustom({ kind: 'cinema', on: false });
     showToast('Modo Cinema desligado');
+  };
+  /** Liga/desliga o Cinema: so dono/admin (regra de sempre). Ligar
+   *  abre a folha do link do YouTube; o telao e as 4 cadeiras sao
+   *  os de sempre, ninguem desce do palco (B4). */
+  const toggleCinema = () => {
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
+    if (cinemaMode) { closeCinema(); return; }
+    setCinemaMode(true);
+    engineRef.current?.sendCustom({ kind: 'cinema', on: true });
+    setShowYoutube(true);
   };
   /** Posso assumir o Cinema? Controlador presente manda; sem ele,
    *  dono/admin/UID 1 assume. Comum nunca controla para os outros. */
@@ -3518,7 +3570,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         fromBag,
         recipientUids: recipients.map((r) => r.meta.uid),
         count,
-        endsAt: Date.now() + 12000,
+        endsAt: Date.now() + COMBO_WINDOW_MS,
       });
     } else if (!comboTap && gift.video) {
       setFloatCombo(null);
@@ -4209,7 +4261,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           })}
         </div>
 
-        {/* barra de eventos Fallou 2026: Baú, Roda da Sorte e PK */}
+        {/* barra de eventos (sala V3): Baú, Roda da Sorte, PK, Cinema
+            e Ludo na mesma fileira, ligando nas funcoes que ja
+            existem — Cinema so dono/admin controla, Ludo abre o
+            card de jogos (ou a partida, se ja estiver rolando). */}
         <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
           <button
             onClick={() => void claimTreasure()}
@@ -4232,6 +4287,32 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <span className="font-semibold italic text-voicecyan">PK</span>
             Desafio de presentes
           </button>
+          <button
+            onClick={toggleCinema}
+            aria-pressed={cinemaMode}
+            aria-label={cinemaMode ? 'Cinema ligado — tocar para desligar' : 'Ligar o Cinema da sala'}
+            className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper active:scale-95 ${cinemaMode ? 'ring-2 ring-voicecyan' : 'ring-1 ring-[var(--fallou-border)]'}`}
+          >
+            <Icon name="play" size={16} className="text-voicecyan" />
+            Cinema
+            {cinemaMode && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
+          </button>
+          <button
+            onClick={() => {
+              if (ludo && !ludo.finished && ludo.winner === null) {
+                setLudoNotice(false);
+                setShowGames(true);
+              } else {
+                setShowGamesCard(true);
+              }
+            }}
+            aria-label="Abrir o Ludo da sala"
+            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
+          >
+            <Icon name="dice" size={16} className="text-[#c4b5fd]" />
+            Ludo
+            {ludo && !ludo.finished && ludo.winner === null && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
+          </button>
         </div>
 
         {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
@@ -4243,12 +4324,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <Icon name="users" size={15} className="text-voicecyan" />
               Plateia • {audienceShown.length} ouvintes
             </span>
-            {audienceShown.map((p) => (
-              <button key={p.meta.peerId} ref={(el) => { peerElsRef.current[p.meta.peerId] = el; }} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative flex min-h-11 min-w-11 shrink-0 items-center justify-center active:scale-90" aria-label={`Ver perfil de ${p.meta.name}`}>
+            {audienceShown.map((p) => {
+              const justArrived = (recentArrivals[p.meta.uid] ?? 0) > Date.now();
+              return (
+              <button key={p.meta.peerId} ref={(el) => { peerElsRef.current[p.meta.peerId] = el; }} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative flex min-h-11 min-w-11 shrink-0 items-center justify-center active:scale-90" aria-label={justArrived ? `${p.meta.name} acabou de chegar — ver perfil` : `Ver perfil de ${p.meta.name}`}>
+                {/* Anel de chegada (sala V3): verde pulsante em volta
+                    do visitante recem-chegado, por alguns segundos,
+                    sem cobrir a foto nem a moldura dele. */}
+                {justArrived && (
+                  <span aria-hidden="true" className="pointer-events-none absolute inset-0 animate-pulse rounded-full ring-2 ring-neonemerald shadow-[0_0_14px_rgba(16,185,129,0.75)]" />
+                )}
                 <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
                 <span aria-hidden="true" className="fallou-online-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
               </button>
-            ))}
+              );
+            })}
           </div>
           <button onClick={() => { setAudienceTab('online'); setShowAudience(true); }} className="flex min-h-11 shrink-0 flex-col items-center justify-center rounded-full bg-panel px-3 py-1.5 ring-1 ring-paper/20 active:scale-95" aria-label="Quem está online">
             <span className="text-sm font-bold leading-none text-paper">{peers.length}</span>
@@ -4594,14 +4684,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     disabled={!targetPeer || giftSending}
                     className={`flex flex-col items-center overflow-hidden rounded-xl bg-ink pb-2 transition active:scale-90 disabled:opacity-40 ${selectedGiftId === g.id ? 'ring-2 ring-violet-400' : 'ring-1 ring-paper/10'}`}
                   >
-                    <span className="relative flex h-16 w-full items-center justify-center overflow-hidden bg-panel/60">
+                    <span className="gift-pedestal relative flex h-16 w-full items-center justify-center overflow-hidden">
                       {GIFT_ART[g.id] ? (
                         <img
                           src={GIFT_ART[g.id]}
                           alt={g.name}
                           loading="lazy"
                           onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                          className={`h-full w-full object-cover ${isLocked ? 'opacity-55' : ''}`}
+                          className={`gift-art-dissolve h-16 w-16 object-contain ${isLocked ? 'opacity-55' : ''}`}
                         />
                       ) : (
                         <GiftIcon icon={g.icon} color={g.color} size={44} />
@@ -4611,7 +4701,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <span className="flex items-center gap-1 text-[11px] font-medium text-mist">
                       {isLocked ? (
                         <>
-                          <Icon name="lock" size={10} className="text-amber-300" /> Aristocracia Lv.{giftLockLevel(g)}+
+                          <Icon name="lock" size={10} className="text-cyan-300" /> Aristocracia Lv.{giftLockLevel(g)}+
                         </>
                       ) : (
                         <>
@@ -4643,6 +4733,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </div>
           )}
         </div>
+        {/* Espaço extra com o cartão de combo aberto: a última
+            mensagem rola para cima do cartão, sem ficar tampada. */}
+        {floatCombo && !bigGift && <div className="h-28 shrink-0" aria-hidden="true" />}
       </main>
 
       {/* reações com emoji voando na tela (de todo mundo na sala) */}
@@ -4663,8 +4756,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {/* item 9 — animação grande do presente + efeito de entrada */}
       {comboBanner && !bigGift && (
         <div className="pointer-events-none fixed inset-x-0 top-[30%] z-[75] flex justify-center" aria-live="polite">
-          <span key={comboBanner.key} className="gift-combo-banner flex items-center gap-2 rounded-full bg-inkdeep/85 px-5 py-2 text-xl font-black italic text-solargoldsoft shadow-[0_0_28px_rgba(245,158,11,0.55)] ring-1 ring-solargold/70">
-            <img src={GIFT_ART[comboBanner.giftId]} alt="" className="h-8 w-8 rounded-lg object-cover" />
+          <span key={comboBanner.key} className="gift-combo-banner flex items-center gap-2 rounded-full bg-inkdeep/85 px-5 py-2 text-xl font-black italic text-cyan-300 shadow-[0_0_28px_rgba(139,92,246,0.6)] ring-1 ring-brand/70">
+            <img src={GIFT_ART[comboBanner.giftId]} alt="" className="gift-art-dissolve h-9 w-9 object-contain" />
             Combo x{comboBanner.count}
           </span>
         </div>
@@ -4680,15 +4773,31 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }}
         />
       )}
-      {/* Combo flutuante: todo presente sem vídeo — loja fechada ao
-          enviar e este botão pequeno no canto para tocar o combo. */}
+      {/* Cartão de combo (Refinado A): todo presente sem vídeo — loja
+          fechada ao enviar e este cartão acima da barra da sala, com
+          arte no pedestal, nome/destinatário, ×N, preço por toque,
+          botão Combo! e barra ciano diminuindo com segundos sobre o
+          prazo real; ao zerar some e só volta abrindo a loja de novo.
+          A barra debaixo da sala segue normal durante o combo. */}
       {floatCombo && !bigGift && (
-        <button
-          type="button"
+        <GiftComboCard
+          giftId={floatCombo.giftId}
+          giftName={GIFT_CATALOG.find((g) => g.id === floatCombo.giftId)?.name ?? 'Presente'}
+          count={floatCombo.count}
+          endsAt={floatCombo.endsAt}
+          pricePerTap={
+            (GIFT_CATALOG.find((g) => g.id === floatCombo.giftId)?.price ?? 0) *
+            floatCombo.qty *
+            Math.max(1, floatCombo.recipientUids.length)
+          }
+          fromBag={floatCombo.fromBag}
+          recipientNames={otherPeers
+            .filter((x) => floatCombo.recipientUids.includes(x.meta.uid))
+            .map((x) => x.meta.name)}
+          nowMs={comboNow}
+          windowMs={COMBO_WINDOW_MS}
           disabled={giftSending}
-          aria-label={`Combo x${floatCombo.count} — tocar para mandar mais`}
-          className="fixed bottom-24 right-4 z-[80] flex items-center gap-2 rounded-full bg-gradient-to-r from-solargold to-solargoldsoft px-4 py-3 text-sm font-black text-inkdeep shadow-[0_10px_30px_rgba(245,158,11,0.55)] ring-2 ring-white/60 active:scale-90 disabled:opacity-60"
-          onClick={() => {
+          onTap={() => {
             const fc = floatComboRef.current;
             if (!fc) return;
             unlockFxAudio();
@@ -4707,15 +4816,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               if (!ok) return;
               setFloatCombo((cur) =>
                 cur
-                  ? { ...cur, count: cur.count + (cur.fromBag ? 1 : cur.qty), endsAt: Date.now() + 12000 }
+                  ? { ...cur, count: cur.count + (cur.fromBag ? 1 : cur.qty), endsAt: Date.now() + COMBO_WINDOW_MS }
                   : cur,
               );
             });
           }}
-        >
-          <img src={GIFT_ART[floatCombo.giftId]} alt="" className="h-7 w-7 rounded-lg object-cover" />
-          Combo x{floatCombo.count}
-        </button>
+        />
       )}
       {giftFlies.map((fly) => (
         <GiftFly key={fly.id} fly={fly} onDone={(id) => setGiftFlies((cur) => cur.filter((f) => f.id !== id))} />
@@ -5425,15 +5531,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <button
                 onClick={() => {
                   setShowFunCenter(false);
-                  if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
-                  const next = !cinemaMode;
-                  if (!next) { closeCinema(); return; }
-                  setCinemaMode(next);
-                  // Cinema não desce dono/UID 1/quem está acima da
-                  // cadeira 4 (B4): todos seguem no palco e audíveis
-                  // pelo HiddenPeerAudio fora da grade 2x2.
-                  engineRef.current?.sendCustom({ kind: 'cinema', on: next });
-                  if (next) setShowYoutube(true);
+                  toggleCinema();
                 }}
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >

@@ -1,0 +1,279 @@
+/* Eu + Mensagens — camada visual dedicada (combinado A, Gabriel
+   2026-12-17). Antes esta frente reusava tab-card/fallou-featured do
+   Planeta (laranja âmbar do destaque vazando para a casa do pet);
+   agora Eu e Mensagens têm superfície própria na paleta do app:
+   violeta #8b5cf6 + ciano #06b6d4 sobre #0b0e14, sem laranja e sem
+   dourado-âmbar. Só transform/opacity nas animações, sem blur —
+   leve para o Redmi 15C; prefers-reduced-motion desliga o movimento. */
+
+/* ===== Eu: casa do pet ===== */
+.em-casa {
+  position: relative;
+  overflow: hidden;
+  border-radius: 28px;
+  padding: 16px;
+  border: 1px solid rgba(139, 92, 246, 0.38);
+  background:
+    radial-gradient(2px 2px at 12% 18%, rgba(34, 211, 238, 0.8), transparent 60%),
+    radial-gradient(2px 2px at 86% 10%, rgba(196, 181, 253, 0.9), transparent 60%),
+    radial-gradient(1.5px 1.5px at 70% 34%, rgba(34, 211, 238, 0.55), transparent 60%),
+    radial-gradient(1.5px 1.5px at 28% 52%, rgba(196, 181, 253, 0.5), transparent 60%),
+    radial-gradient(120% 90% at 100% 0%, rgba(6, 182, 212, 0.16), transparent 55%),
+    radial-gradient(110% 100% at 0% 0%, rgba(124, 58, 237, 0.34), transparent 58%),
+    linear-gradient(160deg, #1b1533 0%, #131924 62%, #0e1622 100%);
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Palco do anfitrião: pet grande sobre pedestal de luz, balão ao lado. */
+.em-palco {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 14px;
+}
+.em-pet-palco {
+  position: relative;
+  flex: 0 0 auto;
+  width: 148px;
+  text-align: center;
+}
+.em-pet-palco .em-pet-arte {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  justify-content: center;
+  animation: em-pet-float 3.6s ease-in-out infinite;
+}
+.em-pet-palco::after {
+  content: '';
+  position: absolute;
+  left: 12%;
+  right: 12%;
+  bottom: 34px;
+  height: 18px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse, rgba(6, 182, 212, 0.5), rgba(139, 92, 246, 0.28) 55%, transparent 72%);
+  animation: em-pedestal-pulse 3.6s ease-in-out infinite;
+}
+@keyframes em-pet-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@keyframes em-pedestal-pulse {
+  0%, 100% { opacity: 0.65; transform: scaleX(0.94); }
+  50% { opacity: 1; transform: scaleX(1.04); }
+}
+.em-pet-estudio {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1.25;
+  color: #c4b5fd;
+}
+.em-pet-estudio small {
+  display: block;
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(238, 241, 246, 0.62);
+}
+
+/* Balão de pensamento/fala do pet, rabinho apontando para o palco. */
+.em-balao {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  border-radius: 18px;
+  padding: 12px 14px;
+  background: rgba(11, 14, 20, 0.58);
+  border: 1px solid rgba(139, 92, 246, 0.32);
+}
+.em-balao::before {
+  content: '';
+  position: absolute;
+  left: -6px;
+  top: 38px;
+  width: 12px;
+  height: 12px;
+  transform: rotate(45deg);
+  background: rgba(11, 14, 20, 0.58);
+  border-left: 1px solid rgba(139, 92, 246, 0.32);
+  border-bottom: 1px solid rgba(139, 92, 246, 0.32);
+}
+
+/* Selo de cargo no palco do Eu: arte legível (30px dono) + etiqueta
+   maior que a das listas; um selo só, sem duplicar ao lado do nome. */
+.em-selo-palco > span:last-child {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
+/* Riqueza (violeta, enviou) × Carisma (ciano, recebeu). */
+.em-nivel {
+  border-radius: 18px;
+  padding: 12px;
+  text-align: left;
+  background: rgba(11, 14, 20, 0.5);
+}
+.em-nivel-riqueza { border: 1px solid rgba(139, 92, 246, 0.45); }
+.em-nivel-carisma { border: 1px solid rgba(6, 182, 212, 0.45); }
+.em-nivel-barra {
+  display: block;
+  height: 6px;
+  margin-top: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: rgba(238, 241, 246, 0.14);
+}
+.em-nivel-barra > span { display: block; height: 100%; border-radius: 999px; }
+.em-nivel-riqueza .em-nivel-barra > span { background: linear-gradient(90deg, #7c3aed, #a78bfa); }
+.em-nivel-carisma .em-nivel-barra > span { background: linear-gradient(90deg, #06b6d4, #22d3ee); }
+
+/* Cartão próprio do Eu (substitui o tab-card reciclado do Planeta). */
+.em-card {
+  border-radius: 22px;
+  border: 1px solid rgba(139, 92, 246, 0.2);
+  background: linear-gradient(158deg, rgba(38, 30, 66, 0.66), rgba(19, 25, 36, 0.92) 62%);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+button.em-card { transition: transform 0.16s ease, border-color 0.16s ease; }
+button.em-card:active { border-color: rgba(6, 182, 212, 0.5); }
+.em-card-ciano {
+  border-color: rgba(6, 182, 212, 0.28);
+  background: linear-gradient(158deg, rgba(14, 44, 58, 0.72), rgba(19, 25, 36, 0.92) 62%);
+}
+.em-secao {
+  margin-top: 20px;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(238, 241, 246, 0.58);
+}
+.em-atalho-icone {
+  display: flex;
+  height: 48px;
+  width: 48px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 16px;
+  color: #c4b5fd;
+  background: linear-gradient(150deg, rgba(124, 58, 237, 0.34), rgba(6, 182, 212, 0.16));
+  border: 1px solid rgba(139, 92, 246, 0.3);
+}
+
+/* ===== Mensagens: filtro compacto no cabeçalho =====
+   Sem fileira de abas gastando altura: Todas/Amigos/Oficial viram um
+   segmentado compacto na mesma linha do título (alvo de 44px). */
+.em-msg-topo {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.em-msg-titulo {
+  flex: 0 0 auto;
+  font-size: 20px;
+  font-weight: 800;
+  line-height: 1.15;
+  color: #eef1f6;
+  letter-spacing: -0.01em;
+}
+.em-filtro {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(11, 14, 20, 0.55);
+  border: 1px solid rgba(139, 92, 246, 0.28);
+}
+.em-filtro button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 600;
+  background: transparent;
+  border: 0;
+  color: rgba(238, 241, 246, 0.62);
+  white-space: nowrap;
+}
+.em-filtro button[aria-pressed='true'] {
+  color: #fff;
+  background: linear-gradient(120deg, #7c3aed, #6d28d9 58%, rgba(6, 182, 212, 0.55));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+@media (max-width: 374px) {
+  .em-msg-titulo { font-size: 18px; }
+  .em-filtro button { font-size: 11.5px; }
+}
+
+/* Cartão do canal oficial fixo: foto é o pet; selo só etiqueta. */
+.em-oficial-card {
+  border-radius: 24px;
+  border: 1px solid rgba(139, 92, 246, 0.55);
+  background:
+    radial-gradient(110% 140% at 0% 0%, rgba(124, 58, 237, 0.34), transparent 56%),
+    radial-gradient(90% 120% at 100% 100%, rgba(6, 182, 212, 0.18), transparent 55%),
+    linear-gradient(150deg, #1c1636, #131924 66%);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+/* Linha de conversa de pessoa: quieta, divisória fina (constelação). */
+.em-thread-row {
+  border-bottom: 1px solid rgba(238, 241, 246, 0.07);
+}
+.em-thread-dono {
+  border-radius: 20px;
+  border: 1px solid rgba(6, 182, 212, 0.34);
+  background: linear-gradient(140deg, rgba(124, 58, 237, 0.2), rgba(19, 25, 36, 0.72) 60%, rgba(6, 182, 212, 0.12));
+}
+
+/* Composer da DM + botão de presente honesto. */
+.em-composer {
+  background:
+    radial-gradient(90% 160% at 50% 0%, rgba(124, 58, 237, 0.16), transparent 60%),
+    rgba(11, 14, 20, 0.96);
+}
+.em-presente-btn {
+  display: flex;
+  height: 44px;
+  width: 44px;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  color: #c4b5fd;
+  background: rgba(124, 58, 237, 0.22);
+  border: 1px solid rgba(139, 92, 246, 0.45);
+}
+.em-presente-btn[aria-expanded='true'] {
+  color: #fff;
+  background: linear-gradient(140deg, #7c3aed, rgba(6, 182, 212, 0.6));
+}
+.em-presente-folha {
+  border-radius: 24px 24px 0 0;
+  border-top: 1px solid rgba(139, 92, 246, 0.4);
+  background:
+    radial-gradient(100% 90% at 50% 0%, rgba(124, 58, 237, 0.26), transparent 58%),
+    #11141f;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .em-pet-palco .em-pet-arte,
+  .em-pet-palco::after { animation: none; }
+  button.em-card { transition: none; }
+}
+
+/* Teste real 2026-12-17: Eu cortava nome/UID e texto do balão em
+   tela estreita (moldura transbordando + palco apertado). */
+.em-casa .truncate { min-width: 0; }
+@media (max-width: 430px) {
+  .em-palco { flex-wrap: wrap; }
+  .em-pet-palco { width: 118px; }
+  .em-balao { flex: 1 1 150px; }
+  .em-balao p { overflow-wrap: anywhere; }
+}

@@ -4,24 +4,42 @@ import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
-import { listKnownContacts, loadBlockedUids, recordCloudContact, refreshBlockedFromCloud, searchUsers, type Contact } from '../lib/social';
+import {
+  followUser,
+  listKnownContacts,
+  loadBlockedUids,
+  loadFollows,
+  recordCloudContact,
+  refreshBlockedFromCloud,
+  refreshFollowsFromCloud,
+  searchUsers,
+  unfollowUser,
+  type Contact,
+  type FollowState,
+} from '../lib/social';
 import { PETS, petCompatBonus } from '../lib/personality';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
 import { FallouStarIcon } from './InvitePanel';
 import Pet, { PET_AURAS } from './Pet';
+import { RoomCover } from './RoomCover';
 // Perf: perfil de outro usuário só carrega ao tocar numa pessoa.
 const UserProfile = lazy(() => import('./UserProfile'));
 
 /**
- * Tela Planeta — um globo girando com os usuários online.
- * Estrutura inspirada no SoulChill (vídeo de referência do Gabriel) —
- * marca, nome e textos são do Fallou Chat Voice.
+ * Tela Planeta — primeira tela do app (pedido do Gabriel, 2026-12-16):
+ * abas Popular / Descobrir / Novatos no topo, na primeira dobra, e logo
+ * abaixo o PALCO: quem tem turma abre vendo gente conhecida online
+ * (amigos/seguindo reais) com "Entrar junto" na sala pública dela;
+ * quem não tem conhecido online (ou é novato) vê gente e salas reais
+ * para conhecer — a tela nunca abre vazia nem inventa pessoa.
+ * Modelo aprovado: fallou-motion/primeira-tela-apk/rodada2-palco/
+ * 2-palco-vivo/refinado2 (palco vivo). Marca, nome e textos do Fallou.
  *
- * O globo: céu estrelado escuro, bolhas de usuários reais em órbitas
- * circulares de raios e velocidades diferentes, girando sem parar
- * (com flutuação suave). Tocar numa bolha abre o perfil da pessoa.
+ * O globo continua abaixo do palco: céu estrelado escuro, bolhas de
+ * usuários reais em órbitas circulares, girando sem parar (com
+ * flutuação suave). Tocar numa bolha abre o perfil da pessoa.
  *
  * HONESTIDADE DOS DADOS (regra do app):
  * - As bolhas são USUÁRIOS REAIS: quem está dentro de uma sala PÚBLICA
@@ -35,6 +53,17 @@ const UserProfile = lazy(() => import('./UserProfile'));
  *   partir de idioma, interesses e vibe — não é um dado do outro
  *   usuário nem uma medida real de afinidade. A fórmula está em
  *   `compatForUser` e é explicada na tela.
+ * - Palco: conhecidos = quem eu sigo ou me segue (follows reais,
+ *   local + nuvem) E está online agora; "Entrar junto" só entra em
+ *   sala pública real onde a pessoa está (roomCode da presença).
+ *   Sem conhecido online, o palco mostra gente online/recente e a
+ *   sala pública com mais gente — nunca conhecido fingido.
+ * - Aba Popular: salas públicas com gente agora, ordenadas por quem
+ *   está falando (participants real); o globo da aba é quem está
+ *   online agora. Sala com senha aparece com cadeado, sem revelar
+ *   quem está dentro além do que a lista pública já mostra.
+ * - Aba Descobrir: gente para conhecer (online + recentes), ordenada
+ *   pela sugestão de compatibilidade explicada na tela.
  * - Aba Novatos: contas mais recentes (created_at real no Supabase;
  *   sem ele, os contatos conhecidos deste aparelho).
  * - O filtro de gênero usa o campo `gender` do perfil. Quem escolheu
@@ -49,7 +78,13 @@ interface PlanetProps {
   onGoGames: () => void;
 }
 
-type PlanetTab = 'recommend' | 'newcomer';
+export type PlanetTab = 'popular' | 'discover' | 'newcomer';
+
+export const PLANET_TABS: { key: PlanetTab; label: string }[] = [
+  { key: 'popular', label: 'Popular' },
+  { key: 'discover', label: 'Descobrir' },
+  { key: 'newcomer', label: 'Novatos' },
+];
 type QuickFilter = 'all' | 'same-pet' | 'online';
 type FilterType = 'compat';
 type GenderFilter = 'todos' | 'masculino' | 'feminino';
@@ -140,17 +175,56 @@ export function compatFor(room: RoomInfo, profile: Profile): number {
 
 
 /**
- * Filtros do Planeta sobre UMA base só (a da aba): Recomendados =
- * online + novatos, Novatos = contas recentes. O filtro rápido e o
- * gênero cortam essa mesma base — antes "Online" trocava a base sem
- * avisar, "Mesmo Pet" contava só online ou só novatos (contador não
- * batia com as bolhas) e trocar de aba com filtro ativo abria vazio
- * sem explicação.
+ * Filtros do Planeta sobre UMA base só (a da aba): Popular = quem está
+ * online agora, Descobrir = online + recentes, Novatos = contas
+ * recentes. O filtro rápido e o gênero cortam essa mesma base — antes
+ * "Online" trocava a base sem avisar, "Mesmo Pet" contava só online ou
+ * só novatos (contador não batia com as bolhas) e trocar de aba com
+ * filtro ativo abria vazio sem explicação.
  */
 export function planetBase(tab: PlanetTab, online: Contact[], recent: Contact[]): Contact[] {
   if (tab === 'newcomer') return recent;
+  if (tab === 'popular') return online;
   const seen = new Set(online.map((u) => u.uid));
   return [...online, ...recent.filter((u) => !seen.has(u.uid))];
+}
+
+/**
+ * Gente conhecida online para o palco: quem eu sigo OU me segue
+ * (relações reais) e está online agora. Amigo (mútuo) vem antes de
+ * só-seguindo/seguidor; quem está numa sala pública vem antes de quem
+ * está só no Planeta, e sala mais cheia primeiro — o botão quente
+ * "Entrar junto" aponta para a primeira pessoa em sala.
+ */
+export function stageKnownOnline(
+  online: Contact[],
+  follows: FollowState,
+  roomParticipants: Map<string, number>,
+): Contact[] {
+  const following = new Set(follows.following.map((c) => c.uid));
+  const followers = new Set(follows.followers.map((c) => c.uid));
+  const known = online.filter((u) => following.has(u.uid) || followers.has(u.uid));
+  const score = (u: Contact) =>
+    (u.roomCode ? 1000 + (roomParticipants.get(u.roomCode) ?? 0) : 0) +
+    (following.has(u.uid) && followers.has(u.uid) ? 100 : 0);
+  return [...known].sort((a, b) => score(b) - score(a));
+}
+
+/** Salas do Popular: públicas com gente agora, mais movimentadas primeiro. */
+export function sortPopularRooms(rooms: RoomInfo[]): RoomInfo[] {
+  return rooms
+    .filter((r) => !r.isPrivate && (r.participants ?? 0) > 0)
+    .sort((a, b) => (b.participants ?? 0) - (a.participants ?? 0));
+}
+
+/** "chegou hoje / ontem / há X dias" a partir do created_at real. */
+export function newcomerWhen(createdAt: number | undefined, now = Date.now()): string | null {
+  if (!createdAt || !Number.isFinite(createdAt)) return null;
+  const days = Math.floor((now - createdAt) / 86400000);
+  if (days <= 0) return 'chegou hoje';
+  if (days === 1) return 'chegou ontem';
+  if (days < 30) return `chegou há ${days} dias`;
+  return null;
 }
 
 export function applyPlanetFilters(
@@ -177,7 +251,10 @@ export default function Planet({
   const [online, setOnline] = useState<Contact[]>([]);
   const [recent, setRecent] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<PlanetTab>('recommend');
+  // Descobrir é a aba de abertura: o palco acima dela já mostra a turma
+  // conhecida online; a aba ajuda quem chegou a encontrar gente nova.
+  const [tab, setTab] = useState<PlanetTab>('discover');
+  const [follows, setFollows] = useState<FollowState>(() => loadFollows());
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
@@ -215,8 +292,17 @@ export default function Planet({
   useEffect(() => {
     let alive = true;
     void refreshBlockedFromCloud(profile.uid);
+    // Relações reais para o palco (seguindo/seguidores da nuvem).
+    void refreshFollowsFromCloud(profile.uid).then((next) => {
+      if (alive && next) setFollows(next);
+    });
     const load = async (silent = false) => {
      try {
+      if (silent) {
+        void refreshFollowsFromCloud(profile.uid).then((next) => {
+          if (alive && next) setFollows(next);
+        });
+      }
       const allRooms = await fetchRooms();
       if (!alive) return;
       setRooms(allRooms);
@@ -311,6 +397,51 @@ export default function Planet({
   const liveRooms = publicRooms.filter((r) => (r.participants ?? 0) > 0);
   const ranked = [...liveRooms].sort((a, b) => compatFor(b, profile) - compatFor(a, profile));
   const compatRooms = ranked.filter((r) => compatFor(r, profile) >= 66).length;
+  /** Aba Popular: salas públicas movimentadas agora (mais gente primeiro). */
+  const popularRooms = sortPopularRooms(publicRooms);
+  const roomParticipants = useMemo(
+    () => new Map(publicRooms.map((r) => [r.code, r.participants ?? 0])),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [rooms, blockedUids],
+  );
+  /** Palco: conhecidos (seguindo/seguidores reais) online agora. */
+  const knownOnline = useMemo(
+    () => stageKnownOnline(onlineVisible, follows, roomParticipants),
+    [onlineVisible, follows, roomParticipants],
+  );
+  const knownUids = useMemo(() => new Set(knownOnline.map((u) => u.uid)), [knownOnline]);
+  const followingUids = useMemo(
+    () => new Set(follows.following.map((c) => c.uid)),
+    [follows],
+  );
+  const hasAnyKnown = follows.following.length + follows.followers.length > 0;
+  /** Sem conhecido online: gente real para conhecer (online, depois recentes). */
+  const meetPeople = useMemo(() => {
+    const seen = new Set<string>();
+    const relationUids = new Set([
+      ...follows.following.map((c) => c.uid),
+      ...follows.followers.map((c) => c.uid),
+    ]);
+    const out: Contact[] = [];
+    for (const u of [...onlineVisible, ...recentVisible]) {
+      if (seen.has(u.uid) || relationUids.has(u.uid)) continue;
+      seen.add(u.uid);
+      out.push(u);
+    }
+    return out.sort((a, b) => compatForUser(b, profile) - compatForUser(a, profile));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onlineVisible, recentVisible, follows, profile.petId]);
+  const stagePeople = knownOnline.length > 0 ? knownOnline : meetPeople;
+  const stageHotPerson = stagePeople.find((u) => u.roomCode && publicRooms.some((r) => r.code === u.roomCode)) ?? null;
+  const stageHotRoom = stageHotPerson?.roomCode
+    ? publicRooms.find((r) => r.code === stageHotPerson.roomCode) ?? null
+    : popularRooms[0] ?? null;
+
+  const toggleFollow = async (c: Contact) => {
+    if (followingUids.has(c.uid)) await unfollowUser(c.uid, profile.uid);
+    else await followUser(c, profile.uid);
+    setFollows(loadFollows());
+  };
 
   const joinRoom = (room: RoomInfo) => {
     onJoin(room, room.hostUid === profile.uid);
@@ -372,19 +503,29 @@ export default function Planet({
     [base, filter.gender, onlineUids, profile.petId],
   );
   const filteredTotal = quickCounts[quickFilter];
-  const visible = useMemo(() => {
+  /** Lista filtrada inteira da aba (globo mostra 12; a lista abaixo, todas). */
+  const filteredList = useMemo(() => {
     const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId);
     const sorted = [...list];
-    if (tab === 'recommend' || quickFilter !== 'all') {
+    if (tab === 'popular') {
+      // Movimento real: quem está na sala pública mais cheia primeiro.
+      sorted.sort(
+        (a, b) =>
+          (b.roomCode ? roomParticipants.get(b.roomCode) ?? 0 : 0) -
+            (a.roomCode ? roomParticipants.get(a.roomCode) ?? 0 : 0) ||
+          compatForUser(b, profile) - compatForUser(a, profile),
+      );
+    } else if (tab === 'discover' || quickFilter !== 'all') {
       sorted.sort((a, b) => compatForUser(b, profile) - compatForUser(a, profile));
     } else {
       sorted.sort(
         (a, b) => (b.createdAt ?? Number(b.uid)) - (a.createdAt ?? Number(a.uid)),
       );
     }
-    return sorted.slice(0, 12);
+    return sorted;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, quickFilter, base, onlineUids, filter, profile.petId]);
+  }, [tab, quickFilter, base, onlineUids, filter, profile.petId, roomParticipants]);
+  const visible = useMemo(() => filteredList.slice(0, 12), [filteredList]);
 
   const stars = useMemo(() => starField(70), []);
   const orbits = useMemo(() => orbitsFor(visible.length), [visible]);
@@ -490,6 +631,20 @@ export default function Planet({
   const myPet = PETS.find((p) => p.id === profile.petId) ?? null;
   const totallyEmpty = !loading && onlineVisible.length === 0 && recentVisible.length === 0;
   const filteredEmpty = !loading && visible.length === 0 && !totallyEmpty;
+  /** Sem gente nenhuma e sem sala com gente: o palco vira o estado vazio
+   * honesto com saída, e o globo some para não duplicar o vazio. */
+  const stageOnlyEmpty = totallyEmpty && popularRooms.length === 0;
+  const tabSubtitle = loading
+    ? 'Procurando quem está por aqui...'
+    : loadError && onlineVisible.length === 0
+      ? 'Não consegui conferir quem está online agora'
+    : tab === 'popular'
+      ? popularRooms.length === 0
+        ? 'Nenhuma sala pública com gente agora'
+        : `${popularRooms.length} ${popularRooms.length === 1 ? 'sala pública com gente agora' : 'salas públicas com gente agora'}`
+      : tab === 'discover'
+        ? `${planetBase('discover', onlineVisible, recentVisible).length} pessoas para conhecer · ${onlineVisible.length} online agora`
+        : `${recentVisible.length} ${recentVisible.length === 1 ? 'conta recente' : 'contas recentes'} · ${onlineVisible.length} online agora`;
 
   return (
     <div className="tab-shell min-h-full pb-28">
@@ -500,7 +655,7 @@ export default function Planet({
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-2xl font-bold leading-tight text-paper">Planeta</h1>
             <p className="truncate text-xs text-faint/70">
-              {myPet ? `Seu universo é o do pet ${myPet.name}` : 'Encontre sua turma ao vivo'}
+              {myPet ? `Universo do pet ${myPet.name}` : 'Encontre sua turma ao vivo'}
             </p>
           </div>
           <button
@@ -588,8 +743,277 @@ export default function Planet({
             )}
           </div>
         )}
+        {/* Abas da primeira tela (Gabriel, 2026-12-16): Popular /
+            Descobrir / Novatos no topo, na primeira dobra. */}
+        <div
+          className="flex gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10"
+          role="tablist"
+          aria-label="Abas do Planeta"
+        >
+          {PLANET_TABS.map(({ key, label }) => (
+            <button
+              key={key}
+              role="tab"
+              aria-selected={tab === key}
+              data-testid={`planet-tab-${key}`}
+              onClick={() => setTab(key)}
+              className={`fallou-chip min-h-11 flex-1 rounded-full px-2 text-sm font-semibold active:scale-95 ${
+                tab === key ? 'fallou-chip-active text-paper' : 'text-faint/70'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <p className="mt-2 text-center text-xs text-faint/70" role="status">
+          {tabSubtitle}
+        </p>
+
+        {/* PALCO (modelo Palco Vivo refinado 2): conhecidos online logo
+            ao abrir; sem conhecido, gente/salas reais para conhecer. */}
+        <section
+          data-testid="planet-stage"
+          aria-label={knownOnline.length > 0 ? 'Sua turma online agora' : 'Gente para conhecer agora'}
+          className="mt-3 rounded-3xl p-4 ring-1 ring-brand/30"
+          style={{
+            background:
+              'radial-gradient(ellipse 90% 80% at 50% 0%, rgba(139,92,246,0.22) 0%, transparent 65%), linear-gradient(180deg, #171e2c 0%, #131924 100%)',
+            boxShadow: '0 18px 42px rgba(0,0,0,0.34)',
+          }}
+        >
+          {loading ? (
+            <div className="flex items-center gap-3 py-2">
+              <Pet size={52} />
+              <div>
+                <p className="font-bold text-paper">Procurando sua turma...</p>
+                <p className="text-sm text-faint/70">Conferindo quem está online agora.</p>
+              </div>
+            </div>
+          ) : stagePeople.length === 0 && !stageHotRoom ? (
+            <div className="flex flex-col items-center px-2 py-2 text-center">
+              <Pet size={64} />
+              <p className="mt-2 font-bold text-paper">
+                {loadError ? 'Não consegui carregar o Planeta' : 'Ainda não tem gente por aqui'}
+              </p>
+              <p className="mt-1 text-sm leading-relaxed text-faint/70">
+                {loadError
+                  ? 'Parece falha de rede — não dá para afirmar que não há ninguém. Confira a internet e volte a esta aba.'
+                  : 'Quando alguém entrar, aparece aqui no palco. Abra sua sala e seja a primeira pessoa da casa.'}
+              </p>
+              <div className="mt-4 grid w-full grid-cols-2 gap-3">
+                <button
+                  onClick={onGoFesta}
+                  className="min-h-11 rounded-2xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                >
+                  Abrir minha sala
+                </button>
+                <button
+                  onClick={() => setTab('newcomer')}
+                  className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                >
+                  Ver Novatos
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-[17px] font-bold leading-tight text-paper">
+                    {knownOnline.length > 0
+                      ? 'Sua turma em casa'
+                      : hasAnyKnown
+                        ? 'Nenhum conhecido online'
+                        : 'Gente para conhecer'}
+                  </h2>
+                </div>
+                {onlineVisible.length > 0 && (
+                  <span className="flex shrink-0 items-center gap-1.5 rounded-full bg-paper/10 px-2.5 py-1 text-xs font-semibold text-paper ring-1 ring-paper/15">
+                    <span className="fallou-online-dot h-2.5 w-2.5 rounded-full bg-neonemerald" aria-hidden="true" />
+                    {onlineVisible.length} online
+                  </span>
+                )}
+              </div>
+
+              <p className="mt-1 text-sm text-faint/80">
+                {knownOnline.length > 0
+                  ? `${knownOnline.length} ${knownOnline.length === 1 ? 'conhecido online agora' : 'conhecidos online agora'}`
+                  : 'Sem compromisso: entre numa sala ou siga alguém para virar sua turma.'}
+              </p>
+              {stagePeople.length > 0 && (
+                <div className="mt-4 grid grid-cols-4 gap-2">
+                  {stagePeople.slice(0, 4).map((u) => {
+                    const pet = PETS.find((p) => p.id === u.petId) ?? null;
+                    const isOnline = onlineUids.has(u.uid);
+                    const where = u.roomName
+                      ? u.roomName
+                      : isOnline
+                        ? 'no Planeta'
+                        : (newcomerWhen(u.createdAt) ?? (pet ? `pet ${pet.name}` : 'no Fallou'));
+                    return (
+                      <button
+                        key={u.uid}
+                        data-testid={`stage-person-${u.uid}`}
+                        onClick={() => setSelected(u)}
+                        aria-label={`Ver perfil de ${u.name}, ${where}${isOnline ? ', online agora' : ''}`}
+                        className="flex min-w-0 flex-col items-center gap-1 active:scale-95"
+                      >
+                        <span
+                          className="relative block rounded-full"
+                          style={{
+                            boxShadow: pet
+                              ? `0 0 0 2px ${pet.color}99, 0 0 18px ${pet.color}44`
+                              : '0 0 0 2px rgba(238,241,246,0.18)',
+                          }}
+                        >
+                          <AvatarBadge name={u.name} color={u.color} size={58} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                          {isOnline && (
+                            <span
+                              className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-[18px] w-[18px] rounded-full bg-neonemerald ring-[3px] ring-[#131924]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          {u.petId && (
+                            <span className="absolute -bottom-1 -right-1" aria-hidden="true">
+                              <Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
+                            </span>
+                          )}
+                        </span>
+                        <span className="flex w-full items-center justify-center gap-0.5 text-[13px] font-semibold leading-tight text-paper">
+                          <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
+                          <AdminBadges uid={u.uid} size={11} />
+                        </span>
+                        <span className="w-full truncate text-center text-[11px] leading-tight text-faint/80">
+                          {where}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+              {stagePeople.length > 4 && (
+                <p className="mt-2 text-center text-xs text-faint/70">
+                  +{stagePeople.length - 4} {knownOnline.length > 0 ? 'conhecidos online' : 'pessoas para conhecer'} abaixo
+                </p>
+              )}
+
+              {stageHotRoom ? (
+                <button
+                  data-testid="stage-join"
+                  onClick={() => joinRoom(stageHotRoom)}
+                  className="mt-4 flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 py-3.5 text-sm font-bold text-paper active:scale-[0.98]"
+                >
+                  <Icon name="users" size={19} />
+                  <span className="min-w-0 truncate">
+                    {stageHotPerson
+                      ? `Entrar junto com ${displayName(stageHotPerson.uid, stageHotPerson.name)}`
+                      : `Entrar na sala · ${stageHotRoom.name}`}
+                  </span>
+                  {stageHotRoom.hasPassword && (
+                    <span className="flex shrink-0 items-center gap-1 rounded-full bg-paper/20 px-2 py-0.5 text-[11px] font-semibold">
+                      <Icon name="lock" size={11} /> senha
+                    </span>
+                  )}
+                  <span className="shrink-0 text-sm font-semibold text-paper/85">
+                    {stageHotRoom.participants ?? 0} falando
+                  </span>
+                </button>
+              ) : null}
+              <div className="mt-3 grid grid-cols-2 gap-3">
+                <button
+                  onClick={() => setTab(knownOnline.length > 0 ? 'popular' : 'newcomer')}
+                  className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                >
+                  {knownOnline.length > 0 ? 'Ver o Popular' : 'Ver Novatos'}
+                </button>
+                <button
+                  onClick={onGoFesta}
+                  className="flex min-h-11 items-center justify-center gap-2 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                >
+                  <Icon name="home" size={16} />
+                  Abrir minha sala
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* Aba Popular: salas públicas movimentadas agora. */}
+        {tab === 'popular' && !loading && (
+          <section className="mt-4" aria-label="Salas populares agora" data-testid="planet-popular-rooms">
+            <h2 className="text-base font-bold text-paper">Salas movimentadas agora</h2>
+            {popularRooms.length === 0 ? (
+              <div className="tab-card mt-2 rounded-3xl p-4 text-center ring-1 ring-paper/10">
+                <p className="font-medium text-paper">Nenhuma sala movimentada agora</p>
+                <p className="mt-1 text-sm text-faint/70">
+                  Quando uma sala pública tiver gente falando, ela aparece aqui.
+                </p>
+                <div className="mt-4 grid grid-cols-2 gap-3">
+                  <button
+                    onClick={onGoFesta}
+                    className="min-h-11 rounded-2xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                  >
+                    Abrir minha sala
+                  </button>
+                  <button
+                    onClick={() => setTab('newcomer')}
+                    className="min-h-11 rounded-2xl bg-panel2 py-3 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+                  >
+                    Ver Novatos
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <ul className="mt-2 space-y-2">
+                  {popularRooms.slice(0, 5).map((room) => (
+                    <li key={room.code} className="tab-card flex items-center gap-3 rounded-3xl p-3 ring-1 ring-paper/10">
+                      <RoomCover
+                        coverUrl={room.coverUrl}
+                        name={room.name}
+                        color={room.color}
+                        className="h-12 w-12 shrink-0 rounded-2xl text-lg"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="flex items-center gap-1.5 truncate font-semibold text-paper">
+                          <span className="min-w-0 truncate">{room.name}</span>
+                          {room.hasPassword && (
+                            <span className="flex shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-semibold text-mist ring-1 ring-paper/15">
+                              <Icon name="lock" size={11} /> com senha
+                            </span>
+                          )}
+                        </p>
+                        <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-faint/80">
+                          <span className="fallou-online-dot h-2 w-2 shrink-0 rounded-full bg-neonemerald" aria-hidden="true" />
+                          {room.participants ?? 0} falando · dono {room.hostName}
+                        </p>
+                      </div>
+                      <button
+                        data-testid={`popular-join-${room.code}`}
+                        onClick={() => joinRoom(room)}
+                        className="min-h-11 shrink-0 rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
+                      >
+                        Entrar
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                <button
+                  onClick={onGoFesta}
+                  className="mt-2 flex min-h-11 w-full items-center justify-center gap-1 rounded-2xl bg-panel py-3 text-sm font-medium text-mist ring-1 ring-paper/10 active:scale-[0.98]"
+                >
+                  Ver todas as salas
+                  <Icon name="arrowRight" size={16} />
+                </button>
+              </>
+            )}
+          </section>
+        )}
+
         {/* filtros rápidos do Fallou 2026: todos, mesmo pet e online */}
-        <div className="-mx-4 mb-3 flex gap-2 overflow-x-auto px-4 pb-1" aria-label="Filtros rápidos do Planeta">
+        {!stageOnlyEmpty && (
+        <>
+        <div className="mb-3 mt-4 flex gap-2 pb-1" aria-label="Filtros rápidos do Planeta">
           {(
             [
               ['all', 'Todos', null],
@@ -605,7 +1029,7 @@ export default function Planet({
                 data-testid={`planet-quick-${key}`}
                 onClick={() => setQuickFilter(key)}
                 aria-pressed={active}
-                className={`fallou-chip flex shrink-0 items-center gap-2 rounded-full px-4 py-2.5 text-sm font-medium ring-1 active:scale-95 ${
+                className={`fallou-chip flex min-h-11 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-full px-2 py-2.5 text-[13px] font-medium ring-1 active:scale-95 ${
                   active
                     ? 'fallou-chip-active text-paper ring-brand/60'
                     : 'bg-panel text-mist ring-paper/15'
@@ -629,7 +1053,7 @@ export default function Planet({
         {/* globo: céu estrelado + bolhas em órbita */}
         <div
           ref={globeRef}
-          className="relative h-[430px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
+          className="relative h-[360px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
           style={{
             background:
               'radial-gradient(circle at 50% 48%, rgba(139,92,246,0.14) 0%, transparent 58%), radial-gradient(ellipse 90% 70% at 50% 45%, #171e2c 0%, #131924 58%, #0b0e14 100%)',
@@ -716,7 +1140,7 @@ export default function Planet({
               <p className="mt-1 text-sm leading-relaxed text-faint/60">
                 {quickFilter === 'same-pet'
                   ? profile.petId
-                    ? `Nenhum pet ${myPet?.name ?? ''} nesta lista (${tab === 'newcomer' ? 'Novatos' : 'Recomendados'})${filter.gender !== 'todos' ? ' com esse gênero' : ''} agora. Limpe os filtros para ver todo mundo.`
+                    ? `Nenhum pet ${myPet?.name ?? ''} nesta lista (${tab === 'newcomer' ? 'Novatos' : tab === 'popular' ? 'Popular' : 'Descobrir'})${filter.gender !== 'todos' ? ' com esse gênero' : ''} agora. Limpe os filtros para ver todo mundo.`
                     : 'Faça o teste de personalidade para descobrir seu pet e encontrar quem tem o mesmo.'
                   : quickFilter === 'online'
                     ? tab === 'newcomer'
@@ -856,45 +1280,104 @@ export default function Planet({
           </section>
         )}
 
-        {/* online agora: só com dado real */}
-        <p className="mt-3 text-center text-sm text-mist/80">
-          {loadError && onlineVisible.length === 0 ? (
-            'Não consegui conferir quem está online agora'
-          ) : onlineVisible.length === 0 ? (
-            'Nenhum usuário online no momento'
-          ) : (
-            <>
-              Online agora{' '}
-              <span className="text-base font-semibold text-paper">{onlineVisible.length}</span>
-            </>
-          )}
-        </p>
-
-        {/* abas Recomendados / Novatos */}
-        <div className="mx-auto mt-3 flex max-w-xs gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10">
-          {(
-            [
-              ['recommend', 'Recomendados'],
-              ['newcomer', 'Novatos'],
-            ] as const
-          ).map(([key, label]) => (
-            <button
-              key={key}
-              data-testid={`planet-tab-${key}`}
-              onClick={() => setTab(key)}
-              className={`fallou-chip flex-1 rounded-full py-2 text-sm font-medium active:scale-95 ${
-                tab === key ? 'fallou-chip-active text-paper' : 'text-faint/60'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="mt-2 text-center text-[11px] leading-relaxed text-faint/50">
-          {tab === 'newcomer'
-            ? 'Novatos são as contas mais recentes do app.'
-            : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e pet — não é um dado do outro usuário.'}
-        </p>
+        {/* Lista da aba: todas as pessoas do filtro (o globo mostra 12).
+            Seguir guarda a pessoa na sua turma do palco; Entrar junto só
+            aparece para sala pública real onde ela está agora. */}
+        {!loading && filteredList.length > 0 && (
+          <section className="mt-5" aria-label="Pessoas desta aba" data-testid="planet-people-list">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="text-base font-bold text-paper">
+                {tab === 'popular'
+                  ? 'Quem está online agora'
+                  : tab === 'discover'
+                    ? 'Pessoas para conhecer'
+                    : 'Novatos recentes'}
+              </h2>
+              <span className="shrink-0 text-xs text-faint/70">
+                {filteredList.length} {filteredList.length === 1 ? 'pessoa' : 'pessoas'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-faint/60">
+              {tab === 'newcomer'
+                ? 'Novatos são as contas mais recentes do app. Seguir guarda a pessoa na sua turma do palco.'
+                : 'Seguir guarda a pessoa na sua turma do palco. A % é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e pet — não é um dado do outro usuário.'}
+            </p>
+            <ul className="mt-3 space-y-2">
+              {filteredList.slice(0, 20).map((u) => {
+                const pet = PETS.find((p) => p.id === u.petId) ?? null;
+                const isOnline = onlineUids.has(u.uid);
+                const room = u.roomCode
+                  ? publicRooms.find((r) => r.code === u.roomCode) ?? null
+                  : null;
+                const following = followingUids.has(u.uid);
+                const sub = u.roomName
+                  ? `na ${u.roomName}`
+                  : isOnline
+                    ? 'online no Planeta'
+                    : (newcomerWhen(u.createdAt) ?? 'no Fallou');
+                return (
+                  <li key={u.uid} className="tab-card flex items-center gap-3 rounded-3xl p-3 ring-1 ring-paper/10">
+                    <button
+                      onClick={() => setSelected(u)}
+                      aria-label={`Ver perfil de ${u.name}`}
+                      className="relative shrink-0 rounded-full active:scale-95"
+                    >
+                      <AvatarBadge name={u.name} color={u.color} size={46} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                      {isOnline && (
+                        <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button onClick={() => setSelected(u)} className="min-w-0 flex-1 text-left">
+                      <span className="flex items-center gap-1 truncate text-sm font-semibold text-paper">
+                        <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
+                        <AdminBadges uid={u.uid} size={12} />
+                        <FallouStarIcon until={u.starUntil} size={14} />
+                        {knownUids.has(u.uid) && (
+                          <span className="shrink-0 rounded-full bg-brand/25 px-2 py-0.5 text-[10px] font-semibold text-[#c4b5fd] ring-1 ring-brand/40">
+                            sua turma
+                          </span>
+                        )}
+                      </span>
+                      <span className="mt-0.5 block truncate text-xs text-faint/80">
+                        {sub}
+                        {pet ? ` · pet ${pet.name}` : ''}
+                        {tab !== 'newcomer' ? ` · ${compatForUser(u, profile)}%` : ''}
+                      </span>
+                    </button>
+                    {room && (
+                      <button
+                        data-testid={`person-join-${u.uid}`}
+                        onClick={() => joinRoom(room)}
+                        className="min-h-11 shrink-0 rounded-full bg-brand px-3 py-2 text-xs font-semibold text-paper active:scale-95"
+                      >
+                        Entrar junto
+                      </button>
+                    )}
+                    <button
+                      data-testid={`person-follow-${u.uid}`}
+                      aria-pressed={following}
+                      onClick={() => void toggleFollow(u)}
+                      className={`min-h-11 shrink-0 rounded-full px-3 py-2 text-xs font-semibold ring-1 active:scale-95 ${
+                        following
+                          ? 'bg-paper/10 text-mist ring-paper/20'
+                          : 'bg-panel2 text-paper ring-brand/50'
+                      }`}
+                    >
+                      {following ? 'Seguindo' : 'Seguir'}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            {filteredList.length > 20 && (
+              <p className="mt-2 text-center text-xs text-faint/60">
+                Mostrando 20 de {filteredList.length} pessoas neste filtro.
+              </p>
+            )}
+          </section>
+        )}
+        </>
+        )}
 
         {notice && (
           <div className="mt-4 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15">
@@ -1090,7 +1573,7 @@ export default function Planet({
           contact={selected}
           me={profile}
           onBack={() => setSelected(null)}
-          onFollowChange={() => undefined}
+          onFollowChange={() => setFollows(loadFollows())}
           onBlockChange={() => setBlockedTick((t) => t + 1)}
           onJoinRoom={(room) => onJoin(room, room.hostUid === profile.uid)}
         />

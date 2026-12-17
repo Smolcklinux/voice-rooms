@@ -37,8 +37,12 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
     const online = await db.listRooms();
     if (online) {
       const seen = new Set(online.map((r) => r.code));
-      // Salas antigas só locais continuam visíveis até migrarem.
-      return [...online, ...local.filter((r) => !seen.has(r.code))].sort(
+      // Sala só-local de outra conta neste aparelho é fantasma: aparece
+      // na lista mas não existe no banco e entrar dá "não encontrada"
+      // (teste real 2026-12-17, sala Admin). Só a MINHA sala local
+      // (aguardando reparo para a nuvem) continua visível.
+      const myCode = loadMyRoom();
+      return [...online, ...local.filter((r) => !seen.has(r.code) && r.code === myCode)].sort(
         (a, b) => b.createdAt - a.createdAt,
       );
     }

@@ -25,9 +25,14 @@ import { fetchWithTimeout } from './withTimeout';
  *    (index-*.js / index-*.css), iguais dos dois lados. O hash da
  *    entrada muda em qualquer publicação, porque ela referencia
  *    os pedaços preguiçosos pelo nome.
- * 2. Versão já aplicada fica guardada no aparelho: depois de
- *    atualizar uma vez para uma versão, ela nunca avisa de novo —
- *    nem se o HTML velho voltar do cache.
+ * 2. Versão aplicada só é guardada depois que o boot confirma,
+ *    com a assinatura publicada fresca, que a versão rodando é
+ *    aquela. Auditoria 2026-12-17: guardar "applied" ANTES do
+ *    reload silenciava a versão para sempre quando o reload
+ *    servia o HTML velho (applied == publicada != rodando, e o
+ *    vigia nunca mais avisava). Agora quem guarda a tentativa é
+ *    um registro separado, com teto anti-loop; "applied"
+ *    divergente da versão rodando é limpo na checagem.
  */
 
 /**
@@ -78,8 +83,12 @@ export async function fetchPublishedSignature(): Promise<string> {
 }
 
 const APPLIED_KEY = 'fallou.updateAppliedSignature';
+const ATTEMPT_KEY = 'fallou.updateAttempt';
 
-/** Versão para a qual este aparelho já atualizou (se alguma). */
+/**
+ * Versão confirmada rodando neste aparelho (se alguma). Só é
+ * gravada por confirmBootSignature — nunca antes do reload.
+ */
 export function appliedSignature(): string {
   try {
     return localStorage.getItem(APPLIED_KEY) ?? '';
@@ -88,37 +97,137 @@ export function appliedSignature(): string {
   }
 }
 
-/** Guarda a versão aplicada: ela nunca avisa de novo neste aparelho. */
-export function markAppliedSignature(signature: string): void {
+function markAppliedSignature(signature: string): void {
   try {
     localStorage.setItem(APPLIED_KEY, signature);
   } catch {
-    // ignora — sem guardar, a assinatura estável já evita o loop
+    // ignora — a assinatura estável + teto de tentativas seguram o loop
+  }
+}
+
+/** Apaga o registro de versão aplicada. */
+export function clearAppliedSignature(): void {
+  try {
+    localStorage.removeItem(APPLIED_KEY);
+  } catch {
+    // ignora
   }
 }
 
 /**
- * Só avisa quando a publicada é diferente da rodando E diferente
- * da que já foi aplicada uma vez. Mesma versão nunca avisa duas
- * vezes, mesmo se o HTML velho voltar do cache depois do reload.
+ * Limpa "applied" divergente da versão rodando. Inclui o aparelho
+ * envenenado pelo código antigo (applied == publicada != rodando:
+ * marcou antes do reload e o reload serviu HTML velho) e registro
+ * velho de versão que não roda mais. Sem limpar, esse registro
+ * silenciava a versão nova para sempre. Quem segura o loop depois
+ * da limpeza é o teto de tentativas (autoReloadAllowed), não o
+ * silêncio: o banner continua visível com "Atualizar agora".
+ * Retorna true se limpou alguma coisa.
  */
-export function shouldNotifyUpdate(
-  current: string,
-  published: string,
-  applied: string,
-): boolean {
-  return Boolean(published) && published !== current && published !== applied;
+export function clearDivergentAppliedSignature(current: string): boolean {
+  const applied = appliedSignature();
+  if (!applied || applied === current) return false;
+  clearAppliedSignature();
+  return true;
 }
 
 /**
- * Trava anti-loop: recarregar sozinho só para versão ainda não
- * aplicada neste aparelho. Aplicou uma vez, nunca mais sozinho
- * pela mesma versão.
+ * Confirmação de boot: só grava "applied" quando a assinatura
+ * rodando nesta aba é igual à publicada buscada fresca. É o único
+ * caminho que marca applied — tentativa de atualizar não marca.
+ * Confirmou, zera também o registro de tentativas daquela versão.
  */
-export function autoReloadAllowed(signature: string): boolean {
-  return appliedSignature() !== signature;
+export function confirmBootSignature(current: string, published: string): boolean {
+  if (!current || !published || current !== published) return false;
+  if (appliedSignature() !== published) markAppliedSignature(published);
+  clearUpdateAttempt();
+  return true;
 }
 
-export function markAutoReload(signature: string): void {
-  markAppliedSignature(signature);
+/**
+ * Avisa sempre que a publicada difere da rodando. "Applied" não
+ * silencia nada: se a publicada é a aplicada mas não é a rodando,
+ * o boot não confirmou aquela versão — tem que avisar (era o bug
+ * que prendia o aparelho na versão velha para sempre).
+ */
+export function shouldNotifyUpdate(current: string, published: string): boolean {
+  return Boolean(published) && published !== current;
+}
+
+export interface UpdateAttempt {
+  signature: string;
+  count: number;
+  lastAt: number;
+}
+
+/** Teto anti-loop: no máximo 3 reloads automáticos por versão… */
+export const UPDATE_ATTEMPT_MAX = 3;
+/** …dentro desta janela; depois dela, o automático rearma. */
+export const UPDATE_ATTEMPT_WINDOW_MS = 30 * 60 * 1000;
+
+/** Tentativas de atualizar já feitas neste aparelho (se alguma). */
+export function updateAttempt(): UpdateAttempt | null {
+  try {
+    const raw = localStorage.getItem(ATTEMPT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<UpdateAttempt>;
+    if (
+      typeof parsed.signature !== 'string' ||
+      typeof parsed.count !== 'number' ||
+      typeof parsed.lastAt !== 'number'
+    ) {
+      return null;
+    }
+    return { signature: parsed.signature, count: parsed.count, lastAt: parsed.lastAt };
+  } catch {
+    return null;
+  }
+}
+
+function attemptInWindow(attempt: UpdateAttempt, signature: string, now: number): boolean {
+  const elapsed = now - attempt.lastAt;
+  return attempt.signature === signature && elapsed >= 0 && elapsed < UPDATE_ATTEMPT_WINDOW_MS;
+}
+
+/**
+ * Registra uma tentativa ANTES de navegar — é tentativa, não
+ * applied. Se o reload servir HTML velho, a próxima checagem vê
+ * publicada != rodando, avisa de novo e o teto abaixo impede o
+ * loop infinito de reloads automáticos.
+ */
+export function recordUpdateAttempt(signature: string, now: number = Date.now()): void {
+  if (!signature) return;
+  const previous = updateAttempt();
+  const count =
+    previous && attemptInWindow(previous, signature, now) ? previous.count + 1 : 1;
+  try {
+    localStorage.setItem(
+      ATTEMPT_KEY,
+      JSON.stringify({ signature, count, lastAt: now } satisfies UpdateAttempt),
+    );
+  } catch {
+    // ignora — sem guardar, o pior caso é tentar de novo na próxima checagem
+  }
+}
+
+/** Zera as tentativas (boot confirmado na versão publicada). */
+export function clearUpdateAttempt(): void {
+  try {
+    if (localStorage.getItem(ATTEMPT_KEY) !== null) localStorage.removeItem(ATTEMPT_KEY);
+  } catch {
+    // ignora
+  }
+}
+
+/**
+ * Trava anti-loop do reload AUTOMÁTICO: estourou o teto de
+ * tentativas para esta versão dentro da janela, para de recarregar
+ * sozinho (banner manual continua). Janela vencida ou versão nova
+ * rearma — nunca silencia para sempre. Toque manual em
+ * "Atualizar agora" não passa por esta trava.
+ */
+export function autoReloadAllowed(signature: string, now: number = Date.now()): boolean {
+  const attempt = updateAttempt();
+  if (!attempt || !attemptInWindow(attempt, signature, now)) return true;
+  return attempt.count < UPDATE_ATTEMPT_MAX;
 }

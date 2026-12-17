@@ -2,6 +2,7 @@ import type { Profile } from './types';
 import { isValidCountry } from './countries';
 import { ageFromBirthDate } from './personality';
 import { loadSessionProfile, updateAccountProfile } from './auth';
+import { registrationMissingFields } from './registrationDecision';
 import { KEYS, store } from './store';
 
 /** Salva o perfil editado (nome/cor) na conta da sessão. */
@@ -47,20 +48,17 @@ export function recordAvatarHistory(url: string): void {
  * nome, gênero, data de nascimento 18+ (idade/faixa antiga sem data
  * não basta mais — a data valida os 18 pela data inteira), país da
  * lista fechada ou foto. Espelha a completude da migração 061
- * (rascunho completa no próximo login); UID 1 é sempre completo,
- * como lá, para nunca trancar o dono fora do app. Conta antiga com
- * idade menor já guardada não é travada de novo pela idade.
+ * (rascunho completa no próximo login). UID 1 NÃO é isento
+ * (correção 2026-12-17): depois do reset, o dono recria/completa o
+ * cadastro como qualquer conta — a isenção antiga fazia ele pular a
+ * tela de cadastro e cair no app com nome vazio. Quem já tem todos
+ * os campos (dono inclusive) não vê a tela. Conta antiga com idade
+ * menor já guardada não é travada de novo pela idade.
  */
 export function isProfileIncomplete(p: Profile): boolean {
-  if (p.uid === '1') return false;
-  if (p.name.trim().length < 2) return true;
-  if (!p.gender) return true;
-  const age = ageFromBirthDate(p.birthDate);
-  if (age == null) return true;
-  if (age < 18 && age !== p.age) return true;
-  if (!isValidCountry(p.country)) return true;
-  if (!p.avatarUrl) return true;
-  return false;
+  return (
+    registrationMissingFields(p, { ageFromBirthDate, isValidCountry }).length > 0
+  );
 }
 
 /**
