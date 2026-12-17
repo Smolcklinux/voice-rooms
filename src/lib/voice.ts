@@ -428,6 +428,30 @@ export class VoiceEngine {
       };
       answerWhenKnown(0);
     });
+    // Reconexão silenciosa (Gabriel, 2026-12-17): queda da sinalização
+    // tenta voltar sozinha com respiro, sem aviso na tela; erro só se
+    // a volta falhar de vez.
+    let reconnectTries = 0;
+    let reconnectTimer: number | null = null;
+    const tryReconnect = () => {
+      if (this.destroyed || !this.peer || this.peer.destroyed || reconnectTimer !== null) return;
+      if (reconnectTries >= 4) {
+        this.cb.onError('Falha de conexão com a sala. Verifique sua internet, saia e entre de novo.');
+        return;
+      }
+      reconnectTries += 1;
+      reconnectTimer = window.setTimeout(() => {
+        reconnectTimer = null;
+        if (this.destroyed || !this.peer || this.peer.destroyed) return;
+        try { this.peer.reconnect(); } catch { /* confere abaixo */ }
+        // Sem evento novo depois da tentativa: tenta de novo ou erra final.
+        window.setTimeout(() => {
+          if (!this.destroyed && this.peer && !this.peer.destroyed && this.peer.disconnected) tryReconnect();
+        }, 3000);
+      }, 800 * reconnectTries);
+    };
+    this.peer.on('disconnected', () => { tryReconnect(); });
+    this.peer.on('open', () => { reconnectTries = 0; });
     this.peer.on('error', (err) => {
       if (err.type === 'unavailable-id') {
         this.cb.onError(this.isHost
@@ -436,7 +460,7 @@ export class VoiceEngine {
       } else if (err.type === 'peer-unavailable') {
         this.cb.onError('Sala não encontrada. Verifique o código e tente de novo.');
       } else if (err.type === 'network' || err.type === 'server-error') {
-        this.cb.onError('Falha de conexão com o servidor de sinalização. Verifique sua internet.');
+        tryReconnect();
       }
     });
 

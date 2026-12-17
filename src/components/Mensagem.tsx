@@ -58,7 +58,7 @@ import { useToast } from '../lib/useToast';
 import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
-import { DmBlockedBanner, DmCallButton, DmSafetyMenuButton } from './DmCallBlock';
+import { DmBlockedBanner, DmSafetyMenuButton } from './DmCallBlock';
 import { DmGiftSceneCard, DmOwnerAntiImitationCard } from './DmGiftOwner';
 import { canonicalUid } from '../lib/staff';
 import { isDmPeerBlocked } from '../lib/dmCallBlock';
@@ -230,6 +230,11 @@ export default function Mensagem({
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   useBackClose(showDeleteConfirm, () => setShowDeleteConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversas');
   const [deleting, setDeleting] = useState(false);
+  // Apagar UMA conversa direto da lista (Gabriel, 2026-12-17): só DM
+  // com pessoa — o canal Fallou Oficial nunca ganha lixeira aqui.
+  const [deleteTarget, setDeleteTarget] = useState<Thread | null>(null);
+  useBackClose(!!deleteTarget, () => setDeleteTarget(null), BACK_PRIORITY.modal, 'confirmar-apagar-conversa-lista');
+  const [deletingTarget, setDeletingTarget] = useState(false);
   // Seguir/deixar de seguir dentro do perfil aberto daqui precisa
   // atualizar as listas (antes elas só recarregavam ao trocar de aba).
   const [followTick, setFollowTick] = useState(0);
@@ -424,6 +429,21 @@ export default function Mensagem({
     setFollowTick((t) => t + 1);
   };
 
+  /** Apagar só a conversa escolhida na lista (nunca o Oficial). */
+  const confirmDeleteTarget = async () => {
+    if (deletingTarget || !deleteTarget || deleteTarget.kind !== 'dm' || !deleteTarget.contact) return;
+    setDeletingTarget(true);
+    let ok = false;
+    try {
+      ok = await deleteDmWith(profile.uid, deleteTarget.contact.uid);
+    } finally {
+      setDeletingTarget(false);
+    }
+    if (!ok) return; // toast do evento explica; modal fica
+    setDeleteTarget(null);
+    setFollowTick((t) => t + 1);
+  };
+
   // DM pedida pelo botão "Mandar mensagem" do perfil: abre a conversa com
   // a pessoa (cria a thread na hora quando ainda não há mensagens).
   useEffect(() => {
@@ -546,7 +566,7 @@ export default function Mensagem({
           >
             <p className="text-base font-semibold text-paper">Excluir todas as conversas?</p>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
-              Isso apaga as mensagens para você e para a outra pessoa. Não dá para desfazer.
+              Isso apaga as conversas com pessoas, para você e para a outra pessoa. O canal Fallou Oficial fica. Não dá para desfazer.
             </p>
             <div className="mt-4 flex gap-2">
               <button
@@ -561,6 +581,23 @@ export default function Mensagem({
                 className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50"
               >
                 {deleting ? 'Excluindo...' : 'Excluir todas'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {deleteTarget && deleteTarget.kind === 'dm' && deleteTarget.contact && (
+        <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 px-4 pb-6" onClick={() => setDeleteTarget(null)}>
+          <div className="ux-pop w-full max-w-sm rounded-2xl bg-ink p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
+            <p className="text-base font-semibold text-paper">Apagar esta conversa?</p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/80">
+              Isso apaga as mensagens com {deleteTarget.title} para você e para a outra pessoa. Não dá para desfazer.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setDeleteTarget(null)} className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95">Cancelar</button>
+              <button onClick={() => void confirmDeleteTarget()} disabled={deletingTarget} className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50">
+                {deletingTarget ? 'Apagando...' : 'Apagar conversa'}
               </button>
             </div>
           </div>
@@ -734,6 +771,17 @@ export default function Mensagem({
                   <span className="ux-badge-pulse flex h-6 min-w-6 items-center justify-center rounded-full bg-neonemerald px-1.5 text-xs font-bold text-ink">
                     {unread[t.key]}
                   </span>
+                )}
+                {t.kind === 'dm' && t.contact && (
+                  <button
+                    onClick={() => setDeleteTarget(t)}
+                    data-testid={`msg-delete-${t.contact.uid}`}
+                    className="flex h-11 w-11 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-red-500/15 active:text-red-300"
+                    aria-label={`Apagar conversa com ${t.title}`}
+                    title="Apagar conversa"
+                  >
+                    <Icon name="trash" size={18} />
+                  </button>
                 )}
                 {t.kind === 'room' && t.room && (
                   <button
@@ -1072,7 +1120,7 @@ function ThreadView({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Nota de chamada (item 8) gravada enquanto a DM está aberta: recarrega.
+  // DM aberta recarrega quando chega mensagem nova.
   useEffect(() => {
     if (thread.kind !== 'dm' || !thread.contact) return;
     const uid = thread.contact.uid;
@@ -1346,14 +1394,9 @@ function ThreadView({
               )}
             </span>
           </button>
-          {/* INTEGRAÇÃO (dev chamada/bloqueio): o botão de ligação 1 a 1
-              atual fica aqui; menu bloquear/denunciar entra ao lado dele
-              (nunca no canal oficial, nunca contra o UID 1). Nao
-              duplicar chamada em outro ponto do cabeçalho. */}
-          {/* Ligação 1 a 1 (item 8): só na DM — na sala a voz é do palco. */}
+          {/* Fallou não tem chamadas: cabeçalho da DM só tem opções de segurança. */}
           {thread.kind === 'dm' && thread.contact && (
             <>
-              <DmCallButton myUid={profile.uid} peer={thread.contact} blocked={peerBlocked} onNotice={setDmNotice} />
               <DmSafetyMenuButton myUid={profile.uid} peer={thread.contact} blocked={peerBlocked} onBlockedChange={setPeerBlocked} onNotice={setDmNotice} onOpenProfile={() => thread.contact && onOpenUser(thread.contact)} onDeleteConversation={() => setShowDeleteOneConfirm(true)} />
             </>
           )}

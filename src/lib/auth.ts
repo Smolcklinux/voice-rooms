@@ -806,8 +806,10 @@ async function createEmailAccountOnce(
         },
       };
       saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
-      mirrorTermsAcceptance(next);
       const syncedFields = await syncProfileFields(next.profile);
+      // Termos DEPOIS da linha existir: antes eram 0 linhas sem erro e
+      // a conta ficava invisível no Planeta pelo filtro de completude.
+      mirrorTermsAcceptance(next);
       if (!syncedFields.ok) next.authWarning = syncedFields.error;
       return next;
     }
@@ -1144,6 +1146,7 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     // register_profile (061) só completa o cadastro com os termos;
     // sem a versão aceita a conta nasce rascunho no servidor novo.
     termsVersion: account.termsVersion,
+    termsAcceptedAt: account.termsAcceptedAt,
   });
   if (!ensured || 'error' in ensured) {
     // ensureProfile não finge mais sucesso: null com nuvem configurada
@@ -1185,7 +1188,7 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
  * Supabase existir, ou offline). Devolve o perfil corrigido quando o UID
  * mudou, ou null quando nada mudou / sem Supabase / sem rede.
  */
-export async function syncSessionProfileToCloud(profile: Profile): Promise<Profile | null> {
+async function syncSessionProfileToCloudInner(profile: Profile): Promise<Profile | null> {
   const account = listAccounts().find((a) => a.uid === profile.uid);
   if (!account) return null;
   // Cadastro incompleto (Google ainda no Complete seu cadastro/teste)
@@ -1227,6 +1230,31 @@ export async function syncSessionProfileToCloud(profile: Profile): Promise<Profi
     }
   }
   return next.uid !== profile.uid ? next.profile : null;
+}
+
+const sessionSyncInFlight = new Map<string, Promise<Profile | null>>();
+const sessionSyncLastAt = new Map<string, number>();
+
+/**
+ * Boot e Planeta pedem o mesmo sync: uma escrita só por vez e no
+ * máximo 1x a cada 30s por conta (retry manual força). Sem isto,
+ * abrir o app disparava dois INSERT/UPDATE iguais em paralelo.
+ */
+export function syncSessionProfileToCloud(
+  profile: Profile,
+  opts?: { force?: boolean },
+): Promise<Profile | null> {
+  const running = sessionSyncInFlight.get(profile.uid);
+  if (running) return running;
+  if (!opts?.force && Date.now() - (sessionSyncLastAt.get(profile.uid) ?? 0) < 30000) {
+    return Promise.resolve(null);
+  }
+  const run = syncSessionProfileToCloudInner(profile).finally(() => {
+    sessionSyncInFlight.delete(profile.uid);
+    sessionSyncLastAt.set(profile.uid, Date.now());
+  });
+  sessionSyncInFlight.set(profile.uid, run);
+  return run;
 }
 
 /**

@@ -28,7 +28,6 @@ import {
   loadReceivedGifts,
   loadWallet,
   recordGiftSent,
-  recordVisit,
   spendCrystals,
   toggleMomentLike,
   unblockUser,
@@ -53,88 +52,44 @@ import { RoomCover } from './RoomCover';
 import { AdminBadges, SealBadge } from './AdminBadge';
 import { FallouStarBadge } from './InvitePanel';
 import { CountryFlag } from './CountryFlag';
-import CurrencyIcon from './CurrencyIcon';
 import ProfileMenu from './ProfileMenu';
 import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
 import Pet, { PET_AURAS } from './Pet';
 import '../perfil-palco.css';
 
-// Loja de presentes, carteira e família carregam ao abrir (toque não
-// parece morto: Suspense mostra espera visível).
+// Loja de presentes e família carregam ao abrir (toque não parece
+// morto: Suspense mostra espera visível). Carteira fica só na aba Eu
+// (Gabriel, 2026-12-17) — o perfil não mostra saldo nem abre carteira.
 const GiftShopSheet = lazy(() => import('./GiftShopSheet'));
-const WalletPanel = lazy(() => import('./WalletPanel'));
 const FamilyPanel = lazy(() =>
   import('./EuPanels').then((m) => ({ default: m.FamilyPanel })),
 );
 
-/**
- * Tag livre não vira selo reservado (check-up 2026-12-16, M5): "Oficial",
- * "Admin", "SVIP", "Staff", "Moderador" e variações (caixa, acento,
- * separador, número no fim, "Super Admin", "Fallou Oficial") são
- * recusadas ao salvar e filtradas ao exibir — selo de equipe só pelo UID.
- */
-const RESERVED_TAG_WORDS = new Set([
-  'oficial',
-  'admin',
-  'administrador',
-  'administradora',
-  'staff',
-  'moderador',
-  'moderadora',
-  'svip',
-  'superadmin',
-  'supermoderador',
-  'fallouoficial',
-  'oficialfallou',
-]);
+type ProfileTier = 'dono' | 'super' | 'equipe' | 'comum';
 
-function isReservedTag(tag: string): boolean {
-  const plain = tag
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-  const words = plain.split(/[^a-z0-9]+/).filter(Boolean);
-  if (words.some((w) => RESERVED_TAG_WORDS.has(w))) return true;
-  const compact = words.join('');
-  if (RESERVED_TAG_WORDS.has(compact)) return true;
-  // Variação com número colado ("admin123", "oficial1", "svip4").
-  const base = compact.replace(/\d+$/, '');
-  return base !== compact && RESERVED_TAG_WORDS.has(base);
-}
-
-function visibleTags(tags: string[] | undefined): string[] {
-  return (tags ?? []).filter((t) => !isReservedTag(t));
-}
-
-function timeAgo(at: number): string {
-  const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
-  if (s < 60) return 'agora';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h} h`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d} d`;
-  return new Date(at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-}
-
-/** Foto exibível: nuvem do app/Google (safeImageUrl) ou prévia local
- * blob: deste aparelho. URL crua de terceiro nunca carrega. */
-function shownPhoto(url: string | undefined): string | undefined {
-  if (url?.startsWith('blob:')) return url;
-  return safeImageUrl(url);
-}
-
-type Tier = 'dono' | 'super' | 'equipe' | 'comum';
-
-/** Hierarquia do servidor pelo UID canônico — nunca por nome/bio/item. */
-function tierForUid(uid: string): Tier {
+function tierForUid(uid: string): ProfileTier {
   const n = canonicalUid(uid);
   if (n === 1) return 'dono';
   if (n === 2 || n === 3) return 'super';
   if (n !== null && n >= 4 && n <= 50) return 'equipe';
   return 'comum';
+}
+
+function shownPhoto(url: string | undefined | null): string | undefined {
+  return safeImageUrl(url) ?? undefined;
+}
+
+function timeAgo(at: number): string {
+  const diff = Date.now() - at;
+  const min = Math.floor(diff / 60000);
+  if (min < 1) return 'agora';
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 24) return `${h} h`;
+  const d = Math.floor(h / 24);
+  if (d < 30) return `${d} d`;
+  return new Date(at).toLocaleDateString('pt-BR');
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -164,17 +119,17 @@ async function copyText(text: string): Promise<boolean> {
  * oficial grande como marca e presença legível, foto real preenchendo
  * com a moldura em volta sem cobrir o rosto (sem pet duplicado sobre
  * a foto), nome+UID, chips (bandeirinha desenhada, idade/oculta,
- * gênero travado, nível rotulado), bio que colapsa sem buraco,
- * ações nomeadas Seguir/Conversar/Presentear (próprio: Editar/
- * Compartilhar + carteira cristais e ouro), sala ao vivo com Entrar
+ * gênero travado), bio que colapsa sem buraco,
+ * ações nomeadas Seguir/Denunciar (próprio: Editar/Compartilhar;
+ * carteira só na aba Eu), sala ao vivo com Entrar
  * pelo portão do App (privada não vaza, com senha não mostra
- * ocupantes), nível+medalhas merecidas, vitrine Conquistas ×
- * Presentes pintados e nomeados (nunca ×0), família/momentos com
+ * ocupantes), nível com progresso dentro, conquistas/momentos,
+ * presentes recentes, família se tiver e medalhas mais abaixo, com
  * respiro final, hierarquia UID 1 > 2/3 > staff > comum com selo
  * real do Gemini na faixa e banido todo cinza
  * só com Voltar. Tudo funcional entre aparelhos: seguir, DM real,
- * presente pelo servidor, entrar, editar, compartilhar, carteira,
- * família, momentos, denunciar/bloquear — erro sempre visível.
+ * presente pelo servidor, entrar, editar, compartilhar, família,
+ * momentos, denunciar/bloquear — erro sempre visível.
  */
 export default function UserProfile({
   contact,
@@ -193,7 +148,7 @@ export default function UserProfile({
   onBlockChange?: (uid?: string) => void;
   /** Quando presente, "Entrar na sala" usa o portão do App (senha/ban/lista negra). Sem ele, o perfil pede a entrada ao App pelo evento fallou:join-room — o mesmo portão. */
   onJoinRoom?: (room: RoomInfo) => void;
-  /** Só para o próprio perfil: chamado quando o dono edita nome, capa, bio, tags ou avatar. */
+  /** Só para o próprio perfil: chamado quando o dono edita nome, capa, bio ou avatar. */
   onProfileChange?: (p: Profile) => void;
 }) {
   const [person, setPerson] = useState<Contact>(contact);
@@ -222,17 +177,20 @@ export default function UserProfile({
   const [coverIdx, setCoverIdx] = useState(0);
   const [editingCover, setEditingCover] = useState(false);
   const [uploadingCover, setUploadingCover] = useState(false);
+  // Prévia imediata da foto escolhida (object URL local) + erro fixo
+  // na tela: escolher a capa nunca mais parece travado em
+  // "Enviando..." sem mudar nada (Gabriel, 2026-12-17).
+  const [coverPreview, setCoverPreview] = useState('');
+  const [coverError, setCoverError] = useState('');
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [editingBio, setEditingBio] = useState(false);
   const [bioDraft, setBioDraft] = useState('');
   const [bioExpanded, setBioExpanded] = useState(false);
-  const [newTag, setNewTag] = useState('');
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [showPhotoSource, setShowPhotoSource] = useState(false);
   const [showGiftShop, setShowGiftShop] = useState(false);
-  const [showWallet, setShowWallet] = useState(false);
   const [showFamily, setShowFamily] = useState(false);
   const [walletTick, setWalletTick] = useState(0);
   const [banned, setBanned] = useState<boolean>(
@@ -376,7 +334,6 @@ export default function UserProfile({
 
   useEffect(() => {
     let alive = true;
-    if (!isMe) recordVisit(contact.uid, me);
     void refreshSocial();
     // Banimento conferido no servidor ao abrir (o contato em cache
     // pode estar velho); UID 1 nunca está banido (getBanStatus).
@@ -402,13 +359,13 @@ export default function UserProfile({
       }
       setLoaded(true);
     })();
-    if (isMe) { void loadGifts(); void loadRoom(); }
+    void loadGifts(); void loadRoom();
     // Sem precisar recarregar: voltar para a aba relê perfil,
-    // contagens, presentes e sala; carteira acompanha o evento.
+    // contagens, presentes e sala; nível acompanha o evento da carteira.
     const onVisible = () => {
       if (!document.hidden) {
         void refreshSocial();
-        if (isMe) { void loadGifts(); void loadRoom(); }
+        void loadGifts(); void loadRoom();
       }
     };
     const onWallet = () => setWalletTick((t) => t + 1);
@@ -445,7 +402,7 @@ export default function UserProfile({
   const genderLabel = GENDER_OPTIONS.find((g) => g.value === person.gender)?.label;
   const petDef = PETS.find((p) => p.id === shownPetId);
   const displayName = (getRemark(contact.uid) ?? person.name).trim() || 'Usuário';
-  const family = isMe ? loadFamily() : null;
+  const family = isMe ? loadFamily() : (person.familyName?.trim() ? { name: person.familyName.trim(), createdAt: 0 } : null);
 
   // Moldura exibida conferida (C1): Oficial só no UID 1, Constelação
   // do baú só a do pet da pessoa, vencida não aparece.
@@ -675,65 +632,67 @@ export default function UserProfile({
     setEditingBio(false);
   };
 
-  const addTag = () => {
-    const tag = newTag.trim().slice(0, 20);
-    if (!tag) return;
-    if (isReservedTag(tag)) {
-      showToast('Essa tag é reservada para a equipe do Fallou. Escolha outra.');
-      return;
-    }
-    const tags = visibleTags(me.tags);
-    if (tags.some((t) => t.toLowerCase() === tag.toLowerCase())) {
-      setNewTag('');
-      return;
-    }
-    if (tags.length >= 6) {
-      showToast('No máximo 6 tags.');
-      return;
-    }
-    tags.push(tag);
-    saveMyProfile({ ...me, tags });
-    setNewTag('');
-  };
-
-  const removeTag = (tag: string) => {
-    saveMyProfile({ ...me, tags: visibleTags(me.tags).filter((t) => t !== tag) });
-  };
-
   const onCoverFile = async (file: File | undefined) => {
-    if (!file || !isMe) return;
+    if (!file || !isMe || uploadingCover) return;
     if (covers.length >= 3) {
+      setCoverError('No máximo 3 fotos de capa. Remova uma para trocar.');
       showToast('No máximo 3 fotos de capa.');
       return;
     }
+    // Prévia na hora, no palco e na miniatura, antes de qualquer
+    // rede: a pessoa vê a foto que escolheu enquanto sobe.
+    let preview = '';
+    try {
+      preview = URL.createObjectURL(file);
+    } catch {
+      preview = '';
+    }
+    setCoverPreview(preview);
+    setCoverError('');
     setUploadingCover(true);
-    const result = await uploadImageDetailed(file).catch(
-      () => ({ ok: false as const, reason: 'network' as const, detail: undefined }),
-    );
-    setUploadingCover(false);
-    if (!result.ok) {
-      showToast(uploadFailureMessage(result.reason, result.detail));
-      return;
+    try {
+      const result = await uploadImageDetailed(file, 'cover').catch(
+        () => ({ ok: false as const, reason: 'network' as const, detail: undefined }),
+      );
+      if (!result.ok) {
+        const message = uploadFailureMessage(result.reason, result.detail);
+        setCoverError(`${message} Toque em Adicionar para tentar de novo.`);
+        showToast(message);
+        return;
+      }
+      const safeCover = safeImageUrl(result.url);
+      if (!safeCover) {
+        const message = 'Não consegui validar a foto de capa enviada. Tente outra foto.';
+        setCoverError(message);
+        showToast(message);
+        return;
+      }
+      const current = coversRef.current;
+      if (current.length >= 3) {
+        setCoverError('No máximo 3 fotos de capa. Remova uma para trocar.');
+        showToast('No máximo 3 fotos de capa.');
+        return;
+      }
+      const next = [...current, safeCover];
+      saveMyProfile({ ...meRef.current, coverPhotos: next }, 'Foto de capa adicionada');
+      setCoverIdx(next.length - 1);
+    } catch {
+      const message = 'Não consegui trocar a foto de capa agora. Toque em Adicionar para tentar de novo.';
+      setCoverError(message);
+      showToast(message);
+    } finally {
+      // Aconteça o que acontecer, o botão sai do "Enviando...".
+      setUploadingCover(false);
+      setCoverPreview('');
+      if (preview) URL.revokeObjectURL(preview);
     }
-    const safeCover = safeImageUrl(result.url);
-    if (!safeCover) {
-      showToast('Não consegui validar a foto de capa enviada. Tente outra foto.');
-      return;
-    }
-    const current = coversRef.current;
-    if (current.length >= 3) {
-      showToast('No máximo 3 fotos de capa.');
-      return;
-    }
-    const next = [...current, safeCover];
-    saveMyProfile({ ...meRef.current, coverPhotos: next }, 'Foto de capa adicionada');
-    setCoverIdx(next.length - 1);
   };
 
   const removeCover = (idx: number) => {
     const next = covers.filter((_, i) => i !== idx);
     saveMyProfile({ ...me, coverPhotos: next });
     setCoverIdx(0);
+    setCoverError('');
   };
 
   /* ---------- derivados honestos (só dado real, nada inventado) ---------- */
@@ -814,6 +773,9 @@ export default function UserProfile({
     return [...map.values()].sort((a, b) => b.total - a.total || b.count - a.count);
   }, [gifts]);
   const giftsTotal = giftAgg.reduce((a, g) => a + g.total, 0);
+  // Presentes recebidos recentes: os últimos de verdade, do mais
+  // novo para o mais antigo (Gabriel, 2026-12-17).
+  const recentGifts = useMemo(() => [...gifts].sort((a, b) => b.at - a.at), [gifts]);
   // Carisma: nível pelo valor dos presentes recebidos já carregados
   // (mesma escala da Riqueza). Limite honesto: a lista carregada tem
   // teto (nuvem: últimos 50; próprio: espelho local + nuvem), então
@@ -949,8 +911,17 @@ export default function UserProfile({
           className={`perfil-palco ${tier === 'dono' ? 'perfil-palco-dono' : ''} px-4 pb-4 pt-5`}
           data-testid="userprofile-stage"
         >
-          {isMe && cover && <img src={safeImageUrl(cover)} alt="" aria-hidden className="perfil-palco-capa" />}
-          {isMe && cover && <span className="perfil-palco-veu" aria-hidden />}
+          {((isMe && coverPreview) || cover) && (
+            <img
+              src={(isMe && coverPreview) || safeImageUrl(cover as string)}
+              alt=""
+              aria-hidden
+              onError={() => coverPreview && setCoverPreview('')}
+              className="perfil-palco-capa"
+              data-testid="userprofile-cover-blur"
+            />
+          )}
+          {((isMe && coverPreview) || cover) && <span className="perfil-palco-veu" aria-hidden />}
           <div className="relative flex items-end justify-between gap-2">
             <div className="flex min-w-0 flex-1 flex-col items-center">
               <button
@@ -979,7 +950,7 @@ export default function UserProfile({
                   </span>
                 )}
               </button>
-              {isMe && presenceView && (
+              {presenceView && (
                 <p
                   className="mt-3 inline-flex min-h-[32px] items-center gap-2 whitespace-nowrap rounded-full bg-ink/70 px-3 py-1 text-[11px] font-semibold text-paper ring-1 ring-paper/20"
                   data-testid="userprofile-presence"
@@ -989,7 +960,7 @@ export default function UserProfile({
                 </p>
               )}
             </div>
-            {isMe && petDef && (
+            {petDef && (
               <div className="flex shrink-0 flex-col items-center" data-testid="userprofile-pet">
                 <Pet
                   size={104}
@@ -1005,7 +976,7 @@ export default function UserProfile({
               </div>
             )}
           </div>
-          {isMe && (covers.length > 1 || isMe) && (
+          {(covers.length > 1 || isMe) && (
             <div className="relative mt-3 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1">
                 {covers.length > 1 &&
@@ -1044,6 +1015,14 @@ export default function UserProfile({
                   </button>
                 </div>
               ))}
+              {coverPreview && (
+                <div className="relative h-14 w-14 overflow-hidden rounded-xl ring-2 ring-brand">
+                  <img src={coverPreview} alt="Foto de capa escolhida, enviando" onError={() => setCoverPreview('')} className="h-full w-full object-cover" />
+                  <span className="absolute inset-x-0 bottom-0 bg-black/70 py-0.5 text-center text-[10px] font-semibold text-paper">
+                    Enviando...
+                  </span>
+                </div>
+              )}
               {covers.length < 3 && (
                 <button
                   onClick={() => fileRef.current?.click()}
@@ -1058,6 +1037,14 @@ export default function UserProfile({
                 </button>
               )}
             </div>
+          )}
+          {isMe && coverError && (
+            <p
+              role="alert"
+              className="relative mt-2 rounded-xl bg-red-500/15 px-3 py-2 text-xs font-medium text-red-200 ring-1 ring-red-400/40"
+            >
+              {coverError}
+            </p>
           )}
           <input
             ref={fileRef}
@@ -1130,7 +1117,7 @@ export default function UserProfile({
               />
             </p>
           )}
-          {staffTag && tier === 'comum' && (
+          {isMe && staffTag && tier === 'comum' && (
             <span className={`${staffTag.tagClass} mt-3 inline-flex items-center rounded-full px-3 py-1 text-[11px] font-semibold uppercase tracking-wide text-white`}>
               <Icon name={staffTag.medal} size={11} className="mr-1 shrink-0" />
               {staffTag.label}
@@ -1147,7 +1134,7 @@ export default function UserProfile({
 
           {/* chips: bandeirinha desenhada, idade/oculta, gênero
               travado, nível rotulado, equipe menor */}
-          {isMe && (<div className="mt-3 flex flex-wrap items-center justify-center gap-1.5" data-testid="userprofile-chips">
+          <div className="mt-3 flex flex-wrap items-center justify-center gap-1.5" data-testid="userprofile-chips">
             {shownCountry && (
               <span className="perfil-chip">
                 <CountryFlag country={shownCountry} size={24} />
@@ -1173,31 +1160,11 @@ export default function UserProfile({
                 <Icon name="lock" size={12} aria-label="travado" />
               </span>
             )}
-            <span className="perfil-chip" title="Nível Social: sobe com a sua participação no Fallou">
-              <Icon name="star" size={13} />
-              Nível Social {xpKnown ? level.level : '—'}
-            </span>
-            <span
-              className="perfil-chip"
-              title={wealth ? 'Riqueza: presentes que você enviou' : 'Riqueza: só a própria pessoa vê a dela'}
-              data-testid="userprofile-wealth-chip"
-            >
-              <Icon name="gem" size={13} />
-              Riqueza {wealth ? `nível ${wealth.level}` : '—'}
-            </span>
-            <span
-              className="perfil-chip"
-              title="Carisma: presentes recebidos"
-              data-testid="userprofile-charisma-chip"
-            >
-              <Icon name="heart" size={13} />
-              Carisma {charisma ? `nível ${charisma.level}` : '—'}
-            </span>
-            {follower && !following && <span className="perfil-chip">Segue você</span>}
-          </div>)}
+            {!isMe && follower && !following && <span className="perfil-chip">Segue você</span>}
+          </div>
 
           {/* bio que colapsa sem buraco */}
-          {isMe && person.bio?.trim() ? (
+          {person.bio?.trim() ? (
             <div className="mt-3 max-w-md">
               <p className={`whitespace-pre-wrap break-words text-sm leading-relaxed text-mist ${bioExpanded ? '' : 'line-clamp-3'}`}>
                 {person.bio}
@@ -1226,7 +1193,7 @@ export default function UserProfile({
         </div>
 
         {/* ---------- estatísticas ---------- */}
-        {isMe && (<div className="mt-5 grid grid-cols-3 gap-2 text-center">
+        <div className="mt-5 grid grid-cols-3 gap-2 text-center" data-testid="userprofile-stats">
           <div className="perfil-cartao px-2 py-3">
             <p className="text-lg font-bold text-paper">
               {counts ? counts.followers.toLocaleString('pt-BR') : '—'}
@@ -1252,8 +1219,7 @@ export default function UserProfile({
             <p className="mt-0.5 text-xs font-medium text-faint">{isMe ? 'Amigos' : 'Presentes'}</p>
           </div>
         </div>
-        )}
-        {isMe && countsError && !counts && (
+        {countsError && !counts && (
           <p className="mt-2 text-center text-xs text-faint/70">
             Não foi possível carregar seguidores agora.{' '}
             <button onClick={() => void refreshSocial()} className="min-h-[44px] px-1 font-semibold text-[#c4b5fd]">
@@ -1327,35 +1293,11 @@ export default function UserProfile({
                 Compartilhar
               </button>
             </div>
-            {/* carteira: cristais E ouro, abre a carteira real */}
-            <button
-              onClick={() => setShowWallet(true)}
-              data-testid="userprofile-wallet-btn"
-              className="perfil-cartao mt-2 flex min-h-[56px] w-full items-center gap-3 p-3 text-left active:scale-[0.99]"
-            >
-              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-mist">
-                <Icon name="wallet" size={20} />
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block text-sm font-semibold text-paper">Minha carteira</span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm text-faint">
-                  <span className="inline-flex items-center gap-1">
-                    <CurrencyIcon kind="crystal" size={16} />
-                    {wallet.crystals.toLocaleString('pt-BR')} cristais
-                  </span>
-                  <span className="inline-flex items-center gap-1">
-                    <CurrencyIcon kind="gold" size={16} />
-                    {wallet.gold.toLocaleString('pt-BR')} ouros
-                  </span>
-                </span>
-              </span>
-              <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
-            </button>
           </>
         )}
 
         {/* ---------- sala ao vivo ---------- */}
-        {isMe && room ? (
+        {room ? (
           <section
             className="mt-4 overflow-hidden rounded-[20px] bg-voicecyan/10 ring-1 ring-voicecyan/40"
             data-testid="userprofile-room-card"
@@ -1395,26 +1337,24 @@ export default function UserProfile({
               {room.hasPassword && !isMe && !isAppOwner(me.uid) ? 'Entrar com senha' : 'Entrar na sala'}
             </button>
           </section>
-        ) : isMe && roomCheck === 'error' ? (
+        ) : roomCheck === 'error' ? (
           <p className="mt-4 text-center text-sm text-faint/80">
             Não foi possível verificar a sala agora.{' '}
             <button onClick={() => void loadRoom()} className="min-h-[44px] px-1 font-semibold text-[#c4b5fd]">
               Tentar de novo
             </button>
           </p>
-        ) : isMe && roomCheck === 'loading' ? (
+        ) : roomCheck === 'loading' ? (
           <p className="mt-4 text-center text-sm text-faint/70">Procurando a sala...</p>
         ) : null}
 
         {/* ---------- abas Perfil / Momentos ---------- */}
         <div className="mt-6 flex gap-1 border-b border-paper/10" role="tablist" aria-label="Seções do perfil">
           {(
-            (isMe
-              ? [
+            ([
                   { id: 'profile', label: 'Perfil' },
                   { id: 'moments', label: `Momentos · ${moments.length}` },
-                ]
-              : [{ id: 'moments', label: `Momentos · ${moments.length}` }]) as { id: 'profile' | 'moments'; label: string }[]
+                ]) as { id: 'profile' | 'moments'; label: string }[]
           ).map((t) => (
             <button
               key={t.id}
@@ -1431,7 +1371,7 @@ export default function UserProfile({
           ))}
         </div>
 
-        {!isMe || subTab === 'moments' ? (
+        {subTab === 'moments' ? (
           <div className="space-y-4 pt-4">
             {!loaded && <p className="py-8 text-center text-sm text-faint/80">Carregando momentos...</p>}
             {loaded && moments.length === 0 && (
@@ -1513,28 +1453,9 @@ export default function UserProfile({
           </div>
         ) : (
           <div className="pt-4">
-            {/* novato: primeiros passos */}
-            {isNovato && (
-              <section className="perfil-cartao p-4" data-testid="userprofile-first-steps">
-                <p className="flex items-center justify-between text-sm font-bold text-paper">
-                  Primeiros passos
-                  <span className="text-xs font-semibold text-faint">{stepsDone} de 3</span>
-                </p>
-                <ul className="mt-2 space-y-1">
-                  {firstSteps.map((s) => (
-                    <li key={s.label} className="flex min-h-[36px] items-center gap-2 text-sm">
-                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${s.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>
-                        <Icon name={s.done ? 'check' : 'plus'} size={13} />
-                      </span>
-                      <span className={s.done ? 'font-medium text-paper' : 'text-faint/85'}>{s.label}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            )}
-
-            {/* nível + medalhas merecidas num cartão (Cartão Quieto) */}
-            <section className={`perfil-cartao p-4 ${isNovato ? 'mt-3' : ''}`} data-testid="userprofile-level-card">
+            {/* nível: progresso, riqueza, carisma, CP e primeiros passos
+                tudo dentro deste cartão — nada solto (Gabriel, 2026-12-17) */}
+            <section className="perfil-cartao p-4" data-testid="userprofile-level-card">
               <div className="flex items-center gap-3">
                 <span className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-2xl bg-brand/20 ring-1 ring-brand/40">
                   <span className="text-[9px] font-bold uppercase tracking-wider text-[#c4b5fd]">Nível</span>
@@ -1542,7 +1463,7 @@ export default function UserProfile({
                 </span>
                 <div className="min-w-0 flex-1">
                   <p className="flex items-baseline justify-between gap-2 text-sm font-bold text-paper">
-                    Progresso no Fallou
+                    Nível Social
                     <span className="shrink-0 text-xs font-semibold text-faint">
                       {xpKnown ? `Nível ${level.level} → ${level.level + 1}` : 'Carregando...'}
                     </span>
@@ -1560,7 +1481,7 @@ export default function UserProfile({
                   Riqueza = enviados (só a própria); Carisma =
                   recebidos carregados (teto dito quando 50+). */}
               <div className="mt-3 grid grid-cols-2 gap-2" data-testid="userprofile-wealth-charisma">
-                <div className="rounded-2xl bg-paper/5 px-3 py-2.5 ring-1 ring-paper/10">
+                <div className="rounded-2xl bg-paper/5 px-3 py-2.5 ring-1 ring-paper/10" data-testid="userprofile-wealth-chip">
                   <p className="flex items-center gap-1.5 text-xs font-bold text-paper">
                     <Icon name="gem" size={13} />
                     Riqueza {wealth ? `nível ${wealth.level}` : '—'}
@@ -1571,7 +1492,7 @@ export default function UserProfile({
                       : 'Presentes que enviou — só a própria pessoa vê'}
                   </p>
                 </div>
-                <div className="rounded-2xl bg-paper/5 px-3 py-2.5 ring-1 ring-paper/10">
+                <div className="rounded-2xl bg-paper/5 px-3 py-2.5 ring-1 ring-paper/10" data-testid="userprofile-charisma-chip">
                   <p className="flex items-center gap-1.5 text-xs font-bold text-paper">
                     <Icon name="heart" size={13} />
                     Carisma {charisma ? `nível ${charisma.level}` : '—'}
@@ -1609,26 +1530,36 @@ export default function UserProfile({
                   )}
                 </p>
               )}
-              {medals.length > 0 ? (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {medals.map((m) => (
-                    <span key={m.name} className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full bg-amber-400/10 px-2.5 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/35">
-                      <Icon name={m.icon} size={13} />
-                      {m.name}
-                    </span>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-3 text-xs leading-relaxed text-faint/75">
-                  Ainda sem medalhas — elas aparecem aqui quando forem conquistadas de verdade.
+            {/* primeiros passos dentro do nível, não soltos */}
+            {isNovato && (
+              <div className="mt-3 border-t border-paper/10 pt-3" data-testid="userprofile-first-steps">
+                <p className="flex items-center justify-between text-sm font-bold text-paper">
+                  Primeiros passos
+                  <span className="text-xs font-semibold text-faint">{stepsDone} de 3</span>
                 </p>
-              )}
+                <ul className="mt-2 space-y-1">
+                  {firstSteps.map((s) => (
+                    <li key={s.label} className="flex min-h-[36px] items-center gap-2 text-sm">
+                      <span className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full ${s.done ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>
+                        <Icon name={s.done ? 'check' : 'plus'} size={13} />
+                      </span>
+                      <span className={s.done ? 'font-medium text-paper' : 'text-faint/85'}>{s.label}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
             </section>
 
-            {/* vitrine em duas colunas: Conquistas × Presentes */}
+
+            {/* conquistas × momentos */}
             <div className="mt-3 grid grid-cols-2 items-start gap-3">
               <section className="perfil-cartao min-w-0 p-3.5" data-testid="userprofile-conquistas">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-faint">Conquistas</h2>
+                <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-faint">
+                  <Icon name="trophy" size={15} className="text-[#c4b5fd]" />
+                  Conquistas
+                </h2>
                 {official.length > 0 ? (
                   <ul className="mt-2.5 space-y-3">
                     {official.map((o) => (
@@ -1641,17 +1572,6 @@ export default function UserProfile({
                       </li>
                     ))}
                   </ul>
-                ) : medals.length > 0 ? (
-                  <ul className="mt-2.5 space-y-2.5">
-                    {medals.map((m) => (
-                      <li key={m.name} className="flex min-w-0 items-center gap-2 text-sm font-semibold text-paper">
-                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-amber-400/10 text-amber-200 ring-1 ring-amber-400/35">
-                          <Icon name={m.icon} size={15} />
-                        </span>
-                        <span className="min-w-0 leading-snug">{m.name}</span>
-                      </li>
-                    ))}
-                  </ul>
                 ) : (
                   <p className="mt-2.5 text-xs leading-relaxed text-faint/80">
                     Nenhuma conquista ainda. Conquista oficial só vem do painel do Fallou — não se compra.
@@ -1659,114 +1579,12 @@ export default function UserProfile({
                 )}
               </section>
 
-              <section className="perfil-cartao min-w-0 p-3.5" data-testid="userprofile-gifts">
-                <h2 className="flex items-baseline justify-between gap-1 text-xs font-bold uppercase tracking-wider text-faint">
-                  Presentes
-                  {giftAgg.length > 4 && (
-                    <button
-                      onClick={() => setShowAllGifts((v) => !v)}
-                      className="min-h-[44px] shrink-0 px-1 text-xs font-bold normal-case tracking-normal text-[#c4b5fd]"
-                    >
-                      {showAllGifts ? 'Ver menos' : 'Ver todos'}
-                    </button>
-                  )}
-                </h2>
-                {giftsState === 'loading' ? (
-                  <p className="mt-2.5 text-xs text-faint/80">Carregando presentes...</p>
-                ) : giftsState === 'error' ? (
-                  <p className="mt-2.5 text-xs leading-relaxed text-faint/85">
-                    Não consegui carregar os presentes agora.{' '}
-                    <button onClick={() => void loadGifts()} className="min-h-[44px] px-1 font-bold text-[#c4b5fd]">
-                      Tentar de novo
-                    </button>
-                  </p>
-                ) : giftAgg.length === 0 ? (
-                  <div className="mt-2">
-                    <p className="text-xs leading-relaxed text-faint/85">
-                      {isMe
-                        ? 'Nenhum presente recebido ainda. Quando alguém te presentear, aparece aqui com nome e contagem.'
-                        : `Nenhum presente recebido ainda. Seja a primeira pessoa a presentear ${person.name}.`}
-                    </p>
-                    {!isMe && !blocked && (
-                      <button
-                        onClick={() => setShowGiftShop(true)}
-                        className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-voicecyan/15 px-2 text-xs font-bold text-[#67e8f9] ring-1 ring-voicecyan/50 active:scale-95"
-                      >
-                        <Icon name="gift" size={15} />
-                        Presentear
-                      </button>
-                    )}
-                  </div>
-                ) : (
-                  <>
-                    <ul className="mt-2.5 space-y-2.5">
-                      {(showAllGifts ? giftAgg : giftAgg.slice(0, 4)).map((g) => (
-                        <li key={g.giftId} className="flex min-w-0 items-center gap-2">
-                          {GIFT_ART[g.giftId] ? (
-                            <img
-                              src={GIFT_ART[g.giftId]}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-paper/15"
-                            />
-                          ) : (
-                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-paper/5 ring-1 ring-paper/15">
-                              <GiftIcon icon={g.icon} color={g.color} size={22} />
-                            </span>
-                          )}
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-semibold text-paper">{g.name}</span>
-                            <span className="block text-xs text-faint/85">
-                              ×{g.count.toLocaleString('pt-BR')} · {g.total.toLocaleString('pt-BR')} cristais
-                            </span>
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                    <p className="mt-3 border-t border-paper/10 pt-2 text-xs font-semibold text-mist">
-                      Total recebido: {giftsTotal.toLocaleString('pt-BR')} cristais
-                      {gifts.length >= 50 ? ' (últimos 50 presentes)' : ''}
-                    </p>
-                  </>
-                )}
-              </section>
-            </div>
-
-            {/* família × momentos (foto real; pet só no vazio) */}
-            <div className="mt-3 grid grid-cols-2 items-stretch gap-3">
-              <section className="perfil-cartao min-w-0 p-3.5" data-testid="userprofile-family">
-                <h2 className="text-xs font-bold uppercase tracking-wider text-faint">Família</h2>
-                {isMe ? (
-                  <button
-                    onClick={() => setShowFamily(true)}
-                    className="mt-2 flex min-h-[48px] w-full items-center gap-2 text-left active:scale-[0.99]"
-                  >
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/20 text-[#c4b5fd] ring-1 ring-brand/40">
-                      <Icon name="users" size={18} />
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-bold text-paper">
-                        {family ? family.name : 'Criar minha família'}
-                      </span>
-                      <span className="block text-xs leading-snug text-faint/85">
-                        {family
-                          ? 'Toque para abrir · por enquanto só neste aparelho'
-                          : 'Toque para criar a sua · por enquanto só neste aparelho'}
-                      </span>
-                    </span>
-                  </button>
-                ) : (
-                  <p className="mt-2.5 text-xs leading-relaxed text-faint/85">
-                    Por enquanto só neste aparelho — a família ainda não aparece
-                    entre aparelhos; quando aparecer, fica aqui.
-                  </p>
-                )}
-              </section>
-
               <section className="perfil-cartao min-w-0 p-3.5" data-testid="userprofile-moments-preview">
                 <h2 className="flex items-baseline justify-between gap-1 text-xs font-bold uppercase tracking-wider text-faint">
-                  Momentos
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="image" size={15} className="text-[#c4b5fd]" />
+                    Momentos
+                  </span>
                   <button
                     onClick={() => setSubTab('moments')}
                     className="min-h-[44px] shrink-0 px-1 text-xs font-bold normal-case tracking-normal text-[#c4b5fd]"
@@ -1810,9 +1628,137 @@ export default function UserProfile({
                   </button>
                 )}
               </section>
+
             </div>
 
-            {/* assinatura / tags / cor (edição do próprio) */}
+              <section className="perfil-cartao mt-3 min-w-0 p-4" data-testid="userprofile-recent-gifts">
+                <h2 className="flex items-baseline justify-between gap-1 text-xs font-bold uppercase tracking-wider text-faint">
+                  <span className="inline-flex items-center gap-1.5">
+                    <Icon name="gift" size={15} className="text-[#67e8f9]" />
+                    Presentes recebidos recentes
+                  </span>
+                  {recentGifts.length > 4 && (
+                    <button
+                      onClick={() => setShowAllGifts((v) => !v)}
+                      className="min-h-[44px] shrink-0 px-1 text-xs font-bold normal-case tracking-normal text-[#c4b5fd]"
+                    >
+                      {showAllGifts ? 'Ver menos' : 'Ver todos'}
+                    </button>
+                  )}
+                </h2>
+                {giftsState === 'loading' ? (
+                  <p className="mt-2.5 text-xs text-faint/80">Carregando presentes...</p>
+                ) : giftsState === 'error' ? (
+                  <p className="mt-2.5 text-xs leading-relaxed text-faint/85">
+                    Não consegui carregar os presentes agora.{' '}
+                    <button onClick={() => void loadGifts()} className="min-h-[44px] px-1 font-bold text-[#c4b5fd]">
+                      Tentar de novo
+                    </button>
+                  </p>
+                ) : recentGifts.length === 0 ? (
+                  <div className="mt-2">
+                    <p className="text-xs leading-relaxed text-faint/85">
+                      {isMe
+                        ? 'Nenhum presente recebido ainda. Quando alguém te presentear, aparece aqui, do mais recente para o mais antigo.'
+                        : `Nenhum presente recebido ainda. Seja a primeira pessoa a presentear ${person.name}.`}
+                    </p>
+                    {!isMe && !blocked && (
+                      <button
+                        onClick={() => setShowGiftShop(true)}
+                        className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl bg-voicecyan/15 px-2 text-xs font-bold text-[#67e8f9] ring-1 ring-voicecyan/50 active:scale-95"
+                      >
+                        <Icon name="gift" size={15} />
+                        Presentear
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  <>
+                    <ul className="mt-2.5 space-y-2.5">
+                      {(showAllGifts ? recentGifts.slice(0, 12) : recentGifts.slice(0, 4)).map((g, i) => (
+                        <li key={`${g.giftId}-${g.at}-${i}`} className="flex min-w-0 items-center gap-2.5">
+                          {GIFT_ART[g.giftId] ? (
+                            <img
+                              src={GIFT_ART[g.giftId]}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              className="h-10 w-10 shrink-0 rounded-xl object-cover ring-1 ring-paper/15"
+                            />
+                          ) : (
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-paper/5 ring-1 ring-paper/15">
+                              <GiftIcon icon={g.icon} color={g.color} size={22} />
+                            </span>
+                          )}
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-semibold text-paper">{g.giftName}</span>
+                            <span className="block truncate text-xs text-faint/85">
+                              {g.fromName ? `de ${g.fromName} · ` : ''}{timeAgo(g.at)}
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-xs font-semibold text-faint">
+                            {g.price.toLocaleString('pt-BR')} cristais
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <p className="mt-3 border-t border-paper/10 pt-2 text-xs font-semibold text-mist">
+                      Total recebido: {giftsTotal.toLocaleString('pt-BR')} cristais
+                      {gifts.length >= 50 ? ' (últimos 50 presentes)' : ''}
+                    </p>
+                  </>
+                )}
+              </section>
+
+
+            {/* família só aparece se tiver família (Gabriel, 2026-12-17) */}
+            {family && (
+              <section className="perfil-cartao mt-3 min-w-0 p-4" data-testid="userprofile-family">
+                <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-faint">
+                  <Icon name="users" size={15} className="text-[#c4b5fd]" />
+                  Família
+                </h2>
+                <button
+                  onClick={() => isMe && setShowFamily(true)}
+                  disabled={!isMe}
+                  className="mt-2 flex min-h-[48px] w-full items-center gap-2 text-left active:scale-[0.99]"
+                >
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/20 text-[#c4b5fd] ring-1 ring-brand/40">
+                    <Icon name="users" size={18} />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-bold text-paper">{family.name}</span>
+                    <span className="block text-xs leading-snug text-faint/85">
+                      {isMe ? 'Toque para abrir · por enquanto só neste aparelho' : 'Família desta pessoa'}
+                    </span>
+                  </span>
+                </button>
+              </section>
+            )}
+
+            {/* medalhas mais abaixo, fora do cartão de nível */}
+            <section className="perfil-cartao mt-3 p-4" data-testid="userprofile-medals">
+              <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-faint">
+                <Icon name="medal" size={15} className="text-amber-200" />
+                Medalhas
+              </h2>
+              {medals.length > 0 ? (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {medals.map((m) => (
+                    <span key={m.name} className="inline-flex min-h-[30px] items-center gap-1.5 rounded-full bg-amber-400/10 px-2.5 py-1 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/35">
+                      <Icon name={m.icon} size={13} />
+                      {m.name}
+                    </span>
+                  ))}
+                </div>
+              ) : (
+                <p className="mt-3 text-xs leading-relaxed text-faint/75">
+                  Ainda sem medalhas — elas aparecem aqui quando forem conquistadas de verdade.
+                </p>
+              )}
+            </section>
+
+            {/* assinatura (edição do próprio) — sem tags nem cor do avatar */}
             <div ref={editRef} className="scroll-mt-20">
               <div className="mt-6 flex items-center gap-2">
                 <h2 className="text-base font-semibold text-paper">Assinatura</h2>
@@ -1860,65 +1806,6 @@ export default function UserProfile({
                 </p>
               )}
 
-              <h2 className="mt-6 text-base font-semibold text-paper">Tags</h2>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {visibleTags(person.tags).map((t) => (
-                  <span
-                    key={t}
-                    className="flex min-h-[36px] items-center gap-1 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-semibold text-paper ring-1 ring-paper/20"
-                  >
-                    {t}
-                    {isMe && (
-                      <button
-                        onClick={() => removeTag(t)}
-                        aria-label={`Remover tag ${t}`}
-                        className="flex h-7 w-7 items-center justify-center text-faint"
-                      >
-                        ×
-                      </button>
-                    )}
-                  </span>
-                ))}
-                {isMe && (
-                  <span className="flex min-h-[44px] items-center gap-1 rounded-full bg-paper/5 px-2 ring-1 ring-paper/20">
-                    <input
-                      value={newTag}
-                      onChange={(e) => setNewTag(e.target.value.slice(0, 20))}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') addTag();
-                      }}
-                      placeholder="Adicionar tag"
-                      className="w-24 bg-transparent text-xs font-semibold text-paper outline-none placeholder:text-faint/60"
-                    />
-                    <button onClick={addTag} aria-label="Adicionar tag" className="flex h-11 w-11 items-center justify-center text-mist">
-                      <Icon name="plus" size={15} />
-                    </button>
-                  </span>
-                )}
-                {visibleTags(person.tags).length === 0 && !isMe && (
-                  <span className="text-sm text-faint/70">Sem tags.</span>
-                )}
-              </div>
-
-              {isMe && (
-                <div className="mt-6">
-                  <p className="text-xs font-semibold text-faint/85">Cor do avatar</p>
-                  <div className="mt-2 flex flex-wrap gap-2">
-                    {(['#8b5cf6', '#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#ec4899'] as const).map((c) => (
-                      <button
-                        key={c}
-                        onClick={() => saveMyProfile({ ...me, color: c })}
-                        className={`h-11 w-11 rounded-full ring-2 active:scale-90 ${
-                          me.color === c ? 'ring-paper' : 'ring-transparent'
-                        }`}
-                        style={{ background: c }}
-                        aria-label={`Cor ${c}`}
-                        aria-pressed={me.color === c}
-                      />
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
           </div>
         )}
@@ -2012,34 +1899,15 @@ export default function UserProfile({
             onSelectAllTargets={() => undefined}
             onSend={(giftId, qty, fromBag) => sendGiftFromProfile(giftId, qty, fromBag)}
             onRecharge={() => {
-              setShowGiftShop(false);
-              setShowWallet(true);
+              // Carteira só na aba Eu (Gabriel, 2026-12-17).
+              showToast('Recarregue na aba Eu, em Minha carteira.');
             }}
             onClose={() => setShowGiftShop(false)}
           />
         </Suspense>
       )}
 
-      {/* Carteira e família por cima do perfil (z próprio) */}
-      {showWallet && isMe && (
-        <div className="relative z-[70]">
-          <Suspense
-            fallback={
-              <div role="status" className="fixed inset-0 z-[70] flex items-center justify-center bg-ink/80 text-sm font-semibold text-paper">
-                Abrindo a carteira...
-              </div>
-            }
-          >
-            <WalletPanel
-              profile={me}
-              onClose={() => {
-                setShowWallet(false);
-                setWalletTick((t) => t + 1);
-              }}
-            />
-          </Suspense>
-        </div>
-      )}
+      {/* Família por cima do perfil (z próprio) */}
       {showFamily && isMe && (
         <div className="relative z-[70]">
           <Suspense

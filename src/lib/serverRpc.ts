@@ -4,7 +4,12 @@ import { getSupabase } from './supabase';
  * Contrato cliente↔servidor do lote 6 (migrações 060–066, ainda NÃO
  * aplicadas em produção): as RPCs novas (register_profile, room_join,
  * room_chat_send, gift_event_verify, xp_claim, megaphone_send,
- * people_search) são chamadas primeiro; se a função não existe no
+ * people_search e, da 063, cadeira/convite/pedido —
+ * room_seat_take/leave, seat_invite_*, seat_request_*,
+ * room_invite_*, room_stage_remove, room_seat_lock_set,
+ * room_settings_set, room_heartbeat/leave — e listagem/busca
+ * room_list_public/room_get_by_code) são chamadas primeiro; se a
+ * função não existe no
  * servidor atual (PGRST202 / "could not find the function"), o cliente
  * cai no caminho de hoje sem erro para a pessoa — o app atual não pode
  * quebrar antes da migração.
@@ -61,6 +66,55 @@ export function isRpcKnownMissing(name: string): boolean {
 
 export function isRpcKnownPresent(name: string): boolean {
   return knownPresent.has(name);
+}
+
+/**
+ * Resultado classificado de uma RPC do servidor novo (063/064):
+ * - `ok`: o servidor executou (data é o retorno cru da função);
+ * - `missing`: função não existe neste servidor (pré-063) — o
+ *   chamador cai no caminho direto de hoje;
+ * - `unverified`: sessão ainda não vinculada (transição aditiva
+ *   063 antes de 062/064) — mesmo fallback do `missing`;
+ * - `refused`: recusa de regra ou falha de rede com a função
+ *   presente — NUNCA cai para escrita direta (reabriria o buraco
+ *   que a RPC fecha e, pós-064, a escrita direta está revogada).
+ */
+export type ServerRpcResult<T = unknown> =
+  | { status: 'ok'; data: T }
+  | { status: 'missing' }
+  | { status: 'unverified'; error: unknown }
+  | { status: 'refused'; error: unknown };
+
+export async function callServerRpc<T = unknown>(
+  name: string,
+  args: Record<string, unknown>,
+): Promise<ServerRpcResult<T>> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'missing' };
+  if (isRpcKnownMissing(name)) return { status: 'missing' };
+  try {
+    const { data, error } = await sb.rpc(name, args);
+    if (!error) {
+      markRpcPresent(name);
+      return { status: 'ok', data: data as T };
+    }
+    if (isRpcMissingError(error)) {
+      markRpcMissing(name);
+      return { status: 'missing' };
+    }
+    // Qualquer outro erro prova que a função existe neste servidor.
+    markRpcPresent(name);
+    if (isUnverifiedSessionError(error)) {
+      return { status: 'unverified', error };
+    }
+    return { status: 'refused', error };
+  } catch (error) {
+    // Rede caiu no meio: se a função já era conhecida, é recusa
+    // (fail-closed); sem saber se ela existe, o caminho de hoje.
+    return isRpcKnownPresent(name)
+      ? { status: 'refused', error }
+      : { status: 'missing' };
+  }
 }
 
 const UUID_RE =

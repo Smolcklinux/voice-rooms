@@ -17,7 +17,9 @@ import {
   type Contact,
   type FollowState,
 } from '../lib/social';
-import { PETS, petCompatBonus } from '../lib/personality';
+import { PETS, ageFromBirthDate, petCompatBonus } from '../lib/personality';
+import { isValidCountry } from '../lib/countries';
+import { registrationMissingFields } from '../lib/registrationDecision';
 import { displayName } from '../lib/remarks';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
@@ -139,9 +141,70 @@ export function compatFor(room: RoomInfo, profile: Profile): number {
  */
 export function planetBase(tab: PlanetTab, online: Contact[], recent: Contact[]): Contact[] {
   if (tab === 'newcomer') return recent;
-  if (tab === 'popular') return online;
+  // Popular também mostra gente real recente quando ninguém está
+  // online: antes a aba abria vazia mesmo existindo conta novata.
+  // Online vem primeiro; recente NÃO ganha bolinha de online.
   const seen = new Set(online.map((u) => u.uid));
   return [...online, ...recent.filter((u) => !seen.has(u.uid))];
+}
+
+/**
+ * Novatos/Descobrir: nuvem primeiro + contatos reais já encontrados
+ * neste aparelho que a nuvem ainda não devolveu (perfil comum sem
+ * linha/termos na nuvem sumia de tudo). Conhecido local não vira
+ * online, não ressuscita bloqueado/foto removida e cadastro sem pet
+ * não entra como pessoa completa.
+ */
+export function mergePlanetRecent(
+  cloud: Contact[],
+  known: Contact[],
+  myUid: string,
+  blocked: Set<string>,
+): Contact[] {
+  const seen = new Set<string>();
+  const out: Contact[] = [];
+  for (const c of cloud) {
+    if (c.uid === myUid || blocked.has(c.uid) || seen.has(c.uid)) continue;
+    seen.add(c.uid);
+    out.push(c);
+  }
+  const now = Date.now();
+  const extras = known.filter((c) => {
+    const uidNum = Number(c.uid);
+    const staff = uidNum >= 1 && uidNum <= 50;
+    return (
+      c.uid !== myUid &&
+      !blocked.has(c.uid) &&
+      !seen.has(c.uid) &&
+      !c.banned &&
+      c.name.trim().length >= 2 &&
+      !/^UID \d+$/.test(c.name.trim()) &&
+      Boolean(c.petId) &&
+      // Mesmo piso de completude da nuvem: gênero, 18+ (ou idade
+      // oculta) e termos. Conhecido antigo sem createdAt recente não
+      // polui Novatos; staff segue a isenção das listas públicas.
+      (staff ||
+        (Boolean(c.gender) &&
+          (c.hideAge === true || (c.age != null && c.age >= 18)) &&
+          Boolean(c.termsAcceptedAt) &&
+          c.createdAt != null &&
+          now - c.createdAt <= 30 * 86400000))
+    );
+  });
+  extras.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0));
+  for (const c of extras) {
+    seen.add(c.uid);
+    out.push({
+      ...c,
+      roomCode: undefined,
+      roomName: undefined,
+      roomTopic: undefined,
+      // Foto removida pela staff nunca volta do cache local.
+      avatarUrl: c.photoRemovedAt ? undefined : c.avatarUrl,
+      coverPhotos: c.photoRemovedAt ? [] : c.coverPhotos,
+    });
+  }
+  return out;
 }
 
 /**
@@ -228,6 +291,10 @@ export default function Planet({
   const [notice, setNotice] = useState('');
   // Falha de rede ≠ planeta vazio: sem isto o catch mostrava "Ninguém por aqui" offline (S11).
   const [loadError, setLoadError] = useState(false);
+  const [profileSyncError, setProfileSyncError] = useState('');
+  const [profileSyncing, setProfileSyncing] = useState(false);
+  const retryProfileSyncRef = useRef<(() => void) | null>(null);
+  const noticeRef = useRef<HTMLDivElement | null>(null);
   const [toast] = useToast();
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
@@ -282,9 +349,13 @@ export default function Planet({
       if (cloudRecent) {
         const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
         for (const c of mine) recordCloudContact(c);
-        setRecent(mine);
+        setRecent(
+          mergePlanetRecent(mine, listKnownContacts(), profile.uid, loadBlockedUids()),
+        );
       } else if (!silent) {
-        setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));
+        setRecent(
+          mergePlanetRecent([], listKnownContacts(), profile.uid, loadBlockedUids()),
+        );
       }
      } catch {
       // Falha de rede NÃO é "ninguém por aqui": marca o erro para o
@@ -294,7 +365,54 @@ export default function Planet({
       if (alive && !silent) setLoading(false);
      }
     };
+    // O próprio perfil sobe ao abrir o Planeta (1x, não no poll):
+    // conta comum cuja linha não nasceu na nuvem se repara aqui e
+    // passa a aparecer para os outros. Falha vira aviso visível com
+    // retry, nunca silêncio. Cadastro incompleto diz o que falta.
+    const syncOwnProfile = async (force = false) => {
+      const missing = [
+        ...registrationMissingFields(profile, {
+          ageFromBirthDate,
+          isValidCountry,
+        }),
+        ...(profile.petId ? [] : ['teste do pet']),
+      ];
+      if (missing.length > 0) {
+        if (alive) {
+          setProfileSyncError(
+            `Complete seu cadastro para aparecer no Planeta: falta ${missing.join(', ')}.`,
+          );
+        }
+        return;
+      }
+      if (alive) setProfileSyncing(true);
+      try {
+        const { syncSessionProfileToCloud } = await import('../lib/auth');
+        const next = await syncSessionProfileToCloud(profile, { force });
+        if (!alive) return;
+        let notice = '';
+        try {
+          notice = localStorage.getItem('fallou.reloginNotice') ?? '';
+          if (notice) localStorage.removeItem('fallou.reloginNotice');
+        } catch { /* ignora */ }
+        if (next && next.uid !== profile.uid) {
+          setProfileSyncError('Seu ID foi corrigido no servidor. Feche e abra o app para continuar com o ID certo.');
+        } else {
+          setProfileSyncError(notice);
+        }
+      } catch {
+        if (alive) {
+          setProfileSyncError('Não consegui sincronizar seu perfil com a nuvem agora. Confira a conexão e toque em tentar de novo.');
+        }
+      } finally {
+        if (alive) setProfileSyncing(false);
+      }
+    };
+    retryProfileSyncRef.current = () => {
+      void syncOwnProfile(true).then(() => load(true));
+    };
     void load();
+    void syncOwnProfile().then(() => load(true));
     // Planeta aberto atualiza sozinho: polling leve a cada 30 s e ao
     // voltar para a aba (quem entrou/saiu aparece sem reabrir a tela).
     const poll = window.setInterval(() => {
@@ -407,15 +525,20 @@ export default function Planet({
     if (matchmakingRef.current) return;
     matchmakingRef.current = true;
     try {
-    // Voz: sala com mais gente agora. Combinou com meu pet: a mais compatível.
+    // Voz: sala com mais gente agora. Combinou com meu pet: a mais
+    // compatível. Sala sem senha vem primeiro: matchmake não deve
+    // cair num pedido de senha se há sala aberta com gente.
+    const openLive = liveRooms.filter((r) => !r.hasPassword);
+    const pool = openLive.length > 0 ? openLive : liveRooms;
     const pick =
       mode === 'soulmate'
-        ? ranked[0]
-        : [...liveRooms].sort((a, b) => (b.participants ?? 0) - (a.participants ?? 0))[0];
+        ? [...pool].sort((a, b) => compatFor(b, profile) - compatFor(a, profile))[0]
+        : [...pool].sort((a, b) => (b.participants ?? 0) - (a.participants ?? 0))[0];
     if (!pick) {
-      setNotice(
-        'Não há nenhuma sala pública com gente agora. Crie a sua sala na aba Festa ou volte mais tarde.',
-      );
+      // Destino real, não clique morto: sem sala com gente, o botão
+      // leva para a Festa (o cartão já avisa isso no rótulo).
+      setNotice('');
+      onGoFesta();
       return;
     }
     // Confere na hora: a sala pode ter fechado/ficado privada/esvaziado
@@ -424,6 +547,7 @@ export default function Planet({
     if (!fresh || fresh.isPrivate || (fresh.participants ?? 0) === 0) {
       setNotice('Essa sala acabou de fechar ou esvaziar. Toque de novo para achar outra com gente.');
       setRooms((cur) => cur.filter((r) => r.code !== pick.code));
+      window.setTimeout(() => noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
       return;
     }
     setNotice('');
@@ -496,9 +620,7 @@ export default function Planet({
     : loadError && onlineVisible.length === 0
       ? 'Não consegui conferir quem está online agora'
     : tab === 'popular'
-      ? popularRooms.length === 0
-        ? 'Nenhuma sala pública com gente agora'
-        : `${popularRooms.length} ${popularRooms.length === 1 ? 'sala pública com gente agora' : 'salas públicas com gente agora'}`
+      ? `${popularRooms.length} ${popularRooms.length === 1 ? 'sala com gente agora' : 'salas com gente agora'} · ${onlineVisible.length} online · ${recentVisible.length} ${recentVisible.length === 1 ? 'conta recente' : 'contas recentes'}`
       : tab === 'discover'
         ? `${planetBase('discover', onlineVisible, recentVisible).length} pessoas para conhecer · ${onlineVisible.length} online agora`
         : `${recentVisible.length} ${recentVisible.length === 1 ? 'conta recente' : 'contas recentes'} · ${onlineVisible.length} online agora`;
@@ -625,6 +747,18 @@ export default function Planet({
         <p className="mt-2 text-center text-xs text-faint/70" role="status">
           {tabSubtitle}
         </p>
+        {profileSyncError && (
+          <div className="mt-3 rounded-2xl bg-panel2 p-3 ring-1 ring-hotrose/40" role="alert">
+            <p className="text-sm leading-relaxed text-paper">{profileSyncError}</p>
+            <button
+              onClick={() => retryProfileSyncRef.current?.()}
+              disabled={profileSyncing}
+              className="mt-2 min-h-11 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95 disabled:opacity-60"
+            >
+              {profileSyncing ? 'Sincronizando...' : 'Tentar sincronizar de novo'}
+            </button>
+          </div>
+        )}
 
         {/* PALCO (modelo Palco Vivo refinado 2): conhecidos online logo
             ao abrir; sem conhecido, gente/salas reais para conhecer. */}
@@ -1037,7 +1171,7 @@ export default function Planet({
             <div className="flex items-baseline justify-between gap-3">
               <h2 className="text-base font-bold text-paper">
                 {tab === 'popular'
-                  ? 'Quem está online agora'
+                  ? 'Quem está por aqui'
                   : tab === 'discover'
                     ? 'Pessoas para conhecer'
                     : 'Novatos recentes'}
@@ -1128,19 +1262,6 @@ export default function Planet({
         </>
         )}
 
-        {notice && (
-          <div className="mt-4 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15">
-            <p className="text-sm leading-relaxed text-paper">{notice}</p>
-            <button
-              onClick={onGoFesta}
-              className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
-            >
-              Ir para a Festa
-            </button>
-          </div>
-        )}
-
-
         {/* cartões de matchmaking */}
         <div className="mt-4 grid grid-cols-2 gap-3">
           <button
@@ -1160,7 +1281,7 @@ export default function Planet({
                 : `${liveRooms.length} ${liveRooms.length === 1 ? 'sala com gente agora' : 'salas com gente agora'}`}
             </span>
             <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">
-              Iniciar
+              {liveRooms.length === 0 ? 'Ver salas na Festa' : 'Iniciar'}
             </span>
           </button>
           <button
@@ -1175,15 +1296,28 @@ export default function Planet({
               Fale com a sala mais compatível com você
             </span>
             <span className="mt-3 block text-xs font-medium text-mist">
-              {compatRooms === 0
-                ? 'Nenhuma sala compatível'
-                : `${compatRooms} ${compatRooms === 1 ? 'sala compatível' : 'salas compatíveis'}`}
+              {liveRooms.length === 0
+                ? 'Nenhuma sala com gente agora'
+                : compatRooms === 0
+                  ? 'Sala mais próxima do seu pet'
+                  : `${compatRooms} ${compatRooms === 1 ? 'sala compatível' : 'salas compatíveis'}`}
             </span>
             <span className="mt-2 inline-block rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">
-              Iniciar
+              {liveRooms.length === 0 ? 'Ver salas na Festa' : 'Iniciar'}
             </span>
           </button>
         </div>
+        {notice && (
+          <div ref={noticeRef} className="mt-4 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15" role="alert">
+            <p className="text-sm leading-relaxed text-paper">{notice}</p>
+            <button
+              onClick={onGoFesta}
+              className="mt-3 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
+            >
+              Ir para a Festa
+            </button>
+          </div>
+        )}
         <button
           onClick={onGoFesta}
           className="tab-card mt-3 flex w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
@@ -1207,9 +1341,9 @@ export default function Planet({
           </span>
           <span className="flex-1">
             <span className="block text-base font-semibold text-paper">Games</span>
-            <span className="block text-xs text-faint/70">Ludo e mais jogos na Festa</span>
+            <span className="block text-xs text-faint/70">Salas de Jogos e Cinema com gente agora</span>
           </span>
-          <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">Jogar</span>
+          <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">Ver salas</span>
         </button>
 
         <p className="mt-8 text-center text-xs leading-relaxed text-faint/40">

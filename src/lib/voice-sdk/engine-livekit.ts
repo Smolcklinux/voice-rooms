@@ -178,6 +178,7 @@ export class LiveKitEngine implements MediaEngine {
     return this.isHost ? this.selfIdentity : null;
   }
   private lastLevelKey = '';
+  private stageIntent = 0;
 
   constructor(
     roomCode: string,
@@ -302,6 +303,7 @@ export class LiveKitEngine implements MediaEngine {
   }
 
   async goOnStage(): Promise<boolean> {
+    const intent = ++this.stageIntent;
     if (this.isOnStage()) return true;
     // Token de ouvinte nasce sem canPublish (sala conhecida): pede ao
     // servidor para liberar a publicação conferindo a cadeira no banco.
@@ -310,14 +312,28 @@ export class LiveKitEngine implements MediaEngine {
     // (servidor antigo/sala local já liberam no token).
     const room = this.room;
     if (room && room.localParticipant.permissions?.canPublish === false) {
-      for (let attempt = 0; attempt < 4; attempt++) {
-        if (await requestStagePermission(this.roomCode, this.profile, true)) break;
+      // A cadeira vale na hora no aparelho e o espelho no banco pousa
+      // em segundo plano: pede a liberação em silêncio com intervalos
+      // curtos crescentes (~5 s no total) — sem aviso de "aguardando"
+      // e sem erro antes da última tentativa (Gabriel, 2026-12-17).
+      const delays = [0, 250, 500, 900, 1400, 2200];
+      for (const delay of delays) {
+        if (delay > 0) await new Promise((r) => setTimeout(r, delay));
+        if (this.destroyed || this.room !== room || intent !== this.stageIntent) return false;
         if (room.localParticipant.permissions?.canPublish) break;
-        await new Promise((r) => setTimeout(r, 450));
-        if (this.destroyed || this.room !== room) return false;
+        if (await requestStagePermission(this.roomCode, this.profile, true)) break;
       }
     }
-    const ok = await this.acquireStageMedia();
+    if (intent !== this.stageIntent) return false;
+    let ok = await this.acquireStageMedia();
+    if (ok && intent !== this.stageIntent) { this.leaveStage(); return false; }
+    if (!ok && !this.destroyed && this.room === room && intent === this.stageIntent) {
+      // Uma segunda tentativa silenciosa: permissão propagando ou
+      // microfone piscando não vira erro na cara do usuário.
+      await new Promise((r) => setTimeout(r, 600));
+      if (!this.destroyed && this.room === room && intent === this.stageIntent) ok = await this.acquireStageMedia();
+      if (ok && intent !== this.stageIntent) { this.leaveStage(); return false; }
+    }
     if (ok) this.emit();
     return ok;
   }
@@ -327,6 +343,7 @@ export class LiveKitEngine implements MediaEngine {
   }
 
   leaveStage(): void {
+    this.stageIntent += 1;
     const room = this.room;
     if (!room) return;
     // Desceu do palco: servidor tira o canPublish (dono/admin mantém).

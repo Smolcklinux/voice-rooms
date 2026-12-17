@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useToast } from '../lib/useToast';
 import { safeColor } from '../lib/wireGuard';
@@ -7,7 +7,8 @@ import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoom
 import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
-import { loadAccessories, loadBlockedUids, recordLudoGame } from '../lib/social';
+import { loadAccessories, loadBlockedUids } from '../lib/social';
+import { filterGameCinemaRooms, roomGameCinemaKind } from '../lib/festaGames';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -15,9 +16,6 @@ import { SkeletonGrid } from './Ux';
 import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
 import { coverImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
-// O Ludo só carrega quando a aba Jogos abre — fora dela, o lobby não
-// paga esse peso (otimização do bundle, fatia B).
-const Ludo = lazy(() => import('./Ludo'));
 
 type PartyCategory = 'todas' | 'musica' | 'bate-papo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
 
@@ -60,7 +58,8 @@ interface FestaProps {
   onProfileChange: (p: Profile) => void;
   onJoin: (room: RoomInfo, isHost: boolean) => void;
   onLogout: () => void;
-  /** Aba inicial (o Planeta abre direto nos Jogos pelo cartão Games). */
+  /** Aba inicial (o Planeta abre direto nos Jogos pelo cartão Games:
+   * lista de salas com jogo/Cinema rolando, não Ludo solo). */
   initialTab?: 'popularidade' | 'jogos';
   /** Abrir o formulário de criar sala ao montar (vindo do "Minha sala" da Eu). */
   autoCreate?: boolean;
@@ -74,7 +73,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [category, setCategory] = useState<PartyCategory>('todas');
   const [filterInterest, setFilterInterest] = useState('Todas');
   const searchRef = useRef<HTMLInputElement>(null);
-  // Aba da Festa: salas por popularidade ou jogos.
+  // Aba da Festa: salas por popularidade ou salas com jogo/Cinema
+  // rolando (lista, nunca Ludo solo contra parceiro).
   const [partyTab, setPartyTab] = useState<'popularidade' | 'jogos'>(initialTab ?? 'popularidade');
   // Ordenação das salas: calor (Em Alta: gente na sala agora, calor total
   // desempata), riqueza (presentes recebidos), popular (ouvintes) ou
@@ -371,7 +371,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     setJoinError('');
     const found = await fetchRoomByCode(c).catch(() => null);
     if (!found) {
-      setJoinError('Sala não encontrada. Confira o código e tente de novo.');
+      setJoinError('Sala não encontrada. Confira o ID numérico e tente de novo.');
       return;
     }
     // Quem entra na própria sala pelo código continua sendo o host (antes
@@ -383,20 +383,24 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const level = levelFromXp(profile.xp ?? 0);
 
   const blockedUids = loadBlockedUids();
-  const filtered = rooms
+  // Base visível (busca aplicada): Popularidade soma a categoria;
+  // Jogos filtra só jogo/Cinema rolando, sem herdar categoria velha.
+  const visibleRooms = rooms
     // Salas de quem eu bloqueei não aparecem; sala privada só aparece
     // para o dono (as locais de outra conta neste aparelho ficam fora).
     .filter((r) => !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
     .filter((r) => {
       const q = foldSearchText(search);
-      const matchesSearch =
+      return (
         !q ||
         foldSearchText(r.name).includes(q) ||
         foldSearchText(r.topic).includes(q) ||
         foldSearchText(r.hostName).includes(q) ||
-        foldSearchText(r.code).includes(q);
-      return matchesSearch && (filterInterest === 'Todas' || r.topic === filterInterest);
-    })
+        foldSearchText(r.code).includes(q)
+      );
+    });
+  const filtered = visibleRooms
+    .filter((r) => filterInterest === 'Todas' || r.topic === filterInterest)
     .sort((a, b) => {
       if (sortFilter === 'novatos') return b.createdAt - a.createdAt;
       if (sortFilter === 'calor') {
@@ -431,6 +435,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       ? filtered[0]
       : null;
   const gridRooms = featured ? filtered.slice(1) : filtered;
+
+  // Aba Jogos: lista rolável só com salas de jogo/Cinema rolando
+  // (sinal ao vivo fresco com gente agora; tema nunca substitui).
+  const gameRooms = filterGameCinemaRooms(visibleRooms);
 
   return (
     <div className="tab-shell min-h-full pb-28">
@@ -486,15 +494,16 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               ref={searchRef}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Buscar sala, tema, host ou código..."
+              placeholder="Buscar sala, tema, host ou ID..."
               className="w-full bg-transparent py-3 text-sm outline-none placeholder:text-faint/40"
             />
           </div>
           <div className="flex gap-2">
             <input
               value={code}
-              onChange={(e) => setCode(e.target.value.toUpperCase())}
-              placeholder="Código"
+              onChange={(e) => setCode(e.target.value.replace(/[^0-9A-Za-z]/g, '').toUpperCase())}
+              placeholder="ID da sala"
+              inputMode={/^[0-9]*$/.test(code) ? 'numeric' : 'text'}
               maxLength={6}
               className="w-32 rounded-xl bg-panel px-4 py-3 text-center text-sm font-semibold tracking-[0.2em] outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
             />
@@ -531,20 +540,119 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
         </div>
 
         {partyTab === 'jogos' ? (
-          <div className="mt-4">
-            <Suspense
-              fallback={
-                <p role="status" aria-live="polite" className="flex items-center justify-center gap-2 py-8 text-center text-sm text-faint/60">
-                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-paper/20 border-t-paper" aria-hidden="true" />
-                  Carregando jogos…
+          <>
+            {/* Jogos = salas com jogo/Cinema rolando (lista rolável).
+                Nunca abre tela de Ludo contra parceiro: tocar entra
+                na sala onde está rolando. */}
+            <div className="mt-6 flex items-baseline justify-between gap-3">
+              <h2 className="text-base font-semibold text-mist">Jogos e Cinema</h2>
+              {!loading && (
+                <span className="shrink-0 text-xs text-faint/60">
+                  {gameRooms.length === 1 ? '1 sala agora' : `${gameRooms.length} salas agora`}
+                </span>
+              )}
+            </div>
+            <p className="mt-1 text-xs leading-relaxed text-faint/60">
+              Só salas com Ludo, PK ou Cinema confirmado rolando agora.
+              Toque para entrar na sala.
+            </p>
+            {loading ? (
+              <SkeletonGrid cards={4} />
+            ) : gameRooms.length === 0 ? (
+              <div className="mt-4 py-6 text-center">
+                <div className="mx-auto flex justify-center">
+                  <Pet size={88} />
+                </div>
+                <p className="mt-3 font-semibold text-paper">
+                  {search ? 'Nenhuma sala de jogo ou Cinema nesta busca' : 'Nenhum jogo ou Cinema rolando agora'}
                 </p>
-              }
-            >
-              {/* Solo conta para a tarefa: o Ludo só chama no fim
-                  com movimentos de verdade, uma vez por partida. */}
-              <Ludo onGamePlayed={() => recordLudoGame()} />
-            </Suspense>
-          </div>
+                <p className="mt-1 text-sm text-faint/60">
+                  Quando uma sala abrir Ludo, PK ou o modo Cinema, ela aparece aqui
+                  enquanto estiver rolando.
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <button
+                    onClick={() => void load()}
+                    className="flex items-center gap-2 rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95"
+                  >
+                    <Icon name="switchCamera" size={16} />
+                    Atualizar lista
+                  </button>
+                  <button
+                    onClick={() => setPartyTab('popularidade')}
+                    className="flex items-center gap-2 rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
+                  >
+                    <Icon name="trophy" size={16} />
+                    Ver Popularidade
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="ux-stagger mt-3 flex flex-col gap-3">
+                {gameRooms.map((room) => {
+                  const kind = roomGameCinemaKind(room);
+                  if (!kind) return null;
+                  const isCinema = kind.key === 'cinema';
+                  return (
+                    <button
+                      key={room.code}
+                      data-testid={`festa-jogos-sala-${room.code}`}
+                      onClick={() => onJoin(room, room.hostUid === profile.uid)}
+                      className="tab-card flex w-full items-center gap-3 overflow-hidden rounded-3xl p-3 text-left transition active:scale-[0.98]"
+                    >
+                      <span
+                        className="relative flex h-16 w-16 shrink-0 items-center justify-center overflow-hidden rounded-2xl"
+                        style={{
+                          background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)`,
+                        }}
+                      >
+                        {room.coverUrl && room.coverUrl.startsWith('http') ? (
+                          <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
+                        ) : (
+                          <span className="text-2xl font-bold text-white/90">
+                            {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+                          </span>
+                        )}
+                        {(room.isPrivate || room.hasPassword) && (
+                          <span className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep/70 text-paper">
+                            <Icon name="lock" size={10} />
+                          </span>
+                        )}
+                      </span>
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="flex items-center gap-1 rounded-full bg-neonemerald/15 px-2 py-0.5 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/30"
+                          >
+                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
+                            <Icon name={isCinema ? 'film' : 'dice'} size={11} />
+                            {kind.label}
+                          </span>
+                          <span className="flex items-center gap-1 text-[11px] font-semibold text-voicecyan">
+                            <span className="fallou-online-dot h-1.5 w-1.5 rounded-full bg-neonemerald" />
+                            {(room.participants ?? 0).toLocaleString('pt-BR')} na sala agora
+                          </span>
+                        </span>
+                        <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-faint/60">
+                          <span className="flex items-center gap-1">
+                            Host: {room.hostName}
+                            <AdminBadges uid={room.hostUid ?? ''} size={14} />
+                            {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
+                          </span>
+                          <span>ID: {room.code}</span>
+                        </span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3 py-2 text-xs font-semibold text-white">
+                        Entrar
+                        <Icon name="arrowRight" size={13} />
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </>
         ) : (
           <>
             {/* filtros numa fileira só: ordenação + categorias (sem duplicar) */}
@@ -597,7 +705,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </p>
                 <p className="mt-1 text-sm text-faint/60">
                   {search
-                    ? 'Confira a busca ou entre direto com o código da sala.'
+                    ? 'Confira a busca ou entre direto com o ID numérico da sala.'
                     : rooms.length > 0
                       ? 'Nenhuma sala nesta categoria agora. Veja outra categoria ou crie a sua.'
                       : 'Crie a primeira sala e chame seus amigos com o código.'}
@@ -718,7 +826,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                           {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
                         </span>
                       </p>
-                      <p className="mt-1 text-[11px] text-faint/50">Código: {room.code}</p>
+                      <p className="mt-1 text-[11px] text-faint/50">ID: {room.code}</p>
                     </div>
                   </button>
                 ))}
@@ -821,7 +929,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             <input
               value={roomPin}
               onChange={(e) => setRoomPin(sanitizeRoomPin(e.target.value))}
-              inputMode="numeric"
+              inputMode={/^[0-9]*$/.test(code) ? 'numeric' : 'text'}
               pattern="[0-9]*"
               maxLength={4}
               placeholder="Ex.: 1234 — vazio entra sem senha"
@@ -947,7 +1055,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             <div className="mt-4 border-t border-paper/10 pt-4">
               <p className="font-bold text-paper">{showMyRoom.name}</p>
               <p className="mt-1 text-xs text-faint/60">
-                {showMyRoom.topic} • Código: {showMyRoom.code} •{' '}
+                {showMyRoom.topic} • ID: {showMyRoom.code} •{' '}
                 {LANGUAGES.find((l) => l.code === (showMyRoom.language ?? 'pt-BR'))?.label} •{' '}
                 {showMyRoom.vibe ?? 'Descontraída'}
               </p>

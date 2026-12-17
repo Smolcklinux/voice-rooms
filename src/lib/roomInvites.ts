@@ -10,6 +10,7 @@
  * a folha de convite oferece copiar o link da sala (comportamento antigo).
  */
 import { getSupabase, uniqueChannelTopic } from './supabase';
+import { callServerRpc, isUuid } from './serverRpc';
 import { isRoomInviteFresh, ROOM_INVITE_TTL_MS } from './baixosLogic';
 
 export { isRoomInviteFresh, ROOM_INVITE_TTL_MS } from './baixosLogic';
@@ -76,6 +77,28 @@ export async function sendRoomInvite(
       .order('created_at', { ascending: false })
       .limit(1);
     if (existing && existing.length > 0) return toInvite(existing[0] as RoomInviteRow);
+    // 063: convite por RPC (sala privada só dono/admin convida,
+    // bloqueio e teto de convites conferidos no servidor).
+    // Fallback direto só pré-063/sessão não vinculada; recusa de
+    // regra devolve null e a folha oferece o link, como hoje.
+    const rpc = await callServerRpc('room_invite_create', {
+      p_code: roomCode.trim().toUpperCase(),
+      p_to_uid: Number(toUid),
+    });
+    if (rpc.status === 'ok') {
+      if (!isUuid(rpc.data)) return null;
+      return {
+        id: rpc.data,
+        roomCode: roomCode.trim().toUpperCase(),
+        roomName,
+        fromUid,
+        fromName,
+        toUid,
+        status: 'pending',
+        createdAt: new Date().toISOString(),
+      };
+    }
+    if (rpc.status === 'refused') return null;
     const { data, error } = await sb
       .from('room_invites')
       .insert({
@@ -121,6 +144,17 @@ export async function respondRoomInvite(id: string, accepted: boolean): Promise<
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // 063: responder por RPC (só o convidado responde o próprio
+    // convite); direto só pré-063/sessão não vinculada. Aceitar
+    // mantém o convite válido para entrar na sala privada
+    // (room_get_by_code/room_join conferem o status accepted).
+    if (isUuid(id)) {
+      const rpc = await callServerRpc('room_invite_respond', {
+        p_invite_id: id,
+        p_accept: accepted,
+      });
+      if (rpc.status !== 'missing' && rpc.status !== 'unverified') return;
+    }
     await sb
       .from('room_invites')
       .update({ status: accepted ? 'accepted' : 'declined' })

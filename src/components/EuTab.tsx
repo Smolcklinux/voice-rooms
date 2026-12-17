@@ -4,27 +4,18 @@ import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
+import { listRoomOccupants, type RoomOccupant } from '../lib/db';
 import {
-  getFollowCounts,
-  getVisitCount,
-  isFriend,
-  listCallHistory,
-  listVisitors,
   loadAccessories,
   loadBlocked,
   loadFamily,
-  loadFollows,
   loadReceivedGifts,
   loadWallet,
-  type CallHistoryEntry,
-  type ProfileVisitor,
 } from '../lib/social';
 import { KEYS, store } from '../lib/store';
 import { AvatarBadge, Icon } from './icons';
 import { RoomCover } from './RoomCover';
-import { AdminBadges } from './AdminBadge';
 import RoomEdit from './RoomEdit';
-import FollowList from './FollowList';
 import BlockedList from './BlockedList';
 import NotificationsPanel from './NotificationsPanel';
 import PrivacyPanel from './PrivacyPanel';
@@ -58,6 +49,13 @@ import { PETS } from '../lib/personality';
 import { checkinStatus, exchangeRemainingCrystals } from '../lib/economy';
 import { fetchInviteProgress } from '../lib/invite';
 import { syncOwnedFromServer } from '../lib/walletServer';
+import { performCheckin } from '../lib/checkinAction';
+import Celebration, { celebration, type CelebrationData } from './Celebration';
+import {
+  FEEDBACK_CATEGORIES,
+  submitFeedback,
+  type FeedbackCategory,
+} from '../lib/feedback';
 
 /** Espera visível de painel lazy: toque não parece morto enquanto baixa. */
 function PanelFallback({ text }: { text: string }) {
@@ -93,41 +91,28 @@ type Panel =
   | 'svip'
   | 'aristocracy'
   | 'family'
-  | 'shop'
   | 'shop-pet'
   | 'medals'
   | 'accessories'
   | 'pet-studio'
-  | 'followers'
   | 'blocked'
   | 'notifications'
   | 'privacy'
   | 'moderation'
   | 'avatar'
   | 'settings'
-  | 'visitors'
-  | 'calls'
   | 'invite'
   | 'invite-earn'
   | 'feedback'
   | 'cp'
   | 'profile';
 
-function timeAgo(at: number): string {
-  const s = Math.max(0, Math.floor((Date.now() - at) / 1000));
-  if (s < 60) return 'agora';
-  const m = Math.floor(s / 60);
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h} h`;
-  const d = Math.floor(h / 24);
-  if (d < 30) return `${d} d`;
-  return new Date(at).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
-}
 
 interface FeedbackItem {
   text: string;
   at: number;
+  category?: FeedbackCategory;
+  sent?: boolean;
 }
 
 function loadFeedback(): FeedbackItem[] {
@@ -136,8 +121,9 @@ function loadFeedback(): FeedbackItem[] {
 
 /**
  * Aba Eu reorganizada (como o print do SoulChill — só a estrutura):
- * engrenagem no topo; foto, nome, UID e selos; Amigos | Seguindo |
- * Seguidores | Meus Visitantes; carteira; grades de atalhos; chamadas,
+ * engrenagem no topo; foto, nome, UID e selos; carteira; grades de
+ * atalhos (sem fileira de amigos/seguidores e sem chamadas/
+ * visitantes — Gabriel 2026-12-17);
  * convite e feedback embaixo. Nada sumiu — os painéis antigos continuam
  * nos atalhos e na engrenagem. A página de perfil dedicada abre ao tocar
  * no nome ou na setinha (UserProfile).
@@ -153,6 +139,8 @@ export default function EuTab({
 }: EuTabProps) {
   const [toast, showToast] = useToast();
   const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
+  const [myRoomLoaded, setMyRoomLoaded] = useState(false);
+  const [roomOccupants, setRoomOccupants] = useState<RoomOccupant[] | null>(null);
   const [showEditRoom, setShowEditRoom] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
   const panelReturnRef = useRef<Panel>('none');
@@ -165,14 +153,15 @@ export default function EuTab({
     panelReturnRef.current = from;
     setPanel(next);
   };
-  const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
-  const [visitCount, setVisitCount] = useState(0);
-  const [visitors, setVisitors] = useState<ProfileVisitor[]>([]);
-  const [calls, setCalls] = useState<CallHistoryEntry[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>(() => loadFeedback());
   const [feedbackText, setFeedbackText] = useState('');
+  const [feedbackCategory, setFeedbackCategory] = useState<FeedbackCategory>('feedback');
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+  const feedbackKeyRef = useRef<string | null>(null);
   const [refreshTick, setRefreshTick] = useState(0);
   const [inviteOpened, setInviteOpened] = useState<number | null>(null);
+  const [checkinBusy, setCheckinBusy] = useState(false);
+  const [party, setParty] = useState<CelebrationData | null>(null);
   // Exclusão de conta (configurações): confirmação forte em dois passos.
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleteStep, setDeleteStep] = useState<1 | 2>(1);
@@ -194,7 +183,7 @@ export default function EuTab({
   // Moderação (denúncias) é ação de staff: painel retirado some com ela.
   const panelAccess = useAdminPanelAccess(profile.uid, Boolean(profile.isAdmin));
   useBackClose(
-    panel === 'settings' || panel === 'visitors' || panel === 'calls' ||
+    panel === 'settings' ||
       panel === 'invite' || panel === 'feedback' || panel === 'cp',
     closePanel,
     BACK_PRIORITY.screen,
@@ -225,8 +214,6 @@ export default function EuTab({
   const wealth = levelFromXp(wallet.totalGiftSpent);
   const receivedGifts = loadReceivedGifts();
   const charisma = levelFromXp(receivedGifts.reduce((a, g) => a + (g.price || 0), 0));
-  const follows = loadFollows();
-  const friendsCount = follows.following.filter((c) => isFriend(c.uid)).length;
   const family = loadFamily();
 
   // Moldura de avatar vestida (acessório) — anel animado no AvatarBadge.
@@ -254,18 +241,23 @@ export default function EuTab({
   })();
 
   useEffect(() => {
-    void fetchMyRoom(profile.uid).then((r) => {
-      if (r) setMyRoom(r);
-    });
-    void getFollowCounts(profile.uid, profile.uid).then((c) => {
-      if (c) setCounts(c);
-    });
-    void getVisitCount(profile.uid).then((n) => setVisitCount(n));
+    void fetchMyRoom(profile.uid)
+      .then((r) => setMyRoom(r))
+      .catch(() => undefined)
+      .finally(() => setMyRoomLoaded(true));
     void fetchInviteProgress(profile.uid)
       .then((pr) => { if (pr.fromServer) setInviteOpened(pr.openedChests.length); })
       .catch(() => undefined);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTick]);
+
+  // Quem está na minha sala agora (presença fresca do banco).
+  useEffect(() => {
+    if (!myRoom?.dbId) { setRoomOccupants(null); return; }
+    let alive = true;
+    void listRoomOccupants(myRoom.dbId).then((list) => { if (alive) setRoomOccupants(list); });
+    return () => { alive = false; };
+  }, [myRoom?.dbId, refreshTick]);
 
   // Posse do servidor relida ao abrir o Eu, para a contagem da
   // mochila e o aviso "vencendo" não ficarem velhos (Mochila-Casa).
@@ -304,29 +296,59 @@ export default function EuTab({
     onLogout();
   };
 
-  const openVisitors = async () => {
-    setPanel('visitors');
-    setVisitors(await listVisitors(profile.uid).catch(() => []));
+
+  // Hoje > Check-in faz o check-in e entrega a recompensa aqui mesmo;
+  // a carteira continua separada no cartão dela (Gabriel 2026-12-17).
+  const doCheckin = async () => {
+    if (checkinBusy) return;
+    setCheckinBusy(true);
+    try {
+      const result = await performCheckin(profile.uid);
+      showToast(result.toast);
+      if (result.party) setParty(celebration('gold', result.party.title, result.party.subtitle));
+      setRefreshTick((t) => t + 1);
+    } finally {
+      setCheckinBusy(false);
+    }
   };
 
-  const openCalls = () => {
-    setCalls(listCallHistory());
-    setPanel('calls');
-  };
-
-  // Item 58: feedback ainda NÃO tem canal de envio — salva só neste
-  // aparelho e a tela diz isso, sem prometer que a equipe recebeu.
-  const saveFeedbackLocally = () => {
+  // Perguntas/feedback/sugestões vão para a fila do marketing no
+  // servidor (077). Só comemora depois que o servidor confirma; se
+  // falhar, o texto continua no campo para tentar de novo.
+  const sendFeedback = async () => {
+    if (feedbackBusy) return;
     const text = feedbackText.trim();
-    if (text.length < 2) {
+    if (text.length < 3) {
       showToast('Escreva sua dúvida ou sugestão.');
       return;
     }
-    const next = [{ text: text.slice(0, 500), at: Date.now() }, ...feedback].slice(0, 20);
-    setFeedback(next);
-    store.setJson(KEYS.feedback, next);
-    setFeedbackText('');
-    showToast('Feedback salvo neste aparelho. Ele ainda não foi enviado para a equipe.');
+    feedbackKeyRef.current ??=
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `fb-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    setFeedbackBusy(true);
+    try {
+      const result = await submitFeedback({
+        category: feedbackCategory,
+        body: text,
+        idempotencyKey: feedbackKeyRef.current,
+      });
+      if (!result.ok) {
+        showToast(result.error);
+        return;
+      }
+      const next = [
+        { text: text.slice(0, 1000), at: Date.now(), category: feedbackCategory, sent: true },
+        ...feedback,
+      ].slice(0, 20);
+      setFeedback(next);
+      store.setJson(KEYS.feedback, next);
+      setFeedbackText('');
+      feedbackKeyRef.current = null;
+      showToast('Enviado para a equipe. Obrigado por ajudar o Fallou.');
+    } finally {
+      setFeedbackBusy(false);
+    }
   };
 
   const inviteLink = myRoom
@@ -372,29 +394,19 @@ export default function EuTab({
     };
   });
 
-  // Grade nomeada completa: nada do Eu antigo some (SVIP, Aristocracia,
-  // CP e Nível Social recolocados por decisão de Gabriel).
-  const shortcuts: { label: string; icon: 'sparkles' | 'image' | 'play' | 'store' | 'star' | 'shield' | 'gem' | 'users' | 'heart' | 'medal' | 'calendar' | 'home' | 'zap'; onClick: () => void; testId?: string }[] = [
+  // Grade nomeada sem duplicar: Loja do Pet, Minha sala (com
+  // ocupantes) e Família já têm cartão próprio abaixo — não repetem
+  // aqui. Molduras/Mochila ficam como atalhos nomeados.
+  const shortcuts: { label: string; icon: 'sparkles' | 'image' | 'play' | 'star' | 'shield' | 'gem' | 'heart' | 'medal' | 'calendar' | 'zap'; onClick: () => void; testId?: string }[] = [
     { label: 'Mochila', icon: 'sparkles', onClick: () => setPanel('accessories') },
     { label: 'Molduras', icon: 'image', onClick: () => setPanel('accessories') },
     { label: 'Entradas', icon: 'play', onClick: () => setPanel('accessories') },
-    { label: 'Loja', icon: 'store', onClick: () => setPanel('shop'), testId: 'eu-shop-card' },
     { label: 'Nível Social', icon: 'star', onClick: () => setPanel('wealth') },
     { label: 'SVIP', icon: 'shield', onClick: () => setPanel('svip') },
     { label: 'Aristocracia', icon: 'gem', onClick: () => setPanel('aristocracy') },
-    { label: 'Família', icon: 'users', onClick: () => setPanel('family') },
     { label: 'CP', icon: 'heart', onClick: () => setPanel('cp') },
     { label: 'Medalha', icon: 'medal', onClick: () => setPanel('medals') },
     { label: 'Tarefas', icon: 'calendar', onClick: () => setPanel('tasks') },
-    {
-      label: 'Minha sala',
-      icon: 'home',
-      onClick: () => {
-        if (myRoom) setShowEditRoom(true);
-        else if (onCreateRoom) onCreateRoom();
-        else showToast('Crie sua sala na aba Festa.');
-      },
-    },
     {
       label: 'Momento',
       icon: 'zap',
@@ -467,29 +479,20 @@ export default function EuTab({
             </div>
           </div>
 
-          {/* Palco da casa: o pet oficial da pessoa, grande, é o
-              anfitrião; o balão dele diz o estado do dia. Toque no
-              palco abre o Estúdio — só o próprio pet. */}
+          {/* Palco da casa: pet oficial grande, sem balão de texto —
+              Gabriel 2026-12-17: descrição longa não fica na tela toda
+              vez. Check-in e sala já têm cartão próprio logo abaixo.
+              Toque no palco abre o Estúdio, só o próprio pet. */}
           <div className="em-palco">
             <button
               onClick={() => setPanel('pet-studio')}
               data-testid="eu-open-pet-studio"
-              aria-label="Abrir o Estúdio do Pet, só o seu pet"
+              aria-label="Abrir o Estúdio do Pet"
               className="em-pet-palco shrink-0 active:scale-95"
             >
               <span className="em-pet-arte"><Pet size={132} /></span>
-              <span className="em-pet-estudio">Estúdio do Pet<small>só o seu pet</small></span>
+              <span className="em-pet-estudio">Estúdio do Pet</span>
             </button>
-            <div className="em-balao">
-              <p className="font-semibold text-paper">Sua casa está pronta.</p>
-              <p className="mt-0.5 text-sm leading-relaxed text-faint/90">
-                Toque no seu nome ou na foto para abrir seu perfil e editar.
-                {checkin.claimedToday
-                  ? ' Check-in de hoje já feito.'
-                  : ` Check-in de hoje esperando: +${checkin.nextGold} ouros.`}
-                {myRoom ? ' Sua sala está pronta para entrar.' : ' Crie sua sala quando quiser.'}
-              </p>
-            </div>
           </div>
 
           {/* Riqueza enviou × Carisma recebeu, rotulados pela origem. */}
@@ -533,108 +536,11 @@ export default function EuTab({
           <button onClick={() => setPanel('shop-pet')} data-testid="eu-pet-shop" className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95">Abrir loja</button>
         </section>
 
-        {/* Amigos | Seguindo | Seguidores | Visitantes */}
-        <div className="mt-4 grid grid-cols-4 gap-2 text-center">
-          {[
-            { label: 'Amigos', value: friendsCount, onClick: () => setPanel('followers') },
-            { label: 'Seguindo', value: counts?.following ?? follows.following.length, onClick: () => setPanel('followers') },
-            { label: 'Seguidores', value: counts?.followers ?? follows.followers.length, onClick: () => setPanel('followers') },
-            { label: 'Visitantes', value: visitCount, onClick: () => void openVisitors() },
-          ].map((stat) => (
-            <button
-              key={stat.label}
-              onClick={stat.onClick}
-              data-testid={`eu-stat-${stat.label}`}
-              className="em-card min-h-11 px-1 py-3 active:scale-95"
-            >
-              <p className="text-lg font-bold text-paper">{stat.value.toLocaleString('pt-BR')}</p>
-              <p className="mt-0.5 text-[11px] font-medium leading-tight text-faint">{stat.label}</p>
-            </button>
-          ))}
-        </div>
 
-        {/* Carteira resumida cheia: saldos e as três ações do painel. */}
-        <section className="em-card em-card-ciano mt-4 p-4" aria-label="Minha carteira">
-          <div className="flex items-center gap-3">
-            <CurrencyIcon kind="crystal" size={40} animated />
-            <div className="min-w-0 flex-1">
-              <h2 className="font-semibold text-paper">Minha carteira</h2>
-              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-faint/90">
-                <CurrencyIcon kind="crystal" size={16} />
-                <span>{wallet.crystals.toLocaleString('pt-BR')} cristais</span>
-                <span aria-hidden="true">·</span>
-                <CurrencyIcon kind="gold" size={16} />
-                <span>{wallet.gold.toLocaleString('pt-BR')} ouros</span>
-              </p>
-            </div>
-            <button
-              onClick={() => setPanel('wallet')}
-              data-testid="eu-wallet-card"
-              className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
-            >
-              Recarregar
-            </button>
-          </div>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <button onClick={() => setPanel('wallet')} className="min-h-11 rounded-2xl bg-paper/10 px-3 py-2 text-left active:scale-[0.98]">
-              <span className="block text-sm font-semibold text-paper">Troca 100 = 70</span>
-              <span className="block text-[11px] text-faint/90">cristal para ouro · restam {exchangeRemainingCrystals().toLocaleString('pt-BR')} hoje</span>
-            </button>
-            <button onClick={() => setPanel('wallet')} className="min-h-11 rounded-2xl bg-paper/10 px-3 py-2 text-left active:scale-[0.98]">
-              <span className="block text-sm font-semibold text-paper">Extrato</span>
-              <span className="block text-[11px] text-faint/90">entradas e saídas da carteira</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Hoje em 1 toque, com o estado real em cada cartão. */}
-        <h2 className="em-secao">Hoje · 1 toque</h2>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          <button onClick={() => setPanel('wallet')} className="em-card min-h-11 p-3 text-left active:scale-[0.98]">
-            <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
-              {checkin.claimedToday ? 'feito hoje' : `+${checkin.nextGold} ouros`}
-            </span>
-            <span className="mt-2 block font-semibold leading-tight text-paper">Check-in</span>
-            <span className="mt-0.5 block text-xs leading-snug text-faint/90">Dia {checkinDay} de 7 · tarefas do dia</span>
-          </button>
-          <div className="em-card p-3">
-            <button
-              onClick={() => {
-                if (myRoom) onJoinRoom(myRoom, true);
-                else if (onCreateRoom) onCreateRoom();
-                else showToast('Crie sua sala na aba Festa.');
-              }}
-              className="block min-h-11 w-full text-left active:scale-[0.98]"
-            >
-              <span className="inline-block rounded-full bg-brand/20 px-2 py-0.5 text-[11px] font-bold text-mist">
-                {myRoom ? 'pronta' : 'criar'}
-              </span>
-              <span className="mt-2 block font-semibold leading-tight text-paper">Minha sala</span>
-              <span className="mt-0.5 block truncate text-xs leading-snug text-faint/90">
-                {myRoom ? `Entrar agora · ${myRoom.name}` : 'Criar sua sala de voz'}
-              </span>
-            </button>
-            {myRoom && (
-              <button onClick={() => setShowEditRoom(true)} className="mt-1 min-h-11 text-xs font-semibold text-[#c4b5fd] active:scale-95">
-                Editar capa e senha
-              </button>
-            )}
-          </div>
-          <button
-            onClick={() => setPanel('invite-earn')}
-            data-testid="eu-invite-earn-card"
-            className="em-card min-h-11 p-3 text-left active:scale-[0.98]"
-          >
-            <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
-              {inviteOpened === null ? 'seu link' : `${inviteOpened} de 7 baús`}
-            </span>
-            <span className="mt-2 block font-semibold leading-tight text-paper">Convide e Ganhe</span>
-            <span className="mt-0.5 block text-xs leading-snug text-faint/90">Seu link e recompensas</span>
-          </button>
-        </div>
-
-        {/* Prateleira do pet: equipados reais, com prazo quando há. */}
-        <div className="mt-5 flex items-center justify-between gap-3">
+        {/* Prateleira + atalhos (moldura/mochila) logo depois da Loja
+            do Pet, visíveis sem rolar até embaixo — Gabriel 2026-12-17.
+            Equipados reais, com prazo quando há. */}
+        <div className="mt-4 flex items-center justify-between gap-3">
           <h2 className="text-xs font-bold uppercase tracking-wider text-faint">Prateleira do pet</h2>
           <button
             onClick={() => setPanel('accessories')}
@@ -682,7 +588,27 @@ export default function EuTab({
           ))}
         </div>
 
-        {/* minha sala: capa, entrar e editar (função antiga mantida) */}
+
+        {/* Minha sala (única entrada): com quem está nela, ou criar
+            quando ainda não há sala. Família logo depois. */}
+        {myRoomLoaded && !myRoom && (
+          <div className="em-card mt-4 flex items-center gap-3 p-4">
+            <span className="min-w-0 flex-1">
+              <span className="block font-semibold text-paper">Minha sala</span>
+              <span className="block text-sm text-faint/90">Você ainda não tem sala de voz.</span>
+            </span>
+            <button
+              onClick={() => {
+                if (onCreateRoom) onCreateRoom();
+                else showToast('Crie sua sala na aba Festa.');
+              }}
+              data-testid="eu-create-room-card"
+              className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
+            >
+              Criar sala
+            </button>
+          </div>
+        )}
         {myRoom && (
           <div className="mt-4 overflow-hidden rounded-3xl bg-panel ring-1 ring-paper/10">
             <RoomCover
@@ -697,8 +623,39 @@ export default function EuTab({
                 Minha sala
               </p>
               <p className="mt-1 truncate text-sm text-faint/80">
-                {myRoom.name} • Código: {myRoom.code}
+                {myRoom.name} • ID {myRoom.code}
               </p>
+              <div data-testid="eu-room-occupants" className="mt-3">
+                {roomOccupants === null ? (
+                  <p className="text-sm text-faint/90">
+                    {(myRoom.participants ?? 0) > 0
+                      ? `${myRoom.participants} na sala agora`
+                      : 'Ninguém na sala agora'}
+                  </p>
+                ) : roomOccupants.length === 0 ? (
+                  <p className="text-sm text-faint/90">Ninguém na sala agora</p>
+                ) : (
+                  <>
+                    <p className="text-sm font-semibold text-paper">
+                      Na sala agora · {roomOccupants.length}
+                    </p>
+                    <ul className="mt-2 flex flex-wrap gap-2">
+                      {roomOccupants.slice(0, 8).map((person) => (
+                        <li key={person.uid} className="flex min-w-0 items-center gap-1.5 rounded-full bg-paper/10 py-1 pl-1 pr-2.5">
+                          <AvatarBadge name={person.name} color={person.color} size={26} imageUrl={person.avatarUrl} />
+                          <span className="max-w-24 truncate text-xs font-medium text-paper">{person.name}</span>
+                          {person.seat !== null && <span className="text-[10px] font-bold text-voicecyan">cadeira</span>}
+                        </li>
+                      ))}
+                      {roomOccupants.length > 8 && (
+                        <li className="flex items-center rounded-full bg-paper/10 px-2.5 py-1 text-xs font-semibold text-faint">
+                          +{roomOccupants.length - 8}
+                        </li>
+                      )}
+                    </ul>
+                  </>
+                )}
+              </div>
               <div className="mt-3 flex gap-2">
                 <button
                   onClick={() => onJoinRoom(myRoom, true)}
@@ -718,12 +675,10 @@ export default function EuTab({
           </div>
         )}
 
-        {/* Família honesta, chamadas, convite e feedback. */}
-        <div className="mt-4 space-y-2">
           <button
             onClick={() => setPanel('family')}
             data-testid="eu-family-card"
-            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
+            className="em-card mt-2 flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
           >
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-paper">Família{family ? ` · ${family.name}` : ''}</span>
@@ -733,17 +688,74 @@ export default function EuTab({
             </span>
             <Icon name="chevronLeft" size={18} className="shrink-0 rotate-180 text-faint" />
           </button>
+
+        {/* Carteira resumida cheia: saldos e as três ações do painel. */}
+        <section className="em-card em-card-ciano mt-4 p-4" aria-label="Minha carteira">
+          <div className="flex items-center gap-3">
+            <CurrencyIcon kind="crystal" size={40} animated />
+            <div className="min-w-0 flex-1">
+              <h2 className="font-semibold text-paper">Minha carteira</h2>
+              <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm text-faint/90">
+                <CurrencyIcon kind="crystal" size={16} />
+                <span>{wallet.crystals.toLocaleString('pt-BR')} cristais</span>
+                <span aria-hidden="true">·</span>
+                <CurrencyIcon kind="gold" size={16} />
+                <span>{wallet.gold.toLocaleString('pt-BR')} ouros</span>
+              </p>
+            </div>
+            <button
+              onClick={() => setPanel('wallet')}
+              data-testid="eu-wallet-card"
+              className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
+            >
+              Recarregar
+            </button>
+          </div>
+          <div className="mt-3 grid grid-cols-2 gap-2">
+            <button onClick={() => setPanel('wallet')} className="min-h-11 rounded-2xl bg-paper/10 px-3 py-2 text-left active:scale-[0.98]">
+              <span className="block text-sm font-semibold text-paper">Troca 100 = 70</span>
+              <span className="block text-[11px] text-faint/90">cristal para ouro · restam {exchangeRemainingCrystals().toLocaleString('pt-BR')} hoje</span>
+            </button>
+            <button onClick={() => setPanel('wallet')} className="min-h-11 rounded-2xl bg-paper/10 px-3 py-2 text-left active:scale-[0.98]">
+              <span className="block text-sm font-semibold text-paper">Extrato</span>
+              <span className="block text-[11px] text-faint/90">entradas e saídas da carteira</span>
+            </button>
+          </div>
+        </section>
+
+        {/* Hoje em 1 toque, com o estado real em cada cartão. */}
+        <h2 className="em-secao">Hoje · 1 toque</h2>
+        <div className="mt-2 grid grid-cols-2 gap-2">
           <button
-            onClick={openCalls}
-            data-testid="eu-calls-row"
-            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
+            onClick={() => void doCheckin()}
+            disabled={checkinBusy}
+            data-testid="eu-checkin-card"
+            aria-label={checkin.claimedToday ? 'Check-in de hoje já feito' : `Fazer check-in e ganhar ${checkin.nextGold} ouros`}
+            className="em-card min-h-11 p-3 text-left active:scale-[0.98] disabled:opacity-70"
           >
-            <span className="min-w-0 flex-1">
-              <span className="block font-semibold text-paper">Chamadas e visitantes</span>
-              <span className="block text-sm text-faint/90">Histórico de chamadas e quem abriu seu perfil</span>
+            <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
+              {checkinBusy ? 'fazendo…' : checkin.claimedToday ? 'feito hoje' : `+${checkin.nextGold} ouros`}
             </span>
-            <Icon name="chevronLeft" size={18} className="shrink-0 rotate-180 text-faint" />
+            <span className="mt-2 block font-semibold leading-tight text-paper">Check-in</span>
+            <span className="mt-0.5 block text-xs leading-snug text-faint/90">
+              Dia {checkinDay} de 7{checkin.claimedToday ? '' : ' · toque para pegar'}
+            </span>
           </button>
+          <button
+            onClick={() => setPanel('invite-earn')}
+            data-testid="eu-invite-earn-card"
+            className="em-card min-h-11 p-3 text-left active:scale-[0.98]"
+          >
+            <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
+              {inviteOpened === null ? 'seu link' : `${inviteOpened} de 7 baús`}
+            </span>
+            <span className="mt-2 block font-semibold leading-tight text-paper">Convide e Ganhe</span>
+            <span className="mt-0.5 block text-xs leading-snug text-faint/90">Seu link e recompensas</span>
+          </button>
+        </div>
+
+        {/* Convite e feedback. Fallou não tem chamadas/visitantes. */}
+        <div className="mt-4 space-y-2">
           <button
             onClick={() => setPanel('invite')}
             data-testid="eu-invite-row"
@@ -768,6 +780,8 @@ export default function EuTab({
           </button>
         </div>
       </main>
+
+      <Celebration data={party} onDone={() => setParty(null)} />
 
       {toast && (
         <div className="pointer-events-none fixed bottom-24 left-1/2 z-[85] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
@@ -822,7 +836,7 @@ export default function EuTab({
               <Icon name="bell" size={20} className="text-mist" />
               <span className="flex-1">
                 <span className="block font-medium text-paper">Não perturbe</span>
-                <span className="block text-sm text-faint/70">{dnd ? 'Ativado — sem aviso de mensagem nova e sem tocar chamada (fica registrada como perdida)' : 'Desativado — mensagens e chamadas avisam normalmente'}</span>
+                <span className="block text-sm text-faint/70">{dnd ? 'Ativado — sem aviso de mensagem nova' : 'Desativado — mensagens avisam normalmente'}</span>
               </span>
               <span className={`rounded-full px-3 py-1 text-xs font-semibold ${dnd ? 'bg-brand text-paper' : 'bg-paper/10 text-faint'}`}>
                 {dnd ? 'Ativado' : 'Desativado'}
@@ -1074,90 +1088,6 @@ export default function EuTab({
         </div>
       )}
 
-      {/* visitantes */}
-      {panel === 'visitors' && (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={closePanel}>
-          <div
-            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Meus Visitantes</p>
-            {visitors.length === 0 ? (
-              <p className="px-2 py-6 text-center text-sm text-faint/70">
-                Ninguém visitou seu perfil ainda. Quando alguém abrir seu perfil, a visita aparece aqui.
-              </p>
-            ) : (
-              visitors.map((v) => (
-                <div key={`${v.uid}-${v.at}`} className="flex items-center gap-3 rounded-2xl p-2">
-                  <AvatarBadge name={v.name} color={v.color ?? '#8b5cf6'} size={44} imageUrl={v.avatarUrl} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-bold text-paper">{v.name}</span>
-                      <AdminBadges uid={v.uid} size={14} />
-                    </span>
-                    <span className="block text-xs text-faint/70">UID {v.uid}</span>
-                  </span>
-                  <span className="text-xs text-faint/60">{timeAgo(v.at)}</span>
-                </div>
-              ))
-            )}
-            <button
-              onClick={closePanel}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
-            >
-              Fechar
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* histórico de chamadas */}
-      {panel === 'calls' && (
-        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={closePanel}>
-          <div
-            className="max-h-[85dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-3xl bg-panel p-4 pb-8"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <p className="px-2 pb-2 pt-1 text-base font-semibold text-paper">Histórico de chamadas</p>
-            {calls.length === 0 ? (
-              <p className="px-2 py-6 text-center text-sm text-faint/70">
-                Nenhuma chamada de voz 1 a 1 ainda. Ligue para alguém pelo perfil ou pela DM.
-              </p>
-            ) : (
-              calls.map((c) => (
-                <div key={`${c.uid}-${c.at}`} className="flex items-center gap-3 rounded-2xl p-2">
-                  <AvatarBadge name={c.name} color={c.color} size={44} imageUrl={c.avatarUrl} />
-                  <span className="min-w-0 flex-1">
-                    <span className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate font-bold text-paper">{c.name}</span>
-                      <AdminBadges uid={c.uid} size={14} />
-                    </span>
-                    <span className="block truncate text-xs text-faint/70">
-                      {c.text} • {timeAgo(c.at)}
-                    </span>
-                  </span>
-                  <button
-                    onClick={() =>
-                      void import('../lib/call').then((m) => m.requestCall({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl }))
-                    }
-                    className="flex h-10 w-10 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
-                    aria-label={`Ligar para ${c.name}`}
-                  >
-                    <Icon name="phone" size={18} />
-                  </button>
-                </div>
-              ))
-            )}
-            <button
-              onClick={closePanel}
-              className="mt-3 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
-            >
-              Fechar
-            </button>
-          </div>
-        </div>
-      )}
-
       {/* meu convite */}
       {panel === 'invite' && (
         <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60" onClick={closePanel}>
@@ -1221,28 +1151,62 @@ export default function EuTab({
                 Dentro da sala, toque no presente e escolha um. Presentes da sala custam cristais; ouros são para a loja do pet, renovação de moldura e jogos.
               </p>
             </div>
+            <div className="mt-4 flex gap-2 px-2" role="group" aria-label="Tipo da mensagem">
+              {FEEDBACK_CATEGORIES.map((category) => (
+                <button
+                  key={category.id}
+                  type="button"
+                  onClick={() => {
+                    setFeedbackCategory(category.id);
+                    feedbackKeyRef.current = null;
+                  }}
+                  aria-pressed={feedbackCategory === category.id}
+                  data-testid={`eu-feedback-category-${category.id}`}
+                  className={`flex-1 rounded-full py-2 text-sm font-semibold active:scale-95 ${
+                    feedbackCategory === category.id
+                      ? 'bg-brand text-paper'
+                      : 'bg-paper/10 text-faint'
+                  }`}
+                >
+                  {category.label}
+                </button>
+              ))}
+            </div>
             <label className="mt-4 block px-2 text-xs font-medium text-faint/70">
               Escreva sua dúvida ou sugestão
             </label>
             <p className="mt-1 px-2 text-xs leading-relaxed text-faint/60">
-              Ainda não temos um canal para receber isso: o texto fica salvo só neste aparelho e a equipe não recebe.
+              Vai para a fila da equipe do Fallou. Não coloque senha nem dados de pagamento.
             </p>
             <textarea
               value={feedbackText}
-              onChange={(e) => setFeedbackText(e.target.value.slice(0, 500))}
-              rows={3}
+              onChange={(e) => {
+                setFeedbackText(e.target.value.slice(0, 1000));
+                feedbackKeyRef.current = null;
+              }}
+              rows={4}
               placeholder="Escreva aqui..."
+              data-testid="eu-feedback-text"
               className="mt-1 w-full resize-none rounded-xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
+            <p className="mt-1 px-2 text-right text-xs text-faint/60">
+              {feedbackText.length}/1000
+            </p>
             <button
-              onClick={saveFeedbackLocally}
-              className="mt-2 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+              onClick={() => void sendFeedback()}
+              disabled={feedbackBusy}
+              data-testid="eu-feedback-send"
+              className="mt-2 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-60"
             >
-              Salvar neste aparelho
+              {feedbackBusy ? 'Enviando…' : 'Enviar para a equipe'}
             </button>
-            {feedback.length > 0 && (
+            {feedback.some((item) => item.sent) && (
               <p className="mt-3 px-2 text-xs text-faint/60">
-                {feedback.length} {feedback.length === 1 ? 'feedback salvo' : 'feedbacks salvos'} neste aparelho — ainda não {feedback.length === 1 ? 'enviado' : 'enviados'} para a equipe.
+                {feedback.filter((item) => item.sent).length}{' '}
+                {feedback.filter((item) => item.sent).length === 1
+                  ? 'mensagem enviada'
+                  : 'mensagens enviadas'}{' '}
+                para a equipe neste aparelho.
               </p>
             )}
             <button
@@ -1317,9 +1281,6 @@ export default function EuTab({
         />
       )}
 
-      {panel === 'followers' && (
-        <FollowList me={profile} onClose={closePanel} />
-      )}
       {panel === 'blocked' && (
         <BlockedList me={profile} onClose={closePanel} />
       )}
@@ -1346,8 +1307,8 @@ export default function EuTab({
         <AristocracyPanel profile={profile} onClose={closePanel} />
       )}
       {panel === 'family' && <FamilyPanel profile={profile} onClose={closePanel} />}
-      {(panel === 'shop' || panel === 'shop-pet') && (
-        <ShopPanel initialTab={panel === 'shop-pet' ? 'pet' : 'frame'} profile={profile} onClose={() => { setPanel('none'); setRefreshTick((t) => t + 1); }} />
+      {panel === 'shop-pet' && (
+        <ShopPanel initialTab="pet" profile={profile} onClose={() => { setPanel('none'); setRefreshTick((t) => t + 1); }} />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={closePanel} />}
       {panel === 'invite-earn' && (
@@ -1359,14 +1320,14 @@ export default function EuTab({
         <PetStudio
           profile={profile}
           onClose={closePanel}
-          onOpenShop={() => openPanelFrom('pet-studio', 'shop')}
+          onOpenShop={() => openPanelFrom('pet-studio', 'shop-pet')}
         />
       )}
       {panel === 'accessories' && (
         <AccessoriesPanel
           profile={profile}
           onClose={() => { closePanel(); setRefreshTick((t) => t + 1); }}
-          onOpenShop={() => openPanelFrom('accessories', 'shop')}
+          onOpenShop={() => openPanelFrom('accessories', 'shop-pet')}
         />
       )}
       {panel === 'avatar' && (

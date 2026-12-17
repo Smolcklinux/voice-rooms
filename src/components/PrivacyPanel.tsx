@@ -55,7 +55,7 @@ const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
   },
   {
     name: 'PeerJS (rede de sinalização pública)',
-    role: 'Conexão de reserva da voz e chamada 1 a 1',
+    role: 'Conexão de reserva da voz das salas',
     data: 'Identificação técnica da conexão; a voz vai direto entre os aparelhos',
   },
 ];

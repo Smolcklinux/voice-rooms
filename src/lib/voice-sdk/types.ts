@@ -18,6 +18,9 @@ export type EngineKind = 'livekit' | 'peerjs';
 
 /** Pedido de um ouvinte para subir no palco (lista do host). */
 export interface SeatRequest {
+  /** Id da linha em seat_requests (063: seat_request_respond usa).
+   * Ausente em pedido que chegou só pelo sinal do motor. */
+  id?: string;
   uid: string;
   name: string;
   avatarUrl?: string;

@@ -10,7 +10,7 @@ import { fetchWithTimeout } from './withTimeout';
  *
  * Correção: o app compara, de tempos em tempos, a versão publicada
  * (lida do index.html fresco, sem cache) com a que está rodando.
- * Mudou, avisa e atualiza sozinho — na sala ou em chamada, espera
+ * Mudou, avisa e atualiza sozinho — na sala, espera
  * sair (ou a pessoa toca em "Atualizar agora").
  *
  * Loop corrigido (Gabriel, 2026-12-15): o banner aparecia toda

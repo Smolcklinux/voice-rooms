@@ -50,6 +50,9 @@ export interface Contact {
   country?: string;
   /** Tags do perfil. */
   tags?: string[];
+  /** Nome da família, quando conhecido (família ainda é local; sem
+   * fonte na nuvem, o perfil alheio só mostra se vier preenchido). */
+  familyName?: string;
   /** Administrador (UID 1–50). */
   isAdmin?: boolean;
   /** Moldura de avatar vestida (migração 015 — vem da nuvem). */
@@ -63,6 +66,10 @@ export interface Contact {
   /** Última remoção de foto pela staff (epoch ms, migração 020). Com
    * avatar ausente, é a ordem de limpar a foto do cache local. */
   photoRemovedAt?: number;
+  /** Banimento ativo conhecido da nuvem: fora do Planeta. */
+  banned?: boolean;
+  /** Aceite de termos conhecido da nuvem (completude do cadastro). */
+  termsAcceptedAt?: number;
   /** Sala onde a pessoa está agora (quando conhecida) — para entrar nela. */
   roomCode?: string;
   roomName?: string;
@@ -148,6 +155,8 @@ export function recordContact(
             ? prev.starUntil
             : undefined,
     photoRemovedAt: c.photoRemovedAt ?? prev?.photoRemovedAt,
+    banned: c.banned ?? prev?.banned,
+    termsAcceptedAt: c.termsAcceptedAt ?? prev?.termsAcceptedAt,
     roomCode: c.roomCode ?? prev?.roomCode,
     roomName: c.roomName ?? prev?.roomName,
     roomTopic: c.roomTopic ?? prev?.roomTopic,
@@ -164,7 +173,7 @@ export function recordCloudContact(c: Contact): Contact | null {
 
 /**
  * Apaga a foto de um usuário de TODOS os caches locais deste aparelho
- * (contatos, seguindo/seguidores, bloqueados, visitantes). Chamado pelo
+ * (contatos, seguindo/seguidores, bloqueados). Chamado pelo
  * painel /pn logo depois de remover: sem isto, a foto continuava na
  * DM/Planeta de quem removeu, mesmo com a nuvem já zerada.
  */
@@ -181,16 +190,8 @@ export function purgeContactPhoto(uid: string): void {
   saveBlocked(
     loadBlocked().map((b) => (b.uid === uid ? { ...b, avatarUrl: undefined } : b)),
   );
-  const visitors = loadLocalVisitors();
-  let changed = false;
-  for (const key of Object.keys(visitors)) {
-    visitors[key] = visitors[key].map((v) => {
-      if (v.uid !== uid) return v;
-      changed = true;
-      return { ...v, avatarUrl: undefined };
-    });
-  }
-  if (changed) store.setJson(KEYS.visitors, visitors);
+  // Visitantes removidos: apaga espelho antigo deste aparelho.
+  store.remove(KEYS.visitors);
 }
 
 /* ---------------- follows ---------------- */
@@ -485,103 +486,6 @@ export async function getUserProfile(uid: string): Promise<Contact | null> {
     return cloud;
   }
   return getContact(uid);
-}
-
-/* ---------------- visitas ao perfil (Meus Visitantes) ---------------- */
-
-export interface ProfileVisitor {
-  uid: string;
-  name: string;
-  avatarUrl?: string;
-  color?: string;
-  at: number;
-}
-
-interface LocalVisitors {
-  [visitedUid: string]: ProfileVisitor[];
-}
-
-function loadLocalVisitors(): LocalVisitors {
-  return store.getJson<LocalVisitors>(KEYS.visitors, {});
-}
-
-/** Registra que eu visitei o perfil de alguém (nuvem + espelho local). Nunca quebra. */
-export function recordVisit(
-  visitedUid: string,
-  visitor: { uid: string; name: string; avatarUrl?: string; color?: string },
-): void {
-  if (!visitedUid || visitedUid === visitor.uid) return;
-  void db.recordVisitOnCloud(visitedUid, visitor.uid, visitor.name, visitor.avatarUrl);
-}
-
-/**
- * Quem visitou o MEU perfil (nuvem quando configurado; senão o espelho
- * local da última carga). Sem Supabase, devolve lista vazia honesta.
- */
-export async function listVisitors(myUid: string): Promise<ProfileVisitor[]> {
-  const cloud = await db.listVisitorsOnCloud(myUid);
-  if (cloud) {
-    const mapped: ProfileVisitor[] = cloud.map((v) => ({
-      uid: v.visitorUid,
-      name: v.visitorName,
-      avatarUrl: v.visitorAvatarUrl,
-      at: v.visitedAt,
-    }));
-    // Espelho local: o número continua visível offline depois da primeira carga.
-    const all = loadLocalVisitors();
-    all[myUid] = mapped;
-    store.setJson(KEYS.visitors, all);
-    for (const v of mapped) {
-      // Retrato do visitante zerado na nuvem (remoção pela staff) limpa
-      // o contato local; sem isto o merge mantinha a foto removida.
-      recordContact(
-        { uid: v.uid, name: v.name, color: '#8b5cf6', avatarUrl: v.avatarUrl },
-        { authoritativePhoto: true },
-      );
-    }
-    return mapped;
-  }
-  return loadLocalVisitors()[myUid] ?? [];
-}
-
-/** Quantidade de visitantes do meu perfil (0 sem dado real). */
-export async function getVisitCount(myUid: string): Promise<number> {
-  return (await listVisitors(myUid)).length;
-}
-
-/* ---------------- histórico de chamadas de voz ---------------- */
-
-export interface CallHistoryEntry {
-  uid: string;
-  name: string;
-  color: string;
-  avatarUrl?: string;
-  text: string;
-  at: number;
-}
-
-/**
- * Histórico de chamadas de voz 1 a 1: as notas de chamada guardadas nas
- * DMs ("Chamada de voz • 0:03", "Chamada perdida"...), mais recentes primeiro.
- */
-export function listCallHistory(): CallHistoryEntry[] {
-  const threads = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
-  const out: CallHistoryEntry[] = [];
-  for (const [uid, msgs] of Object.entries(threads)) {
-    for (const m of msgs) {
-      if (!m.text.startsWith('Chamada')) continue;
-      const c = getContact(uid);
-      out.push({
-        uid,
-        name: c?.name ?? `UID ${uid}`,
-        color: c?.color ?? '#8b5cf6',
-        avatarUrl: c?.avatarUrl,
-        text: m.text,
-        at: m.at,
-      });
-    }
-  }
-  return out.sort((a, b) => b.at - a.at);
 }
 
 /* ---------------- momentos ---------------- */
@@ -882,7 +786,8 @@ export function loadStoriesLocal(): MomentPost[] {
   const list = store.getJson<MomentPost[]>(STORIES_KEY, []);
   const now = Date.now();
   return (Array.isArray(list) ? list : []).filter(
-    (p) => p && p.kind === 'story' && (p.expiresAt ?? p.at + STORY_TTL_MS) > now,
+    (p) => p && p.kind === 'story' && p.mediaType === 'image' && Boolean(p.imageUrl)
+      && (p.expiresAt ?? p.at + STORY_TTL_MS) > now,
   );
 }
 function saveStoriesLocal(list: MomentPost[]): void {
@@ -909,6 +814,7 @@ export async function listStories(myUid: string): Promise<MomentPost[]> {
   const now = Date.now();
   const map = new Map<string, MomentPost>();
   for (const p of [...local, ...(cloud ?? [])]) {
+    if (p.mediaType !== 'image' || !p.imageUrl) continue;
     if (blocked.has(p.uid) || p.hidden || hiddenIds.has(p.id) || tomb.has(p.id)) continue;
     if ((p.expiresAt ?? p.at + STORY_TTL_MS) <= now) continue;
     map.set(p.id, cloud?.some((c) => c.id === p.id) ? { ...p, cloudSaved: true } : p);
@@ -918,15 +824,16 @@ export async function listStories(myUid: string): Promise<MomentPost[]> {
 
 export async function createStory(
   author: { uid: string; name: string; color: string; avatarUrl?: string; petId?: string; frameId?: string },
-  text: string,
+  _text: string,
   mediaUrl: string | undefined,
-  mediaType: 'image' | 'video' | 'audio' | 'text',
+  mediaType: 'image',
 ): Promise<MomentPost> {
+  if (mediaType !== 'image' || !mediaUrl) throw new Error('Story é só foto.');
   const now = Date.now();
   const post: MomentPost = {
     id: `local-${randomUid()}`, uid: author.uid, authorName: author.name,
     authorColor: author.color, authorAvatarUrl: author.avatarUrl,
-    text: text.trim().slice(0, 200), imageUrl: mediaUrl, at: now,
+    text: '', imageUrl: mediaUrl, at: now,
     likes: 0, likedByMe: false, views: 0, comments: [],
     kind: 'story', mediaType, expiresAt: now + STORY_TTL_MS,
     authorPetId: author.petId, authorFrameId: author.frameId,
@@ -1917,24 +1824,11 @@ export function sendDmVoice(uid: string, audioUrl: string, duration: number, myU
   return msg;
 }
 
-/** Nota de chamada na DM (ex.: "Chamada de voz • 0:42", "Chamada perdida"). */
-export function recordCallNote(uid: string, text: string, fromUid: string): DmMessage {
-  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
-  const msg: DmMessage = { id: randomUid(), fromUid, text, at: Date.now() };
-  all[uid] = [...(all[uid] ?? []), msg].slice(-200);
-  store.setJson(KEYS.dmThreads, all);
-  // Avisa a DM aberta (se for essa) para recarregar — o storage não avisa na mesma aba.
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
-  }
-  return msg;
-}
 
 /**
  * Apaga TODAS as conversas diretas (DMs) do usuário: na nuvem
  * (tabela direct_messages, enviadas e recebidas) e no aparelho
  * (todas as threads locais + contadores de não lidas das DMs).
- * As notas de chamada vivem dentro das threads de DM e vão junto.
  * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
  * ou carteira — só DMs.
  */
@@ -1974,15 +1868,22 @@ export async function deleteAllMyDMs(uid: string): Promise<boolean> {
  * Apaga SÓ a conversa direta com um contato: na nuvem (tabela
  * direct_messages, só o par uid/otherUid, nos dois sentidos) e no
  * aparelho (só aquela thread local + o contador de não lidas dela).
- * Outras conversas não são tocadas. As notas de chamada vivem
- * dentro da thread de DM e vão junto com ela.
+ * Outras conversas não são tocadas.
  * NÃO apaga mensagens da sala, presentes, Momentos, amigos, perfil
  * ou carteira — só essa DM.
  */
 export async function deleteDmWith(uid: string, otherUid: string): Promise<boolean> {
-  // Nuvem primeiro, conferindo o resultado: recusa da nuvem mantém a
-  // thread local (nada de fingir que excluiu e a conversa voltar).
-  const cloudOk = await db.deleteDirectMessagesOnCloud(uid, otherUid);
+  // Oficial (UID 0) nunca por aqui: só o UID 1 limpa com /clear.
+  // Recusa do guard e recusa da nuvem caem no MESMO anúncio de falha
+  // abaixo (uma conversa = um evento): thread local fica intacta.
+  let cloudOk: boolean;
+  if (otherUid === '0' || otherUid === uid) {
+    cloudOk = false;
+  } else {
+    // Nuvem primeiro, conferindo o resultado: recusa da nuvem mantém a
+    // thread local (nada de fingir que excluiu e a conversa voltar).
+    cloudOk = await db.deleteDirectMessagesOnCloud(uid, otherUid);
+  }
   if (!cloudOk) {
     if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('fallou:dm-delete-failed', { detail: { uid: otherUid } }));
     return false;

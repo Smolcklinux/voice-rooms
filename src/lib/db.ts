@@ -15,8 +15,9 @@ import { levelFromXp } from './level';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
-import { COUNTRIES } from './personality';
+import { COUNTRIES, ageFromBirthDate } from './personality';
 import {
+  callServerRpc,
   isRpcKnownMissing,
   isRpcMissingError,
   isUnverifiedSessionError,
@@ -337,10 +338,24 @@ interface DbRoomRow {
   is_public: boolean;
   /** Bandeira da senha de 4 dígitos (migração 057) — nunca o hash. */
   has_password?: boolean | null;
+  legacy_code?: string | null;
+  banned_until?: string | null;
+  ban_reason?: string | null;
+  /** Atividade ao vivo da sala (migração 079) — aba Jogos da Festa. */
+  live_activity?: string | null;
+  live_activity_at?: string | null;
   created_at: string;
   cover_url?: string | null;
   /** Mensagem automática de boas-vindas do dono (migração 013). */
   welcome_message?: string | null;
+  announcement?: string | null;
+  /** Nº de cadeiras / só-convidados (063, via RPC de listagem). */
+  seat_count?: number | null;
+  stage_invite_only?: boolean | null;
+  /** Contagem viva e dono já resolvidos pela RPC (063). */
+  member_count?: number | null;
+  owner_name?: string | null;
+  can_enter?: boolean | null;
 }
 
 interface DbProfileRow {
@@ -450,6 +465,9 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     color: themeColor(topic),
     isPrivate: !row.is_public,
     hasPassword: row.has_password === true,
+    seatCount: [4, 8, 12, 15].includes(row.seat_count ?? 0) ? (row.seat_count as number) : undefined,
+    stageInviteOnly: typeof row.stage_invite_only === 'boolean' ? row.stage_invite_only : undefined,
+    canEnter: typeof row.can_enter === 'boolean' ? row.can_enter : undefined,
     hostName: cleanText(hostName, 20, 'Host'),
     hostUid: String(row.owner_uid),
     createdAt: Date.parse(row.created_at) || Date.now(),
@@ -457,8 +475,19 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     language: langCode(row.language),
     vibe: ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : 'Descontraída',
     dbId: row.id,
+    legacyCode: row.legacy_code ? cleanText(row.legacy_code, 6).toUpperCase() : undefined,
+    roomBannedUntil: row.banned_until ?? null,
+    roomBanReason: row.ban_reason ? cleanText(row.ban_reason, 160) : null,
+    // Só os três valores conhecidos viajam; o frescor quem julga é
+    // lib/festaGames.ts (sinal velho não vira "rolando").
+    liveActivity:
+      row.live_activity === 'ludo' || row.live_activity === 'cinema' || row.live_activity === 'pk'
+        ? row.live_activity
+        : null,
+    liveActivityAt: row.live_activity_at ? Date.parse(row.live_activity_at) || undefined : undefined,
     coverUrl: safeRoomCoverUrl(row.cover_url),
     welcomeMessage: row.welcome_message ? cleanText(row.welcome_message, 200) : undefined,
+    announcement: row.announcement ? cleanText(row.announcement, 100) : undefined,
   };
 }
 
@@ -592,11 +621,78 @@ async function hostNamesAndCounts(
 
 /* ---------------- salas ---------------- */
 
+/**
+ * Extras que as RPCs da 063 não devolvem (anúncio 076, atividade
+ * ao vivo 079, código legado/banimento da sala 074): leitura
+ * direta SÓ desses campos de sala pública — pós-064 a política de
+ * rooms continua deixando ler sala pública. Privada, contagem e
+ * senha nunca vêm daqui: são da RPC. Falha = sem extras, a lista
+ * da RPC continua valendo.
+ */
+async function publicRoomExtras(ids: string[]): Promise<Map<string, DbRoomRow>> {
+  const sb = getSupabase();
+  const map = new Map<string, DbRoomRow>();
+  if (!sb || ids.length === 0) return map;
+  try {
+    let res = await sb
+      .from('rooms')
+      .select('id,announcement,legacy_code,banned_until,ban_reason,live_activity,live_activity_at')
+      .in('id', ids);
+    if (res.error) {
+      // Coluna de migração ainda não aplicada: tenta o básico.
+      res = (await sb.from('rooms').select('id,announcement').in('id', ids)) as typeof res;
+    }
+    for (const row of (res.data ?? []) as DbRoomRow[]) map.set(row.id, row);
+  } catch {
+    // sem extras
+  }
+  return map;
+}
+
+function mergeRoomExtras(info: RoomInfo, extra: DbRoomRow | undefined): RoomInfo {
+  if (!extra) return info;
+  return {
+    ...info,
+    announcement: extra.announcement ? cleanText(extra.announcement, 100) : info.announcement,
+    legacyCode: extra.legacy_code ? cleanText(extra.legacy_code, 6).toUpperCase() : info.legacyCode,
+    roomBannedUntil: extra.banned_until ?? info.roomBannedUntil,
+    roomBanReason: extra.ban_reason ? cleanText(extra.ban_reason, 160) : info.roomBanReason,
+    liveActivity:
+      extra.live_activity === 'ludo' || extra.live_activity === 'cinema' || extra.live_activity === 'pk'
+        ? extra.live_activity
+        : info.liveActivity,
+    liveActivityAt: extra.live_activity_at
+      ? Date.parse(extra.live_activity_at) || info.liveActivityAt
+      : info.liveActivityAt,
+  };
+}
+
+/** Linha de room_list_public/room_get_by_code -> RoomInfo. A
+ * contagem (member_count, janela de 90 s do servidor) e o cadeado
+ * (has_password) vêm prontos: pós-064, contar room_members direto
+ * devolve zero para sala pública com senha (leitura fechada sem
+ * passe) e enumeraria presença de sala que a pessoa não pode ler. */
+function rpcRoomToInfo(row: DbRoomRow): RoomInfo {
+  return toRoomInfo(row, row.owner_name ?? 'Host', row.member_count ?? 0);
+}
+
 /** Lista as salas públicas, mais recentes primeiro. Null = sem Supabase/falha. */
 export async function listRooms(): Promise<RoomInfo[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // 063/064: listagem pela RPC (só pública, contagem e senha do
+    // servidor). Fallback direto só pré-063/sessão não vinculada.
+    const rpc = await callServerRpc<DbRoomRow[]>('room_list_public', { p_limit: 100 });
+    if (rpc.status === 'ok') {
+      const rows = Array.isArray(rpc.data) ? rpc.data : [];
+      const extras = await publicRoomExtras(rows.map((r) => r.id));
+      return rows.map((r) => mergeRoomExtras(rpcRoomToInfo(r), extras.get(r.id)));
+    }
+    if (rpc.status === 'refused') {
+      logDbError('lista de salas recusada pelo servidor', rpc.error);
+      return null;
+    }
     const { data, error } = await sb
       .from('rooms')
       .select('*')
@@ -636,23 +732,125 @@ export async function getMyRoom(uid: string): Promise<RoomInfo | null> {
   }
 }
 
-/** Busca uma sala pelo código de 6 letras. */
-export async function getRoomByCode(code: string): Promise<RoomInfo | null> {
+export interface RoomOccupant {
+  uid: string;
+  name: string;
+  color: string;
+  avatarUrl?: string;
+  seat: number | null;
+  isSpeaker: boolean;
+}
+
+/**
+ * Quem está agora numa sala (presença fresca, mesma janela da
+ * contagem da Festa): foto, nome e cadeira. Usado no Eu para o dono
+ * ver quem está na sala dele. Null = sem Supabase/falha.
+ */
+export async function listRoomOccupants(roomId: string, limit = 24): Promise<RoomOccupant[] | null> {
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb || !roomId) return null;
   try {
     const { data, error } = await sb
-      .from('rooms')
-      .select('*')
-      .eq('code', code.trim().toUpperCase())
-      .maybeSingle();
+      .from('room_members')
+      .select('uid,display_name,is_speaker,seat,joined_at')
+      .eq('room_id', roomId)
+      .order('joined_at', { ascending: true })
+      .limit(100);
     if (error || !data) return null;
-    const row = data as DbRoomRow;
-    const { names, counts } = await hostNamesAndCounts([row.id], [row.owner_uid]);
-    return toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0);
+    const members = data as { uid: number; display_name?: string | null; is_speaker?: boolean | null; seat?: number | null; joined_at?: string | null }[];
+    if (members.length === 0) return [];
+    const { data: profiles } = await sb
+      .from('profiles')
+      .select('uid,display_name,avatar_color,avatar_url,last_seen_at')
+      .in('uid', members.map((m) => m.uid));
+    const byUid = new Map<number, DbProfileRow>();
+    for (const row of (profiles ?? []) as DbProfileRow[]) byUid.set(row.uid, row);
+    const now = Date.now();
+    return members
+      .filter((m) => {
+        const lastSeen = byUid.get(m.uid)?.last_seen_at;
+        return isFreshRoomPresence(m.joined_at, lastSeen ? Date.parse(lastSeen) : null, now);
+      })
+      .slice(0, Math.max(1, Math.min(100, limit)))
+      .map((m) => {
+        const profile = byUid.get(m.uid);
+        return {
+          uid: String(m.uid),
+          name: profile?.display_name || m.display_name || 'Usuário',
+          color: profile?.avatar_color || '#8b5cf6',
+          avatarUrl: profile?.avatar_url || undefined,
+          seat: typeof m.seat === 'number' ? m.seat : null,
+          isSpeaker: Boolean(m.is_speaker),
+        };
+      });
   } catch {
     return null;
   }
+}
+
+export type RoomByCodeResult =
+  | { status: 'found'; room: RoomInfo }
+  | { status: 'not-found' }
+  | { status: 'unavailable' };
+
+/**
+ * Busca uma sala pelo código. 063/064: room_get_by_code é a
+ * autoridade — pública devolve o mínimo com cadeado e contagem;
+ * privada só para dono/convidado/membro (código sozinho não
+ * confirma nem que a sala privada existe). Resposta vazia da RPC
+ * é `not-found` definitivo: quem chama NÃO pode cair para
+ * API/lista local, senão a sala privada alheia ressuscita pelo
+ * fallback. Fallback direto só pré-063/sessão não vinculada
+ * (inclui o código legado da transição 074, que a RPC não
+ * resolve — pós-064 a leitura direta de privada alheia já vem
+ * vazia pela RLS). `unavailable` = rede/recusa: aí o chamador
+ * decide (o portão de entrada continua fail-closed sem sala
+ * fresca).
+ */
+export async function getRoomByCodeDetailed(code: string): Promise<RoomByCodeResult> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'unavailable' };
+  const wanted = code.trim().toUpperCase();
+  try {
+    const rpc = await callServerRpc<DbRoomRow[]>('room_get_by_code', { p_code: wanted });
+    if (rpc.status === 'ok') {
+      const row = Array.isArray(rpc.data) ? rpc.data[0] : undefined;
+      if (!row) return { status: 'not-found' };
+      const extras = await publicRoomExtras([row.id]);
+      return { status: 'found', room: mergeRoomExtras(rpcRoomToInfo(row), extras.get(row.id)) };
+    }
+    if (rpc.status === 'refused') {
+      logDbError('busca de sala por código recusada pelo servidor', rpc.error);
+      return { status: 'unavailable' };
+    }
+    let { data, error } = await sb
+      .from('rooms')
+      .select('*')
+      .eq('code', wanted)
+      .maybeSingle();
+    if (!data && !error) {
+      // Transição 074: código antigo (letras) continua achando a sala.
+      const legacy = await sb.from('rooms').select('*')
+        .eq('legacy_code', wanted).maybeSingle();
+      if (!legacy.error) data = legacy.data;
+    }
+    if (error) return { status: 'unavailable' };
+    if (!data) return { status: 'not-found' };
+    const row = data as DbRoomRow;
+    const { names, counts } = await hostNamesAndCounts([row.id], [row.owner_uid]);
+    return {
+      status: 'found',
+      room: toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0),
+    };
+  } catch {
+    return { status: 'unavailable' };
+  }
+}
+
+/** Busca uma sala pelo código de 6 letras. */
+export async function getRoomByCode(code: string): Promise<RoomInfo | null> {
+  const result = await getRoomByCodeDetailed(code);
+  return result.status === 'found' ? result.room : null;
 }
 
 /**
@@ -684,7 +882,10 @@ export async function createRoom(
     } catch (e) {
       logDbError('ID permanente da sala não conferido', e);
     }
-    const { data, error } = await sb
+    let data: DbRoomRow | null = null;
+    let error: { message?: string; code?: string } | null = null;
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const ins = await sb
       .from('rooms')
       .insert({
         owner_uid: Number(profile.uid),
@@ -698,6 +899,17 @@ export async function createRoom(
       })
       .select('*')
       .single();
+      data = (ins.data as DbRoomRow | null) ?? null;
+      error = ins.error;
+      if (data) break;
+      // ID numérico colidiu com outra sala: sorteia outro e vincula.
+      const msg = String(error?.message ?? '');
+      if (!/duplicate|unique|23505/i.test(msg + String(error?.code ?? ''))) break;
+      const { randomRoomCode } = await import('./types');
+      room = { ...room, code: randomRoomCode() };
+      await sb.from('profiles').update({ room_code: room.code })
+        .eq('uid', Number(profile.uid));
+    }
     if (error || !data) {
       // Corrida: outra aba criou a sala no meio do caminho.
       const retry = await getMyRoom(profile.uid);
@@ -725,7 +937,7 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
     // privacidade é MANTIDA — sala privada não vira pública no reset.
     const { error } = await sb
       .from('rooms')
-      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null })
+      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null, announcement: null })
       .eq('code', code.trim().toUpperCase())
       .eq('owner_uid', Number(uid));
     return !error;
@@ -802,43 +1014,110 @@ export async function verifyRoomPassword(
 }
 
 /**
- * Atualiza título, tema, idioma, vibe e privacidade da sala do dono.
- * Capa, anúncio e etiquetas não têm coluna no banco — ficam no aparelho
- * (ver lib/roomExtras.ts). Null/false = sem Supabase/falha.
+ * Atualiza título, tema, idioma, vibe, privacidade e capa da sala do dono.
+ *
+ * Causa do "não consegui salvar na nuvem" para sempre (teste do Gabriel
+ * 2026-12-17): o UPDATE filtrava código+dono; se o código guardado no
+ * aparelho divergia do código da sala na nuvem (sala antiga/reparo/ID
+ * trocado no painel), gravava ZERO linhas e toda nova tentativa repetia
+ * o mesmo erro genérico. Agora: a sala da nuvem do dono manda (1 sala
+ * por usuário) — acha a linha pelo dono, grava nela, devolve o código
+ * certo e confere a capa gravada. Sem linha nenhuma, cria a sala na
+ * nuvem com os dados editados. Erro volta detalhado para a tela.
  */
+export type UpdateRoomResult =
+  | { ok: true; code: string }
+  | { ok: false; error: string };
+
+export async function updateRoomDetailed(
+  room: RoomInfo,
+  uid: string,
+): Promise<UpdateRoomResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Supabase não configurado neste aparelho.' };
+  const payload = {
+    title: room.name.slice(0, 60),
+    theme: room.topic,
+    language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
+    vibe: room.vibe ?? 'Descontraída',
+    is_public: !room.isPrivate,
+    cover_url: safeRoomCoverUrl(room.coverUrl) ?? null,
+    welcome_message: room.welcomeMessage?.trim() ? room.welcomeMessage.trim().slice(0, 200) : null,
+    announcement: room.announcement?.trim() ? room.announcement.trim().slice(0, 100) : null,
+  };
+  const detail = (e: { message?: string; code?: string } | null | undefined) =>
+    [e?.code, e?.message].filter(Boolean).join(' — ') || 'erro desconhecido do servidor';
+  try {
+    // A linha certa é a do dono na nuvem, não o código velho do aparelho.
+    const mine = await getMyRoom(uid);
+    const targetCode = (mine?.code ?? room.code).trim().toUpperCase();
+    const run = async (body: Record<string, unknown>) =>
+      sb.from('rooms').update(body)
+        .eq('code', targetCode)
+        .eq('owner_uid', Number(uid))
+        .select('code, cover_url');
+    let { data, error } = await run(payload);
+    if (error && /welcome_message|announcement/i.test(error.message ?? '')) {
+      // Colunas novas (013/076): sem elas, salva o resto sem falhar tudo.
+      const { welcome_message: _omit, announcement: _omit2, ...legacy } = payload;
+      ({ data, error } = await run(legacy));
+    }
+    if (error) return { ok: false, error: detail(error) };
+    if (!data || data.length === 0) {
+      // Nenhuma sala do dono na nuvem: cria agora com o que ele editou,
+      // em vez de falhar para sempre numa sala só-local.
+      const ins = await sb.from('rooms').insert({
+        owner_uid: Number(uid),
+        code: targetCode,
+        title: payload.title,
+        theme: payload.theme,
+        language: payload.language,
+        vibe: payload.vibe,
+        is_public: payload.is_public,
+        cover_url: payload.cover_url,
+        welcome_message: payload.welcome_message,
+        announcement: payload.announcement,
+      }).select('code, cover_url');
+      if (ins.error || !ins.data?.length) {
+        return { ok: false, error: `sala não encontrada na nuvem e não consegui criá-la: ${detail(ins.error)}` };
+      }
+      data = ins.data;
+    }
+    const row = data[0] as { code: string; cover_url: string | null };
+    const expected = payload.cover_url;
+    const saved = safeRoomCoverUrl(row.cover_url) ?? null;
+    if (saved !== expected) {
+      return { ok: false, error: `o servidor gravou outra capa (${saved ?? 'nenhuma'}) em vez da escolhida (${expected ?? 'nenhuma'})` };
+    }
+    return { ok: true, code: String(row.code).toUpperCase() };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : 'falha de rede ao salvar na nuvem' };
+  }
+}
+
 export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> {
+  return (await updateRoomDetailed(room, uid)).ok;
+}
+
+/**
+ * Reporta a atividade ao vivo da sala (Ludo/Cinema/PK rolando) para a
+ * aba Jogos da Festa — migração 079. Só dono/admin da sala (ou UID 1)
+ * reporta, conferido no servidor; null limpa o próprio sinal. Sem a
+ * 079 aplicada, devolve false em silêncio e nenhuma sala entra na
+ * aba Jogos (tema não substitui o sinal — lib/festaGames.ts).
+ */
+export async function setRoomLiveActivity(
+  code: string,
+  activity: 'ludo' | 'cinema' | 'pk' | null,
+): Promise<boolean> {
   const sb = getSupabase();
   if (!sb) return false;
   try {
-    const payload = {
-      title: room.name.slice(0, 60),
-      theme: room.topic,
-      language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
-      vibe: room.vibe ?? 'Descontraída',
-      is_public: !room.isPrivate,
-      cover_url: safeRoomCoverUrl(room.coverUrl) ?? null,
-      welcome_message: room.welcomeMessage?.trim() ? room.welcomeMessage.trim().slice(0, 200) : null,
-    };
-    const { data, error } = await sb
-      .from('rooms')
-      .update(payload)
-      .eq('code', room.code.trim().toUpperCase())
-      .eq('owner_uid', Number(uid))
-      .select('code');
-    if (!error && (!data || data.length === 0)) return false;
-    if (error) {
-      // A coluna welcome_message só existe depois da migração 013: sem
-      // ela, salva o resto sem a mensagem em vez de falhar tudo.
-      if (!/welcome_message/i.test(error.message ?? '')) return false;
-      const { welcome_message: _omit, ...legacy } = payload;
-      const retry = await sb
-        .from('rooms')
-        .update(legacy)
-        .eq('code', room.code.trim().toUpperCase())
-        .eq('owner_uid', Number(uid));
-      return !retry.error;
-    }
-    return true;
+    const { error } = await sb.rpc('room_live_activity_set', {
+      p_code: code.trim().toUpperCase(),
+      p_activity: activity,
+    });
+    return !error;
   } catch {
     return false;
   }
@@ -849,6 +1128,24 @@ export async function roomGiftTotals(): Promise<Map<string, { total: number; cou
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // 063/064: totais só de sala pública sem senha, pela RPC —
+    // pós-064 o select direto em gifts_log só enxerga sala que a
+    // pessoa pode ler e o filtro Riqueza subcontaria o resto.
+    const rpc = await callServerRpc<{ room_id: string; total: number; gift_count: number }[]>(
+      'room_gift_totals_public',
+      {},
+    );
+    if (rpc.status === 'ok') {
+      const map = new Map<string, { total: number; count: number }>();
+      for (const row of Array.isArray(rpc.data) ? rpc.data : []) {
+        map.set(row.room_id, {
+          total: Number(row.total) || 0,
+          count: Number(row.gift_count) || 0,
+        });
+      }
+      return map;
+    }
+    if (rpc.status === 'refused') return null;
     const { data, error } = await sb.from('gifts_log').select('room_id,amount');
     if (error || !data) return null;
     const map = new Map<string, { total: number; count: number }>();
@@ -1000,10 +1297,41 @@ export async function leaveRoom(roomId: string, uid: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // 063: sair pela RPC (pós-064 delete direto está revogado).
+    const code = await resolveRoomCode(sb, roomId);
+    if (code) {
+      const rpc = await callServerRpc('room_leave', { p_code: code });
+      if (rpc.status === 'ok') return;
+      if (rpc.status === 'refused') {
+        logDbError('saída da sala recusada pelo servidor', rpc.error);
+        return;
+      }
+    }
     const { error } = await sb.from('room_members').delete().eq('room_id', roomId).eq('uid', Number(uid));
     if (error) logDbError('saída da sala não registrada', error);
   } catch (e) {
     logDbError('saída da sala não registrada', e);
+  }
+}
+
+/**
+ * Presença viva na sala (063): renova last_seen_at a cada ~15 s
+ * enquanto a pessoa está dentro. Sem isto, pós-063 a contagem do
+ * lobby (janela de 90 s) zera com a sala cheia e o
+ * room_seat_take de outra pessoa trata quem está sentado há mais
+ * de 90 s como presença velha e libera a cadeira dele — derrubar
+ * cadeira por falta de heartbeat. Pré-063 é no-op (a contagem
+ * antiga usa joined_at + last_seen do perfil).
+ */
+export async function heartbeatRoom(roomId: string): Promise<void> {
+  const sb = getSupabase();
+  if (!sb || !roomId) return;
+  try {
+    const code = await resolveRoomCode(sb, roomId);
+    if (!code) return;
+    await callServerRpc('room_heartbeat', { p_code: code });
+  } catch {
+    // presença é secundária; a próxima batida tenta de novo
   }
 }
 
@@ -1015,6 +1343,13 @@ export async function setMemberSpeaker(
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Pós-063 is_speaker é mantido por room_seat_take/leave; aqui
+    // só renova a presença. Update direto só no legado pré-063.
+    const code = await resolveRoomCode(sb, roomId);
+    if (code) {
+      const rpc = await callServerRpc('room_heartbeat', { p_code: code });
+      if (rpc.status === 'ok' || rpc.status === 'refused') return;
+    }
     const { error } = await sb
       .from('room_members')
       .update({ is_speaker: isSpeaker })
@@ -1024,6 +1359,48 @@ export async function setMemberSpeaker(
   } catch (e) {
     logDbError('estado de palco na presença não atualizado', e);
   }
+}
+
+/* ---------------- moderação persistida da sala (063) ----------------
+ * Tranca de cadeira, nº de cadeiras e só-convidados moram no
+ * servidor para o room_seat_take conferir de verdade — o estado
+ * do fio/local continua mandando na tela na hora (sem aguardar) e
+ * estas chamadas são o espelho. Retorno false = servidor novo
+ * recusou (ex.: admin de fio ainda não persistido em
+ * room_admins); true = gravou ou servidor antigo (legado). */
+
+export async function roomSeatLockSet(
+  code: string,
+  seat: number,
+  locked: boolean,
+): Promise<boolean> {
+  const rpc = await callServerRpc('room_seat_lock_set', {
+    p_code: code.trim().toUpperCase(),
+    p_seat: seat,
+    p_locked: locked,
+  });
+  if (rpc.status === 'refused') {
+    logDbError('tranca de cadeira recusada pelo servidor', rpc.error);
+    return false;
+  }
+  return true;
+}
+
+export async function roomSettingsSet(
+  code: string,
+  settings: { seatCount?: number; stageInviteOnly?: boolean; isPublic?: boolean },
+): Promise<boolean> {
+  const rpc = await callServerRpc('room_settings_set', {
+    p_code: code.trim().toUpperCase(),
+    p_seat_count: settings.seatCount ?? null,
+    p_stage_invite_only: settings.stageInviteOnly ?? null,
+    p_is_public: settings.isPublic ?? null,
+  });
+  if (rpc.status === 'refused') {
+    logDbError('configuração da sala recusada pelo servidor', rpc.error);
+    return false;
+  }
+  return true;
 }
 
 /* ---------------- chat da sala ---------------- */
@@ -1350,28 +1727,48 @@ export async function markDirectMessagesRead(fromUid: string, toUid: string): Pr
   }
 }
 
+/** RPC de apagar DM ainda não aplicada (075 pendente): só então o
+ * cliente usa o delete direto antigo, sempre excluindo o Oficial. */
+function dmDeleteRpcMissing(error: { code?: string; message?: string } | null): boolean {
+  const msg = (error?.message ?? '').toLowerCase();
+  return error?.code === 'PGRST202' || error?.code === '42883'
+    || (msg.includes('could not find the function')
+      && (msg.includes('delete_dm_conversation') || msg.includes('delete_my_dm_conversations')));
+}
+
 /**
  * Apaga TODAS as DMs de um usuário na nuvem (enviadas e recebidas).
- * Só toca na tabela direct_messages — nada de sala, presentes ou Momentos.
- * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
+ * O canal Fallou Oficial (from_uid 0) NUNCA entra: usuário não apaga
+ * o Oficial; só o UID 1 limpa com /clear (admin_clear_official).
+ * Servidor (075): RPC verifica a sessão e apaga só as minhas DMs
+ * não oficiais. Sem a 075, delete direto com a mesma exclusão.
  */
 export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<boolean> {
   const sb = getSupabase();
-  // Sem nuvem configurada não há o que apagar lá: exclusão local vale.
   if (!sb) return true;
-  if (!isValidUid(myUid)) return false;
+  if (!isValidUid(myUid) || resolveActorUid(myUid) !== myUid) return false;
   const uid = Number(myUid);
   try {
-    // O canal oficial (from_uid 0) fica: excluir conversas apaga DMs com
-    // pessoas, não os avisos do Fallou Oficial.
-    const { error } = await sb
-      .from('direct_messages')
-      .delete()
-      .or(`from_uid.eq.${uid},and(to_uid.eq.${uid},from_uid.neq.0)`);
-    if (error) {
+    const { error } = await sb.rpc('delete_my_dm_conversations');
+    if (!error) return true;
+    if (!dmDeleteRpcMissing(error)) {
       logDbError('exclusão de todas as DMs recusada', error);
       return false;
     }
+    const { error: directError } = await sb
+      .from('direct_messages')
+      .delete()
+      .or(`and(from_uid.eq.${uid},to_uid.neq.0),and(to_uid.eq.${uid},from_uid.neq.0)`);
+    if (directError) {
+      logDbError('exclusão de todas as DMs recusada', directError);
+      return false;
+    }
+    // 0 linhas apagadas por RLS não é sucesso: confere se restou algo.
+    const { data: left, error: checkError } = await sb
+      .from('direct_messages').select('id')
+      .or(`and(from_uid.eq.${uid},to_uid.neq.0),and(to_uid.eq.${uid},from_uid.neq.0)`)
+      .limit(1);
+    if (checkError || (left && left.length > 0)) return false;
     return true;
   } catch (e) {
     logDbError('exclusão de todas as DMs recusada', e);
@@ -1380,10 +1777,10 @@ export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<boo
 }
 
 /**
- * Apaga SÓ a conversa direta com um contato na nuvem (enviadas e
- * recebidas entre os dois UIDs, nos dois sentidos). Outras threads
- * não são tocadas. Só toca na tabela direct_messages.
- * Sem Supabase, não faz nada (a limpeza local é feita por quem chama).
+ * Apaga SÓ a conversa direta com um contato na nuvem (os dois
+ * sentidos). Oficial (UID 0) e a própria conta são recusados aqui,
+ * no social e no servidor (075) — nenhuma camada apaga o Oficial
+ * por este caminho.
  */
 export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: string): Promise<boolean> {
   const sb = getSupabase();
@@ -1391,15 +1788,28 @@ export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: strin
   if (!isValidUid(myUid) || !isValidUid(otherUid)) return false;
   const me = Number(myUid);
   const other = Number(otherUid);
+  if (other === 0 || other === me) return false;
+  if (resolveActorUid(myUid) !== myUid) return false;
   try {
-    const { error } = await sb
-      .from('direct_messages')
-      .delete()
-      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`);
-    if (error) {
+    const { error } = await sb.rpc('delete_dm_conversation', { p_other_uid: other });
+    if (!error) return true;
+    if (!dmDeleteRpcMissing(error)) {
       logDbError('exclusão da conversa recusada', error);
       return false;
     }
+    const { error: directError } = await sb
+      .from('direct_messages')
+      .delete()
+      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`);
+    if (directError) {
+      logDbError('exclusão da conversa recusada', directError);
+      return false;
+    }
+    const { data: left, error: checkError } = await sb
+      .from('direct_messages').select('id')
+      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`)
+      .limit(1);
+    if (checkError || (left && left.length > 0)) return false;
     return true;
   } catch (e) {
     logDbError('exclusão da conversa recusada', e);
@@ -1518,6 +1928,12 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
   }
 }
 
+function validTermsAcceptedAt(value?: number): string | null {
+  if (!value || !Number.isFinite(value)) return null;
+  if (value < Date.parse('2020-01-01T00:00:00Z') || value > Date.now() + 86400000) return null;
+  return new Date(value).toISOString();
+}
+
 export interface EnsureProfileInput {
   uid: string;
   email: string;
@@ -1550,6 +1966,11 @@ export interface EnsureProfileInput {
   bubbleId?: string;
   /** Versão dos termos aceita (register_profile, migração 061). */
   termsVersion?: string;
+  /** Aceite dos termos (epoch ms): vai na MESMA gravação que cria a
+   * linha. Antes o espelho era um UPDATE antes do INSERT: afetava 0
+   * linhas sem erro, a linha nascia sem termos e o filtro de
+   * completude escondia todo usuário comum do Planeta (2026-12-17). */
+  termsAcceptedAt?: number;
 }
 
 /**
@@ -1682,6 +2103,15 @@ export async function ensureProfile(
       fields.is_admin = input.isAdmin;
     }
     if (input.provider?.trim()) fields.provider = input.provider;
+    // Termos na gravação principal: INSERT já nasce completo e UPDATE
+    // repara linha antiga sem aceite. Só com aceite local real.
+    const termsAt = validTermsAcceptedAt(input.termsAcceptedAt);
+    if (termsAt) {
+      fields.terms_accepted_at = termsAt;
+      if (input.termsVersion && /^\d{4}-\d{2}-\d{2}$/.test(input.termsVersion.trim())) {
+        fields.terms_version = input.termsVersion.trim();
+      }
+    }
     // Foto: só sobrescreve quando o chamador trouxe uma. Sem foto no
     // perfil local, a foto que já estiver na nuvem é preservada — antes
     // o boot apagava avatar_url com null e a foto sumia de todo o app.
@@ -1902,6 +2332,23 @@ export async function ensureProfile(
       }
     } catch {
       secondaryFailed = true;
+    }
+    // Via RPC a gravação principal não usa `fields`: espelha os termos
+    // depois que a linha existe (nunca antes, senão são 0 linhas).
+    const rpcTermsAt = validTermsAcceptedAt(input.termsAcceptedAt);
+    if (mainViaRpc && rpcTermsAt) {
+      try {
+        const terms: Record<string, unknown> = {
+          terms_accepted_at: rpcTermsAt,
+        };
+        if (input.termsVersion && /^\d{4}-\d{2}-\d{2}$/.test(input.termsVersion.trim())) {
+          terms.terms_version = input.termsVersion.trim();
+        }
+        const { data, error } = await sb.from('profiles').update(terms).eq('uid', uidNum).select('uid');
+        noteSecondary('aceite dos termos', error, data);
+      } catch {
+        secondaryFailed = true;
+      }
     }
     if (input.frameId !== undefined || input.bubbleId !== undefined) {
       try {
@@ -2342,8 +2789,11 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       await optional('gênero', { gender: profile.gender });
     }
     // Idade separada e best-effort (coluna age, migração 008).
-    if (profile.age != null) {
-      await optional('idade', { age: profile.age });
+    // Sem age local, deriva da data de nascimento: sem idade na nuvem
+    // o filtro de completude escondia a conta do Planeta.
+    const syncAge = profile.age ?? ageFromBirthDate(profile.birthDate) ?? undefined;
+    if (syncAge != null) {
+      await optional('idade', { age: syncAge });
     }
     // TAG escolhida separada e best-effort (coluna display_tag, migração 016).
     // Sem a coluna, a TAG escolhida só vale neste aparelho até a migração.
@@ -2791,6 +3241,29 @@ async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>
     logDbError('contatos não carregaram', e);
   }
   return map;
+}
+
+/** Seguidores de vários usuários numa consulta só (uid -> total real). */
+export async function getFollowerCountsOnCloud(uids: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const sb = getSupabase();
+  const numeric = [...new Set(uids.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+  if (!sb || numeric.length === 0) return out;
+  try {
+    const { data, error } = await sb
+      .from('follows')
+      .select('following_uid')
+      .in('following_uid', numeric)
+      .limit(5000);
+    if (error || !data) return out;
+    for (const row of data as { following_uid: number }[]) {
+      const uid = String(row.following_uid);
+      out.set(uid, (out.get(uid) ?? 0) + 1);
+    }
+  } catch {
+    return out;
+  }
+  return out;
 }
 
 export async function followOnCloud(myUid: string, targetUid: string): Promise<boolean> {
@@ -3495,79 +3968,7 @@ export async function getProfilesOnCloud(uids: string[]): Promise<Map<string, Cl
     return null;
   }
 }
-
-/* ---------------- visitas ao perfil (migração 010) ---------------- */
-
-export interface ProfileVisitRow {
-  visitorUid: string;
-  visitorName: string;
-  visitorAvatarUrl?: string;
-  visitedAt: number;
-}
-
-/**
- * Registra que `visitorUid` visitou o perfil de `visitedUid`. Uma linha
- * por par (visita repetida só atualiza a data). Best-effort, nunca quebra.
- */
-export async function recordVisitOnCloud(
-  visitedUid: string,
-  visitorUid: string,
-  visitorName: string,
-  visitorAvatarUrl?: string,
-): Promise<void> {
-  const sb = getSupabase();
-  if (!sb || visitedUid === visitorUid) return;
-  try {
-    // Aparelho velho do visitante ainda com a foto removida não pode
-    // regravar o retrato na lista de visitantes (a RPC tinha zerado).
-    const avatarUrl =
-      visitorAvatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(visitorUid))
-        ? null
-        : (safeImageUrl(visitorAvatarUrl) ?? null);
-    const { error } = await sb.from('profile_visits').upsert(
-      {
-        visited_uid: Number(visitedUid),
-        visitor_uid: Number(visitorUid),
-        visitor_name: visitorName,
-        visitor_avatar_url: avatarUrl,
-        visited_at: new Date().toISOString(),
-      },
-      { onConflict: 'visited_uid,visitor_uid' },
-    );
-    if (error) logDbError('visita ao perfil não registrada', error);
-  } catch (e) {
-    logDbError('visita ao perfil não registrada', e);
-  }
-}
-
-/** Quem visitou o perfil de `uid`, mais recentes primeiro. Null = sem Supabase/falha. */
-export async function listVisitorsOnCloud(uid: string): Promise<ProfileVisitRow[] | null> {
-  const sb = getSupabase();
-  if (!sb) return null;
-  try {
-    const { data, error } = await sb
-      .from('profile_visits')
-      .select('visitor_uid,visitor_name,visitor_avatar_url,visited_at')
-      .eq('visited_uid', Number(uid))
-      .order('visited_at', { ascending: false })
-      .limit(100);
-    if (error || !data) return null;
-    return (data as {
-      visitor_uid: number;
-      visitor_name: string;
-      visitor_avatar_url: string | null;
-      visited_at: string;
-    }[]).map((r) => ({
-      visitorUid: String(r.visitor_uid),
-      visitorName: r.visitor_name,
-      visitorAvatarUrl: safeImageUrl(r.visitor_avatar_url),
-      visitedAt: Date.parse(r.visited_at) || Date.now(),
-    }));
-  } catch {
-    return null;
-  }
-}
-
+ 
 /* ---------------- globo do Planeta: quem está online / novatos ---------------- */
 
 /**
@@ -4024,12 +4425,14 @@ export async function listStoriesOnCloud(myUid?: string): Promise<import('./soci
       .from('moments_posts')
       .select('*')
       .eq('kind', 'story')
+      .eq('media_type', 'image')
+      .not('image_url', 'is', null)
       .is('hidden_at', null)
       .gt('expires_at', new Date().toISOString())
       .order('created_at', { ascending: false })
       .limit(200);
     if (error || !data) return null;
-    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at);
+    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.media_type === 'image' && Boolean(r.image_url));
     const posts = rows.map((r) => toMomentPost(r, 0, [], false));
     // Visualizações dos MEUS stories (quem viu) — best-effort.
     if (myUid) {
@@ -4050,12 +4453,14 @@ export async function listStoriesOnCloud(myUid?: string): Promise<import('./soci
 
 export async function createStoryOnCloud(
   author: { uid: string; name: string; color: string; avatarUrl?: string },
-  text: string,
+  _text: string,
   mediaUrl: string | undefined,
-  mediaType: 'image' | 'video' | 'audio' | 'text',
+  mediaType: 'image',
 ): Promise<string | null> {
   const sb = getSupabase();
-  if (!sb) return null;
+  const storyImageUrl = safeImageUrl(mediaUrl);
+  if (!sb || mediaType !== 'image' || !storyImageUrl
+      || /\/video\//i.test(storyImageUrl) || /\.gif(?:$|[?#])/i.test(storyImageUrl)) return null;
   try {
     const avatarUrl =
       author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
@@ -4066,7 +4471,7 @@ export async function createStoryOnCloud(
       .insert({
         uid: Number(author.uid), display_name: author.name,
         avatar_color: author.color, avatar_url: avatarUrl,
-        body: text, image_url: (mediaType === 'audio' ? safeAudioUrl(mediaUrl) : safeImageUrl(mediaUrl)) ?? null,
+        body: '', image_url: storyImageUrl,
         kind: 'story', media_type: mediaType,
         expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       })
@@ -4283,46 +4688,6 @@ export async function getLastRoomMessageOnCloud(
           ? Math.min(120, Math.max(0, Math.round(Number(row.audio_duration) || 0)))
           : undefined,
     };
-  } catch {
-    return null;
-  }
-}
-
-/* ---------------- chamada 1 a 1 (item 8) ---------------- */
-
-/** Grava meu peer de chamadas 1 a 1 no perfil (best-effort). */
-export async function setMyPeerId(uid: string, peerId: string): Promise<void> {
-  const sb = getSupabase();
-  if (!sb) return;
-  const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/);
-  if (!m || m[1] !== String(uid)) return;
-  try {
-    const { error } = await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
-    if (error && !columnMissing(error)) logDbError('peer de chamada não gravado', error);
-  } catch (e) {
-    logDbError('peer de chamada não gravado', e);
-  }
-}
-
-/** Peer de chamadas 1 a 1 de um usuário. Null = sem Supabase/falha/sem peer. */
-export async function getPeerIdOnCloud(uid: string): Promise<string | null> {
-  const sb = getSupabase();
-  if (!sb) return null;
-  try {
-    const { data, error } = await sb
-      .from('profiles')
-      .select('peer_id')
-      .eq('uid', Number(uid))
-      .maybeSingle();
-    if (error || !data) return null;
-    const row = data as { peer_id?: string | null };
-    // Peer de chamada tem sufixo aleatório por sessão (lote 3);
-    // valor gravado fora do padrão deste UID é ignorado (não
-    // redireciona a ligação para peer arbitrário). Formato antigo
-    // sem sufixo ainda vale para cliente desatualizado.
-    const peerId = row.peer_id ?? '';
-    const m = peerId.match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/);
-    return m && m[1] === String(uid) ? peerId : null;
   } catch {
     return null;
   }
@@ -5755,14 +6120,58 @@ export async function adminDeleteRoom(
   }
 }
 
-/** /clear: apaga o histórico do canal oficial de todos. Só UID 1–3. */
+/** Painel: banir SÓ a sala (migração 074) — usuário continua normal. */
+export async function adminBanRoom(
+  ownerUid: string, days?: number, reason?: string, actorUid?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
+  if (!isValidUid(ownerUid) || ownerUid === '1') {
+    return { ok: false, error: 'A sala do UID 1 nunca é banida. Nada foi feito.' };
+  }
+  if (!(await fullPanelActor(actorUid))) {
+    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
+  }
+  try {
+    const { error } = await sb.rpc('admin_ban_room', {
+      p_owner_uid: Number(ownerUid),
+      p_days: days ?? null,
+      p_reason: reason?.trim() || null,
+    });
+    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui banir a sala. A migração 074 já foi aplicada? Nada foi feito.') };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Não consegui banir a sala. Nada foi feito; tente de novo.' };
+  }
+}
+
+export async function adminUnbanRoom(
+  ownerUid: string, actorUid?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
+  if (!(await fullPanelActor(actorUid))) {
+    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
+  }
+  try {
+    const { error } = await sb.rpc('admin_unban_room', { p_owner_uid: Number(ownerUid) });
+    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui desbanir a sala. Nada foi feito.') };
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Não consegui desbanir a sala. Nada foi feito; tente de novo.' };
+  }
+}
+
+/** /clear: apaga o histórico do canal oficial de todos. Só UID 1
+ * (Gabriel, 2026-12-17: Oficial usuário não apaga; só o dono com
+ * /clear — UID 2–3 também não). Servidor confere de novo (075). */
 export async function adminClearOfficial(
   actorUid?: string,
 ): Promise<{ ok: boolean; count?: number; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  if (!(await fullPanelActor(actorUid))) {
-    return { ok: false, error: 'Só UID 1, 2 e 3 com painel ativo podem limpar o canal oficial. Nada foi feito.' };
+  if (resolveActorUid(actorUid) !== '1') {
+    return { ok: false, error: 'Só o UID 1 pode usar o /clear no canal oficial. Nada foi feito.' };
   }
   try {
     const { data, error } = await sb.rpc('admin_clear_official');

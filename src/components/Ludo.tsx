@@ -15,7 +15,13 @@ import {
 } from '../lib/ludoEngine';
 
 /**
- * Ludo solo (Festa > Jogos) sobre a MESMA engine pura da sala
+ * APOSENTADO em 2026-12-17 (Gabriel): a aba Jogos da Festa é lista
+ * rolável de salas com jogo/Cinema rolando — nunca esta tela de
+ * Ludo contra parceiro. Nenhum lugar monta este componente; ele
+ * fica só como referência da engine até a limpeza do repositório
+ * (o snapshot de publicação não apaga arquivo remoto). Não remontar.
+ *
+ * Ludo solo sobre a MESMA engine pura da sala
  * (src/lib/ludoEngine.ts, arquitetura adaptada de Petit Renne,
  * Copyright (c) 2026 Vinh Nguyen, MIT — texto integral e crédito
  * na engine e em docs/creditos.md):

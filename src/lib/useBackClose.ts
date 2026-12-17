@@ -9,7 +9,7 @@ export { BACK_PRIORITY };
  * Uso: `useBackClose(aberto, fechar)` — enquanto `aberto`, o voltar do
  * celular fecha esta camada (se ela for o topo); fechar pelo X/botão em
  * tela desregistra e consome a entrada, sem voltar morto. Handler que
- * retorna false veta o fechamento (ex.: chamada em andamento, envio do
+ * retorna false veta o fechamento (ex.: envio do
  * /pn pela metade abrindo a folha de saída).
  *
  * Componente que só monta quando aberto usa `useBackClose(true, onClose)`.

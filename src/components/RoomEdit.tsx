@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { ROOM_THEMES } from '../lib/types';
 import { updateRoomInfo } from '../lib/roomsApi';
-import { ROOM_COVERS, loadRoomExtras } from '../lib/roomExtras';
+import { loadRoomExtras } from '../lib/roomExtras';
 import {
   WALLPAPER_PRESETS,
   findWallpaperPreset,
@@ -31,15 +31,15 @@ interface RoomEditProps {
 export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'editar-sala');
   const extras = loadRoomExtras(room.code);
-  const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#8b5cf6');
-  const [coverUrl, setCoverUrl] = useState<string | undefined>(extras.coverUrl ?? room.coverUrl);
+  const [cover] = useState(extras.cover ?? room.cover ?? room.color ?? '#8b5cf6');
+  const [coverUrl, setCoverUrl] = useState<string | undefined>(room.coverUrl ?? extras.coverUrl);
   const [coverPreview, setCoverPreview] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverError, setCoverError] = useState('');
   const [title, setTitle] = useState(room.name);
   const [topic, setTopic] = useState(room.topic);
   const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
-  const [announcement, setAnnouncement] = useState(extras.announcement ?? room.announcement ?? '');
+  const [announcement, setAnnouncement] = useState(room.announcement ?? extras.announcement ?? '');
   const [welcomeMessage, setWelcomeMessage] = useState(room.welcomeMessage ?? '');
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -129,7 +129,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
       welcomeMessage: welcomeMessage.trim(),
       tags,
     };
-    const { room: savedRoom, cloudSaved } = await updateRoomInfo(updated, profile.uid, {
+    const { room: savedRoom, cloudSaved, error: cloudError } = await updateRoomInfo(updated, profile.uid, {
       cover,
       coverUrl,
       announcement: announcement.trim(),
@@ -138,7 +138,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     setSaving(false);
     if (!cloudSaved) {
       // A nuvem recusou: não finge que salvou nem fecha a folha.
-      setSaveError('Não consegui salvar na nuvem. Confira a conexão e toque em Salvar de novo.');
+      setSaveError(`Não consegui salvar na nuvem: ${cloudError ?? 'erro desconhecido'}. Toque em Salvar de novo.`);
       return;
     }
     setSaved(true);
@@ -204,8 +204,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         </div>
         {!cloudConfigured && (
           <p className="mt-2 text-xs leading-relaxed text-faint/60">
-            A foto da capa precisa do Cloudinary configurado (ver README). Enquanto isso, escolha uma cor
-            abaixo.
+            A foto da capa precisa do Cloudinary configurado. Enquanto isso, escolha um template abaixo.
           </p>
         )}
         {coverError && (
@@ -213,59 +212,33 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             {coverError}
           </p>
         )}
-        <div className="mt-2 flex flex-wrap gap-2">
-          {ROOM_COVERS.map((c) => (
-            <button
-              key={c}
-              onClick={() => setCover(c)}
-              className={`flex h-11 w-11 items-center justify-center rounded-xl text-lg font-medium text-white ring-2 active:scale-90 ${
-                cover === c && !coverUrl ? 'ring-paper' : 'ring-transparent'
-              }`}
-              style={{ background: `linear-gradient(135deg, ${c}, #141a24)` }}
-              aria-label={`Capa ${c}`}
-            >
-              {(title.trim().charAt(0) || 'F').toUpperCase()}
-            </button>
-          ))}
-        </div>
-
-        <label className="mt-4 block text-xs font-medium text-faint/70">Papel de parede da sala</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Templates de capa</label>
         <p className="mt-1 text-xs leading-relaxed text-faint/60">
-          O fundo que todo mundo vê ao entrar na sala. A foto da capa, quando enviada, vira o papel de
-          parede; sem foto, vale um fundo pronto.
+          Toque num template bonito para usar como capa e papel de parede da sala, ou envie uma foto acima.
         </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          <button
-            onClick={() => setCoverUrl(undefined)}
-            className={`flex h-14 w-14 flex-col items-center justify-center rounded-xl text-[11px] font-medium ring-2 active:scale-90 ${
-              !coverUrl ? 'ring-paper' : 'ring-transparent'
-            }`}
-            style={{ background: '#141a24' }}
-            aria-label="Papel de parede padrão"
-          >
-            Padrão
-          </button>
-          {WALLPAPER_PRESETS.map((p) => {
-            const selected = coverUrl === wallpaperPresetValue(p.id);
+        <div className="mt-2 grid grid-cols-2 gap-2">
+          {WALLPAPER_PRESETS.map((preset) => {
+            const selected = coverUrl === wallpaperPresetValue(preset.id);
             return (
               <button
-                key={p.id}
-                onClick={() => setCoverUrl(wallpaperPresetValue(p.id))}
-                className={`flex h-14 w-14 items-end justify-center rounded-xl pb-1 text-[11px] font-medium text-white ring-2 active:scale-90 ${
+                key={preset.id}
+                onClick={() => { setCoverUrl(wallpaperPresetValue(preset.id)); setCoverPreview(''); }}
+                className={`relative flex h-20 items-end overflow-hidden rounded-2xl p-2 text-left text-xs font-semibold text-white ring-2 active:scale-95 ${
                   selected ? 'ring-paper' : 'ring-transparent'
                 }`}
-                style={{ background: p.css }}
-                aria-label={`Papel de parede ${p.name}`}
+                style={{ background: preset.css }}
+                aria-label={`Template de capa ${preset.name}`}
+                aria-pressed={selected}
               >
-                {p.name}
+                <span className="rounded-full bg-inkdeep/60 px-2 py-0.5">{preset.name}</span>
+                {selected && <span className="absolute right-2 top-2 rounded-full bg-paper px-2 py-0.5 text-[10px] font-bold text-inkdeep">Usando</span>}
               </button>
             );
           })}
         </div>
         {coverUrl && coverUrl.startsWith('preset:') && (
           <p className="mt-2 text-xs text-faint/60">
-            Fundo pronto selecionado: {findWallpaperPreset(wallpaperPresetId(coverUrl))?.name ?? ''}.
-            Para usar uma foto, envie uma foto da capa acima.
+            Template selecionado: {findWallpaperPreset(wallpaperPresetId(coverUrl))?.name ?? ''}. Toque em Salvar para aplicar para todo mundo.
           </p>
         )}
 
@@ -403,8 +376,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </p>
         )}
         <p className="mt-2 text-center text-xs text-faint/50">
-          Título, tema, capa, papel de parede e mensagem de boas-vindas salvam na nuvem quando o
-          Supabase está configurado; anúncio e etiquetas ficam salvos neste aparelho. A foto da
+          Título, tema, capa, template, boas-vindas e anúncio salvam na nuvem; etiquetas ficam neste aparelho. O anúncio passa a cada 1 minuto e quando um usuário novo chega. A foto da
           capa vai para o Cloudinary e só a URL é guardada.
         </p>
       </div>

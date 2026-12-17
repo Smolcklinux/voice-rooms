@@ -21,12 +21,18 @@ export interface WallpaperPreset {
 }
 
 export const WALLPAPER_PRESETS: WallpaperPreset[] = [
-  { id: 'violeta', name: 'Violeta', css: 'linear-gradient(160deg, #2e1065 0%, #7c3aed 55%, #0b0f16 100%)' },
-  { id: 'oceano', name: 'Oceano', css: 'linear-gradient(160deg, #0c2d4d 0%, #0e7490 55%, #0b0f16 100%)' },
-  { id: 'por-do-sol', name: 'Pôr do sol', css: 'linear-gradient(160deg, #3b0764 0%, #9d174d 55%, #0b0f16 100%)' },
-  { id: 'floresta', name: 'Floresta', css: 'linear-gradient(160deg, #052e16 0%, #15803d 55%, #0b0f16 100%)' },
-  { id: 'rosa', name: 'Rosa', css: 'linear-gradient(160deg, #500724 0%, #be185d 55%, #0b0f16 100%)' },
-  { id: 'noite', name: 'Noite', css: 'linear-gradient(160deg, #0f172a 0%, #1e293b 60%, #0b0f16 100%)' },
+  { id: 'aurora', name: 'Aurora', css: 'radial-gradient(120% 90% at 15% 0%, rgba(45,212,191,.85) 0%, transparent 55%), radial-gradient(100% 80% at 90% 20%, rgba(168,85,247,.8) 0%, transparent 60%), linear-gradient(160deg, #042f2e 0%, #134e4a 45%, #0b0f16 100%)' },
+  { id: 'galaxia', name: 'Galáxia', css: 'radial-gradient(90% 70% at 80% 10%, rgba(236,72,153,.75) 0%, transparent 55%), radial-gradient(80% 70% at 10% 85%, rgba(59,130,246,.8) 0%, transparent 60%), linear-gradient(160deg, #1e1b4b 0%, #312e81 50%, #0b0f16 100%)' },
+  { id: 'neon', name: 'Neon', css: 'radial-gradient(100% 80% at 50% 0%, rgba(34,211,238,.8) 0%, transparent 55%), radial-gradient(90% 80% at 90% 90%, rgba(217,70,239,.75) 0%, transparent 60%), linear-gradient(160deg, #082f49 0%, #111827 60%, #0b0f16 100%)' },
+  { id: 'dourado', name: 'Dourado', css: 'radial-gradient(110% 85% at 20% 0%, rgba(251,191,36,.9) 0%, transparent 55%), radial-gradient(90% 75% at 95% 80%, rgba(180,83,9,.8) 0%, transparent 60%), linear-gradient(160deg, #451a03 0%, #78350f 50%, #0b0f16 100%)' },
+  { id: 'menta', name: 'Menta', css: 'radial-gradient(110% 85% at 85% 0%, rgba(110,231,183,.85) 0%, transparent 55%), radial-gradient(90% 75% at 5% 90%, rgba(20,184,166,.75) 0%, transparent 60%), linear-gradient(160deg, #022c22 0%, #065f46 50%, #0b0f16 100%)' },
+  { id: 'coral', name: 'Coral', css: 'radial-gradient(110% 85% at 15% 0%, rgba(251,113,133,.9) 0%, transparent 55%), radial-gradient(90% 75% at 95% 85%, rgba(249,115,22,.8) 0%, transparent 60%), linear-gradient(160deg, #4c0519 0%, #9f1239 50%, #0b0f16 100%)' },
+  { id: 'violeta', name: 'Violeta', css: 'radial-gradient(100% 80% at 85% 0%, rgba(192,132,252,.85) 0%, transparent 55%), linear-gradient(160deg, #2e1065 0%, #7c3aed 55%, #0b0f16 100%)' },
+  { id: 'oceano', name: 'Oceano', css: 'radial-gradient(100% 80% at 15% 0%, rgba(56,189,248,.85) 0%, transparent 55%), linear-gradient(160deg, #0c2d4d 0%, #0e7490 55%, #0b0f16 100%)' },
+  { id: 'por-do-sol', name: 'Pôr do sol', css: 'radial-gradient(110% 85% at 50% 0%, rgba(251,146,60,.9) 0%, transparent 55%), linear-gradient(160deg, #3b0764 0%, #9d174d 55%, #0b0f16 100%)' },
+  { id: 'floresta', name: 'Floresta', css: 'radial-gradient(100% 80% at 85% 0%, rgba(74,222,128,.8) 0%, transparent 55%), linear-gradient(160deg, #052e16 0%, #15803d 55%, #0b0f16 100%)' },
+  { id: 'rosa', name: 'Rosa', css: 'radial-gradient(100% 80% at 15% 0%, rgba(249,168,212,.9) 0%, transparent 55%), linear-gradient(160deg, #500724 0%, #be185d 55%, #0b0f16 100%)' },
+  { id: 'noite', name: 'Noite', css: 'radial-gradient(100% 80% at 80% 0%, rgba(148,163,184,.65) 0%, transparent 55%), linear-gradient(160deg, #0f172a 0%, #1e293b 60%, #0b0f16 100%)' },
 ];
 
 const PRESET_PREFIX = 'preset:';

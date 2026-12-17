@@ -188,7 +188,7 @@ export const PRIVACY_DOC: LegalDoc = {
         '• LiveKit — transmissão da voz ao vivo nas salas;',
         '• Google — autenticação, quando você escolhe entrar com a conta Google;',
         '• Vercel — hospedagem do aplicativo e das suas funções de servidor;',
-        '• PeerJS — rede de sinalização pública usada como reserva na conexão de voz e na chamada individual; a voz trafega direto entre os aparelhos;',
+        '• PeerJS — rede de sinalização pública usada como reserva na conexão de voz das salas; a voz trafega direto entre os aparelhos;',
         '• YouTube (Google) — exibição do vídeo no Modo Cinema, quando o dono ou administrador da sala coloca um vídeo; o YouTube pode receber dados técnicos da exibição (como endereço IP e navegador) conforme a política dele.',
         'A lista atualizada das empresas que recebem dados, e o que cada uma recebe, fica em Configurações → Privacidade e seus dados, dentro do aplicativo.',
         'Além disso, outros usuários veem o que você torna público no app: nome, foto, UID, publicações do Momento, mensagens nas salas e o que você fala no palco. Mensagens privadas só são visíveis para você e para a pessoa com quem você conversa, ressalvado o acesso da equipe em caso de denúncia ou obrigação legal.',

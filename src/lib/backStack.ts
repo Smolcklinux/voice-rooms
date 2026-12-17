@@ -46,7 +46,7 @@ export type BackHandler = () => boolean | void;
 /**
  * Prioridade só desempata o que a ordem de abertura não resolve:
  * aba raiz fica embaixo de tudo e a sala embaixo das folhas dela;
- * modal de confirmação e overlay de chamada ficam por cima.
+ * modal de confirmação fica por cima.
  * No resto vale LIFO puro pela ordem em que a camada abriu.
  */
 export const BACK_PRIORITY = {
@@ -57,7 +57,6 @@ export const BACK_PRIORITY = {
   sheet: 30,
   modal: 40,
   overlay: 50,
-  call: 60,
 } as const;
 
 interface BackEntry {

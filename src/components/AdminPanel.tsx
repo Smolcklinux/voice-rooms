@@ -13,6 +13,9 @@ import {
   listMomentsByUserOnCloud,
   promoteUserToAdminUid,
   adminDeleteRoom,
+  adminBanRoom,
+  adminNewRoomCode,
+  adminUnbanRoom,
   removeUserPhotosOnCloud,
   restoreMomentOnCloud,
   grantWelcomeReward,
@@ -62,10 +65,11 @@ import {
 import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges } from './AdminBadge';
 import { safeImageUrl } from '../lib/wireGuard';
+import AdminFeedbackQueue from './AdminFeedbackQueue';
 import '../admin-panel.css';
 
 type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
-type PanelView = 'today' | 'reports' | 'send' | 'people' | 'log' | 'announce';
+type PanelView = 'today' | 'reports' | 'feedback' | 'send' | 'people' | 'log' | 'announce';
 type SearchMode = 'id' | 'name' | 'email' | 'recent';
 type SendKind = 'frame' | 'crystals';
 
@@ -190,7 +194,7 @@ const SECTION_META: Record<Section, { title: string; desc: string }> = {
   moments: { title: 'Remover momentos', desc: 'Posts do usuário selecionado no Momento.' },
   promote: { title: 'Trocar ID', desc: 'Promova o usuário para um ID administrativo livre.' },
   panel: { title: 'Tirar painel', desc: 'Controle o acesso dos ADMs ao painel /pn.' },
-  room: { title: 'Sala do usuário', desc: 'ID permanente da sala e reset das configurações.' },
+  room: { title: 'Sala do usuário', desc: 'ID numérico permanente da sala, banir só a sala e reset.' },
 };
 
 /**
@@ -1640,6 +1644,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   </span>
                   {pendingReports > 0 && <span className="pn-badge pn-badge-banned">{pendingReports} novas</span>}
                 </button>
+                <button className="pn-menu-card" onClick={() => goView('feedback')} data-testid="pn-today-feedback">
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-paper">Perguntas e feedback</span>
+                    <span className="block text-sm text-faint/80">
+                      Fila do marketing para encaminhar ao WhatsApp pessoal do Gabriel.
+                    </span>
+                  </span>
+                  <span className="pn-badge pn-badge-cyan">Fila</span>
+                </button>
                 <button className="pn-menu-card" onClick={() => goView('announce')} data-testid="pn-today-announce">
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block font-bold text-paper">Aviso global</span>
@@ -1687,6 +1700,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               voltar do celular fecha o painel caindo onde você estava.
             </p>
           </div>
+        )}
+
+        {view === 'feedback' && access !== 'full' && lockedCard(
+          'Feedback trancado para a staff',
+          'A fila de perguntas e feedback é do painel completo (UID 1, 2 ou 3). Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'feedback' && access === 'full' && (
+          <AdminFeedbackQueue showNotice={showNotice} />
         )}
 
         {view === 'reports' && access !== 'full' && lockedCard(
@@ -2746,10 +2767,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         {section === 'room' && access === 'full' && (
           <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
-              Cada usuário tem somente uma sala e o ID dela é permanente, vinculado à
-              conta: excluir a sala só reseta as configurações e, ao recriar, a sala
-              volta com o mesmo ID. Por isso o painel não gera ID novo — trocar o código
-              brigaria com o ID permanente guardado no perfil.
+              Cada usuário tem somente uma sala, com ID só de números, separado do UID.
+              Salas antigas com letras só ganham ID numérico aqui no painel, pelo botão
+              Resetar ID — o usuário não troca o próprio ID nas configurações nem ao
+              criar/resetar a sala. Sala, configurações e privacidade são preservadas.
             </p>
             <div className="mt-4 flex flex-col gap-2">
               <button
@@ -2768,6 +2789,50 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 className="pn-btn-danger"
               >
                 Resetar sala do usuário (mantém o ID)
+              </button>
+              <button
+                disabled={!target || target.uid === '1' || acting}
+                onClick={async () => {
+                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
+                  if (!window.confirm(`Resetar o ID da sala de ${target.name} (UID ${target.uid})? Gera um ID novo só com números, separado do UID. Sala, configurações e privacidade ficam iguais; o código antigo continua achando a sala na transição.`)) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminNewRoomCode(target.uid);
+                    showNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code} (só números).${await auditNote('room_id_reset', target.uid)}` : (r.error ?? 'Não consegui resetar o ID da sala. Nada foi feito.'));
+                  } finally { releaseActing(); }
+                }}
+                className="pn-btn-secondary"
+              >
+                Resetar ID da sala (só números)
+              </button>
+              <button
+                disabled={!target || target.uid === '1' || acting}
+                onClick={async () => {
+                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
+                  if (!window.confirm(`Banir SÓ a sala de ${target.name} (UID ${target.uid}) por 7 dias? O usuário continua normal no app; só a sala fica suspensa.`)) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminBanRoom(target.uid, 7, 'Sala suspensa pela moderação');
+                    showNotice(r.ok ? `Sala de ${target.name} banida por 7 dias. O usuário não foi banido.${await auditNote('room_ban', target.uid)}` : (r.error ?? 'Não consegui banir a sala. Nada foi feito.'));
+                  } finally { releaseActing(); }
+                }}
+                className="pn-btn-danger"
+              >
+                Banir só a sala (7 dias)
+              </button>
+              <button
+                disabled={!target || acting}
+                onClick={async () => {
+                  if (!target || !(await ensureAccess('full'))) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminUnbanRoom(target.uid);
+                    showNotice(r.ok ? `Sala de ${target.name} desbanida.${await auditNote('room_unban', target.uid)}` : (r.error ?? 'Não consegui desbanir a sala. Nada foi feito.'));
+                  } finally { releaseActing(); }
+                }}
+                className="pn-btn-secondary"
+              >
+                Desbanir a sala
               </button>
               {!target && <p className="text-xs text-faint/60">Busque e escolha o usuário acima primeiro.</p>}
             </div>

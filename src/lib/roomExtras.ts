@@ -53,8 +53,8 @@ export function applyExtras(room: RoomInfo): RoomInfo {
   return {
     ...room,
     cover: e.cover ?? room.cover,
-    coverUrl: e.coverUrl ?? room.coverUrl,
-    announcement: e.announcement ?? room.announcement,
+    coverUrl: room.coverUrl ?? e.coverUrl,
+    announcement: room.announcement ?? e.announcement,
     tags: e.tags ?? room.tags,
   };
 }

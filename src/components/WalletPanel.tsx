@@ -11,12 +11,10 @@ import {
   claimPendingLuckyReturn,
   luckyProgress,
   checkinStatus,
-  claimCheckinCapped,
   exchangeRemainingCrystals,
   goldEarnRemaining,
   MAX_WALLET_BALANCE,
   loadLedger,
-  localDateKey,
   markExchanged,
   mergeLedgerEntries,
   recordLedger,
@@ -26,7 +24,6 @@ import CurrencyIcon from './CurrencyIcon';
 import { RollingNumber } from './Ux';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import {
-  claimGoldOnServer,
   creditProvenSource,
   exchangeOnServer,
   fetchServerStatement,
@@ -36,6 +33,7 @@ import {
   syncWalletFromServer,
   takeGoldTransitionNotice,
 } from '../lib/walletServer';
+import { performCheckin } from '../lib/checkinAction';
 
 type Currency = 'crystals' | 'gold';
 
@@ -225,72 +223,13 @@ export default function WalletPanel({
     if (busyRef.current) return;
     busyRef.current = true;
     try {
-    // Servidor primeiro (055): sequência, valor e teto moram lá.
-    const server = await claimGoldOnServer(profile.uid, 'checkin', '', 'Check-in diário', {
-      kind: 'checkin',
-      date: localDateKey(),
-    });
-    if (server.status === 'failed') {
-      showToast(server.message);
-      return;
-    }
-    if (server.status === 'server') {
-      const { proof } = server;
+      const result = await performCheckin(profile.uid);
       setWallet(loadWallet());
+      setLedger(loadLedger());
       setCheckin(checkinStatus());
-      if (proof.status === 'unproven') {
-        // 065: servidor não provou — nada creditado nem marcado.
-        showToast('O servidor ainda não conseguiu confirmar o check-in — nada foi creditado. Tente mais tarde.');
-        return;
-      }
-      if (proof.status === 'already') {
-        showToast('Check-in de hoje já feito.');
-        return;
-      }
-      if (proof.status === 'capped') {
-        showToast('Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.');
-        return;
-      }
-      const cut = proof.requested > proof.credited;
-      showToast(
-        cut
-          ? `Check-in feito: +${proof.credited} ouros (o teto diário cortou ${proof.requested - proof.credited})`
-          : `Check-in feito: +${proof.credited} ouros`,
-      );
-      setParty(
-        celebration(
-          'gold',
-          `+${proof.credited} ouros`,
-          `Check-in do dia ${proof.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
-        ),
-      );
-      await refreshStatement();
-      return;
-    }
-    // Sem a 055: fluxo local de sempre, dentro do teto de 300/dia.
-    const claim = claimCheckinCapped();
-    if (claim.status === 'already') return;
-    if (claim.status === 'capped') {
-      showToast('Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.');
-      return;
-    }
-    addGold(claim.gold, 'Check-in diário');
-    setWallet(loadWallet());
-    setLedger(loadLedger());
-    setCheckin(checkinStatus());
-    const cut = claim.requested > claim.gold;
-    showToast(
-      cut
-        ? `Check-in feito: +${claim.gold} ouros (o teto diário cortou ${claim.requested - claim.gold})`
-        : `Check-in feito: +${claim.gold} ouros`,
-    );
-    setParty(
-      celebration(
-        'gold',
-        `+${claim.gold} ouros`,
-        `Check-in do dia ${claim.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
-      ),
-    );
+      showToast(result.toast);
+      if (result.party) setParty(celebration('gold', result.party.title, result.party.subtitle));
+      if (result.fromServer) await refreshStatement();
     } finally {
       busyRef.current = false;
     }

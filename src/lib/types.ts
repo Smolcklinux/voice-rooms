@@ -79,9 +79,25 @@ export interface RoomInfo {
   topic: string;
   color: string; // cor do tema da sala
   isPrivate: boolean;
+  /** Atividade ao vivo reportada pela sala (migração 079): só vale
+   * com carimbo fresco — ver lib/festaGames.ts. */
+  liveActivity?: 'ludo' | 'cinema' | 'pk' | null;
+  liveActivityAt?: number;
   /** Sala protegida por senha de 4 dígitos do dono (migração 057).
    * Só a bandeira viaja — a senha/hash nunca sai do servidor. */
   hasPassword?: boolean;
+  /** Nº de cadeiras no total (4/8/12/15) — room_list_public/
+   * room_get_by_code (063). Ausente em sala só local/pré-063. */
+  seatCount?: number;
+  /** Só sobe quem for convidado (063) — idem, vem da RPC. */
+  stageInviteOnly?: boolean;
+  /** O servidor diz se eu posso entrar agora (room_get_by_code). */
+  canEnter?: boolean;
+  /** Código antigo (letras+números) — só para achar a sala na transição. */
+  legacyCode?: string;
+  /** Banimento só da sala (migração 074): usuário continua normal. */
+  roomBannedUntil?: string | null;
+  roomBanReason?: string | null;
   hostName: string;
   hostUid?: string;
   createdAt: number;
@@ -352,9 +368,21 @@ export function randomEventId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}-${Math.random().toString(36).slice(2, 12)}`;
 }
 
+/** ID da sala: 6 dígitos, só números, separado do UID (Gabriel,
+ * 2026-12-17) — fácil de compartilhar e banir só a sala não bane o
+ * usuário. Unicidade final é do banco (unique + retry na criação). */
 export function randomRoomCode(): string {
-  const chars = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
-  let out = '';
-  for (let i = 0; i < 6; i++) out += chars[Math.floor(Math.random() * chars.length)];
-  return out;
+  let n = 0;
+  try {
+    const buf = new Uint32Array(1);
+    globalThis.crypto.getRandomValues(buf);
+    n = buf[0] % 900000;
+  } catch {
+    n = Math.floor(Math.random() * 900000);
+  }
+  return String(100000 + n);
+}
+
+export function isNumericRoomId(code: string): boolean {
+  return /^[0-9]{6}$/.test(code.trim());
 }

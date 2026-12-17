@@ -2,14 +2,13 @@ import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
-import { AVATAR_COLORS, avatarInitial } from '../lib/types';
 import { avatarImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { syncProfileFields } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
 
 /**
- * Configurar avatar: grade de selos com iniciais e cores + envio de foto
- * (upload ao Cloudinary com avatarImageUrl; sem as chaves, só os selos).
+ * Configurar avatar: só foto (galeria/câmera), sem cor do avatar
+ * (Gabriel, 2026-12-17). Upload ao Cloudinary com avatarImageUrl.
  * Arte original em SVG/CSS — nenhuma imagem do SoulChill. Salvar aplica
  * no perfil e espelha no Supabase quando configurado.
  */
@@ -23,7 +22,7 @@ export default function AvatarPicker({
   onClose: () => void;
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'avatar-picker');
-  const [color, setColor] = useState(profile.color);
+  const color = profile.color; // cor antiga preservada, sem seletor
   const [photoUrl, setPhotoUrl] = useState<string | undefined>(profile.avatarUrl);
   const [preview, setPreview] = useState('');
   const [uploading, setUploading] = useState(false);
@@ -149,27 +148,6 @@ export default function AvatarPicker({
             {error}
           </p>
         )}
-
-        <label className="mt-5 block text-xs font-medium text-faint/70">Selo com inicial</label>
-        <p className="mt-1 text-xs text-faint/60">
-          A foto aparece no lugar do selo.
-        </p>
-        <div className="mt-2 grid grid-cols-4 gap-2">
-          {AVATAR_COLORS.map((c) => (
-            <button
-              key={c}
-              onClick={() => setColor(c)}
-              className={`flex h-16 items-center justify-center rounded-2xl text-2xl font-bold text-white ring-2 active:scale-95 ${
-                color === c ? 'ring-paper' : 'ring-transparent'
-              }`}
-              style={{ background: c }}
-              aria-pressed={color === c}
-              aria-label={`Cor do selo ${c}${color === c ? ' (escolhida)' : ''}`}
-            >
-              {avatarInitial(profile.name)}
-            </button>
-          ))}
-        </div>
 
         <button
           onClick={() => void save()}

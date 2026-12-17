@@ -102,10 +102,22 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
   } catch {
     return { ok: false, reason: 'error' };
   }
-  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; canPublish?: boolean; reason?: string };
+  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; canPublish?: boolean; reason?: string; code?: string; terminal?: boolean };
   if (!d.ok || !d.token || !d.url) {
     const reason = d.reason ?? 'error';
-    if (reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
+    // Servidor novo responde código estável (api/livekit-token):
+    // mapear pelo código, não pelo texto — texto mudou e a recusa
+    // terminal virava falha transitória com aviso na tela.
+    const code = d.code ?? '';
+    if (code === 'livekit_not_configured' || reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
+    // Servidor sem chave de serviço: autorização nem aconteceu —
+    // terminal, nunca PeerJS pulando senha/ban (validador 2026-12-17).
+    if (code === 'server_not_configured') { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
+    if (code === 'password_required') { cache.delete(cacheKey); return { ok: false, reason: 'password-required' }; }
+    if (['room_blacklisted','blocked_by_owner','room_banned','private_room','banned'].includes(code)) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
+    if (code.startsWith('session_') || code === 'uid_mismatch') return { ok: false, reason: 'unauthorized' };
+    if (code === 'room_invalid' || code === 'room_not_found') return { ok: false, reason: 'invalid' };
+    if (d.terminal === true) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
     if (reason === 'código da sala ou UID inválido') return { ok: false, reason: 'invalid' };
     if (
       reason === 'sessão inválida' ||
@@ -169,7 +181,7 @@ export async function requestStagePermission(
         action: grant ? 'stage-grant' : 'stage-revoke',
         accessToken: await supabaseAccessToken(),
       }),
-    }, 10000);
+    }, 4000);
     const d = (await res.json().catch(() => null)) as { ok?: boolean } | null;
     return d?.ok === true;
   } catch {

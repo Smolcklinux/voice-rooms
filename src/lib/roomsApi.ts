@@ -65,8 +65,13 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
 /** Busca uma sala pelo código (no Supabase quando configurado). */
 export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
   if (db.isSupabaseConfigured()) {
-    const found = await db.getRoomByCode(code);
-    if (found) return found;
+    const result = await db.getRoomByCodeDetailed(code);
+    if (result.status === 'found') return result.room;
+    // not-found da RPC (063/064) é definitivo — sala privada
+    // alheia ou código inexistente. Cair para API/lista local
+    // aqui ressuscitaria sala privada que o servidor escondeu.
+    // Só `unavailable` (rede/recusa) segue para o fallback.
+    if (result.status === 'not-found') return null;
   }
   const wanted = code.trim().toUpperCase();
   // Fallback sem Supabase: busca por código exato (sala privada não
@@ -252,11 +257,18 @@ export async function updateRoomInfo(
   room: RoomInfo,
   uid: string,
   extras: RoomExtras,
-): Promise<{ room: RoomInfo; cloudSaved: boolean }> {
+): Promise<{ room: RoomInfo; cloudSaved: boolean; error?: string }> {
   saveRoomExtras(room.code, extras);
   if (db.isSupabaseConfigured()) {
-    const ok = await db.updateRoom(room, uid);
-    return { room: normalizeRoom(room), cloudSaved: ok };
+    const result = await db.updateRoomDetailed(room, uid);
+    if (!result.ok) return { room: normalizeRoom(room), cloudSaved: false, error: result.error };
+    // Código certo da nuvem manda no aparelho (divergência era a causa
+    // do salvar falhar para sempre).
+    const saved = { ...room, code: result.code };
+    saveRoomExtras(result.code, extras);
+    saveMyRoom(result.code);
+    saveLocalRooms([saved, ...localRooms().filter((r) => r.code !== saved.code && r.code !== room.code)]);
+    return { room: normalizeRoom(saved), cloudSaved: true };
   }
   // Modo local: atualiza o registro local da sala.
   const local = store.getJson<RoomInfo[]>(KEYS.localRooms, []);

@@ -34,12 +34,14 @@ import {
   uploadVideoDetailed,
 } from '../lib/cloudinary';
 import {
+  getFollowerCountsOnCloud,
   getPresenceOnCloud,
   getProfilesOnCloud,
   isFreshRoomPresence,
   listRecentProfiles,
   listRooms,
   markStoryViewOnCloud,
+  PLANET_ONLINE_WINDOW_MS,
 } from '../lib/db';
 import { getSupabase, uniqueChannelTopic } from '../lib/supabase';
 import { PETS } from '../lib/personality';
@@ -816,9 +818,34 @@ interface StoryGroup {
   petId?: string; frameId?: string; items: MomentPost[]; allSeen: boolean;
 }
 
-function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): StoryGroup[] {
+interface StorySignals {
+  followers: Map<string, number>;
+  onlineUids: Set<string>;
+  reactions: Record<string, ReactionState>;
+}
+
+function storyRotation(uid: string): number {
+  // Aleatório de verdade entre usuários reais, mas estável durante o dia:
+  // a fileira não pula a cada atualização de 20s e gira de um dia para outro.
+  const seed = `${new Date().toDateString()}:${uid}`;
+  let hash = 2166136261;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash ^= seed.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0) / 4294967295;
+}
+
+function groupStories(
+  stories: MomentPost[],
+  seen: Set<string>,
+  myUid: string,
+  signals: StorySignals,
+): StoryGroup[] {
   const map = new Map<string, StoryGroup>();
   for (const st of [...stories].sort((a, b) => a.at - b.at)) {
+    // Story do Fallou é só foto: vídeo, áudio e texto antigos não voltam.
+    if (st.mediaType !== 'image' || !st.imageUrl) continue;
     const g = map.get(st.uid) ?? {
       uid: st.uid, name: st.authorName, color: st.authorColor,
       avatarUrl: st.authorAvatarUrl, petId: st.authorPetId, frameId: st.authorFrameId,
@@ -828,25 +855,38 @@ function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): 
     if (!seen.has(st.id)) g.allSeen = false;
     map.set(st.uid, g);
   }
+  const score = (g: StoryGroup) => {
+    const popularity = g.items.reduce((total, item) => {
+      const reactionTotal = Object.values(signals.reactions[item.id]?.counts ?? {})
+        .reduce((n, count) => n + (count ?? 0), 0);
+      return total + reactionTotal * 8 + item.likes * 5 + item.comments.length * 4 + Math.min(item.views, 100);
+    }, 0);
+    const followers = signals.followers.get(g.uid) ?? 0;
+    return (signals.onlineUids.has(g.uid) ? 1000 : 0)
+      + Math.log10(followers + 1) * 220
+      + Math.min(popularity, 500)
+      + storyRotation(g.uid) * 180;
+  };
   return [...map.values()].sort((a, b) =>
     Number(canonicalUid(b.uid) === 1) - Number(canonicalUid(a.uid) === 1) ||
     Number(a.uid === myUid) - Number(b.uid === myUid) ||
     Number(a.allSeen) - Number(b.allSeen) ||
+    score(b) - score(a) ||
     (b.items[b.items.length - 1]?.at ?? 0) - (a.items[a.items.length - 1]?.at ?? 0));
 }
 
-function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true, loading = false }: {
-  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void; cloudOk?: boolean; loading?: boolean;
+function StoriesRow({ profile, groups, onOpen, onAdd }: {
+  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void;
 }) {
   return (
     <section aria-label="Stories de hoje" data-testid="stories-hoje">
       <div className="mb-2 flex items-baseline justify-between gap-3">
         <h2 className="text-base font-bold text-paper">Stories de hoje</h2>
-        <span className="text-xs text-faint">somem em 24h</span>
+        <span className="text-xs text-faint">foto · somem em 24h</span>
       </div>
     <div className="mom-no-scrollbar -mx-4 overflow-x-auto px-4">
       <div className="flex gap-3.5">
-        <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95" aria-label="Publicar só hoje (story de 24h)">
+        <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95" aria-label="Publicar foto só hoje (story de 24h)">
           <span className="relative">
             <AvatarBadge name={profile.name} color={profile.color} size={58} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
             <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink">
@@ -873,22 +913,6 @@ function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true, loading = 
             </span>
           </button>
         ))}
-        {groups.length === 0 && !loading && (
-          <div className="flex min-w-[240px] flex-1 items-center gap-3 rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="stories-vazio">
-            <Pet size={44} petId={profile.petId} />
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-semibold text-paper">{cloudOk ? 'Nenhum story ainda hoje' : 'Sem conexão para os stories'}</p>
-              <p className="text-xs text-faint">{cloudOk ? 'Publique foto, vídeo ou texto. Some em 24h.' : 'Tente de novo em instantes.'}</p>
-              {cloudOk && (
-                <div className="mt-1.5 flex flex-wrap gap-1.5">
-                  {(['Foto', 'Vídeo', 'Texto'] as const).map((label) => (
-                    <button key={label} data-testid={`story-add-${label.toLowerCase()}`} onClick={onAdd} className="min-h-[44px] rounded-full bg-brand px-3 text-xs font-semibold text-paper active:scale-95">{label}</button>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
       </div>
     </div>
     </section>
@@ -910,24 +934,15 @@ function StoryViewer({
   const [paused, setPaused] = useState(false);
   const [reply, setReply] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
-  const storyVideoRef = useRef<HTMLVideoElement | null>(null);
   const item = group.items[Math.min(index, group.items.length - 1)];
-  const [mediaMs, setMediaMs] = useState<number | null>(null);
-  const [storyMuted, setStoryMuted] = useState(true);
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'story');
   useBackClose(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.sheet, 'menu-story');
   const [restartTick, setRestartTick] = useState(0);
-  const duration = item?.mediaType === 'video' || item?.mediaType === 'audio' ? (mediaMs ?? 15000) : 6000;
+  const duration = 6000;
   const isOwner = canonicalUid(group.uid) === 1;
   const mine = group.uid === profile.uid;
 
-  useEffect(() => {
-    const v = storyVideoRef.current;
-    if (!v) return;
-    if (paused) v.pause();
-    else void v.play().catch(() => undefined);
-  }, [paused, index]);
-  useEffect(() => { setProgress(0); setMediaMs(null); setStoryMuted(true); setReply(''); setMenuOpen(false); }, [index]);
+  useEffect(() => { setProgress(0); setReply(''); setMenuOpen(false); }, [index]);
   useEffect(() => {
     if (!item) return;
     onSeen(item.id);
@@ -968,7 +983,6 @@ function StoryViewer({
     // Anterior no primeiro story reinicia a barra, não é toque morto.
     if (index === 0) {
       setProgress(0); setRestartTick((t) => t + 1);
-      if (storyVideoRef.current) storyVideoRef.current.currentTime = 0;
       return;
     }
     setIndex(index - 1);
@@ -994,11 +1008,6 @@ function StoryViewer({
         {isOwner && <span className="mom-owner-foil pointer-events-none absolute inset-0 z-[6] opacity-70 [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [mask-composite:exclude] p-[3px]" aria-hidden="true" />}
         {item.mediaType === 'image' && item.imageUrl && (
           <img src={cloudinaryTransform(item.imageUrl, 'w_800,c_limit,q_auto,f_auto')} alt="" className="absolute inset-0 h-full w-full object-cover" />
-        )}
-        {item.mediaType === 'video' && item.imageUrl && (
-          <video ref={storyVideoRef} src={item.imageUrl} poster={thumbUrl(item)} className="absolute inset-0 h-full w-full object-cover" autoPlay muted={storyMuted} playsInline
-            onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setMediaMs(Math.min(60_000, Math.max(3000, d * 1000))); }}
-            onEnded={next} />
         )}
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" aria-hidden="true" />
         <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/75 to-transparent" aria-hidden="true" />
@@ -1068,32 +1077,9 @@ function StoryViewer({
             <Icon name="crown" size={15} /> DONO DO FALLOU · UID 1
           </p>
         )}
-        {item.mediaType === 'video' && storyMuted && (
-          <button
-            onClick={() => { setStoryMuted(false); if (storyVideoRef.current) { storyVideoRef.current.muted = false; void storyVideoRef.current.play().catch(() => undefined); } }}
-            className="absolute bottom-40 right-4 z-10 flex min-h-[44px] items-center gap-1.5 rounded-full bg-black/60 px-4 text-xs font-semibold text-paper ring-1 ring-paper/30 active:scale-95"
-            aria-label="Ativar som do story"
-          >
-            <Icon name="volume" size={15} /> Ativar som
-          </button>
-        )}
         <button aria-label="Story anterior" className="absolute bottom-36 left-0 top-28 z-[5] w-1/3" {...holdNav(prev)} />
         <button aria-label="Próximo story" className="absolute bottom-36 right-0 top-28 z-[5] w-2/3" {...holdNav(next)} />
         <div className="relative z-10 mt-auto px-4 pb-5">
-          {item.mediaType === 'audio' && item.imageUrl && (
-            <div className="mb-3 flex flex-col items-center gap-3">
-              <Pet size={100} petId={group.petId} />
-              <VoicePlayer url={item.imageUrl} />
-              <audio src={item.imageUrl} preload="metadata" className="hidden" aria-hidden="true"
-                onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setMediaMs(Math.min(60_000, Math.max(6000, d * 1000))); }} />
-            </div>
-          )}
-          {item.mediaType === 'text' && (
-            <p className="mb-2 text-center text-2xl font-bold leading-snug text-paper">{item.text}</p>
-          )}
-          {item.mediaType !== 'text' && item.text.trim() && (
-            <p className="mb-2 text-center text-base font-semibold leading-relaxed text-paper">{item.text}</p>
-          )}
           {presence && !mine && (
             <div className="mb-2.5">
               <PresenceStrip presence={presence} authorName={displayName(group.uid, group.name)} onJoin={onJoinRoom} compact />
@@ -1165,6 +1151,8 @@ export default function Momento({
   const [reportPost, setReportPost] = useState<MomentPost | null>(null);
   const [reactions, setReactions] = useState<Record<string, ReactionState>>({});
   const [presence, setPresence] = useState<Map<string, AuthorPresence>>(new Map());
+  const [storyFollowers, setStoryFollowers] = useState<Map<string, number>>(new Map());
+  const [storyOnlineUids, setStoryOnlineUids] = useState<Set<string>>(new Set());
   const [authors, setAuthors] = useState<Map<string, AuthorInfo>>(new Map());
   const [recentPeople, setRecentPeople] = useState<Contact[]>([]);
   const [pinnedId, setPinnedId] = useState<string | null>(() => readJson<string | null>(PIN_LOCAL_KEY, null));
@@ -1206,11 +1194,21 @@ export default function Momento({
       const all = result?.posts ?? [];
       setFeedCloudOk(result ? result.cloudOk : false);
       const uids = [...new Set([...all.map((p) => p.uid), ...(storyList ?? []).map((p) => p.uid)])];
-      const [profiles, presenceMap, cloudReactions] = await Promise.all([
+      const storyUids = [...new Set((storyList ?? []).map((p) => p.uid))];
+      const [profiles, presenceMap, cloudReactions, followerCounts, lastSeen] = await Promise.all([
         uids.length ? getProfilesOnCloud(uids).catch(() => null) : Promise.resolve(null),
         fetchAuthorPresence(uids),
         fetchReactionsOnCloud([...all.map((p) => p.id), ...(storyList ?? []).map((p) => p.id)]),
+        getFollowerCountsOnCloud(storyUids).catch(() => new Map<string, number>()),
+        getPresenceOnCloud(storyUids.map(Number).filter((n) => Number.isFinite(n) && n > 0))
+          .catch(() => new Map<number, number>()),
       ]);
+      setStoryFollowers(followerCounts);
+      setStoryOnlineUids(new Set(
+        [...lastSeen.entries()]
+          .filter(([, at]) => Date.now() - at <= PLANET_ONLINE_WINDOW_MS)
+          .map(([uid]) => String(uid)),
+      ));
       const authorMap = new Map<string, AuthorInfo>();
       if (profiles) {
         for (const [uid, c] of profiles) {
@@ -1385,18 +1383,34 @@ export default function Momento({
   }, [pinnedId, showToast]);
 
   /* ---------- publicar: um gesto só ---------- */
-  const openComposer = (dest: Destino) => {
+  const chooseDestino = (dest: Destino) => {
     setDestino(dest);
+    if (dest === 'hoje') {
+      // Story é só foto: texto, vídeo e voz do diário não atravessam.
+      setText('');
+      if (fileKind && fileKind !== 'image') setPickedFile(null, null);
+    }
+  };
+
+  const openComposer = (dest: Destino) => {
+    chooseDestino(dest);
     setComposing(true);
     window.setTimeout(() => {
       document.querySelector('[data-testid="momento-compositor"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      document.querySelector<HTMLTextAreaElement>('[data-testid="momento-text"]')?.focus({ preventScroll: true });
+      if (dest === 'diario') {
+        document.querySelector<HTMLTextAreaElement>('[data-testid="momento-text"]')?.focus({ preventScroll: true });
+      }
     }, 60);
   };
 
   const publish = async () => {
-    const body = text.trim();
-    if (publishing || (!body && !file)) return;
+    const body = destino === 'hoje' ? '' : text.trim();
+    if (publishing) return;
+    if (destino === 'hoje' && (!file || fileKind !== 'image')) {
+      showToast('Story é só foto. Escolha uma foto para publicar só hoje.');
+      return;
+    }
+    if (destino === 'diario' && !body && !file) return;
     setPublishing(true);
     let mediaUrl: string | undefined;
     let mediaType: 'image' | 'video' | 'audio' | 'text' = 'text';
@@ -1416,7 +1430,7 @@ export default function Momento({
       if (destino === 'hoje') {
         const post = await createStory(
           { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
-          body, mediaUrl, mediaType,
+          body, mediaUrl, 'image',
         );
         setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
         showToast(post.cloudSaved
@@ -1525,8 +1539,17 @@ export default function Momento({
   }, [tab, visiblePosts, turmaUids, presence, pinnedPost, reactions, authors]);
 
   const storyGroups = useMemo(
-    () => groupStories(stories.filter((s) => !hiddenIds.has(s.id)), seenStories, profile.uid),
-    [stories, seenStories, profile.uid, hiddenIds],
+    () => groupStories(
+      stories.filter((s) => !hiddenIds.has(s.id)),
+      seenStories,
+      profile.uid,
+      {
+        followers: storyFollowers,
+        onlineUids: new Set([...storyOnlineUids, ...presence.keys()]),
+        reactions,
+      },
+    ),
+    [stories, seenStories, profile.uid, hiddenIds, storyFollowers, storyOnlineUids, presence, reactions],
   );
 
   const turmaToday = useMemo(() => {
@@ -1596,7 +1619,7 @@ export default function Momento({
       </header>
 
       <main className="mx-auto max-w-3xl space-y-3 px-4 pt-3">
-        <StoriesRow profile={profile} groups={storyGroups} cloudOk={feedCloudOk} loading={loading} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
+        <StoriesRow profile={profile} groups={storyGroups} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
 
         {!hostDismissed && !loading && (
           <section className="rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião"><div className="flex items-center gap-3">
@@ -1646,18 +1669,18 @@ export default function Momento({
                 <Icon name="close" size={17} />
               </button>
             </div>
-            <textarea
+            {destino === 'diario' && <textarea
               value={text}
-              onChange={(e) => setText(e.target.value.slice(0, destino === 'hoje' ? 200 : 500))}
+              onChange={(e) => setText(e.target.value.slice(0, 500))}
               rows={3}
-              maxLength={destino === 'hoje' ? 200 : 500}
+              maxLength={500}
               placeholder="O que está acontecendo?"
               data-testid="momento-text"
               className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
-            />
+            />}
             {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
-            {preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
-            {preview && fileKind === 'audio' && (
+            {destino === 'diario' && preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
+            {destino === 'diario' && preview && fileKind === 'audio' && (
               <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
                 <Pet size={40} petId={profile.petId} />
                 <VoicePlayer url={preview} />
@@ -1665,7 +1688,7 @@ export default function Momento({
             )}
             <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Destino da publicação">
               <button
-                onClick={() => setDestino('diario')}
+                onClick={() => chooseDestino('diario')}
                 data-testid="momento-destino-diario"
                 aria-pressed={destino === 'diario'}
                 className={`min-h-[52px] rounded-2xl px-3 text-left ring-1 active:scale-[0.98] ${destino === 'diario' ? 'bg-brand/25 ring-brand' : 'bg-panel2 ring-paper/10'}`}
@@ -1674,49 +1697,50 @@ export default function Momento({
                 <span className="block text-xs text-faint">Fica no seu perfil</span>
               </button>
               <button
-                onClick={() => setDestino('hoje')}
+                onClick={() => chooseDestino('hoje')}
                 data-testid="momento-destino-hoje"
                 aria-pressed={destino === 'hoje'}
                 className={`min-h-[52px] rounded-2xl px-3 text-left ring-1 active:scale-[0.98] ${destino === 'hoje' ? 'bg-brand/25 ring-brand' : 'bg-panel2 ring-paper/10'}`}
               >
                 <span className="block text-sm font-bold text-paper">Só hoje</span>
-                <span className="block text-xs text-faint">Story que some em 24h</span>
+                <span className="block text-xs text-faint">Foto no story · some em 24h</span>
               </button>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-2">
               <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
                 <Icon name="camera" size={17} /> Câmera
-                <input type="file" accept="image/*,video/*" capture="environment" className="hidden" disabled={!cloudConfigured}
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
+                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden" disabled={!cloudConfigured}
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; } setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
               </label>
               <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
                 <Icon name="image" size={17} /> Galeria
-                <input type="file" accept="image/*,video/*,audio/*" className="hidden" disabled={!cloudConfigured}
+                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden" disabled={!cloudConfigured}
                   onChange={(e) => {
                     const f = e.target.files?.[0] ?? null;
+                    if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; }
                     setPickedFile(f, f?.type.startsWith('video/') ? 'video' : f?.type.startsWith('audio/') ? 'audio' : 'image');
                   }} />
               </label>
-              <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
+              {destino === 'diario' && <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
                 <VoiceRecorder
                   disabled={!cloudConfigured || publishing}
                   onSend={(blob) => setPickedFile(new File([blob], 'voz.webm', { type: blob.type || 'audio/webm' }), 'audio')}
                 />
-              </span>
+              </span>}
               {file && (
                 <button onClick={() => setPickedFile(null, null)} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                   Tirar mídia
                 </button>
               )}
-              {!cloudConfigured && <span className="text-xs text-faint">Foto, vídeo e voz precisam do envio de mídia configurado.</span>}
-              <span className="flex-1 text-right text-xs text-faint">{text.length}/{destino === 'hoje' ? 200 : 500}</span>
+              {!cloudConfigured && <span className="text-xs text-faint">{destino === 'hoje' ? 'Foto precisa do envio de mídia configurado.' : 'Foto, vídeo e voz precisam do envio de mídia configurado.'}</span>}
+              {destino === 'diario' && <span className="flex-1 text-right text-xs text-faint">{text.length}/500</span>}
               <button
                 onClick={() => void publish()}
-                disabled={publishing || (!text.trim() && !file)}
+                disabled={publishing || (destino === 'hoje' ? (!file || fileKind !== 'image') : (!text.trim() && !file))}
                 data-testid="momento-publish"
                 className="min-h-[48px] rounded-full bg-brand px-5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
               >
-                {publishing ? 'Publicando...' : destino === 'hoje' ? 'Publicar só hoje' : 'Guardar no diário'}
+                {publishing ? 'Publicando...' : destino === 'hoje' ? 'Publicar foto só hoje' : 'Guardar no diário'}
               </button>
             </div>
           </section>

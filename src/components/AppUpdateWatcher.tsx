@@ -20,14 +20,14 @@ import {
  * - "Applied" só é gravado quando a checagem confirma que a versão
  *   rodando é a publicada; tentativa de atualizar grava só o
  *   registro de tentativas, com teto anti-loop para o automático.
- * - Versão nova e a pessoa fora de sala/chamada e sem digitar:
+ * - Versão nova e a pessoa fora de sala e sem digitar:
  *   avisa e atualiza sozinho em poucos segundos.
- * - Dentro da sala ou em chamada: só avisa, com botão "Atualizar
+ * - Dentro da sala: só avisa, com botão "Atualizar
  *   agora"; ao sair, aplica sozinho. Ninguém cai da voz no meio.
  * - Aba escondida: atualiza na hora, ninguém está usando.
  */
 export default function AppUpdateWatcher() {
-  // "Ocupado" = dentro de sala ou em chamada. O App marca isso no
+  // "Ocupado" = dentro de sala. O App marca isso no
   // body (data-fallou-busy); aqui só lemos, para o vigia viver fora
   // do App e alcançar também quem está na tela de login.
   const [blocked, setBlocked] = useState(false);
@@ -150,7 +150,7 @@ export default function AppUpdateWatcher() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fora da sala/chamada e sem digitar: contagem curta e atualiza.
+  // Fora da sala e sem digitar: contagem curta e atualiza.
   // Se entrar numa sala no meio da contagem, cancela e só avisa.
   useEffect(() => {
     if (!newSignature || blocked || typingNow()) {

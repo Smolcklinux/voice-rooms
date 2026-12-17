@@ -26,7 +26,28 @@ const MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1600;
 const FOLDER = 'fallou';
 /** O envio não pode travar a tela: aborta depois deste tempo. */
-const UPLOAD_TIMEOUT_MS = 30000;
+const UPLOAD_TIMEOUT_MS = 25000;
+/** Preparar a foto no aparelho também tem prazo (Gabriel, 2026-12-17:
+ * capa do perfil ficava só "Enviando..." e não mudava). Antes só o
+ * POST tinha timeout: decodificar/recodificar uma foto grande no
+ * celular fraco podia pendurar para sempre sem erro nenhum. */
+const PREPARE_TIMEOUT_MS = 12000;
+const SESSION_TIMEOUT_MS = 3000;
+
+/** Corre a promessa contra um prazo; null = estourou o prazo. */
+async function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | null> {
+  let timer = 0;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<null>((resolve) => {
+        timer = window.setTimeout(() => resolve(null), ms);
+      }),
+    ]);
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
 
 // Cloud e preset são identificadores PÚBLICOS (vão no bundle e na URL
 // das fotos): sem as variáveis no build, o envio de foto ficava
@@ -336,32 +357,41 @@ async function signedUploadParams(purpose = 'avatar', format = 'jpg'): Promise<R
     let accessToken: string | undefined;
     try {
       const sb = getSupabase();
-      if (sb) accessToken = (await sb.auth.getSession()).data.session?.access_token;
+      // getSession pendurado também travava o "Enviando..." antes
+      // mesmo de pedir a assinatura: prazo curto e segue sem token
+      // (o caminho unsigned/erro honesto decide depois).
+      if (sb) {
+        const session = await withDeadline(sb.auth.getSession(), SESSION_TIMEOUT_MS);
+        accessToken = session?.data.session?.access_token;
+      }
     } catch { accessToken = undefined; }
     // Sem timeout, um /api/upload-sign pendurado travava a troca de foto
     // para sempre no "Enviando...".
     const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 8000);
-    let res: Response;
-    try {
-      res = await fetch('/api/upload-sign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken, purpose, format }),
-        signal: ctrl.signal,
-      });
-    } finally {
-      window.clearTimeout(timer);
-    }
-    if (res.status === 401) return 'unauthorized';
-    if (!res.ok) return null;
-    const data = (await res.json()) as {
+    const timer = window.setTimeout(() => ctrl.abort(), 6000);
+    let data: {
       configured?: boolean;
       apiKey?: string;
       timestamp?: number;
       folder?: string;
       signature?: string;
     };
+    try {
+      const res = await fetch('/api/upload-sign', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accessToken, purpose, format }),
+        signal: ctrl.signal,
+      });
+      if (res.status === 401) return 'unauthorized';
+      if (!res.ok) return null;
+      // O prazo cobre também o CORPO da resposta: limpar o timer
+      // nos headers deixava um res.json() pendurado travando o
+      // "Enviando..." para sempre (validador, 2026-12-17).
+      data = (await res.json()) as typeof data;
+    } finally {
+      window.clearTimeout(timer);
+    }
     if (!data.configured || !data.apiKey || !data.signature || !data.timestamp) return null;
     const out: Record<string, string> = {
       api_key: data.apiKey,
@@ -407,27 +437,55 @@ async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string },
  * foto leve. Decodifica respeitando a orientação, limita a 1600px e
  * recodifica (WebP p/ PNG/WebP com transparência, JPEG p/ resto).
  * GIF mantém a animação com metadados removidos por bloco. Se o
- * aparelho não decodifica o formato, devolve null e o upload é
- * recusado com erro honesto — nunca sobe o arquivo cru.
+ * aparelho não decodifica o formato, o upload é recusado com erro
+ * honesto — nunca sobe o arquivo cru. TODA etapa tem prazo: foto
+ * grande no celular fraco não pode deixar a tela em "Enviando..."
+ * para sempre (capa do perfil, Gabriel 2026-12-17); estourou o
+ * prazo, volta 'timeout' e a tela mostra o erro e libera o botão.
  */
-async function prepareImageForUpload(file: File | Blob): Promise<Blob | null> {
-  const head = await readHead(file).catch(() => null);
+type PreparedImage =
+  | { ok: true; blob: Blob }
+  | { ok: false; reason: 'unsupported' | 'timeout' };
+
+async function prepareImageForUpload(file: File | Blob): Promise<PreparedImage> {
+  const deadline = Date.now() + PREPARE_TIMEOUT_MS;
+  const left = () => Math.max(0, deadline - Date.now());
+  const head = await withDeadline(readHead(file).catch(() => null), left());
+  if (head === null && left() === 0) return { ok: false, reason: 'timeout' };
   const isGif = head ? startsWith(head, [0x47, 0x49, 0x46, 0x38]) : file.type === 'image/gif';
   if (isGif) {
     try {
-      const bytes = new Uint8Array(await file.arrayBuffer());
-      const clean = stripGifMetadata(bytes);
-      return clean ? new Blob([clean.buffer as ArrayBuffer], { type: 'image/gif' }) : null;
+      const buf = await withDeadline(file.arrayBuffer(), left());
+      if (!buf) return { ok: false, reason: 'timeout' };
+      const clean = stripGifMetadata(new Uint8Array(buf));
+      return clean
+        ? { ok: true, blob: new Blob([clean.buffer as ArrayBuffer], { type: 'image/gif' }) }
+        : { ok: false, reason: 'unsupported' };
     } catch {
-      return null;
+      return { ok: false, reason: 'unsupported' };
     }
   }
+  let bitmap: ImageBitmap | null = null;
   try {
-    let bitmap: ImageBitmap | null = null;
+    const decode = async (options?: ImageBitmapOptions): Promise<ImageBitmap | null> => {
+      const pending = options ? createImageBitmap(file, options) : createImageBitmap(file);
+      const got = await withDeadline(pending, left());
+      // Estourou o prazo: quando a decodificação enfim resolver,
+      // fecha o bitmap abandonado em vez de vazar memória.
+      if (!got) void pending.then((late) => late.close()).catch(() => undefined);
+      return got;
+    };
     try {
-      bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+      bitmap = await decode({ imageOrientation: 'from-image' });
     } catch {
-      bitmap = await createImageBitmap(file);
+      bitmap = null;
+    }
+    if (!bitmap) {
+      if (left() === 0) return { ok: false, reason: 'timeout' };
+      bitmap = await decode();
+      if (!bitmap) {
+        return { ok: false, reason: left() === 0 ? 'timeout' : 'unsupported' };
+      }
     }
     const scale = Math.min(1, MAX_IMAGE_DIMENSION / Math.max(bitmap.width, bitmap.height));
     const width = Math.max(1, Math.round(bitmap.width * scale));
@@ -436,21 +494,28 @@ async function prepareImageForUpload(file: File | Blob): Promise<Blob | null> {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) { bitmap.close(); return null; }
+    if (!ctx) return { ok: false, reason: 'unsupported' };
     ctx.drawImage(bitmap, 0, 0, width, height);
-    bitmap.close();
     const keepAlpha = file.type === 'image/png' || file.type === 'image/webp';
-    const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, keepAlpha ? 'image/webp' : 'image/jpeg', 0.88),
-    );
-    if (blob) return blob;
+    const encode = (type: string, quality?: number) =>
+      withDeadline(
+        new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, type, quality)),
+        left(),
+      );
+    const blob = await encode(keepAlpha ? 'image/webp' : 'image/jpeg', 0.88);
+    if (blob) return { ok: true, blob };
+    if (left() === 0) return { ok: false, reason: 'timeout' };
     // WebP indisponível neste navegador: PNG também não carrega EXIF.
     if (keepAlpha) {
-      return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      const png = await encode('image/png');
+      if (png) return { ok: true, blob: png };
+      return { ok: false, reason: left() === 0 ? 'timeout' : 'unsupported' };
     }
-    return null;
+    return { ok: false, reason: 'unsupported' };
   } catch {
-    return null;
+    return { ok: false, reason: left() === 0 ? 'timeout' : 'unsupported' };
+  } finally {
+    bitmap?.close();
   }
 }
 
@@ -459,6 +524,8 @@ async function prepareImageForUpload(file: File | Blob): Promise<Blob | null> {
  * (e o erro real do servidor) da falha, para a tela mostrar um erro
  * honesto. Valida pela assinatura dos bytes, não só pelo MIME: a
  * galeria do Android às vezes entrega a foto com tipo vazio/genérico.
+ * Nenhuma etapa espera para sempre: preparar, sessão, assinatura e
+ * POST têm prazo, então quem chama sempre sai do "Enviando...".
  */
 export async function uploadImageDetailed(file: File | Blob, purpose = 'avatar'): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
@@ -466,14 +533,16 @@ export async function uploadImageDetailed(file: File | Blob, purpose = 'avatar')
   if (file.size > MAX_SOURCE_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
   // O conteúdo precisa ser imagem de verdade, não só dizer que é.
   try {
-    if (!(await hasImageSignature(await readHead(file)))) return { ok: false, reason: 'not-image' };
+    const head = await withDeadline(readHead(file), SESSION_TIMEOUT_MS);
+    if (!head) return { ok: false, reason: 'timeout' };
+    if (!hasImageSignature(head)) return { ok: false, reason: 'not-image' };
   } catch {
     return { ok: false, reason: 'not-image' };
   }
   const prepared = await prepareImageForUpload(file);
-  if (!prepared) return { ok: false, reason: 'unsupported' };
-  if (prepared.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
-  const form = await buildUploadForm(prepared, cfg, purpose);
+  if (!prepared.ok) return { ok: false, reason: prepared.reason };
+  if (prepared.blob.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
+  const form = await buildUploadForm(prepared.blob, cfg, purpose);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
 }
 

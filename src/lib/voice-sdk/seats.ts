@@ -1,4 +1,5 @@
 import { getSupabase, uniqueChannelTopic } from '../supabase';
+import { callServerRpc, isRpcKnownPresent, isUuid } from '../serverRpc';
 import { canInviteToSeat, canModerateRoom, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
 import { isAppOwner } from '../staff';
 import type { Profile } from '../types';
@@ -14,11 +15,24 @@ import type { SeatInvite, SeatSignal } from './types';
  * migração 009 ainda não tiver sido aplicada), o SeatStore cai para o modo
  * local sozinho e a sala continua funcionando.
  *
+ * Escrita no banco é pelas RPCs da 063 (room_seat_take/leave,
+ * seat_request_create/respond, seat_invite_create/respond,
+ * room_stage_remove): pós-064 a escrita direta em
+ * room_members/seat_requests/seat_invites está revogada. Fallback
+ * para a escrita direta de hoje SÓ quando a função não existe
+ * (pré-063) ou a sessão ainda não está vinculada (transição);
+ * recusa de regra do servidor novo não cai para escrita direta —
+ * o estado local/sinal continua (ninguém cai da cadeira nem fica
+ * "aguardando servidor": a cadeira vale na hora neste aparelho e o
+ * espelho tenta em segundo plano).
+ *
  * O motor (LiveKit ou PeerJS) só carrega áudio/vídeo; quem decide o assento
  * é este módulo. A tela lê os pedidos do snapshot do SDK.
  */
 
 export interface SeatRequest {
+  /** Id da linha em seat_requests (seat_request_respond, 063). */
+  id?: string;
   uid: string;
   name: string;
   avatarUrl?: string;
@@ -57,9 +71,15 @@ export interface SeatStoreOptions {
   seatCount?: () => number;
   /** Eu posso moderar (dono/admin/UID 1)? Aprovar/recusar/convite. */
   canModerate?: () => boolean;
+  /** Trancas persistidas no servidor (room_seat_locks, 063) chegaram:
+   * o SDK funde com as trancas do fio/local. */
+  onServerLocks?: (seats: number[]) => void;
+  /** Tranca persistida foi removida no servidor (destrancou). */
+  onServerUnlock?: (seat: number) => void;
 }
 
 interface SeatRequestRow {
+  id?: string;
   uid: number;
   display_name: string;
   requested_seat: number | null;
@@ -161,6 +181,7 @@ export class SeatStore {
   private repairAttempts = 0;
   private repairNextAt = 0;
   private repairInFlight = false;
+  private mirrorGeneration = 0;
 
   private resetSeatRepair(): void {
     this.repairAttempts = 0;
@@ -191,6 +212,32 @@ export class SeatStore {
     return this.opts.isHost || (this.opts.canModerate?.() ?? false) || isAppOwner(this.opts.profile.uid);
   }
 
+  /**
+   * RPC de cadeira/convite da 063 primeiro. `legacy` = função
+   * ausente (pré-063) ou sessão não vinculada: aí, e só aí, o
+   * chamador faz a escrita direta de hoje. `refused` = recusa de
+   * regra/rede com a função presente: nada de escrita direta —
+   * estado local e sinal do motor seguem valendo na tela.
+   */
+  private async seatRpc(
+    name: string,
+    args: Record<string, unknown>,
+  ): Promise<{ status: 'ok'; data: unknown } | { status: 'legacy' } | { status: 'refused' }> {
+    if (!this.useSupabase) return { status: 'legacy' };
+    const res = await callServerRpc(name, args);
+    if (res.status === 'ok') return { status: 'ok', data: res.data };
+    if (res.status === 'refused') {
+      console.warn(`[Fallou] ${name} recusado pelo servidor:`, (res.error as { message?: string })?.message ?? res.error);
+      return { status: 'refused' };
+    }
+    return { status: 'legacy' };
+  }
+
+  /** Escrita direta antiga ainda pode? Só sem a RPC conhecida. */
+  private legacyWriteAllowed(rpcName: string): boolean {
+    return this.useSupabase && !isRpcKnownPresent(rpcName);
+  }
+
   /** Cadeiras ocupadas segundo o SeatStore (banco/sinais), sem snapshot. */
   occupiedSeatList(): number[] {
     return [...this.seatByUid.values()].filter((v): v is number => v !== null);
@@ -202,15 +249,25 @@ export class SeatStore {
     const roomId = this.opts.roomDbId;
     if (!sb || !roomId) return;
     try {
-      const [{ data: reqs }, { data: members }, { data: invs }] = await Promise.all([
-        sb.from('seat_requests').select('uid,display_name,requested_seat,created_at').eq('room_id', roomId),
+      const [{ data: reqs }, { data: members }, { data: invs }, locksRes] = await Promise.all([
+        sb.from('seat_requests').select('id,uid,display_name,requested_seat,created_at').eq('room_id', roomId),
         sb.from('room_members').select('uid,seat').eq('room_id', roomId),
         sb.from('seat_invites').select('id,uid,display_name,seat,invited_by_uid,invited_by_name,created_at').eq('room_id', roomId).eq('status', 'pending'),
+        // Trancas persistidas (063): pré-063 a tabela não existe e o
+        // erro só significa "vale a tranca do fio/local de hoje".
+        sb.from('room_seat_locks').select('seat').eq('room_id', roomId),
       ]);
+      if (!locksRes.error && Array.isArray(locksRes.data)) {
+        const seats = (locksRes.data as { seat: number }[])
+          .map((r) => r.seat)
+          .filter((s) => isStageSeat(s));
+        if (seats.length > 0) this.opts.onServerLocks?.(seats);
+      }
       // Saiu durante a conexão: nada de canal/estado fantasma.
       if (this.stopped) return;
       for (const r of (reqs ?? []) as SeatRequestRow[]) {
         this.requests.push({
+          id: isUuid(r.id) ? r.id : undefined,
           uid: String(r.uid),
           name: r.display_name,
           color: '#8b5cf6',
@@ -243,10 +300,16 @@ export class SeatStore {
       // Se a minha linha no banco tem assento velho, apago na origem:
       // sem isso, o Realtime devolve a linha depois e o assento volta.
       const myRow = (members ?? []).find((m) => String(m.uid) === this.opts.profile.uid);
-      this.mySeat = null;
-      this.seatByUid.set(this.opts.profile.uid, null);
-      if (myRow && myRow.seat !== null) {
-        void this.clearMySeatRow();
+      if (this.mySeat === null) {
+        this.seatByUid.set(this.opts.profile.uid, null);
+        if (myRow && myRow.seat !== null) {
+          void this.clearMySeatRow();
+        }
+      } else {
+        // Subiu durante a carga (entrada paralela): a cadeira nova
+        // manda — a carga antiga não apaga ninguém.
+        this.seatByUid.set(this.opts.profile.uid, this.mySeat);
+        void this.mirrorMySeat(this.mySeat, 0, ++this.mirrorGeneration);
       }
       this.opts.onChange();
       if (this.stopped) return;
@@ -267,6 +330,11 @@ export class SeatStore {
           'postgres_changes',
           { event: '*', schema: 'public', table: 'room_members', filter: `room_id=eq.${roomId}` },
           (payload) => this.handleMemberChange(payload),
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'room_seat_locks', filter: `room_id=eq.${roomId}` },
+          (payload) => this.handleLockChange(payload),
         )
         .subscribe();
     } catch {
@@ -291,7 +359,11 @@ export class SeatStore {
         void this.clearMySeatRow();
       }
     }, 800);
-    if (this.useSupabase) {
+    // Pós-063 não há RPC de cancelar o próprio pedido/convite
+    // recebido e a 064 revoga o delete direto: a linha velha expira
+    // sozinha (pedido some quando a pessoa senta/sai; convite vale
+    // 1 dia no room_seat_take). Delete direto só no legado pré-063.
+    if (this.legacyWriteAllowed('seat_request_create')) {
       const sb = getSupabase();
       const roomId = this.opts.roomDbId;
       if (sb && roomId) {
@@ -320,6 +392,8 @@ export class SeatStore {
    * Realtime devolve a linha e o assento ressuscita a cada entrada. */
   private async clearMySeatRow(): Promise<void> {
     if (!this.useSupabase) return;
+    const rpc = await this.seatRpc('room_seat_leave', { p_code: this.opts.roomCode });
+    if (rpc.status !== 'legacy') return;
     const sb = getSupabase();
     const roomId = this.opts.roomDbId;
     if (!sb || !roomId) return;
@@ -349,25 +423,36 @@ export class SeatStore {
     this.myPending = true;
     this.opts.onChange();
     if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          // Pedido velho da sessão anterior trava o insert (unique
-          // room_id+uid) e caía para o modo local em silêncio: apaga antes.
-          await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(this.opts.profile.uid));
-          const { error } = await sb.from('seat_requests').insert({
-            room_id: roomId,
-            uid: Number(this.opts.profile.uid),
-            display_name: this.opts.profile.name,
-            requested_seat: isStageSeat(seat) ? seat : null,
-          });
-          if (error) throw error;
-          return;
-        } catch {
-          this.useSupabase = false;
+      // 063: pedido por RPC (confere entrada/lista negra no
+      // servidor; upsert na linha, pedido velho não trava).
+      const rpc = await this.seatRpc('seat_request_create', {
+        p_code: this.opts.roomCode,
+        p_seat: isStageSeat(seat) ? seat : null,
+      });
+      if (rpc.status === 'legacy') {
+        const sb = getSupabase();
+        const roomId = this.opts.roomDbId;
+        if (sb && roomId) {
+          try {
+            // Pedido velho da sessão anterior trava o insert (unique
+            // room_id+uid) e caía para o modo local em silêncio: apaga antes.
+            await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(this.opts.profile.uid));
+            const { error } = await sb.from('seat_requests').insert({
+              room_id: roomId,
+              uid: Number(this.opts.profile.uid),
+              display_name: this.opts.profile.name,
+              requested_seat: isStageSeat(seat) ? seat : null,
+            });
+            if (error) throw error;
+          } catch {
+            this.useSupabase = false;
+          }
         }
       }
+      // Recusa do servidor novo não vira escrita direta; o sinal
+      // abaixo ainda mostra o pedido ao dono na hora (sem esperar
+      // Realtime) e a aprovação gera convite pela RPC — quem está
+      // silenciado/na lista negra é barrado no room_seat_take.
     }
     this.opts.sendSignal({
       type: 'seat-request',
@@ -396,25 +481,48 @@ export class SeatStore {
     this.seatByUid.set(uid, seat);
     this.opts.onChange();
     if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('room_members').upsert(
-            {
-              room_id: roomId,
-              uid: Number(uid),
-              display_name: req?.name ?? `UID ${uid}`,
-              is_speaker: true,
-              seat,
-            },
-            { onConflict: 'room_id,uid' },
-          );
-          await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
-        } catch {
-          this.useSupabase = false;
+      // 063: aprovar não senta outra pessoa direto (não há RPC
+      // disso, de propósito) — gera convite de cadeira na cadeira
+      // ESCOLHIDA e limpa o pedido; quem pediu senta na hora pelo
+      // sinal abaixo e o room_seat_take dele confere o convite.
+      // (seat_request_respond(true) convidaria para a cadeira
+      // pedida, que pode não ser a livre escolhida aqui.)
+      const rpc = await this.seatRpc('seat_invite_create', {
+        p_code: this.opts.roomCode,
+        p_to_uid: Number(uid),
+        p_seat: seat,
+      });
+      if (rpc.status === 'ok') {
+        if (isUuid(req?.id)) {
+          await this.seatRpc('seat_request_respond', {
+            p_request_id: req.id,
+            p_accept: false,
+          });
+        }
+      } else if (rpc.status === 'legacy') {
+        const sb = getSupabase();
+        const roomId = this.opts.roomDbId;
+        if (sb && roomId) {
+          try {
+            await sb.from('room_members').upsert(
+              {
+                room_id: roomId,
+                uid: Number(uid),
+                display_name: req?.name ?? `UID ${uid}`,
+                is_speaker: true,
+                seat,
+              },
+              { onConflict: 'room_id,uid' },
+            );
+            await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
+          } catch {
+            this.useSupabase = false;
+          }
         }
       }
+      // Recusa (ex.: admin de fio ainda não persistido em
+      // room_admins): sem escrita direta; o sinal senta na tela e
+      // o espelho da pessoa tenta o take com retentativa.
     }
     // Confirmação também pelo canal de dados do motor (o Realtime pode
     // entregar a exclusão do pedido antes da escrita do assento; sem este
@@ -427,22 +535,33 @@ export class SeatStore {
   async reject(uid: string): Promise<boolean> {
     if (!this.canModerateNow()) return false;
     if (isAppOwner(uid)) return false; // pedido do UID 1 nunca é recusado (imunidade)
+    const req = this.requests.find((r) => r.uid === uid);
     this.requests = this.requests.filter((r) => r.uid !== uid);
     this.opts.onChange();
-    if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
-          return true;
-        } catch {
-          this.useSupabase = false;
-        }
-      }
+    if (this.useSupabase && isUuid(req?.id)) {
+      const rpc = await this.seatRpc('seat_request_respond', {
+        p_request_id: req.id,
+        p_accept: false,
+      });
+      if (rpc.status === 'legacy') await this.legacyDeleteSeatRequest(uid);
+    } else if (this.legacyWriteAllowed('seat_request_respond')) {
+      await this.legacyDeleteSeatRequest(uid);
     }
+    // Sinal sempre: recusa aparece na hora, sem esperar o Realtime
+    // entregar a exclusão do pedido (nada de aguardando).
     this.opts.sendSignal({ type: 'seat-denied', uid, senderUid: this.opts.profile.uid });
     return true;
+  }
+
+  private async legacyDeleteSeatRequest(uid: string): Promise<void> {
+    const sb = getSupabase();
+    const roomId = this.opts.roomDbId;
+    if (!sb || !roomId) return;
+    try {
+      await sb.from('seat_requests').delete().eq('room_id', roomId).eq('uid', Number(uid));
+    } catch {
+      this.useSupabase = false;
+    }
   }
 
   // ---------- convite do host para a cadeira ----------
@@ -473,30 +592,43 @@ export class SeatStore {
       at: Date.now(),
     };
     if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('seat_invites').delete().eq('room_id', roomId).eq('uid', Number(target.uid));
-          const { data, error } = await sb
-            .from('seat_invites')
-            .insert({
-              room_id: roomId,
-              uid: Number(target.uid),
-              display_name: target.name,
-              seat: offeredSeat,
-              invited_by_uid: Number(this.opts.profile.uid),
-              invited_by_name: this.opts.profile.name,
-              status: 'pending',
-            })
-            .select('id')
-            .single();
-          if (error) throw error;
-          if (data) inv.id = (data as { id: string }).id;
-        } catch {
-          this.useSupabase = false;
+      // 063: convite por RPC (só dono/admin persistido convida;
+      // upsert por sala+convidado, convite velho não duplica).
+      const rpc = await this.seatRpc('seat_invite_create', {
+        p_code: this.opts.roomCode,
+        p_to_uid: Number(target.uid),
+        p_seat: offeredSeat,
+      });
+      if (rpc.status === 'ok') {
+        if (isUuid(rpc.data)) inv.id = rpc.data;
+      } else if (rpc.status === 'legacy') {
+        const sb = getSupabase();
+        const roomId = this.opts.roomDbId;
+        if (sb && roomId) {
+          try {
+            await sb.from('seat_invites').delete().eq('room_id', roomId).eq('uid', Number(target.uid));
+            const { data, error } = await sb
+              .from('seat_invites')
+              .insert({
+                room_id: roomId,
+                uid: Number(target.uid),
+                display_name: target.name,
+                seat: offeredSeat,
+                invited_by_uid: Number(this.opts.profile.uid),
+                invited_by_name: this.opts.profile.name,
+                status: 'pending',
+              })
+              .select('id')
+              .single();
+            if (error) throw error;
+            if (data) inv.id = (data as { id: string }).id;
+          } catch {
+            this.useSupabase = false;
+          }
         }
       }
+      // Recusa: sem escrita direta; convite do fio continua (sala
+      // aberta senta igual; só-convidados/tranca conferem no take).
     }
     this.sentInvites.push(inv);
     this.opts.onChange();
@@ -552,23 +684,34 @@ export class SeatStore {
     if (seat === null) return { ok: false, reason: 'full' };
     this.invites = this.invites.filter((v) => v.id !== id);
     this.opts.onChange();
-    if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('seat_invites').delete().eq('id', id);
-        } catch {
-          // presença é secundária
-        }
+    let finalSeat = seat;
+    let finalMoved = moved;
+    if (this.useSupabase && isUuid(id)) {
+      // 063: aceitar pela RPC — com cadeira convidada, o servidor
+      // já senta nela (room_seat_take dentro do respond); a
+      // cadeira do servidor manda sobre a escolha local.
+      const rpc = await this.seatRpc('seat_invite_respond', {
+        p_invite_id: id,
+        p_accept: true,
+      });
+      if (rpc.status === 'ok' && inv.seat !== null) {
+        finalSeat = inv.seat;
+        finalMoved = false;
+      } else if (rpc.status === 'legacy') {
+        await this.legacyDeleteSeatInvite(id);
       }
+      // Recusa (cadeira ocupada na corrida, silenciado): sem
+      // escrita direta e sem derrubar — sento na cadeira livre
+      // local e o espelho tenta o take em segundo plano.
+    } else if (this.legacyWriteAllowed('seat_invite_respond')) {
+      await this.legacyDeleteSeatInvite(id);
     }
-    this.opts.sendSignal({ type: 'seat-invite-accepted', uid: this.opts.profile.uid, seat, senderUid: this.opts.profile.uid });
-    await this.setMySeat(seat);
+    this.opts.sendSignal({ type: 'seat-invite-accepted', uid: this.opts.profile.uid, seat: finalSeat, senderUid: this.opts.profile.uid });
+    await this.setMySeat(finalSeat);
     // setMySeat só chama onGranted quando havia um pedido pendente; no
     // convite, subo direto aqui (o motor pede o microfone neste momento).
-    this.opts.onGranted(seat);
-    return { ok: true, seat, moved };
+    this.opts.onGranted(finalSeat);
+    return { ok: true, seat: finalSeat, moved: finalMoved };
   }
 
   /** Recuso o convite do host para a cadeira (fico na plateia). */
@@ -577,68 +720,82 @@ export class SeatStore {
     if (!inv) return false;
     this.invites = this.invites.filter((v) => v.id !== id);
     this.opts.onChange();
-    if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('seat_invites').delete().eq('id', id);
-        } catch {
-          // ignora
-        }
-      }
+    if (this.useSupabase && isUuid(id)) {
+      const rpc = await this.seatRpc('seat_invite_respond', {
+        p_invite_id: id,
+        p_accept: false,
+      });
+      if (rpc.status === 'legacy') await this.legacyDeleteSeatInvite(id);
+    } else if (this.legacyWriteAllowed('seat_invite_respond')) {
+      await this.legacyDeleteSeatInvite(id);
     }
     this.opts.sendSignal({ type: 'seat-invite-declined', uid: this.opts.profile.uid, senderUid: this.opts.profile.uid });
     return true;
   }
 
-  /** O host cancela um convite enviado que ainda aguarda resposta. */
+  /** O host cancela um convite enviado que ainda aguarda resposta.
+   * Pós-063 não há RPC de cancelar convite alheio: vale o sinal
+   * (some da tela do convidado) e a linha expira em 1 dia no take;
+   * delete direto só no legado pré-063. */
   async cancelInvite(uid: string): Promise<boolean> {
     if (!this.canModerateNow() && !this.opts.canInvite?.()) return false;
     const inv = this.sentInvites.find((v) => v.uid === uid);
     if (!inv) return false;
     this.sentInvites = this.sentInvites.filter((v) => v.uid !== uid);
     this.opts.onChange();
-    if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb.from('seat_invites').delete().eq('id', inv.id);
-        } catch {
-          // ignora
-        }
-      }
+    if (this.legacyWriteAllowed('seat_invite_create')) {
+      await this.legacyDeleteSeatInvite(inv.id);
     }
     this.opts.sendSignal({ type: 'seat-invite-cancelled', uid, senderUid: this.opts.profile.uid });
     return true;
+  }
+
+  private async legacyDeleteSeatInvite(id: string): Promise<void> {
+    const sb = getSupabase();
+    const roomId = this.opts.roomDbId;
+    if (!sb || !roomId) return;
+    try {
+      await sb.from('seat_invites').delete().eq('id', id);
+    } catch {
+      // ignora
+    }
   }
 
   /** Eu desço do palco (meu assento volta a ficar livre). */
   async leaveSeat(): Promise<boolean> {
     if (this.mySeat === null) return false;
     this.mySeat = null;
+    this.seatByUid.set(this.opts.profile.uid, null);
     this.resetSeatRepair();
     this.opts.onChange();
     if (this.useSupabase) {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb
-            .from('room_members')
-            .update({ seat: null, is_speaker: false })
-            .eq('room_id', roomId)
-            .eq('uid', Number(this.opts.profile.uid));
-        } catch {
-          // presença é secundária
+      const rpc = await this.seatRpc('room_seat_leave', { p_code: this.opts.roomCode });
+      if (rpc.status === 'legacy') {
+        const sb = getSupabase();
+        const roomId = this.opts.roomDbId;
+        if (sb && roomId) {
+          try {
+            await sb
+              .from('room_members')
+              .update({ seat: null, is_speaker: false })
+              .eq('room_id', roomId)
+              .eq('uid', Number(this.opts.profile.uid));
+          } catch {
+            // presença é secundária
+          }
         }
       }
     }
     return true;
   }
 
-  /** Meu assento, vindo do motor (PeerJS): espelha no Supabase. */
+  /**
+   * Meu assento: vale NA HORA neste aparelho (tela + microfone não
+   * esperam o servidor — Gabriel, 2026-12-17: nada de "aguardando
+   * servidor" ao subir). O espelho no banco vai em segundo plano com
+   * retentativas silenciosas; a liberação de publicação do LiveKit
+   * confere a cadeira no banco e tenta de novo até o espelho pousar.
+   */
   async setMySeat(seat: number | null): Promise<void> {
     if (seat !== null && !isStageSeat(seat)) return;
     if (this.mySeat === seat) return;
@@ -649,22 +806,55 @@ export class SeatStore {
     this.myPending = false;
     this.seatByUid.set(this.opts.profile.uid, seat);
     this.opts.onChange();
-    if (this.useSupabase) {
+    void this.mirrorMySeat(seat, 0, ++this.mirrorGeneration);
+    if (seat !== null && wasPending) this.opts.onGranted(seat);
+  }
+
+  /** Espelho silencioso da minha cadeira no banco, com retentativa.
+   * 063: subir = room_seat_take, descer = room_seat_leave (o take
+   * também renova last_seen_at, o frescor que libera o microfone e
+   * segura a cadeira contra presença velha). Recusa não derruba a
+   * cadeira local nem vira escrita direta: repete nos intervalos
+   * abaixo (convite aprovando no meio do caminho pousa na
+   * retentativa) e depois o reparo com teto assume. */
+  private async mirrorMySeat(seat: number | null, attempt = 0, generation = this.mirrorGeneration): Promise<void> {
+    if (!this.useSupabase || this.stopped) return;
+    const rpc = seat !== null
+      ? await this.seatRpc('room_seat_take', { p_code: this.opts.roomCode, p_seat: seat })
+      : await this.seatRpc('room_seat_leave', { p_code: this.opts.roomCode });
+    if (rpc.status === 'ok') return;
+    let failed = rpc.status === 'refused';
+    if (rpc.status === 'legacy') {
       const sb = getSupabase();
       const roomId = this.opts.roomDbId;
-      if (sb && roomId) {
-        try {
-          await sb
+      if (!sb || !roomId) return;
+      try {
+        // last_seen_at junto: é o frescor que o servidor confere para
+        // liberar o microfone. Banco ainda sem a coluna (063 pendente)
+        // recusa o update inteiro — aí repete sem ela na hora.
+        const { error } = await sb
+          .from('room_members')
+          .update({ seat, is_speaker: seat !== null, last_seen_at: new Date().toISOString() })
+          .eq('room_id', roomId)
+          .eq('uid', Number(this.opts.profile.uid));
+        if (error) {
+          const retry = await sb
             .from('room_members')
             .update({ seat, is_speaker: seat !== null })
             .eq('room_id', roomId)
             .eq('uid', Number(this.opts.profile.uid));
-        } catch {
-          // ignora
+          failed = Boolean(retry.error);
         }
+      } catch {
+        failed = true;
       }
     }
-    if (seat !== null && wasPending) this.opts.onGranted(seat);
+    // Só repete se a cadeira continua sendo esta (troca/descida nova
+    // manda o próprio espelho e cancela a retentativa velha).
+    const delays = [700, 1800, 4000];
+    if (failed && attempt < delays.length && !this.stopped && this.mySeat === seat && generation === this.mirrorGeneration) {
+      window.setTimeout(() => void this.mirrorMySeat(seat, attempt + 1, generation), delays[attempt]);
+    }
   }
 
   /**
@@ -679,20 +869,29 @@ export class SeatStore {
     if (this.repairAttempts >= SEAT_REPAIR_MAX_ATTEMPTS) return;
     const now = Date.now();
     if (now < this.repairNextAt) return;
-    const sb = getSupabase();
-    const roomId = this.opts.roomDbId;
-    if (!sb || !roomId) return;
     const seat = this.mySeat;
     this.repairInFlight = true;
     this.repairAttempts += 1;
     const backoff = SEAT_REPAIR_BACKOFF_MS[Math.min(this.repairAttempts - 1, SEAT_REPAIR_BACKOFF_MS.length - 1)];
     this.repairNextAt = now + backoff;
     try {
-      await sb
-        .from('room_members')
-        .update({ seat, is_speaker: true })
-        .eq('room_id', roomId)
-        .eq('uid', Number(this.opts.profile.uid));
+      const rpc = await this.seatRpc('room_seat_take', {
+        p_code: this.opts.roomCode,
+        p_seat: seat,
+      });
+      if (rpc.status === 'legacy') {
+        const sb = getSupabase();
+        const roomId = this.opts.roomDbId;
+        if (sb && roomId) {
+          await sb
+            .from('room_members')
+            .update({ seat, is_speaker: true })
+            .eq('room_id', roomId)
+            .eq('uid', Number(this.opts.profile.uid));
+        }
+      }
+      // Recusa: cadeira local continua valendo; teto/backoff acima
+      // impedem loop contra o servidor.
     } catch {
       // ignora — o assento local continua valendo na tela e no áudio
     } finally {
@@ -700,8 +899,11 @@ export class SeatStore {
     }
   }
 
-  /** Assento de outro participante, vindo do motor (PeerJS): espelha na nuvem. */
-  async setSeatRemote(uid: string, seat: number | null): Promise<void> {
+  /** Assento de outro participante, vindo do motor (PeerJS).
+   * Descer/expulsar = room_stage_remove (063, dono/admin confere no
+   * servidor). Subida alheia pós-063 quem grava é o aparelho da
+   * própria pessoa (room_seat_take dela) — aqui só o mapa local. */
+  async setSeatRemote(uid: string, seat: number | null, expel = false): Promise<void> {
     // O assento do UID 1 só é escrito pelo aparelho dele: espelho de
     // terceiro nunca rebaixa/move o dono do app no banco.
     if (isAppOwner(uid)) return;
@@ -716,10 +918,20 @@ export class SeatStore {
       return;
     }
     if (seat !== null && !isStageSeat(seat)) return;
-    if (this.seatByUid.get(uid) === seat) return;
+    if (this.seatByUid.get(uid) === seat && !expel) return;
     this.seatByUid.set(uid, seat);
     this.opts.onChange();
     if (!this.useSupabase) return;
+    if (seat === null) {
+      const rpc = await this.seatRpc('room_stage_remove', {
+        p_code: this.opts.roomCode,
+        p_target_uid: Number(uid),
+        p_expel: expel,
+      });
+      if (rpc.status !== 'legacy') return;
+    } else if (!this.legacyWriteAllowed('room_seat_take')) {
+      return;
+    }
     const sb = getSupabase();
     const roomId = this.opts.roomDbId;
     if (!sb || !roomId) return;
@@ -936,6 +1148,19 @@ export class SeatStore {
     this.opts.onDenied();
   }
 
+  /** Tranca persistida mudou no servidor: funde com o estado do SDK
+   * (o dono tranca/destranca pelos dois caminhos, RPC + sinal). */
+  private handleLockChange(payload: { eventType: string; new: unknown; old: unknown }): void {
+    if (this.stopped) return;
+    if (payload.eventType === 'INSERT') {
+      const seat = (payload.new as { seat?: number }).seat;
+      if (isStageSeat(seat)) this.opts.onServerLocks?.([seat]);
+    } else if (payload.eventType === 'DELETE') {
+      const seat = (payload.old as { seat?: number }).seat;
+      if (isStageSeat(seat)) this.opts.onServerUnlock?.(seat);
+    }
+  }
+
   private handleInviteChange(payload: { eventType: string; new: unknown; old: unknown }): void {
     if (this.stopped) return;
     if (payload.eventType === 'INSERT') {
@@ -979,10 +1204,17 @@ export class SeatStore {
 
   private handleRequestChange(payload: { eventType: string; new: unknown; old: unknown }): void {
     if (this.stopped) return;
-    if (payload.eventType === 'INSERT') {
+    if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
+      // UPDATE = seat_request_create repetido (upsert 063) ou o
+      // pedido que chegou antes pelo sinal ganhando o id da linha.
       const row = payload.new as SeatRequestRow & { display_name: string };
-      if (!this.requests.some((r) => r.uid === String(row.uid))) {
+      const existing = this.requests.find((r) => r.uid === String(row.uid));
+      if (existing) {
+        if (isUuid(row.id)) existing.id = row.id;
+        existing.seat = isStageSeat(row.requested_seat) ? row.requested_seat : existing.seat;
+      } else {
         this.requests.push({
+          id: isUuid(row.id) ? row.id : undefined,
           uid: String(row.uid),
           name: row.display_name,
           color: '#8b5cf6',
@@ -998,10 +1230,10 @@ export class SeatStore {
       const uid = String(row.uid);
       this.requests = this.requests.filter((r) => r.uid !== uid);
       this.opts.onChange();
-      // Meu pedido sumiu sem assento: foi recusado (a aprovação escreve
-      // o assento em room_members antes de apagar o pedido; se o assento
-      // chegar em até 3 s, não é recusa — o Realtime pode entregar a
-      // exclusão antes da escrita do assento numa rede lenta).
+      // Meu pedido sumiu sem assento: foi recusado (na aprovação
+      // 063 o pedido é limpo junto do convite e o sinal de aprovado
+      // senta na hora; se o assento chegar em até 3 s, não é recusa
+      // — o Realtime pode entregar a exclusão antes do sinal).
       if (
         uid === this.opts.profile.uid &&
         this.myPending &&

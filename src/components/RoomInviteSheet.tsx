@@ -66,7 +66,7 @@ export default function RoomInviteSheet({
   const copyLink = async () => {
     const link = `${window.location.origin}/?sala=${roomCode}`;
     try {
-      await navigator.clipboard.writeText(`Entre na sala ${roomName} no Fallou Chat Voice! Código: ${roomCode} — ${link}`);
+      await navigator.clipboard.writeText(`Entre na sala ${roomName} no Fallou Chat Voice! ID da sala: ${roomCode} — ${link}`);
       setCopied(true);
       setCopyError(false);
       window.setTimeout(() => setCopied(false), 2500);
@@ -136,10 +136,10 @@ export default function RoomInviteSheet({
           <Icon name="share" size={16} />
           {copied ? 'Link copiado!' : 'Copiar link da sala'}
         </button>
-        <p className="mt-2 text-center text-xs text-faint/50">Código da sala: {roomCode}</p>
+        <p className="mt-2 text-center text-xs text-faint/50">ID da sala: {roomCode}</p>
         {copyError && (
           <p role="alert" className="mt-2 text-center text-xs font-medium text-red-300">
-            Não consegui copiar automaticamente. Copie o código da sala acima na mão.
+            Não consegui copiar automaticamente. Copie o ID da sala acima na mão.
           </p>
         )}
 

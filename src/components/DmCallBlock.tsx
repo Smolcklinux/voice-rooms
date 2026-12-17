@@ -6,23 +6,21 @@ import {
   blockDmPeer,
   dmBlockEligibility,
   dmReportEligibility,
-  startDmCall,
   submitDmReport,
   unblockDmPeer,
   type DmPeer,
 } from '../lib/dmCallBlock';
 
 /**
- * Chamada 1 a 1 + bloquear/denunciar da conversa privada
+ * Bloquear/denunciar da conversa privada
  * (combinado A, 2026-12-17 — as duas frentes que as 7 telas não
  * desenharam). Componentes novos e separados: quem integra troca o
- * botão de ligar atual do cabeçalho da DM por <DmCallButton> e põe
- * <DmSafetyMenuButton> ao lado; nenhum dos dois desenha barra
+ * <DmSafetyMenuButton> no cabeçalho da DM; ele não desenha barra
  * inferior (a barra padrão do app continua única, fora daqui).
  *
  * Tudo funcional sobre a infraestrutura existente (lib/dmCallBlock):
- * chamada PeerJS com palco fechado no cliente e no servidor,
- * bloqueio local+nuvem, denúncia na fila do painel. Imunidade do
+ * bloqueio local+nuvem, denúncia na fila do painel. Fallou não
+ * tem chamadas 1 a 1 (Gabriel, 2026-12-17). Imunidade do
  * UID 1 na tela: bloquear aparece desabilitado com o motivo (nunca
  * um botão que finge), denunciar continua possível sem punição
  * automática. Alvos de 44px+, sem emoji, Esc/voltar fecham a folha.
@@ -143,62 +141,6 @@ function DmPeerLine({ peer, caption }: { peer: DmPeer; caption: string }) {
         <span className="block text-xs text-faint/60">{caption}</span>
       </span>
     </div>
-  );
-}
-
-/* ---------------- botão de ligar (cabeçalho da DM) ---------------- */
-
-/**
- * Ligação de voz 1 a 1. Fecha o palco (cliente + servidor) antes de
- * discar e avisa com honestidade quando o servidor não confirmou.
- * Pessoa bloqueada: o botão some da conversa (banner assume) — aqui
- * ele só desabilita, para nunca ligar para quem eu bloqueei.
- */
-export function DmCallButton({
-  myUid,
-  peer,
-  blocked,
-  onNotice,
-}: DmCallBlockCommonProps & { blocked?: boolean }) {
-  const [dialing, setDialing] = useState(false);
-  if (peer.uid === myUid) return null;
-
-  const call = async () => {
-    if (dialing || blocked) return;
-    setDialing(true);
-    try {
-      const { started, guard } = await startDmCall(peer, myUid);
-      if (!started) {
-        onNotice?.('Desbloqueie a pessoa para poder ligar para ela.');
-        return;
-      }
-      if (guard.server === 'closed') {
-        onNotice?.('Microfone do palco fechado no servidor — a sala não ouve esta chamada.');
-      } else if (guard.server === 'kept-owner') {
-        onNotice?.(
-          'Microfone da sala fechado neste aparelho. Como dono da sala, sua permissão de palco continua no servidor.',
-        );
-      } else if (guard.server === 'failed') {
-        onNotice?.(
-          'Microfone da sala fechado neste aparelho. O servidor não confirmou o fechamento do palco.',
-        );
-      }
-    } finally {
-      setDialing(false);
-    }
-  };
-
-  return (
-    <button
-      onClick={() => void call()}
-      disabled={dialing || blocked}
-      data-testid="dm-call-btn"
-      className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-paper/60 disabled:opacity-40 active:scale-90"
-      aria-label={blocked ? `Ligação indisponível: ${peer.name} está bloqueado` : `Ligar para ${peer.name}`}
-      title={blocked ? 'Pessoa bloqueada' : 'Chamada de voz'}
-    >
-      <Icon name="phone" size={19} />
-    </button>
   );
 }
 
@@ -422,7 +364,7 @@ export function DmReportSheet({
 type DmSafetyView = 'menu' | 'block' | 'report';
 
 /**
- * Botão de opções (três pontos) do cabeçalho da DM: ligar, ver
+ * Botão de opções (três pontos) do cabeçalho da DM: ver
  * perfil, denunciar e bloquear/desbloquear numa folha só, sem
  * empilhar telas. Contra o UID 1, bloquear aparece desabilitado
  * com o motivo e denunciar segue disponível.
@@ -598,7 +540,7 @@ export function DmBlockedBanner({
         Você bloqueou {peer.name}
       </p>
       <p className="mx-auto mt-1 max-w-sm text-center text-xs leading-relaxed text-faint/70">
-        Vocês não trocam mensagens nem chamadas enquanto o bloqueio estiver ativo.
+        Vocês não trocam mensagens enquanto o bloqueio estiver ativo.
       </p>
       <div className="mx-auto mt-3 flex max-w-sm gap-3">
         <button

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { registerDmStageContext } from '../lib/dmCallBlock';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
 import { isCustomSenderAuthorized, safeColor } from '../lib/wireGuard';
@@ -402,14 +401,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [snap, setSnap] = useState<SdkSnapshot | null>(null);
   const [error, setError] = useState('');
   const [joining, setJoining] = useState(true);
-  // Teto de espera da entrada (lote 2): sem snapshot nem erro em 15s,
-  // sai do "Entrando na sala..." com aviso e caminho de tentar de novo.
+  const joiningRef = useRef(true);
+  // Entrada sem texto de "conectando/aguardando" e sem erro falso
+  // (Gabriel, 2026-12-17): o esqueleto da sala fica em silêncio
+  // enquanto o motor tenta (LiveKit 2x + compatível); erro só quando
+  // tudo falhou de verdade. O teto final é generoso para nunca
+  // acusar demora de uma conexão que ainda vai pousar.
   useEffect(() => {
     if (!joining) return;
     const timer = window.setTimeout(() => {
       setJoining(false);
-      setError('A sala demorou demais para responder. Confira a internet, saia e entre de novo.');
-    }, 8000);
+      setError('Não consegui conectar à sala. Verifique sua internet, saia e entre de novo.');
+    }, 45000);
     return () => window.clearTimeout(timer);
   }, [joining]);
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
@@ -524,6 +527,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Sala exibida (com extras locais: capa, anúncio, etiquetas).
   const [roomState, setRoomState] = useState<RoomInfo>(() => applyExtras(room));
+  // Anúncio da sala: passa quando o usuário chega e de novo a cada
+  // 1 minuto (fica 20 s na tela, some, volta no minuto seguinte).
+  const [announcementVisible, setAnnouncementVisible] = useState(true);
+  useEffect(() => {
+    if (!roomState.announcement?.trim()) return;
+    setAnnouncementVisible(true);
+    let hide = window.setTimeout(() => setAnnouncementVisible(false), 20000);
+    const cycle = window.setInterval(() => {
+      setAnnouncementVisible(true);
+      window.clearTimeout(hide);
+      hide = window.setTimeout(() => setAnnouncementVisible(false), 20000);
+    }, 60000);
+    return () => { window.clearTimeout(hide); window.clearInterval(cycle); };
+  }, [roomState.announcement]);
   // Capa da sala ao vivo: antes a sala só conhecia a capa de quando entrou
   // — se o dono trocasse a foto com a sala aberta, ninguém via (nem ele).
   // Rebusca a sala na nuvem de tempos em tempos e ao voltar para a aba.
@@ -547,10 +564,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
         return {
           ...cur,
-          coverUrl: fresh.coverUrl ?? cur.coverUrl,
+          coverUrl: fresh.coverUrl,
           name: fresh.name,
           welcomeMessage: fresh.welcomeMessage ?? cur.welcomeMessage,
-          announcement: fresh.announcement ?? cur.announcement,
+          announcement: fresh.announcement,
         };
       });
     };
@@ -625,7 +642,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [seatCount, setSeatCount] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem(`fallou.seatCount.${room.code}`));
-      return [4, 8, 12, 15].includes(n) ? n : 8; // padrão 8 no total: dono + 7
+      const local = [4, 8, 12, 15].includes(n) ? n : 8; // padrão 8 no total: dono + 7
+      // Teto do servidor (063): sala configurada menor manda na
+      // hora; maior que o padrão só com o dono retransmitindo ou
+      // sincronizando — o default 15 do banco não vira 15 cadeiras
+      // na tela de quem nunca configurou isso.
+      return room.seatCount ? Math.min(local, room.seatCount) : local;
     } catch { return 8; }
   });
   const [showRoomManage, setShowRoomManage] = useState(false);
@@ -671,6 +693,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     } catch { return []; }
   });
   const [inviteOnly, setInviteOnly] = useState<boolean>(() => {
+    // Verdade do servidor (room_get_by_code, 063) quando veio;
+    // senão o estado local/fio de hoje.
+    if (typeof room.stageInviteOnly === 'boolean') return room.stageInviteOnly;
     try { return localStorage.getItem(`fallou.inviteOnly.${room.code}`) === '1'; } catch { return false; }
   });
   const [ludo, setLudo] = useState<LudoState | null>(null);
@@ -917,6 +942,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.setRoomAdmins(roomAdmins, roomAdminsKnown || isHost);
   }, [isRoomAdmin, roomAdmins, roomAdminsKnown, isHost]);
   useEffect(() => { engineRef.current?.setSeatCount(seatCount); }, [seatCount]);
+  // Dono sincroniza nº de cadeiras/só-convidados com o servidor
+  // (063) ao entrar: o room_seat_take confere seat_count e
+  // stage_invite_only do banco, e o default do banco (15/aberta)
+  // não pode divergir da sala que o dono configurou neste
+  // aparelho. Espelho em segundo plano, sem aguardar nada.
+  useEffect(() => {
+    if (!isHost || !room.dbId || !db.isSupabaseConfigured()) return;
+    void db.roomSettingsSet(room.code, {
+      seatCount: seatCountRef.current,
+      stageInviteOnly: inviteOnlyRef.current,
+    });
+    // só na entrada do dono
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     engineRef.current?.setRoomMuted(mutedUids);
     try { localStorage.setItem(`fallou.roomMuted.${room.code}`, JSON.stringify(mutedUids)); } catch { /* ignora */ }
@@ -952,6 +991,38 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [pkNow, setPkNow] = useState(Date.now());
   const [pkResultDismissed, setPkResultDismissed] = useState<string | null>(null);
   const pkServerRefreshTimerRef = useRef<number | null>(null);
+  // Atividade ao vivo para a aba Jogos da Festa (079): dono/admin
+  // reporta Cinema/Ludo/PK rolando a cada 30 s; o sinal vale 90 s.
+  // Sem a 079, o reporte falha em silêncio e a Festa usa o tema.
+  const liveActivityReportedRef = useRef<'ludo' | 'cinema' | 'pk' | null>(null);
+  const liveActivity: 'ludo' | 'cinema' | 'pk' | null =
+    cinemaMode && cinema
+      ? 'cinema'
+      : ludo && !ludo.finished && ludo.winner === null
+        ? 'ludo'
+        : pk && !pk.finished
+          ? 'pk'
+          : null;
+  useEffect(() => {
+    if (!isRoomAdmin) return;
+    if (!liveActivity && !liveActivityReportedRef.current) return;
+    liveActivityReportedRef.current = liveActivity;
+    void db.setRoomLiveActivity(room.code, liveActivity);
+    if (!liveActivity) return;
+    const timer = window.setInterval(() => {
+      void db.setRoomLiveActivity(room.code, liveActivity);
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [isRoomAdmin, liveActivity, room.code]);
+  useEffect(
+    () => () => {
+      if (liveActivityReportedRef.current) {
+        liveActivityReportedRef.current = null;
+        void db.setRoomLiveActivity(room.code, null);
+      }
+    },
+    [room.code],
+  );
   /** Nome cosmético do capitão pela presença da sala; o UID do
    * capitão é sempre o do servidor. */
   const pkCaptainName = (uid: string): string | undefined =>
@@ -1144,6 +1215,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       isHost,
       cb: {
       onSnapshot: (s) => {
+        // Só o erro transitório de entrada some com o snapshot; erro
+        // final com a sala aberta fica até a pessoa sair/entrar.
+        if (joiningRef.current) { joiningRef.current = false; setError(''); }
         setSnap(s);
         setJoining(false);
         // Contatos reais: quem está na sala vira contato conhecido (sem quem eu bloqueei).
@@ -1934,7 +2008,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Estado do SDK de voz: motor ativo, pedidos de palco, assentos trancados.
   const lockedSeats = snap?.lockedSeats ?? [];
   const seatRequests = snap?.seatRequests ?? [];
-  const seatPending = snap?.seatPending ?? false;
   // Convites do host para a cadeira: os meus (para aceitar/recusar) e os
   // que eu enviei como host (aguardando resposta).
   const seatInvites = snap?.seatInvites ?? [];
@@ -2169,11 +2242,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
         engineRef.current?.removeFromStage(occupant.meta.peerId);
         showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
+        void db.roomSeatLockSet(room.code, seat, true);
         engineRef.current?.lockSeat(seat, true);
         engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
         return;
       }
     }
+    // Espelho persistido (063): o room_seat_take confere a tranca
+    // no servidor; fio/local continuam mandando na tela na hora.
+    void db.roomSeatLockSet(room.code, seat, !locked);
     engineRef.current?.lockSeat(seat, !locked);
     engineRef.current?.sendCustom({
       kind: 'locked-seats',
@@ -2958,6 +3035,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     const roomId = room.dbId;
     void db.joinRoom(roomId, profile.uid, profile.name, isHost);
+    // Presença viva (063): sem heartbeat, a contagem do lobby
+    // (90 s) zera e a cadeira de quem está sentado vira "velha"
+    // para o room_seat_take de outra pessoa. 15 s, silencioso.
+    const heartbeat = window.setInterval(() => void db.heartbeatRoom(roomId), 15_000);
     void db.deleteOldRoomMessages(roomId);
     // Corrida na entrada (B7): histórico e realtime FUNDem por id —
     // mensagem realtime que chega antes do histórico não some quando
@@ -3011,6 +3092,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       },
     );
     return () => {
+      window.clearInterval(heartbeat);
       window.clearTimeout(fallbackTimer);
       window.clearInterval(cleanupId);
       if (pollId !== undefined) window.clearInterval(pollId);
@@ -3026,11 +3108,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
   }, [onStage]);
 
-  // Chamada 1 a 1 na DM: registra palco p/ guarda fechar mic no servidor.
-  useEffect(() => {
-    registerDmStageContext({ roomCode: room.code, myUid: profile.uid, onStage });
-    return () => registerDmStageContext(null);
-  }, [room.code, profile.uid, onStage]);
 
   // Lista negra barra a volta: se a pessoa banida entrar (outro
   // aparelho, lista ainda não retransmitida para ela) e eu for
@@ -3184,29 +3261,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.setMic(next);
   };
 
-  // Privacidade da chamada 1 a 1 (B9/V15): registra no módulo de
-  // chamada o fechamento do mic do palco. Ligar ou aceitar fecha o
-  // mic da sala antes de a conversa abrir, com este aviso; ele não
-  // reabre sozinho ao encerrar. Import dinâmico para não puxar o
-  // PeerJS da chamada para o pacote da sala.
-  useEffect(() => {
-    let alive = true;
-    void import('../lib/call').then((m) => {
-      if (!alive) return;
-      m.registerStageMicCloser(() => {
-        if (!micOn) return false;
-        setMicOn(false);
-        engineRef.current?.setMic(false);
-        showToast('Microfone da sala fechado para a chamada 1 a 1 — a sala não ouve a conversa.');
-        return true;
-      });
-    }).catch(() => undefined);
-    return () => {
-      alive = false;
-      void import('../lib/call').then((m) => m.registerStageMicCloser(null)).catch(() => undefined);
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [micOn]);
 
   // Microfone da barra de baixo: no palco muta/desmuta; na plateia avisa
   // que é preciso subir numa cadeira para falar.
@@ -3893,14 +3947,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
       <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-40 pt-4">
         {joining && (
-          <div className="flex items-center gap-3 px-1 py-4">
-            <div className="flex h-10 w-10 animate-pulse items-center justify-center rounded-full bg-paper/10 text-mist">
-              <Icon name="mic" size={20} />
-            </div>
-            <div>
-              <p className="font-medium text-paper">Entrando na sala...</p>
-              <p className="text-sm text-faint/60">Conectando com os participantes.</p>
-            </div>
+          <div className="flex items-center justify-center gap-3 px-1 py-6" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="h-14 w-14 animate-pulse rounded-full bg-paper/10" style={{ animationDelay: `${i * 150}ms` }} />
+            ))}
           </div>
         )}
 
@@ -4470,7 +4520,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {/* anúncio da sala (palavras do host) */}
-        {roomState.announcement && (
+        {roomState.announcement && announcementVisible && (
           <div className="mt-4 flex items-center gap-2 overflow-hidden rounded-full bg-inkdeep/70 py-2 pl-3 ring-1 ring-paper/10">
             <Icon name="volume" size={15} className="shrink-0 text-goldmist" />
             <div className="min-w-0 flex-1 overflow-hidden">
@@ -4873,12 +4923,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast(`Esta cadeira acabou de ser ocupada por ${occupant.meta.name}. Escolha outra cadeira livre.`);
               return;
             }
-            if (seatClaimUiRef.current) {
-              showToast('Você já está subindo no palco — espera um instante.');
-              return;
-            }
+            if (seatClaimUiRef.current) return;
             seatClaimUiRef.current = true;
-            void withTimeout(engineRef.current?.takeSeat(seat) ?? Promise.resolve(), 12000)
+            // Sem teto falso: demora de servidor nunca vira erro com a
+            // pessoa já sentada (Gabriel, 2026-12-17). O SDK avisa só
+            // falha real final (microfone, tranca, convite).
+            void (engineRef.current?.takeSeat(seat) ?? Promise.resolve())
               .catch(() => showToast('Não consegui subir no palco agora. Tente de novo.'))
               .finally(() => { seatClaimUiRef.current = false; });
           }}
@@ -5313,7 +5363,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </button>
             {isHost && (
               <button
-                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir'); }}
+                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); void db.roomSettingsSet(room.code, { stageInviteOnly: next }); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir'); }}
                 className="mt-2 flex w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <span>
@@ -5333,7 +5383,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     const need = n === 12 ? 3 : n === 15 ? 5 : 1;
                     const locked = roomLevel < need;
                     return (
-                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
+                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
                     );
                   })}
                 </div>
@@ -5635,11 +5685,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           chat privado, PK, caixa de presentes. O campo de digitar não fica
           fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
       <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-ink via-ink/95 to-transparent pb-2 pt-4 backdrop-blur-sm">
-        {seatPending && (
-          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-medium text-mist">
-            Aguardando o host aprovar...
-          </p>
-        )}
         {onStage && showChatInput && (
           <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-3">
             <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">

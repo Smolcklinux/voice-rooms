@@ -87,6 +87,8 @@ class FallouVoiceSdk implements VoiceSdk {
   private switchingEngine = false;
   private seatClaimInFlight = false;
   private resolvingSeatRace = false;
+  /** Carga inicial das cadeiras (banco) rodando em paralelo à voz. */
+  private seatsReady: Promise<void> | null = null;
 
   constructor(opts: VoiceSdkOptions) {
     this.opts = opts;
@@ -117,6 +119,21 @@ class FallouVoiceSdk implements VoiceSdk {
       adminsKnown: () => this.adminsKnown,
       seatCount: () => this.seatCount,
       canModerate: () => this.canModerate,
+      // Trancas persistidas (063) fundem com as do fio/local:
+      // entrar numa sala com cadeira trancada já mostra o cadeado,
+      // mesmo sem o dono online para retransmitir.
+      onServerLocks: (seats) => {
+        const next = new Set([...this.locked, ...seats]);
+        if (next.size === this.locked.size) return;
+        this.locked = next;
+        saveLockedSeats(opts.roomCode, [...this.locked]);
+        this.emit();
+      },
+      onServerUnlock: (seat) => {
+        if (!this.locked.delete(seat)) return;
+        saveLockedSeats(opts.roomCode, [...this.locked]);
+        this.emit();
+      },
     });
   }
 
@@ -150,8 +167,13 @@ class FallouVoiceSdk implements VoiceSdk {
     const gen = ++this.generation;
     await lastLeave;
     if (this.destroyed || gen !== this.generation) return;
-    await this.seats.start();
-    if (this.destroyed || gen !== this.generation) return;
+    // Entrada rápida (Gabriel, 2026-12-17): cadeiras do banco e voz
+    // ligam EM PARALELO — a sala aparece assim que a voz responde, sem
+    // esperar as consultas do banco em fila. Quem tocar numa cadeira
+    // nos primeiros instantes espera só a carga das cadeiras terminar
+    // (silencioso, sem aviso), para a carga não apagar a subida nova.
+    this.seatsReady = this.seats.start().catch(() => undefined);
+    void this.seatsReady.then(() => { if (!this.destroyed) this.emit(); });
     // Sala com senha + visitante: PeerJS nunca é fallback (V27) —
     // nem por cota, nem por falha transitória. Só o token do
     // servidor (que confere o passe) abre a voz. Dono/UID 1 livres.
@@ -165,11 +187,11 @@ class FallouVoiceSdk implements VoiceSdk {
       // Falha transitória ou LiveKit não configurado: modo compatível
       // COM aviso (nunca divide a sala em silêncio) e, sendo
       // transitória, volta programada com backoff e teto.
-      this.opts.cb.onNotice?.(
-        result === 'not-configured'
-          ? 'O modo de voz principal não está configurado — usando o modo compatível. Quem estiver no modo principal pode não te ouvir.'
-          : 'Não consegui ligar o modo de voz principal — usando o modo compatível por enquanto. Vou tentar voltar sozinho; quem estiver no modo principal pode não te ouvir até lá.',
-      );
+      // Falha transitória: compatível + volta programada em SILÊNCIO
+      // (Gabriel, 2026-12-17: nada de aviso de conectando/aguardando;
+      // só o estado final, se a volta falhar de vez, é avisado).
+      // Sem aviso de modo: compatível entra em silêncio e a volta
+      // ao principal é programada (Gabriel, 2026-12-17).
       if (passwordLocked) {
         this.opts.cb.onError(
           'Não consegui ligar a voz desta sala protegida por senha agora. Confira a internet, saia e entre de novo digitando a senha.',
@@ -177,7 +199,7 @@ class FallouVoiceSdk implements VoiceSdk {
         return;
       }
       await this.startPeerJs(gen);
-      if (result === 'transient') this.scheduleFallbackRetry(gen);
+      if (result === 'transient' || result === 'not-configured') this.scheduleFallbackRetry(gen);
       return;
     }
     this.opts.cb.onNotice?.(
@@ -281,12 +303,7 @@ class FallouVoiceSdk implements VoiceSdk {
    */
   private scheduleFallbackRetry(gen: number): void {
     const delay = fallbackRetryDelay(this.fallbackAttempt);
-    if (delay === null) {
-      this.opts.cb.onNotice?.(
-        'Continuo no modo compatível. Saia e entre de novo na sala para tentar o modo principal outra vez.',
-      );
-      return;
-    }
+    if (delay === null) return; // fica no compatível em silêncio
     if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
     this.fallbackTimer = window.setTimeout(() => {
       this.fallbackTimer = null;
@@ -301,7 +318,6 @@ class FallouVoiceSdk implements VoiceSdk {
     // exceção no meio não deixa o SDK preso em "trocando" para sempre.
     try {
       this.fallbackAttempt += 1;
-      this.opts.cb.onNotice?.('Tentando voltar ao modo de voz principal…');
       const wasOnStage = this.seats.mySeat !== null;
       const old = this.media;
       this.media = null;
@@ -309,10 +325,9 @@ class FallouVoiceSdk implements VoiceSdk {
       await new Promise((r) => window.setTimeout(r, 350));
       const result = this.destroyed || gen !== this.generation ? 'aborted' : await this.tryLiveKit(gen);
       if (result === 'connected') {
-        this.opts.cb.onNotice?.('Voltei ao modo de voz principal.');
         if (wasOnStage && this.seats.mySeat !== null) {
-          const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
-          if (!ok) void this.seats.leaveSeat();
+          await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
+          // Cadeira fica: microfone recupera em silêncio (guardMySeat).
           this.applyForceMute();
         }
         return;
@@ -322,11 +337,9 @@ class FallouVoiceSdk implements VoiceSdk {
       const back = await this.startPeerJs(gen);
       if (!back) return;
       if (wasOnStage && this.seats.mySeat !== null) {
-        const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
-        if (!ok) void this.seats.leaveSeat();
+        await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
         this.applyForceMute();
       }
-      this.opts.cb.onNotice?.('O modo principal ainda não respondeu — continuo no modo compatível.');
       this.scheduleFallbackRetry(gen);
     } catch (e) {
       console.warn('[Fallou] troca de motor falhou:', e instanceof Error ? e.message : e);
@@ -363,9 +376,33 @@ class FallouVoiceSdk implements VoiceSdk {
     return Math.min(14, Math.max(1, this.seatCount) - 1);
   }
 
+  /** Carga das cadeiras com teto curto: banco pendurado não trava a subida. */
+  private async waitSeatsReady(): Promise<void> {
+    if (!this.seatsReady) return;
+    await Promise.race([
+      this.seatsReady,
+      new Promise((r) => window.setTimeout(r, 2500)),
+    ]);
+  }
+
   /** Sobe no palco com a mídia; sem microfone, volta para a plateia. */
   private async enterStageOrRollback(): Promise<void> {
-    const ok = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
+    let ok = false;
+    // Tentativas silenciosas com respiro crescente: motor trocando,
+    // permissão propagando ou microfone piscando não derrubam a
+    // subida nem viram erro — só o esgotamento avisa e desce.
+    // Troca de motor em andamento não queima tentativa: espera ela
+    // assentar (teto ~25s) antes de contar falha de microfone.
+    for (let waited = 0; this.switchingEngine && waited < 25_000 && !this.destroyed && this.seats.mySeat !== null; waited += 500) {
+      await new Promise((r) => window.setTimeout(r, 500));
+    }
+    for (const delay of [0, 700, 1500, 3000, 5000]) {
+      if (delay > 0) await new Promise((r) => window.setTimeout(r, delay));
+      if (this.destroyed || this.seats.mySeat === null) return;
+      if (!this.media || this.switchingEngine) continue;
+      ok = await this.media.enterStage().catch(() => false);
+      if (ok) break;
+    }
     if (!ok) {
       this.opts.cb.onNotice?.(
         'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
@@ -388,6 +425,7 @@ class FallouVoiceSdk implements VoiceSdk {
     if (this.seatClaimInFlight) return;
     this.seatClaimInFlight = true;
     try {
+      await this.waitSeatsReady();
       // Imunidade do UID 1: sobe direto em qualquer sala, sem aprovação
       // e sem trava de cadeira (só não tira ninguém de cadeira ocupada).
       if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
@@ -448,6 +486,7 @@ class FallouVoiceSdk implements VoiceSdk {
     if (this.seatClaimInFlight) return;
     this.seatClaimInFlight = true;
     try {
+      await this.waitSeatsReady();
       // Conferência fresca depois da trava: outro toque/aparelho pode
       // ter sentado nesta cadeira enquanto eu decidia.
       if (this.stageSeats().includes(seat) && this.seats.mySeat !== seat) {
@@ -622,7 +661,7 @@ class FallouVoiceSdk implements VoiceSdk {
     if (!this.canModeratePeer(peerId)) return;
     const uid = this.targetUid(peerId);
     this.media?.hostKick(peerId);
-    if (uid) this.clearSeatOf(uid);
+    if (uid) this.clearSeatOf(uid, true);
   }
 
   removeFromStage(peerId: string): void {
@@ -638,10 +677,10 @@ class FallouVoiceSdk implements VoiceSdk {
    * pessoa limpar a linha dela primeiro e o reparo dela não brigar
    * com a limpeza do moderador.
    */
-  private clearSeatOf(uid: string): void {
+  private clearSeatOf(uid: string, expel = false): void {
     this.media?.sendSeatSignal({ type: 'seat-cleared', uid });
     window.setTimeout(() => {
-      if (!this.destroyed) void this.seats.setSeatRemote(uid, null);
+      if (!this.destroyed) void this.seats.setSeatRemote(uid, null, expel);
     }, 600);
   }
 
@@ -656,7 +695,7 @@ class FallouVoiceSdk implements VoiceSdk {
     };
     if (!this.media) {
       console.warn(`[Fallou] envio sem motor conectado: ${label}`);
-      warn('A voz da sala ainda está conectando. Tente de novo em instantes.');
+      warn('A sala ainda não respondeu. Tente de novo em instantes.');
       return;
     }
     try {
@@ -777,10 +816,14 @@ class FallouVoiceSdk implements VoiceSdk {
         // LiveKit caiu no meio da sala: cai para o compatível COM aviso
         // e volta programada com backoff — nunca divide em silêncio.
         if (this.destroyed || this.switchingEngine || this.engine !== 'livekit') return;
+        // Sala com senha: sem fallback PeerJS nem na queda (V27).
+        if (this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1') {
+          this.opts.cb.onError('A voz desta sala protegida por senha caiu. Saia e entre de novo digitando a senha.');
+          return;
+        }
         const gen = this.generation;
-        this.opts.cb.onNotice?.(
-          'A conexão principal de voz caiu — usando o modo compatível por enquanto. Vou tentar voltar sozinho.',
-        );
+        // Queda no meio da sala: troca e volta em silêncio; só a
+        // falha final de todas as voltas vira aviso.
         void (async () => {
           this.switchingEngine = true;
           try {
@@ -792,8 +835,7 @@ class FallouVoiceSdk implements VoiceSdk {
             const ok = await this.startPeerJs(gen);
             if (!ok || this.destroyed || gen !== this.generation) return;
             if (wasOnStage && this.seats.mySeat !== null) {
-              const entered = (await (this.media as MediaEngine | null)?.enterStage()) ?? false;
-              if (!entered) void this.seats.leaveSeat();
+              await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
               this.applyForceMute();
             }
             this.scheduleFallbackRetry(gen);
