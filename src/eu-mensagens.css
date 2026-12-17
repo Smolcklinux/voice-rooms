@@ -277,3 +277,5 @@ button.em-card:active { border-color: rgba(6, 182, 212, 0.5); }
   .em-balao { flex: 1 1 150px; }
   .em-balao p { overflow-wrap: anywhere; }
 }
+
+.em-filtro button:focus-visible,.em-presente-btn:focus-visible{outline:2px solid #06b6d4;outline-offset:2px}

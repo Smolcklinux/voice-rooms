@@ -96,53 +96,8 @@ interface FilterState {
 
 const DEFAULT_FILTER: FilterState = { type: 'compat', gender: 'todos' };
 
-interface Orbit {
-  radius: number; // fração da metade da largura do globo
-  speed: number; // radianos por segundo (todos no mesmo sentido)
-  phase: number; // ângulo inicial (radianos)
-  size: number; // px do avatar
-}
-
-/**
- * Órbitas em 3 anéis bem separados, bolhas igualmente espaçadas em cada
- * anel e todas girando no mesmo sentido — ninguém passa por cima de
- * ninguém (antes cada bolha tinha velocidade/sentido próprios e elas se
- * cruzavam). Arrastar o dedo gira o planeta inteiro (rotação extra).
- */
-function orbitsFor(count: number): Orbit[] {
-  const rings = [
-    { radius: 0.36, size: 44 },
-    { radius: 0.54, size: 50 },
-    { radius: 0.72, size: 56 },
-  ];
-  // Mesma velocidade para todos e ângulos igualmente divididos no círculo
-  // inteiro: a distância entre as bolhas nunca muda, então nome/selo de
-  // uma nunca cobre o da outra, nem depois de minutos girando.
-  return Array.from({ length: count }, (_, i) => {
-    const ring = rings[i % rings.length];
-    return {
-      radius: ring.radius,
-      speed: 0.045,
-      phase: (i / Math.max(count, 1)) * Math.PI * 2,
-      size: ring.size,
-    };
-  });
-}
 
 /** Estrelas do céu: posições determinísticas (semente fixa). */
-function starField(count: number): { left: string; top: string; size: number; opacity: number }[] {
-  let seed = 42;
-  const rnd = () => {
-    seed = (seed * 1664525 + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  return Array.from({ length: count }, () => ({
-    left: `${(rnd() * 100).toFixed(1)}%`,
-    top: `${(rnd() * 100).toFixed(1)}%`,
-    size: rnd() < 0.85 ? 1 : 2,
-    opacity: 0.25 + rnd() * 0.55,
-  }));
-}
 
 /**
  * Compatibilidade com outro usuário (30–82%): 3 fatores reais — mesmo
@@ -256,6 +211,7 @@ export default function Planet({
   const [tab, setTab] = useState<PlanetTab>('discover');
   const [follows, setFollows] = useState<FollowState>(() => loadFollows());
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
+  const [petFilter, setPetFilter] = useState<string | null>(null);
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
   // Folha de filtros aberta é camada; o filtro em si não empilha.
@@ -286,8 +242,6 @@ export default function Planet({
     [recent, blockedUids],
   );
 
-  const globeRef = useRef<HTMLDivElement>(null);
-  const bubbleRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     let alive = true;
@@ -453,7 +407,7 @@ export default function Planet({
     if (matchmakingRef.current) return;
     matchmakingRef.current = true;
     try {
-    // Voz: sala com mais gente agora. Alma gêmea: a mais compatível.
+    // Voz: sala com mais gente agora. Combinou com meu pet: a mais compatível.
     const pick =
       mode === 'soulmate'
         ? ranked[0]
@@ -496,16 +450,16 @@ export default function Planet({
   /** Contador de cada chip = quantos aparecem ao tocar nele (com o gênero atual). */
   const quickCounts = useMemo(
     () => ({
-      all: applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).length,
-      'same-pet': applyPlanetFilters(base, 'same-pet', filter.gender, onlineUids, profile.petId).length,
-      online: applyPlanetFilters(base, 'online', filter.gender, onlineUids, profile.petId).length,
+      all: applyPlanetFilters(base, 'all', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
+      'same-pet': applyPlanetFilters(base, 'same-pet', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
+      online: applyPlanetFilters(base, 'online', filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length,
     }),
-    [base, filter.gender, onlineUids, profile.petId],
+    [base, filter.gender, onlineUids, profile.petId, petFilter],
   );
   const filteredTotal = quickCounts[quickFilter];
   /** Lista filtrada inteira da aba (globo mostra 12; a lista abaixo, todas). */
   const filteredList = useMemo(() => {
-    const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId);
+    const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter);
     const sorted = [...list];
     if (tab === 'popular') {
       // Movimento real: quem está na sala pública mais cheia primeiro.
@@ -524,107 +478,10 @@ export default function Planet({
     }
     return sorted;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, quickFilter, base, onlineUids, filter, profile.petId, roomParticipants]);
+  }, [tab, quickFilter, base, onlineUids, filter, profile.petId, roomParticipants, petFilter]);
   const visible = useMemo(() => filteredList.slice(0, 12), [filteredList]);
 
-  const stars = useMemo(() => starField(70), []);
-  const orbits = useMemo(() => orbitsFor(visible.length), [visible]);
-
-  /* ---------- rotação do globo (rAF, sem re-render a cada quadro) ----------
-   * Girando sozinho devagar; arrastar o dedo gira o planeta na mão, com
-   * inércia ao soltar. O arrasto horizontal não rouba a rolagem vertical
-   * da página (touch-action: pan-y) nem o toque nas bolhas (só vira
-   * arrasto depois de mover 8px). */
-  const spinRef = useRef({ offset: 0, velocity: 0, dragging: false, lastX: 0, moved: 0 });
-  useEffect(() => {
-    const el = globeRef.current;
-    if (!el || visible.length === 0) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    let start = performance.now();
-    let raf = 0;
-    let last = start;
-    let lastPaint = 0;
-    let pausedAt: number | null = null;
-    // Fora da tela (rolou para baixo) o globo não pinta: celular fraco.
-    let onScreen = true;
-    const io =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver((entries) => {
-            onScreen = entries[0]?.isIntersecting ?? true;
-          })
-        : null;
-    io?.observe(el);
-    const frame = (now: number) => {
-      // Aba oculta ou globo fora da tela: sem rAF contínuo — confere
-      // 2-3x/s e desloca o relógio para as bolhas não saltarem ao voltar.
-      if (document.hidden || !onScreen) {
-        if (pausedAt === null) pausedAt = now;
-        raf = window.setTimeout(() => {
-          raf = requestAnimationFrame(frame);
-        }, 400);
-        return;
-      }
-      if (pausedAt !== null) {
-        start += now - pausedAt;
-        pausedAt = null;
-        last = now;
-      }
-      // Girando sozinho, ~30 quadros/s bastam; arrastando, taxa cheia.
-      if (!spinRef.current.dragging && now - lastPaint < 33) {
-        raf = requestAnimationFrame(frame);
-        return;
-      }
-      lastPaint = now;
-      const t = (now - start) / 1000;
-      const dt = Math.min((now - last) / 1000, 0.05);
-      last = now;
-      const spin = spinRef.current;
-      if (!spin.dragging && spin.velocity !== 0) {
-        spin.offset += spin.velocity * dt;
-        spin.velocity *= Math.pow(0.12, dt); // inércia desacelerando
-        if (Math.abs(spin.velocity) < 0.02) spin.velocity = 0;
-      }
-      const w = el.clientWidth;
-      const h = el.clientHeight;
-      const cx = w / 2;
-      const cy = h / 2;
-      for (let i = 0; i < visible.length; i++) {
-        const btn = bubbleRefs.current[i];
-        if (!btn) continue;
-        const o = orbits[i];
-        const angle = o.phase + (reduced ? 0 : t * o.speed) + spinRef.current.offset;
-        const rx = o.radius * (w / 2);
-        const ry = rx * 0.55;
-        const x = cx + rx * Math.cos(angle);
-        const y = cy + ry * Math.sin(angle) + (reduced ? 0 : Math.sin(t * 0.8 + o.phase) * 3);
-        const depth = Math.sin(angle); // +1 = na frente (embaixo), -1 = atrás (em cima)
-        const depth01 = (depth + 1) / 2;
-        const scale = 0.78 + 0.22 * depth01;
-        btn.style.transform = `translate(-50%, -50%) translate(${x.toFixed(1)}px, ${y.toFixed(1)}px) scale(${scale.toFixed(3)})`;
-        btn.style.opacity = (0.7 + 0.3 * depth01).toFixed(2);
-        btn.style.zIndex = String(10 + Math.round(depth * 10));
-      }
-      // Reduced-motion: sem giro/flutuação automáticos, o rAF contínuo é
-      // desperdício — só roda durante arrasto/inércia; parado, confere
-      // 4x/s se o usuário começou a arrastar.
-      if (reduced && !spin.dragging && spin.velocity === 0) {
-        raf = window.setTimeout(() => {
-          raf = requestAnimationFrame(frame);
-        }, 250);
-      } else {
-        raf = requestAnimationFrame(frame);
-      }
-    };
-    raf = requestAnimationFrame(frame);
-    return () => {
-      cancelAnimationFrame(raf);
-      window.clearTimeout(raf);
-      io?.disconnect();
-    };
-  }, [visible, orbits]);
-
   const featured = visible[0] ?? null;
-  const bestUid = featured?.uid ?? null;
   const featuredRoom = featured?.roomCode
     ? publicRooms.find((r) => r.code === featured.roomCode) ?? null
     : null;
@@ -774,7 +631,7 @@ export default function Planet({
         <section
           data-testid="planet-stage"
           aria-label={knownOnline.length > 0 ? 'Sua turma online agora' : 'Gente para conhecer agora'}
-          className="mt-3 rounded-3xl p-4 ring-1 ring-brand/30"
+          className="mt-3 rounded-b-3xl rounded-t-[56px] p-4 pt-6 ring-1 ring-brand/30"
           style={{
             background:
               'radial-gradient(ellipse 90% 80% at 50% 0%, rgba(139,92,246,0.22) 0%, transparent 65%), linear-gradient(180deg, #171e2c 0%, #131924 100%)',
@@ -819,6 +676,7 @@ export default function Planet({
             <>
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
+                  <div className="mb-2 flex items-center gap-3"><Pet size={56} /><p className="rounded-2xl rounded-bl-sm bg-paper/10 px-3 py-2 text-sm font-medium text-paper ring-1 ring-paper/15">{knownOnline.length > 0 ? 'Sua turma já chegou. Entra, a casa é sua.' : 'Ainda não tenho turma aqui. Vamos conhecer gente?'}</p></div>
                   <h2 className="text-[17px] font-bold leading-tight text-paper">
                     {knownOnline.length > 0
                       ? 'Sua turma em casa'
@@ -1050,182 +908,73 @@ export default function Planet({
           })}
         </div>
 
-        {/* globo: céu estrelado + bolhas em órbita */}
-        <div
-          ref={globeRef}
-          className="relative h-[360px] cursor-grab touch-pan-y select-none overflow-hidden rounded-3xl ring-1 ring-paper/10 active:cursor-grabbing"
-          style={{
-            background:
-              'radial-gradient(circle at 50% 48%, rgba(139,92,246,0.14) 0%, transparent 58%), radial-gradient(ellipse 90% 70% at 50% 45%, #171e2c 0%, #131924 58%, #0b0e14 100%)',
-            boxShadow: 'inset 0 0 70px rgba(6,182,212,0.08), 0 18px 42px rgba(0,0,0,0.34)',
-          }}
-          onPointerDown={(e) => {
-            const spin = spinRef.current;
-            spin.dragging = true;
-            spin.lastX = e.clientX;
-            spin.moved = 0;
-            spin.velocity = 0;
-          }}
-          onPointerMove={(e) => {
-            const spin = spinRef.current;
-            if (!spin.dragging) return;
-            const dx = e.clientX - spin.lastX;
-            spin.lastX = e.clientX;
-            spin.moved += Math.abs(dx);
-            if (spin.moved > 8) {
-              spin.offset += dx * 0.006;
-              spin.velocity = dx * 0.006 * 60;
-            }
-          }}
-          onPointerUp={() => {
-            spinRef.current.dragging = false;
-          }}
-          onPointerCancel={() => {
-            spinRef.current.dragging = false;
-          }}
-          onClickCapture={(e) => {
-            // Arrastou de verdade: não abre o perfil da bolha ao soltar.
-            if (spinRef.current.moved > 8) {
-              e.preventDefault();
-              e.stopPropagation();
-              spinRef.current.moved = 0;
-            }
-          }}
-        >
-          {stars.map((s, i) => (
-            <span
-              key={i}
-              className="pointer-events-none absolute rounded-full bg-paper"
-              style={{ left: s.left, top: s.top, width: s.size, height: s.size, opacity: s.opacity }}
-            />
-          ))}
-          {/* constelações e anéis de órbita */}
-          <svg className="pointer-events-none absolute inset-0 h-full w-full opacity-70" viewBox="0 0 400 430" preserveAspectRatio="none" aria-hidden="true">
-            <polyline points="34,92 66,66 92,104 58,128 34,92" fill="none" stroke="rgba(139,92,246,0.35)" strokeWidth="1" />
-            <polyline points="318,58 352,82 382,54" fill="none" stroke="rgba(6,182,212,0.35)" strokeWidth="1" />
-            <polyline points="286,356 322,322 356,348 382,310" fill="none" stroke="rgba(139,92,246,0.3)" strokeWidth="1" />
-            <circle cx="34" cy="92" r="3" fill="#8b5cf6" />
-            <circle cx="92" cy="104" r="2.5" fill="#06b6d4" />
-            <circle cx="352" cy="82" r="3" fill="#06b6d4" />
-            <circle cx="322" cy="322" r="2.5" fill="#8b5cf6" />
-          </svg>
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[46%] w-[94%] -translate-x-1/2 -translate-y-1/2 rotate-[-8deg] rounded-[50%] border border-brand/25" />
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[66%] w-[72%] -translate-x-1/2 -translate-y-1/2 rotate-[10deg] rounded-[50%] border border-voicecyan/20" />
-          <div className="pointer-events-none absolute left-1/2 top-1/2 h-[84%] w-[52%] -translate-x-1/2 -translate-y-1/2 rotate-[-18deg] rounded-[50%] border border-paper/10" />
-
-          {loading ? (
-            <p className="absolute inset-0 flex items-center justify-center text-sm text-faint/60">
-              Procurando quem está online...
-            </p>
-          ) : totallyEmpty ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-              <Pet size={72} />
-              <p className="mt-3 font-medium text-paper">{loadError ? 'Não consegui carregar o Planeta' : 'Ninguém por aqui ainda'}</p>
-              <p className="mt-1 text-sm text-faint/60">
-                {loadError
-                  ? 'Parece falha de rede — não dá para afirmar que não há ninguém. Confira a internet e volte a esta aba para tentar de novo.'
-                  : 'Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a primeira.'}
-              </p>
-              <button
-                onClick={onGoFesta}
-                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
-              >
-                Criar minha sala
-              </button>
-            </div>
-          ) : filteredEmpty ? (
-            <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
-              <Pet size={72} />
-              <p className="mt-3 font-medium text-paper">Você está em um planeta árido</p>
-              <p className="mt-1 text-sm leading-relaxed text-faint/60">
-                {quickFilter === 'same-pet'
-                  ? profile.petId
-                    ? `Nenhum pet ${myPet?.name ?? ''} nesta lista (${tab === 'newcomer' ? 'Novatos' : tab === 'popular' ? 'Popular' : 'Descobrir'})${filter.gender !== 'todos' ? ' com esse gênero' : ''} agora. Limpe os filtros para ver todo mundo.`
-                    : 'Faça o teste de personalidade para descobrir seu pet e encontrar quem tem o mesmo.'
-                  : quickFilter === 'online'
-                    ? tab === 'newcomer'
-                      ? 'Nenhum novato está com o app aberto agora. Toque em Ver todos para ver os novatos recentes.'
-                      : 'Ninguém está com o app aberto agora. Quando alguém entrar, aparece aqui.'
-                    : 'Ninguém passa nesse filtro agora. Limpe os filtros para ver todo mundo.'}
-              </p>
-              <button
-                onClick={() => {
-                  setQuickFilter('all');
-                  setFilter(DEFAULT_FILTER);
-                }}
-                className="mt-4 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
-              >
-                {'Limpar filtros e ver todos'}
-              </button>
-            </div>
-          ) : (
-            visible.map((u, i) => {
-              const compat = compatForUser(u, profile);
-              const orbit = orbits[i];
-              const isBest = u.uid === bestUid;
-              const pet = PETS.find((p) => p.id === u.petId) ?? null;
-              const isOnline = onlineVisible.some((onlineUser) => onlineUser.uid === u.uid);
+        {/* Constelação dos 6 pets: identidade Fallou, sem globo genérico.
+            Tocar num pet filtra a lista; contagem real da base da aba. */}
+        <section aria-label="Constelação dos seis pets" data-testid="planet-constellation" className="rounded-3xl bg-panel p-4 ring-1 ring-paper/10">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 className="text-base font-bold text-paper">Constelação dos pets</h2>
+            {petFilter && (
+              <button onClick={() => setPetFilter(null)} className="min-h-11 rounded-full bg-paper/10 px-3 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95">Limpar pet</button>
+            )}
+          </div>
+          <p className="mt-1 text-xs text-faint/70">Toque num pet para ver só quem é daquele universo nesta aba.</p>
+          <div className="mt-3 grid grid-cols-3 gap-2">
+            {PETS.map((pet) => {
+              const count = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId).filter((u) => u.petId === pet.id).length;
+              const active = petFilter === pet.id;
               return (
-                <button
-                  key={u.uid}
-                  ref={(el) => {
-                    bubbleRefs.current[i] = el;
-                  }}
-                  onClick={() => setSelected(u)}
-                  data-testid={`globe-bubble-${u.uid}`}
-                  className="absolute left-0 top-0 flex flex-col items-center gap-1 active:scale-95"
-                  aria-label={`Ver perfil de ${u.name}, compatibilidade ${compat}%${pet ? `, pet ${pet.name}` : ''}`}
-                >
-                  <span
-                    className="relative block rounded-full"
-                    style={{
-                      boxShadow: isBest
-                        ? '0 0 0 2px rgba(6,182,212,0.95), 0 0 0 5px rgba(139,92,246,0.55), 0 0 24px rgba(139,92,246,0.65)'
-                        : pet
-                          ? `0 0 0 2px ${pet.color}99, 0 0 16px ${pet.color}55`
-                          : '0 0 0 2px rgba(238,241,246,0.18)',
-                    }}
-                  >
-                    <AvatarBadge
-                      name={u.name}
-                      color={u.color}
-                      size={orbit.size}
-                      imageUrl={u.avatarUrl}
-                      frameId={u.frameId}
-                    />
-                    {isOnline && (
-                      <span className="fallou-online-dot absolute bottom-0 right-0 h-3.5 w-3.5 rounded-full bg-neonemerald" aria-hidden="true" />
-                    )}
-                    {u.petId && u.uid !== profile.uid && (
-                      <span className="absolute -bottom-1 -left-1" aria-hidden="true">
-                        <Pet size={26} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} />
-                      </span>
-                    )}
-                  </span>
-                  <span className="flex max-w-[96px] items-center justify-center gap-0.5 text-[11px] font-medium leading-tight text-paper">
-                    <span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span>
-                    <AdminBadges uid={u.uid} size={11} />
-                    <FallouStarIcon until={u.starUntil} size={13} />
-                  </span>
-                  <span className="flex max-w-[96px] items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-semibold leading-tight text-paper ring-1 ring-paper/20">
-                    <Icon name="sparkles" size={10} />
-                    <span className="min-w-0 truncate">
-                      {compat}%{pet ? ` ${pet.name}` : ''}
-                    </span>
-                  </span>
+                <button key={pet.id} data-testid={`constellation-pet-${pet.id}`} aria-pressed={active} disabled={count === 0 && !active}
+                  onClick={() => setPetFilter(active ? null : pet.id)}
+                  className={`flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-2xl px-2 py-2 ring-1 active:scale-95 disabled:opacity-40 ${active ? 'bg-brand/25 ring-brand/60' : 'bg-panel2 ring-paper/10'}`}
+                  style={{ boxShadow: `inset 0 0 0 1px ${pet.color}33` }}>
+                  <Pet size={36} petId={pet.id} />
+                  <span className="text-xs font-semibold text-paper">{pet.name}</span>
+                  <span className="text-[11px] text-faint/80">{count} {count === 1 ? 'pessoa' : 'pessoas'}</span>
                 </button>
               );
-            })
+            })}
+          </div>
+          {loading ? (
+            <p className="py-6 text-center text-sm text-faint/60">Procurando sua turma...</p>
+          ) : totallyEmpty ? (
+            <div className="flex flex-col items-center px-2 py-5 text-center">
+              <Pet size={64} />
+              <p className="mt-2 font-medium text-paper">{loadError ? 'Não consegui carregar o Planeta' : 'A casa está quieta agora'}</p>
+              <p className="mt-1 text-sm text-faint/60">{loadError ? 'Parece falha de rede — confira a internet e volte a esta aba.' : 'Quando alguém entrar, aparece aqui. Abra sua sala e seja a primeira pessoa da casa.'}</p>
+              <button onClick={onGoFesta} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">Abrir minha sala</button>
+            </div>
+          ) : filteredEmpty || visible.length === 0 ? (
+            <div className="flex flex-col items-center px-2 py-5 text-center">
+              <Pet size={64} />
+              <p className="mt-2 font-medium text-paper">Constelação apagada neste filtro</p>
+              <p className="mt-1 text-sm text-faint/60">Ninguém passa nesse filtro agora. Limpe para ver todo mundo.</p>
+              <button onClick={() => { setQuickFilter('all'); setFilter(DEFAULT_FILTER); setPetFilter(null); setTab('discover'); }} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">Limpar filtros e ver todos</button>
+            </div>
+          ) : (
+            <div className="mt-4 grid grid-cols-3 gap-2">
+              {visible.map((u) => {
+                const pet = PETS.find((x) => x.id === u.petId) ?? null;
+                const isOnline = onlineUids.has(u.uid);
+                return (
+                  <button key={u.uid} data-testid={`constellation-person-${u.uid}`} onClick={() => setSelected(u)}
+                    aria-label={`Ver perfil de ${u.name}${pet ? `, pet ${pet.name}` : ''}${isOnline ? ', online agora' : ''}`}
+                    className="flex min-w-0 flex-col items-center gap-1 rounded-2xl bg-panel2 px-1 py-3 ring-1 ring-paper/10 active:scale-95">
+                    <span className="relative block rounded-full" style={{ boxShadow: pet ? `0 0 0 2px ${pet.color}99` : '0 0 0 2px rgba(238,241,246,0.18)' }}>
+                      <AvatarBadge name={u.name} color={u.color} size={52} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                      {isOnline && <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />}
+                      {u.petId && <span className="absolute -bottom-1 -right-1" aria-hidden="true"><Pet size={24} petId={u.petDisplayId ?? u.petId} accessoryIds={u.petEquipped ?? []} aura={u.petAura ? PET_AURAS[u.petAura] : undefined} /></span>}
+                    </span>
+                    <span className="flex w-full items-center justify-center gap-0.5 text-[12px] font-semibold text-paper"><span className="min-w-0 truncate">{displayName(u.uid, u.name)}</span><AdminBadges uid={u.uid} size={11} /></span>
+                    <span className="w-full truncate text-center text-[11px] text-faint/80">{pet ? pet.name : 'Fallou'}{tab !== 'newcomer' ? ` · ${compatForUser(u, profile)}%` : ''}</span>
+                  </button>
+                );
+              })}
+            </div>
           )}
-          {filteredTotal > visible.length && (
-            <p className="absolute bottom-8 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink/80 px-3 py-1 text-[11px] font-semibold text-paper ring-1 ring-paper/20" data-testid="planet-hidden-count">
-              Mostrando {visible.length} de {filteredTotal} (+{filteredTotal - visible.length} no globo)
-            </p>
+          {filteredTotal > visible.length && !petFilter && (
+            <p className="mt-3 text-center text-xs text-faint/70" data-testid="planet-hidden-count">Mostrando {visible.length} de {filteredTotal} pessoas</p>
           )}
-          <p className="pointer-events-none absolute bottom-2 left-0 right-0 z-30 text-center text-[11px] text-faint/50">
-            Arraste para girar o planeta • toque numa bolha para ver o perfil
-          </p>
-        </div>
+        </section>
 
         {/* destaque do Planeta: perfil e entrada direta na sala real */}
         {featured && (
@@ -1399,9 +1148,9 @@ export default function Planet({
             className="tab-card rounded-3xl p-4 text-left active:scale-[0.99]"
           >
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-voicecyan/15 text-voicecyan ring-1 ring-voicecyan/25">
-              <Icon name="globe" size={22} />
+              <Icon name="paw" size={22} />
             </span>
-            <span className="mt-3 block text-base font-semibold text-paper">Chamada de Voz</span>
+            <span className="mt-3 block text-base font-semibold text-paper">Meu pet me leva</span>
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Entrar numa sala pública aberta
             </span>
@@ -1421,7 +1170,7 @@ export default function Planet({
             <span className="flex h-11 w-11 items-center justify-center rounded-full bg-hotrose/15 ring-1 ring-hotrose/25">
               <GiftIcon icon="heart" color="#ec4899" size={24} />
             </span>
-            <span className="mt-3 block text-base font-semibold text-paper">Alma gêmea</span>
+            <span className="mt-3 block text-base font-semibold text-paper">Combinou com meu pet</span>
             <span className="mt-0.5 block text-xs leading-relaxed text-faint/70">
               Fale com a sala mais compatível com você
             </span>
@@ -1506,7 +1255,7 @@ export default function Planet({
             </div>
             {showCompatInfo && (
               <p className="mt-2 text-xs leading-relaxed text-faint/60">
-                A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma,
+                A % em cada pessoa é uma sugestão calculada neste aparelho a partir de idioma,
                 interesses, vibe e pet — não é um dado do outro usuário.
               </p>
             )}
@@ -1541,8 +1290,8 @@ export default function Planet({
             </p>
 
             <p className="mt-4 text-center text-sm text-faint/70" role="status">
-              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).length}{' '}
-              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).length === 1
+              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length}{' '}
+              {applyPlanetFilters(base, quickFilter, draft.gender, onlineUids, profile.petId).filter((u) => !petFilter || u.petId === petFilter).length === 1
                 ? 'pessoa passa nesse filtro'
                 : 'pessoas passam nesse filtro'}
             </p>

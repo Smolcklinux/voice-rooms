@@ -51,7 +51,7 @@ import {
 import { bubbleClassFor, bubbleStyleFor, seatFrameCenter, seatFrameScaleFactor, waveClassFor } from '../lib/accessories';
 import { KEYS } from '../lib/store';
 import { isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
-import { applyExtras } from '../lib/roomExtras';
+import { applyExtras, roomLevelFromTotals } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
 import { loadRoomFx, playEntryEffectSound, playGiftSound, playLuckyReturnSound, saveRoomFx, unlockFxAudio, type RoomFxPrefs } from '../lib/fx';
@@ -625,7 +625,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [seatCount, setSeatCount] = useState<number>(() => {
     try {
       const n = Number(localStorage.getItem(`fallou.seatCount.${room.code}`));
-      return [4, 8, 12, 15].includes(n) ? n : 8;
+      return [4, 8, 12, 15].includes(n) ? n : 8; // padrão 8 no total: dono + 7
     } catch { return 8; }
   });
   const [showRoomManage, setShowRoomManage] = useState(false);
@@ -3795,6 +3795,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // acima do limite): continua audível pelo HiddenPeerAudio e
   // aparece na faixa "também no palco" — reduzir cadeira ou ligar
   // o Cinema nunca corta o áudio de quem já estava sentado.
+  const roomLevel = roomLevelFromTotals(leaderboard.reduce((sum, e) => sum + e.total, 0)).level;
+  const seatColStart = (seat: number) => {
+    if (cinemaMode || seat === 0) return '';
+    const rem = (seatCount - 1) % 4;
+    const lastRowStart = seatCount - rem;
+    if (!rem || seat !== lastRowStart) return '';
+    return rem === 3 ? 'col-start-2' : rem === 2 ? 'col-start-3' : 'col-start-4';
+  };
   const visibleSeatNumbers = Array.from({ length: cinemaMode ? 5 : seatCount }, (_, seat) => seat).filter(
     (seat) => !cinemaMode || seat > 0,
   );
@@ -4134,7 +4142,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             clip de propósito: o vazamento lateral cabe nas margens
             (px-2 da grade + px-4 do main) sem rolar a tela em
             360/390, e clip amputaria o ornamento das pontas. */}
-        <div className={`relative z-0 mt-4 grid gap-y-8 rounded-[24px] px-2 ${seatGridTopPad} ring-1 ${cinemaMode ? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-3 gap-x-3.5 pb-7 bg-panel/80 ring-[var(--fallou-border)]'}`}>
+        <div className={`relative z-0 mt-4 grid gap-y-8 rounded-[24px] px-2 ${seatGridTopPad} ring-1 ${cinemaMode ? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-8 gap-x-1 gap-y-7 pb-6 bg-panel/80 ring-[var(--fallou-border)]'}`}>
           {/* seatCount é o TOTAL de cadeiras (4/8/12/15): dono no índice
               0 e as demais em 1..seatCount-1 (máx. 14). Antes era
               seatCount+1 e desenhava uma cadeira a mais (ex.: índice 15
@@ -4153,7 +4161,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'relative col-span-3 mx-auto flex w-[92px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'mx-auto flex w-[92px] max-w-full flex-col items-center'}
+                  className={seat === 0 ? 'relative col-span-8 mx-auto flex w-[88px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : `col-span-2 ${seatColStart(seat)} mx-auto flex w-[64px] max-w-full flex-col items-center`}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -4183,7 +4191,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       .cinema-seat-photo) centrada no card 2x2, com
                       pt-8 para o ornamento de cima (até ~27px) e o
                       mute ficarem dentro do card. */}
-                  <div className={cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[74px] shrink-0'}>
+                  <div className={cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[64px] shrink-0'}>
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -4215,7 +4223,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       linha centrada abaixo, sem espremer o nome.
                       No Cinema a pill é limitada a 112px para não
                       esticar pelo card inteiro. */}
-                  <span className={`relative z-20 mt-4 flex flex-col items-center justify-center gap-y-0.5 rounded-2xl bg-inkdeep/70 px-0.5 py-1 text-center font-semibold text-paper ${p.meta.name.length > 16 ? 'text-[10px] leading-[13px]' : 'text-[11.5px] leading-[15px]'} ${cinemaMode && seat !== 0 ? 'w-full max-w-[112px]' : 'w-[102px]'}`}>
+                  <span className={`relative z-20 mt-4 flex flex-col items-center justify-center gap-y-0.5 rounded-2xl bg-inkdeep/70 px-0.5 py-1 text-center font-semibold text-paper ${p.meta.name.length > 16 ? 'text-[10px] leading-[13px]' : 'text-[11.5px] leading-[15px]'} ${cinemaMode && seat !== 0 ? 'w-full max-w-[112px]' : 'w-[78px]'}`}>
                     <span className="flex min-h-[30px] w-full items-center justify-center">
                       <span className="min-w-0 break-words [overflow-wrap:anywhere] line-clamp-2">{p.meta.name}</span>
                     </span>
@@ -4237,13 +4245,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-3 mx-auto flex w-[92px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'relative mx-auto flex w-[92px] max-w-full flex-col items-center'}>
+              <div key={seat} className={seat === 0 ? 'relative col-span-8 mx-auto flex w-[88px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : `relative col-span-2 ${seatColStart(seat)} mx-auto flex w-[64px] max-w-full flex-col items-center`}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
                     setSeatSheet({ seat, peerId: null });
                   }}
-                  className={`relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[74px] shrink-0'} ${
+                  className={`relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[64px] shrink-0'} ${
                     locked
                       ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
                       : 'border-brand/35 bg-white/[0.06] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
@@ -5321,11 +5329,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <>
                 <p className="mt-5 text-sm font-medium text-paper">Número de cadeiras</p>
                 <div className="mt-2 flex gap-2">
-                  {[4, 8, 12, 15].map((n) => (
-                    <button key={n} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras`); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}</button>
-                  ))}
+                  {[4, 8, 12, 15].map((n) => {
+                    const need = n === 12 ? 3 : n === 15 ? 5 : 1;
+                    const locked = roomLevel < need;
+                    return (
+                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
+                    );
+                  })}
                 </div>
-                <p className="mt-1 text-xs text-faint/60">12 e 15 são o modo Festa. Quem já está no palco continua.</p>
+                <p className="mt-1 text-xs text-faint/60">Padrão 8 no total: dono em cima + 4 + 3 centradas. Nível da sala libera 12 (Lv.3) e 15 (Lv.5). Quem já está no palco continua.</p>
               </>
             )}
             {isHost && (

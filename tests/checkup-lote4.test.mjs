@@ -37,11 +37,8 @@ assert.match(app, /z-\[65\] max-w-\[calc\(100vw-2rem\)\][^"]*animate-pop-in/,
   'App na sala: aviso abaixo do vídeo de presente grande z-[70]');
 
 /* 49 — Planeta: rAF pausa oculto/fora da tela, sem willChange permanente */
-assert.match(planet, /document\.hidden \|\| !onScreen/, 'Planeta: rAF pausa com aba oculta/fora da tela');
-assert.match(planet, /IntersectionObserver/, 'Planeta: globo fora da tela não pinta');
-assert.match(planet, /now - lastPaint < 33/, 'Planeta: giro sozinho a ~30fps');
+assert.doesNotMatch(planet, /requestAnimationFrame/, 'Planeta sem globo: nenhum rAF contínuo');
 assert.doesNotMatch(planet, /willChange/, 'Planeta: sem willChange permanente nas bolhas');
-assert.match(planet, /max-w-\[96px\][\s\S]{0,300}truncate/, 'Planeta: rótulos truncados com teto');
 
 /* 49 — Festa: trava de carga + Em Alta por calor */
 assert.match(festa, /loadInFlightRef/, 'Festa: trava de carga concorrente');

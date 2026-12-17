@@ -16,7 +16,7 @@ assert.ok(planet.indexOf("label: 'Descobrir'") < planet.indexOf("label: 'Novatos
 assert.doesNotMatch(planet, /'recommend'|Recomendados/, 'aba Recomendados antiga saiu');
 // Abas renderizam ANTES do palco e do globo (primeira dobra).
 assert.ok(planet.indexOf('role="tablist"') < planet.indexOf('data-testid="planet-stage"'));
-assert.ok(planet.indexOf('data-testid="planet-stage"') < planet.indexOf('globe-bubble-'));
+assert.ok(planet.indexOf('data-testid="planet-stage"') < planet.indexOf('constellation-person-'));
 // Abertura em Descobrir (palco acima já mostra a turma conhecida).
 assert.match(planet, /useState<PlanetTab>\('discover'\)/);
 

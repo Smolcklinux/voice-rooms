@@ -521,7 +521,7 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
           </p>
         </div>
       )}
-      <div className={`mt-4 flex items-center gap-3 rounded-2xl p-4 ring-1 ${starUntil ? 'bg-amber-500/10 ring-amber-400/50' : 'bg-panel ring-paper/10 opacity-70'}`}>
+      <div className={`mt-4 flex items-center gap-3 rounded-2xl p-4 ring-1 ${starUntil ? 'bg-brand/15 ring-brand/50' : 'bg-panel ring-paper/10 opacity-70'}`}>
         <FallouStarMedal size={52} />
         <div className="min-w-0 flex-1">
           <p className="font-semibold text-paper">Fallou Star</p>
@@ -569,11 +569,11 @@ const SHOP_LABEL: Record<string, string> = {
   seat: 'Assentos', card: 'Cartões', pet: 'Acessórios do Pet',
 };
 
-export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?: Profile }) {
+export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose: () => void; profile?: Profile; initialTab?: string }) {
   const shopCategories = ACCESSORY_CATEGORIES
     .filter((c) => SHOP_ORDER.includes(c.id) && c.items.some((i) => i.unlock.type === 'shop'))
     .sort((a, b) => SHOP_ORDER.indexOf(a.id) - SHOP_ORDER.indexOf(b.id));
-  const [tab, setTab] = useState('frame');
+  const [tab, setTab] = useState(initialTab);
   const [wallet, setWallet] = useState(() => loadWallet());
   const [expires, setExpires] = useState<Record<string, number>>(() => loadAccessories().expires ?? {});
   const [equipped, setEquipped] = useState<Record<string, string>>(() => loadAccessories().equipped);
@@ -898,7 +898,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
             <div
               key={item.id}
               className={`shop-card relative p-3 ring-1 ${
-                selected?.id === item.id ? 'shop-card-selected ring-solargold' : 'ring-[var(--fallou-border)]'
+                selected?.id === item.id ? 'ring-brand' : 'ring-[var(--fallou-border)]'
               } ${glowId === item.id ? 'celebration-glow' : ''}`}
             >
               {owned && (

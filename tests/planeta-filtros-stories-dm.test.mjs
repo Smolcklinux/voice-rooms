@@ -15,7 +15,7 @@ assert.doesNotMatch(planet, /samePetCount/, 'contador antigo que não batia saiu
 assert.match(planet, /Limpar filtros e ver todos/);
 assert.match(planet, /pessoas passam nesse filtro/);
 assert.match(planet, /\['masculino', 'Homem'/);
-assert.match(planet, /Nenhum novato está com o app aberto agora/);
+assert.match(planet, /Constelação apagada neste filtro/);
 
 // Stories: fileira, visualizador, publicar, 24h, quem viu.
 assert.match(momento, /StoriesRow/);

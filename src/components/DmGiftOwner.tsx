@@ -65,6 +65,7 @@ export interface DmGiftSceneCardProps {
   comboEndsAt?: number;
   /** Tocar som/cena ao montar. Padrão true (respeita "Som dos presentes"). */
   autoPlay?: boolean;
+  preview?: boolean;
   className?: string;
 }
 
@@ -85,6 +86,7 @@ export function DmGiftSceneCard({
   comboBusy = false,
   comboEndsAt,
   autoPlay = true,
+  preview = false,
   className = '',
 }: DmGiftSceneCardProps) {
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
@@ -171,8 +173,9 @@ export function DmGiftSceneCard({
 
   if (!def) return null;
   const art = GIFT_ART[giftId] ?? '';
-  const who =
-    direction === 'received'
+  const who = preview
+    ? 'Prévia — ainda não enviado'
+    : direction === 'received'
       ? `${senderName} mandou para você`
       : recipientName
         ? `Você mandou para ${recipientName}`

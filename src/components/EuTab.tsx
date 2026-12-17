@@ -94,6 +94,7 @@ type Panel =
   | 'aristocracy'
   | 'family'
   | 'shop'
+  | 'shop-pet'
   | 'medals'
   | 'accessories'
   | 'pet-studio'
@@ -449,12 +450,12 @@ export default function EuTab({
                 data-testid="eu-open-profile"
                 className="flex min-h-11 max-w-full items-center gap-1 text-left active:scale-[0.98]"
               >
-                <span className="truncate text-xl font-bold text-paper">{profile.name}</span>
+                <span className="break-words text-xl font-bold leading-tight text-paper">{profile.name}</span>
                 <FallouStarBadge />
                 <Icon name="chevronLeft" size={18} className="shrink-0 rotate-180 text-faint" />
               </button>
               <p className="text-sm text-faint/80">
-                UID {profile.uid} · toque no nome/foto: seu perfil
+                UID {profile.uid}
               </p>
               {/* Selo real ÚNICO e legível (30px dono): sem repetir o
                   mesmo selo ao lado do nome e embaixo. */}
@@ -520,6 +521,16 @@ export default function EuTab({
             <span className="text-sm font-semibold text-voicecyan">Nível Social Lv. {level.level}</span>
             <span className="text-xs text-faint">{level.xpInto}/{level.xpNeeded} XP</span>
           </button>
+        </section>
+
+        {/* Loja do pet embaixo do pet: acessórios vestindo certo. */}
+        <section className="em-card mt-4 flex items-center gap-3 p-4" aria-label="Loja do pet">
+          <span className="flex h-14 w-14 shrink-0 items-center justify-center"><Pet size={56} /></span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-paper">Loja do Pet</h2>
+            <p className="text-sm text-faint/90">Acessórios do seu pet em ouros · saldo {wallet.gold.toLocaleString('pt-BR')}</p>
+          </div>
+          <button onClick={() => setPanel('shop-pet')} data-testid="eu-pet-shop" className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95">Abrir loja</button>
         </section>
 
         {/* Amigos | Seguindo | Seguidores | Visitantes */}
@@ -647,7 +658,7 @@ export default function EuTab({
                   <Icon name={slot.category === 'frame' ? 'image' : slot.category === 'entry' ? 'play' : 'chat'} size={20} />
                 </span>
               )}
-              <span className="mt-1.5 block text-xs font-semibold leading-tight text-paper">{slot.name}</span>
+              <span className="mt-1.5 block break-words text-xs font-semibold leading-tight text-paper">{slot.name}</span>
               <span className="mt-0.5 block text-[11px] leading-tight text-faint/90">{slot.label} · {slot.state}</span>
             </button>
           ))}
@@ -1335,8 +1346,8 @@ export default function EuTab({
         <AristocracyPanel profile={profile} onClose={closePanel} />
       )}
       {panel === 'family' && <FamilyPanel profile={profile} onClose={closePanel} />}
-      {panel === 'shop' && (
-        <ShopPanel profile={profile} onClose={() => { setPanel('none'); setRefreshTick((t) => t + 1); }} />
+      {(panel === 'shop' || panel === 'shop-pet') && (
+        <ShopPanel initialTab={panel === 'shop-pet' ? 'pet' : 'frame'} profile={profile} onClose={() => { setPanel('none'); setRefreshTick((t) => t + 1); }} />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={closePanel} />}
       {panel === 'invite-earn' && (

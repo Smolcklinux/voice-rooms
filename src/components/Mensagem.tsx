@@ -489,12 +489,13 @@ export default function Mensagem({
   const nameOf = (uid: string, name: string) => remarks[uid]?.remark?.trim() || name;
   const allLocalThreads = useMemo(() => loadAllDmThreads(), [followTick, threads]);
 
+  const friendUids = new Set(friends.map((c) => c.uid));
   const shown =
     tab === 'all'
       ? threads
       : tab === 'official'
         ? threads.filter((t) => t.kind === 'official')
-        : threads.filter((t) => t.kind === 'dm');
+        : threads.filter((t) => t.kind === 'dm' && t.contact && friendUids.has(t.contact.uid));
 
   return (
     <div className="tab-shell min-h-full pb-28">
@@ -583,7 +584,7 @@ export default function Mensagem({
           </div>
         )}
         {loading && <SkeletonList rows={6} />}
-        {!loading && tab === 'friends' && friends.length === 0 && (
+        {!loading && tab === 'friends' && friends.length === 0 && shown.length === 0 && (
           <div className="py-12 text-center">
             <div className="mx-auto flex justify-center">
               <Pet size={88} />
@@ -606,7 +607,7 @@ export default function Mensagem({
           </div>
         )}
 
-        {tab === 'friends' ? (
+        {tab === 'friends' && shown.length === 0 ? (
           <div className="ux-stagger">
             {friends.map((c) => {
               const dms = allLocalThreads[c.uid] ?? [];
@@ -748,6 +749,19 @@ export default function Mensagem({
             </div>
             );
           })}
+          {tab === 'friends' && friends.filter((c) => !shown.some((t) => t.contact?.uid === c.uid)).map((c) => (
+            <div key={`friend-${c.uid}`} className="flex items-center gap-3 border-b border-paper/5 py-3">
+              <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-center gap-1.5"><span className="truncate font-bold text-paper">{nameOf(c.uid, c.name)}</span><AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={sealSizeForUid(c.uid)} /><OfficialBadge uid={c.uid} /></span>
+                <span className="block text-xs text-faint/70">Amigo · UID {c.uid} · toque para conversar</span>
+              </span>
+              <button onClick={() => openThread({ key: `dm:${c.uid}`, kind: 'dm', title: c.name, subtitle: '', avatarName: c.name, avatarColor: c.color, avatarUrl: c.avatarUrl, at: Date.now(), contact: c })}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label={`Conversar com ${c.name}`}>
+                <Icon name="chat" size={18} />
+              </button>
+            </div>
+          ))}
           </div>
         )}
       </main>
@@ -856,6 +870,8 @@ function ThreadView({
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [showStickers, setShowStickers] = useState(false);
+  const [viewportH, setViewportH] = useState<number | undefined>(undefined);
+  useEffect(() => { const vv = window.visualViewport; if (!vv) return; const update = () => setViewportH(vv.height); update(); vv.addEventListener('resize', update); vv.addEventListener('scroll', update); return () => { vv.removeEventListener('resize', update); vv.removeEventListener('scroll', update); }; }, []);
   const [showGift, setShowGift] = useState(false);
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
@@ -1278,7 +1294,7 @@ function ThreadView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink">
+    <div className="fixed inset-x-0 top-0 z-50 flex flex-col bg-ink" style={{ height: viewportH ? viewportH + 'px' : '100dvh' }}>
       <header className="border-b border-paper/10 bg-ink/95">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
@@ -1423,7 +1439,7 @@ function ThreadView({
                   <span className={`mt-1 flex items-center justify-end gap-1 text-[10px] leading-none ${mine ? 'text-paper/75' : 'text-faint/60'}`}>
                     {clockTime(m.at)}
                     {mine && thread.kind === 'dm' && m.status === 'sending' && <span aria-label="Enviando">…</span>}
-                    {mine && thread.kind === 'dm' && m.status === 'sent' && !m.readAt && (
+                    {mine && thread.kind === 'dm' && m.status !== 'failed' && m.status !== 'sending' && !m.readAt && (
                       // Um check só: 'sent' é a nuvem confirmando o
                       // envio, não entrega no aparelho do outro (S4).
                       <span className="flex" aria-label="Enviado"><Icon name="check" size={13} /></span>
@@ -1524,7 +1540,9 @@ function ThreadView({
                     value={text}
                     onChange={(e) => setText(e.target.value.slice(0, 500))}
                     placeholder="Escreva uma mensagem..."
-                    className="min-h-11 min-w-0 flex-1 rounded-full bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                    enterKeyHint="send"
+                    autoComplete="off"
+                    className="min-h-11 min-w-0 flex-1 rounded-full bg-panel px-4 py-3 text-base outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') send();
                     }}
@@ -1551,6 +1569,8 @@ function ThreadView({
               <input
                 value={text}
                 onChange={(e) => setText(e.target.value.slice(0, 500))}
+                enterKeyHint="send"
+                autoComplete="off"
                 placeholder={
                   asOfficial
                     ? 'Transmitir como Fallou Oficial... (/pn abre o painel)'
@@ -1603,6 +1623,7 @@ function ThreadView({
                 recipientName={displayName(thread.contact.uid, thread.title)}
                 direction="sent"
                 autoPlay={false}
+                preview
               />
             </div>
             <p className="mt-3 text-center text-xs leading-relaxed text-faint/70">

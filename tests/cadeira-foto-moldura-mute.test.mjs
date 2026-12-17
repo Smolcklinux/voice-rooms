@@ -164,59 +164,17 @@ assert.match(cssKeyframes('speaking-pulse-seat'), /box-shadow: 0 0 0 6px/, 'halo
 assert.doesNotMatch(cssKeyframes('speaking-pulse-seat'), /box-shadow: 0 0 0 (?:[7-9]|\d{2,})px/, 'halo da cadeira nunca passa de 6px');
 assert.doesNotMatch(tile, /scale-\[1\.05\]/, 'cadeira falando não escala (grade alinhada)');
 
-// 8. Grade de 3 colunas (Cinema 2x2) com stacking context próprio
-// (mute/coroa z-30 nunca sobre o header sticky z-30 ao rolar),
-// respiro superior condicional, foto comum de 74px no bloco de
-// 92px, dono de 92px e nome legível acima do ornamento, 2 linhas.
-assert.match(room, /relative z-0 mt-4 grid gap-y-8 rounded-\[24px\] px-2 \$\{seatGridTopPad\} ring-1 \$\{cinemaMode \? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-3 gap-x-3\.5 pb-7 bg-panel\/80/, 'grade 3 colunas gap-x-3.5 / Cinema 2x2, gap-y-8, relative z-0');
-assert.doesNotMatch(room, /grid-cols-4 gap-x-2 gap-y-6/, 'grade de 4 colunas da rodada 1 não volta');
-assert.match(room, /const seatGridTopPad = cinemaMode \? 'pt-2' : ownerSeatPaintedFrame \? 'pt-10' : ownerSeatPeer \? 'pt-4' : 'pt-3';/, 'pt-10 só dono com moldura pintada; Cinema pt-2; dono sem pintada pt-4; vazio pt-3');
-assert.match(room, /!\['frame-purple', 'frame-gold', 'frame-hearts', 'frame-rainbow', 'frame-fofo', 'frame-neon-vivo', 'frame-natal', 'frame-oficial'\]\.includes\(ownerSeatPeer\.meta\.frame\)/, 'pintada = fora da lista CSS (desconhecida conta como pintada, sem corte)');
-assert.strictEqual((room.match(/col-span-3 mx-auto flex w-\[92px\] flex-col items-center/g) || []).length, 2, 'cadeira do dono w-[92px] col-span-3 pinada (ocupada e vazia)');
-assert.match(room, /'mx-auto flex w-\[92px\] max-w-full flex-col items-center'/, 'bloco da cadeira comum de 92px (nome largo)');
-assert.match(room, /seat === 0 \? 'w-full' : 'w-\[74px\] shrink-0'/, 'foto comum de 74px centrada no bloco');
-assert.match(room, /relative z-20 mt-4 flex flex-col items-center justify-center gap-y-0\.5 rounded-2xl bg-inkdeep\/70 px-0\.5 py-1 text-center font-semibold text-paper/, 'nome z-20 a mt-4 da foto, fundo legível');
-assert.match(room, /p\.meta\.name\.length > 16 \? 'text-\[10px\] leading-\[13px\]' : 'text-\[11\.5px\] leading-\[15px\]'/, 'nome com mais de 16 caracteres a 10px, comum a 11,5px');
-assert.match(room, /cinemaMode && seat !== 0 \? 'w-full max-w-\[112px\]' : 'w-\[102px\]'/, 'pill do nome de 102px (inner 98px); no Cinema limitada a 112px');
-assert.doesNotMatch(room, /max-\[375px\]:(?:px-0\.5|text-\[11px\])/, 'encolhimento de fonte da grade de 4 colunas não volta (pill de 92px dispensa)');
-assert.match(room, /flex min-h-\[30px\] w-full items-center justify-center/, 'área do nome reserva 2 linhas (fileira alinhada)');
-assert.match(room, /min-w-0 break-words \[overflow-wrap:anywhere\] line-clamp-2/, 'nome longo em 2 linhas, sem truncar em 1');
-assert.doesNotMatch(room, /line-clamp-1/, 'nome nunca truncado em 1 linha');
-assert.match(room, /if \(!canonicalStaffUid\(p\.meta\.uid\) && !showRoomSeal\) return null;/, 'linha de selos só com cargo canônico ou papel na sala');
-assert.match(room, /flex max-w-full flex-wrap items-center justify-center gap-x-1 gap-y-0\.5/, 'linha de selos centrada e quebrável, sem cobrir vizinho');
-assert.match(room, /<AdminBadges uid=\{canonicalStaffUid\(p\.meta\.uid\)\} size=\{14\} \/>/, 'selo de cargo real (14px) junto ao nome, UID canônico 1-50');
-assert.match(room, /label=\{role === 'owner' \? 'Dono\(a\)' : 'Admin'\}/, 'rótulos Dono(a)/Admin do selo de sala legíveis junto ao nome');
-assert.match(room, /mt-4 flex min-h-\[38px\] w-full flex-col items-center justify-start/, 'rótulo da cadeira vazia alinhado ao nome (mt-4, altura reservada)');
-assert.match(room, /<main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-40 pt-4">/, 'main px-4 pinado (32px na conta da coluna)');
-// Geometria da grade: conteúdo = vw - 32 main - 16 grade; 3 colunas
-// com 2 gaps de 14 (gap-x-3.5). Coluna, passo (centro a centro =
-// coluna + gap) e vão entre fotos de 74px. 98,7px que apareceu na
-// validação era a coluna com gap-x-2 sem somar o gap, não o passo.
-const col3 = (vw) => (vw - 48 - 28) / 3;
-const step3 = (vw) => col3(vw) + 14;
-assert.ok(Math.abs(col3(390) - 104.67) < 0.01 && Math.abs(step3(390) - 118.67) < 0.01 && Math.abs(step3(390) - 74 - 44.67) < 0.01, '390: coluna 104,7, passo 118,7, vão entre fotos 44,7px');
-assert.ok(Math.abs(col3(360) - 94.67) < 0.01 && Math.abs(step3(360) - 108.67) < 0.01 && Math.abs(step3(360) - 74 - 34.67) < 0.01, '360: coluna 94,7, passo 108,7, vão entre fotos 34,7px > maior vazamento opaco (31,4) com margem de 3,3px');
-assert.ok(col3(360) >= 92, 'coluna de 360 comporta o bloco de 92px sem encolher o nome');
-assert.ok(step3(360) - 102 >= 6, 'pills de nome vizinhas (102px) ficam a pelo menos 6px em 360');
-// Ponta das cadeiras das extremidades em 360: centro da primeira =
-// 16 main + 8 grade + coluna/2; foto de 74, Ondas vaza 31,4.
-const edgeCenter360 = 24 + col3(360) / 2;
-assert.ok(Math.abs(edgeCenter360 - 37 - 31.4 - 2.93) < 0.01, 'Ondas na ponta chega a 2,9px da borda da tela em 360, sem sair dela');
-// Nome de 20 caracteres em até 2 linhas na pill de inner 98px a
-// 10px (larguras medidas em canvas Chromium, fonte 600 system-ui):
-// "Wagner Wenceslau" = 93,1px (linha 1) + "Www"; sem espaços
-// quebra em qualquer ponto; 10 letras W = 95,3px por linha.
-assert.ok(93.1 <= 98 && 95.3 <= 98, 'nome de 20 caracteres cabe em 2 linhas no inner de 98px a 10px');
-// Custo vertical pinado: dono + 14 cadeiras = 1 + 5 fileiras;
-// Cinema 4 cadeiras = 2 fileiras de 2.
-assert.strictEqual(1 + Math.ceil(14 / 3), 6, '15 cadeiras: dono + 5 fileiras (era dono + 4 em 4 colunas)');
-assert.strictEqual(Math.ceil(4 / 2), 2, 'Cinema: 4 cadeiras em 2 fileiras');
-// Vazamento de cima (máx. Chamas 27,8px em 76 -> 27,1 em 74) cabe
-// no gap-y-8 (32px); dono em 92 vaza 33,7 e o pt-10 cobre (40px).
-assert.ok(27.8 * 74 / 76 < 32, 'ornamento de cima cabe entre fileiras sem cobrir o nome acima');
-assert.ok(27.8 * 92 / 76 < 40, 'ornamento do dono cabe no pt-10');
-// Mute vaza 10px além da foto: dentro do vão de 34,7px em 360.
-assert.ok(10 < step3(360) - 74, 'mute fora da foto sem tocar a foto vizinha em 360');
+// 8. Grade histórica organizada: padrão 8 total dono+4+3 centradas;
+// 12 dono+4+4+3; 15 dono+4+4+4+2. Nível libera 12/15.
+assert.match(room,/grid-cols-8 gap-x-1 gap-y-7/,'grade 8 colunas internas');
+assert.strictEqual((room.match(/col-span-8 mx-auto flex w-\[88px\]/g)||[]).length,2,'dono topo inteiro');
+assert.match(room,/seatColStart/,'fileira incompleta centrada');
+assert.match(room,/rem === 3 \? 'col-start-2' : rem === 2 \? 'col-start-3'/,'centra 3 e 2');
+assert.match(room,/\[4, 8, 12, 15\]\.includes\(n\) \? n : 8/,'padrao 8 total');
+assert.match(room,/n === 12 \? 3 : n === 15 \? 5/,'nivel libera 12 Lv3 15 Lv5');
+assert.match(room,/w-\[64px\] shrink-0/,'foto preenche cadeira 64');
+assert.match(room,/Plateia •/,'visitantes preservados');
+assert.match(room,/toggleCinema/,'Cinema preservado');
 
 // 8b. Cinema 2x2: foto no MESMO diâmetro da cadeira comum (74px),
 // card com pt-8 para ornamento de cima (até ~27px) e mute dentro
@@ -232,7 +190,7 @@ assert.strictEqual((390 - 60) / 2, 165, 'coluna Cinema em 390');
 assert.strictEqual((360 - 60) / 2, 150, 'coluna Cinema em 360');
 assert.ok((150 - 74) / 2 > 31.4, 'ornamento mais largo cabe dentro do card em 360');
 // Cadeira vazia quadrada no diâmetro da foto (comum, dono, Cinema).
-assert.match(room, /relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 \$\{cinemaMode && seat !== 0 \? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 \? 'w-full' : 'w-\[74px\] shrink-0'\}/, 'vazia aspect-square no diâmetro da foto (74 comum/Cinema, 92 dono)');
+assert.match(room, /relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 \$\{cinemaMode && seat !== 0 \? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 \? 'w-full' : 'w-\[64px\] shrink-0'\}/, 'vazia aspect-square no diâmetro da foto');
 
 // 9. Estado do microfone no aria-label do botão (aria-label em span
 // é ignorado por leitor de tela); badge visual vira aria-hidden.

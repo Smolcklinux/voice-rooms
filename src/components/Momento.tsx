@@ -835,11 +835,16 @@ function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): 
     (b.items[b.items.length - 1]?.at ?? 0) - (a.items[a.items.length - 1]?.at ?? 0));
 }
 
-function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true }: {
-  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void; cloudOk?: boolean;
+function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true, loading = false }: {
+  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void; cloudOk?: boolean; loading?: boolean;
 }) {
   return (
-    <div className="mom-no-scrollbar -mx-4 overflow-x-auto px-4" aria-label="Stories de hoje">
+    <section aria-label="Stories de hoje" data-testid="stories-hoje">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <h2 className="text-base font-bold text-paper">Stories de hoje</h2>
+        <span className="text-xs text-faint">somem em 24h</span>
+      </div>
+    <div className="mom-no-scrollbar -mx-4 overflow-x-auto px-4">
       <div className="flex gap-3.5">
         <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95" aria-label="Publicar só hoje (story de 24h)">
           <span className="relative">
@@ -848,7 +853,7 @@ function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true }: {
               <Icon name="plus" size={15} />
             </span>
           </span>
-          <span className="w-full truncate text-center text-[11px] font-medium text-mist">Só hoje</span>
+          <span className="w-full truncate text-center text-[11px] font-semibold text-paper">Seu story</span>
         </button>
         {groups.map((g) => (
           <button key={g.uid} onClick={() => onOpen(g)} data-testid={`story-${g.uid}`}
@@ -868,13 +873,25 @@ function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true }: {
             </span>
           </button>
         ))}
-        {groups.length === 0 && (
-          <p className="flex items-center text-sm text-faint">
-            {cloudOk ? 'Nenhum story hoje. Toque em Só hoje para publicar o primeiro.' : 'Sem conexão para carregar os stories agora.'}
-          </p>
+        {groups.length === 0 && !loading && (
+          <div className="flex min-w-[240px] flex-1 items-center gap-3 rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="stories-vazio">
+            <Pet size={44} petId={profile.petId} />
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-paper">{cloudOk ? 'Nenhum story ainda hoje' : 'Sem conexão para os stories'}</p>
+              <p className="text-xs text-faint">{cloudOk ? 'Publique foto, vídeo ou texto. Some em 24h.' : 'Tente de novo em instantes.'}</p>
+              {cloudOk && (
+                <div className="mt-1.5 flex flex-wrap gap-1.5">
+                  {(['Foto', 'Vídeo', 'Texto'] as const).map((label) => (
+                    <button key={label} data-testid={`story-add-${label.toLowerCase()}`} onClick={onAdd} className="min-h-[44px] rounded-full bg-brand px-3 text-xs font-semibold text-paper active:scale-95">{label}</button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </div>
+    </section>
   );
 }
 
@@ -1371,6 +1388,10 @@ export default function Momento({
   const openComposer = (dest: Destino) => {
     setDestino(dest);
     setComposing(true);
+    window.setTimeout(() => {
+      document.querySelector('[data-testid="momento-compositor"]')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      document.querySelector<HTMLTextAreaElement>('[data-testid="momento-text"]')?.focus({ preventScroll: true });
+    }, 60);
   };
 
   const publish = async () => {
@@ -1575,7 +1596,7 @@ export default function Momento({
       </header>
 
       <main className="mx-auto max-w-3xl space-y-3 px-4 pt-3">
-        <StoriesRow profile={profile} groups={storyGroups} cloudOk={feedCloudOk} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
+        <StoriesRow profile={profile} groups={storyGroups} cloudOk={feedCloudOk} loading={loading} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
 
         {!hostDismissed && !loading && (
           <section className="rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião"><div className="flex items-center gap-3">
@@ -1627,9 +1648,9 @@ export default function Momento({
             </div>
             <textarea
               value={text}
-              onChange={(e) => setText(e.target.value.slice(0, 500))}
+              onChange={(e) => setText(e.target.value.slice(0, destino === 'hoje' ? 200 : 500))}
               rows={3}
-              maxLength={500}
+              maxLength={destino === 'hoje' ? 200 : 500}
               placeholder="O que está acontecendo?"
               data-testid="momento-text"
               className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
@@ -1688,7 +1709,7 @@ export default function Momento({
                 </button>
               )}
               {!cloudConfigured && <span className="text-xs text-faint">Foto, vídeo e voz precisam do envio de mídia configurado.</span>}
-              <span className="flex-1 text-right text-xs text-faint">{text.length}/500</span>
+              <span className="flex-1 text-right text-xs text-faint">{text.length}/{destino === 'hoje' ? 200 : 500}</span>
               <button
                 onClick={() => void publish()}
                 disabled={publishing || (!text.trim() && !file)}
