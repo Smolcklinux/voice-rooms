@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Gender, Profile } from '../lib/types';
 import { avatarInitial } from '../lib/types';
 import { ageFromBirthDate } from '../lib/personality';
@@ -43,7 +43,10 @@ export default function CompleteProfile({
   onLogout,
 }: {
   profile: Profile;
-  onComplete: (next: Profile) => void;
+  /** Salva e sincroniza; devolve mensagem de erro específica para
+   * ficar nesta tela (dados preservados) ou null quando a nuvem
+   * confirmou. Cadastro recusado nunca entra fingindo sucesso. */
+  onComplete: (next: Profile) => Promise<string | null>;
   /** Saída da tela (conta Google errada/menor): App passa o logout. */
   onLogout?: () => void;
   /** Conta nova ainda sem aceite registrado: checkbox obrigatório aqui. */
@@ -67,6 +70,8 @@ export default function CompleteProfile({
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const photo = usePhotoUpload(profile.avatarUrl);
+  // foto escolhida limpa o erro velho de 'falta foto' (teste real)
+  useEffect(() => { if (photo.hasPhoto) setError(''); }, [photo.hasPhoto]);
   const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic();
 
   const genderLocked = Boolean(profile.gender);
@@ -126,7 +131,7 @@ export default function CompleteProfile({
     if (requireTermsAcceptance) onAcceptTerms?.();
     // Gênero já escolhido no cadastro nunca muda aqui, mesmo que o
     // estado local tenha sido alterado de alguma forma.
-    onComplete({
+    const failure = await onComplete({
       ...profile,
       name: nm,
       avatar: avatarInitial(nm),
@@ -137,7 +142,9 @@ export default function CompleteProfile({
       hideAge,
       bio: bio.trim().slice(0, 140) || undefined,
       avatarUrl: photoUrl,
-    });
+    }).catch(() => 'Não consegui concluir o cadastro agora. Confira a conexão e toque em salvar de novo — seus dados continuam aqui.');
+    setBusy(false);
+    if (failure) setError(failure);
   };
 
   return (

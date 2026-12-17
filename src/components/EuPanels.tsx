@@ -457,7 +457,7 @@ export function StaffSealLarge({
   if (n === null || n < 1 || n > 50 || isAdmin === false) return null;
   const tier =
     n === 1
-      ? { kind: 'dono' as const, label: 'Dono do Fallou', cls: 'bg-[#3b1470] text-[#f2d492] ring-[#c9a227]/70' }
+      ? { kind: 'dono' as const, label: 'Dono do Fallou', cls: 'bg-[#3b1470] text-[#ddd6fe] ring-[#22d3ee]/70' }
       : n <= 3
         ? { kind: 'equipe' as const, label: 'Super Admin', cls: 'bg-[#4c1d95] text-[#ddd6fe] ring-[#8b5cf6]/60' }
         : {
@@ -470,9 +470,9 @@ export function StaffSealLarge({
       kind={tier.kind}
       label={tier.label}
       aria={`${tier.label} verificado`}
-      size={20}
+      size={n === 1 ? 30 : n <= 3 ? 24 : 20}
       labelClassName={tier.cls}
-      className={className}
+      className={`em-selo-palco ${className}`}
     />
   );
 }

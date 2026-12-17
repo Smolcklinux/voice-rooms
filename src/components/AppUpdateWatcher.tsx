@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { Icon } from './icons';
 import {
-  appliedSignature,
   autoReloadAllowed,
+  clearDivergentAppliedSignature,
+  confirmBootSignature,
   currentAssetSignature,
   fetchPublishedSignature,
-  markAutoReload,
+  recordUpdateAttempt,
   shouldNotifyUpdate,
 } from '../lib/appUpdate';
 
@@ -13,8 +14,12 @@ import {
  * Vigia de versão nova (Gabriel, 2026-12-14: "todas as vezes que
  * atualizar é para todos").
  *
- * - Confere a versão publicada ao abrir, a cada 5 minutos e sempre
- *   que a pessoa volta para o app (visibility/focus/online).
+ * - Confere a versão publicada ~3s após abrir, a cada 5 minutos e
+ *   sempre que a pessoa volta para o app (visibility/focus/online
+ *   e pageshow de página restaurada do bfcache).
+ * - "Applied" só é gravado quando a checagem confirma que a versão
+ *   rodando é a publicada; tentativa de atualizar grava só o
+ *   registro de tentativas, com teto anti-loop para o automático.
  * - Versão nova e a pessoa fora de sala/chamada e sem digitar:
  *   avisa e atualiza sozinho em poucos segundos.
  * - Dentro da sala ou em chamada: só avisa, com botão "Atualizar
@@ -34,6 +39,10 @@ export default function AppUpdateWatcher() {
   }, []);
   const [newSignature, setNewSignature] = useState('');
   const [countdown, setCountdown] = useState(0);
+  // Cada checagem que confirma versão nova rearma a contagem, mesmo
+  // com a mesma assinatura: é o que destrava quem estava digitando
+  // ou com o teto de tentativas vencido, sem esperar trocar de tela.
+  const [checkTick, setCheckTick] = useState(0);
   const blockedRef = useRef(blocked);
   blockedRef.current = blocked;
   const signatureRef = useRef(newSignature);
@@ -47,15 +56,20 @@ export default function AppUpdateWatcher() {
     return el.isContentEditable;
   };
 
-  // Atualizar é uma vez só por versão: trava de clique duplo,
-  // guarda a versão aplicada antes de sair (ela nunca avisa de
-  // novo) e navega furando o cache do HTML — recarregar simples
-  // podia voltar o index.html velho e o banner junto (loop).
+  // Atualizar: trava de clique duplo e navega furando o cache do
+  // HTML — recarregar simples podia voltar o index.html velho e o
+  // banner junto (loop). NÃO marca applied aqui: applied só nasce
+  // no boot confirmado (confirmBootSignature). Antes do reload só
+  // registra a tentativa, que alimenta o teto anti-loop do
+  // automático; se o reload servir HTML velho, a próxima checagem
+  // avisa de novo em vez de silenciar a versão para sempre.
+  // Toque manual ignora o teto — quem tocou quer atualizar.
   const applyingRef = useRef(false);
-  const applyUpdate = (signature: string) => {
+  const applyUpdate = (signature: string, manual = false) => {
     if (applyingRef.current || !signature) return;
+    if (!manual && !autoReloadAllowed(signature)) return;
     applyingRef.current = true;
-    markAutoReload(signature);
+    recordUpdateAttempt(signature);
     const url = new URL(window.location.href);
     url.searchParams.set('fallou-versao', String(Date.now()));
     window.location.replace(url.toString());
@@ -80,27 +94,50 @@ export default function AppUpdateWatcher() {
     const check = async () => {
       const published = await fetchPublishedSignature();
       if (!alive || !published) return;
-      // Mesma versão rodando, ou versão já aplicada uma vez neste
-      // aparelho: nada de banner — e limpa um banner antigo se a
-      // publicada voltou a ser a que está rodando.
-      if (!shouldNotifyUpdate(current, published, appliedSignature())) {
+      // Boot confirmado: a versão rodando É a publicada. Só aqui
+      // nasce o "applied" (e zeram as tentativas). Sem banner — e
+      // limpa um banner antigo se a publicada voltou a ser a que
+      // está rodando.
+      if (confirmBootSignature(current, published)) {
+        if (signatureRef.current) setNewSignature('');
+        return;
+      }
+      // Publicada != rodando: o boot não confirmou a publicada.
+      // Limpa "applied" divergente (inclui aparelho envenenado pelo
+      // código antigo, applied == publicada != rodando) para ele
+      // não silenciar esta versão; o teto de tentativas é quem
+      // segura o loop de reloads automáticos depois da limpeza.
+      clearDivergentAppliedSignature(current);
+      if (!shouldNotifyUpdate(current, published)) {
         if (signatureRef.current) setNewSignature('');
         return;
       }
       if (published !== signatureRef.current) setNewSignature(published);
-      // Ninguém olhando: atualiza já, sem incomodar ninguém.
+      setCheckTick((t) => t + 1);
+      // Ninguém olhando: atualiza já, sem incomodar ninguém
+      // (respeitando o teto anti-loop de tentativas).
       if (document.visibilityState === 'hidden' && autoReloadAllowed(published)) {
         applyUpdate(published);
       }
     };
-    const first = window.setTimeout(() => void check(), 15_000);
+    // Primeira checagem logo após abrir (~3s: tempo do boot
+    // assentar, sem prender quem acabou de atualizar numa versão
+    // velha por 15s a cada abertura).
+    const first = window.setTimeout(() => void check(), 3_000);
     const timer = window.setInterval(() => void check(), 5 * 60 * 1000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') void check();
     };
+    // Página restaurada do bfcache (voltar do navegador): o React
+    // não remonta e os timers podem ter ficado congelados — sem
+    // isto, a aba restaurada roda a versão velha sem nunca checar.
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) void check();
+    };
     document.addEventListener('visibilitychange', onVisible);
     window.addEventListener('focus', onVisible);
     window.addEventListener('online', onVisible);
+    window.addEventListener('pageshow', onPageShow);
     return () => {
       alive = false;
       window.clearTimeout(first);
@@ -108,6 +145,7 @@ export default function AppUpdateWatcher() {
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener('focus', onVisible);
       window.removeEventListener('online', onVisible);
+      window.removeEventListener('pageshow', onPageShow);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -119,7 +157,12 @@ export default function AppUpdateWatcher() {
       setCountdown(0);
       return;
     }
-    if (!autoReloadAllowed(newSignature)) return;
+    // Teto de tentativas estourado: nada de reload automático por
+    // agora, mas o banner fica com o botão manual — sem silêncio.
+    if (!autoReloadAllowed(newSignature)) {
+      setCountdown(0);
+      return;
+    }
     setCountdown(5);
     const tick = window.setInterval(() => {
       if (blockedRef.current || typingNow()) {
@@ -138,7 +181,7 @@ export default function AppUpdateWatcher() {
     }, 1000);
     return () => window.clearInterval(tick);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [newSignature, blocked]);
+  }, [newSignature, blocked, checkTick]);
 
   if (!newSignature) return null;
 
@@ -161,7 +204,7 @@ export default function AppUpdateWatcher() {
         </span>
       </span>
       <button
-        onClick={() => applyUpdate(newSignature)}
+        onClick={() => applyUpdate(newSignature, true)}
         className="flex shrink-0 items-center gap-1 rounded-full bg-ink px-3 py-2 text-xs font-semibold text-paper active:scale-95"
       >
         <Icon name="refresh" size={13} />

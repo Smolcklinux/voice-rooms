@@ -425,7 +425,7 @@ export default function EuTab({
       <main className="mx-auto max-w-3xl px-4 pt-5">
         {/* Casa do pet (modelo A): foto cheia com moldura em volta e
             nome abrem o perfil; pet oficial da pessoa é o anfitrião. */}
-        <section className="fallou-featured relative overflow-hidden rounded-[24px] p-4 ring-1 ring-brand/25" aria-label="Sua casa no Fallou">
+        <section className="em-casa" aria-label="Sua casa no Fallou">
           <div className="flex items-start gap-3">
             <button
               onClick={() => setPanel('profile')}
@@ -450,66 +450,68 @@ export default function EuTab({
                 className="flex min-h-11 max-w-full items-center gap-1 text-left active:scale-[0.98]"
               >
                 <span className="truncate text-xl font-bold text-paper">{profile.name}</span>
-                <AdminBadges uid={profile.uid} isAdmin={profile.isAdmin} />
                 <FallouStarBadge />
                 <Icon name="chevronLeft" size={18} className="shrink-0 rotate-180 text-faint" />
               </button>
               <p className="text-sm text-faint/80">
                 UID {profile.uid} · toque no nome/foto: seu perfil
               </p>
-              {/* Selo real grande + rótulo da faixa (só UID 1–50). */}
+              {/* Selo real ÚNICO e legível (30px dono): sem repetir o
+                  mesmo selo ao lado do nome e embaixo. */}
               <StaffSealLarge uid={profile.uid} isAdmin={profile.isAdmin} className="mt-2" />
               <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-paper">
                 {profile.country && <CountryFlag country={profile.country} size={22} />}
                 <span>{[profile.country, myPetName ? `Pet ${myPetName}` : null].filter(Boolean).join(' · ')}</span>
               </p>
             </div>
+          </div>
+
+          {/* Palco da casa: o pet oficial da pessoa, grande, é o
+              anfitrião; o balão dele diz o estado do dia. Toque no
+              palco abre o Estúdio — só o próprio pet. */}
+          <div className="em-palco">
             <button
               onClick={() => setPanel('pet-studio')}
               data-testid="eu-open-pet-studio"
               aria-label="Abrir o Estúdio do Pet, só o seu pet"
-              className="w-[84px] shrink-0 text-center active:scale-95"
+              className="em-pet-palco shrink-0 active:scale-95"
             >
-              <span className="flex justify-center"><Pet size={68} /></span>
-              <span className="mt-1 block text-[11px] font-semibold leading-tight text-[#c4b5fd]">Estúdio do Pet</span>
-              <span className="block text-[11px] leading-tight text-faint/80">só o seu pet</span>
+              <span className="em-pet-arte"><Pet size={132} /></span>
+              <span className="em-pet-estudio">Estúdio do Pet<small>só o seu pet</small></span>
             </button>
-          </div>
-
-          {/* Balão do pet ensinando o toque e o estado do dia. */}
-          <div className="relative mt-4 rounded-2xl bg-inkdeep/60 p-3.5 ring-1 ring-paper/10">
-            <span aria-hidden="true" className="absolute -top-1.5 right-12 h-3 w-3 rotate-45 bg-inkdeep/60 ring-1 ring-paper/10" />
-            <p className="relative font-semibold text-paper">Sua casa está pronta.</p>
-            <p className="relative mt-0.5 text-sm leading-relaxed text-faint/90">
-              Toque no seu nome ou na foto para abrir seu perfil e editar.
-              {checkin.claimedToday
-                ? ' Check-in de hoje já feito.'
-                : ` Check-in de hoje esperando: +${checkin.nextGold} ouros.`}
-              {myRoom ? ' Sua sala está pronta para entrar.' : ' Crie sua sala quando quiser.'}
-            </p>
+            <div className="em-balao">
+              <p className="font-semibold text-paper">Sua casa está pronta.</p>
+              <p className="mt-0.5 text-sm leading-relaxed text-faint/90">
+                Toque no seu nome ou na foto para abrir seu perfil e editar.
+                {checkin.claimedToday
+                  ? ' Check-in de hoje já feito.'
+                  : ` Check-in de hoje esperando: +${checkin.nextGold} ouros.`}
+                {myRoom ? ' Sua sala está pronta para entrar.' : ' Crie sua sala quando quiser.'}
+              </p>
+            </div>
           </div>
 
           {/* Riqueza enviou × Carisma recebeu, rotulados pela origem. */}
-          <div className="mt-3 grid grid-cols-2 gap-2.5">
-            <button onClick={() => setPanel('wealth')} className="rounded-2xl bg-inkdeep/50 p-3 text-left ring-1 ring-brand/30 active:scale-[0.99]">
+          <div className="mt-4 grid grid-cols-2 gap-2.5">
+            <button onClick={() => setPanel('wealth')} className="em-nivel em-nivel-riqueza active:scale-[0.99]">
               <span className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-[#c4b5fd]">Riqueza</span>
                 <span className="font-bold text-paper">Lv. {wealth.level}</span>
               </span>
               <span className="mt-0.5 block text-xs text-faint/90">presentes que você enviou</span>
-              <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-paper/15">
-                <span className="block h-full rounded-full bg-brand" style={{ width: `${wealth.pct}%` }} />
+              <span className="em-nivel-barra">
+                <span style={{ width: `${wealth.pct}%` }} />
               </span>
               <span className="mt-2 block text-[11px] text-faint/80">toque para ver como sobe</span>
             </button>
-            <button onClick={() => setPanel('profile')} className="rounded-2xl bg-inkdeep/50 p-3 text-left ring-1 ring-voicecyan/30 active:scale-[0.99]">
+            <button onClick={() => setPanel('profile')} className="em-nivel em-nivel-carisma active:scale-[0.99]">
               <span className="flex items-center justify-between gap-2">
                 <span className="font-semibold text-voicecyan">Carisma</span>
                 <span className="font-bold text-paper">Lv. {charisma.level}</span>
               </span>
               <span className="mt-0.5 block text-xs text-faint/90">presentes que você recebeu</span>
-              <span className="mt-2 block h-1.5 overflow-hidden rounded-full bg-paper/15">
-                <span className="block h-full rounded-full bg-voicecyan" style={{ width: `${charisma.pct}%` }} />
+              <span className="em-nivel-barra">
+                <span style={{ width: `${charisma.pct}%` }} />
               </span>
               <span className="mt-2 block text-[11px] text-faint/80">dos recebidos registrados aqui</span>
             </button>
@@ -532,7 +534,7 @@ export default function EuTab({
               key={stat.label}
               onClick={stat.onClick}
               data-testid={`eu-stat-${stat.label}`}
-              className="tab-card min-h-11 rounded-3xl px-1 py-3 active:scale-95"
+              className="em-card min-h-11 px-1 py-3 active:scale-95"
             >
               <p className="text-lg font-bold text-paper">{stat.value.toLocaleString('pt-BR')}</p>
               <p className="mt-0.5 text-[11px] font-medium leading-tight text-faint">{stat.label}</p>
@@ -541,7 +543,7 @@ export default function EuTab({
         </div>
 
         {/* Carteira resumida cheia: saldos e as três ações do painel. */}
-        <section className="tab-card mt-4 rounded-3xl p-4" aria-label="Minha carteira">
+        <section className="em-card em-card-ciano mt-4 p-4" aria-label="Minha carteira">
           <div className="flex items-center gap-3">
             <CurrencyIcon kind="crystal" size={40} animated />
             <div className="min-w-0 flex-1">
@@ -575,16 +577,16 @@ export default function EuTab({
         </section>
 
         {/* Hoje em 1 toque, com o estado real em cada cartão. */}
-        <h2 className="mt-5 text-xs font-bold uppercase tracking-wider text-faint">Hoje · 1 toque</h2>
+        <h2 className="em-secao">Hoje · 1 toque</h2>
         <div className="mt-2 grid grid-cols-3 gap-2">
-          <button onClick={() => setPanel('wallet')} className="tab-card min-h-11 rounded-3xl p-3 text-left active:scale-[0.98]">
+          <button onClick={() => setPanel('wallet')} className="em-card min-h-11 p-3 text-left active:scale-[0.98]">
             <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
               {checkin.claimedToday ? 'feito hoje' : `+${checkin.nextGold} ouros`}
             </span>
             <span className="mt-2 block font-semibold leading-tight text-paper">Check-in</span>
             <span className="mt-0.5 block text-xs leading-snug text-faint/90">Dia {checkinDay} de 7 · tarefas do dia</span>
           </button>
-          <div className="tab-card rounded-3xl p-3">
+          <div className="em-card p-3">
             <button
               onClick={() => {
                 if (myRoom) onJoinRoom(myRoom, true);
@@ -610,7 +612,7 @@ export default function EuTab({
           <button
             onClick={() => setPanel('invite-earn')}
             data-testid="eu-invite-earn-card"
-            className="tab-card min-h-11 rounded-3xl p-3 text-left active:scale-[0.98]"
+            className="em-card min-h-11 p-3 text-left active:scale-[0.98]"
           >
             <span className="inline-block rounded-full bg-voicecyan/15 px-2 py-0.5 text-[11px] font-bold text-voicecyan">
               {inviteOpened === null ? 'seu link' : `${inviteOpened} de 7 baús`}
@@ -636,7 +638,7 @@ export default function EuTab({
             <button
               key={slot.category}
               onClick={() => setPanel(slot.category === 'pet' ? 'pet-studio' : 'accessories')}
-              className="tab-card min-h-11 rounded-3xl p-2.5 text-left active:scale-[0.98]"
+              className="em-card min-h-11 p-2.5 text-left active:scale-[0.98]"
             >
               {slot.category === 'pet' ? (
                 <span className="flex h-11 items-center justify-center"><Pet size={44} /></span>
@@ -652,8 +654,8 @@ export default function EuTab({
         </div>
 
         {/* Atalhos nomeados, incluindo SVIP/Aristocracia/CP/Nível Social. */}
-        <h2 className="mt-5 text-xs font-bold uppercase tracking-wider text-faint">Atalhos</h2>
-        <div className="tab-card mt-2 grid grid-cols-4 gap-2 rounded-3xl p-3">
+        <h2 className="em-secao">Atalhos</h2>
+        <div className="em-card mt-2 grid grid-cols-4 gap-2 p-3">
           {shortcuts.map((shortcut) => (
             <button
               key={shortcut.label}
@@ -661,7 +663,7 @@ export default function EuTab({
               data-testid={shortcut.testId ?? `eu-shortcut-${shortcut.label}`}
               className="flex min-h-11 flex-col items-center gap-1.5 rounded-2xl px-1 py-3 active:scale-95"
             >
-              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-paper/10 text-mist">
+              <span className="em-atalho-icone">
                 <Icon name={shortcut.icon} size={22} />
               </span>
               <span className="text-center text-[11px] font-medium leading-tight text-paper">{shortcut.label}</span>
@@ -710,7 +712,7 @@ export default function EuTab({
           <button
             onClick={() => setPanel('family')}
             data-testid="eu-family-card"
-            className="tab-card flex min-h-11 w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
+            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
           >
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-paper">Família{family ? ` · ${family.name}` : ''}</span>
@@ -723,7 +725,7 @@ export default function EuTab({
           <button
             onClick={openCalls}
             data-testid="eu-calls-row"
-            className="tab-card flex min-h-11 w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
+            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
           >
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-paper">Chamadas e visitantes</span>
@@ -734,7 +736,7 @@ export default function EuTab({
           <button
             onClick={() => setPanel('invite')}
             data-testid="eu-invite-row"
-            className="tab-card flex min-h-11 w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
+            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
           >
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-paper">Meu convite</span>
@@ -745,7 +747,7 @@ export default function EuTab({
           <button
             onClick={() => setPanel('feedback')}
             data-testid="eu-feedback-row"
-            className="tab-card flex min-h-11 w-full items-center gap-3 rounded-3xl p-4 text-left active:scale-[0.99]"
+            className="em-card flex min-h-11 w-full items-center gap-3 p-4 text-left active:scale-[0.99]"
           >
             <span className="min-w-0 flex-1">
               <span className="block font-semibold text-paper">Perguntas e feedback</span>

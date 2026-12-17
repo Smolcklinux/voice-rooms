@@ -17,6 +17,7 @@ import {
   linkLegacyAppleAccount,
   loadPendingRegistration,
   isReservedAdminEmail,
+  RESERVED_OWNER_MESSAGE,
   loginWithEmail,
   requestPasswordReset,
   resendConfirmationEmail,
@@ -223,6 +224,8 @@ export default function AuthScreen({
   // trava o avanço para o teste do pet, mas a conta só é criada com
   // o upload confirmado (ver createAccount).
   const photo = usePhotoUpload();
+  // foto escolhida limpa o erro velho de 'falta foto' (teste real)
+  useEffect(() => { if (photo.hasPhoto) setOnboardingError(''); }, [photo.hasPhoto]);
   const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic(step === 'onboarding');
 
   // Pré-carrega o teste de personalidade e o Planeta enquanto a pessoa
@@ -356,7 +359,7 @@ export default function AuthScreen({
       return;
     }
     if (isReservedAdminEmail(em)) {
-      setEmailError('Este e-mail é do dono do app. Entre com o botão Google.');
+      setEmailError(RESERVED_OWNER_MESSAGE);
       return;
     }
     if (!beginBusy()) return;
@@ -389,7 +392,7 @@ export default function AuthScreen({
       return;
     }
     if (isReservedAdminEmail(em)) {
-      setEmailError('Este e-mail é do dono do app. Entre com o botão Google.');
+      setEmailError(RESERVED_OWNER_MESSAGE);
       return;
     }
     if (!beginBusy()) return;

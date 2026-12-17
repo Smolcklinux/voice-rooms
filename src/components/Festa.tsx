@@ -18,14 +18,12 @@ import Pet from './Pet';
 // paga esse peso (otimização do bundle, fatia B).
 const Ludo = lazy(() => import('./Ludo'));
 
-type PartyCategory = 'em-alta' | 'musica' | 'bate-papo' | 'jogos' | 'ludo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
+type PartyCategory = 'todas' | 'musica' | 'bate-papo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
 
 const PARTY_CATEGORIES: { key: PartyCategory; label: string; icon: IconName; topic?: string }[] = [
-  { key: 'em-alta', label: 'Em Alta', icon: 'flame' },
+  { key: 'todas', label: 'Todas', icon: 'users' },
   { key: 'musica', label: 'Música', icon: 'music', topic: 'Música' },
   { key: 'bate-papo', label: 'Bate-papo', icon: 'chat', topic: 'Bate-papo' },
-  { key: 'jogos', label: 'Jogos', icon: 'gamepad', topic: 'Jogos' },
-  { key: 'ludo', label: 'Ludo', icon: 'dice' },
   { key: 'cinema', label: 'Cinema', icon: 'film', topic: 'Filmes' },
   { key: 'karaoke', label: 'Karaokê', icon: 'mic', topic: 'Karaokê' },
   { key: 'namoro', label: 'Namoro', icon: 'heart', topic: 'Namoro' },
@@ -72,7 +70,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [rooms, setRooms] = useState<RoomInfo[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [category, setCategory] = useState<PartyCategory>(initialTab === 'jogos' ? 'ludo' : 'em-alta');
+  const [category, setCategory] = useState<PartyCategory>('todas');
   const [filterInterest, setFilterInterest] = useState('Todas');
   const searchRef = useRef<HTMLInputElement>(null);
   // Aba da Festa: salas por popularidade ou jogos.
@@ -553,12 +551,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   data-testid={`festa-cat-${c.key}`}
                   onClick={() => {
                     setCategory(c.key);
-                    if (c.key === 'ludo') {
-                      setPartyTab('jogos');
-                      return;
-                    }
                     setFilterInterest(c.topic ?? 'Todas');
-                    if (c.key === 'em-alta') setSortFilter('calor');
                   }}
                   className={`${filterChip(category === c.key)} flex shrink-0 items-center gap-1.5`}
                 >

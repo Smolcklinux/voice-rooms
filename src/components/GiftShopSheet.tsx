@@ -24,14 +24,16 @@ import {
   normalizeGiftSendOutcome,
   type GiftSendOutcome,
 } from '../lib/giftGuard';
+import './gift-refinado.css';
 
 /**
- * Galeria de presentes Fallou (design aprovado do Gemini, 2026-12-14):
- * abre na metade de baixo com a sala visível em cima, seletor "Para" com
- * fotos e seleção de várias pessoas, barra de nível real, abas Popular
- * (todos, mais mandados primeiro)/Exclusivo (só exclusivos)/Sorte/
- * Interação/VIP/Fã-Clube/Mochila, mini prévia silenciosa, grade de
- * 4 por linha com a foto bonita de cada presente, rodapé com saldo,
+ * Galeria de presentes Fallou (Refinado A, 2026-12-17, local):
+ * folha alta com a sala visível em cima, destinatários nas cadeiras
+ * (foto + nome, seleção de várias pessoas), barra de nível real, abas
+ * Popular (todos, mais mandados primeiro)/Exclusivo/Sorte/Interação/
+ * VIP/Fã-Clube/Mochila, prévia GRANDE fiel ao selecionar (arte sem
+ * quadrado sobre pedestal com luz, nome, descrição e preço) antes da
+ * grade de 3 por linha, rodapé com saldo,
  * Recarregar, quantidade x1/x10/x100 e Enviar. Ao enviar, a loja
  * FECHA sozinha sempre (Gabriel, 2026-12-15): presente sem vídeo
  * deixa o botão flutuante de combo na sala para mandar vários;
@@ -86,10 +88,11 @@ const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
 const QUANTITIES = [1, 10, 100];
 
 function badgeCls(badge: string): string {
-  if (badge === 'Novo') return 'bg-emerald-500 text-white';
-  if (badge === 'VIP') return 'bg-solargold text-inkdeep';
-  if (badge === 'Casal') return 'bg-pink-500 text-white';
-  if (badge === 'Lucky') return 'bg-voicecyan text-inkdeep';
+  // Acentos violeta/ciano do app (Refinado A): sem dourado/laranja.
+  if (badge === 'Novo') return 'bg-voicecyan text-inkdeep';
+  if (badge === 'VIP') return 'bg-brand text-white';
+  if (badge === 'Casal') return 'bg-violet-400 text-inkdeep';
+  if (badge === 'Lucky') return 'bg-cyan-300 text-inkdeep';
   return 'bg-panel2 text-mist';
 }
 
@@ -136,6 +139,28 @@ export default function GiftShopSheet({
   const canSend =
     !!gift && recipientCheck.ok && !locked && !sending &&
     (fromBag ? bagQty >= recipients : crystals >= total);
+  const recipientNames = stagePeers
+    .filter((p) => selectedIds.includes(p.peerId))
+    .map((p) => p.name);
+  const destLabel =
+    recipientNames.length === 0
+      ? 'quem você escolher'
+      : recipientNames.length === 1
+        ? recipientNames[0]
+        : `${recipientNames[0]} e mais ${recipientNames.length - 1}`;
+  // Descrição fiel da prévia grande: o que acontece na sala ao enviar,
+  // sem selo de vídeo e sem palavra de raridade.
+  const previewDesc = !gift
+    ? ''
+    : locked
+      ? `Exclusivo da Aristocracia nível ${giftLockLevel(gift)} — você está no nível ${wealthLevel}. Envie presentes para subir e desbloquear.`
+      : gift.lucky
+        ? `Voa até ${destLabel} e, no combo, o retorno cai de surpresa para você.`
+        : gift.video
+          ? `Voa até ${destLabel} e abre em tela cheia na sala, com som.`
+          : fromBag
+            ? `Da sua mochila, sem custo — voa de você até ${destLabel} com luz e impacto na cadeira.`
+            : `Voa de você até ${destLabel} com luz e impacto na cadeira.`;
 
   const shown = useMemo(() => {
     if (tab === 'mochila') {
@@ -156,7 +181,19 @@ export default function GiftShopSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, myUid, bagTotal, crystals]);
 
-  // Mini prévia silenciosa: vídeo mudo em loop nos premium.
+  // Prévia grande abre empurrando a grade: mantém o cartão selecionado
+  // visível (rolagem mínima dentro da grade, sem mexer na sala).
+  useEffect(() => {
+    if (!selectedGift) return;
+    const t = window.setTimeout(() => {
+      document
+        .querySelector(`[data-gift-card="${selectedGift}"]`)
+        ?.scrollIntoView({ block: 'nearest' });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [selectedGift]);
+
+  // Prévia grande: vídeo mudo em loop nos premium.
   useEffect(() => {
     setPreviewVideo('');
     if (!gift?.video) return;
@@ -236,12 +273,15 @@ export default function GiftShopSheet({
     // de presente grande, que continua só com o balão no topo.
     <div className="fixed inset-0 z-[66] flex items-end justify-center" role="dialog" aria-label="Galeria de presentes">
       {/* topo transparente: a sala continua visível; tocar fecha */}
-      <button className="absolute inset-x-0 top-0 h-[42dvh] cursor-default" onClick={() => { if (!sending) onClose(); }} aria-label="Fechar galeria" />
-      <div className="relative flex h-[58dvh] w-full max-w-md animate-pop-in flex-col rounded-t-[24px] bg-[#0d1220] shadow-[0_-10px_28px_rgba(0,0,0,0.5)] ring-1 ring-[var(--fallou-border)]">
+      <button className="absolute inset-x-0 top-0 h-[14dvh] cursor-default" onClick={() => { if (!sending) onClose(); }} aria-label="Fechar galeria" />
+      <div className="gift-sheet-bg relative flex h-[86dvh] w-full max-w-md animate-pop-in flex-col rounded-t-[24px] shadow-[0_-10px_28px_rgba(0,0,0,0.5)] ring-1 ring-brand/30">
         <div className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-paper/25" aria-hidden="true" />
         <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-1.5">
           <Pet size={30} />
-          <h2 className="text-[17px] font-semibold text-paper">Presentes Fallou</h2>
+          <span className="min-w-0">
+            <h2 className="text-[17px] font-semibold leading-tight text-paper">Presentes Fallou</h2>
+            <span className="block truncate text-[11px] font-medium text-mist">Popular primeiro · mais mandados na frente</span>
+          </span>
           <button
             onClick={() => { if (!sending) onClose(); }}
             disabled={sending}
@@ -252,45 +292,55 @@ export default function GiftShopSheet({
           </button>
         </div>
 
-        {/* Para: fotos + seleção de várias pessoas */}
-        <div className="shop-scroll flex shrink-0 items-center gap-2 overflow-x-auto px-4 py-1.5">
-          <span className="shrink-0 text-xs font-semibold text-mist">Para</span>
-          {stagePeers.length === 0 && (
-            <span className="text-xs font-medium text-paper">Ninguém mais na sala ainda.</span>
-          )}
-          {stagePeers.map((p) => {
-            const on = selectedIds.includes(p.peerId);
-            return (
+        {/* Para quem? Destinatários nas cadeiras: foto grande, nome e
+            "recebendo" em ciano em quem está selecionado (Refinado A). */}
+        <div className="shrink-0 px-4 pt-1.5">
+          <p className="text-xs font-bold text-paper">Para quem?</p>
+          <div className="shop-scroll flex items-start gap-2 overflow-x-auto pb-1 pt-1.5">
+            {stagePeers.length === 0 && (
+              <span className="py-3 text-xs font-medium text-paper">Ninguém mais na sala ainda.</span>
+            )}
+            {stagePeers.map((p) => {
+              const on = selectedIds.includes(p.peerId);
+              return (
+                <button
+                  key={p.peerId}
+                  onClick={() => {
+                    onToggleTarget(p.peerId);
+                  }}
+                  aria-pressed={on}
+                  aria-label={`${p.name}${on ? ', recebendo' : ''}`}
+                  className="flex w-16 shrink-0 flex-col items-center gap-0.5 active:scale-95"
+                >
+                  <span className={`relative rounded-full p-[2.5px] ${on ? 'ring-2 ring-voicecyan' : 'ring-1 ring-paper/15'}`}>
+                    <AvatarBadge name={p.name} color={p.color} size={42} fontSize={16} imageUrl={p.avatarUrl} />
+                    {on && (
+                      <span className="absolute -bottom-0.5 -right-0.5 flex h-[18px] w-[18px] items-center justify-center rounded-full bg-voicecyan text-inkdeep ring-2 ring-[#0d1220]">
+                        <Icon name="check" size={11} />
+                      </span>
+                    )}
+                  </span>
+                  <span className={`w-full truncate text-center text-xs ${on ? 'font-bold text-paper' : 'font-medium text-mist'}`}>{p.name}</span>
+                  <span className={`text-[10px] font-bold leading-none ${on ? 'text-cyan-300' : 'text-transparent'}`}>recebendo</span>
+                </button>
+              );
+            })}
+            {stagePeers.length > 1 && (
               <button
-                key={p.peerId}
                 onClick={() => {
-                  onToggleTarget(p.peerId);
+                  onSelectAllTargets();
                 }}
-                aria-pressed={on}
-                className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-xl py-1 pl-1 pr-2.5 text-xs font-medium ring-1 active:scale-95 ${
-                  on
-                    ? 'bg-solargold/15 text-paper ring-solargold'
-                    : 'bg-panel text-mist ring-[var(--fallou-border)]'
-                }`}
+                className="flex w-16 shrink-0 flex-col items-center gap-0.5 active:scale-95"
+                aria-label="Selecionar todos"
               >
-                <span className={`flex h-4 w-4 items-center justify-center rounded ${on ? 'bg-solargold text-inkdeep' : 'ring-1 ring-paper/35'}`}>
-                  {on && <Icon name="check" size={11} />}
+                <span className="flex h-[47px] w-[47px] items-center justify-center rounded-full bg-panel text-paper ring-1 ring-dashed ring-brand/60">
+                  <Icon name="plus" size={18} />
                 </span>
-                <AvatarBadge name={p.name} color={p.color} size={22} fontSize={10} imageUrl={p.avatarUrl} />
-                <span className="max-w-[92px] truncate">{p.name}</span>
+                <span className="w-full truncate text-center text-xs font-medium text-mist">Todos</span>
+                <span className="text-[10px] font-bold leading-none text-transparent">recebendo</span>
               </button>
-            );
-          })}
-          {stagePeers.length > 1 && (
-            <button
-              onClick={() => {
-                onSelectAllTargets();
-              }}
-              className="flex min-h-11 shrink-0 items-center gap-1 rounded-xl bg-panel px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
-            >
-              <Icon name="plus" size={13} /> Selecionar Todos
-            </button>
-          )}
+            )}
+          </div>
         </div>
 
         {/* barra de nível real */}
@@ -303,7 +353,7 @@ export default function GiftShopSheet({
           </span>
           <span className="h-2 min-w-8 flex-1 overflow-hidden rounded-full bg-inkdeep">
             <span
-              className="block h-full rounded-full bg-brand transition-[background-color,border-color,color,opacity,transform]"
+              className="block h-full rounded-full bg-gradient-to-r from-brand to-voicecyan transition-[background-color,border-color,color,opacity,transform]"
               style={{ width: `${level.pct}%` }}
             />
           </span>
@@ -326,32 +376,22 @@ export default function GiftShopSheet({
               {t.id === 'mochila' && <Icon name="gift" size={15} />}
               {t.label}
               {t.id === 'mochila' && bagTotal > 0 && (
-                <span className="rounded-full bg-solargold px-1.5 py-px text-[11px] font-bold text-inkdeep">{bagTotal}</span>
+                <span className="rounded-full bg-brand px-1.5 py-px text-[11px] font-bold text-white">{bagTotal}</span>
               )}
               {tab === t.id && (
-                <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-solargold" />
+                <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-gradient-to-r from-brand to-voicecyan" />
               )}
             </button>
           ))}
         </div>
 
-        {/* mini prévia silenciosa: só com presente selecionado */}
+        {/* Prévia GRANDE fiel ao selecionar, antes da grade (Refinado A):
+            arte sem quadrado sobre pedestal com luz, nome, descrição do
+            que acontece na sala e preço. Vídeo toca mudo em loop aqui;
+            o som é só no envio, em tela cheia limpa. */}
         {gift && (
-          <div className="relative mx-4 mt-2 flex h-[68px] shrink-0 animate-pop-in items-center overflow-hidden rounded-2xl bg-panel ring-1 ring-solargold/35">
-            <span className="z-10 flex items-center gap-2 px-3">
-              <Icon name="volumeOff" size={18} className="text-mist" />
-              <span>
-                <span className="block text-[13px] font-semibold leading-tight text-paper">Mini Prévia (Silenciosa)</span>
-                <span className="block text-[11px] leading-tight text-mist">
-                  {locked
-                    ? `Exclusivo da Aristocracia nível ${giftLockLevel(gift)} — você está no nível ${wealthLevel}`
-                    : gift.lucky
-                      ? 'Manda em combo e o retorno cai de surpresa'
-                      : `${gift.name} voa até quem receber`}
-                </span>
-              </span>
-            </span>
-            <span className="gift-preview-stage absolute inset-y-0 right-14 flex items-center">
+          <div className="gift-preview-card relative mx-4 mt-2 grid shrink-0 animate-pop-in grid-cols-[116px_minmax(0,1fr)] items-center gap-2 overflow-hidden rounded-[20px] py-2 pl-1 pr-3">
+            <span className="gift-pedestal h-[116px] w-[116px]">
               {gift.video && previewVideo ? (
                 <video
                   src={previewVideo}
@@ -361,7 +401,7 @@ export default function GiftShopSheet({
                   loop
                   playsInline
                   onError={() => setPreviewVideo('')}
-                  className="h-[64px] w-[64px] rounded-xl object-cover ring-1 ring-paper/20"
+                  className="gift-art-dissolve h-[110px] w-[110px] object-contain"
                   aria-label={`Prévia silenciosa de ${gift.name}`}
                 />
               ) : GIFT_ART[gift.id] && !failedArt.has(gift.id) ? (
@@ -369,20 +409,42 @@ export default function GiftShopSheet({
                   src={GIFT_ART[gift.id]}
                   alt={gift.name}
                   onError={() => markArtFailed(gift.id)}
-                  className="gift-preview-float h-[60px] w-[60px] rounded-xl object-cover"
+                  className="gift-art-dissolve gift-art-float h-[108px] w-[108px] object-contain"
                 />
               ) : (
-                <span className="gift-preview-float flex h-[60px] w-[60px] items-center justify-center rounded-xl bg-panel2">
-                  <GiftIcon icon={gift.icon} color={gift.color} size={44} />
+                <span className="gift-art-float flex h-[108px] w-[108px] items-center justify-center">
+                  <GiftIcon icon={gift.icon} color={gift.color} size={84} />
                 </span>
               )}
               <span className="gift-preview-sparkles" aria-hidden="true" />
+            </span>
+            <span className="min-w-0 py-1">
+              <span className="block truncate pr-8 text-xl font-bold leading-tight text-paper">{gift.name}</span>
+              <span className="mt-1 line-clamp-3 block text-[12.5px] font-medium leading-snug text-mist">
+                {previewDesc}
+              </span>
+              <span className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[15px] font-bold text-paper">
+                {fromBag ? (
+                  <>×{bagQty} na mochila <span className="text-xs font-semibold text-cyan-300">· sem custo</span></>
+                ) : (
+                  <>
+                    <CurrencyIcon kind="crystal" size={20} />
+                    {gift.price.toLocaleString('pt-BR')}
+                    <span className="text-xs font-semibold text-mist">cristais</span>
+                  </>
+                )}
+              </span>
+              {!gift.video && !locked && (
+                <span className="mt-1 block text-[11px] font-semibold leading-snug text-cyan-300">
+                  Combo fica na sala após enviar.
+                </span>
+              )}
             </span>
             <button
               onClick={() => {
                 setSelectedGift(null);
               }}
-              className="absolute right-1 top-1/2 z-10 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              className="absolute right-1 top-1 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
               aria-label="Fechar prévia"
             >
               <Icon name="close" size={12} />
@@ -391,13 +453,13 @@ export default function GiftShopSheet({
         )}
 
         {tab === 'sorte' && (
-          <p className="mx-4 mt-2 shrink-0 rounded-xl bg-solargold/10 px-3 py-2 text-center text-[11px] font-bold leading-relaxed text-solargoldsoft ring-1 ring-solargold/30">
+          <p className="mx-4 mt-2 shrink-0 rounded-xl bg-brand/15 px-3 py-2 text-center text-[11px] font-bold leading-relaxed text-violet-200 ring-1 ring-brand/40">
             Presentes Lucky: manda em combo e, de surpresa, cristais voltam para você
             com explosão de moedas e o pet comemorando. Retorno garantido, sem sorte.
           </p>
         )}
 
-        {/* grade 4 por linha */}
+        {/* grade 3 por linha: arte grande sem quadrado sobre pedestal */}
         <div className="shop-scroll min-h-0 flex-1 overflow-y-auto px-3 pb-2 pt-2">
           {shown.length === 0 ? (
             <div className="flex flex-col items-center gap-2 py-8 text-center">
@@ -409,13 +471,14 @@ export default function GiftShopSheet({
               </p>
             </div>
           ) : (
-            <div className="grid auto-rows-fr grid-cols-4 items-stretch gap-2">
+            <div className="grid auto-rows-fr grid-cols-3 items-stretch gap-2.5">
               {shown.map(({ def: g, bagQty: bq }) => {
                 const selected = selectedGift === g.id;
                 const isLocked = !fromBag && isGiftLocked(g, wealthLevel);
                 return (
                   <button
                     key={g.id}
+                    data-gift-card={g.id}
                     onClick={() => {
                       // Tocar de novo no mesmo presente desseleciona e a
                       // prévia some, voltando a visão limpa da loja.
@@ -424,33 +487,35 @@ export default function GiftShopSheet({
                     }}
                     aria-pressed={selected}
                     aria-label={`${g.name}, ${g.price.toLocaleString('pt-BR')} cristais${isLocked ? `, exclusivo da Aristocracia nível ${giftLockLevel(g)}` : ''}`}
-                    className={`shop-card relative px-1 pb-2 pt-1.5 ring-1 active:scale-95 ${
+                    className={`shop-card gift-shop-card relative px-1 pb-2 pt-1 ring-1 active:scale-95 ${
                       selected
-                        ? 'shop-card-selected ring-solargold'
+                        ? 'gift-shop-card-selected ring-brand'
                         : g.lucky
-                          ? 'ring-solargold/50'
+                          ? 'ring-voicecyan/50'
                           : 'ring-[var(--fallou-border)]'
                     }`}
                   >
                     {selected && (
-                      <span className="shop-check"><Icon name="check" size={12} /></span>
+                      <span className="gift-shop-check"><Icon name="check" size={12} /></span>
                     )}
                     {visibleGiftBadge(g) && (
                       <span className={`shop-badge ${badgeCls(visibleGiftBadge(g) ?? '')}`}>{visibleGiftBadge(g)}</span>
                     )}
-                    {GIFT_ART[g.id] && !failedArt.has(g.id) ? (
-                      <img
-                        src={GIFT_ART[g.id]}
-                        alt={g.name}
-                        loading="lazy"
-                        onError={() => markArtFailed(g.id)}
-                        className={`h-14 w-14 rounded-xl object-cover ${isLocked ? 'opacity-55' : ''}`}
-                      />
-                    ) : (
-                      <span className={`flex h-14 w-14 items-center justify-center rounded-xl bg-panel2 ${isLocked ? 'opacity-55' : ''}`}>
-                        <GiftIcon icon={g.icon} color={g.color} size={40} />
-                      </span>
-                    )}
+                    <span className="gift-pedestal h-[84px] w-full">
+                      {GIFT_ART[g.id] && !failedArt.has(g.id) ? (
+                        <img
+                          src={GIFT_ART[g.id]}
+                          alt={g.name}
+                          loading="lazy"
+                          onError={() => markArtFailed(g.id)}
+                          className={`gift-art-dissolve h-[80px] w-[80px] object-contain ${isLocked ? 'opacity-55' : ''}`}
+                        />
+                      ) : (
+                        <span className={`flex h-[80px] w-[80px] items-center justify-center ${isLocked ? 'opacity-55' : ''}`}>
+                          <GiftIcon icon={g.icon} color={g.color} size={56} />
+                        </span>
+                      )}
+                    </span>
                     <span className="shop-name mt-1 line-clamp-2 flex min-h-[28px] w-full items-start justify-center">
                       {g.name}
                     </span>
@@ -458,7 +523,7 @@ export default function GiftShopSheet({
                       {fromBag ? (
                         <>×{bq} na mochila</>
                       ) : isLocked ? (
-                        <span className="flex items-center gap-1 text-[11px] font-semibold text-amber-300">
+                        <span className="flex items-center gap-1 text-[11px] font-semibold text-cyan-300">
                           <Icon name="lock" size={11} /> Lv.{giftLockLevel(g)}+
                         </span>
                       ) : (
@@ -495,7 +560,7 @@ export default function GiftShopSheet({
             {crystals.toLocaleString('pt-BR')}
             <span className="text-[11px] font-semibold text-faint">Cristais</span>
           </span>
-          <button onClick={onRecharge} className="flex min-h-11 items-center gap-0.5 px-1 text-sm font-medium text-solargoldsoft active:scale-95">
+          <button onClick={onRecharge} className="flex min-h-11 items-center gap-0.5 rounded-full bg-brand px-3.5 text-sm font-bold text-white active:scale-95">
             Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />
           </button>
           {!fromBag && (
@@ -522,7 +587,7 @@ export default function GiftShopSheet({
             // trava de nível, mochila, ninguém escolhido) em vez de
             // um botão cinza mudo no celular.
             disabled={!gift || sending}
-            className={`min-h-11 rounded-2xl bg-brand px-6 py-2.5 text-[15px] font-semibold text-white active:scale-95 disabled:opacity-40 ${canSend ? '' : 'opacity-70'}`}
+            className={`min-h-11 flex-1 rounded-full bg-gradient-to-r from-branddeep to-brand px-6 py-2.5 text-[15px] font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.45)] active:scale-95 disabled:opacity-40 sm:flex-none ${canSend ? '' : 'opacity-70'}`}
           >
             {sending ? 'Enviando…' : 'Enviar'}
           </button>

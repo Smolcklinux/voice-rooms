@@ -14,6 +14,7 @@ import type { CSSProperties } from 'react';
 import { useEffect } from 'react';
 import { GIFT_CATALOG } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
+import './gift-refinado.css';
 
 export interface GiftFlyItem {
   id: number;
@@ -64,7 +65,7 @@ export default function GiftFly({ fly, onDone }: { fly: GiftFlyItem; onDone: (id
           src={GIFT_ART[def.id]}
           alt=""
           draggable={false}
-          className="h-14 w-14 rounded-2xl object-cover shadow-[0_0_22px_rgba(251,191,36,0.8)] ring-1 ring-solargold/70"
+          className="gift-art-dissolve h-16 w-16 object-contain drop-shadow-[0_0_18px_rgba(139,92,246,0.85)]"
         />
         <span className="fx-gift-fly-sparkles" aria-hidden="true" />
       </div>

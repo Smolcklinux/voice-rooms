@@ -59,7 +59,8 @@ import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import { DmBlockedBanner, DmCallButton, DmSafetyMenuButton } from './DmCallBlock';
-import { DmOwnerAntiImitationCard } from './DmGiftOwner';
+import { DmGiftSceneCard, DmOwnerAntiImitationCard } from './DmGiftOwner';
+import { canonicalUid } from '../lib/staff';
 import { isDmPeerBlocked } from '../lib/dmCallBlock';
 import { PET_IMAGES } from '../assets/pets';
 import Pet from './Pet';
@@ -125,15 +126,16 @@ function clockTime(at: number): string {
  * nome (OfficialBadge), para canal não virar medalha ambulante. */
 const OFFICIAL_PET_AVATAR = PET_IMAGES.carismatico;
 
-/** Selo legível por faixa (correção do combinado A: 14px era borrão):
- * dono no teto do SealBadge (20px), equipe/staff um degrau acima do
- * antigo. A etiqueta de cargo (texto) acompanha sempre — quem lê o
- * cargo é selo + etiqueta juntos, nunca só a arte pequena.
- * INTEGRAÇÃO (dev presente/selo dono): selo maior que 20px e a cor da
- * etiqueta do dono (hoje dourada em AdminBadge) são do componente
- * deles; aqui só pedimos o tamanho — sem dourado novo neste arquivo. */
-function sealSizeForUid(uid: string): number {
-  return uid === '1' ? 20 : 18;
+/** Selo legível por faixa (combinado A): dono 30px na lista e 24px
+ * no cabeçalho da conversa, equipe 22px, staff 19px — arte real do
+ * Gemini com etiqueta de cargo, um selo só por pessoa. Deriva do UID
+ * canônico (nunca de nome/foto): "01"/"1e1" não viram dono. */
+function sealSizeForUid(uid: string, place: 'list' | 'header' = 'list'): number {
+  const n = canonicalUid(uid);
+  if (n === 1) return place === 'header' ? 24 : 30;
+  if (n !== null && n >= 2 && n <= 3) return 22;
+  if (n !== null && n >= 4 && n <= 50) return 19;
+  return 18;
 }
 
 /** Conexão real do aparelho (offline honesto do combinado A): sem
@@ -497,10 +499,27 @@ export default function Mensagem({
   return (
     <div className="tab-shell min-h-full pb-28">
       <header className="tab-header">
-        <div className="mx-auto flex max-w-3xl items-start justify-between gap-3 px-4 py-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold leading-tight text-paper">Mensagens</h1>
-            <p className="text-xs text-faint/60">Suas conversas e avisos do app</p>
+        <div className="em-msg-topo mx-auto max-w-3xl px-4 py-2.5">
+          <h1 className="em-msg-titulo">Mensagens</h1>
+          {/* Filtro compacto (combinado A): sem fileira de abas
+              gastando altura, sem perder Amigos/Oficial. */}
+          <div className="em-filtro" role="group" aria-label="Filtrar conversas">
+            {(
+              [
+                { id: 'all', label: 'Todas' },
+                { id: 'friends', label: 'Amigos' },
+                { id: 'official', label: 'Oficial' },
+              ] as { id: Tab; label: string }[]
+            ).map((t) => (
+              <button
+                key={t.id}
+                onClick={() => setTab(t.id)}
+                data-testid={`msg-tab-${t.id}`}
+                aria-pressed={tab === t.id}
+              >
+                {t.label}
+              </button>
+            ))}
           </div>
           <button
             onClick={() => setShowDeleteConfirm(true)}
@@ -510,26 +529,6 @@ export default function Mensagem({
           >
             <Icon name="trash" size={20} />
           </button>
-        </div>
-        <div className="ux-snap-x mx-auto flex max-w-3xl gap-1 overflow-x-auto px-4 pb-3">
-          {(
-            [
-              { id: 'all', label: 'Todas' },
-              { id: 'friends', label: 'Amigos' },
-              { id: 'official', label: 'Oficial' },
-            ] as { id: Tab; label: string }[]
-          ).map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              data-testid={`msg-tab-${t.id}`}
-              className={`min-h-11 rounded-full px-4 py-2 text-sm font-medium active:scale-95 ${
-                tab === t.id ? 'bg-paper/15 text-paper ring-1 ring-paper/30' : 'text-faint/70'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
         </div>
       </header>
 
@@ -671,8 +670,10 @@ export default function Mensagem({
                   ? // Cartão de canal fixo no topo (combinado A): alfinete +
                     // FIXO + pet institucional de foto; selo oficial só
                     // pequeno como etiqueta ao lado do nome, nunca avatar.
-                    'mb-2 flex w-full items-center gap-3 rounded-3xl bg-gradient-to-br from-brand/25 via-panel to-voicecyan/10 px-3 py-3 ring-1 ring-brand/50'
-                  : 'tab-row flex w-full items-center gap-3 rounded-2xl px-2 py-3'
+                    'em-oficial-card mb-2 flex w-full items-center gap-3 px-3 py-3'
+                  : isOwner
+                    ? 'em-thread-dono mb-1 flex w-full items-center gap-3 px-3 py-3'
+                    : 'em-thread-row flex w-full items-center gap-3 px-2 py-3'
               }
             >
               <button
@@ -855,6 +856,7 @@ function ThreadView({
   const [uploadingVoice, setUploadingVoice] = useState(false);
   const [voiceActive, setVoiceActive] = useState(false);
   const [showStickers, setShowStickers] = useState(false);
+  const [showGift, setShowGift] = useState(false);
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
   const [peerBlocked, setPeerBlocked] = useState(() => thread.kind === 'dm' && thread.contact ? isDmPeerBlocked(thread.contact.uid) : false);
@@ -862,6 +864,7 @@ function ThreadView({
   const [ownerCardDismissed, setOwnerCardDismissed] = useState(false);
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'conversa');
   useBackClose(showStickers, () => setShowStickers(false), BACK_PRIORITY.sheet, 'figurinhas');
+  useBackClose(showGift, () => setShowGift(false), BACK_PRIORITY.sheet, 'presente-privado');
   useBackClose(showDeleteOneConfirm, () => setShowDeleteOneConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversa');
   const [deletingOne, setDeletingOne] = useState(false);
   const [deleteToast, showDeleteToast] = useToast();
@@ -1306,7 +1309,7 @@ function ThreadView({
                     : thread.title}
                 </span>
                 {thread.kind === 'dm' && thread.contact && (
-                  <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={sealSizeForUid(thread.contact.uid)} />
+                  <AdminBadges uid={thread.contact.uid} isAdmin={thread.contact.isAdmin} size={sealSizeForUid(thread.contact.uid, 'header')} />
                 )}
                 {thread.kind === 'official' ? <OfficialBadge size={18} /> : thread.contact && <OfficialBadge uid={thread.contact.uid} size={18} />}
               </span>
@@ -1359,10 +1362,8 @@ function ThreadView({
             </p>
           </div>
         )}
-        {/* INTEGRAÇÃO (dev presente/selo dono): cartão anti-imitação do
-            dono e cena de presente entram aqui/no balão, usando o selo
-            grande deles; o núcleo já garante nome inteiro + selo com
-            etiqueta de cargo no cabeçalho e na lista. */}
+        {/* Cartão anti-imitação do dono (selo grande real) no topo da
+            conversa com o UID 1; nome inteiro + selo 24px no cabeçalho. */}
         {thread.kind === 'dm' && thread.contact?.uid === '1' && !ownerCardDismissed && (<div className="mb-3"><DmOwnerAntiImitationCard uid={thread.contact.uid} ownerName={thread.title} onDismiss={() => setOwnerCardDismissed(true)} /></div>)}
         {loading && <p className="py-8 text-center text-sm text-faint/70">Carregando histórico...</p>}
         {!loading && messages.length === 0 && (
@@ -1457,7 +1458,7 @@ function ThreadView({
         </button>
       )}
       {dmNotice && <p role="status" className="mx-auto w-full max-w-3xl px-4 py-2 text-center text-sm font-medium text-paper bg-panel ring-1 ring-paper/15">{dmNotice}</p>}
-      <footer className="border-t border-paper/10 bg-ink/95 pb-6">
+      <footer className="em-composer border-t border-paper/10 pb-6">
         {voiceError && (
           <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-xs text-red-300">{voiceError}</p>
         )}
@@ -1486,9 +1487,8 @@ function ThreadView({
         {/* Composer 360px (combinado A): microfone 44 + stickers 44 +
             campo flexível + enviar 48, todos sempre visíveis com o
             teclado aberto; o campo encolhe, os botões não somem.
-            INTEGRAÇÃO (dev presente/selo dono): botão de presente entra
-            nesta fileira trocando o espaço dos stickers ou ao lado dele
-            mantendo 44px — sem expulsar microfone nem enviar. */}
+            Botão de presente (44px) ao lado dos stickers, sem
+            expulsar microfone nem enviar. */}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-3">
           {thread.kind === 'dm' && peerBlocked && thread.contact ? (
             <DmBlockedBanner myUid={profile.uid} peer={thread.contact} onBlockedChange={setPeerBlocked} onNotice={setDmNotice} />
@@ -1506,6 +1506,20 @@ function ThreadView({
               )}
               {!voiceActive && (
                 <>
+                  {/* Presente no privado: botão honesto. Ainda não há
+                      débito de cristal no servidor para presente fora
+                      de sala (gift_send_server exige sala), então a
+                      folha mostra a prévia da cena e diz isso — sem
+                      fingir envio nem cobrar nada. */}
+                  <button
+                    onClick={() => setShowGift(true)}
+                    data-testid="dm-gift-btn"
+                    aria-expanded={showGift}
+                    aria-label="Presente nesta conversa"
+                    className="em-presente-btn active:scale-90"
+                  >
+                    <Icon name="gift" size={20} />
+                  </button>
                   <input
                     value={text}
                     onChange={(e) => setText(e.target.value.slice(0, 500))}
@@ -1566,6 +1580,43 @@ function ThreadView({
         </div>
       </footer>
 
+      {showGift && thread.kind === 'dm' && thread.contact && (
+        <div className="fixed inset-0 z-[60] flex items-end justify-center bg-black/60" onClick={() => setShowGift(false)}>
+          <div
+            role="dialog"
+            aria-label="Presente nesta conversa"
+            data-testid="dm-gift-sheet"
+            className="em-presente-folha max-h-[88dvh] w-full max-w-lg overflow-y-auto overscroll-contain p-4 pb-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <p className="text-base font-semibold text-paper">Presente para {displayName(thread.contact.uid, thread.title)}</p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/90">
+              Ainda não dá para enviar presente no privado: o débito de
+              cristais no servidor hoje só existe dentro da sala de voz.
+              Nada é cobrado aqui. Esta é a prévia de como a cena vai
+              aparecer nesta conversa quando o envio no privado abrir.
+            </p>
+            <div className="mt-3 flex justify-center">
+              <DmGiftSceneCard
+                giftId="pet-cake"
+                senderName={profile.name}
+                recipientName={displayName(thread.contact.uid, thread.title)}
+                direction="sent"
+                autoPlay={false}
+              />
+            </div>
+            <p className="mt-3 text-center text-xs leading-relaxed text-faint/70">
+              Prévia da cena — nenhum presente foi enviado e nenhum cristal saiu da sua carteira.
+            </p>
+            <button
+              onClick={() => setShowGift(false)}
+              className="mt-4 min-h-11 w-full rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+            >
+              Entendi
+            </button>
+          </div>
+        </div>
+      )}
       {deleteToast && (
         <p role="status" className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl bg-inkdeep/95 px-4 py-3 text-center text-sm font-medium text-paper shadow-xl ring-1 ring-red-400/50">
           {deleteToast}
