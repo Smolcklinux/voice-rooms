@@ -3296,12 +3296,11 @@ export function isCompleteCloudProfile(c: CloudContact, rawAge?: number): boolea
   // Administração (1-50, dono incluído) nunca some das listas por
   // campo antigo faltando; o nome real continua exigido acima.
   if (uidNum >= 1 && uidNum <= 50) return true;
-  if (!c.gender) return false;
-  const age = rawAge ?? c.age;
-  if (age == null || age < 18) return false;
-  if (!c.petId) return false;
-  if (!c.termsAcceptedAt) return false;
-  return true;
+  // Conta real não some do Planeta por campo secundário que não
+  // sincronizou (idade/termos): nome real + pet ou gênero já prova
+  // cadastro feito. Rascunho Google sem nada continua fora.
+  void rawAge;
+  return Boolean(c.petId || c.gender);
 }
 
 /** Pode aparecer para outros usuários (listas públicas). Sem o dado de

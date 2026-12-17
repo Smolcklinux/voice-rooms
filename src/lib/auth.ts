@@ -289,7 +289,15 @@ export async function linkAuthIdDetailed(uid: string): Promise<VerifiedSessionRe
   if (!sb) return { ok: false, code: 'not-configured', message: AUTH_MESSAGES['not-configured'] };
   try {
     const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
-    if (error) return { ok: false, code: 'link-failed', message: AUTH_MESSAGES['link-failed'] };
+    if (error) {
+      // Sessão antiga vinculada (reset/recriação): sair e entrar de
+      // novo NÃO resolve — a migração 080 relinca pelo e-mail
+      // confirmado igual. Mensagem honesta, sem loop.
+      if (/já vinculado a outra sessão/i.test(error.message ?? '')) {
+        return { ok: false, code: 'link-failed', message: 'Sua conta ainda está vinculada a uma sessão antiga. O vínculo novo entra na próxima atualização do servidor; você continua usando o app normalmente.' };
+      }
+      return { ok: false, code: 'link-failed', message: AUTH_MESSAGES['link-failed'] };
+    }
     return { ok: true };
   } catch {
     return { ok: false, code: 'network', message: AUTH_MESSAGES.network };

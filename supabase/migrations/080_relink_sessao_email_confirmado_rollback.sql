@@ -1,0 +1,2 @@
+-- Rollback 080: volta ao comportamento da 028 (não relinca).
+-- Reaplicar supabase/migrations/028_auth_link.sql.
