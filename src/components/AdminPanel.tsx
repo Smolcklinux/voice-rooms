@@ -20,6 +20,9 @@ import {
   restoreMomentOnCloud,
   grantWelcomeReward,
   searchUsersForPanel,
+  diagnoseAccountLink,
+  repairAccountLink,
+  type AccountLinkDiagnosis,
   getAdminUserSnapshots,
   listAdminAudit,
   recordAdminAction,
@@ -68,7 +71,7 @@ import { safeImageUrl } from '../lib/wireGuard';
 import AdminFeedbackQueue from './AdminFeedbackQueue';
 import '../admin-panel.css';
 
-type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
+type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link';
 type PanelView = 'today' | 'reports' | 'feedback' | 'send' | 'people' | 'log' | 'announce';
 type SearchMode = 'id' | 'name' | 'email' | 'recent';
 type SendKind = 'frame' | 'crystals';
@@ -178,6 +181,7 @@ const FULL_TABS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'promote', label: 'Trocar ID', icon: 'crown' },
   { id: 'panel', label: 'Tirar painel', icon: 'shield' },
   { id: 'room', label: 'Sala do usuário', icon: 'home' },
+  { id: 'link', label: 'Vínculo', icon: 'shield' },
 ];
 
 /** Painel limitado da staff (UID 4–50): SÓ foto e momentos, nada além. */
@@ -195,6 +199,7 @@ const SECTION_META: Record<Section, { title: string; desc: string }> = {
   promote: { title: 'Trocar ID', desc: 'Promova o usuário para um ID administrativo livre.' },
   panel: { title: 'Tirar painel', desc: 'Controle o acesso dos ADMs ao painel /pn.' },
   room: { title: 'Sala do usuário', desc: 'ID numérico permanente da sala, banir só a sala e reset.' },
+  link: { title: 'Vínculo da conta', desc: 'Identificar sessão, UID e e-mail e reparar sem deletar nem resetar.' },
 };
 
 /**
@@ -296,7 +301,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [reportProof, setReportProof] = useState<MomentPost | null>(null);
   const [audit, setAudit] = useState<AdminAuditEntry[] | null>(null);
   const [auditError, setAuditError] = useState('');
-  const [annKind, setAnnKind] = useState<AnnouncementKind>('maintenance');
+  const [annKind, setAnnKind] = useState<AnnouncementKind>('general');
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
   const [annScheduled, setAnnScheduled] = useState(false);
@@ -306,6 +311,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [announcements, setAnnouncements] = useState<GlobalAnnouncement[] | null>(null);
   const [announcementsError, setAnnouncementsError] = useState('');
   const [confirmCancelAnn, setConfirmCancelAnn] = useState('');
+  const [linkDiagnosis, setLinkDiagnosis] = useState<AccountLinkDiagnosis | null>(null);
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkError, setLinkError] = useState('');
+  const [linkReason, setLinkReason] = useState('Reparo de vínculo pelo painel');
+  const [confirmLinkRepair, setConfirmLinkRepair] = useState(false);
+  const [linkConfirmUid, setLinkConfirmUid] = useState('');
   const grantKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const annKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const dirtyRef = useRef(false);
@@ -425,7 +436,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     // ID exato mostra só aquela pessoa (nada de parecidos embaixo);
     // nome filtra pelo nome; e-mail é achado no servidor sem expor.
     let visible = found.filter((c) => c.uid !== OFFICIAL_UID);
-    if (/^\d+$/.test(q)) visible = visible.filter((c) => c.uid === q);
+    if (/^\d+$/.test(q)) visible = visible.filter((c) => c.uid.includes(q)).sort((a,b)=>Number(b.uid===q)-Number(a.uid===q));
     else if (searchMode === 'name' && q) {
       const plain = (v: string) => v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       visible = visible.filter((c) => plain(c.name).includes(plain(q)));
@@ -648,6 +659,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setSendDone('');
     setSendError('');
     setCrystalConfirm('');
+    setLinkDiagnosis(null);
+    setLinkError('');
+    setConfirmLinkRepair(false);
+    setLinkConfirmUid('');
     grantKeyRef.current = null;
   };
 
@@ -670,6 +685,53 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       return false;
     }
     return true;
+  };
+
+  const loadLinkDiagnosis = async () => {
+    const t = needTarget();
+    if (!t || linkLoading || !(await ensureAccess('full'))) return;
+    setLinkLoading(true);
+    setLinkError('');
+    setConfirmLinkRepair(false);
+    const result = await diagnoseAccountLink(t.uid, me.uid);
+    setLinkLoading(false);
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      setLinkDiagnosis(null);
+      setLinkError(result.error);
+      return;
+    }
+    setLinkDiagnosis(result.diagnosis);
+  };
+
+  const repairLink = async () => {
+    const t = needTarget();
+    if (!t || acting || me.uid !== '1' || !linkDiagnosis?.canRepair) return;
+    if (!confirmLinkRepair) {
+      setConfirmLinkRepair(true);
+      return;
+    }
+    if (!(await ensureAccess('full')) || !claimActing()) return;
+    const result = await repairAccountLink({
+      targetUid: t.uid,
+      byUid: me.uid,
+      reason: linkReason,
+      confirmUid: linkConfirmUid,
+    });
+    releaseActing();
+    setConfirmLinkRepair(false);
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      setLinkError(result.error);
+      return;
+    }
+    setLinkError('');
+    setLinkDiagnosis(result.diagnosis);
+    showNotice(
+      result.diagnosis.alreadyOk
+        ? `Vínculo de ${t.name} (UID ${t.uid}) já estava certo. Nada foi alterado.`
+        : `Vínculo de ${t.name} (UID ${t.uid}) reparado sem deletar nem resetar a conta. Está no Registro.`,
+    );
   };
 
   /** Aviso no canal oficial do destinatário (identidade Fallou Oficial).
@@ -697,8 +759,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const targetSnapshot = target ? snapshots.get(target.uid) : undefined;
   const sendBlockReason = !target
     ? 'Escolha a pessoa primeiro.'
-    : target.uid === me.uid
-      ? 'Autoenvio recusado: você não envia para si mesmo pelo painel.'
+    : target.uid === me.uid && me.uid !== '1'
+      ? 'Autoenvio é só do UID 1: UID 2 e 3 não enviam para si mesmos.'
       : target.banned
         ? 'Esta pessoa está banida: o envio fica travado até desbanir.'
         : '';
@@ -1340,7 +1402,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       <div className="mt-2 flex gap-2">
         <input
           value={query}
-          onChange={(e) => setQuery(e.target.value.slice(0, 60))}
+          onChange={(e) => { const v=e.target.value.slice(0,60); setQuery(v); setSearchMode(!v.trim()?'recent':/^\d+$/.test(v.trim())?'id':v.includes('@')?'email':'name'); }}
           placeholder={
             searchMode === 'id' ? 'Ex.: 10000018'
               : searchMode === 'email' ? 'Ex.: maria@email.com'
@@ -1385,6 +1447,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </button>
         ))}
       </div>
+      {me.uid === '1' && <button className="pn-chip mt-3" onClick={() => { void getProfileOnCloud('1',{allowIncomplete:true}).then(c=>{ if(c){pickTarget(c); setSendStep(2);} }); }}>Eu mesmo (UID 1)</button>}
       {searchState === 'loading' && results.length === 0 && (
         <p className="pn-hint mt-3">Buscando usuários...</p>
       )}
@@ -1655,12 +1718,21 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 </button>
                 <button className="pn-menu-card" onClick={() => goView('announce')} data-testid="pn-today-announce">
                   <span className="min-w-0 flex-1 text-left">
-                    <span className="block font-bold text-paper">Aviso global</span>
+                    <span className="block font-bold text-paper">Anúncios</span>
                     <span className="block text-sm text-faint/80">
-                      Manutenção programada, atividade ou aviso geral como bolha para todo o app.
+                      Anúncio geral para todo o app: manutenção, atividade ou novidade.
                     </span>
                   </span>
                   <span className="pn-badge">Enviar</span>
+                </button>
+                <button className="pn-menu-card" onClick={() => { setSection('link'); goView('people'); }} data-testid="pn-today-link">
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-paper">Vínculo da conta</span>
+                    <span className="block text-sm text-faint/80">
+                      Identificar sessão, UID e e-mail e reparar sem deletar nem resetar.
+                    </span>
+                  </span>
+                  <span className="pn-badge pn-badge-cyan">Diagnosticar</span>
                 </button>
               </>
             ) : (
@@ -2242,7 +2314,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         )}
         {view === 'announce' && access === 'full' && (
           <div className="pn-section">
-            <h1 className="pn-h1">Aviso global</h1>
+            <h1 className="pn-h1">Anúncios</h1>
             <p className="pn-lead">
               Bolha para todo o app, em qualquer tela ou sala. Com prévia, horário,
               duração e confirmação — e registro de quem enviou.
@@ -2470,6 +2542,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     setConfirmBan(false);
                     setConfirmPromote(false);
                     setConfirmPanel(false);
+                    setConfirmLinkRepair(false);
                   }}
                   className={`pn-tab ${section === s.id ? 'pn-tab-active' : ''}`}
                 >
@@ -3115,6 +3188,111 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   </>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {section === 'link' && access === 'full' && (
+          <div className="pn-card pn-section" data-testid="pn-link-section">
+            <p className="pn-hint">
+              Busque a pessoa acima, diagnostique e, se houver prova segura,
+              repare só o vínculo. Nada aqui deleta conta, reseta cadastro,
+              troca UID ou apaga dados.
+            </p>
+            {!target && (
+              <p className="pn-empty mt-4">
+                Busque por UID, nome ou e-mail e escolha a pessoa para diagnosticar.
+              </p>
+            )}
+            {target && (
+              <>
+                <div className="pn-target mt-4">
+                  <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-bold text-paper">{target.name}</span>
+                    <span className="block text-xs text-faint/70">UID {target.uid} · pet {petName(target.petId)}</span>
+                  </span>
+                </div>
+                <button
+                  onClick={() => void loadLinkDiagnosis()}
+                  disabled={linkLoading || acting}
+                  className="pn-btn-primary mt-4"
+                  data-testid="pn-link-diagnose"
+                >
+                  <Icon name="search" size={16} />
+                  {linkLoading ? 'Diagnosticando...' : 'Diagnosticar vínculo'}
+                </button>
+                {linkError && (
+                  <p className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
+                    {linkError}
+                  </p>
+                )}
+                {linkDiagnosis && linkDiagnosis.uid === target.uid && (
+                  <div className="pn-info mt-4" data-testid="pn-link-result">
+                    <p className="flex flex-wrap items-center gap-2 font-semibold text-paper">
+                      {linkDiagnosis.status === 'ok' ? 'Vínculo certo' : 'Vínculo precisa de atenção'}
+                      <span className={`pn-badge ${linkDiagnosis.status === 'ok' ? 'pn-badge-cyan' : 'pn-badge-banned'}`}>
+                        {linkDiagnosis.status}
+                      </span>
+                      {linkDiagnosis.banned && <span className="pn-badge pn-badge-banned">banido</span>}
+                      {linkDiagnosis.panelRevoked && <span className="pn-badge">painel retirado</span>}
+                    </p>
+                    <p className="mt-2 text-sm leading-relaxed text-faint/85">{linkDiagnosis.explanation}</p>
+                    <dl className="mt-3 space-y-1 text-sm leading-relaxed text-faint/80">
+                      <div>UID: <strong className="text-paper">{linkDiagnosis.uid}</strong>{linkDiagnosis.provider ? ` · entrada ${linkDiagnosis.provider}` : ''}</div>
+                      <div>E-mail do perfil: <strong className="text-paper">{linkDiagnosis.profileEmailMasked ?? 'vazio'}</strong></div>
+                      <div>Sessão gravada: <strong className="text-paper">{linkDiagnosis.authLinked ? `sim · final ${linkDiagnosis.authIdSuffix ?? '—'}` : 'não'}</strong></div>
+                      <div>E-mail da sessão gravada: <strong className="text-paper">{linkDiagnosis.linkedAuthExists ? `${linkDiagnosis.linkedAuthEmailMasked ?? 'sem e-mail'} · ${linkDiagnosis.linkedAuthConfirmed ? 'confirmado' : 'não confirmado'}` : 'sessão não existe mais'}</strong></div>
+                      <div>Login com o e-mail esperado: <strong className="text-paper">{linkDiagnosis.authMatchCount} encontrado(s), {linkDiagnosis.authConfirmedCount} confirmado(s)</strong></div>
+                      {linkDiagnosis.duplicateProfileCount > 0 && <div>Outro perfil com mesmo e-mail: <strong className="text-paper">{linkDiagnosis.duplicateProfileCount}</strong></div>}
+                      {me.uid === '1' && linkDiagnosis.authIdHolderUid && <div>Sessão presa em outro perfil: <strong className="text-paper">UID {linkDiagnosis.authIdHolderUid}</strong></div>}
+                      <div>Sua sessão agora: <strong className="text-paper">{linkDiagnosis.sessionEmailMasked ?? 'sem sessão verificada'}{linkDiagnosis.sessionAuthSuffix ? ` · final ${linkDiagnosis.sessionAuthSuffix}` : ''}</strong></div>
+                    </dl>
+                    {linkDiagnosis.repaired && (
+                      <p className="mt-3 text-sm font-semibold text-cyan-200">
+                        Reparado e conferido no servidor, sem deletar nem resetar a conta.
+                      </p>
+                    )}
+                    {linkDiagnosis.canRepair && me.uid === '1' && (
+                      <>
+                        <label className="pn-label mt-5">Motivo do reparo · vai para o Registro</label>
+                        <textarea
+                          value={linkReason}
+                          onChange={(e) => { setLinkReason(e.target.value.slice(0, 500)); setConfirmLinkRepair(false); }}
+                          rows={2}
+                          className="pn-input pn-textarea mt-2"
+                          data-testid="pn-link-reason"
+                        />
+                        <label className="pn-label mt-4">Digite o UID alvo para confirmar</label>
+                        <input
+                          value={linkConfirmUid}
+                          onChange={(e) => { setLinkConfirmUid(e.target.value.replace(/\D/g, '').slice(0, 12)); setConfirmLinkRepair(false); }}
+                          inputMode="numeric"
+                          placeholder={target.uid}
+                          className="pn-input mt-2"
+                          data-testid="pn-link-confirm-uid"
+                        />
+                        <button
+                          onClick={() => void repairLink()}
+                          disabled={acting || linkConfirmUid !== target.uid || linkReason.trim().length < 3}
+                          className="pn-btn-primary mt-4"
+                          data-testid="pn-link-repair"
+                        >
+                          <Icon name="shield" size={16} />
+                          {acting
+                            ? 'Reparando...'
+                            : confirmLinkRepair
+                              ? `Confirmar reparo do UID ${target.uid} sem deletar/resetar?`
+                              : 'Reparar vínculo com segurança'}
+                        </button>
+                      </>
+                    )}
+                    {linkDiagnosis.repairSafe && me.uid !== '1' && (
+                      <p className="pn-hint mt-3">Diagnóstico feito. O reparo é só do UID 1 dono confirmado.</p>
+                    )}
+                  </div>
+                )}
+              </>
             )}
           </div>
         )}

@@ -278,26 +278,58 @@ const AUTH_MESSAGES: Record<AuthErrorCode, string> = {
   network: 'Sem conexão para verificar sua conta agora. Confira a internet e tente de novo.',
   'not-configured': 'Login por e-mail indisponível neste momento. Tente o Google ou tente mais tarde.',
   'link-failed':
-    'Você entrou, mas não consegui vincular a sessão verificada à conta. Saia e entre de novo; se continuar, avise o suporte.',
+    'Você entrou, mas não consegui vincular esta sessão à conta. Você continua usando o app; toque em tentar sincronizar de novo e, se continuar, avise o suporte.',
   'weak-password': 'A senha precisa ter pelo menos 6 caracteres.',
   'rate-limited': 'Muitas tentativas seguidas. Espere um minuto e tente de novo.',
 };
 
-/** Vincula profiles.auth_id à sessão atual (migração 028), com erro visível. */
+/** Aviso de vínculo guardado de uma abertura anterior não pode
+ * reaparecer depois que o vínculo deu certo. */
+function clearStaleLinkNotice(): void {
+  try {
+    const notice = localStorage.getItem('fallou.reloginNotice') ?? '';
+    if (/vincular|vinculada|vínculo/i.test(notice)) {
+      localStorage.removeItem('fallou.reloginNotice');
+    }
+  } catch { /* ignora */ }
+}
+
+/** Vincula profiles.auth_id à sessão atual (migrações 028/080/082),
+ * com a causa real na tela — nunca o genérico que mandava sair e
+ * entrar de novo em loop (Gabriel, 2026-12-17: aviso também na
+ * conta dele, mesmo depois da 080). */
 export async function linkAuthIdDetailed(uid: string): Promise<VerifiedSessionResult> {
   const sb = getSupabase();
   if (!sb) return { ok: false, code: 'not-configured', message: AUTH_MESSAGES['not-configured'] };
   try {
     const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
     if (error) {
-      // Sessão antiga vinculada (reset/recriação): sair e entrar de
-      // novo NÃO resolve — a migração 080 relinca pelo e-mail
-      // confirmado igual. Mensagem honesta, sem loop.
-      if (/já vinculado a outra sessão/i.test(error.message ?? '')) {
+      const msg = error.message ?? '';
+      // Confirm email desligado no teste (082): conta comum nova do
+      // mesmo e-mail vincula sem confirmação; quem cai aqui é perfil
+      // antigo/equipe sem e-mail confirmado — sair/entrar não muda.
+      if (/não confirmado/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Esta sessão ainda não tem o e-mail confirmado, então não vinculei à conta. Você continua usando o app normalmente; o vínculo entra quando o e-mail for confirmado.' };
+      }
+      if (/não confere com o perfil/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'O e-mail desta sessão não confere com o e-mail cadastrado na conta, então não vinculei. Entre com o e-mail da conta para vincular; você continua usando o app normalmente.' };
+      }
+      // auth_id único preso em outro perfil (duplicate key da 019):
+      // a 082 solta duplicado do mesmo e-mail; outro e-mail é trava.
+      if (/já vinculada a outro perfil|profiles_auth_id|duplicate key/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Esta sessão já está vinculada a outro perfil, então não vinculei de novo. Você continua usando o app normalmente; avise o suporte se este perfil é o seu.' };
+      }
+      if (/perfil não encontrado/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Seu perfil ainda não chegou à nuvem, então a sessão não vinculou agora. Toque em tentar sincronizar de novo.' };
+      }
+      // Servidor ainda sem a 080/082: sessão antiga vinculada não
+      // resolve saindo e entrando — mensagem honesta, sem loop.
+      if (/já vinculado a outra sessão/i.test(msg)) {
         return { ok: false, code: 'link-failed', message: 'Sua conta ainda está vinculada a uma sessão antiga. O vínculo novo entra na próxima atualização do servidor; você continua usando o app normalmente.' };
       }
       return { ok: false, code: 'link-failed', message: AUTH_MESSAGES['link-failed'] };
     }
+    clearStaleLinkNotice();
     return { ok: true };
   } catch {
     return { ok: false, code: 'network', message: AUTH_MESSAGES.network };
@@ -1232,6 +1264,21 @@ async function syncSessionProfileToCloudInner(profile: Profile): Promise<Profile
             localStorage.setItem('fallou.reloginNotice', linked.message);
           } catch { /* ignora */ }
         }
+      } else if (
+        sessionEmail &&
+        (next.uid === '1' || next.provider === 'google')
+      ) {
+        // Conta Google/dono com sessão de OUTRO e-mail aberta no
+        // aparelho: antes o vínculo simplesmente não tentava e o
+        // aviso antigo voltava sem explicação. Conta de e-mail comum
+        // não avisa — sessão Google do dono aberta no mesmo navegador
+        // da equipe de teste é normal e não é erro dela.
+        try {
+          localStorage.setItem(
+            'fallou.reloginNotice',
+            'A sessão aberta neste aparelho é de outro e-mail, então não vinculei à sua conta. Entre com o Google da sua conta para vincular; você continua usando o app normalmente.',
+          );
+        } catch { /* ignora */ }
       }
     } catch {
       // vínculo tenta de novo na próxima abertura

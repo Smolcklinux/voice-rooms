@@ -147,7 +147,7 @@ function friendlyPanelError(msg: string, fallback: string): string {
   const technical =
     /supabase|migraç|postgres|postgrest|schema|relation|does not exist|permission denied|violates|duplicate key|syntax|column|table|function|rpc|sql|jwt|auth/i;
   const knownRule =
-    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens|autoenvio|imune|denúncia|aviso/i;
+    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens|autoenvio|imune|denúncia|aviso|vínculo|reparo|conflito|perfil sem e-mail|mesmo e-mail|outro perfil|login confirmado/i;
   return clean && clean.length <= 240 && !technical.test(clean) && knownRule.test(clean)
     ? clean
     : fallback;
@@ -2450,7 +2450,9 @@ export async function ensureProfile(
         .from('profiles')
         .insert({
           uid: uidNum,
-          coins: 1000,
+          // coins fora do insert: coluna fechada ao cliente (048 tirou
+          // do SELECT; PostgREST responde schema cache) e o DEFAULT
+          // 1000 do schema já nasce certo. Ouro de verdade é servidor.
           xp: 0,
           level: 1,
           // Linha nova de staff já nasce admin pela faixa do UID.
@@ -2739,9 +2741,12 @@ export async function listAllUids(): Promise<string[]> {
   }
 }
 
-/** Sincroniza ouros/XP/nível do perfil (chamado quando mudam no app).
- * A coluna na nuvem ainda se chama `coins` (sem migração de coluna), mas
- * o valor guardado nela agora é o saldo de OUROS. */
+''/** Sincroniza XP/nível do perfil (chamado quando mudam no app).
+ * Ouro NÃO sobe daqui: saldo de ouro é do servidor (054/055) e a
+ * coluna legada `coins` está fechada ao cliente — mandar coins no
+ * update/insert derruba a chamada com erro de schema cache do
+ * PostgREST (conta Trem, 2026-12-17). O parâmetro gold fica só para
+ * validação/compatibilidade da chamada. */
 export async function syncGoldXp(
   uid: string,
   gold: number,
@@ -2766,7 +2771,10 @@ export async function syncGoldXp(
   try {
     const { error } = await sb
       .from('profiles')
-      .update({ coins: gold, xp, level: levelFromXp(xp).level })
+      // coins fora do update: coluna fechada ao cliente (schema cache
+      // em produção, conta Trem 2026-12-17); ouro é saldo do servidor
+      // (054/055), aqui só XP/nível sincronizam.
+      .update({ xp, level: levelFromXp(xp).level })
       .eq('uid', Number(uid));
     if (error) {
       logDbError('ouro/XP não sincronizados', error);
@@ -2894,7 +2902,9 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       if (!existing) {
         const { error: insertError } = await sb.from('profiles').insert({
           uid: Number(profile.uid),
-          coins: 1000,
+          // coins fora do insert: coluna fechada ao cliente (048 tirou
+          // do SELECT; PostgREST responde schema cache) e o DEFAULT
+          // 1000 do schema já nasce certo. Ouro de verdade é servidor.
           xp: profile.xp ?? 0,
           level: 1,
           email: profile.email?.trim().toLowerCase() || null,
@@ -4094,6 +4104,209 @@ export async function searchUsersForPanel(query: string): Promise<CloudContact[]
     }
   } catch { /* cai para a consulta direta */ }
   return searchProfilesOnCloud(query, { includeIncomplete: true, includeBanned: true });
+}
+
+/* -------- diagnóstico/reparo de vínculo da conta (migração 083) -------- */
+
+export interface AccountLinkDiagnosis {
+  uid: string;
+  displayName?: string;
+  provider?: string;
+  profileEmailMasked?: string;
+  profileEmailPresent: boolean;
+  authLinked: boolean;
+  authIdSuffix?: string;
+  linkedAuthExists: boolean;
+  linkedAuthEmailMasked?: string;
+  linkedAuthConfirmed: boolean;
+  candidateEmailMasked?: string;
+  authMatchCount: number;
+  authConfirmedCount: number;
+  duplicateProfileCount: number;
+  authIdHolderUid?: string;
+  status: string;
+  repairAction: string;
+  repairSafe: boolean;
+  explanation: string;
+  createdAt?: number;
+  lastSeenAt?: number;
+  banned: boolean;
+  panelRevoked: boolean;
+  actorUid?: string;
+  sessionEmailMasked?: string;
+  sessionConfirmed?: boolean;
+  sessionAuthSuffix?: string;
+  canRepair: boolean;
+  repaired?: boolean;
+  alreadyOk?: boolean;
+  repairActionDone?: string;
+}
+
+type AccountLinkResult =
+  | { ok: true; diagnosis: AccountLinkDiagnosis }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+function mapAccountLinkDiagnosis(raw: unknown): AccountLinkDiagnosis | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const uid = canonicalUid(r.uid as number);
+  if (uid === null) return null;
+  const text = (v: unknown) => (typeof v === 'string' && v ? v : undefined);
+  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
+  const time = (v: unknown) =>
+    typeof v === 'string' && v ? Date.parse(v) || undefined : undefined;
+  return {
+    uid: String(uid),
+    displayName: text(r.display_name),
+    provider: text(r.provider),
+    profileEmailMasked: text(r.profile_email_masked),
+    profileEmailPresent: r.profile_email_present === true,
+    authLinked: r.auth_linked === true,
+    authIdSuffix: text(r.auth_id_suffix),
+    linkedAuthExists: r.linked_auth_exists === true,
+    linkedAuthEmailMasked: text(r.linked_auth_email_masked),
+    linkedAuthConfirmed: r.linked_auth_confirmed === true,
+    candidateEmailMasked: text(r.candidate_email_masked),
+    authMatchCount: num(r.auth_match_count),
+    authConfirmedCount: num(r.auth_confirmed_count),
+    duplicateProfileCount: num(r.duplicate_profile_count),
+    authIdHolderUid:
+      typeof r.auth_id_holder_uid === 'number' ? String(r.auth_id_holder_uid) : undefined,
+    status: text(r.status) ?? 'conflict',
+    repairAction: text(r.repair_action) ?? 'none',
+    repairSafe: r.repair_safe === true,
+    explanation:
+      text(r.explanation) ??
+      'Estado de vínculo não conclusivo. Nada foi alterado.',
+    createdAt: time(r.created_at),
+    lastSeenAt: time(r.last_seen_at),
+    banned: r.banned === true,
+    panelRevoked: r.panel_revoked === true,
+    actorUid: typeof r.actor_uid === 'number' ? String(r.actor_uid) : undefined,
+    sessionEmailMasked: text(r.session_email_masked),
+    sessionConfirmed:
+      typeof r.session_confirmed === 'boolean' ? r.session_confirmed : undefined,
+    sessionAuthSuffix: text(r.session_auth_suffix),
+    canRepair: r.can_repair === true,
+    repaired: r.repaired === true,
+    alreadyOk: r.already_ok === true,
+    repairActionDone: text(r.repair_action_done),
+  };
+}
+
+/**
+ * Identifica sessão/UID/e-mail/vínculo sem expor e-mail inteiro nem
+ * auth_id inteiro. Só painel completo verificado (servidor confere).
+ * Sem a 083, falha fechado e visível — nunca inventa diagnóstico.
+ */
+export async function diagnoseAccountLink(
+  targetUid: string,
+  byUid: string,
+): Promise<AccountLinkResult> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return {
+      ok: false,
+      error: 'Diagnóstico de vínculo é só do painel completo (UID 1, 2 ou 3).',
+    };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error: 'Falta a sessão verificada: entre com o Google para diagnosticar o vínculo.',
+    };
+  }
+  try {
+    const rpc = await sb.rpc('admin_account_link_diagnosis', {
+      p_uid: Number(targetUid),
+    });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return {
+          ok: false,
+          error: 'O diagnóstico de vínculo ainda não está ativo no servidor. Nada foi alterado.',
+        };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(
+          msg,
+          'Não consegui diagnosticar o vínculo agora. Nada foi alterado.',
+        ),
+      };
+    }
+    const diagnosis = mapAccountLinkDiagnosis(rpc.data);
+    return diagnosis
+      ? { ok: true, diagnosis }
+      : { ok: false, error: 'Diagnóstico veio incompleto do servidor. Nada foi alterado.' };
+  } catch {
+    return { ok: false, error: 'Não consegui diagnosticar o vínculo (sem rede?). Nada foi alterado.' };
+  }
+}
+
+/**
+ * Reparo seguro de vínculo: só UID 1 dono confirmado no servidor,
+ * só com prova de e-mail confirmado único. Nunca deleta/reseta
+ * conta nem troca UID; conflito volta como erro visível.
+ */
+export async function repairAccountLink(input: {
+  targetUid: string;
+  byUid: string;
+  reason: string;
+  confirmUid: string;
+}): Promise<AccountLinkResult> {
+  if (input.byUid !== '1') {
+    return { ok: false, error: 'Reparo de vínculo é só do UID 1. Nada foi alterado.' };
+  }
+  if (input.confirmUid.trim() !== input.targetUid) {
+    return { ok: false, error: 'Digite o UID alvo para confirmar o reparo. Nada foi alterado.' };
+  }
+  if (input.reason.trim().length < 3) {
+    return { ok: false, error: 'Escreva o motivo do reparo para o Registro. Nada foi alterado.' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return {
+      ok: false,
+      needsGoogle: true,
+      error: 'Falta a sessão verificada do dono: entre com o Google para reparar o vínculo.',
+    };
+  }
+  try {
+    const rpc = await sb.rpc('admin_repair_account_link', {
+      p_uid: Number(input.targetUid),
+      p_reason: input.reason.trim().slice(0, 500),
+      p_confirm_uid: Number(input.confirmUid),
+    });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return {
+          ok: false,
+          error: 'O reparo de vínculo ainda não está ativo no servidor. Nada foi alterado.',
+        };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied|dono confirmado/i.test(msg),
+        error: friendlyPanelError(
+          msg,
+          'O servidor recusou o reparo. Nada foi alterado; confira o diagnóstico.',
+        ),
+      };
+    }
+    const diagnosis = mapAccountLinkDiagnosis(rpc.data);
+    return diagnosis
+      ? { ok: true, diagnosis }
+      : { ok: false, error: 'Reparo sem confirmação completa do servidor. Confira o diagnóstico de novo.' };
+  } catch {
+    return { ok: false, error: 'Não consegui reparar o vínculo (sem rede?). Confira o diagnóstico antes de repetir.' };
+  }
 }
 
 /** Perfil de um usuário pelo UID na nuvem. Null = sem Supabase/falha/sem perfil. */
@@ -5437,8 +5650,8 @@ export async function createAdminGrant(input: {
   /** Chave de idempotência: retry com a mesma chave não duplica. */
   idempotencyKey?: string;
 }): Promise<CreateGrantResult> {
-  if (String(input.toUid) === String(input.createdBy)) {
-    return { ok: false, error: 'Autoenvio recusado: você não envia moldura nem cristais para si mesmo pelo painel.' };
+  if (String(input.toUid) === String(input.createdBy) && input.createdBy !== '1') {
+    return { ok: false, error: 'Autoenvio é só do UID 1: UID 2 e 3 não enviam moldura nem cristais para si mesmos.' };
   }
   if (input.kind === 'crystals' && input.createdBy !== '1') {
     return { ok: false, error: 'Distribuir diamantes é só do UID 1. UID 2 e 3 não têm essa opção.' };
@@ -5901,6 +6114,8 @@ export async function claimAdminGrant(id: string): Promise<boolean> {
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    const rpc = await sb.rpc('admin_grant_claim', { p_grant_id: id });
+    if (!rpc.error) return rpc.data === true;
     const { data, error } = await sb
       .from('admin_grants')
       .update({ claimed_at: new Date().toISOString() })

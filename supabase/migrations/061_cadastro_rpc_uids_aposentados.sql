@@ -478,7 +478,10 @@ begin
     else
       loop
         v_uid := nextval('public.user_uid_seq');
-        exit when v_uid >= 10000000
+        -- Piso 100000 já no fonte (ponte pré-061 baixou o
+        -- falou_valid_uid; sem isto um cadastro entre 061 e 068
+        -- queimaria ~9,9M de IDs até 10000000).
+        exit when v_uid >= 100000
           and not exists (select 1 from public.profiles where uid = v_uid)
           and not exists (select 1 from public.retired_uids where uid = v_uid);
       end loop;
