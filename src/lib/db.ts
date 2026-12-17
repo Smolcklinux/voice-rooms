@@ -800,12 +800,13 @@ export type RoomByCodeResult =
  * confirma nem que a sala privada existe). Resposta vazia da RPC
  * é `not-found` definitivo: quem chama NÃO pode cair para
  * API/lista local, senão a sala privada alheia ressuscita pelo
- * fallback. Fallback direto só pré-063/sessão não vinculada
- * (inclui o código legado da transição 074, que a RPC não
- * resolve — pós-064 a leitura direta de privada alheia já vem
- * vazia pela RLS). `unavailable` = rede/recusa: aí o chamador
- * decide (o portão de entrada continua fail-closed sem sala
- * fresca).
+ * fallback. Código antigo (legacy_code, 074) a própria RPC
+ * resolve pós-074 e devolve o código atual — sem fallback.
+ * Fallback direto só pré-063/sessão não vinculada (também
+ * resolve legacy_code; pós-064 a leitura direta de privada
+ * alheia já vem vazia pela RLS). `unavailable` = rede/recusa:
+ * aí o chamador decide (o portão de entrada continua
+ * fail-closed sem sala fresca).
  */
 export async function getRoomByCodeDetailed(code: string): Promise<RoomByCodeResult> {
   const sb = getSupabase();
@@ -1401,6 +1402,210 @@ export async function roomSettingsSet(
     return false;
   }
   return true;
+}
+
+/**
+ * Moderação persistida da sala (063): admin nomeado, silenciado e
+ * lista negra moram no servidor e voltam em qualquer aparelho —
+ * antes viviam só no fio/localStorage de quem agiu (admin sumia ao
+ * dono reentrar, banido voltava por outro aparelho sem o dono
+ * presente, mute não segurava o token de voz).
+ *
+ * Contrato com a tela: a ação vale na hora pelo fio/local (sem
+ * aguardar rede) e a RPC é o espelho persistido em segundo plano.
+ * - 'server': gravou no servidor (063 aplicada e sessão vinculada);
+ * - 'legacy': pré-063 ou sessão ainda não vinculada — vale o
+ *   caminho de hoje (fio + localStorage), sem erro para a pessoa;
+ * - 'refused': servidor novo recusou a regra (alvo protegido, sem
+ *   poder, admin ainda não persistido...) — a tela avisa que não
+ *   persistiu, nunca finge que salvou.
+ *
+ * SEMÂNTICA DO SILENCIAR (decisão, igual na 063): silenciar é SÓ o
+ * microfone. A pessoa fica na cadeira, continua no chat e pode
+ * sentar de novo; o token de voz trava a publicação de quem está
+ * mutado. Descer/expulsar/banir são ações separadas — room_mute_set
+ * não desce ninguém. Mute da tela é "até desmutar" (p_minutes 0 =
+ * muted_until null no servidor), igual à lista local de hoje.
+ * Lista negra da tela tem prazo (Banir 24h): p_hours leva o mesmo
+ * prazo ao servidor, senão o banimento viraria permanente e
+ * invisível depois que a lista local expirasse.
+ */
+export type RoomModerationPersistResult = 'server' | 'legacy' | 'refused';
+
+async function roomModerationRpc(
+  name: string,
+  args: Record<string, unknown>,
+  context: string,
+): Promise<RoomModerationPersistResult> {
+  const rpc = await callServerRpc(name, args);
+  if (rpc.status === 'ok') return 'server';
+  if (rpc.status === 'refused') {
+    logDbError(context, rpc.error);
+    return 'refused';
+  }
+  // missing (pré-063) / unverified (transição): fallback do fio.
+  return 'legacy';
+}
+
+/** Dono (ou UID 1) nomeia/remove admin da sala no servidor. */
+export async function roomAdminSet(
+  code: string,
+  targetUid: string,
+  admin: boolean,
+): Promise<RoomModerationPersistResult> {
+  // UID 1 nunca entra na lista de admins nomeados: já pode tudo e
+  // a linha só ocuparia vaga do teto de 10. O servidor também barra.
+  if (isAppOwner(targetUid)) return 'refused';
+  return roomModerationRpc('room_admin_set', {
+    p_code: code.trim().toUpperCase(),
+    p_target_uid: Number(targetUid),
+    p_admin: admin,
+  }, 'admin da sala recusado pelo servidor');
+}
+
+/** Silencia (só o mic, até desmutar) ou desmuta no servidor. */
+export async function roomMuteSet(
+  code: string,
+  targetUid: string,
+  muted: boolean,
+): Promise<RoomModerationPersistResult> {
+  // UID 1 imune: ninguém silencia o dono do app, em camada nenhuma.
+  if (isAppOwner(targetUid)) return 'refused';
+  return roomModerationRpc('room_mute_set', {
+    p_code: code.trim().toUpperCase(),
+    p_target_uid: Number(targetUid),
+    // 0 = até desmutar; null = desmutar (contrato da 063).
+    p_minutes: muted ? 0 : null,
+  }, 'silêncio da sala recusado pelo servidor');
+}
+
+/** Bane (com o prazo da tela) ou desbane no servidor. */
+export async function roomBlacklistSet(
+  code: string,
+  targetUid: string,
+  banned: boolean,
+  hours?: number,
+): Promise<RoomModerationPersistResult> {
+  // UID 1 imune: nunca entra na lista negra de sala nenhuma.
+  if (isAppOwner(targetUid)) return 'refused';
+  return roomModerationRpc('room_blacklist_set', {
+    p_code: code.trim().toUpperCase(),
+    p_target_uid: Number(targetUid),
+    p_banned: banned,
+    // Sem prazo informado = até desbanir; a tela manda as horas.
+    p_hours: banned ? (hours && hours > 0 ? Math.round(hours) : 0) : null,
+  }, 'lista negra da sala recusada pelo servidor');
+}
+
+export interface ServerRoomModeration {
+  adminUids: string[];
+  mutedUids: string[];
+  blacklist: { uid: string; name: string; until: number }[];
+}
+
+/** Teto do fio para banimento sem prazo (wireGuard): a entrada
+ * local de banimento permanente renova a cada sincronização. */
+const BLACKLIST_NO_EXPIRY_MS = 31 * 86_400_000;
+
+/**
+ * Moderação persistida da sala, para sincronizar ao entrar (e a
+ * cada mudança do Realtime). Leitura direta das tabelas da 063
+ * com a RLS da 064 (admin/mute: quem lê a sala; lista negra: dono/
+ * admin e o próprio banido). Pré-063 a tabela não existe e volta
+ * null (vale fio/local); entre 063 e 064 a RLS sem política
+ * devolve lista vazia — por isso quem chama MESCLA (união) com o
+ * estado do fio/local e nunca substitui: vazio daqui não apaga
+ * admin/mute/banimento conhecido. UID 1 nunca vem nas listas.
+ */
+export async function fetchRoomModeration(
+  roomId: string,
+): Promise<ServerRoomModeration | null> {
+  const sb = getSupabase();
+  if (!sb || !roomId) return null;
+  try {
+    const [admins, mutes, blacklist] = await Promise.all([
+      sb.from('room_admins').select('uid').eq('room_id', roomId),
+      sb.from('room_mutes').select('uid,muted_until').eq('room_id', roomId),
+      sb.from('room_blacklist').select('uid,banned_until').eq('room_id', roomId),
+    ]);
+    if (admins.error && mutes.error && blacklist.error) return null;
+    const now = Date.now();
+    const cleanUids = (rows: unknown): string[] =>
+      (Array.isArray(rows) ? rows : [])
+        .map((r) => String((r as { uid?: unknown })?.uid ?? ''))
+        .filter((u) => isValidUid(u) && !isAppOwner(u))
+        .slice(0, 100);
+    const mutedUids = (Array.isArray(mutes.data) ? mutes.data : [])
+      .filter((r) => {
+        const until = (r as { muted_until?: unknown })?.muted_until;
+        return until === null || until === undefined ||
+          (typeof until === 'string' && Date.parse(until) > now);
+      })
+      .map((r) => String((r as { uid?: unknown })?.uid ?? ''))
+      .filter((u) => isValidUid(u) && !isAppOwner(u))
+      .slice(0, 100);
+    const bannedRows = (Array.isArray(blacklist.data) ? blacklist.data : [])
+      .map((r) => {
+        const row = r as { uid?: unknown; banned_until?: unknown };
+        const until = typeof row.banned_until === 'string'
+          ? Date.parse(row.banned_until)
+          : NaN;
+        return {
+          uid: String(row.uid ?? ''),
+          until: Number.isFinite(until) ? until : now + BLACKLIST_NO_EXPIRY_MS,
+        };
+      })
+      .filter((b) => isValidUid(b.uid) && !isAppOwner(b.uid) && b.until > now)
+      .slice(0, 100);
+    // Nome para a lista negra da tela (o servidor guarda só o UID).
+    const names = new Map<string, string>();
+    if (bannedRows.length > 0) {
+      const { data: profiles } = await sb
+        .from('profiles')
+        .select('uid,display_name')
+        .in('uid', bannedRows.map((b) => Number(b.uid)));
+      for (const row of (profiles ?? []) as DbProfileRow[]) {
+        names.set(String(row.uid), safeDisplayName(row.display_name, String(row.uid), 20));
+      }
+    }
+    return {
+      adminUids: cleanUids(admins.data),
+      mutedUids,
+      blacklist: bannedRows.map((b) => ({
+        uid: b.uid,
+        name: names.get(b.uid) ?? `UID ${b.uid}`,
+        until: b.until,
+      })),
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Mudança de moderação persistida chega sem refresh (063 põe as
+ * tabelas na publication do Realtime; a RLS da 064 decide quem
+ * recebe cada linha). O callback só avisa "mudou": quem chama
+ * relê com fetchRoomModeration e mescla — evento cru nunca vira
+ * estado direto (payload de DELETE vem sem a linha antiga).
+ * Pré-063 o canal simplesmente nunca dispara. Devolve o cancelador.
+ */
+export function subscribeRoomModeration(
+  roomId: string,
+  onChange: () => void,
+): () => void {
+  const sb = getSupabase();
+  if (!sb || !roomId) return () => {};
+  const channel = sb.channel(uniqueChannelTopic(`fallou-moderacao-${roomId}`));
+  for (const table of ['room_admins', 'room_mutes', 'room_blacklist']) {
+    channel.on(
+      'postgres_changes',
+      { event: '*', schema: 'public', table, filter: `room_id=eq.${roomId}` },
+      () => onChange(),
+    );
+  }
+  channel.subscribe();
+  return () => { void sb.removeChannel(channel); };
 }
 
 /* ---------------- chat da sala ---------------- */

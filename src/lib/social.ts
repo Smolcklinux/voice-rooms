@@ -50,9 +50,6 @@ export interface Contact {
   country?: string;
   /** Tags do perfil. */
   tags?: string[];
-  /** Nome da família, quando conhecido (família ainda é local; sem
-   * fonte na nuvem, o perfil alheio só mostra se vier preenchido). */
-  familyName?: string;
   /** Administrador (UID 1–50). */
   isAdmin?: boolean;
   /** Moldura de avatar vestida (migração 015 — vem da nuvem). */

@@ -60,10 +60,25 @@ export function roomGameCinemaKind(
   return { key: live, label: LIVE_LABELS[live], live: true };
 }
 
+/**
+ * Sala suspensa pela moderação (migração 074: banned_until no futuro
+ * ou 'infinity')? Mesma regra do portão de entrada do App. Prazo
+ * vencido não suspende mais.
+ */
+export function isRoomSuspended(
+  room: Pick<RoomInfo, 'roomBannedUntil'>,
+  now = Date.now(),
+): boolean {
+  return (
+    room.roomBannedUntil === 'infinity' ||
+    Boolean(room.roomBannedUntil && Date.parse(room.roomBannedUntil) > now)
+  );
+}
+
 /** Lista da aba Jogos: só jogo/Cinema, mais gente primeiro. */
 export function filterGameCinemaRooms<T extends RoomInfo>(rooms: T[], now = Date.now()): T[] {
   return rooms
-    .filter((room) => roomGameCinemaKind(room, now) !== null)
+    .filter((room) => !isRoomSuspended(room, now) && roomGameCinemaKind(room, now) !== null)
     .sort(
       (a, b) =>
         (b.participants ?? 0) - (a.participants ?? 0) || b.createdAt - a.createdAt,

@@ -309,7 +309,11 @@ export default function UserProfile({
   const refreshSocial = useCallback(async () => {
     const [p, c] = await Promise.all([
       getUserProfile(contact.uid).catch(() => null),
-      getFollowCounts(contact.uid, meRef.current.uid).catch(() => null),
+      // Contagens de seguidores/seguindo só no próprio perfil: no
+      // alheio elas não aparecem, então nem são buscadas.
+      isMe
+        ? getFollowCounts(contact.uid, meRef.current.uid).catch(() => null)
+        : Promise.resolve(null),
     ]);
     if (p && !dirtyRef.current) {
       setPerson(p);
@@ -320,7 +324,7 @@ export default function UserProfile({
     if (c) {
       setCounts(c);
       setCountsError(false);
-    } else {
+    } else if (isMe) {
       setCountsError(true);
     }
     setFollowing(isFollowing(contact.uid));
@@ -402,7 +406,10 @@ export default function UserProfile({
   const genderLabel = GENDER_OPTIONS.find((g) => g.value === person.gender)?.label;
   const petDef = PETS.find((p) => p.id === shownPetId);
   const displayName = (getRemark(contact.uid) ?? person.name).trim() || 'Usuário';
-  const family = isMe ? loadFamily() : (person.familyName?.trim() ? { name: person.familyName.trim(), createdAt: 0 } : null);
+  // Família ainda é só local (loadFamily, neste aparelho): não há
+  // fonte na nuvem para a família de outra pessoa. No perfil alheio
+  // ela não aparece — nada de nome inventado/sem fonte.
+  const family = isMe ? loadFamily() : null;
 
   // Moldura exibida conferida (C1): Oficial só no UID 1, Constelação
   // do baú só a do pet da pessoa, vencida não aparece.
@@ -801,8 +808,10 @@ export default function UserProfile({
     return best;
   })();
 
-  // Novato: primeiros passos honestos pelo que já é verdade.
+  // Novato: primeiros passos honestos pelo que já é verdade — só no
+  // próprio perfil (guia de quem chegou, não vitrine do alheio).
   const isNovato =
+    isMe &&
     tier === 'comum' &&
     level.level <= 2 &&
     (person.createdAt === undefined || Date.now() - person.createdAt < 45 * 864e5);
@@ -1192,20 +1201,29 @@ export default function UserProfile({
           ) : null}
         </div>
 
-        {/* ---------- estatísticas ---------- */}
-        <div className="mt-5 grid grid-cols-3 gap-2 text-center" data-testid="userprofile-stats">
-          <div className="perfil-cartao px-2 py-3">
-            <p className="text-lg font-bold text-paper">
-              {counts ? counts.followers.toLocaleString('pt-BR') : '—'}
-            </p>
-            <p className="mt-0.5 text-xs font-medium text-faint">Seguidores</p>
-          </div>
-          <div className="perfil-cartao px-2 py-3">
-            <p className="text-lg font-bold text-paper">
-              {counts ? counts.following.toLocaleString('pt-BR') : '—'}
-            </p>
-            <p className="mt-0.5 text-xs font-medium text-faint">Seguindo</p>
-          </div>
+        {/* ---------- estatísticas ----------
+            Próprio: Seguidores / Seguindo / Amigos. Alheio: sem
+            seguidores/seguindo — só Presentes recebidos. */}
+        <div
+          className={`mt-5 grid gap-2 text-center ${isMe ? 'grid-cols-3' : 'grid-cols-1'}`}
+          data-testid="userprofile-stats"
+        >
+          {isMe && (
+            <>
+              <div className="perfil-cartao px-2 py-3">
+                <p className="text-lg font-bold text-paper">
+                  {counts ? counts.followers.toLocaleString('pt-BR') : '—'}
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-faint">Seguidores</p>
+              </div>
+              <div className="perfil-cartao px-2 py-3">
+                <p className="text-lg font-bold text-paper">
+                  {counts ? counts.following.toLocaleString('pt-BR') : '—'}
+                </p>
+                <p className="mt-0.5 text-xs font-medium text-faint">Seguindo</p>
+              </div>
+            </>
+          )}
           <div className="perfil-cartao px-2 py-3">
             <p className="text-lg font-bold text-paper">
               {isMe
@@ -1219,7 +1237,7 @@ export default function UserProfile({
             <p className="mt-0.5 text-xs font-medium text-faint">{isMe ? 'Amigos' : 'Presentes'}</p>
           </div>
         </div>
-        {countsError && !counts && (
+        {isMe && countsError && !counts && (
           <p className="mt-2 text-center text-xs text-faint/70">
             Não foi possível carregar seguidores agora.{' '}
             <button onClick={() => void refreshSocial()} className="min-h-[44px] px-1 font-semibold text-[#c4b5fd]">
@@ -1711,7 +1729,8 @@ export default function UserProfile({
               </section>
 
 
-            {/* família só aparece se tiver família (Gabriel, 2026-12-17) */}
+            {/* família: só a própria, se tiver (Gabriel, 2026-12-17);
+                alheia não tem fonte na nuvem e não é inventada */}
             {family && (
               <section className="perfil-cartao mt-3 min-w-0 p-4" data-testid="userprofile-family">
                 <h2 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-faint">
@@ -1719,8 +1738,7 @@ export default function UserProfile({
                   Família
                 </h2>
                 <button
-                  onClick={() => isMe && setShowFamily(true)}
-                  disabled={!isMe}
+                  onClick={() => setShowFamily(true)}
                   className="mt-2 flex min-h-[48px] w-full items-center gap-2 text-left active:scale-[0.99]"
                 >
                   <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand/20 text-[#c4b5fd] ring-1 ring-brand/40">
@@ -1729,7 +1747,7 @@ export default function UserProfile({
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-bold text-paper">{family.name}</span>
                     <span className="block text-xs leading-snug text-faint/85">
-                      {isMe ? 'Toque para abrir · por enquanto só neste aparelho' : 'Família desta pessoa'}
+                      Toque para abrir · por enquanto só neste aparelho
                     </span>
                   </span>
                 </button>

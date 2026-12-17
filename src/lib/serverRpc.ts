@@ -7,7 +7,8 @@ import { getSupabase } from './supabase';
  * people_search e, da 063, cadeira/convite/pedido —
  * room_seat_take/leave, seat_invite_*, seat_request_*,
  * room_invite_*, room_stage_remove, room_seat_lock_set,
- * room_settings_set, room_heartbeat/leave — e listagem/busca
+ * room_settings_set, room_heartbeat/leave, moderação persistida
+ * room_admin_set/room_mute_set/room_blacklist_set — e listagem/busca
  * room_list_public/room_get_by_code) são chamadas primeiro; se a
  * função não existe no
  * servidor atual (PGRST202 / "could not find the function"), o cliente
@@ -25,12 +26,22 @@ import { getSupabase } from './supabase';
  * fallou-motion/correcao-tudo/integracao-cliente-rpcs.md.
  */
 
+/**
+ * Só "a FUNÇÃO não existe" conta como RPC ausente: PGRST202
+ * (PostgREST não achou a função no schema cache), 42883
+ * (undefined_function) ou a mensagem nomeando a função. Erro de
+ * coluna/tabela ("column ... does not exist", PGRST204/205 "could
+ * not find the ... in the schema cache") NÃO é RPC ausente — é
+ * migração parcial ou erro interno da função presente, e tratá-lo
+ * como ausente cairia para a escrita direta antiga, reabrindo o
+ * buraco que a RPC fecha. Esses viram `refused` (fail-closed).
+ */
 export function isRpcMissingError(error: unknown): boolean {
   const e = error as { code?: string; message?: string } | null;
   return (
     e?.code === 'PGRST202' ||
     e?.code === '42883' ||
-    /could not find the function|does not exist|schema cache/i.test(
+    /could not find the function|function .* does not exist/i.test(
       e?.message ?? '',
     )
   );

@@ -2372,16 +2372,48 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         ? `Todos no palco foram mutados (${targets.length}). Só o dono ou admin desmuta.`
         : 'Ninguém no palco para mutar';
     showToast(skippedProtected ? `${base} Quem é protegido não foi mutado.` : base);
+    // Espelho persistido (063): cada mute grava no servidor em
+    // segundo plano; pré-063 vale só fio/local, sem erro.
+    for (const p of targets) {
+      persistModeration(db.roomMuteSet(room.code, p.meta.uid, true), 'O silêncio');
+    }
+  };
+
+  /**
+   * Espelho da moderação no servidor (063) sem travar a tela: a
+   * ação já valeu pelo fio/local; se o servidor novo recusar,
+   * avisa que não persistiu (nunca finge que salvou). Pré-063
+   * ('legacy') é o comportamento de hoje, sem aviso.
+   */
+  const persistModeration = (
+    result: Promise<db.RoomModerationPersistResult>,
+    what: string,
+  ) => {
+    void result.then((r) => {
+      if (r === 'refused') {
+        showToast(`${what} valeu nesta sala agora, mas não foi salvo no servidor. Tente de novo.`);
+      }
+    });
   };
 
   /** Administradores da sala (estilo SoulChill): o dono nomeia, todos veem. */
   const toggleRoomAdmin = (uid: string, name: string) => {
     if (!isHost) return;
-    const next = roomAdmins.includes(uid) ? roomAdmins.filter((u) => u !== uid) : [...roomAdmins, uid];
+    // UID 1 já pode tudo (não vira admin nomeado) e o dono não é
+    // admin da própria sala — o servidor (063) barra os dois também.
+    if (isAppOwner(uid) || uid === profile.uid) {
+      showToast(isAppOwner(uid) ? OWNER_IMMUNITY_NOTICE : 'Você já é o dono desta sala.');
+      return;
+    }
+    const makingAdmin = !roomAdmins.includes(uid);
+    const next = makingAdmin ? [...roomAdmins, uid] : roomAdmins.filter((u) => u !== uid);
     setRoomAdminsKnown(true);
     setRoomAdmins(next);
     engineRef.current?.sendCustom({ kind: 'room-admins', uids: next });
-    showToast(roomAdmins.includes(uid) ? `${name} não é mais admin da sala` : `${name} agora é admin da sala`);
+    // Persiste (063): admin nomeado continua admin quando o dono
+    // sai/reentra ou troca de aparelho. Pré-063, só fio/local.
+    persistModeration(db.roomAdminSet(room.code, uid, makingAdmin), 'A mudança de admin');
+    showToast(makingAdmin ? `${name} agora é admin da sala` : `${name} não é mais admin da sala`);
   };
 
   /** Lista negra da sala: expulsa agora e bloqueia a volta pelo tempo escolhido. */
@@ -2400,12 +2432,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     } catch { /* ignora */ }
     engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
     engineRef.current?.hostKick(peerId);
+    // Persiste com o MESMO prazo (063): banido não volta por outro
+    // aparelho nem sem o dono presente, e vencido o prazo o
+    // servidor libera sozinho. Pré-063, só fio/local.
+    persistModeration(db.roomBlacklistSet(room.code, uid, true, hours), 'O banimento');
     showToast(`${name} foi banido desta sala por ${hours}h`);
   };
 
   /** Desbanir propaga para os outros aparelhos na hora. */
   const unbanFromRoom = (uid: string, name: string) => {
-    if (!isRoomAdmin) return;
+    if (!isRoomAdmin || isAppOwner(uid)) return;
     stateKnownRef.current.blacklist = true;
     const next = activeBlacklist(blacklistRef.current.filter((b) => b.uid !== uid));
     setBlacklist(next);
@@ -2415,6 +2451,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     } catch { /* ignora */ }
     engineRef.current?.sendCustom({ kind: 'room-unban', uid });
     engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
+    persistModeration(db.roomBlacklistSet(room.code, uid, false), 'O desbanimento');
     showToast(`${name} foi desbanido desta sala`);
   };
 
@@ -3107,6 +3144,69 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
   }, [onStage]);
+
+  // Moderação persistida sincronizada (063/064): ao entrar e a cada
+  // mudança no servidor (Realtime), admins/mutados/lista negra do
+  // banco MESCLAM (união) com o estado do fio/local — admin nomeado
+  // volta sem o dono presente, banido em outro aparelho é barrado,
+  // mute segura o microfone. União nunca substitui: pré-064 a RLS
+  // devolve vazio e vazio não apaga estado conhecido; remoção
+  // (desbanir/desmutar/tirar admin) propaga pelo fio de quem agiu
+  // (room-unban/room-mute/room-admins) e pela próxima entrada.
+  // UID 1 nunca entra em lista nenhuma (fetch já filtra).
+  useEffect(() => {
+    if (!room.dbId || !db.isSupabaseConfigured()) return;
+    const roomId = room.dbId;
+    let alive = true;
+    let timer: number | undefined;
+    const sync = () => {
+      void db.fetchRoomModeration(roomId).then((mod) => {
+        if (!alive || !mod) return;
+        if (mod.adminUids.length > 0) {
+          setRoomAdminsKnown(true);
+          setRoomAdmins((cur) =>
+            [...new Set([...cur, ...mod.adminUids])]
+              .filter((u) => !isAppOwner(u))
+              .slice(0, 20));
+        }
+        if (mod.mutedUids.length > 0) {
+          stateKnownRef.current.muted = true;
+          const wasMuted = mutedRef.current.includes(profile.uid);
+          const next = mergeMutedUids(mutedRef.current, mod.mutedUids, false);
+          setMutedUids(next);
+          if (!isAppOwner(profile.uid) && !wasMuted && next.includes(profile.uid)) {
+            setMicOn(false);
+            engineRef.current?.setMic(false);
+            showToast('Você foi mutado pelo dono ou admin da sala');
+          }
+        }
+        if (mod.blacklist.length > 0) {
+          stateKnownRef.current.blacklist = true;
+          const next = mergeBlacklist(blacklistRef.current, mod.blacklist, false);
+          setBlacklist(next);
+          try {
+            localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
+            localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
+          } catch { /* ignora */ }
+          if (isBlacklisted(next, profile.uid) && !isHostRef.current && !isAppOwner(profile.uid)) {
+            showToast('Você foi banido desta sala');
+            onLeave();
+          }
+        }
+      });
+    };
+    sync();
+    const unsubscribe = db.subscribeRoomModeration(roomId, () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(sync, 400);
+    });
+    return () => {
+      alive = false;
+      window.clearTimeout(timer);
+      unsubscribe();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
 
   // Lista negra barra a volta: se a pessoa banida entrar (outro
@@ -4964,7 +5064,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               stateKnownRef.current.muted = true;
               setMutedUids((cur) => applyRoomMute(cur, target.meta.uid, muted));
               engineRef.current?.sendCustom({ kind: 'room-mute', uid: target.meta.uid, muted });
+              // Silenciar é só o microfone: a pessoa FICA na cadeira
+              // (descer é o botão próprio). Persiste no servidor
+              // (063) para o token de voz travar a publicação e o
+              // mute sobreviver a sair/reentrar; pré-063, fio/local.
               if (muted) engineRef.current?.hostMute(peerId);
+              persistModeration(
+                db.roomMuteSet(room.code, target.meta.uid, muted),
+                muted ? 'O silêncio' : 'O desmute',
+              );
               showToast(muted ? 'Participante mutado' : 'Participante desmutado');
             }
           }}
