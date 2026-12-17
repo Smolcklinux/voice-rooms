@@ -123,10 +123,12 @@ assert.match(complete, /RegistrationSteps current=\{2\}/);
 assert.match(auth, /Descobrir meu pet · 6 perguntas/);
 
 /* 7) Gate de perfil incompleto espelha a completude da 061. */
-assert.match(profile, /if \(p\.uid === '1'\) return false/, 'UID 1 sempre completo');
-assert.match(profile, /isValidCountry\(p\.country\)/);
-assert.match(profile, /if \(!p\.avatarUrl\) return true/);
-assert.match(profile, /ageFromBirthDate\(p\.birthDate\)/);
+assert.doesNotMatch(profile, /if \(p\.uid === '1'\) return false/, 'UID 1 completa cadastro como qualquer conta (2026-12-17)');
+assert.match(profile, /registrationMissingFields/, 'completude única via registrationDecision');
+const decision = read('src/lib/registrationDecision.ts');
+assert.match(decision, /isValidCountry\(p\.country\)/, 'país válido na completude única');
+assert.match(decision, /if \(!p\.avatarUrl\) missing\.push\('foto'\)/, 'foto obrigatória na completude única');
+assert.match(decision, /ageFromBirthDate\(p\.birthDate/, 'nascimento 18+ na completude única');
 assert.match(m061, /register_profile/, 'RPC da 061 existe local (não aplicada por esta frente)');
 
 console.log('registro-aprovado: OK');

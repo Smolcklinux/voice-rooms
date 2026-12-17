@@ -18,7 +18,8 @@ assert.match(m, /<OfficialBadge size=\{18\} \/>/);
 assert.match(m, /-webkit-line-clamp:2/);
 assert.match(m, /isOwner \? 'font-bold text-paper/);
 assert.match(m, /sealSizeForUid/);
-assert.match(m, /uid === '1' \? 20 : 18/);
+assert.match(m, /n === 1\) return place === 'header' \? 24 : 30/, 'dono 30 lista / 24 cabeçalho');
+assert.match(m, /canonicalUid\(uid\)/, 'selo pelo UID canônico');
 assert.doesNotMatch(m, /AdminBadges[^>]*size=\{14\}/, 'selo de 14px (borrão) saiu das Mensagens');
 
 // Entrar 44px+ na lista e no rodapé da sala.

@@ -78,7 +78,7 @@
   "rewrites": [
     {
       "destination": "/index.html",
-      "source": "/((?!api/).*)"
+      "source": "/((?!api(?:/|$)|assets(?:/|$)|.*\\.(?:js|mjs|css|map|json|webmanifest|html|png|jpe?g|webp|avif|gif|svg|ico|mp4|webm|mov|mp3|wav|ogg|m4a|woff2?|ttf|otf|eot|txt|xml|pdf|wasm|zip)$).*)"
     }
   ],
   "regions": [

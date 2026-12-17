@@ -106,7 +106,8 @@ assert.match(badge, /equipe/i, 'selo da equipe na família de selos');
 assert.match(badge, /super admin|staff/i, 'selo staff/super admin na família de selos');
 assert.match(badge, /canonicalUid\(uid\)/, 'selo só pelo UID canônico');
 // E ele aparece onde o placeholder estava: Eu, perfil e medalhas.
-assert.match(eu, /<(AdminBadges|SealBadge) uid=\{profile\.uid\}/, 'Eu: selo real pelo UID ao lado do nome');
+assert.match(eu, /<StaffSealLarge uid=\{profile\.uid\}/, 'Eu: selo real único pelo UID no palco');
+assert.doesNotMatch(eu, /<AdminBadges uid=\{profile\.uid\}/, 'Eu: selo do dono sem duplicar ao lado do nome');
 assert.match(profile, /<(AdminBadges|SealBadge) uid=\{person\.uid\}/, 'perfil: selo real pelo UID ao lado do nome');
 assert.match(panels, /AdminBadges|SealBadge|sealArt/, 'painel de medalhas: selo real, não espaço reservado');
 

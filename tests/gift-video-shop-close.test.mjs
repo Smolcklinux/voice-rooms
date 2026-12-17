@@ -77,6 +77,9 @@ assert.match(room, /if \(!comboTap && !gift\.video\) \{\s*setFloatCombo\(/, 'com
 assert.doesNotMatch(room, /!gift\.video && gift\.price \* count >= 499/, 'combo flutuante sem trava de 499');
 assert.match(room, /else if \(!comboTap && gift\.video\) \{\s*setFloatCombo\(null\);/, 'vídeo enviado limpa combo anterior (nada por cima)');
 assert.match(room, /if \(comboTap && gift\.video\) return false;/, 'combo continua proibido em vídeo');
-assert.match(room, /aria-label=\{`Combo x\$\{floatCombo\.count\} — tocar para mandar mais`\}/, 'botão flutuante de combo na sala');
+const comboCard = read('src/components/GiftComboCard.tsx');
+assert.match(room, /<GiftComboCard/, 'cartão de combo na sala (Refinado A)');
+assert.match(comboCard, /aria-label=\{`Combo x\$\{count\} — tocar para mandar mais`\}/, 'botão Combo! do cartão');
+assert.match(comboCard, /\{seconds\}s/, 'segundos do prazo no cartão de combo');
 
 console.log('gift-video-shop-close: OK');

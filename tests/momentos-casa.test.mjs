@@ -69,3 +69,6 @@ assert.doesNotMatch(momento, /épico|lendário|\braro\b/i);
 assert.doesNotMatch(momento, />Vídeo</);
 
 console.log('momentos-casa: ok');
+assert.match(momento, /Stories de hoje/, 'stories visível com título mesmo vazio');
+assert.match(momento, /Seu story/, 'botão de publicar story nomeado');
+assert.match(momento, /stories-vazio/, 'convite bonito quando não há story');

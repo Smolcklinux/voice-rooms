@@ -105,7 +105,7 @@ assert.match(personality, /personality-back/, 'teste de personalidade tem voltar
 assert.match(screen, /onBack=\{\(\) => setStep\('onboarding'\)\}/, 'voltar do teste retorna ao cadastro');
 
 // UID 1 intocável e Apple futuro
-assert.match(auth, /profile\.uid !== '1'/, 'UID 1 fora da trava de incompleto');
+assert.doesNotMatch(auth, /uid !== '1' &&\s*\(account\.profile\.name/, 'UID 1 sem isenção da trava de incompleto (2026-12-17)');
 assert.match(db, /uidNum >= 1 && uidNum <= 50\) return true/, 'administração não some das listas');
 assert.doesNotMatch(screen + complete, /épico|raro|lendário/i, 'sem raridade na interface');
 

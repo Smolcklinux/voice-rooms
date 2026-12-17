@@ -19,7 +19,8 @@ assert.match(room, /if \(giftSendingRef\.current\) return false;/, 'toque durant
 assert.match(room, /return await sendGiftLocked\(giftId, qty, fromBag, recipientIds, comboTap\)/, 'porta única chama o envio travado');
 assert.match(room, /\} finally \{\s*giftSendingRef\.current = false;/, 'trava libera no fim (combo sequencial volta a enviar)');
 // Combo flutuante e aba Presentes respeitam a trava na tela.
-assert.match(room, /disabled=\{giftSending\}\s*\n\s*aria-label=\{`Combo x/, 'combo flutuante desabilita enviando');
+assert.match(room, /<GiftComboCard[\s\S]*?disabled=\{giftSending\}/, 'cartão de combo desabilita enviando');
+assert.match(read('src/components/GiftComboCard.tsx'), /disabled=\{disabled\}[\s\S]*?aria-label=\{`Combo x/, 'botão Combo! desabilita enviando');
 assert.match(room, /disabled=\{!targetPeer \|\| giftSending\}/, 'aba Presentes desabilita enviando');
 // Saldo fresco na checagem e no débito — nunca a prop velha do render.
 assert.match(room, /if \(!serverProof && loadWallet\(\)\.crystals < total\)/, 'checagem com saldo fresco no fallback local');

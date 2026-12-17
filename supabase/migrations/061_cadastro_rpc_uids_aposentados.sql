@@ -308,8 +308,12 @@ language sql
 security definer
 set search_path = public
 as $$
+  -- UID 1 nunca aposenta (correção 2026-12-17): o dono verificado
+  -- recria a conta como UID 1 depois de qualquer reset; aposentar o
+  -- 1 fazia o register_profile entregar UID comum ao dono.
   insert into public.retired_uids (uid, reason)
-  values (p_uid, left(coalesce(p_reason, 'excluido'), 40))
+  select p_uid, left(coalesce(p_reason, 'excluido'), 40)
+   where p_uid <> 1
   on conflict (uid) do nothing;
 $$;
 
@@ -321,6 +325,14 @@ returns trigger
 language plpgsql
 as $$
 begin
+  -- Exceção única: o dono verificado recriando o UID 1 (reset manual
+  -- pode ter aposentado o 1 antes desta correção). Qualquer outro
+  -- UID aposentado, e o UID 1 para qualquer outra sessão, continua
+  -- barrado.
+  if NEW.uid = 1 and public.falou_is_verified_owner() then
+    delete from public.retired_uids where uid = 1;
+    return NEW;
+  end if;
   if exists (select 1 from public.retired_uids r where r.uid = NEW.uid) then
     raise exception 'Este UID foi aposentado e não pode ser reutilizado.'
       using errcode = '42501';
@@ -457,8 +469,11 @@ begin
     -- pulando aposentado/ocupado. created_at/e-mail/auth são do
     -- servidor, nunca do parâmetro (V02).
     if public.falou_is_verified_owner()
-       and not exists (select 1 from public.profiles where uid = 1)
-       and not exists (select 1 from public.retired_uids where uid = 1) then
+       and not exists (select 1 from public.profiles where uid = 1) then
+      -- Dono verificado reclama o UID 1 mesmo se um reset manual o
+      -- aposentou (2026-12-17): sem isto ele nascia usuário comum.
+      -- A limpeza é só do UID 1 e só nesta sessão verificada do dono.
+      delete from public.retired_uids where uid = 1;
       v_uid := 1;
     else
       loop

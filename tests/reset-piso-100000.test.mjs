@@ -119,7 +119,7 @@ for (const f of srcFiles) {
 }
 assert.ok(uidRegexCount >= 11, `regexes de UID no piso novo em todo o cliente (${uidRegexCount} ocorrências)`);
 assert.match(read('src/components/RoomView.tsx'), /n >= 100000\)/, 'RoomView valida presente a partir de 100000');
-assert.match(read('src/lib/auth.ts'), /export const FIRST_USER_UID = 100000;/, 'auth declara o piso novo');
+assert.match(read('src/lib/registrationDecision.ts'), /export const FIRST_USER_UID = 100000;/, 'piso novo declarado na decisão única (auth reexporta)');
 assert.match(read('src/lib/auth.ts'), /export const SESSION_VERSION = 5;/, 'auth declara o bump de sessão');
 // Teto de carteira (10_000_000) NÃO é piso de UID: continua intacto.
 assert.match(read('src/lib/economy.ts'), /MAX_WALLET_BALANCE = 10_000_000/, 'teto de carteira não foi confundido com piso de UID');

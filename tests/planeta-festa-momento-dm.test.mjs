@@ -31,7 +31,7 @@ assert.doesNotMatch(festa, /Sala excluída/, 'reset não finge exclusão');
 assert.match(festa, /foldSearchText\(r\.hostName\)/);
 assert.match(festa, /foldSearchText\(r\.code\)/);
 assert.match(festa, /normalize\('NFD'\)/, 'busca sem sensibilidade a acento');
-assert.match(festa, /key: 'jogos', label: 'Jogos', icon: 'gamepad', topic: 'Jogos'/);
+assert.doesNotMatch(festa, /key: 'jogos'/, 'Jogos é aba, sem categoria duplicada');
 
 // --- Planeta ---
 assert.match(planet, /window\.setInterval\(\(\) => \{\n      if \(!document\.hidden\) void load\(true\);\n    \}, 30000\)/, 'Planeta atualiza aberto');
