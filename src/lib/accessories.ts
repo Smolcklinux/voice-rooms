@@ -25,10 +25,22 @@ import {
  * o ciclo de tarefas (60 corações em 3 dias) ou na loja (simulada, com
  * CRISTAIS — sem pagamento real). Os gratuitos já vêm com a conta.
  *
- * Molduras: nenhuma é permanente, exceto a Moldura Fallou Oficial (só o
- * UID 1). Toda moldura tem prazo de validade — na loja, quem compra escolhe
- * 1, 3, 7 ou 31 dias; a de nível coletada vale 7 dias. Quando expira, some
- * da mochila (e sai da foto se estiver vestida).
+ * Molduras, entradas e bolhas de chat: nenhuma é permanente, exceto a
+ * Moldura Fallou Oficial (só o UID 1), a Constelação do pet do baú, o
+ * que o painel entregar como permanente e a bolha padrão (grátis, é o
+ * visual normal do chat). Na loja, quem compra escolhe 1, 3, 7 ou 31
+ * dias; item de nível coletado vale 7 dias. Quando expira, sai do
+ * vestido na hora mas FICA na mochila com o botão de renovar (ouros,
+ * metade do preço) — nunca some sem explicação.
+ *
+ * Bolha com prazo (Gabriel, 2026-12-16, Opção B): bolha de loja era
+ * permanente; quem já tinha comprado não perde de repente — a posse
+ * antiga vira 31 dias sem custo a partir da migração 071 (servidor) /
+ * da primeira abertura da versão nova (posse só local), com a data
+ * escrita na mochila, e pode renovar antes de vencer somando dias.
+ * Preço-base PROPOSTO (aguardando aprovação de Gabriel antes de
+ * publicar): o preço antigo permanente vira o preço de 7 dias
+ * (price7) — 1 dia = 1/4, 3 dias = 1/2, 31 dias = 2,5x dele.
  *
  * Molduras SVG (campo `svg`): arquivos enviados por Gabriel em 2026-12-09
  * (zip com 10 molduras + css/molduras-animadas.css). Renderizadas INLINE
@@ -36,8 +48,8 @@ import {
  *
  * Efeitos de entrada: os 10 efeitos VIP enviados por Gabriel em
  * 2026-12-12 (zip fallou_efeitos_entrada_completos) substituíram os
- * antigos (brilho/estrelas/confete/onda). Como as molduras, todo efeito
- * de entrada comprado tem prazo (1/3/7/31 dias) e expira da mochila.
+ * antigos (brilho/estrelas/confete/onda). Como molduras e bolhas,
+ * todo efeito de entrada comprado tem prazo (1/3/7/31 dias).
  */
 
 export type Unlock =
@@ -213,16 +225,16 @@ export const ACCESSORY_CATEGORIES: AccessoryCategory[] = [
   {
     id: 'bubble',
     label: 'Janela de bate-papo',
-    hint: 'Bolha das suas mensagens no chat da sala.',
+    hint: 'Bolha das suas mensagens no chat da sala. Bolha da loja e de nível têm prazo (1, 3, 7 ou 31 dias); a padrão é grátis e nunca expira.',
     items: [
       { id: 'bubble-default', name: 'Bolha padrão', desc: 'A bolha normal do chat.', unlock: { type: 'free' }, badge: 'Oi, tudo bem?', bg: '#232f42' },
-      { id: 'bubble-green', name: 'Bolha verde', desc: 'Verde suave no chat.', unlock: { type: 'level', level: 2 }, badge: 'Oi, tudo bem?', bg: '#166534' },
-      { id: 'bubble-purple', name: 'Bolha roxa', desc: 'Roxo profundo no chat.', unlock: { type: 'level', level: 5 }, badge: 'Oi, tudo bem?', bg: '#6d28d9' },
-      { id: 'bubble-pink', name: 'Bolha rosa', desc: 'Rosa na loja.', unlock: { type: 'shop', price: 20 }, badge: 'Oi, tudo bem?', bg: '#be185d' },
-      { id: 'bubble-fofo', name: 'Bolha fofa', desc: 'Rosa com corações flutuando. Animada.', unlock: { type: 'shop', price: 30 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fbcfe8,#f472b6)', fg: '#831843', animClass: 'chat-bubble-fofo' },
-      { id: 'bubble-ouro', name: 'Bolha dourada', desc: 'Dourado chamativo com brilho passando. Animada.', unlock: { type: 'shop', price: 60 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'chat-bubble-ouro' },
-      { id: 'bubble-neon', name: 'Bolha neon', desc: 'Neon pulsante, não passa despercebida. Animada.', unlock: { type: 'shop', price: 80 }, badge: 'Oi, tudo bem?', bg: '#0f172a', animClass: 'chat-bubble-neon' },
-      { id: 'bubble-natal', name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada.', unlock: { type: 'shop', price: 90 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
+      { id: 'bubble-green', price7: 20, name: 'Bolha verde', desc: 'Verde suave no chat. Coletada no nível, vale 7 dias.', unlock: { type: 'level', level: 2 }, badge: 'Oi, tudo bem?', bg: '#166534' },
+      { id: 'bubble-purple', price7: 30, name: 'Bolha roxa', desc: 'Roxo profundo no chat. Coletada no nível, vale 7 dias.', unlock: { type: 'level', level: 5 }, badge: 'Oi, tudo bem?', bg: '#6d28d9' },
+      { id: 'bubble-pink', price7: 20, name: 'Bolha rosa', desc: 'Rosa no chat, com prazo.', unlock: { type: 'shop', price: 5 }, badge: 'Oi, tudo bem?', bg: '#be185d' },
+      { id: 'bubble-fofo', price7: 30, name: 'Bolha fofa', desc: 'Rosa com corações flutuando. Animada, com prazo.', unlock: { type: 'shop', price: 8 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fbcfe8,#f472b6)', fg: '#831843', animClass: 'chat-bubble-fofo' },
+      { id: 'bubble-ouro', price7: 60, name: 'Bolha dourada', desc: 'Dourado chamativo com brilho passando. Animada, com prazo.', unlock: { type: 'shop', price: 15 }, badge: 'Oi, tudo bem?', bg: 'linear-gradient(135deg,#fde68a,#d97706)', fg: '#1e1710', animClass: 'chat-bubble-ouro' },
+      { id: 'bubble-neon', price7: 80, name: 'Bolha neon', desc: 'Neon pulsante, não passa despercebida. Animada, com prazo.', unlock: { type: 'shop', price: 20 }, badge: 'Oi, tudo bem?', bg: '#0f172a', animClass: 'chat-bubble-neon' },
+      { id: 'bubble-natal', price7: 90, name: 'Bolha de Natal', desc: 'Verde e vermelho com neve caindo. Animada, com prazo.', unlock: { type: 'shop', price: 23 }, badge: 'Feliz Natal!', bg: 'linear-gradient(135deg,#166534,#b91c1c)', animClass: 'chat-bubble-natal' },
     ],
   },
   {
@@ -280,17 +292,35 @@ export const FRAME_DURATIONS: { days: number; mult: number }[] = [
   { days: 31, mult: 10 },
 ];
 
-/** Categorias vendidas com prazo (escolhe 1/3/7/31 dias na compra; quando
- * expira, some da mochila e precisa comprar de novo): molduras e efeitos
- * de entrada. O resto da loja é permanente. */
-export const TIMED_CATEGORIES: ReadonlySet<string> = new Set(['frame', 'entry']);
+/** Categorias vendidas com prazo (escolhe 1/3/7/31 dias na compra;
+ * vencido sai do vestido, fica na mochila e renova com ouros pela
+ * metade ou estende com cristais na loja): molduras, efeitos de
+ * entrada e bolhas de chat (Gabriel, 2026-12-16). O resto da loja
+ * (onda, assento, cartão, pet) continua permanente, e a bolha
+ * padrão grátis nunca expira. */
+export const TIMED_CATEGORIES: ReadonlySet<string> = new Set(['frame', 'entry', 'bubble']);
+
+/** Dias sem custo de quem já tinha bolha permanente antes da regra
+ * nova (transição justa, migração 071): o maior prazo vendido. */
+export const BUBBLE_TRANSITION_DAYS = 31;
+
+/** Validade da transição de uma bolha permanente antiga. */
+export function bubbleTransitionExpiry(now = Date.now()): number {
+  return now + BUBBLE_TRANSITION_DAYS * 86_400_000;
+}
+
+/** Bolha que nunca expira: só a padrão grátis. */
+export function isNeverExpiringBubble(item: AccessoryItem): boolean {
+  return item.id === 'bubble-default' && item.unlock.type === 'free';
+}
 
 export function isTimedCategory(category: string): boolean {
   return TIMED_CATEGORIES.has(category);
 }
 
-/** Dias de validade de uma moldura de nível coletada na aba de Nível. */
+/** Dias de validade de item de nível coletado (moldura e bolha). */
 export const LEVEL_FRAME_DAYS = 7;
+export const LEVEL_TIMED_DAYS = LEVEL_FRAME_DAYS;
 
 /** Preço em cristais de um item com prazo para a duração escolhida. */
 /**
@@ -300,9 +330,20 @@ export const LEVEL_FRAME_DAYS = 7;
  * de 100 cristais -> 50 ouros por 7 dias.
  */
 export function frameRenewalGoldFor(item: AccessoryItem, days: number): number {
-  const base = item.unlock.type === 'shop' ? framePriceFor(item, days) : Math.round((100 * (FRAME_DURATIONS.find((f) => f.days === days)?.mult ?? 4)) / 4);
+  const mult = FRAME_DURATIONS.find((f) => f.days === days)?.mult ?? 4;
+  // Com price7 (moldura nova, bolha de loja e bolha de nível), a base
+  // é ele; sem price7, loja usa o preço-base e fora da loja vale a
+  // base de 100 cristais/7 dias (moldura de nível/painel).
+  const base = item.price7
+    ? Math.round((item.price7 * mult) / 4)
+    : item.unlock.type === 'shop'
+      ? framePriceFor(item, days)
+      : Math.round((100 * mult) / 4);
   return Math.max(1, Math.round(base / 2));
 }
+
+/** Renovação em ouros de qualquer item com prazo (metade do preço). */
+export const renewalGoldFor = frameRenewalGoldFor;
 
 export function framePriceFor(item: AccessoryItem, days: number): number {
   if (item.unlock.type !== 'shop') return 0;
@@ -480,6 +521,11 @@ export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
   if (!item || item.lazyImage || item.themedImage || item.welcomeArt || item.image) return '';
+  // Oficial: o animClass do catálogo (frame-fx-selo) é camada de fx
+  // para arte pintada, não anel — sem esta classe própria ela aparecia
+  // sem o anel roxo/dourado (só o varrido). A classe própria desenha
+  // anel + varrido no CSS; o animClass do catálogo fica para a prévia.
+  if (item.id === 'frame-oficial') return 'avatar-frame-oficial';
   return item.animClass ?? 'avatar-frame-static';
 }
 
@@ -491,6 +537,72 @@ export function frameColorFor(frameId?: string | null): string | undefined {
   return item.bg;
 }
 
+/**
+ * Geometria da moldura pintada SÓ na cadeira da sala (rodada 2,
+ * 2026-12-16). Gabriel reprovou a rodada 1: os fatores por arte
+ * (0,74–1,05) protegiam o vizinho na grade de 4 colunas encolhendo
+ * a arte, e o aro continuava DENTRO da foto (mordia 1,6–11,4px de
+ * cada lado na cadeira de 76px). Exigência dele: na cadeira a
+ * moldura fica EM VOLTA, furo exatamente na borda da foto e
+ * ornamento inteiro por fora, como no perfil — para TODAS as
+ * molduras. Isso não cabe em 4 colunas (vão entre fotos de 11,5px
+ * em 390 e 8px em 360, contra vazamento lateral de 9–32px no furo
+ * exato): a grade da sala virou 3 colunas (Cinema 2x2) e a foto da
+ * cadeira comum é 74px, o que dá vão de 44,7px em 390 e 34,7px em
+ * 360 (passo centro a centro de 118,7/108,7px: coluna de
+ * 104,7/94,7px + gap-x-3.5 de 14px) — maior que o maior
+ * vazamento lateral opaco (Ondas de Som, 31,4px em 74px; margem
+ * de 3,3px em 360). Ornamentos de vizinhos ainda se cruzam no vão
+ * quando os dois são largos, mas a ponta opaca não alcança o
+ * disco da foto do vizinho.
+ *
+ * Cada valor abaixo foi medido no alfa da arte real: círculo
+ * ajustado robusto à borda interna do aro (360 raios, resíduos
+ * >2,5% da arte descartados — pet/estrela/medalhão que cruzam a
+ * borda por desenho da arte, igual no perfil, não entram no
+ * ajuste). `factor` põe o diâmetro do furo = diâmetro da foto;
+ * `center` é o centro real do furo em % da arte. O centro do
+ * catálogo destoa em algumas artes (Constelação do Pet: catálogo
+ * [50, 53,1] em cinco pets, círculo ajustado [50, 50,1] nos seis;
+ * Constelação antiga e Casamento ~1% fora) — a correção é só da
+ * cadeira: frameScale/frameCenter do catálogo e as outras telas
+ * (perfil, loja, listas) NÃO mudam nesta rodada. Moldura pintada
+ * fora do mapa (arte futura) cai no fator 1,0 do catálogo até ser
+ * medida. Cadeira do dono (92px) usa a mesma geometria: o furo
+ * encaixa na borda em qualquer diâmetro.
+ */
+const SEAT_FRAME_GEOMETRY: Record<string, { factor: number; center: [number, number] }> = {
+  'frame-luxo-dourada': { factor: 1.054, center: [50.19, 50.03] },
+  'frame-pet-carismatico': { factor: 1.067, center: [50.02, 50.15] },
+  'frame-casamento': { factor: 1.105, center: [51.51, 47.33] },
+  'frame-coroa-real-dourada': { factor: 1.045, center: [50.03, 53.77] },
+  'frame-coracoes-romance': { factor: 1.082, center: [49.87, 53.44] },
+  'frame-pulso-neon': { factor: 1.062, center: [49.92, 53.49] },
+  'frame-constelacao-astuto': { factor: 0.97, center: [49.93, 50.05] },
+  'frame-constelacao-carismatico': { factor: 0.97, center: [49.96, 50.11] },
+  'frame-constelacao-apaixonado': { factor: 0.969, center: [49.93, 50.07] },
+  'frame-constelacao-energetico': { factor: 0.969, center: [49.95, 50.08] },
+  'frame-constelacao-misterioso': { factor: 0.969, center: [49.92, 50.15] },
+  'frame-constelacao-ousado': { factor: 0.969, center: [49.95, 50.11] },
+  'frame-nevoa-galactica': { factor: 1.08, center: [49.8, 49.84] },
+  'frame-constelacao': { factor: 1.097, center: [50.3, 46.82] },
+  'frame-cristal-gelo': { factor: 1.058, center: [50.14, 54.11] },
+  'frame-jardim-astral': { factor: 1.11, center: [49.69, 54.26] },
+  'frame-chamas-soberano': { factor: 1.049, center: [50.11, 55.68] },
+  'frame-ondas-som': { factor: 1.061, center: [50.06, 51.85] },
+  'frame-celebracao-fallou': { factor: 1.063, center: [49.99, 51.79] },
+  'frame-selo-oficial': { factor: 1.041, center: [50.21, 50.85] },
+};
+
+/** Fator da moldura pintada na cadeira: furo exatamente na borda da foto. */
+export function seatFrameScaleFactor(frameId?: string | null): number {
+  return (frameId && SEAT_FRAME_GEOMETRY[frameId]?.factor) || 1;
+}
+
+/** Centro real do furo da moldura pintada na cadeira (undefined = catálogo). */
+export function seatFrameCenter(frameId?: string | null): [number, number] | undefined {
+  return frameId ? SEAT_FRAME_GEOMETRY[frameId]?.center : undefined;
+}
 
 /** Classe CSS do anel da onda sonora vestida (id do catálogo). */
 export function waveClassFor(waveId?: string | null): string {
@@ -499,6 +611,21 @@ export function waveClassFor(waveId?: string | null): string {
 }
 
 /** Texto curto do tempo restante de um item com prazo. */
+/** Validade escrita com data: "Vence em 2 dias · 19/12/2026",
+ * "Vence hoje · 17/12/2026" ou "Vencido em 10/12/2026". */
+export function validityLabel(expiresAt: number, now = Date.now()): string {
+  const date = new Date(expiresAt).toLocaleDateString('pt-BR');
+  if (expiresAt <= now) return `Vencido em ${date}`;
+  const days = Math.ceil((expiresAt - now) / 86_400_000);
+  if (days <= 1) return `Vence em menos de 1 dia · ${date}`;
+  return `Vence em ${days} dias · ${date}`;
+}
+
+/** Vencendo em até 2 dias (aviso amarelo na mochila e no Eu). */
+export function isExpiringSoon(expiresAt: number, now = Date.now()): boolean {
+  return expiresAt > now && expiresAt - now <= 2 * 86_400_000;
+}
+
 export function remainingLabel(expiresAt: number, now = Date.now()): string {
   const ms = expiresAt - now;
   if (ms <= 0) return 'expirado';

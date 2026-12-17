@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import type { RoomInfo } from '../lib/types';
 import type { PeerState } from '../lib/voice';
@@ -14,7 +15,15 @@ import {
 } from '../lib/roomExtras';
 import { AvatarBadge, Icon } from './icons';
 import { claimGoldOnServer } from '../lib/walletServer';
-import { loadWallet } from '../lib/social';
+import { addGold, loadWallet } from '../lib/social';
+import {
+  cappedGoldReward,
+  localDateKey,
+  roomDailyGoalMet,
+  roomGiftsOnDate,
+  serverDateKey,
+} from '../lib/economy';
+import { getSupabase } from '../lib/supabase';
 
 interface LeaderboardEntry {
   name: string;
@@ -44,7 +53,6 @@ interface RoomInfoPanelProps {
 export default function RoomInfoPanel({
   room,
   uid,
-  gold,
   peers,
   leaderboard,
   isHost,
@@ -53,10 +61,15 @@ export default function RoomInfoPanel({
   onGoldChange,
   onToast,
 }: RoomInfoPanelProps) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'info-sala');
   const [fav, setFav] = useState(() => isFavorite(room.code));
   const [dbTotal, setDbTotal] = useState<number | null>(null);
   const [supporters, setSupporters] = useState<RoomSupporter[] | null>(null);
   const [claimed, setClaimed] = useState(() => dailyRewardClaimed(room.code));
+  // Presentes da sala HOJE (America/Sao_Paulo) vindos do gifts_log;
+  // null = ainda não consultado/indisponível (cai na sessão abaixo).
+  const [dbToday, setDbToday] = useState<number | null>(null);
+  const [claiming, setClaiming] = useState(false);
 
   // Totais persistentes do Supabase (quando a sala está no banco).
   useEffect(() => {
@@ -67,14 +80,43 @@ export default function RoomInfoPanel({
     void listRoomTopSupporters(room.dbId).then((list) => {
       if (list) setSupporters(list);
     });
+    // Meta diária é do DIA (A6): presentes de hoje em
+    // America/Sao_Paulo, nunca o total histórico da sala. Janela de
+    // 48h cobre o dia inteiro em qualquer fuso; roomGiftsOnDate faz
+    // o corte exato do dia do servidor.
+    const sb = getSupabase();
+    if (sb) {
+      void sb
+        .from('gifts_log')
+        .select('amount,created_at')
+        .eq('room_id', room.dbId)
+        .gte('created_at', new Date(Date.now() - 48 * 3_600_000).toISOString())
+        .then(({ data, error }) => {
+          if (error || !data) return;
+          const entries = (
+            data as { amount: number; created_at: string }[]
+          ).map((r) => ({
+            roomId: room.dbId,
+            amount: Number(r.amount) || 0,
+            at: Date.parse(r.created_at),
+          }));
+          setDbToday(
+            roomGiftsOnDate(entries, { roomId: room.dbId }, serverDateKey()),
+          );
+        });
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const sessionTotal = leaderboard.reduce((sum, e) => sum + e.total, 0);
   const totalGifts = dbTotal ?? sessionTotal;
   const level = roomLevelFromTotals(totalGifts);
-  const dailyProgress = Math.min(totalGifts, DAILY_GIFT_GOAL);
-  const dailyDone = totalGifts >= DAILY_GIFT_GOAL;
+  // Meta diária conta SÓ hoje: nuvem quando respondeu; sem ela, os
+  // presentes desta sessão (que são de hoje) — nunca o histórico,
+  // que pagava +100/dia a qualquer visitante de sala antiga (A6).
+  const giftsToday = dbToday ?? sessionTotal;
+  const dailyProgress = Math.min(giftsToday, DAILY_GIFT_GOAL);
+  const dailyDone = roomDailyGoalMet(giftsToday, DAILY_GIFT_GOAL);
   // Supporters: a nuvem quando tem dados; sem ela (lista vazia), os da
   // sessão local — antes, a nuvem vazia escondia os presentes desta
   // sessão, que são os únicos que existem quando o log ainda não chegou.
@@ -85,17 +127,33 @@ export default function RoomInfoPanel({
   const members = [...peers].sort((a, b) => Number(b.meta.isHost) - Number(a.meta.isHost));
 
   const claimReward = async () => {
-    if (!dailyDone || claimed) return;
+    if (!dailyDone || claimed || claiming) return;
+    setClaiming(true);
+    try {
     // Meta diária no servidor (055): +100 uma vez por sala/dia,
-    // dentro do teto anti-farm de 300 ouros/dia.
+    // dentro do teto anti-farm de 300 ouros/dia. Prova de conclusão
+    // de hoje (A5/A6): sem presentes de hoje não paga.
     if (uid) {
-      const server = await claimGoldOnServer(uid, 'room_daily', room.code, 'Meta diária da sala');
+      const server = await claimGoldOnServer(uid, 'room_daily', room.code, 'Meta diária da sala', {
+        kind: 'room_daily',
+        roomCode: room.code,
+        giftsToday,
+        goal: DAILY_GIFT_GOAL,
+        present: true,
+        date: localDateKey(),
+      });
       if (server.status === 'failed') {
         onToast(server.message);
         return;
       }
       if (server.status === 'server') {
         const { proof } = server;
+        // 'unproven' (065): servidor não conseguiu provar a
+        // conclusão — nada creditado e repetir agora não muda.
+        if ((proof.status as string) === 'unproven') {
+          onToast('O servidor ainda não conseguiu confirmar os presentes de hoje nesta sala — nada foi creditado. Tente mais tarde.');
+          return;
+        }
         if (proof.status === 'capped') {
           onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.');
           return;
@@ -113,10 +171,25 @@ export default function RoomInfoPanel({
         return;
       }
     }
+    // Fallback local dentro do teto anti-farm (nunca gold + 100
+    // direto, que furava o teto de 300 ouros/dia).
+    const reward = cappedGoldReward(DAILY_REWARD_GOLD);
+    if (reward <= 0) {
+      onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.');
+      return;
+    }
+    const credited = addGold(reward, 'Meta diária da sala');
     claimDailyReward(room.code);
     setClaimed(true);
-    onGoldChange(gold + DAILY_REWARD_GOLD);
-    onToast(`+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`);
+    onGoldChange(loadWallet().gold);
+    onToast(
+      credited < DAILY_REWARD_GOLD
+        ? `+${credited} ouros pela tarefa diária da sala (teto diário cortou ${DAILY_REWARD_GOLD - credited}).`
+        : `+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`,
+    );
+    } finally {
+      setClaiming(false);
+    }
   };
 
   return (
@@ -205,11 +278,11 @@ export default function RoomInfoPanel({
           </div>
           <div className="mt-2 flex items-center justify-between">
             <span className="text-xs text-faint/60">
-              {dailyProgress} / {DAILY_GIFT_GOAL} ouros • Recompensa: +{DAILY_REWARD_GOLD} ouros
+              {dailyProgress} / {DAILY_GIFT_GOAL} cristais hoje • Recompensa: +{DAILY_REWARD_GOLD} ouros
             </span>
             <button
               onClick={() => void claimReward()}
-              disabled={!dailyDone || claimed}
+              disabled={!dailyDone || claimed || claiming}
               className="rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-paper disabled:opacity-40 active:scale-95"
             >
               {claimed ? 'Resgatada' : 'Resgatar'}

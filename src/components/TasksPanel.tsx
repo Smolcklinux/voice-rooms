@@ -1,20 +1,31 @@
-import { useState } from 'react';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
+import { useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   HEARTS_CYCLE_DAYS,
   HEARTS_GOAL,
+  addCrystals,
   addHearts,
   addGold,
   claimTask,
   loadDayProgress,
+  loadWallet,
+  saveWallet,
   type DayProgress,
 } from '../lib/social';
 import { Icon } from './icons';
-import { TASK_GOLD, cappedGoldReward, crystalsSpentTodayCount, goldEarnRemaining } from '../lib/economy';
+import {
+  TASK_CYCLE_CRYSTALS,
+  TASK_GOLD,
+  cappedGoldReward,
+  crystalsSpentTodayCount,
+  goldEarnRemaining,
+  markTaskCycleCrystalPending,
+} from '../lib/economy';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import CurrencyIcon from './CurrencyIcon';
-import { claimGoldOnServer } from '../lib/walletServer';
+import { claimGoldOnServer, claimXpOnServer, creditProvenSource } from '../lib/walletServer';
 
 interface TaskDef {
   id: string;
@@ -122,44 +133,114 @@ export default function TasksPanel({
   /** Leva ao lugar onde a tarefa se faz; sem destino, o botão some. */
   onGo?: (taskId: string) => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'tarefas');
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
   const [toast, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
+  const claimingRef = useRef<Set<string>>(new Set());
 
 
   const claim = async (t: TaskDef) => {
-    const done = t.get(progress) >= t.goal;
-    if (!done || progress.claimed[t.id]) return;
+    if (claimingRef.current.has(t.id)) return;
+    // Progresso fresco, não o da tela: conclusão real de hoje é a
+    // prova do gold_claim (sem ela o servidor nem é chamado).
+    const fresh = loadDayProgress();
+    const value = t.get(fresh);
+    const done = value >= t.goal;
+    if (!done || fresh.claimed[t.id]) {
+      setProgress(fresh);
+      if (!done) showToast('Tarefa ainda não concluída — complete a meta de hoje para resgatar.');
+      return;
+    }
+    claimingRef.current.add(t.id);
+    try {
+    // XP provado no servidor (065): fonte conhecida resgata por
+    // xp_claim ANTES de marcar a tarefa — falha não resgata nada e a
+    // pessoa tenta de novo. Sem a RPC (servidor de hoje) ou fonte sem
+    // prova no servidor (ludo), XP local de sempre. granted 0 é
+    // honesto: sem prova hoje/já resgatado, sem XP inventado na tela.
+    let xpGranted = t.xp;
+    let xpNote = '';
+    if (t.xp > 0) {
+      const xpClaim = await claimXpOnServer(profile.uid, t.id);
+      if (xpClaim.status === 'failed') { showToast(xpClaim.message); return; }
+      if (xpClaim.status === 'server') {
+        xpGranted = xpClaim.granted;
+        if (xpGranted === 0) {
+          xpNote = xpClaim.duplicate
+            ? ' (XP de hoje já tinha sido resgatado no servidor)'
+            : ' (XP aguardando prova no servidor — nada inventado)';
+        }
+      }
+    }
     const goldWanted = TASK_GOLD[t.id] ?? 0;
     // Ouro da tarefa no servidor (055): valor, uma vez por dia e
     // teto de 300 moram lá. Falha de rede não resgata local.
     let serverGold: number | null = null;
     if (goldWanted > 0) {
-      const server = await claimGoldOnServer(profile.uid, 'task', t.id, `Tarefa: ${t.title}`);
+      const server = await claimGoldOnServer(profile.uid, 'task', t.id, `Tarefa: ${t.title}`, {
+        kind: 'task',
+        taskId: t.id,
+        progress: value,
+        goal: t.goal,
+        date: fresh.date,
+      });
       if (server.status === 'failed') { showToast(server.message); return; }
       if (server.status === 'server') {
-        serverGold = server.proof.status === 'claimed' ? server.proof.credited : 0;
+        if (server.proof.status === 'capped') {
+          // Teto de 300 cheio (072): tarefa NAO e consumida por 0 —
+          // fica resgatavel amanha, sem marcar nada hoje.
+          showToast('Teto de 300 ouros de hoje já atingido — a tarefa fica guardada para amanhã, sem perder o resgate.');
+          return;
+        }
+        serverGold = server.proof.credited;
       }
     }
     if (!claimTask(t.id)) { showToast('Ainda não dá para resgatar: confira o progresso da tarefa.'); return; }
     let next = loadDayProgress();
     const goldReward = serverGold ?? cappedGoldReward(goldWanted);
     if (serverGold === null && goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
+    const crystalsBeforeHearts = loadWallet().crystals;
+    const rewardsBefore = next.rewardsGranted;
     if (t.hearts > 0) next = addHearts(t.hearts);
-    const leveledUpTo = t.xp > 0 ? onAwardXp(t.xp) : null;
+    // Ciclo completo: addHearts credita +50 só no aparelho. Em modo
+    // servidor isso é cristal fantasma (some na sincronização, A4):
+    // desfaz o crédito local e tenta a fonte provada; sem confirmação
+    // fica pendente guardado, sem aparecer no saldo.
+    let cycleCrystalNote = '';
+    if (!rewardsBefore && next.rewardsGranted) {
+      const after = loadWallet();
+      const phantom = Math.min(
+        TASK_CYCLE_CRYSTALS,
+        Math.max(0, after.crystals - crystalsBeforeHearts),
+      );
+      if (phantom > 0) saveWallet({ ...after, crystals: after.crystals - phantom });
+      const credit = await creditProvenSource(profile.uid, 'task_cycle', next.cycleStart);
+      if (credit.status === 'server' && credit.credited > 0) {
+        cycleCrystalNote = `+${credit.credited} cristais do ciclo na carteira.`;
+      } else if (credit.status === 'local') {
+        addCrystals(TASK_CYCLE_CRYSTALS, 'Ciclo de tarefas completo');
+        cycleCrystalNote = `+${TASK_CYCLE_CRYSTALS} cristais do ciclo.`;
+      } else {
+        markTaskCycleCrystalPending(profile.uid, next.cycleStart);
+        cycleCrystalNote =
+          'Os 50 cristais do ciclo ficaram guardados para confirmar no servidor — nada fantasma no saldo.';
+      }
+    }
+    const leveledUpTo = xpGranted > 0 ? onAwardXp(xpGranted) : null;
     setProgress(next);
     const parts = [
       goldReward > 0 ? `+${goldReward} ouros` : '',
       t.hearts > 0 ? `+${t.hearts} corações` : '',
-      `+${t.xp} XP`,
+      xpGranted > 0 ? `+${xpGranted} XP` : '',
     ].filter(Boolean);
     // Teto de ouros cortou a recompensa: avisa em vez de fingir o valor cheio.
     const capNote =
       goldWanted > goldReward
         ? ` (ouro cortado pelo teto diário de 300 — entrou ${goldReward} de ${goldWanted})`
         : '';
-    showToast(`${parts.join(' e ')}${capNote}`);
-    const cycleDone = !progress.rewardsGranted && next.rewardsGranted;
+    showToast(`${parts.length > 0 ? parts.join(' e ') : 'Tarefa resgatada'}${capNote}${xpNote}${cycleCrystalNote ? ` ${cycleCrystalNote}` : ''}`);
+    const cycleDone = !fresh.rewardsGranted && next.rewardsGranted;
     // Subiu de nível: o App já celebra (estrela) — não empilha outra.
     if (leveledUpTo) return;
     setParty(
@@ -167,10 +248,13 @@ export default function TasksPanel({
         cycleDone ? 'crystal' : goldReward > 0 ? 'gold' : 'heart',
         cycleDone ? 'Ciclo completo!' : 'Tarefa resgatada!',
         cycleDone
-          ? 'Você ganhou 1 vale de Match de Voz e 50 cristais.'
+          ? `Você ganhou 1 vale de Match de Voz. ${cycleCrystalNote}`
           : `${t.title}: ${parts.join(', ')}.${capNote}`,
       ),
     );
+    } finally {
+      claimingRef.current.delete(t.id);
+    }
   };
 
   const remaining = Math.max(0, HEARTS_GOAL - progress.hearts);
@@ -275,7 +359,7 @@ export default function TasksPanel({
           <p className="mt-2 text-xs text-faint/70">
             {progress.hearts} / {HEARTS_GOAL} corações
             {progress.rewardsGranted
-              ? ' — ciclo completo! Prêmio concedido: 1 vale de Match de Voz e 50 cristais.'
+              ? ' — ciclo completo! Prêmio: 1 vale de Match de Voz e 50 cristais do ciclo.'
               : ''}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">

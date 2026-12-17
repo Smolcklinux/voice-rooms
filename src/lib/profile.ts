@@ -1,15 +1,32 @@
 import type { Profile } from './types';
+import { isValidCountry } from './countries';
+import { ageFromBirthDate } from './personality';
 import { loadSessionProfile, updateAccountProfile } from './auth';
 import { KEYS, store } from './store';
 
 /** Salva o perfil editado (nome/cor) na conta da sessão. */
+const PHOTO_REMOVED_KEY = (uid: string) => `fallou.profile.photoRemovedLocally.v1.${uid}`;
+/** Lápide local: foto removida (por mim ou moderação) não volta do Google (B5). */
+export function markPhotoRemovedLocally(uid: string): void {
+  try { localStorage.setItem(PHOTO_REMOVED_KEY(uid), String(Date.now())); } catch { /* ignora */ }
+}
+export function isPhotoRemovedLocally(uid: string): boolean {
+  try { return Boolean(localStorage.getItem(PHOTO_REMOVED_KEY(uid))); } catch { return false; }
+}
+export function clearPhotoRemovedLocally(uid: string): void {
+  try { localStorage.removeItem(PHOTO_REMOVED_KEY(uid)); } catch { /* ignora */ }
+}
+
 export function saveProfile(p: Profile): void {
-  // Histórico de avatares: a foto antiga entra na lista de "fotos
-  // existentes" para o usuário poder voltar a ela depois.
   const old = loadSessionProfile();
-  if (old && old.uid === p.uid && old.avatarUrl && old.avatarUrl !== p.avatarUrl) {
+  if (old && old.uid === p.uid && old.avatarUrl && !p.avatarUrl) {
+    // Remoção: lápide + fora do histórico (não volta do Google nem de "foto existente").
+    markPhotoRemovedLocally(p.uid);
+    forgetAvatarHistory([old.avatarUrl]);
+  } else if (old && old.uid === p.uid && old.avatarUrl && p.avatarUrl && old.avatarUrl !== p.avatarUrl) {
     recordAvatarHistory(old.avatarUrl);
   }
+  if (p.avatarUrl) clearPhotoRemovedLocally(p.uid);
   updateAccountProfile(p.uid, p);
 }
 
@@ -26,14 +43,23 @@ export function recordAvatarHistory(url: string): void {
 
 /**
  * Perfil incompleto: precisa passar pela tela "Complete seu cadastro".
- * Incompleto quando falta o gênero, quando falta a idade (número OU a faixa
- * etária do cadastro normal — quem fez o cadastro normal já informou a faixa
- * e não vê a tela) ou quando o nome de usuário está vazio/curto demais.
+ * Só a bio é opcional (Gabriel, 2026-12-16): incompleto quando falta
+ * nome, gênero, data de nascimento 18+ (idade/faixa antiga sem data
+ * não basta mais — a data valida os 18 pela data inteira), país da
+ * lista fechada ou foto. Espelha a completude da migração 061
+ * (rascunho completa no próximo login); UID 1 é sempre completo,
+ * como lá, para nunca trancar o dono fora do app. Conta antiga com
+ * idade menor já guardada não é travada de novo pela idade.
  */
 export function isProfileIncomplete(p: Profile): boolean {
-  if (!p.gender) return true;
-  if (p.age == null && !p.ageRange) return true;
+  if (p.uid === '1') return false;
   if (p.name.trim().length < 2) return true;
+  if (!p.gender) return true;
+  const age = ageFromBirthDate(p.birthDate);
+  if (age == null) return true;
+  if (age < 18 && age !== p.age) return true;
+  if (!isValidCountry(p.country)) return true;
+  if (!p.avatarUrl) return true;
   return false;
 }
 

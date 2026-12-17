@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
 import { listOnlineUsers, listRecentProfiles } from '../lib/db';
@@ -36,8 +37,9 @@ const UserProfile = lazy(() => import('./UserProfile'));
  *   `compatForUser` e é explicada na tela.
  * - Aba Novatos: contas mais recentes (created_at real no Supabase;
  *   sem ele, os contatos conhecidos deste aparelho).
- * - O filtro de gênero usa o campo `gender` do perfil (opcional, no
- *   cadastro). Quem não informou aparece só em "Todos".
+ * - O filtro de gênero usa o campo `gender` do perfil. Quem escolheu
+ *   "outro"/"prefiro-nao-dizer" ou não informou aparece só em "Todos"
+ *   (dito na folha de filtros, S19 lote 5).
  */
 
 interface PlanetProps {
@@ -179,7 +181,11 @@ export default function Planet({
   const [quickFilter, setQuickFilter] = useState<QuickFilter>('all');
   const [filter, setFilter] = useState<FilterState>(DEFAULT_FILTER);
   const [showFilter, setShowFilter] = useState(false);
+  // Folha de filtros aberta é camada; o filtro em si não empilha.
+  useBackClose(showFilter, () => setShowFilter(false), BACK_PRIORITY.sheet, 'filtros-planeta');
   const [draft, setDraft] = useState<FilterState>(DEFAULT_FILTER);
+  // S19 (lote 5): "Compatibilidade" explica o que é, em vez de span morto.
+  const [showCompatInfo, setShowCompatInfo] = useState(false);
   // Fatia 6 — busca de usuário por nome ou UID (lupa no topo).
   const [showSearch, setShowSearch] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -187,6 +193,8 @@ export default function Planet({
   const [searching, setSearching] = useState(false);
   const [selected, setSelected] = useState<Contact | null>(null);
   const [notice, setNotice] = useState('');
+  // Falha de rede ≠ planeta vazio: sem isto o catch mostrava "Ninguém por aqui" offline (S11).
+  const [loadError, setLoadError] = useState(false);
   const [toast] = useToast();
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
@@ -217,6 +225,7 @@ export default function Planet({
       // sala local não conta online para sempre.
       const cloudOnline = await listOnlineUsers();
       if (!alive) return;
+      if (!cloudOnline && !silent) setLoadError(true);
       if (cloudOnline) {
         const mine = cloudOnline.filter((c) => c.uid !== profile.uid);
         for (const c of mine) recordCloudContact(c);
@@ -229,6 +238,7 @@ export default function Planet({
       // conhecidos neste aparelho.
       const cloudRecent = await listRecentProfiles();
       if (!alive) return;
+      if (cloudOnline && cloudRecent) setLoadError(false);
       if (cloudRecent) {
         const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
         for (const c of mine) recordCloudContact(c);
@@ -237,7 +247,9 @@ export default function Planet({
         setRecent(listKnownContacts().filter((c) => c.uid !== profile.uid));
       }
      } catch {
-      // sem rede/nuvem: mostra o estado vazio honesto, sem travar no skeleton
+      // Falha de rede NÃO é "ninguém por aqui": marca o erro para o
+      // vazio dizer que não conseguiu carregar (S11).
+      if (alive && !silent) setLoadError(true);
      } finally {
       if (alive && !silent) setLoading(false);
      }
@@ -260,7 +272,7 @@ export default function Planet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Fatia 6 — busca com debounce: 2+ caracteres, por nome ou UID de 8 dígitos.
+  // Fatia 6 — busca com debounce: 2+ caracteres, por nome ou UID.
   // Sem Supabase, busca nos contatos conhecidos deste aparelho.
   useEffect(() => {
     const q = searchQuery.trim();
@@ -340,6 +352,7 @@ export default function Planet({
 
   const openFilter = () => {
     setDraft(filter);
+    setShowCompatInfo(false);
     setShowFilter(true);
   };
 
@@ -358,6 +371,7 @@ export default function Planet({
     }),
     [base, filter.gender, onlineUids, profile.petId],
   );
+  const filteredTotal = quickCounts[quickFilter];
   const visible = useMemo(() => {
     const list = applyPlanetFilters(base, quickFilter, filter.gender, onlineUids, profile.petId);
     const sorted = [...list];
@@ -682,10 +696,11 @@ export default function Planet({
           ) : totallyEmpty ? (
             <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
               <Pet size={72} />
-              <p className="mt-3 font-medium text-paper">Ninguém por aqui ainda</p>
+              <p className="mt-3 font-medium text-paper">{loadError ? 'Não consegui carregar o Planeta' : 'Ninguém por aqui ainda'}</p>
               <p className="mt-1 text-sm text-faint/60">
-                Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a
-                primeira.
+                {loadError
+                  ? 'Parece falha de rede — não dá para afirmar que não há ninguém. Confira a internet e volte a esta aba para tentar de novo.'
+                  : 'Quando houver salas públicas abertas, os donos aparecem aqui girando no globo. Crie a primeira.'}
               </p>
               <button
                 onClick={onGoFesta}
@@ -778,6 +793,11 @@ export default function Planet({
               );
             })
           )}
+          {filteredTotal > visible.length && (
+            <p className="absolute bottom-8 left-1/2 z-30 -translate-x-1/2 rounded-full bg-ink/80 px-3 py-1 text-[11px] font-semibold text-paper ring-1 ring-paper/20" data-testid="planet-hidden-count">
+              Mostrando {visible.length} de {filteredTotal} (+{filteredTotal - visible.length} no globo)
+            </p>
+          )}
           <p className="pointer-events-none absolute bottom-2 left-0 right-0 z-30 text-center text-[11px] text-faint/50">
             Arraste para girar o planeta • toque numa bolha para ver o perfil
           </p>
@@ -838,7 +858,9 @@ export default function Planet({
 
         {/* online agora: só com dado real */}
         <p className="mt-3 text-center text-sm text-mist/80">
-          {onlineVisible.length === 0 ? (
+          {loadError && onlineVisible.length === 0 ? (
+            'Não consegui conferir quem está online agora'
+          ) : onlineVisible.length === 0 ? (
             'Nenhum usuário online no momento'
           ) : (
             <>
@@ -873,6 +895,19 @@ export default function Planet({
             ? 'Novatos são as contas mais recentes do app.'
             : 'A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma, interesses, vibe e pet — não é um dado do outro usuário.'}
         </p>
+
+        {notice && (
+          <div className="mt-4 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15">
+            <p className="text-sm leading-relaxed text-paper">{notice}</p>
+            <button
+              onClick={onGoFesta}
+              className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
+            >
+              Ir para a Festa
+            </button>
+          </div>
+        )}
+
 
         {/* cartões de matchmaking */}
         <div className="mt-4 grid grid-cols-2 gap-3">
@@ -945,18 +980,6 @@ export default function Planet({
           <span className="rounded-full bg-brand px-4 py-1.5 text-xs font-medium text-paper">Jogar</span>
         </button>
 
-        {notice && (
-          <div className="mt-4 rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15">
-            <p className="text-sm leading-relaxed text-paper">{notice}</p>
-            <button
-              onClick={onGoFesta}
-              className="mt-3 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95"
-            >
-              Ir para a Festa
-            </button>
-          </div>
-        )}
-
         <p className="mt-8 text-center text-xs leading-relaxed text-faint/40">
           Fallou Chat Voice • Entre como ouvinte, suba ao palco quando quiser e encontre sua turma ao vivo.
         </p>
@@ -987,11 +1010,23 @@ export default function Planet({
 
             <p className="mt-5 text-sm font-medium text-faint/80">Tipos de filtro</p>
             <div className="mt-2 flex gap-2">
-              <span className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/15 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/40">
+              <button
+                type="button"
+                data-testid="filter-compat-info"
+                aria-expanded={showCompatInfo}
+                onClick={() => setShowCompatInfo((v) => !v)}
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/15 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/40 active:scale-95"
+              >
                 <Icon name="heart" size={16} />
                 Compatibilidade
-              </span>
+              </button>
             </div>
+            {showCompatInfo && (
+              <p className="mt-2 text-xs leading-relaxed text-faint/60">
+                A % em cada bolha é uma sugestão calculada neste aparelho a partir de idioma,
+                interesses, vibe e pet — não é um dado do outro usuário.
+              </p>
+            )}
 
             <p className="mt-5 text-sm font-medium text-faint/80">Gênero</p>
             <div className="mt-2 grid grid-cols-3 gap-2">
@@ -1018,7 +1053,8 @@ export default function Planet({
               ))}
             </div>
             <p className="mt-2 text-xs leading-relaxed text-faint/60">
-              Quem não informou o gênero aparece só em “Todos”.
+              Quem escolheu “Não binário” ou “Prefiro não dizer” — ou não informou o gênero —
+              aparece só em “Todos”.
             </p>
 
             <p className="mt-4 text-center text-sm text-faint/70" role="status">

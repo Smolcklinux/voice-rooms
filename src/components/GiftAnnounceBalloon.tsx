@@ -71,6 +71,12 @@ export default function GiftAnnounceBalloon({
     return () => window.clearTimeout(t);
   }, [current, reduced]);
 
+  // Sem selo de cargo aqui de propósito: o payload do balão traz
+  // fromUid/toUid declarados no broadcast e o componente não recebe
+  // a prova do evento (verifyGiftEventOnServer aceita 'legacy' sem
+  // prova e o veredito não chega até aqui) — selo pelo UID declarado
+  // seria falsificável. Só entra selo quando o payload provado
+  // (gift_event_verify) expuser essa prova ao balão.
   if (!current) return null;
   const def = GIFT_CATALOG.find((g) => g.id === current.giftId);
   const giftName = def?.name ?? 'presente especial';

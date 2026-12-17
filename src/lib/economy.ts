@@ -26,6 +26,8 @@ export interface LedgerEntry {
   /** Positivo = ganhou, negativo = gastou. */
   amount: number;
   label: string;
+  /** Só neste aparelho (não está no extrato do servidor). */
+  localOnly?: boolean;
 }
 
 const LEDGER_KEY = 'fallou.ledger.v1';
@@ -43,7 +45,7 @@ const LEDGER_MAX = 200;
  */
 const SESSION_KEY = 'fallou.auth.session.v1';
 const LEGACY_OWNER_KEY = 'fallou.localDataOwner.v1';
-const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{5,})$/;
 
 function sessionUid(): string | null {
   try {
@@ -119,10 +121,10 @@ export const PRICE_LADDER = [
   { label: 'Presente bonito (Buquê, Pet DJ, Bolo)', price: '40–149 cristais' },
   { label: 'Presente de status (Foguete, Pipoca)', price: '299–499 cristais' },
   { label: 'Presente grande (Alianças, Castelo)', price: '999–1.999 cristais' },
-  { label: 'Moldura nova (7 dias)', price: '90–150 cristais' },
-  { label: 'Efeito de entrada', price: '70–120 cristais' },
+  { label: 'Moldura nova (7 dias)', price: '90–360 cristais' },
+  { label: 'Efeito de entrada (7 dias)', price: '280–520 cristais' },
   { label: 'Item do pet', price: '60–120 ouros' },
-  { label: 'Renovar moldura (7 dias)', price: '45–75 ouros' },
+  { label: 'Renovar moldura (7 dias)', price: '45–180 ouros' },
   { label: 'Saco da sorte', price: '100–1.000 ouros' },
   { label: 'Megafone', price: '500 ouros' },
 ];
@@ -262,6 +264,8 @@ export function markExchanged(crystals: number): void {
 interface CheckinState {
   lastDate: string;
   streak: number;
+  /** Dia em que tentou resgatar com o teto cheio: preserva a sequência. */
+  cappedAttemptDate?: string;
 }
 
 export function checkinStatus(): { claimedToday: boolean; streak: number; nextGold: number } {
@@ -269,7 +273,12 @@ export function checkinStatus(): { claimedToday: boolean; streak: number; nextGo
   const today = todayKey();
   const yesterday = localDateKey(new Date(Date.now() - 86400000));
   const savedStreak = Number.isFinite(s.streak) ? Math.max(0, Math.floor(s.streak)) : 0;
-  const streak = s.lastDate === today || s.lastDate === yesterday ? savedStreak : 0;
+  // Tentativa com teto cheio ontem também mantém a sequência viva:
+  // a promessa da tela ("sem perder a sequência") vale de verdade.
+  const streak =
+    s.lastDate === today || s.lastDate === yesterday || s.cappedAttemptDate === yesterday
+      ? savedStreak
+      : 0;
   const nextDay = s.lastDate === today ? streak : streak + 1;
   return {
     claimedToday: s.lastDate === today,
@@ -302,7 +311,10 @@ export function claimCheckinCapped(): CheckinClaim {
   const streak = status.streak + 1;
   const requested = CHECKIN_GOLD[(streak - 1) % CHECKIN_GOLD.length];
   const gold = cappedGoldReward(requested);
-  if (gold <= 0) return { status: 'capped', gold: 0, requested, streak: status.streak };
+  if (gold <= 0) {
+    markCheckinCappedAttempt(status.streak);
+    return { status: 'capped', gold: 0, requested, streak: status.streak };
+  }
   writeJson(scopedKey(CHECKIN_KEY), { lastDate: todayKey(), streak } satisfies CheckinState);
   return { status: 'claimed', gold, requested, streak };
 }
@@ -731,6 +743,7 @@ export function setEarnMirror(earnedToday: number, exchangedCrystals: number): v
 
 export function setCheckinMirror(streak: number, claimedToday: boolean): void {
   const cleanStreak = Number.isFinite(streak) ? Math.max(0, Math.floor(streak)) : 0;
+  const prev = readJson<CheckinState>(scopedKey(CHECKIN_KEY), { lastDate: '', streak: 0 });
   writeJson(scopedKey(CHECKIN_KEY), {
     lastDate: claimedToday
       ? todayKey()
@@ -738,6 +751,23 @@ export function setCheckinMirror(streak: number, claimedToday: boolean): void {
         ? localDateKey(new Date(Date.now() - 86400000))
         : '',
     streak: cleanStreak,
+    cappedAttemptDate: prev.cappedAttemptDate,
+  } satisfies CheckinState);
+}
+
+/**
+ * Check-in barrado pelo teto de 300/dia (local ou servidor): registra
+ * a tentativa de hoje sem marcar como resgatado. Amanhã a sequência
+ * continua de onde estava em vez de voltar a 1 (A8).
+ */
+export function markCheckinCappedAttempt(streak: number): void {
+  const prev = readJson<CheckinState>(scopedKey(CHECKIN_KEY), { lastDate: '', streak: 0 });
+  if (prev.lastDate === todayKey()) return; // já resgatou hoje
+  const cleanStreak = Number.isFinite(streak) ? Math.max(0, Math.floor(streak)) : 0;
+  writeJson(scopedKey(CHECKIN_KEY), {
+    ...prev,
+    streak: Math.max(prev.streak || 0, cleanStreak),
+    cappedAttemptDate: todayKey(),
   } satisfies CheckinState);
 }
 
@@ -753,4 +783,136 @@ export function markLuckyBagRefunded(bagId: string): void {
   if (!bag || bag.refunded) return;
   bag.refunded = true;
   writeJson(LUCKY_BAG_PENDING_KEY, list);
+}
+
+/* ---------------- dia do servidor e meta diária da sala (A6) ----------------
+ * O gold_claim do servidor vira o dia em America/Sao_Paulo. A meta
+ * diária da sala conta SÓ presentes de hoje nesse relógio — nunca o
+ * total histórico da sala, que pagava +100 ouros/dia para qualquer
+ * visitante de sala antiga sem presente nenhum hoje. */
+
+export function serverDateKey(at: number | Date = Date.now()): string {
+  const d = at instanceof Date ? at : new Date(at);
+  try {
+    const parts = new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).formatToParts(d);
+    const get = (t: string) => parts.find((p) => p.type === t)?.value ?? '';
+    const key = `${get('year')}-${get('month')}-${get('day')}`;
+    if (/^\d{4}-\d{2}-\d{2}$/.test(key)) return key;
+  } catch {
+    /* sem Intl/fuso: cai para o dia local */
+  }
+  return localDateKey(d);
+}
+
+/** Hoje nos dois relógios que mandam (aparelho e servidor). */
+export function allowedClaimDates(now = Date.now()): string[] {
+  return [...new Set([localDateKey(new Date(now)), serverDateKey(now)])];
+}
+
+export interface RoomGiftEntry {
+  roomId?: string;
+  roomCode?: string;
+  amount: number;
+  at: number;
+}
+
+/**
+ * Soma os presentes de UMA sala em UM dia (America/Sao_Paulo).
+ * Entrada de outro dia ou outra sala não conta — é a conta que a
+ * tela da meta diária tem que mostrar e provar no gold_claim.
+ */
+export function roomGiftsOnDate(
+  entries: readonly RoomGiftEntry[],
+  room: { roomId?: string; roomCode?: string },
+  dateKey: string,
+): number {
+  let total = 0;
+  for (const e of entries) {
+    if (!Number.isFinite(e.amount) || e.amount <= 0 || !Number.isFinite(e.at)) continue;
+    const sameRoom =
+      (room.roomId && e.roomId === room.roomId) ||
+      (room.roomCode && e.roomCode?.toUpperCase() === room.roomCode.toUpperCase());
+    if (!sameRoom) continue;
+    if (serverDateKey(e.at) !== dateKey) continue;
+    total += Math.floor(e.amount);
+  }
+  return total;
+}
+
+export function roomDailyGoalMet(giftsToday: number, goal: number): boolean {
+  return Number.isFinite(giftsToday) && Number.isFinite(goal) && goal > 0 && giftsToday >= goal;
+}
+
+/* ---------------- ciclo de tarefas: 50 cristais sem fantasma (A4) ----------------
+ * Completar 60 corações pagava +50 cristais só no aparelho
+ * (social.addHearts): em modo servidor o saldo subia na tela e sumia
+ * na sincronização. Agora o ciclo completo fica PENDENTE de prova e
+ * a sincronização tenta a fonte 'task_cycle' no servidor; cristal
+ * local só entra no fallback sem servidor, igual às outras fontes
+ * provadas. Sem a fonte no banco ainda, nada fantasma aparece e a
+ * pendência continua guardada para quando ela existir. */
+
+export const TASK_CYCLE_CRYSTALS = 50;
+const TASK_CYCLE_PENDING_KEY = (uid: string) => `fallou.taskCyclePending.v1.${uid}`;
+
+export interface TaskCyclePending {
+  cycleStart: string;
+  crystals: number;
+  at: number;
+}
+
+export function markTaskCycleCrystalPending(uid: string, cycleStart: string): void {
+  if (!uid || !/^\d{4}-\d{2}-\d{2}$/.test(cycleStart)) return;
+  const current = loadTaskCycleCrystalPending(uid);
+  if (current?.cycleStart === cycleStart) return;
+  writeJson(TASK_CYCLE_PENDING_KEY(uid), {
+    cycleStart,
+    crystals: TASK_CYCLE_CRYSTALS,
+    at: Date.now(),
+  } satisfies TaskCyclePending);
+}
+
+export function loadTaskCycleCrystalPending(uid: string): TaskCyclePending | null {
+  const raw = readJson<TaskCyclePending | null>(TASK_CYCLE_PENDING_KEY(uid), null);
+  if (!raw || typeof raw.cycleStart !== 'string' || raw.crystals !== TASK_CYCLE_CRYSTALS) return null;
+  return raw;
+}
+
+export function clearTaskCycleCrystalPending(uid: string, cycleStart?: string): void {
+  const current = loadTaskCycleCrystalPending(uid);
+  if (cycleStart && current?.cycleStart !== cycleStart) return;
+  try {
+    localStorage.removeItem(TASK_CYCLE_PENDING_KEY(uid));
+  } catch {
+    /* ignora */
+  }
+}
+
+/**
+ * Extrato mesclado (A9): lançamentos do servidor + os só-locais
+ * (ex.: recarga de teste neste aparelho) marcados `localOnly`, sem
+ * duplicar o que o servidor já registrou (mesmo tipo/valor/rótulo
+ * em até 2 minutos é o mesmo lançamento espelhado).
+ */
+export function mergeLedgerEntries(
+  server: readonly LedgerEntry[],
+  local: readonly LedgerEntry[],
+): LedgerEntry[] {
+  const merged: LedgerEntry[] = [...server];
+  for (const entry of local) {
+    const mirrored = server.some(
+      (s) =>
+        s.kind === entry.kind &&
+        s.amount === entry.amount &&
+        s.label === entry.label &&
+        Math.abs(s.at - entry.at) <= 120_000,
+    );
+    if (!mirrored) merged.push({ ...entry, localOnly: true });
+  }
+  return merged.sort((a, b) => b.at - a.at);
 }

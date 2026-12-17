@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import type { PeerState } from '../lib/voice';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -47,6 +48,12 @@ interface SeatSheetProps {
    * o stream do participante para esse elemento). */
   /** Cadeira do dono só o dono (ou UID 1) oferece — admin nem vê Convidar nela. */
   canInviteToThisSeat?: boolean;
+  /** Ocupante mutado pelo host: o botão vira "Desmutar" (antes sempre
+   * "Mutar", e tocar desmutava sem o rótulo indicar). RoomView passa
+   * `mutedUids.has(peer.meta.uid)`. */
+  peerMuted?: boolean;
+  /** Eu estou mutado (pelo host ou por mim): "Me desmutar". */
+  selfMuted?: boolean;
   peerVolume?: { volume: number; muted: boolean };
   onPeerVolume?: (peerId: string, volume: number) => void;
 }
@@ -84,6 +91,7 @@ function ActionButton({
 }
 
 export default function SeatSheet(props: SeatSheetProps) {
+  useBackClose(true, props.onClose, BACK_PRIORITY.sheet, 'folha-cadeira');
   const { seat, peer, isSelf, isHost, locked, audience } = props;
   const peerIsOwner = !!peer && !isSelf && isAppOwner(peer.meta.uid);
   const peerProtected = peerIsOwner || (!!peer && !isSelf && props.peerProtected === true);
@@ -210,8 +218,8 @@ export default function SeatSheet(props: SeatSheetProps) {
                 )}
                 {peer && !isSelf && (
                   <ActionButton
-                    icon="micOff"
-                    label="Mutar"
+                    icon={props.peerMuted ? 'mic' : 'micOff'}
+                    label={props.peerMuted ? 'Desmutar' : 'Mutar'}
                     disabled={peerProtected}
                     onClick={() => {
                       props.onMute(peer.meta.peerId);
@@ -222,8 +230,8 @@ export default function SeatSheet(props: SeatSheetProps) {
                 {peer && isSelf && (
                   <>
                     <ActionButton
-                      icon="micOff"
-                      label="Me mutar"
+                      icon={props.selfMuted ? 'mic' : 'micOff'}
+                      label={props.selfMuted ? 'Me desmutar' : 'Me mutar'}
                       onClick={() => {
                         props.onMuteSelf();
                         props.onClose();
@@ -321,8 +329,8 @@ export default function SeatSheet(props: SeatSheetProps) {
                       }}
                     />
                     <ActionButton
-                      icon="micOff"
-                      label="Me mutar"
+                      icon={props.selfMuted ? 'mic' : 'micOff'}
+                      label={props.selfMuted ? 'Me desmutar' : 'Me mutar'}
                       onClick={() => {
                         props.onMuteSelf();
                         props.onClose();

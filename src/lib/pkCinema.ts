@@ -233,3 +233,144 @@ export function pkStateAcceptable(current: PkState | null, incoming: PkState | n
   if (current.finished && !incoming.finished) return false;
   return true;
 }
+
+/* ---------------- Autoridade amarrada ao remetente (V35) ----------------
+ * Estado de PK/Cinema aceito pelo wire precisa declarar como
+ * autoridade QUEM MANDOU: admin forjando `authorityUid`/`controllerUid`
+ * de outra pessoa (ex.: do dono ou do UID 1) não entra. Todo caminho
+ * legítimo já manda o próprio UID (criar, assumir, retransmitir,
+ * controlar); estado sem autoridade declarada (cliente antigo) é
+ * atribuído ao remetente. Placar absurdo também cai: presente mais
+ * caro x100 no momento de sorte rende ~1 milhão de pontos, então
+ * placar acima do teto abaixo não nasceu de presente de verdade —
+ * placar autoritativo continua sendo o servidor (Fase 2). */
+export const PK_MAX_PLAUSIBLE_SCORE = 50_000_000;
+
+export function pkStateFromSender(state: PkState | null, senderUid: string): PkState | null {
+  if (!state) return null;
+  if (state.authorityUid && state.authorityUid !== senderUid) return null;
+  if (!Number.isFinite(state.scoreA) || !Number.isFinite(state.scoreB)) return null;
+  if (state.scoreA < 0 || state.scoreB < 0) return null;
+  if (state.scoreA > PK_MAX_PLAUSIBLE_SCORE || state.scoreB > PK_MAX_PLAUSIBLE_SCORE) return null;
+  return { ...state, authorityUid: senderUid };
+}
+
+/* ---------------- PK do servidor x rebaixamento legacy (073) ----------------
+ * Defeito bloqueante (validador 2026-12-17): pk-state SEM serverPkId
+ * era adotado verbatim, então um admin forjava um PK "legacy" com
+ * placar/janela inventados por cima do PK do servidor — ou num
+ * servidor que já tem a 073, onde PK local nem deveria nascer.
+ * Regra: legacy só existe em servidor sem a 073 e sem PK do
+ * servidor nesta tela. Conhecida a RPC 073 (start/score/finish
+ * respondeu alguma vez nesta sessão) ou havendo serverPkId atual
+ * (ativo ou recém-encerrado, até limpar), pk-state legacy é
+ * rebaixamento forjável e cai inteiro. */
+export function pkLegacyDowngradeBlocked(
+  current: PkState | null,
+  incoming: PkState,
+  serverRpcKnownPresent: boolean,
+): boolean {
+  if (incoming.serverPkId) return false;
+  if (serverRpcKnownPresent) return true;
+  return !!current?.serverPkId;
+}
+
+/** Verdade do room_pk_score (073), forma estrutural de ServerPk. */
+export interface ServerPkTruth {
+  id: string;
+  roomCode: string;
+  teamAuid: string;
+  teamBuid: string;
+  scoreA: number;
+  scoreB: number;
+  contributors: PkState['contributors'];
+  authorityUid: string;
+  punishment: string;
+  durationMin: number;
+  startedAt: number;
+  endsAt: number;
+  luckyStartsAt: number;
+  luckyEndsAt: number;
+  finished: boolean;
+  winner: PkState['winner'];
+}
+
+/**
+ * Estado exibido de um PK do servidor nasce SÓ da resposta do
+ * room_pk_score: capitães (UID), janela, momento de sorte, placar,
+ * contribuidores, punição e vencedor são do servidor — o fio só
+ * anuncia o serverPkId. Nome de capitão é cosmético: vem da sala
+ * (nameForUid) ou do fio/atual SOMENTE se o UID bater com o capitão
+ * do servidor; fio divergente não troca capitão nem janela, e
+ * resposta de outra sala não entra (null). Autoridade assumida por
+ * sucessor (epoch > 0 no mesmo PK) é preservada para o relógio de
+ * retransmissão não regredir ao autor original que já saiu.
+ */
+export function pkStateFromServerTruth(
+  srv: ServerPkTruth,
+  opts: {
+    roomCode: string;
+    wire?: PkState | null;
+    current?: PkState | null;
+    nameForUid?: (uid: string) => string | undefined;
+  },
+): PkState | null {
+  if (srv.roomCode !== opts.roomCode) return null;
+  const nameFor = (uid: string): string => {
+    const fromRoom = opts.nameForUid?.(uid)?.trim();
+    if (fromRoom) return fromRoom.slice(0, 40);
+    for (const s of [opts.current, opts.wire]) {
+      if (!s) continue;
+      if (s.teamA.uid === uid && s.teamA.name.trim()) return s.teamA.name.trim().slice(0, 40);
+      if (s.teamB.uid === uid && s.teamB.name.trim()) return s.teamB.name.trim().slice(0, 40);
+    }
+    return 'Usuário';
+  };
+  const sameCurrent = opts.current?.serverPkId === srv.id ? opts.current : null;
+  const assumedAuthority =
+    sameCurrent && (sameCurrent.authorityEpoch ?? 0) > 0 && sameCurrent.authorityUid
+      ? sameCurrent.authorityUid
+      : null;
+  return {
+    id: srv.id,
+    startedAt: srv.startedAt,
+    endsAt: srv.endsAt,
+    durationMin: srv.durationMin,
+    punishment: srv.punishment,
+    teamA: { uid: srv.teamAuid, name: nameFor(srv.teamAuid) },
+    teamB: { uid: srv.teamBuid, name: nameFor(srv.teamBuid) },
+    scoreA: srv.scoreA,
+    scoreB: srv.scoreB,
+    contributors: srv.contributors,
+    luckyStartsAt: srv.luckyStartsAt,
+    luckyEndsAt: srv.luckyEndsAt,
+    finished: srv.finished,
+    winner: srv.winner,
+    authorityUid: assumedAuthority ?? srv.authorityUid,
+    authorityEpoch: sameCurrent?.authorityEpoch ?? 0,
+    serverPkId: srv.id,
+  };
+}
+
+/**
+ * Um PK do servidor anunciado pode substituir o atual? Replay de PK
+ * antigo (encerrado) ou de outro PK enquanto o atual está ativo e
+ * dentro da janela não entra — no servidor há um PK ativo por sala,
+ * então troca legítima só depois do atual encerrar/vencer.
+ */
+export function pkServerReplacementAllowed(
+  current: PkState | null,
+  srv: ServerPkTruth,
+  now: number,
+): boolean {
+  if (!current?.serverPkId || current.serverPkId === srv.id) return true;
+  if (current.finished || now >= current.endsAt) return true;
+  return false;
+}
+
+export function cinemaStateFromSender(state: CinemaState | null, senderUid: string): CinemaState | null {
+  if (!state) return null;
+  if (state.controllerUid !== senderUid) return null;
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(state.videoId)) return null;
+  return state;
+}

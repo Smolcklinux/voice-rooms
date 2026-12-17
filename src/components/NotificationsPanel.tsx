@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
@@ -26,6 +27,7 @@ import { Icon } from './icons';
  * prometer entrega antes da hora.
  */
 export default function NotificationsPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'notificacoes');
   const [prefs, setPrefs] = useState<NotifPrefs>(() => loadNotifPrefs());
   const [status, setStatus] = useState(() => pushStatus());
   const [busy, setBusy] = useState(false);
@@ -82,6 +84,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
 
   const sendTest = async () => {
     if (busy) return;
+    if (!prefs.enabled) { showNotice('Ligue as notificações primeiro — o teste não ativa nada sozinho.'); return; }
     setBusy(true);
     try {
       const result = await sendTestNotification();
@@ -177,7 +180,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
                 aria-checked={prefs[t.id]}
                 aria-label={t.label}
                 data-testid={`notif-type-${t.id}`}
-                disabled={!prefs.enabled || busy}
+                disabled={busy} aria-disabled={!prefs.enabled}
                 onClick={() => toggleType(t.id)}
                 className={`relative h-7 w-12 shrink-0 rounded-full transition active:scale-95 disabled:opacity-40 ${
                   prefs[t.id] ? 'bg-brand' : 'bg-paper/20'

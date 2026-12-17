@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { ROOM_THEMES } from '../lib/types';
@@ -28,6 +29,7 @@ interface RoomEditProps {
  * quando configurado (título/tema/capa) e no aparelho (capa, anúncio, etiquetas).
  */
 export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'editar-sala');
   const extras = loadRoomExtras(room.code);
   const [cover, setCover] = useState(extras.cover ?? room.cover ?? room.color ?? '#8b5cf6');
   const [coverUrl, setCoverUrl] = useState<string | undefined>(extras.coverUrl ?? room.coverUrl);
@@ -267,11 +269,11 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </p>
         )}
 
-        <label className="mt-4 block text-xs font-medium text-faint/70">Título</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Título (até 40 caracteres)</label>
         <input
           value={title}
-          onChange={(e) => setTitle(e.target.value.slice(0, 60))}
-          maxLength={60}
+          onChange={(e) => setTitle(e.target.value.slice(0, 40))}
+          maxLength={40}
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
 

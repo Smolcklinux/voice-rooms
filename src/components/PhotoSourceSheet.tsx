@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import { listMoments } from '../lib/social';
 import { loadAvatarHistory } from '../lib/profile';
@@ -32,6 +33,7 @@ export default function PhotoSourceSheet({
   onPickGallery: () => void;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'fonte-foto');
   const [view, setView] = useState<'options' | 'existing'>('options');
   const [loading, setLoading] = useState(false);
   const [covers, setCovers] = useState<string[]>([]);
@@ -110,7 +112,22 @@ export default function PhotoSourceSheet({
               <span className="min-w-0 flex-1">
                 <span className="block text-base font-semibold text-paper">Carregar da galeria</span>
                 <span className="block text-xs text-faint/70">
-                  Escolher uma foto nova da galeria do celular
+                  Escolher uma foto nova da galeria do celular, com enquadramento
+                </span>
+              </span>
+              <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
+            </button>
+            <button
+              onClick={onPickGallery}
+              className="flex min-h-[64px] items-center gap-3 rounded-2xl bg-paper/10 px-4 py-4 text-left ring-1 ring-paper/20 active:scale-[0.99]"
+            >
+              <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-voicecyan text-paper">
+                <Icon name="camera" size={22} />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-base font-semibold text-paper">Tirar foto agora</span>
+                <span className="block text-xs text-faint/70">
+                  Usar a câmera do celular
                 </span>
               </span>
               <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />

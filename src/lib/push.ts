@@ -275,6 +275,16 @@ export interface PushEventData {
  * pelo cliente (migração 048): quem busca e entrega é o servidor.
  * Fire-and-forget: nunca joga exceção e nunca trava quem enviou.
  */
+const lastPushAt = new Map<string, number>();
+/** Anti-spam cliente (S21): 'entrou na sala' no máximo 1x/10min por pessoa+sala; demais eventos idênticos 1x/5s. */
+export function pushThrottled(key: string, now = Date.now()): boolean {
+  const windowMs = key.startsWith('invite:entered:') ? 10 * 60_000 : 5_000;
+  const last = lastPushAt.get(key) ?? 0;
+  if (now - last < windowMs) return true;
+  lastPushAt.set(key, now);
+  return false;
+}
+
 export async function notifyUser(
   targetUid: string,
   myUid: string | undefined,
@@ -283,6 +293,16 @@ export async function notifyUser(
 ): Promise<void> {
   try {
     if (!targetUid || (myUid && targetUid === myUid)) return;
+    // Quem eu bloqueei não recebe push meu; e quem me bloqueou também
+    // não (confere na nuvem, par a par — S21). UID 1 imune no db.
+    const myBlocked = store.getJson<{ uid: string }[]>(KEYS.blocked, []);
+    if (Array.isArray(myBlocked) && myBlocked.some((b) => b.uid === targetUid)) return;
+    if (myUid) {
+      const db = await import('./db').catch(() => null);
+      if (db && (await db.isBlockedByCloud(targetUid, myUid).catch(() => null)) === true) return;
+    }
+    const throttleKey = `${type}:${event.variant ?? ''}:${myUid ?? ''}->${targetUid}:${event.roomCode ?? ''}`;
+    if (pushThrottled(throttleKey)) return;
     await fetch('/api/push', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

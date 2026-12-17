@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { useToast } from '../lib/useToast';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import {
@@ -23,13 +24,16 @@ import {
 } from '../lib/social';
 import {
   ACCESSORY_CATEGORIES,
+  bubbleClassFor,
+  bubbleStyleFor,
   FRAME_DURATIONS,
   framePriceFor,
   isTimedCategory,
-  remainingLabel,
+  validityLabel,
   type AccessoryItem,
 } from '../lib/accessories';
 import { loadMyRoom } from '../lib/profile';
+import { KEYS, store } from '../lib/store';
 import { AvatarBadge, Icon } from './icons';
 import Pet, { myDisplayPetId, myPetAuraId } from './Pet';
 import { syncEquippedLook, syncPetLook } from '../lib/db';
@@ -61,6 +65,7 @@ function PanelShell({
   children: ReactNode;
   testId: string;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'painel-eu');
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
       <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink">
@@ -193,6 +198,9 @@ export function AristocracyPanel({ profile, onClose }: { profile: Profile; onClo
 export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   const [family, setFamily] = useState<Family | null>(() => loadFamily());
   const [name, setName] = useState('');
+  const [rename, setRename] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  useBackClose(confirmDelete, () => setConfirmDelete(false), BACK_PRIORITY.modal, 'confirmar-apagar-familia');
   const giftsValue = loadReceivedGifts().reduce((s, g) => s + g.price, 0);
   const rank = family ? familyRank(1, giftsValue) : '—';
 
@@ -253,6 +261,62 @@ export function FamilyPanel({ profile, onClose }: { profile: Profile; onClose: (
         </p>
       </div>
       <FamilyExtras uid={profile.uid} />
+      <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+        <p className="font-medium text-paper">Gerenciar família</p>
+        <label className="mt-3 block text-xs font-medium text-faint/70">Novo nome</label>
+        <div className="mt-1 flex gap-2">
+          <input
+            value={rename}
+            onChange={(e) => setRename(e.target.value.slice(0, 30))}
+            placeholder={family.name}
+            maxLength={30}
+            className="min-w-0 flex-1 rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40"
+          />
+          <button
+            disabled={rename.trim().length < 2}
+            onClick={() => {
+              setFamily(createFamily(rename));
+              setRename('');
+            }}
+            className="shrink-0 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
+          >
+            Renomear
+          </button>
+        </div>
+        {confirmDelete ? (
+          <div className="mt-4 rounded-xl bg-red-500/10 p-3 ring-1 ring-red-500/30">
+            <p className="text-sm font-medium text-paper">Excluir a família deste celular?</p>
+            <p className="mt-1 text-xs leading-relaxed text-faint/70">
+              O nome e o anúncio somem daqui. Seus ouros e presentes não mudam.
+            </p>
+            <div className="mt-3 flex gap-2">
+              <button
+                onClick={() => setConfirmDelete(false)}
+                className="flex-1 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
+              >
+                Manter família
+              </button>
+              <button
+                onClick={() => {
+                  store.remove(KEYS.family);
+                  setFamily(null);
+                  setConfirmDelete(false);
+                }}
+                className="flex-1 rounded-xl bg-red-500/20 py-3 text-sm font-semibold text-red-300 ring-1 ring-red-400/40 active:scale-95"
+              >
+                Excluir mesmo
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => setConfirmDelete(true)}
+            className="mt-4 w-full rounded-xl bg-red-500/10 py-3 text-sm font-semibold text-red-400 ring-1 ring-red-500/30 active:scale-95"
+          >
+            Excluir família
+          </button>
+        )}
+      </div>
     </PanelShell>
   );
 }
@@ -288,7 +352,12 @@ function FamilyExtras({ uid }: { uid: string }) {
     } catch { /* segue para a tentativa de gravar abaixo */ }
     // Baú da família no servidor (055): 30 ouros, uma vez por dia,
     // dentro do teto de 300. Sem a 055, fluxo local abaixo.
-    const server = await claimGoldOnServer(uid, 'family_chest', '', 'Baú da família');
+    const server = await claimGoldOnServer(uid, 'family_chest', '', 'Baú da família', {
+      kind: 'family_chest',
+      tasksDone: doneCount,
+      tasksTotal: tasks.length,
+      date: today,
+    });
     if (server.status === 'failed') {
       setFeedback(server.message);
       return;
@@ -485,10 +554,14 @@ export function MedalsPanel({ profile, onClose }: { profile: Profile; onClose: (
 }
 
 /**
- * Loja Fallou 2026 (layout aprovado): saldo cristais/ouros, abas
- * Molduras/Ondas/Bolhas/Entradas/Assentos/Cartões/Acessórios do Pet,
- * prévia em tempo real com a foto real + manequim do pet,
- * durações 1/3/7/31 dias no cartão; compra com cristais, exceto a loja do pet, em ouros (simulada).
+ * Loja na direção Mochila-Casa (aprovada 83/100): busca, abas iguais
+ * às da mochila, prévia com a foto real + pet, item que a pessoa já
+ * tem aparece como "Você já tem" com a data e estende somando dias,
+ * e toda compra passa pela folha de confirmação (prazo 1/3/7/31,
+ * preço, saldo antes → depois e data de validade) com "Comprar e
+ * equipar" ou "Só comprar". Moldura, entrada e bolha têm prazo;
+ * pet é permanente em ouros; onda/assento/cartão permanentes em
+ * cristais. Preço, débito e validade são do servidor (055/065/071).
  */
 const SHOP_ORDER = ['frame', 'wave', 'bubble', 'entry', 'seat', 'card', 'pet'];
 const SHOP_LABEL: Record<string, string> = {
@@ -511,6 +584,10 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   );
   const [selectedId, setSelectedId] = useState<string>('frame-luxo-dourada');
   const [daysByItem, setDaysByItem] = useState<Record<string, number>>({});
+  const [search, setSearch] = useState('');
+  const [confirmItem, setConfirmItem] = useState<AccessoryItem | null>(null);
+  const [buying, setBuying] = useState(false);
+  const [buyError, setBuyError] = useState('');
   const [toast, showToast] = useToast(3000);
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
@@ -534,7 +611,9 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   }, [profile?.uid]);
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
+  const query = search.trim().toLocaleLowerCase('pt-BR');
   const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
+    .filter((i) => !query || `${i.name} ${i.desc}`.toLocaleLowerCase('pt-BR').includes(query))
     .slice()
     .sort((a, b) => (a.unlock.type === 'shop' ? a.unlock.price : 0) - (b.unlock.type === 'shop' ? b.unlock.price : 0));
   const selected = items.find((i) => i.id === selectedId) ?? items[0];
@@ -552,7 +631,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     );
   };
 
-  const buy = async (item: AccessoryItem) => {
+  const buy = async (item: AccessoryItem, equipAfter = true) => {
     if (item.unlock.type !== 'shop' || buyingRef.current) return;
     const timed = isTimedCategory(tab);
     const days = daysByItem[item.id] ?? 7;
@@ -566,11 +645,17 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       return;
     }
     if ((petGold ? wallet.gold : wallet.crystals) < price) {
-      showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+      const msg = petGold
+        ? `Ouros insuficientes: você tem ${wallet.gold.toLocaleString('pt-BR')} e custa ${price.toLocaleString('pt-BR')}. Nada foi cobrado. Ganhe ouros nas tarefas e metas da sala.`
+        : `Cristais insuficientes: você tem ${wallet.crystals.toLocaleString('pt-BR')} e custa ${price.toLocaleString('pt-BR')}. Nada foi cobrado. Recarregue na carteira (aba Eu > Carteira).`;
+      setBuyError(msg);
+      showToast(msg);
       return;
     }
     const label = `${alreadyOwned ? 'Renovação' : 'Loja'}: ${item.name}`;
     buyingRef.current = true;
+    setBuying(true);
+    setBuyError('');
     let serverExpiry: number | null | undefined;
     try {
       if (profile) {
@@ -580,10 +665,13 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
           profile.uid, tab, item.id, timed ? days : null, label,
         );
         if (boughtServer.status === 'insufficient') {
-          showToast(petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+          const msg = petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala. Nada foi cobrado.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira). Nada foi cobrado.';
+          setBuyError(msg);
+          showToast(msg);
           return;
         }
         if (boughtServer.status === 'failed') {
+          setBuyError(`${boughtServer.message} Nada foi cobrado.`);
           showToast(boughtServer.message);
           return;
         }
@@ -622,6 +710,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
       }
     } finally {
       buyingRef.current = false;
+      setBuying(false);
     }
     // Item com prazo que a pessoa já tem: os dias SOMAM na validade
     // atual (renovação de verdade), nunca substituem nem encurtam.
@@ -634,13 +723,14 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         : undefined;
     if (newExpiry !== undefined) ownAccessory(tab, item.id, { expiresAt: newExpiry });
     else ownAccessory(tab, item.id, { permanent: true });
-    // Compra já veste — sem desligar quem já estava vestido (o toggle
-    // desligava e o aviso mentia "já vestido").
+    // "Comprar e equipar" veste sem desligar quem já estava vestido;
+    // "Só comprar" guarda na mochila sem mexer no vestido atual.
     const wearingNow =
       tab === 'pet'
         ? (loadAccessories().petEquipped ?? []).includes(item.id)
         : equipped[tab] === item.id;
-    const next = wearingNow ? loadAccessories() : toggleEquip(tab, item.id);
+    const next = !equipAfter || wearingNow ? loadAccessories() : toggleEquip(tab, item.id);
+    setConfirmItem(null);
     syncLook(next);
     setEquipped(next.equipped);
     setWallet(loadWallet());
@@ -652,15 +742,17 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
     showToast(
       timed
         ? alreadyOwned
-          ? `${item.name} renovado: +${days} ${days === 1 ? 'dia' : 'dias'}, válido até ${until} e vestido.`
-          : `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} (até ${until}) e já vestido.`
-        : `${item.name} comprado e já vestido no seu pet.`,
+          ? `${item.name} estendido: +${days} ${days === 1 ? 'dia' : 'dias'}, válido até ${until}${equipAfter ? ' e equipado' : ' — está na sua mochila'}.`
+          : `${item.name} comprado por ${days} ${days === 1 ? 'dia' : 'dias'} (até ${until})${equipAfter ? ' e já equipado' : ' — está na sua mochila'}.`
+        : equipAfter
+          ? `${item.name} comprado e já equipado.`
+          : `${item.name} comprado — está na sua mochila.`,
     );
     setParty(
       celebration(
         petGold ? 'gold' : 'crystal',
-        alreadyOwned && timed ? 'Renovado!' : 'Comprado e vestido!',
-        timed ? `${item.name} válido até ${until}.` : `${item.name} no seu pet.`,
+        alreadyOwned && timed ? 'Estendido!' : equipAfter ? 'Comprado e equipado!' : 'Comprado!',
+        timed ? `${item.name} válido até ${until}.` : `${item.name} na sua mochila.`,
       ),
     );
   };
@@ -668,7 +760,7 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
   const equip = (item: AccessoryItem) => {
     const exp = expires[`${tab}:${item.id}`];
     if (isTimedCategory(tab) && exp !== undefined && exp <= Date.now()) {
-      // Expirado (moldura ou entrada) não equipa; se ainda constava
+      // Expirado (moldura, entrada ou bolha) não equipa; se ainda constava
       // vestido, retira na hora e sincroniza.
       if (equipped[tab] === item.id) {
         const cleaned = toggleEquip(tab, item.id);
@@ -730,6 +822,18 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         ))}
       </div>
 
+      {/* busca na aba atual */}
+      <label className="mt-3 block">
+        <span className="sr-only">Buscar na loja</span>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder={`Buscar em ${SHOP_LABEL[tab] ?? 'loja'}…`}
+          data-testid="shop-search"
+          className="min-h-11 w-full rounded-2xl bg-panel px-4 py-2.5 text-sm text-paper ring-1 ring-paper/15 placeholder:text-faint/60"
+        />
+      </label>
+
       {/* prévia em tempo real */}
       <section className="tab-card mt-4 rounded-[24px] p-4 ring-1 ring-[var(--fallou-border)]">
         <p className="text-sm font-semibold text-mist">Prévia em Tempo Real{selected ? <> — <span className="font-bold text-paper">{selected.name}</span></> : null}</p>
@@ -760,9 +864,25 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
             <p className="text-xs text-faint">Seu mascote, vestido na hora</p>
           </div>
         </div>
+        {tab === 'bubble' && selected && (
+          <p className="mt-3 flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-block rounded-xl px-3 py-1.5 text-sm ${bubbleClassFor(selected.id)}`}
+              style={bubbleStyleFor(selected.id) ?? { background: selected.bg, color: selected.fg ?? '#eef1f6' }}
+            >
+              Oi, cheguei na sala!
+            </span>
+            <span className="text-xs text-faint">É assim que sua mensagem aparece no chat.</span>
+          </p>
+        )}
       </section>
 
       {/* grade */}
+      {items.length === 0 && (
+        <p className="mt-4 rounded-2xl bg-panel p-5 text-center text-sm text-faint ring-1 ring-paper/10" role="status">
+          Nada encontrado para “{search}” em {SHOP_LABEL[tab] ?? 'loja'}. Tente outro nome ou limpe a busca.
+        </p>
+      )}
       <div className="ux-stagger mt-4 grid grid-cols-2 gap-3">
         {items.map((item) => {
           const owned = bought.includes(item.id);
@@ -826,8 +946,13 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
               <span className="shop-name mt-2 line-clamp-2 flex min-h-[28px] w-full items-start justify-center !text-[13px]">{item.name}</span>
               <span className="shop-desc mt-0.5 line-clamp-2 block min-h-[28px] w-full">{item.desc}</span>
               </button>
-              {owned && exp !== undefined && (
-                <p className="mt-1 text-[11px] font-medium text-mist">{remainingLabel(exp)}</p>
+              {owned && timed && exp !== undefined && (
+                <p className={`mt-1 text-[11px] font-semibold ${expired ? 'text-rose-300' : 'text-mist'}`} role="status">
+                  Você já tem · {validityLabel(exp)}
+                </p>
+              )}
+              {owned && !timed && (
+                <p className="mt-1 text-[11px] font-semibold text-mist" role="status">Você já tem · Permanente</p>
               )}
               {timed && (
                 <div className="shop-duration mt-2.5">
@@ -856,26 +981,34 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
                   </span>
                 </p>
               )}
-              <button
-                onClick={() => { owned ? equip(item) : buy(item); }}
-                className={`shop-buy ${owned ? 'mt-2.5' : 'mt-2'} ${isEquipped ? 'shop-buy-worn' : ''}`}
-                style={{ marginTop: 'auto' }}
-              >
-                {owned
-                  ? expired
-                    ? 'Expirado — renove abaixo'
-                    : isEquipped
-                      ? 'Vestido — remover'
-                      : 'Vestir agora'
-                  : `Comprar e vestir por ${price.toLocaleString('pt-BR')} ${tab === 'pet' ? 'ouros' : 'cristais'}`}
-              </button>
-              {owned && timed && (
+              {owned && !timed ? (
                 <button
-                  onClick={() => buy(item)}
-                  data-testid={`shop-renew-${item.id}`}
-                  className="shop-buy mt-2"
+                  onClick={() => equip(item)}
+                  className={`shop-buy mt-2.5 ${isEquipped ? 'shop-buy-worn' : ''}`}
+                  style={{ marginTop: 'auto' }}
                 >
-                  Renovar +{days} {days === 1 ? 'dia' : 'dias'} por {price.toLocaleString('pt-BR')} cristais
+                  {isEquipped ? 'Equipado — tirar' : 'Equipar agora'}
+                </button>
+              ) : (
+                <button
+                  onClick={() => { setSelectedId(item.id); setBuyError(''); setConfirmItem(item); }}
+                  data-testid={owned ? `shop-renew-${item.id}` : `shop-buy-${item.id}`}
+                  className="shop-buy mt-2"
+                  style={{ marginTop: 'auto' }}
+                >
+                  {owned
+                    ? expired
+                      ? `Renovar por ${price.toLocaleString('pt-BR')} cristais`
+                      : `Estender validade · +${days} ${days === 1 ? 'dia' : 'dias'}`
+                    : `Comprar por ${price.toLocaleString('pt-BR')} ${tab === 'pet' ? 'ouros' : 'cristais'}`}
+                </button>
+              )}
+              {owned && timed && !expired && (
+                <button
+                  onClick={() => equip(item)}
+                  className={`shop-buy mt-2 ${isEquipped ? 'shop-buy-worn' : ''}`}
+                >
+                  {isEquipped ? 'Equipado — tirar' : 'Equipar agora'}
                 </button>
               )}
             </div>
@@ -883,9 +1016,93 @@ export function ShopPanel({ onClose, profile }: { onClose: () => void; profile?:
         })}
       </div>
       <p className="mt-4 text-center text-xs leading-relaxed text-faint/60">
-        Loja simulada, sem pagamento real. Molduras e entradas têm prazo
-        (1, 3, 7 ou 31 dias); acessórios do pet são permanentes, custam ouros e vestem na hora.
+        Molduras, entradas e bolhas têm prazo (1, 3, 7 ou 31 dias) e renovam
+        na mochila com ouros pela metade do preço. Acessórios do pet são
+        permanentes e custam ouros. Nesta fase de teste não há pagamento real.
       </p>
+      {confirmItem && (() => {
+        const item = confirmItem;
+        const timed = isTimedCategory(tab);
+        const days = daysByItem[item.id] ?? 7;
+        const price = item.unlock.type === 'shop'
+          ? (timed ? framePriceFor(item, days) : item.unlock.price)
+          : 0;
+        const petGold = tab === 'pet';
+        const balance = petGold ? wallet.gold : wallet.crystals;
+        const currency = petGold ? 'ouros' : 'cristais';
+        const currentExpiry = expires[`${tab}:${item.id}`] ?? 0;
+        const newExpiry = Math.max(Date.now(), currentExpiry) + days * 86_400_000;
+        const already = bought.includes(item.id);
+        return (
+          <div className="fixed inset-0 z-[60] flex items-end justify-center bg-ink/70 p-3" role="dialog" aria-modal="true" aria-label={`Confirmar compra de ${item.name}`}>
+            <div className="w-full max-w-md rounded-[24px] bg-panel p-5 ring-1 ring-paper/15">
+              <h2 className="text-lg font-semibold text-paper">
+                {already && timed ? `Estender ${item.name}` : `Comprar ${item.name}`}
+              </h2>
+              {already && timed && currentExpiry > 0 && (
+                <p className="mt-1 text-sm text-faint" role="status">
+                  Você já tem · {validityLabel(currentExpiry)}. Os dias somam, nunca encurtam.
+                </p>
+              )}
+              {timed && (
+                <div className="shop-duration mt-4" role="group" aria-label="Prazo da compra">
+                  {FRAME_DURATIONS.map((d) => (
+                    <button
+                      key={d.days}
+                      type="button"
+                      aria-pressed={days === d.days}
+                      onClick={() => { setDaysByItem((cur) => ({ ...cur, [item.id]: d.days })); setBuyError(''); }}
+                      className={days === d.days ? 'shop-duration-on' : ''}
+                    >
+                      {d.days} {d.days === 1 ? 'dia' : 'dias'}
+                      <span className="block text-[11px] font-semibold">
+                        {framePriceFor(item, d.days).toLocaleString('pt-BR')} cristais
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              <p className="mt-3 text-sm text-faint" role="status">
+                {timed
+                  ? <>Custa {price.toLocaleString('pt-BR')} cristais por {days} {days === 1 ? 'dia' : 'dias'}, válido até {new Date(newExpiry).toLocaleDateString('pt-BR')}.</>
+                  : <>Custa {price.toLocaleString('pt-BR')} {currency} e é permanente.</>}
+                {' '}Saldo: {balance.toLocaleString('pt-BR')} → {(balance - price).toLocaleString('pt-BR')} {currency}.
+              </p>
+              {buyError && (
+                <p className="mt-3 rounded-xl bg-rose-500/15 p-3 text-sm font-medium text-rose-200 ring-1 ring-rose-400/40" role="alert">
+                  {buyError}
+                </p>
+              )}
+              <button
+                type="button"
+                disabled={buying}
+                onClick={() => void buy(item, true)}
+                data-testid="shop-confirm-equip"
+                className="mt-4 min-h-12 w-full rounded-xl bg-brand py-3 text-base font-semibold text-white active:scale-95 disabled:opacity-60"
+              >
+                {buying ? 'Processando…' : already && timed ? 'Estender e equipar' : 'Comprar e equipar'}
+              </button>
+              <button
+                type="button"
+                disabled={buying}
+                onClick={() => void buy(item, false)}
+                data-testid="shop-confirm-only"
+                className="mt-2 min-h-11 w-full rounded-xl bg-paper/10 py-2.5 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-60"
+              >
+                {already && timed ? 'Só estender, equipar depois' : 'Só comprar, equipar depois'}
+              </button>
+              <button
+                type="button"
+                disabled={buying}
+                onClick={() => setConfirmItem(null)}
+                className="mt-2 min-h-11 w-full rounded-xl py-2.5 text-sm font-semibold text-faint active:scale-95 disabled:opacity-60"
+              >
+                Cancelar
+              </button>
+            </div>
+          </div>
+        );
+      })()}
       {toast && (
         <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
           {toast}

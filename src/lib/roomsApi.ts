@@ -221,9 +221,19 @@ export async function reportGift(payload: {
   }
 }
 
-/** Sincroniza o perfil editado com o Supabase (quando configurado). */
-export async function syncProfile(profile: Profile): Promise<void> {
-  await db.syncProfileFields(profile);
+/**
+ * Sincroniza o perfil editado com o Supabase (quando configurado).
+ * Devolve o resultado: quem chama decide avisar/reverter — antes o
+ * retorno era descartado e "ocultar idade" afirmava sucesso sem nuvem.
+ */
+export async function syncProfile(profile: Profile): Promise<db.ProfileSyncResult> {
+  try {
+    return await db.syncProfileFields(profile);
+  } catch (e) {
+    // Contrato para quem chama (ex.: ocultar idade, B4): falha/sem rede
+    // volta { ok: false }, nunca exceção nem sucesso presumido.
+    return { ok: false, error: e instanceof Error ? e.message : 'falha de rede ao salvar na nuvem' };
+  }
 }
 
 /**

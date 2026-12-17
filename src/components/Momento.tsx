@@ -1,35 +1,75 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import '../momentos-casa.css';
 import { useToast } from '../lib/useToast';
-import type { Profile } from '../lib/types';
+import type { Profile, RoomInfo } from '../lib/types';
+import { randomUid } from '../lib/types';
 import type { Contact, MomentPost } from '../lib/social';
 import {
   addMomentComment,
+  blockUser,
   createMoment,
+  createStory,
   deleteOwnMoment,
   deleteOwnMomentComment,
+  deleteOwnStory,
   ensureMomentLocal,
   followUser,
   isFollowing,
-  listMoments,
+  listMomentsResult,
   listStories,
-  createStory,
-  deleteOwnStory,
+  loadFollows,
   loadSeenStoryIds,
   markStorySeenLocal,
-  toggleMomentLike,
+  sendDm,
   unfollowUser,
 } from '../lib/social';
-import { isCloudinaryConfigured, momentImageUrl, uploadAudioDetailed, uploadFailureMessage, uploadImageDetailed, uploadVideoDetailed } from '../lib/cloudinary';
-import { getProfilesOnCloud, markStoryViewOnCloud } from '../lib/db';
+import {
+  cloudinaryTransform,
+  isCloudinaryConfigured,
+  momentImageUrl,
+  uploadAudioDetailed,
+  uploadFailureMessage,
+  uploadImageDetailed,
+  uploadVideoDetailed,
+} from '../lib/cloudinary';
+import {
+  getPresenceOnCloud,
+  getProfilesOnCloud,
+  isFreshRoomPresence,
+  listRecentProfiles,
+  listRooms,
+  markStoryViewOnCloud,
+} from '../lib/db';
+import { getSupabase, uniqueChannelTopic } from '../lib/supabase';
 import { PETS } from '../lib/personality';
+import { canonicalUid } from '../lib/staff';
+import { submitReport, type ReportReason } from '../lib/reports';
 import VoicePlayer from './VoicePlayer';
+import VoiceRecorder from './VoiceRecorder';
 import { displayName, getRemark } from '../lib/remarks';
-import { randomUid } from '../lib/types';
 import { AvatarBadge, Icon } from './icons';
 import { SkeletonList } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
 import Pet from './Pet';
+
+/**
+ * Casa dos Momentos (aprovado por Gabriel em 2026-12-16):
+ * base Casa (stories com anel do pet, turma primeiro, presença que
+ * leva à sala) + Diário do Pet (anfitrião compacto 1x/dia,
+ * "Guardar no diário × Só hoje", reações-pets) + Palco (Novatos,
+ * grade densa só em Descobrir, reação que voa, denúncia completa,
+ * placa do dono no story). Comentar/responder é só texto e reação
+ * (correção de Gabriel: sem resposta em áudio nos Momentos);
+ * publicar foto/vídeo/voz continua.
+ *
+ * Servidor: reações tipadas, comunicado fixado do dono e media_type
+ * no diário vivem na migração 067 (RPCs). Antes dela, cada caminho
+ * degrada com aviso visível e guarda local — nunca botão morto.
+ * Presença só de sala PÚBLICA (lista pública de salas): sala
+ * privada não aparece; sala com senha não mostra ocupantes.
+ */
 
 function timeAgo(at: number): string {
   const diff = Date.now() - at;
@@ -43,62 +83,504 @@ function timeAgo(at: number): string {
   return new Date(at).toLocaleDateString('pt-BR');
 }
 
-/** Cartão de um post (reusado no feed e no perfil). */
-export function MomentCard({
-  post,
-  me,
-  onLike,
-  onOpenUser,
-  onDeleted,
-  onNotice,
+function petColor(petId?: string): string {
+  return PETS.find((p) => p.id === petId)?.color ?? '#8b5cf6';
+}
+
+/* ---------------- reações-pets (os 6 oficiais) ---------------- */
+
+export const MOMENT_REACTIONS = [
+  { pet: 'carismatico', label: 'Amou' },
+  { pet: 'apaixonado', label: 'Apaixonou' },
+  { pet: 'energetico', label: 'Animou' },
+  { pet: 'misterioso', label: 'Brilhou' },
+  { pet: 'ousado', label: 'Coragem' },
+  { pet: 'astuto', label: 'Genial' },
+] as const;
+export type ReactionPet = (typeof MOMENT_REACTIONS)[number]['pet'];
+
+interface ReactionState {
+  counts: Partial<Record<ReactionPet, number>>;
+  mine?: ReactionPet;
+}
+
+const REACTIONS_LOCAL_KEY = 'fallou.momentos.reacoes.v1';
+const HIDDEN_LOCAL_KEY = 'fallou.momentos.ocultos.v1';
+const PIN_LOCAL_KEY = 'fallou.momentos.fixado.v1';
+const HOST_SEEN_KEY = 'fallou.momentos.anfitriao.v1';
+
+function readJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+function writeJson(key: string, value: unknown): void {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* sem storage: vale só nesta sessão */
+  }
+}
+
+function loadLocalReactions(myUid: string): Record<string, ReactionPet> {
+  const all = readJson<Record<string, Record<string, ReactionPet>>>(REACTIONS_LOCAL_KEY, {});
+  return all[myUid] ?? {};
+}
+function saveLocalReaction(myUid: string, postId: string, pet: ReactionPet | null): void {
+  const all = readJson<Record<string, Record<string, ReactionPet>>>(REACTIONS_LOCAL_KEY, {});
+  const mine = { ...(all[myUid] ?? {}) };
+  if (pet) mine[postId] = pet;
+  else delete mine[postId];
+  all[myUid] = mine;
+  writeJson(REACTIONS_LOCAL_KEY, all);
+}
+
+/** Contagens + minha reação pela RPC da 067. Null = servidor ainda
+ * sem a migração/sem sessão: quem chama usa o espelho local e avisa. */
+async function fetchReactionsOnCloud(
+  postIds: string[],
+): Promise<Map<string, ReactionState> | null> {
+  const sb = getSupabase();
+  const ids = postIds.filter((id) => !id.startsWith('local-'));
+  if (!sb || ids.length === 0) return null;
+  try {
+    const { data, error } = await sb.rpc('moment_reaction_counts', { p_post_ids: ids });
+    if (error || !Array.isArray(data)) return null;
+    const map = new Map<string, ReactionState>();
+    for (const row of data as { post_id: string; reaction: string; total: number; mine: boolean }[]) {
+      if (!MOMENT_REACTIONS.some((r) => r.pet === row.reaction)) continue;
+      const st = map.get(row.post_id) ?? { counts: {} };
+      st.counts[row.reaction as ReactionPet] = Math.max(0, Number(row.total) || 0);
+      if (row.mine) st.mine = row.reaction as ReactionPet;
+      map.set(row.post_id, st);
+    }
+    return map;
+  } catch {
+    return null;
+  }
+}
+
+/** Liga/desliga/troca minha reação no servidor. Devolve o estado
+ * confirmado, ou null se a nuvem não confirmou (aviso na tela). */
+async function setReactionOnCloud(
+  postId: string,
+  pet: ReactionPet | null,
+): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb || postId.startsWith('local-')) return false;
+  try {
+    const { data, error } = await sb.rpc('set_moment_reaction', {
+      p_post_id: postId,
+      p_reaction: pet,
+    });
+    return !error && data === true;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------------- presença: autor agora numa sala pública ---------------- */
+
+export interface AuthorPresence {
+  room: RoomInfo;
+  /** Ocupantes só em sala pública SEM senha; com senha, nunca. */
+  participants?: number;
+}
+
+/**
+ * Quem está agora em qual sala — SÓ salas públicas da lista pública.
+ * Sala privada não entra na consulta nem no resultado (nem a
+ * existência dela vaza); sala com senha aparece pelo nome público
+ * (já está no lobby) mas sem contagem de ocupantes, e a entrada
+ * continua passando pela tela de senha do App.
+ */
+async function fetchAuthorPresence(uids: string[]): Promise<Map<string, AuthorPresence>> {
+  const out = new Map<string, AuthorPresence>();
+  const sb = getSupabase();
+  const numeric = [...new Set(uids.map(Number).filter((n) => Number.isFinite(n) && n > 0))];
+  if (!sb || numeric.length === 0) return out;
+  try {
+    const [rooms, membersRes, lastSeen] = await Promise.all([
+      listRooms(),
+      sb.from('room_members').select('room_id,uid,joined_at').in('uid', numeric),
+      getPresenceOnCloud(numeric).catch(() => new Map<number, number>()),
+    ]);
+    if (!rooms || membersRes.error || !membersRes.data) return out;
+    const publicByDbId = new Map(rooms.filter((r) => r.dbId && !r.isPrivate).map((r) => [r.dbId as string, r]));
+    for (const m of membersRes.data as { room_id: string; uid: number; joined_at?: string | null }[]) {
+      const room = publicByDbId.get(m.room_id);
+      if (!room) continue; // privada ou fora da lista pública: silêncio total
+      if (!isFreshRoomPresence(m.joined_at, lastSeen.get(m.uid))) continue;
+      out.set(String(m.uid), {
+        room,
+        participants: room.hasPassword ? undefined : room.participants,
+      });
+    }
+  } catch {
+    /* presença é enfeite útil, nunca trava o feed */
+  }
+  return out;
+}
+
+function PresenceStrip({
+  presence,
+  authorName,
+  onJoin,
+  compact = false,
+}: {
+  presence: AuthorPresence;
+  authorName: string;
+  onJoin?: (room: RoomInfo) => void;
+  compact?: boolean;
+}) {
+  const { room, participants } = presence;
+  return (
+    <div
+      className={`mom-presence flex items-center gap-2 rounded-2xl ${compact ? 'px-3 py-1.5' : 'mt-2.5 px-3 py-2'}`}
+      data-testid="momento-presenca"
+    >
+      <span className="mom-presence-dot h-2 w-2 shrink-0 rounded-full" aria-hidden="true" />
+      <p className="min-w-0 flex-1 text-[13px] leading-snug text-paper">
+        <span className="font-semibold">{authorName}</span> está agora na sala{' '}
+        <span className="font-semibold text-voicecyan">{room.name}</span>
+        {participants != null && participants > 0 && (
+          <span className="text-mist"> · {participants} {participants === 1 ? 'pessoa' : 'pessoas'}</span>
+        )}
+        {room.hasPassword && <span className="text-mist"> · com senha</span>}
+      </p>
+      <button
+        onClick={() => onJoin?.(room)}
+        disabled={!onJoin}
+        data-testid="momento-entrar-sala"
+        className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-voicecyan px-4 text-sm font-bold text-inkdeep active:scale-95 disabled:opacity-50"
+      >
+        Entrar
+        <Icon name="arrowRight" size={15} />
+      </button>
+    </div>
+  );
+}
+
+/* ---------------- dono UID 1 / equipe (derivado do uid do servidor) ---------------- */
+
+/**
+ * O selo nasce do uid que veio na linha do servidor (moments_posts.uid),
+ * nunca de nome, texto ou item: imitar o nome não cria a faixa, e o
+ * INSERT de uid=1 exige a sessão verificada do dono no banco.
+ * Sem escudo genérico novo — o selo único vem de outra frente/Gemini;
+ * aqui é faixa + foil no avatar/story, cartão do mesmo tamanho.
+ */
+function OwnerStrip({ uid }: { uid: string }) {
+  const n = canonicalUid(uid);
+  if (n === 1) {
+    return (
+      <p className="mom-owner-strip mt-2 flex items-center gap-1.5 rounded-full px-3 py-1 text-[12px] font-bold" data-testid="momento-dono-faixa">
+        <Icon name="crown" size={14} /> Dono do Fallou · UID 1
+      </p>
+    );
+  }
+  if (n === 2 || n === 3) {
+    return (
+      <p className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-brand/20 px-3 py-1 text-[12px] font-semibold text-paper ring-1 ring-brand/50" data-testid="momento-equipe-faixa">
+        Equipe Fallou · UID {n}
+      </p>
+    );
+  }
+  return null;
+}
+
+function OwnerAvatar({
+  name, color, size, imageUrl, frameId, uid,
+}: {
+  name: string; color: string; size: number; imageUrl?: string; frameId?: string; uid: string;
+}) {
+  const isOwner = canonicalUid(uid) === 1;
+  if (!isOwner) {
+    return <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} />;
+  }
+  return (
+    <span className="mom-owner-foil inline-block shrink-0 rounded-full p-[2.5px]" data-testid="momento-dono-anel">
+      <span className="block rounded-full bg-ink p-[1.5px]">
+        <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} />
+      </span>
+    </span>
+  );
+}
+
+/* ---------------- denúncia completa / ocultar / bloquear ---------------- */
+
+const REPORT_OPTIONS: { value: string; label: string; hint: string; map: ReportReason }[] = [
+  { value: 'nudez', label: 'Nudez ou conteúdo sexual', hint: 'Foto, vídeo ou fala sexual imprópria', map: 'conteudo' },
+  { value: 'menor', label: 'Menor de idade ou risco a menor', hint: 'Criança/adolescente em risco ou conteúdo envolvendo menor', map: 'conteudo' },
+  { value: 'assedio', label: 'Assédio ou ameaça', hint: 'Ofensas, ameaças ou perseguição', map: 'assedio' },
+  { value: 'odio', label: 'Ódio ou discriminação', hint: 'Ataque a pessoa ou grupo protegido', map: 'assedio' },
+  { value: 'golpe', label: 'Golpe ou fraude', hint: 'Pedido de dinheiro, Pix, link falso ou promessa enganosa', map: 'spam' },
+  { value: 'spam', label: 'Spam', hint: 'Propaganda, links suspeitos ou flood', map: 'spam' },
+  { value: 'violencia', label: 'Violência ou automutilação', hint: 'Ameaça, incentivo ou exposição de violência', map: 'conteudo' },
+  { value: 'direitos', label: 'Direitos autorais / minha foto', hint: 'Uso da minha foto, música, texto ou obra sem permissão', map: 'direitos-autorais' },
+  { value: 'outro', label: 'Outro motivo', hint: 'Descreva abaixo', map: 'outro' },
+];
+
+function MomentReportSheet({
+  post, me, onClose, onNotice, onHide, onBlock,
 }: {
   post: MomentPost;
   me: Profile;
-  onLike: (m: MomentPost) => void;
+  onClose: () => void;
+  onNotice: (msg: string) => void;
+  onHide: (postId: string) => void;
+  onBlock: (post: MomentPost) => void;
+}) {
+  const [reason, setReason] = useState(REPORT_OPTIONS[0]);
+  const [details, setDetails] = useState('');
+  const [sending, setSending] = useState(false);
+  const [sent, setSent] = useState<'synced' | 'local' | 'duplicate' | null>(null);
+  useBackClose(true, onClose, BACK_PRIORITY.modal, 'denunciar-momento');
+
+  const send = async () => {
+    if (sending || sent) return;
+    setSending(true);
+    const { synced, duplicate } = await submitReport({
+      reporterUid: me.uid,
+      targetUid: post.uid,
+      targetType: 'user',
+      targetName: post.authorName,
+      reason: reason.map,
+      // Motivo completo + id do post viajam no detalhe: a fila de
+      // moderação vê exatamente o que foi denunciado, sem migração.
+      details: `[Momentos: ${reason.label}] post ${post.id}${details.trim() ? ` — ${details.trim()}` : ''}`.slice(0, 200),
+    }).catch(() => ({ synced: false, duplicate: false }));
+    setSending(false);
+    setSent(duplicate ? 'duplicate' : synced ? 'synced' : 'local');
+  };
+
+  return (
+    <div className="fixed inset-0 z-[85] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" role="dialog" aria-label="Denunciar momento">
+      <div className="max-h-[88dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-panel2 p-5 ring-1 ring-paper/15">
+        <div className="flex items-center justify-between gap-3">
+          <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
+            <Icon name="flag" size={20} /> Denunciar momento
+          </h3>
+          <button onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar">
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+        {sent ? (
+          <div className="mt-4">
+            <p className="flex items-center gap-2 text-sm font-medium text-paper">
+              <Icon name="check" size={18} className="text-mist" />
+              {sent === 'duplicate' ? 'Você já denunciou este caso.' : 'Denúncia enviada.'}
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-faint">
+              {sent === 'synced'
+                ? 'Nossa equipe vai analisar. Você também pode ocultar este momento ou bloquear a pessoa agora.'
+                : sent === 'duplicate'
+                  ? 'Sua denúncia das últimas 24 horas já está registrada.'
+                  : 'Ela ficou guardada só neste aparelho (a nuvem não confirmou). Tentamos enviar de novo na próxima denúncia.'}
+            </p>
+            <div className="mt-4 grid grid-cols-2 gap-2">
+              <button onClick={() => { onHide(post.id); onClose(); }} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+                Ocultar momento
+              </button>
+              <button onClick={() => { onBlock(post); onClose(); }} className="min-h-[44px] rounded-full bg-red-500/20 px-3 text-sm font-semibold text-red-200 ring-1 ring-red-400/40 active:scale-95">
+                Bloquear pessoa
+              </button>
+            </div>
+            <button onClick={onClose} className="mt-3 min-h-[44px] w-full rounded-full bg-brand text-sm font-semibold text-paper active:scale-95">
+              Fechar
+            </button>
+          </div>
+        ) : (
+          <>
+            <p className="mt-2 text-sm leading-relaxed text-faint">
+              A denúncia é anônima para {displayName(post.uid, post.authorName)}.
+            </p>
+            <div className="mt-4 space-y-2">
+              {REPORT_OPTIONS.map((r) => (
+                <button
+                  key={r.value}
+                  onClick={() => setReason(r)}
+                  data-testid={`momento-denuncia-${r.value}`}
+                  aria-pressed={reason.value === r.value}
+                  className={`flex min-h-[44px] w-full items-start gap-3 rounded-2xl px-3 py-2.5 text-left ring-1 active:scale-[0.99] ${
+                    reason.value === r.value ? 'bg-paper/15 ring-paper/40' : 'bg-panel ring-paper/10'
+                  }`}
+                >
+                  <span className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full ring-2 ${reason.value === r.value ? 'bg-brand ring-brand' : 'ring-paper/30'}`}>
+                    {reason.value === r.value && <Icon name="check" size={12} className="text-paper" />}
+                  </span>
+                  <span>
+                    <span className="block text-sm font-medium text-paper">{r.label}</span>
+                    <span className="block text-xs text-faint">{r.hint}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={details}
+              onChange={(e) => setDetails(e.target.value.slice(0, 140))}
+              placeholder="Descreva o que aconteceu (opcional)"
+              rows={2}
+              className="mt-3 w-full resize-none rounded-2xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
+            />
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <button onClick={() => { onHide(post.id); onClose(); onNotice('Momento ocultado neste aparelho.'); }} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+                Só ocultar
+              </button>
+              <button onClick={() => { onBlock(post); onClose(); }} className="min-h-[44px] rounded-full bg-red-500/20 px-3 text-sm font-semibold text-red-200 ring-1 ring-red-400/40 active:scale-95">
+                Bloquear pessoa
+              </button>
+            </div>
+            <button
+              onClick={() => void send()}
+              disabled={sending}
+              data-testid="momento-denuncia-enviar"
+              className="mt-3 min-h-[48px] w-full rounded-full bg-brand text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+            >
+              {sending ? 'Enviando...' : 'Enviar denúncia'}
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- mídia do cartão ---------------- */
+
+function inferMediaType(post: MomentPost): 'image' | 'video' | 'audio' | 'text' {
+  if (post.mediaType && post.mediaType !== 'text') return post.mediaType;
+  const url = (post.imageUrl ?? '').toLowerCase();
+  if (!url) return 'text';
+  if (/\.(mp3|m4a|ogg|opus|wav)(\?|$)/.test(url)) return 'audio';
+  if (/\.(mp4|mov|webm)(\?|$)/.test(url) || url.includes('/video/upload/')) return 'video';
+  return 'image';
+}
+
+/** Miniatura leve p/ grade: nunca baixa o vídeo inteiro. */
+function thumbUrl(post: MomentPost): string | undefined {
+  if (!post.imageUrl) return undefined;
+  const kind = inferMediaType(post);
+  if (kind === 'image') return cloudinaryTransform(post.imageUrl, 'w_400,h_520,c_fill,q_auto,f_auto');
+  if (kind === 'video') {
+    // Capa do vídeo pelo Cloudinary (quadro inicial como imagem).
+    const jpg = post.imageUrl.replace(/\.(mp4|mov|webm)(\?.*)?$/i, '.jpg');
+    return cloudinaryTransform(jpg, 'so_0,w_400,h_520,c_fill,q_auto,f_auto');
+  }
+  return undefined;
+}
+
+function PostMedia({ post, dense = false }: { post: MomentPost; dense?: boolean }) {
+  const kind = inferMediaType(post);
+  if (!post.imageUrl || kind === 'text') return null;
+  if (kind === 'audio') {
+    return (
+      <div className="mt-2.5 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
+        <Pet size={40} petId={post.authorPetId} />
+        <VoicePlayer url={post.imageUrl} />
+      </div>
+    );
+  }
+  if (kind === 'video') {
+    return (
+      <video
+        src={post.imageUrl}
+        poster={thumbUrl(post)}
+        controls
+        playsInline
+        preload="none"
+        className={`mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : 'max-h-80'}`}
+      />
+    );
+  }
+  return (
+    <img
+      src={cloudinaryTransform(post.imageUrl, 'w_800,c_limit,q_auto,f_auto')}
+      alt=""
+      loading="lazy"
+      className={`mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : 'max-h-80'}`}
+    />
+  );
+}
+
+/* ---------------- cartão do momento ---------------- */
+
+export interface MomentCardActions {
+  onReact: (post: MomentPost, pet: ReactionPet) => void;
   onOpenUser?: (c: Contact) => void;
   onDeleted?: (postId: string) => void;
   onNotice?: (msg: string) => void;
+  onJoinRoom?: (room: RoomInfo) => void;
+  onReport?: (post: MomentPost) => void;
+  onHide?: (postId: string) => void;
+  onPin?: (post: MomentPost) => void;
+}
+
+export function MomentCard({
+  post, me, reactions, presence, pinned = false, flyPet, actions,
+}: {
+  post: MomentPost;
+  me: Profile;
+  reactions?: ReactionState;
+  presence?: AuthorPresence;
+  pinned?: boolean;
+  /** Pet voando neste cartão (reação minha ou recebida em tempo real). */
+  flyPet?: ReactionPet | null;
+  actions: MomentCardActions;
 }) {
   const [showComments, setShowComments] = useState(false);
   const [comment, setComment] = useState('');
   const [comments, setComments] = useState(post.comments);
+  const [sendingComment, setSendingComment] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  useBackClose(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.sheet, 'menu-momento');
+  useBackClose(confirmDelete, () => setConfirmDelete(false), BACK_PRIORITY.modal, 'confirmar-apagar-momento');
   const isMine = post.uid === me.uid;
+  const isOwner = canonicalUid(post.uid) === 1;
+  const myPet = (MOMENT_REACTIONS.some((r) => r.pet === me.petId) ? me.petId : 'carismatico') as ReactionPet;
+  const totalReactions = MOMENT_REACTIONS.reduce((n, r) => n + (reactions?.counts[r.pet] ?? 0), 0);
 
-  // O post pode mudar por fora (curtida, recarga do feed): acompanha os
-  // comentários novos em vez de ficar com a lista da primeira montagem.
   useEffect(() => {
-    setComments(post.comments);
+    setComments((cur) => {
+      const ids = new Set(post.comments.map((c) => c.id));
+      const localOnly = cur.filter((c) => !ids.has(c.id));
+      return [...post.comments, ...localOnly].sort((a, b) => a.at - b.at);
+    });
   }, [post.comments]);
 
   const sendComment = async () => {
     const text = comment.trim();
-    if (!text) return;
-    // Post só da nuvem: garante o espelho local antes de comentar, senão
-    // o comentário sumia em silêncio (não havia post local para anexar).
+    if (!text || sendingComment) return;
+    setSendingComment(true);
+    setComment('');
     ensureMomentLocal(post);
     const { post: next, cloudSaved } = await addMomentComment(post.id, {
-      id: randomUid(),
-      uid: me.uid,
-      name: me.name,
-      text: text.slice(0, 200),
-      at: Date.now(),
+      id: randomUid(), uid: me.uid, name: me.name, text: text.slice(0, 200), at: Date.now(),
     }).catch(() => ({ post: null, cloudSaved: false }));
-    if (next) setComments(next.comments);
-    setComment('');
+    setSendingComment(false);
+    if (next) {
+      setComments((cur) => {
+        const ids = new Set(next.comments.map((c) => c.id));
+        return [...next.comments, ...cur.filter((c) => !ids.has(c.id))].sort((a, b) => a.at - b.at);
+      });
+    } else {
+      setComment(text);
+    }
     if (!cloudSaved) {
-      onNotice?.('Comentário salvo só neste aparelho — a nuvem não confirmou. Confira a internet.');
+      actions.onNotice?.('Comentário salvo só neste aparelho — a nuvem não confirmou. Confira a internet.');
     }
   };
 
   const deletePost = async () => {
     const { cloudDeleted } = await deleteOwnMoment(post, me.uid).catch(() => ({ cloudDeleted: false }));
-    onDeleted?.(post.id);
-    onNotice?.(
-      cloudDeleted
-        ? 'Momento apagado.'
-        : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.',
-    );
+    actions.onDeleted?.(post.id);
+    actions.onNotice?.(cloudDeleted
+      ? 'Momento apagado.'
+      : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.');
   };
 
   const deleteComment = async (commentId: string) => {
@@ -106,112 +588,155 @@ export function MomentCard({
     if (!target) return;
     setComments((cur) => cur.filter((c) => c.id !== commentId));
     const { cloudDeleted } = await deleteOwnMomentComment(post.id, target, me.uid).catch(() => ({ cloudDeleted: false }));
-    if (!cloudDeleted) {
-      onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.');
-    }
+    if (!cloudDeleted) actions.onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.');
   };
 
   return (
-    <article className="tab-card rounded-3xl p-4">
-      <div className="flex items-center gap-3">
+    <article className="tab-card relative rounded-3xl p-3.5" data-testid={`momento-cartao-${post.id}`}>
+      {flyPet && (
+        <span className="mom-fly bottom-16 right-8" aria-hidden="true">
+          <Pet size={52} petId={flyPet} />
+        </span>
+      )}
+      {pinned && (
+        <p className="mb-2 flex items-center gap-1.5 text-[12px] font-bold text-solargoldsoft">
+          <Icon name="pin" size={14} /> Comunicado fixado
+        </p>
+      )}
+      <div className="flex items-center gap-2.5">
         <button
-          onClick={() =>
-            onOpenUser?.({
-              uid: post.uid,
-              name: post.authorName,
-              color: post.authorColor,
-              avatarUrl: post.authorAvatarUrl,
-            })
-          }
-          className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
+          onClick={() => actions.onOpenUser?.({ uid: post.uid, name: post.authorName, color: post.authorColor, avatarUrl: post.authorAvatarUrl })}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left active:opacity-70"
         >
-          <span className="relative shrink-0">
-            <AvatarBadge
-              name={post.authorName}
-              color={post.authorColor}
-              size={46}
-              imageUrl={post.authorAvatarUrl}
-              frameId={post.authorFrameId}
-            />
-            {post.authorPetId && (
-              <span className="absolute -bottom-1 -left-1" aria-hidden="true">
-                <Pet size={24} petId={post.authorPetId} />
-              </span>
-            )}
-          </span>
+          <OwnerAvatar name={post.authorName} color={post.authorColor} size={44} imageUrl={post.authorAvatarUrl} frameId={post.authorFrameId} uid={post.uid} />
           <span className="min-w-0">
             <span className="flex items-center gap-1.5">
-              <span className="block truncate font-bold text-paper">
-                {displayName(post.uid, post.authorName)}
-              </span>
+              <span className="truncate font-bold text-paper">{displayName(post.uid, post.authorName)}</span>
               <AdminBadges uid={post.uid} size={14} />
+              {post.authorPetId && <Pet size={20} petId={post.authorPetId} />}
             </span>
-            <span className="block text-xs text-faint/60">
-              {getRemark(post.uid) ? `${post.authorName} • ` : ''}UID {post.uid} • {timeAgo(post.at)}
+            <span className="block truncate text-xs text-faint">
+              {getRemark(post.uid) ? `${post.authorName} · ` : ''}UID {post.uid} · {timeAgo(post.at)}
+              {post.kind === 'story' ? ' · some em 24h' : ''}
             </span>
           </span>
         </button>
-        {!isMine && onOpenUser && (
-          <FollowButton uid={post.uid} name={post.authorName} color={post.authorColor} avatarUrl={post.authorAvatarUrl} me={me} />
+        {!isMine && !isOwner && actions.onOpenUser && (
+          <FollowButton uid={post.uid} name={post.authorName} color={post.authorColor} avatarUrl={post.authorAvatarUrl} me={me} onNotice={actions.onNotice} />
         )}
-        {isMine && (
+        <div className="relative shrink-0">
           <button
-            onClick={() => setConfirmDelete((v) => !v)}
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-paper/10"
-            aria-label="Apagar meu momento"
-            data-testid={`momento-delete-${post.id}`}
+            onClick={() => setMenuOpen((v) => !v)}
+            className="flex h-11 w-11 items-center justify-center rounded-full text-faint active:scale-90 active:bg-paper/10"
+            aria-label="Opções do momento"
+            aria-expanded={menuOpen}
+            data-testid={`momento-menu-${post.id}`}
           >
-            <Icon name="trash" size={17} />
+            <Icon name="dots" size={19} />
           </button>
-        )}
+          {menuOpen && (
+            <div className="absolute right-0 top-12 z-20 w-56 overflow-hidden rounded-2xl bg-panel2 py-1 shadow-2xl ring-1 ring-paper/15">
+              {isMine && canonicalUid(me.uid) === 1 && actions.onPin && (
+                <button onClick={() => { setMenuOpen(false); actions.onPin?.(post); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10">
+                  <Icon name="pin" size={16} /> {pinned ? 'Desfixar comunicado' : 'Fixar como comunicado'}
+                </button>
+              )}
+              {isMine && (
+                <button onClick={() => { setMenuOpen(false); setConfirmDelete(true); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-red-200 active:bg-paper/10" data-testid={`momento-delete-${post.id}`}>
+                  <Icon name="trash" size={16} /> Apagar meu momento
+                </button>
+              )}
+              {!isMine && actions.onHide && (
+                <button onClick={() => { setMenuOpen(false); actions.onHide?.(post.id); actions.onNotice?.('Momento ocultado neste aparelho.'); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10">
+                  <Icon name="eyeOff" size={16} /> Ocultar este momento
+                </button>
+              )}
+              {!isMine && !isOwner && actions.onReport && (
+                <button onClick={() => { setMenuOpen(false); actions.onReport?.(post); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10" data-testid={`momento-denunciar-${post.id}`}>
+                  <Icon name="flag" size={16} /> Denunciar ou bloquear
+                </button>
+              )}
+              {isOwner && !isMine && (
+                <p className="px-4 py-3 text-xs leading-relaxed text-faint">
+                  Publicação do dono do Fallou. Para falar com a casa, responda nos comentários.
+                </p>
+              )}
+            </div>
+          )}
+        </div>
       </div>
+
+      <OwnerStrip uid={post.uid} />
+      {presence && post.uid !== me.uid && (
+        <PresenceStrip presence={presence} authorName={displayName(post.uid, post.authorName)} onJoin={actions.onJoinRoom} />
+      )}
+
       {isMine && confirmDelete && (
         <div className="mt-3 flex items-center gap-2 rounded-2xl bg-panel2 px-3 py-2.5 ring-1 ring-paper/10">
           <p className="flex-1 text-sm font-medium text-paper">Apagar este momento?</p>
-          <button
-            onClick={() => setConfirmDelete(false)}
-            className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper active:scale-95"
-          >
-            Cancelar
-          </button>
-          <button
-            onClick={() => void deletePost()}
-            className="rounded-full bg-red-500 px-3 py-1.5 text-xs font-semibold text-white active:scale-95"
-          >
-            Apagar
-          </button>
+          <button onClick={() => setConfirmDelete(false)} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-xs font-medium text-paper active:scale-95">Cancelar</button>
+          <button onClick={() => void deletePost()} className="min-h-[44px] rounded-full bg-red-500 px-3 text-xs font-semibold text-white active:scale-95">Apagar</button>
         </div>
       )}
 
-      <p className="mt-3 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{post.text}</p>
-      {post.imageUrl && (
-        <img src={post.imageUrl} alt="" className="mt-3 max-h-[520px] w-full rounded-2xl object-cover ring-1 ring-paper/10" loading="lazy" />
+      {post.text.trim() && (
+        <p className="mt-2.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-paper [overflow-wrap:anywhere]">{post.text}</p>
       )}
+      <PostMedia post={post} />
 
-      <div className="mt-3 flex items-center gap-5 text-sm text-faint">
+      {/* Reagir num toque: botão principal usa o meu pet; a fileira
+          mostra os 6 pets oficiais com contagem. */}
+      <div className="mt-2.5 flex items-center gap-1">
         <button
-          onClick={() => onLike(post)}
-          className={`flex min-h-[44px] items-center gap-1.5 rounded-full px-2 active:scale-95 ${post.likedByMe ? 'font-semibold text-hotrose' : ''}`}
-          aria-label="Curtir"
+          onClick={() => actions.onReact(post, reactions?.mine ?? myPet)}
+          data-testid={`momento-reagir-${post.id}`}
+          aria-pressed={Boolean(reactions?.mine)}
+          aria-label={reactions?.mine ? 'Tirar minha reação' : 'Reagir com meu pet'}
+          className={`flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 text-sm active:scale-95 ${reactions?.mine ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'text-faint'}`}
         >
-          <Icon name="heart" size={18} />
-          {post.likes}
+          <Pet size={26} petId={reactions?.mine ?? myPet} />
+          {reactions?.mine
+            ? MOMENT_REACTIONS.find((r) => r.pet === reactions.mine)?.label
+            : 'Reagir'}
+          {totalReactions > 0 && <span className="text-xs">{totalReactions}</span>}
+          {post.likes > 0 && <span className="flex items-center gap-0.5 text-xs"><Icon name="heart" size={13} />{post.likes}</span>}
         </button>
         <button
           onClick={() => setShowComments((v) => !v)}
-          className="flex items-center gap-1.5 active:scale-95"
+          data-testid={`momento-comentarios-${post.id}`}
+          className="flex min-h-[44px] items-center gap-1.5 rounded-full px-2.5 text-sm text-faint active:scale-95"
           aria-label="Comentários"
+          aria-expanded={showComments}
         >
-          <Icon name="chat" size={18} />
-          {comments.length}
+          <Icon name="chat" size={18} /> {comments.length}
         </button>
+      </div>
+      <div className="mom-no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 pb-0.5" aria-label="Reações dos pets">
+        {MOMENT_REACTIONS.map((r) => {
+          const count = reactions?.counts[r.pet] ?? 0;
+          const active = reactions?.mine === r.pet;
+          return (
+            <button
+              key={r.pet}
+              onClick={() => actions.onReact(post, r.pet)}
+              data-testid={`momento-reacao-${r.pet}-${post.id}`}
+              aria-pressed={active}
+              aria-label={`Reagir: ${r.label}`}
+              className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] active:scale-95 ${
+                active ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-mist ring-1 ring-paper/10'
+              }`}
+            >
+              <Pet size={22} petId={r.pet} />
+              {r.label}
+              {count > 0 && <span className="font-semibold">{count}</span>}
+            </button>
+          );
+        })}
       </div>
 
       {showComments && (
-        <div className="mt-3 border-t border-paper/10 pt-3">
-          {comments.length === 0 && (
-            <p className="text-sm text-faint/60">Seja o primeiro a comentar.</p>
-          )}
+        <div className="mt-2 border-t border-paper/10 pt-3">
+          {comments.length === 0 && <p className="text-sm text-faint">Seja o primeiro a comentar.</p>}
           {comments.map((c) => (
             <div key={c.id} className="mt-2 flex items-start gap-2 text-sm leading-relaxed text-mist">
               <p className="min-w-0 flex-1">
@@ -219,12 +744,8 @@ export function MomentCard({
                 <AdminBadges uid={c.uid} size={12} /> {c.text}
               </p>
               {c.uid === me.uid && (
-                <button
-                  onClick={() => void deleteComment(c.id)}
-                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-faint/60 active:scale-90 active:bg-paper/10"
-                  aria-label="Apagar meu comentário"
-                >
-                  <Icon name="trash" size={14} />
+                <button onClick={() => void deleteComment(c.id)} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint active:scale-90 active:bg-paper/10" aria-label="Apagar meu comentário">
+                  <Icon name="trash" size={15} />
                 </button>
               )}
             </div>
@@ -234,16 +755,11 @@ export function MomentCard({
               value={comment}
               onChange={(e) => setComment(e.target.value.slice(0, 200))}
               placeholder="Escreva um comentário..."
-              className="w-full rounded-full bg-panel2 px-4 py-2.5 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') void sendComment();
-              }}
+              data-testid={`momento-comentar-${post.id}`}
+              className="min-h-[44px] w-full rounded-full bg-panel2 px-4 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
+              onKeyDown={(e) => { if (e.key === 'Enter') void sendComment(); }}
             />
-            <button
-              onClick={() => void sendComment()}
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90"
-              aria-label="Enviar comentário"
-            >
+            <button onClick={() => void sendComment()} disabled={sendingComment || !comment.trim()} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-50" aria-label="Enviar comentário">
               <Icon name="send" size={18} />
             </button>
           </div>
@@ -254,17 +770,10 @@ export function MomentCard({
 }
 
 function FollowButton({
-  uid,
-  name,
-  color,
-  avatarUrl,
-  me,
+  uid, name, color, avatarUrl, me, onNotice,
 }: {
-  uid: string;
-  name: string;
-  color: string;
-  avatarUrl?: string;
-  me: Profile;
+  uid: string; name: string; color: string; avatarUrl?: string; me: Profile;
+  onNotice?: (msg: string) => void;
 }) {
   const [following, setFollowing] = useState(() => isFollowing(uid));
   const [busy, setBusy] = useState(false);
@@ -278,9 +787,10 @@ function FollowButton({
       } else {
         await followUser({ uid, name, color, avatarUrl }, me.uid);
         setFollowing(true);
+        onNotice?.(`Você agora segue ${name}.`);
       }
     } catch {
-      // mantém o estado anterior; tocar de novo tenta outra vez
+      onNotice?.('Não consegui atualizar quem você segue. Confira a internet e tente de novo.');
     } finally {
       setBusy(false);
     }
@@ -288,7 +798,9 @@ function FollowButton({
   return (
     <button
       onClick={() => void toggle()}
-      className={`shrink-0 rounded-full px-3 py-1.5 text-xs font-medium ring-1 active:scale-95 ${
+      disabled={busy}
+      data-testid={`momento-seguir-${uid}`}
+      className={`min-h-[44px] shrink-0 rounded-full px-3.5 text-xs font-semibold ring-1 active:scale-95 disabled:opacity-50 ${
         following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-transparent'
       }`}
     >
@@ -297,10 +809,12 @@ function FollowButton({
   );
 }
 
+/* ---------------- stories (24h) ---------------- */
 
-/* ---------------- Stories (24h) ---------------- */
-
-interface StoryGroup { uid: string; name: string; color: string; avatarUrl?: string; petId?: string; frameId?: string; items: MomentPost[]; allSeen: boolean; }
+interface StoryGroup {
+  uid: string; name: string; color: string; avatarUrl?: string;
+  petId?: string; frameId?: string; items: MomentPost[]; allSeen: boolean;
+}
 
 function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): StoryGroup[] {
   const map = new Map<string, StoryGroup>();
@@ -314,70 +828,89 @@ function groupStories(stories: MomentPost[], seen: Set<string>, myUid: string): 
     if (!seen.has(st.id)) g.allSeen = false;
     map.set(st.uid, g);
   }
-  // Não vistos primeiro; o meu por último na fileira (o botão + é o primeiro).
   return [...map.values()].sort((a, b) =>
+    Number(canonicalUid(b.uid) === 1) - Number(canonicalUid(a.uid) === 1) ||
     Number(a.uid === myUid) - Number(b.uid === myUid) ||
     Number(a.allSeen) - Number(b.allSeen) ||
     (b.items[b.items.length - 1]?.at ?? 0) - (a.items[a.items.length - 1]?.at ?? 0));
 }
 
-function petColor(petId?: string): string {
-  return PETS.find((p) => p.id === petId)?.color ?? '#8b5cf6';
-}
-
-function StoriesRow({ profile, groups, onOpen, onAdd }: {
-  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void;
+function StoriesRow({ profile, groups, onOpen, onAdd, cloudOk = true }: {
+  profile: Profile; groups: StoryGroup[]; onOpen: (g: StoryGroup) => void; onAdd: () => void; cloudOk?: boolean;
 }) {
-  const mine = groups.find((g) => g.uid === profile.uid);
   return (
-    <div className="-mx-4 overflow-x-auto px-4 pb-1" aria-label="Stories de hoje">
-      <div className="flex gap-4">
-        <button onClick={onAdd} data-testid="story-add" className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 active:scale-95" aria-label="Adicionar seu story">
+    <div className="mom-no-scrollbar -mx-4 overflow-x-auto px-4" aria-label="Stories de hoje">
+      <div className="flex gap-3.5">
+        <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95" aria-label="Publicar só hoje (story de 24h)">
           <span className="relative">
-            <AvatarBadge name={profile.name} color={profile.color} size={62} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
+            <AvatarBadge name={profile.name} color={profile.color} size={58} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
             <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink">
               <Icon name="plus" size={15} />
             </span>
           </span>
-          <span className="w-full truncate text-center text-[11px] font-medium text-mist">Seu story</span>
+          <span className="w-full truncate text-center text-[11px] font-medium text-mist">Só hoje</span>
         </button>
-        {groups.filter((g) => g.uid !== profile.uid || mine).map((g) => (
+        {groups.map((g) => (
           <button key={g.uid} onClick={() => onOpen(g)} data-testid={`story-${g.uid}`}
-            className="flex w-[72px] shrink-0 flex-col items-center gap-1.5 active:scale-95"
+            className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-1 active:scale-95"
             aria-label={`Ver story de ${g.name}${g.allSeen ? ' (já visto)' : ''}`}>
-            <span className="rounded-full p-[3px]" style={{
+            <span className={`rounded-full p-[3px] ${canonicalUid(g.uid) === 1 ? 'mom-owner-foil' : ''}`} style={canonicalUid(g.uid) === 1 ? undefined : {
               background: g.allSeen
                 ? 'rgba(238,241,246,0.18)'
                 : `conic-gradient(from 210deg, ${petColor(g.petId)}, #06b6d4, #ec4899, ${petColor(g.petId)})`,
             }}>
               <span className="block rounded-full bg-ink p-[2px]">
-                <AvatarBadge name={g.name} color={g.color} size={58} imageUrl={g.avatarUrl} frameId={g.frameId} />
+                <AvatarBadge name={g.name} color={g.color} size={54} imageUrl={g.avatarUrl} frameId={g.frameId} />
               </span>
             </span>
-            <span className={`w-full truncate text-center text-[11px] ${g.allSeen ? 'text-faint/60' : 'font-semibold text-paper'}`}>
+            <span className={`w-full truncate text-center text-[11px] ${g.allSeen ? 'text-faint' : 'font-semibold text-paper'}`}>
               {g.uid === profile.uid ? 'Você' : displayName(g.uid, g.name)}
             </span>
           </button>
         ))}
         {groups.length === 0 && (
-          <p className="flex items-center text-sm text-faint/60">Nenhum story hoje. Toque em Seu story para publicar o primeiro.</p>
+          <p className="flex items-center text-sm text-faint">
+            {cloudOk ? 'Nenhum story hoje. Toque em Só hoje para publicar o primeiro.' : 'Sem conexão para carregar os stories agora.'}
+          </p>
         )}
       </div>
     </div>
   );
 }
 
-function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
-  group: StoryGroup; profile: Profile; onClose: () => void;
-  onSeen: (id: string) => void; onDeleted: (id: string) => void; onNotice: (m: string) => void;
+function StoryViewer({
+  group, profile, presence, reactions, flyPet, onClose, onSeen, onDeleted, onNotice, onJoinRoom, onReact, onReport, onHide,
+}: {
+  group: StoryGroup; profile: Profile; presence?: AuthorPresence;
+  reactions: Record<string, ReactionState>; flyPet?: ReactionPet | null;
+  onClose: () => void; onSeen: (id: string) => void; onDeleted: (id: string) => void;
+  onNotice: (m: string) => void; onJoinRoom?: (room: RoomInfo) => void;
+  onReact: (post: MomentPost, pet: ReactionPet) => void;
+  onReport: (post: MomentPost) => void; onHide: (postId: string) => void;
 }) {
   const [index, setIndex] = useState(0);
   const [progress, setProgress] = useState(0);
   const [paused, setPaused] = useState(false);
+  const [reply, setReply] = useState('');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const storyVideoRef = useRef<HTMLVideoElement | null>(null);
   const item = group.items[Math.min(index, group.items.length - 1)];
-  const duration = item?.mediaType === 'video' ? 15000 : 6000;
+  const [mediaMs, setMediaMs] = useState<number | null>(null);
+  const [storyMuted, setStoryMuted] = useState(true);
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'story');
+  useBackClose(menuOpen, () => setMenuOpen(false), BACK_PRIORITY.sheet, 'menu-story');
+  const [restartTick, setRestartTick] = useState(0);
+  const duration = item?.mediaType === 'video' || item?.mediaType === 'audio' ? (mediaMs ?? 15000) : 6000;
+  const isOwner = canonicalUid(group.uid) === 1;
+  const mine = group.uid === profile.uid;
 
-  useEffect(() => { setProgress(0); }, [index]);
+  useEffect(() => {
+    const v = storyVideoRef.current;
+    if (!v) return;
+    if (paused) v.pause();
+    else void v.play().catch(() => undefined);
+  }, [paused, index]);
+  useEffect(() => { setProgress(0); setMediaMs(null); setStoryMuted(true); setReply(''); setMenuOpen(false); }, [index]);
   useEffect(() => {
     if (!item) return;
     onSeen(item.id);
@@ -385,7 +918,7 @@ function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [item?.id]);
   useEffect(() => {
-    if (paused || !item) return;
+    if (paused || !item || menuOpen) return;
     const started = Date.now() - progress * duration;
     const t = window.setInterval(() => {
       const p = (Date.now() - started) / duration;
@@ -397,25 +930,64 @@ function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
     }, 50);
     return () => window.clearInterval(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [index, paused, item?.id]);
+  }, [index, paused, item?.id, duration, restartTick, menuOpen]);
 
+  const pressAtRef = useRef(0);
+  const holdNav = (go: () => void) => ({
+    onPointerDown: () => { pressAtRef.current = Date.now(); setPaused(true); },
+    onPointerUp: () => setPaused(false),
+    onPointerLeave: () => setPaused(false),
+    onPointerCancel: () => setPaused(false),
+    onClick: () => {
+      const heldMs = pressAtRef.current ? Date.now() - pressAtRef.current : 0;
+      pressAtRef.current = 0;
+      if (heldMs >= 250) return;
+      go();
+    },
+  });
   if (!item) return null;
   const next = () => (index < group.items.length - 1 ? setIndex(index + 1) : onClose());
-  const prev = () => setIndex(Math.max(0, index - 1));
+  const prev = () => {
+    // Anterior no primeiro story reinicia a barra, não é toque morto.
+    if (index === 0) {
+      setProgress(0); setRestartTick((t) => t + 1);
+      if (storyVideoRef.current) storyVideoRef.current.currentTime = 0;
+      return;
+    }
+    setIndex(index - 1);
+  };
+  const sendReply = () => {
+    const text = reply.trim();
+    if (!text) return;
+    // Responder story é texto (DM privada), por decisão do Gabriel.
+    const msg = sendDm(group.uid, `Respondi seu story: ${text}`, profile.uid);
+    setReply('');
+    onNotice(msg && (msg as { failed?: boolean }).failed
+      ? 'Não consegui enviar a resposta agora. Confira a internet e tente de novo.'
+      : `Resposta enviada para ${displayName(group.uid, group.name)}.`);
+  };
+  const itemReactions = reactions[item.id];
+
   return (
     <div className="fixed inset-0 z-[70] flex flex-col bg-black" role="dialog" aria-label={`Story de ${group.name}`}>
-      <div className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden sm:my-4 sm:rounded-[28px]"
-        style={{ background: `linear-gradient(160deg, ${petColor(group.petId)}55, #0b0e14 55%)` }}>
+      <div
+        className="relative mx-auto flex h-full w-full max-w-md flex-col overflow-hidden sm:my-4 sm:rounded-[28px]"
+        style={{ background: `linear-gradient(160deg, ${petColor(group.petId)}55, #0b0e14 55%)` }}
+      >
+        {isOwner && <span className="mom-owner-foil pointer-events-none absolute inset-0 z-[6] opacity-70 [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [mask-composite:exclude] p-[3px]" aria-hidden="true" />}
         {item.mediaType === 'image' && item.imageUrl && (
-          <img src={item.imageUrl} alt="" className="absolute inset-0 h-full w-full object-cover" />
+          <img src={cloudinaryTransform(item.imageUrl, 'w_800,c_limit,q_auto,f_auto')} alt="" className="absolute inset-0 h-full w-full object-cover" />
         )}
         {item.mediaType === 'video' && item.imageUrl && (
-          <video src={item.imageUrl} className="absolute inset-0 h-full w-full object-cover" autoPlay playsInline loop={false}
+          <video ref={storyVideoRef} src={item.imageUrl} poster={thumbUrl(item)} className="absolute inset-0 h-full w-full object-cover" autoPlay muted={storyMuted} playsInline
+            onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setMediaMs(Math.min(60_000, Math.max(3000, d * 1000))); }}
             onEnded={next} />
         )}
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" aria-hidden="true" />
-        <div className="absolute inset-x-0 bottom-0 h-36 bg-gradient-to-t from-black/70 to-transparent" aria-hidden="true" />
-        {/* barras de progresso */}
+        <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/75 to-transparent" aria-hidden="true" />
+        {flyPet && (
+          <span className="mom-fly bottom-32 right-10" aria-hidden="true"><Pet size={60} petId={flyPet} /></span>
+        )}
         <div className="relative z-10 flex gap-1.5 px-3 pt-3">
           {group.items.map((st, i) => (
             <span key={st.id} className="h-1 flex-1 overflow-hidden rounded-full bg-paper/30">
@@ -423,53 +995,124 @@ function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
             </span>
           ))}
         </div>
-        <div className="relative z-10 flex items-center gap-2.5 px-3 py-3">
-          <AvatarBadge name={group.name} color={group.color} size={38} imageUrl={group.avatarUrl} frameId={group.frameId} />
+        <div className="relative z-10 flex items-center gap-2.5 px-3 py-2.5">
+          <OwnerAvatar name={group.name} color={group.color} size={38} imageUrl={group.avatarUrl} frameId={group.frameId} uid={group.uid} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5 font-semibold text-paper">
               <span className="truncate">{displayName(group.uid, group.name)}</span>
               <AdminBadges uid={group.uid} size={13} />
             </span>
-            <span className="block text-xs text-paper/70">{timeAgo(item.at)} • some em 24h</span>
+            <span className="block text-xs text-paper/70">{timeAgo(item.at)} · some em 24h</span>
           </span>
-          {group.uid === profile.uid && (
+          {mine && (
             <span className="flex items-center gap-1 rounded-full bg-black/40 px-2.5 py-1 text-xs font-medium text-paper" aria-label={`${item.views} visualizações`}>
               <Icon name="eye" size={14} /> {item.views}
             </span>
           )}
-          {group.uid === profile.uid && (
-            <button aria-label="Apagar este story" className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90"
-              onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
-                onDeleted(item.id);
-                onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou.');
-                onClose();
-              })}>
-              <Icon name="trash" size={17} />
+          <div className="relative">
+            <button onClick={() => setMenuOpen((v) => !v)} aria-label="Opções do story" aria-expanded={menuOpen} className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90">
+              <Icon name="dots" size={18} />
             </button>
-          )}
-          <button onClick={onClose} aria-label="Fechar story" className="flex h-10 w-10 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90">
+            {menuOpen && (
+              <div className="absolute right-0 top-12 z-20 w-56 overflow-hidden rounded-2xl bg-panel2 py-1 shadow-2xl ring-1 ring-paper/15">
+                {mine && (
+                  <button
+                    className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-red-200 active:bg-paper/10"
+                    onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
+                      onDeleted(item.id);
+                      onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou.');
+                      onClose();
+                    })}
+                  >
+                    <Icon name="trash" size={16} /> Apagar este story
+                  </button>
+                )}
+                {!mine && (
+                  <button className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10"
+                    onClick={() => { onHide(item.id); onNotice('Story ocultado neste aparelho.'); onClose(); }}>
+                    <Icon name="eyeOff" size={16} /> Ocultar este story
+                  </button>
+                )}
+                {!mine && !isOwner && (
+                  <button className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10"
+                    onClick={() => { setMenuOpen(false); onReport(item); }}>
+                    <Icon name="flag" size={16} /> Denunciar ou bloquear
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <button onClick={onClose} aria-label="Fechar story" className="flex h-11 w-11 items-center justify-center rounded-full bg-black/40 text-paper active:scale-90">
             <Icon name="close" size={18} />
           </button>
         </div>
-        {/* toque: esquerda volta, direita avança; segurar pausa */}
-        <button aria-label="Story anterior" className="absolute bottom-0 left-0 top-24 z-[5] w-1/3"
-          onClick={prev} onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} />
-        <button aria-label="Próximo story" className="absolute bottom-0 right-0 top-24 z-[5] w-2/3"
-          onClick={next} onPointerDown={() => setPaused(true)} onPointerUp={() => setPaused(false)} onPointerLeave={() => setPaused(false)} />
-        <div className="pointer-events-none relative z-10 mt-auto px-5 pb-8">
+        {isOwner && (
+          <p className="mom-owner-strip relative z-10 mx-3 flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-black tracking-wide" data-testid="momento-dono-placa">
+            <Icon name="crown" size={15} /> DONO DO FALLOU · UID 1
+          </p>
+        )}
+        {item.mediaType === 'video' && storyMuted && (
+          <button
+            onClick={() => { setStoryMuted(false); if (storyVideoRef.current) { storyVideoRef.current.muted = false; void storyVideoRef.current.play().catch(() => undefined); } }}
+            className="absolute bottom-40 right-4 z-10 flex min-h-[44px] items-center gap-1.5 rounded-full bg-black/60 px-4 text-xs font-semibold text-paper ring-1 ring-paper/30 active:scale-95"
+            aria-label="Ativar som do story"
+          >
+            <Icon name="volume" size={15} /> Ativar som
+          </button>
+        )}
+        <button aria-label="Story anterior" className="absolute bottom-36 left-0 top-28 z-[5] w-1/3" {...holdNav(prev)} />
+        <button aria-label="Próximo story" className="absolute bottom-36 right-0 top-28 z-[5] w-2/3" {...holdNav(next)} />
+        <div className="relative z-10 mt-auto px-4 pb-5">
           {item.mediaType === 'audio' && item.imageUrl && (
-            <div className="pointer-events-auto mb-4 flex justify-center"><Pet size={110} petId={group.petId} /></div>
+            <div className="mb-3 flex flex-col items-center gap-3">
+              <Pet size={100} petId={group.petId} />
+              <VoicePlayer url={item.imageUrl} />
+              <audio src={item.imageUrl} preload="metadata" className="hidden" aria-hidden="true"
+                onLoadedMetadata={(e) => { const d = e.currentTarget.duration; if (Number.isFinite(d) && d > 0) setMediaMs(Math.min(60_000, Math.max(6000, d * 1000))); }} />
+            </div>
           )}
           {item.mediaType === 'text' && (
             <p className="mb-2 text-center text-2xl font-bold leading-snug text-paper">{item.text}</p>
           )}
           {item.mediaType !== 'text' && item.text.trim() && (
-            <p className="text-center text-base font-semibold leading-relaxed text-paper">{item.text}</p>
+            <p className="mb-2 text-center text-base font-semibold leading-relaxed text-paper">{item.text}</p>
           )}
-          {item.mediaType === 'audio' && item.imageUrl && (
-            <div className="pointer-events-auto mt-3 flex justify-center">
-              <VoicePlayer url={item.imageUrl} />
+          {presence && !mine && (
+            <div className="mb-2.5">
+              <PresenceStrip presence={presence} authorName={displayName(group.uid, group.name)} onJoin={onJoinRoom} compact />
             </div>
+          )}
+          {!mine && (
+            <>
+              <div className="mom-no-scrollbar -mx-1 mb-2 flex gap-1 overflow-x-auto px-1" aria-label="Reagir ao story">
+                {MOMENT_REACTIONS.map((r) => {
+                  const active = itemReactions?.mine === r.pet;
+                  const count = itemReactions?.counts[r.pet] ?? 0;
+                  return (
+                    <button key={r.pet} onClick={() => onReact(item, r.pet)} aria-pressed={active}
+                      data-testid={`story-reacao-${r.pet}`}
+                      className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] active:scale-95 ${active ? 'bg-brand/40 font-bold text-paper ring-1 ring-brand' : 'bg-black/45 text-paper ring-1 ring-paper/25'}`}>
+                      <Pet size={22} petId={r.pet} /> {r.label}{count > 0 ? ` ${count}` : ''}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  value={reply}
+                  onChange={(e) => setReply(e.target.value.slice(0, 200))}
+                  onFocus={() => setPaused(true)}
+                  onBlur={() => setPaused(false)}
+                  placeholder={`Responder ${displayName(group.uid, group.name)}...`}
+                  data-testid="story-responder-texto"
+                  className="min-h-[48px] w-full rounded-full bg-black/50 px-4 text-sm text-paper outline-none ring-1 ring-paper/30 placeholder:text-paper/60 focus:ring-paper/60"
+                  onKeyDown={(e) => { if (e.key === 'Enter') sendReply(); }}
+                />
+                <button onClick={sendReply} disabled={!reply.trim()} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-brand text-paper active:scale-90 disabled:opacity-50" aria-label="Enviar resposta">
+                  <Icon name="send" size={19} />
+                </button>
+              </div>
+            </>
           )}
         </div>
       </div>
@@ -477,231 +1120,511 @@ function StoryViewer({ group, profile, onClose, onSeen, onDeleted, onNotice }: {
   );
 }
 
-/**
- * Aba Momento: feed de publicações da comunidade.
- * Posts locais + do Supabase quando configurado. Criar post com texto e
- * foto opcional (foto vai para o Cloudinary; sem as chaves, só texto).
- */
-export default function Momento({ profile }: { profile: Profile }) {
+/* ---------------- aba Momentos: a Casa ---------------- */
+
+type FeedTab = 'turma' | 'descobrir' | 'novatos';
+type Destino = 'diario' | 'hoje';
+
+interface AuthorInfo { petId?: string; frameId?: string; createdAt?: number; name?: string; color?: string; avatarUrl?: string }
+
+export default function Momento({
+  profile,
+  onJoinRoom,
+}: {
+  profile: Profile;
+  /** Entrar na sala pela faixa de presença (App cuida de senha/bloqueio). */
+  onJoinRoom?: (room: RoomInfo) => void;
+}) {
   const [posts, setPosts] = useState<MomentPost[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [composing, setComposing] = useState(false);
-  const [text, setText] = useState('');
-  const [photo, setPhoto] = useState<File | null>(null);
-  const [photoPreview, setPhotoPreview] = useState('');
-  const [uploading, setUploading] = useState(false);
-  const [toast, showToast] = useToast();
-  const [selected, setSelected] = useState<Contact | null>(null);
-  const [visibleCount, setVisibleCount] = useState(20);
   const [stories, setStories] = useState<MomentPost[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [feedCloudOk, setFeedCloudOk] = useState(true);
+  const [tab, setTab] = useState<FeedTab>('turma');
+  const [visibleCount, setVisibleCount] = useState(20);
   const [seenStories, setSeenStories] = useState<Set<string>>(() => loadSeenStoryIds());
   const [openStory, setOpenStory] = useState<StoryGroup | null>(null);
-  const [composingStory, setComposingStory] = useState(false);
-  const [storyText, setStoryText] = useState('');
-  const [storyFile, setStoryFile] = useState<File | null>(null);
-  const [storyPreview, setStoryPreview] = useState('');
-  const [publishingStory, setPublishingStory] = useState(false);
+  const [selected, setSelected] = useState<Contact | null>(null);
+  const [detail, setDetail] = useState<MomentPost | null>(null);
+  const [reportPost, setReportPost] = useState<MomentPost | null>(null);
+  const [reactions, setReactions] = useState<Record<string, ReactionState>>({});
+  const [presence, setPresence] = useState<Map<string, AuthorPresence>>(new Map());
+  const [authors, setAuthors] = useState<Map<string, AuthorInfo>>(new Map());
+  const [recentPeople, setRecentPeople] = useState<Contact[]>([]);
+  const [pinnedId, setPinnedId] = useState<string | null>(() => readJson<string | null>(PIN_LOCAL_KEY, null));
+  const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set(readJson<string[]>(HIDDEN_LOCAL_KEY, [])));
+  const [fly, setFly] = useState<{ postId: string; pet: ReactionPet } | null>(null);
+  const [toast, showToast] = useToast();
   const cloudConfigured = isCloudinaryConfigured();
 
-  const refresh = () => {
-    void listStories(profile.uid).then(setStories).catch(() => undefined);
-    void listMoments(profile.uid)
-      .then(async (all) => {
-        // Pet/moldura do autor no card (consulta única, best-effort).
-        const profiles = await getProfilesOnCloud([...new Set(all.map((p) => p.uid))]).catch(() => null);
-        if (profiles) {
-          for (const post of all) {
-            const c = profiles.get(post.uid);
-            if (c) { post.authorPetId = c.petId; post.authorFrameId = c.frameId; }
+  // Compositor único: um gesto só (mídia/texto + destino + Publicar).
+  const [composing, setComposing] = useState(false);
+  const [destino, setDestino] = useState<Destino>('diario');
+  const [text, setText] = useState('');
+  const [file, setFile] = useState<File | Blob | null>(null);
+  const [fileKind, setFileKind] = useState<'image' | 'video' | 'audio' | null>(null);
+  const [preview, setPreview] = useState('');
+  const [publishing, setPublishing] = useState(false);
+  useBackClose(!!detail, () => setDetail(null), BACK_PRIORITY.sheet, 'detalhe-momento');
+  useBackClose(composing, () => setComposing(false), BACK_PRIORITY.step, 'compositor-momento');
+  const previewRef = useRef('');
+  const setPickedFile = (f: File | Blob | null, kind: 'image' | 'video' | 'audio' | null) => {
+    setFile(f);
+    setFileKind(kind);
+    if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+    previewRef.current = f ? URL.createObjectURL(f) : '';
+    setPreview(previewRef.current);
+  };
+  useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
+
+  const myPostIdsRef = useRef<Set<string>>(new Set());
+  const refreshTimer = useRef<number | null>(null);
+
+  const refresh = useCallback(() => {
+    void (async () => {
+      const [storyList, result, recent] = await Promise.all([
+        listStories(profile.uid).catch(() => null),
+        listMomentsResult(profile.uid).catch(() => null),
+        listRecentProfiles(30).catch(() => null),
+      ]);
+      const all = result?.posts ?? [];
+      setFeedCloudOk(result ? result.cloudOk : false);
+      const uids = [...new Set([...all.map((p) => p.uid), ...(storyList ?? []).map((p) => p.uid)])];
+      const [profiles, presenceMap, cloudReactions] = await Promise.all([
+        uids.length ? getProfilesOnCloud(uids).catch(() => null) : Promise.resolve(null),
+        fetchAuthorPresence(uids),
+        fetchReactionsOnCloud([...all.map((p) => p.id), ...(storyList ?? []).map((p) => p.id)]),
+      ]);
+      const authorMap = new Map<string, AuthorInfo>();
+      if (profiles) {
+        for (const [uid, c] of profiles) {
+          authorMap.set(uid, { petId: c.petId, frameId: c.frameId, createdAt: c.createdAt, name: c.name, color: c.color, avatarUrl: c.avatarUrl });
+        }
+        for (const post of [...all, ...(storyList ?? [])]) {
+          const c = profiles.get(post.uid);
+          if (c) {
+            post.authorPetId = c.petId ?? post.authorPetId;
+            post.authorFrameId = c.frameId ?? post.authorFrameId;
+            if (c.avatarUrl) post.authorAvatarUrl = c.avatarUrl;
           }
         }
+      }
+      setAuthors(authorMap);
+      setPresence(presenceMap);
+      if (recent) {
+        setRecentPeople(recent
+          .filter((c) => c.uid !== profile.uid && !c.banned)
+          .map((c) => ({ uid: c.uid, name: c.name, color: c.color, avatarUrl: c.avatarUrl, petId: c.petId, createdAt: c.createdAt } as Contact & { createdAt?: number })));
+        for (const c of recent) {
+          if (!authorMap.has(c.uid)) authorMap.set(c.uid, { petId: c.petId, createdAt: c.createdAt, name: c.name, color: c.color, avatarUrl: c.avatarUrl });
+        }
+        setAuthors(new Map(authorMap));
+      }
+      // Reações: nuvem manda; espelho local cobre o que a nuvem ainda
+      // não conhece (pré-067) sem fingir contagem dos outros.
+      const localMine = loadLocalReactions(profile.uid);
+      setReactions((cur) => {
+        const next: Record<string, ReactionState> = { ...cur };
+        for (const post of [...all, ...(storyList ?? [])]) {
+          const cloud = cloudReactions?.get(post.id);
+          if (cloud) next[post.id] = cloud;
+          else if (!next[post.id] && localMine[post.id]) {
+            next[post.id] = { counts: { [localMine[post.id]]: 1 }, mine: localMine[post.id] };
+          }
+        }
+        return next;
+      });
+      // Comunicado fixado do dono (067); sem RPC, vale o espelho local.
+      const sb = getSupabase();
+      if (sb) {
+        try {
+          const { data, error } = await sb.rpc('get_pinned_moment');
+          if (!error && (typeof data === 'string' || data === null)) {
+            setPinnedId(data);
+            writeJson(PIN_LOCAL_KEY, data);
+          }
+        } catch { /* mantém o espelho local */ }
+      }
+      if (storyList) setStories(storyList);
+      if (result) {
         setPosts(all);
-      })
-      .catch(() => undefined)
-      .finally(() => setLoading(false));
-  };
+        myPostIdsRef.current = new Set(all.filter((p) => p.uid === profile.uid).map((p) => p.id));
+      }
+      setLoading(false);
+    })();
+  }, [profile.uid]);
+
+  const scheduleRefresh = useCallback(() => {
+    if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+    refreshTimer.current = window.setTimeout(refresh, 600);
+  }, [refresh]);
 
   useEffect(() => {
     refresh();
-    // Momento aberto atualiza sozinho: polling leve a cada 30 s e ao
-    // voltar para a aba (post/curtida/comentário novo sem reabrir).
-    const poll = window.setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 30000);
-    const onVisible = () => {
-      if (!document.hidden) refresh();
-    };
+    const poll = window.setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+    const onVisible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', onVisible);
+    // Tempo real sem recarregar: evento é só o gatilho, a leitura
+    // normal confirma. Sem a publicação no servidor, o polling cobre.
+    const sb = getSupabase();
+    let channel: ReturnType<NonNullable<typeof sb>['channel']> | null = null;
+    if (sb) {
+      try {
+        channel = sb
+          .channel(uniqueChannelTopic(`fallou-momentos-${profile.uid}`))
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'moments_posts' }, scheduleRefresh)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'moment_comments' }, scheduleRefresh)
+          .on('postgres_changes', { event: '*', schema: 'public', table: 'moment_reactions' }, (payload) => {
+            const row = (payload.new ?? payload.old ?? {}) as { post_id?: string; reaction?: string; uid?: number };
+            if (row.post_id && myPostIdsRef.current.has(row.post_id) && String(row.uid) !== profile.uid
+              && MOMENT_REACTIONS.some((r) => r.pet === row.reaction)) {
+              setFly({ postId: row.post_id, pet: row.reaction as ReactionPet });
+              showToast('Alguém reagiu ao seu momento.');
+            }
+            scheduleRefresh();
+          })
+          .subscribe();
+      } catch {
+        channel = null;
+      }
+    }
     return () => {
       window.clearInterval(poll);
       document.removeEventListener('visibilitychange', onVisible);
+      if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
+      if (sb && channel) void sb.removeChannel(channel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refresh]);
+
+  useEffect(() => {
+    if (!fly) return;
+    const t = window.setTimeout(() => setFly(null), 1250);
+    return () => window.clearTimeout(t);
+  }, [fly]);
+
+  /* ---------- reagir ---------- */
+  const react = useCallback(async (post: MomentPost, pet: ReactionPet) => {
+    const cur = reactions[post.id] ?? { counts: {} };
+    const nextMine = cur.mine === pet ? null : pet;
+    const counts = { ...cur.counts };
+    if (cur.mine) counts[cur.mine] = Math.max(0, (counts[cur.mine] ?? 1) - 1);
+    if (nextMine) counts[nextMine] = (counts[nextMine] ?? 0) + 1;
+    setReactions((all) => ({ ...all, [post.id]: { counts, mine: nextMine ?? undefined } }));
+    if (nextMine) setFly({ postId: post.id, pet: nextMine });
+    saveLocalReaction(profile.uid, post.id, nextMine);
+    const synced = await setReactionOnCloud(post.id, nextMine);
+    if (!synced) {
+      showToast(getSupabase()
+        ? 'Reação guardada só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).'
+        : 'Reação guardada neste aparelho (modo local, sem nuvem).');
+    }
+  }, [reactions, profile.uid, showToast]);
+
+  /* ---------- ocultar / bloquear / fixar ---------- */
+  const hidePost = useCallback((postId: string) => {
+    setHiddenIds((cur) => {
+      const next = new Set(cur);
+      next.add(postId);
+      writeJson(HIDDEN_LOCAL_KEY, [...next].slice(-500));
+      return next;
+    });
+    setDetail(null);
   }, []);
 
+  const blockAuthor = useCallback(async (post: MomentPost) => {
+    if (canonicalUid(post.uid) === 1) {
+      showToast('O dono do Fallou não pode ser bloqueado.');
+      return;
+    }
+    try {
+      await blockUser(
+        { uid: post.uid, name: post.authorName, color: post.authorColor, avatarUrl: post.authorAvatarUrl },
+        profile.uid,
+      );
+      setPosts((cur) => cur.filter((p) => p.uid !== post.uid));
+      setStories((cur) => cur.filter((p) => p.uid !== post.uid));
+      setDetail(null);
+      showToast(`${displayName(post.uid, post.authorName)} bloqueado. Não aparece mais nos seus Momentos.`);
+    } catch {
+      showToast('Não consegui bloquear agora. Confira a internet e tente de novo.');
+    }
+  }, [profile.uid, showToast]);
 
-  const photoPreviewRef = useRef('');
-  const pickPhoto = (f: File | null) => {
-    setPhoto(f);
-    if (photoPreviewRef.current) URL.revokeObjectURL(photoPreviewRef.current);
-    photoPreviewRef.current = f ? URL.createObjectURL(f) : '';
-    setPhotoPreview(photoPreviewRef.current);
+  const pinPost = useCallback(async (post: MomentPost) => {
+    const next = pinnedId === post.id ? null : post.id;
+    setPinnedId(next);
+    writeJson(PIN_LOCAL_KEY, next);
+    const sb = getSupabase();
+    let synced = false;
+    if (sb && !post.id.startsWith('local-')) {
+      try {
+        const { data, error } = await sb.rpc('set_pinned_moment', { p_post_id: next });
+        synced = !error && data === true;
+      } catch { synced = false; }
+    }
+    showToast(synced
+      ? (next ? 'Comunicado fixado no topo dos Momentos.' : 'Comunicado desfixado.')
+      : 'Fixado só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).');
+  }, [pinnedId, showToast]);
+
+  /* ---------- publicar: um gesto só ---------- */
+  const openComposer = (dest: Destino) => {
+    setDestino(dest);
+    setComposing(true);
   };
-  // Revoga a prévia ao sair da aba (sem vazar o blob na memória).
-  useEffect(
-    () => () => {
-      if (photoPreviewRef.current) URL.revokeObjectURL(photoPreviewRef.current);
-    },
-    [],
-  );
 
   const publish = async () => {
     const body = text.trim();
-    if (!body && !photo) return;
-    setUploading(true);
-    let imageUrl: string | undefined;
-    if (photo) {
-      const result = await uploadImageDetailed(photo).catch(() => ({ ok: false as const, reason: 'network' as const, detail: undefined }));
-      if (result.ok) imageUrl = momentImageUrl(result.url);
-      else showToast(`${uploadFailureMessage(result.reason)} — post publicado só com texto.`);
-    }
-    let post;
-    try {
-      post = await createMoment(
-        { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
-        body || ' ',
-        imageUrl,
-      );
-    } catch {
-      setUploading(false);
-      showToast('Não consegui publicar agora. Confira a internet e tente de novo.');
-      return;
-    }
-    setUploading(false);
-    setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
-    setText('');
-    pickPhoto(null);
-    setComposing(false);
-    showToast(
-      post.cloudSaved
-        ? 'Momento publicado'
-        : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.',
-    );
-  };
-
-  const storyGroups = useMemo(
-    () => groupStories(stories, seenStories, profile.uid),
-    [stories, seenStories, profile.uid],
-  );
-
-  const publishStory = async () => {
-    if (publishingStory) return;
-    if (!storyFile && !storyText.trim()) return;
-    setPublishingStory(true);
+    if (publishing || (!body && !file)) return;
+    setPublishing(true);
     let mediaUrl: string | undefined;
     let mediaType: 'image' | 'video' | 'audio' | 'text' = 'text';
-    if (storyFile) {
-      const kind = storyFile.type.startsWith('video/') ? 'video'
-        : storyFile.type.startsWith('audio/') ? 'audio' : 'image';
-      const result = kind === 'video' ? await uploadVideoDetailed(storyFile)
-        : kind === 'audio' ? await uploadAudioDetailed(storyFile)
-        : await uploadImageDetailed(storyFile);
+    if (file && fileKind) {
+      const result = fileKind === 'video' ? await uploadVideoDetailed(file as File)
+        : fileKind === 'audio' ? await uploadAudioDetailed(file)
+        : await uploadImageDetailed(file);
       if (!result.ok) {
-        setPublishingStory(false);
-        showToast(uploadFailureMessage(result.reason, result.detail));
+        setPublishing(false);
+        showToast(`${uploadFailureMessage(result.reason, result.detail)} Nada foi publicado — sua foto continua aqui, tente de novo.`);
         return;
       }
-      mediaUrl = kind === 'image' ? momentImageUrl(result.url) : result.url;
-      mediaType = kind;
+      mediaUrl = fileKind === 'image' ? momentImageUrl(result.url) : result.url;
+      mediaType = fileKind;
     }
     try {
-      const post = await createStory(
-        { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
-        storyText, mediaUrl, mediaType,
-      );
-      setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
-      setStoryText(''); setStoryFile(null); setStoryPreview(''); setComposingStory(false);
-      showToast(post.cloudSaved
-        ? 'Story publicado — some em 24h'
-        : 'Story salvo só neste aparelho — a nuvem ainda não confirmou (atualização do servidor pendente).');
+      if (destino === 'hoje') {
+        const post = await createStory(
+          { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
+          body, mediaUrl, mediaType,
+        );
+        setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
+        showToast(post.cloudSaved
+          ? 'Publicado só hoje — some em 24h.'
+          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
+      } else if (mediaType === 'video' || mediaType === 'audio') {
+        // Diário com vídeo/voz: media_type no servidor (067). Sem a
+        // migração, cai para o caminho antigo (URL no post) e a tela
+        // infere pelo formato — continua entre aparelhos, sem fingir.
+        let post: MomentPost | null = null;
+        const sb = getSupabase();
+        if (sb && mediaUrl) {
+          try {
+            const { data, error } = await sb.from('moments_posts').insert({
+              uid: Number(profile.uid), display_name: profile.name,
+              avatar_color: profile.color, avatar_url: profile.avatarUrl ?? null,
+              body: body || ' ', image_url: mediaUrl, kind: 'moment', media_type: mediaType,
+            }).select('id').single();
+            if (!error && data) {
+              post = {
+                id: (data as { id: string }).id, uid: profile.uid, authorName: profile.name,
+                authorColor: profile.color, authorAvatarUrl: profile.avatarUrl,
+                authorPetId: profile.petId, authorFrameId: profile.frameId,
+                text: body, imageUrl: mediaUrl, at: Date.now(), likes: 0, likedByMe: false,
+                views: 0, comments: [], kind: 'moment', mediaType, cloudSaved: true,
+              };
+            }
+          } catch { post = null; }
+        }
+        if (!post) {
+          post = await createMoment(
+            { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
+            body || ' ', mediaUrl,
+          );
+          post.mediaType = mediaType;
+          post.authorPetId = profile.petId;
+          post.authorFrameId = profile.frameId;
+        }
+        setPosts((cur) => [post as MomentPost, ...cur.filter((p) => p.id !== (post as MomentPost).id)]);
+        showToast(post.cloudSaved
+          ? 'Guardado no diário.'
+          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
+      } else {
+        const post = await createMoment(
+          { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
+          body || ' ', mediaUrl,
+        );
+        post.mediaType = mediaType;
+        post.authorPetId = profile.petId;
+        post.authorFrameId = profile.frameId;
+        setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
+        showToast(post.cloudSaved
+          ? 'Guardado no diário.'
+          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
+      }
+      setText('');
+      setPickedFile(null, null);
+      setComposing(false);
+      setTab('turma');
     } catch {
-      showToast('Não consegui publicar o story agora. Confira a internet e tente de novo.');
+      showToast('Não consegui publicar agora. Confira a internet e tente de novo — seu conteúdo continua aqui.');
     } finally {
-      setPublishingStory(false);
+      setPublishing(false);
     }
   };
 
-  const like = async (m: MomentPost) => {
-    const next = await toggleMomentLike(m, profile.uid).catch(() => null);
-    if (!next) {
-      showToast('Não consegui curtir agora. Confira a internet e tente de novo.');
-      return;
+  /* ---------- ordenação por aba ---------- */
+  const turmaUids = useMemo(() => {
+    const follows = loadFollows();
+    return new Set([profile.uid, ...follows.following.map((c) => c.uid), ...follows.followers.map((c) => c.uid)]);
+  }, [profile.uid, posts.length]);
+
+  const visiblePosts = useMemo(
+    () => posts.filter((p) => !hiddenIds.has(p.id)),
+    [posts, hiddenIds],
+  );
+  const pinnedPost = useMemo(
+    () => visiblePosts.find((p) => p.id === pinnedId && canonicalUid(p.uid) === 1) ?? null,
+    [visiblePosts, pinnedId],
+  );
+
+  const tabPosts = useMemo(() => {
+    const weekAgo = Date.now() - 7 * 86400000;
+    let list: MomentPost[];
+    if (tab === 'turma') {
+      list = visiblePosts.filter((p) => turmaUids.has(p.uid) || p.id === pinnedPost?.id);
+      // Turma conhecida primeiro; quem está numa sala agora sobe;
+      // comunicado fixado do dono sempre no topo (um só, mesmo tamanho).
+      list.sort((a, b) =>
+        Number(b.id === pinnedPost?.id) - Number(a.id === pinnedPost?.id) ||
+        Number(presence.has(b.uid)) - Number(presence.has(a.uid)) ||
+        b.at - a.at);
+    } else if (tab === 'descobrir') {
+      list = visiblePosts.filter((p) => !turmaUids.has(p.uid));
+      const score = (p: MomentPost) =>
+        MOMENT_REACTIONS.reduce((n, r) => n + (reactions[p.id]?.counts[r.pet] ?? 0), 0) + p.likes + p.comments.length;
+      list.sort((a, b) => score(b) - score(a) || b.at - a.at);
+    } else {
+      list = visiblePosts.filter((p) => {
+        const created = authors.get(p.uid)?.createdAt;
+        return created != null && created >= weekAgo;
+      });
+      list.sort((a, b) => b.at - a.at);
     }
-    setPosts((cur) => cur.map((x) => (x.id === m.id ? next : x)));
-    if (!next.likeSynced) {
-      showToast('Não consegui registrar a curtida na nuvem. Confira a internet e tente de novo.');
-    }
+    return list;
+  }, [tab, visiblePosts, turmaUids, presence, pinnedPost, reactions, authors]);
+
+  const storyGroups = useMemo(
+    () => groupStories(stories.filter((s) => !hiddenIds.has(s.id)), seenStories, profile.uid),
+    [stories, seenStories, profile.uid, hiddenIds],
+  );
+
+  const turmaToday = useMemo(() => {
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    return visiblePosts.filter((p) => turmaUids.has(p.uid) && p.uid !== profile.uid && p.at >= start.getTime()).length;
+  }, [visiblePosts, turmaUids, profile.uid]);
+
+  // Pet anfitrião compacto: no máximo 1x/dia, com "Depois" do mesmo tamanho.
+  const hostKey = `${HOST_SEEN_KEY}:${profile.uid}:${new Date().toDateString()}`;
+  const [hostDismissed, setHostDismissed] = useState(() => {
+    try { return localStorage.getItem(hostKey) === '1'; } catch { return false; }
+  });
+  const dismissHost = () => {
+    setHostDismissed(true);
+    try { localStorage.setItem(hostKey, '1'); } catch { /* sessão */ }
   };
+
+  const novatoPeople = useMemo(() => {
+    const weekAgo = Date.now() - 7 * 86400000;
+    const fromRecent = recentPeople.filter((c) => {
+      const created = (c as Contact & { createdAt?: number }).createdAt;
+      return created == null || created >= weekAgo;
+    });
+    return fromRecent.slice(0, 8);
+  }, [recentPeople]);
+
+  const actions: MomentCardActions = {
+    onReact: (post, pet) => void react(post, pet),
+    onOpenUser: setSelected,
+    onDeleted: (id) => setPosts((cur) => cur.filter((x) => x.id !== id)),
+    onNotice: showToast,
+    onJoinRoom,
+    onReport: setReportPost,
+    onHide: hidePost,
+    onPin: (post) => void pinPost(post),
+  };
+
+  const renderCard = (p: MomentPost) => (
+    <MomentCard
+      key={p.id}
+      post={p}
+      me={profile}
+      reactions={reactions[p.id]}
+      presence={presence.get(p.uid)}
+      pinned={pinnedPost?.id === p.id}
+      flyPet={fly?.postId === p.id ? fly.pet : null}
+      actions={actions}
+    />
+  );
 
   return (
     <div className="tab-shell min-h-full pb-28">
       <header className="tab-header">
-        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+        <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-2.5">
           <div className="min-w-0 flex-1">
-            <h1 className="text-xl font-bold leading-tight text-paper">Momento</h1>
-            <p className="text-xs text-faint/60">Stories de hoje e publicações da comunidade</p>
+            <h1 className="text-xl font-bold leading-tight text-paper">Momentos</h1>
+            <p className="truncate text-xs text-faint">Sua turma, stories de hoje e salas ao vivo</p>
           </div>
           <button
-            onClick={() => setComposing((v) => !v)}
+            onClick={() => openComposer('diario')}
             data-testid="momento-new"
-            className="flex items-center gap-1.5 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper active:scale-95"
+            className="flex min-h-[44px] items-center gap-1.5 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
           >
-            <Icon name="plus" size={16} />
-            Publicar
+            <Icon name="plus" size={16} /> Publicar
           </button>
         </div>
       </header>
 
-      <main className="mx-auto max-w-3xl space-y-4 px-4 pt-4">
-        <StoriesRow profile={profile} groups={storyGroups} onOpen={setOpenStory} onAdd={() => setComposingStory((v) => !v)} />
-        {composingStory && (
-          <div className="tab-card rounded-3xl p-4" data-testid="story-composer">
-            <p className="font-semibold text-paper">Novo story</p>
-            <p className="mt-0.5 text-xs text-faint/60">Foto, vídeo curto, áudio ou só texto. Some em 24 horas.</p>
-            {storyPreview && storyFile?.type.startsWith('video/') ? (
-              <video src={storyPreview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />
-            ) : storyPreview && storyFile?.type.startsWith('image/') ? (
-              <img src={storyPreview} alt="Pré-visualização do story" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />
-            ) : null}
-            <input
-              value={storyText}
-              onChange={(e) => setStoryText(e.target.value.slice(0, 200))}
-              placeholder="Escreva uma legenda..."
-              data-testid="story-text"
-              className="mt-3 w-full rounded-full bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-            />
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
-                <Icon name="camera" size={17} /> Câmera
-                <input type="file" accept="image/*,video/*" capture="environment" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setStoryFile(f); setStoryPreview(f ? URL.createObjectURL(f) : ''); }} />
-              </label>
-              <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
-                <Icon name="image" size={17} /> Galeria
-                <input type="file" accept="image/*,video/*,audio/*" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setStoryFile(f); setStoryPreview(f ? URL.createObjectURL(f) : ''); }} />
-              </label>
-              {storyFile && <span className="min-w-0 flex-1 truncate text-xs text-faint/70">{storyFile.name}</span>}
-              <button onClick={() => void publishStory()} disabled={publishingStory || (!storyFile && !storyText.trim())}
-                data-testid="story-publish"
-                className="ml-auto min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95">
-                {publishingStory ? 'Publicando...' : 'Publicar story'}
+      <main className="mx-auto max-w-3xl space-y-3 px-4 pt-3">
+        <StoriesRow profile={profile} groups={storyGroups} cloudOk={feedCloudOk} onOpen={setOpenStory} onAdd={() => openComposer('hoje')} />
+
+        {!hostDismissed && !loading && (
+          <section className="rounded-3xl bg-panel px-3 py-2 ring-1 ring-paper/10" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião"><div className="flex items-center gap-3">
+            <Pet size={44} petId={profile.petId} />
+            <p className="min-w-[110px] flex-1 text-[13px] leading-snug text-paper">
+              Oi, <span className="font-bold">{profile.name.split(' ')[0]}</span>!{' '}
+              {turmaToday > 0
+                ? `Sua turma guardou ${turmaToday} ${turmaToday === 1 ? 'momento' : 'momentos'} hoje.`
+                : 'Sua turma ainda não postou hoje. Que tal abrir o diário?'}
+            </p>
+            </div><div className="mt-1.5 flex justify-end gap-2"><button onClick={() => { dismissHost(); openComposer('diario'); }} className="min-h-[44px] shrink-0 rounded-full bg-brand px-3 text-[13px] font-semibold text-paper active:scale-95">
+              Publicar
+            </button>
+            <button onClick={dismissHost} data-testid="momento-anfitriao-depois" className="min-h-[44px] shrink-0 rounded-full bg-paper/10 px-3 text-[13px] font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+              Depois
+            </button></div>
+          </section>
+        )}
+
+        <nav className="flex gap-1 rounded-full bg-panel p-1 ring-1 ring-paper/10" aria-label="Abas dos Momentos">
+          {([
+            { id: 'turma', label: 'Sua turma' },
+            { id: 'descobrir', label: 'Descobrir' },
+            { id: 'novatos', label: 'Novatos' },
+          ] as { id: FeedTab; label: string }[]).map((t) => (
+            <button
+              key={t.id}
+              onClick={() => { setTab(t.id); setVisibleCount(20); }}
+              data-testid={`momento-aba-${t.id}`}
+              aria-pressed={tab === t.id}
+              className={`min-h-[44px] flex-1 rounded-full text-sm font-semibold active:scale-[0.98] ${tab === t.id ? 'bg-brand text-paper' : 'text-mist'}`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </nav>
+
+        {composing && (
+          <section className="tab-card rounded-3xl p-4" data-testid="momento-compositor" aria-label="Publicar momento">
+            <div className="flex items-center gap-2.5">
+              <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
+              <div className="min-w-0 flex-1">
+                <p className="truncate font-bold text-paper">{profile.name}</p>
+                <p className="text-xs text-faint">Todo mundo no Fallou pode ver</p>
+              </div>
+              <button onClick={() => setComposing(false)} aria-label="Fechar compositor" className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90">
+                <Icon name="close" size={17} />
               </button>
             </div>
-          </div>
-        )}
-        {composing && (
-          <div className="tab-card rounded-3xl p-4">
             <textarea
               value={text}
               onChange={(e) => setText(e.target.value.slice(0, 500))}
@@ -709,92 +1632,271 @@ export default function Momento({ profile }: { profile: Profile }) {
               maxLength={500}
               placeholder="O que está acontecendo?"
               data-testid="momento-text"
-              className="w-full resize-none rounded-xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+              className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
             />
-            {photoPreview && (
-              <img src={photoPreview} alt="Pré-visualização" className="mt-3 w-full rounded-xl object-cover" />
+            {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
+            {preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
+            {preview && fileKind === 'audio' && (
+              <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
+                <Pet size={40} petId={profile.petId} />
+                <VoicePlayer url={preview} />
+              </div>
             )}
-            <div className="mt-3 flex items-center gap-2">
-              <label
-                className={`flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
-                  cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint/50 ring-paper/10'
-                }`}
-              >
-                <Icon name="image" size={16} />
-                {photo ? 'Trocar foto' : 'Foto'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={!cloudConfigured}
-                  onChange={(e) => pickPhoto(e.target.files?.[0] ?? null)}
-                />
-              </label>
-              {!cloudConfigured && (
-                <span className="text-xs text-faint/60">Fotos precisam do Cloudinary configurado.</span>
-              )}
-              <span className="flex-1 text-right text-xs text-faint/50">{text.length}/500</span>
+            <div className="mt-3 grid grid-cols-2 gap-2" role="group" aria-label="Destino da publicação">
               <button
-                onClick={() => void publish()}
-                disabled={uploading || (!text.trim() && !photo)}
-                data-testid="momento-publish"
-                className="rounded-full bg-brand px-4 py-2 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
+                onClick={() => setDestino('diario')}
+                data-testid="momento-destino-diario"
+                aria-pressed={destino === 'diario'}
+                className={`min-h-[52px] rounded-2xl px-3 text-left ring-1 active:scale-[0.98] ${destino === 'diario' ? 'bg-brand/25 ring-brand' : 'bg-panel2 ring-paper/10'}`}
               >
-                {uploading ? 'Enviando...' : 'Publicar'}
+                <span className="block text-sm font-bold text-paper">Guardar no diário</span>
+                <span className="block text-xs text-faint">Fica no seu perfil</span>
+              </button>
+              <button
+                onClick={() => setDestino('hoje')}
+                data-testid="momento-destino-hoje"
+                aria-pressed={destino === 'hoje'}
+                className={`min-h-[52px] rounded-2xl px-3 text-left ring-1 active:scale-[0.98] ${destino === 'hoje' ? 'bg-brand/25 ring-brand' : 'bg-panel2 ring-paper/10'}`}
+              >
+                <span className="block text-sm font-bold text-paper">Só hoje</span>
+                <span className="block text-xs text-faint">Story que some em 24h</span>
               </button>
             </div>
-          </div>
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
+                <Icon name="camera" size={17} /> Câmera
+                <input type="file" accept="image/*,video/*" capture="environment" className="hidden" disabled={!cloudConfigured}
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
+              </label>
+              <label className={`flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full px-3.5 text-sm font-medium ring-1 active:scale-95 ${cloudConfigured ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-paper/5 text-faint ring-paper/10'}`}>
+                <Icon name="image" size={17} /> Galeria
+                <input type="file" accept="image/*,video/*,audio/*" className="hidden" disabled={!cloudConfigured}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0] ?? null;
+                    setPickedFile(f, f?.type.startsWith('video/') ? 'video' : f?.type.startsWith('audio/') ? 'audio' : 'image');
+                  }} />
+              </label>
+              <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
+                <VoiceRecorder
+                  disabled={!cloudConfigured || publishing}
+                  onSend={(blob) => setPickedFile(new File([blob], 'voz.webm', { type: blob.type || 'audio/webm' }), 'audio')}
+                />
+              </span>
+              {file && (
+                <button onClick={() => setPickedFile(null, null)} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
+                  Tirar mídia
+                </button>
+              )}
+              {!cloudConfigured && <span className="text-xs text-faint">Foto, vídeo e voz precisam do envio de mídia configurado.</span>}
+              <span className="flex-1 text-right text-xs text-faint">{text.length}/500</span>
+              <button
+                onClick={() => void publish()}
+                disabled={publishing || (!text.trim() && !file)}
+                data-testid="momento-publish"
+                className="min-h-[48px] rounded-full bg-brand px-5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
+              >
+                {publishing ? 'Publicando...' : destino === 'hoje' ? 'Publicar só hoje' : 'Guardar no diário'}
+              </button>
+            </div>
+          </section>
         )}
 
         {loading && <SkeletonList rows={4} />}
-        {!loading && posts.length === 0 && (
-          <div className="py-12 text-center">
-            <div className="mx-auto flex justify-center">
-              <Pet size={88} />
-            </div>
-            <p className="mt-3 text-base font-semibold text-paper">Nenhum momento ainda</p>
-            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Seja o primeiro a publicar: toque em Publicar e conte o que está acontecendo.
+
+        {!loading && !feedCloudOk && visiblePosts.length === 0 && (
+          <div className="py-10 text-center">
+            <div className="flex justify-center"><Pet size={84} petId={profile.petId} /></div>
+            <p className="mt-3 text-base font-semibold text-paper">Sem conexão para carregar</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
+              Não consegui falar com a nuvem agora — isso não quer dizer que não há momentos.
             </p>
+            <button onClick={refresh} className="mt-4 min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">
+              Tentar de novo
+            </button>
           </div>
         )}
-        <div className="ux-stagger space-y-4">
-          {posts.slice(0, visibleCount).map((p) => (
-            <MomentCard
-              key={p.id}
-              post={p}
-              me={profile}
-              onLike={(m) => void like(m)}
-              onOpenUser={setSelected}
-              onDeleted={(id) => setPosts((cur) => cur.filter((x) => x.id !== id))}
-              onNotice={showToast}
-            />
-          ))}
-        </div>
-        {posts.length > visibleCount && (
+
+        {!loading && feedCloudOk && tab === 'turma' && tabPosts.length === 0 && (
+          <div className="py-8 text-center">
+            <div className="flex justify-center"><Pet size={84} petId={profile.petId} /></div>
+            <p className="mt-3 text-base font-semibold text-paper">Sua turma ainda está quieta</p>
+            <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
+              Publique o primeiro momento ou conheça gente nova em Descobrir e Novatos.
+            </p>
+            <div className="mt-4 flex justify-center gap-2">
+              <button onClick={() => openComposer('diario')} className="min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">Publicar</button>
+              <button onClick={() => setTab('descobrir')} className="min-h-[44px] rounded-full bg-paper/10 px-5 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">Descobrir</button>
+            </div>
+            {novatoPeople.length > 0 && (
+              <div className="mt-6 space-y-2 text-left">
+                <p className="text-sm font-bold text-paper">Gente para conhecer</p>
+                {novatoPeople.slice(0, 4).map((c) => (
+                  <div key={c.uid} className="flex items-center gap-3 rounded-2xl bg-panel px-3 py-2 ring-1 ring-paper/10">
+                    <button onClick={() => setSelected(c)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+                      <AvatarBadge name={c.name} color={c.color} size={42} imageUrl={c.avatarUrl} />
+                      <span className="min-w-0">
+                        <span className="block truncate font-semibold text-paper">{c.name}</span>
+                        <span className="block text-xs text-faint">UID {c.uid}</span>
+                      </span>
+                    </button>
+                    <FollowButton uid={c.uid} name={c.name} color={c.color} avatarUrl={c.avatarUrl} me={profile} onNotice={showToast} />
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && tab === 'descobrir' && (
+          tabPosts.length === 0 ? (
+            <div className="py-8 text-center">
+              <div className="flex justify-center"><Pet size={84} petId={profile.petId} /></div>
+              <p className="mt-3 text-base font-semibold text-paper">Nada novo para descobrir agora</p>
+              <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
+                Quando gente de fora da sua turma publicar, aparece aqui em grade.
+              </p>
+              <button onClick={() => setTab('novatos')} className="mt-4 min-h-[44px] rounded-full bg-brand px-5 text-sm font-semibold text-paper active:scale-95">
+                Ver novatos
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2" data-testid="momento-grade-descobrir">
+              {tabPosts.slice(0, visibleCount).map((p) => {
+                const thumb = thumbUrl(p);
+                const kind = inferMediaType(p);
+                const total = MOMENT_REACTIONS.reduce((n, r) => n + (reactions[p.id]?.counts[r.pet] ?? 0), 0);
+                return (
+                  <button
+                    key={p.id}
+                    onClick={() => setDetail(p)}
+                    data-testid={`momento-grade-${p.id}`}
+                    className="relative overflow-hidden rounded-3xl bg-panel text-left ring-1 ring-paper/10 active:scale-[0.98]"
+                    aria-label={`Abrir momento de ${p.authorName}`}
+                  >
+                    {thumb ? (
+                      <img src={thumb} alt="" loading="lazy" className="mom-grid-thumb w-full object-cover" />
+                    ) : (
+                      <span className="mom-grid-thumb flex w-full flex-col items-center justify-center gap-2 bg-panel2 px-3 text-center">
+                        <Pet size={56} petId={p.authorPetId} />
+                        <span className="line-clamp-3 text-sm font-medium leading-snug text-paper">{p.text}</span>
+                        {kind === 'audio' && <span className="flex items-center gap-1 text-xs font-semibold text-voicecyan"><Icon name="volume" size={14} /> Voz</span>}
+                      </span>
+                    )}
+                    <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/80 to-transparent px-2.5 pb-2 pt-6">
+                      <AvatarBadge name={p.authorName} color={p.authorColor} size={24} imageUrl={p.authorAvatarUrl} frameId={p.authorFrameId} />
+                      <span className="min-w-0 flex-1 truncate text-xs font-bold text-paper">{displayName(p.uid, p.authorName)}</span>
+                      {presence.has(p.uid) && <span className="mom-presence-dot h-2 w-2 shrink-0 rounded-full" aria-label="Está numa sala agora" />}
+                      {total > 0 && <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-paper"><Pet size={16} petId={reactions[p.id]?.mine ?? 'carismatico'} />{total}</span>}
+                    </span>
+                    {canonicalUid(p.uid) === 1 && (
+                      <span className="mom-owner-strip absolute left-2 top-2 flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-black">
+                        <Icon name="crown" size={12} /> Dono · UID 1
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          )
+        )}
+
+        {!loading && tab === 'novatos' && (
+          <div className="space-y-3">
+            {novatoPeople.length > 0 && (
+              <section aria-label="Novatos para conhecer" className="space-y-2">
+                <p className="text-sm font-bold text-paper">Chegaram agora — dê as boas-vindas</p>
+                {novatoPeople.map((c) => (
+                  <div key={c.uid} className="flex items-center gap-3 rounded-2xl bg-panel px-3 py-2 ring-1 ring-paper/10">
+                    <button onClick={() => setSelected(c)} className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left active:opacity-70">
+                      <AvatarBadge name={c.name} color={c.color} size={42} imageUrl={c.avatarUrl} />
+                      <span className="min-w-0">
+                        <span className="flex items-center gap-1.5">
+                          <span className="truncate font-semibold text-paper">{c.name}</span>
+                          {(c as Contact & { petId?: string }).petId && <Pet size={18} petId={(c as Contact & { petId?: string }).petId} />}
+                        </span>
+                        <span className="block text-xs text-faint">Novato · UID {c.uid}</span>
+                      </span>
+                    </button>
+                    <FollowButton uid={c.uid} name={c.name} color={c.color} avatarUrl={c.avatarUrl} me={profile} onNotice={showToast} />
+                  </div>
+                ))}
+              </section>
+            )}
+            {tabPosts.length > 0 ? (
+              <div className="space-y-3">{tabPosts.slice(0, visibleCount).map(renderCard)}</div>
+            ) : (
+              <div className="py-6 text-center">
+                <div className="flex justify-center"><Pet size={72} petId={profile.petId} /></div>
+                <p className="mt-3 text-base font-semibold text-paper">Nenhum novato publicou ainda</p>
+                <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint">
+                  Siga quem chegou agora e os primeiros momentos deles aparecem aqui e na sua turma.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && tab === 'turma' && tabPosts.length > 0 && (
+          <div className="space-y-3">{tabPosts.slice(0, visibleCount).map(renderCard)}</div>
+        )}
+
+        {tabPosts.length > visibleCount && (
           <button
             onClick={() => setVisibleCount((n) => n + 20)}
-            className="mx-auto block rounded-full bg-paper/10 px-5 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
+            className="mx-auto block min-h-[44px] rounded-full bg-paper/10 px-5 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95"
           >
             Ver mais momentos
           </button>
         )}
       </main>
 
-      {openStory && (
-        <StoryViewer group={openStory} profile={profile} onClose={() => setOpenStory(null)}
-          onSeen={(id) => { markStorySeenLocal(id); setSeenStories(loadSeenStoryIds()); }}
-          onDeleted={(id) => setStories((cur) => cur.filter((x) => x.id !== id))}
-          onNotice={showToast} />
-      )}
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-[80] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
+      {detail && (
+        <div className="fixed inset-0 z-[72] flex items-end justify-center bg-inkdeep/80 p-3 sm:items-center" role="dialog" aria-label="Momento">
+          <div className="max-h-[90dvh] w-full max-w-md overflow-y-auto">
+            <div className="mb-2 flex justify-end">
+              <button onClick={() => setDetail(null)} aria-label="Fechar momento" className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/15 text-paper active:scale-90">
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            {renderCard(detail)}
+          </div>
         </div>
       )}
 
+      {openStory && (
+        <StoryViewer
+          group={openStory}
+          profile={profile}
+          presence={presence.get(openStory.uid)}
+          reactions={reactions}
+          flyPet={fly && openStory.items.some((i) => i.id === fly.postId) ? fly.pet : null}
+          onClose={() => setOpenStory(null)}
+          onSeen={(id) => { markStorySeenLocal(id); setSeenStories(loadSeenStoryIds()); }}
+          onDeleted={(id) => setStories((cur) => cur.filter((x) => x.id !== id))}
+          onNotice={showToast}
+          onJoinRoom={onJoinRoom}
+          onReact={(post, pet) => void react(post, pet)}
+          onReport={setReportPost}
+          onHide={hidePost}
+        />
+      )}
+      {reportPost && (
+        <MomentReportSheet
+          post={reportPost}
+          me={profile}
+          onClose={() => setReportPost(null)}
+          onNotice={showToast}
+          onHide={hidePost}
+          onBlock={(post) => void blockAuthor(post)}
+        />
+      )}
+      {toast && (
+        <div className="fixed bottom-24 left-1/2 z-[90] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-2.5 text-center text-sm font-semibold text-ink shadow-xl" role="status">
+          {toast}
+        </div>
+      )}
       {selected && (
-        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => undefined} />
+        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => refresh()} />
       )}
     </div>
   );

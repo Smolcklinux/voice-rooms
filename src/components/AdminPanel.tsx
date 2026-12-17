@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Profile } from '../lib/types';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import {
   OFFICIAL_UID,
   clearBanOnCloud,
@@ -16,6 +17,18 @@ import {
   restoreMomentOnCloud,
   grantWelcomeReward,
   searchUsersForPanel,
+  getAdminUserSnapshots,
+  listAdminAudit,
+  recordAdminAction,
+  decideReportOnCloud,
+  listReportsOnCloud,
+  createGlobalAnnouncement,
+  listAdminAnnouncements,
+  cancelGlobalAnnouncement,
+  type AdminAuditEntry,
+  type AdminUserSnapshot,
+  type AnnouncementKind,
+  type GlobalAnnouncement,
   sendDirectMessage,
   setAdminPanelRevokedOnCloud,
   verifiedSessionEmail,
@@ -39,10 +52,85 @@ import { canManageAdminPanel, isAppOwner } from '../lib/staff';
 import { signInWithGoogle } from '../lib/auth';
 import { purgeContactPhoto, type MomentPost } from '../lib/social';
 import { MAX_WALLET_BALANCE } from '../lib/economy';
+import { PETS } from '../lib/personality';
+import { REPORT_REASONS, loadReportsLocal, type Report } from '../lib/reports';
+import {
+  ANNOUNCEMENT_KIND_LABEL,
+  announcementSignature,
+  pingAnnouncementsChanged,
+} from '../lib/announcements';
 import { AvatarBadge, Icon, type IconName } from './icons';
+import { AdminBadges } from './AdminBadge';
+import { safeImageUrl } from '../lib/wireGuard';
 import '../admin-panel.css';
 
-type Section = 'frame' | 'crystals' | 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
+type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room';
+type PanelView = 'today' | 'reports' | 'send' | 'people' | 'log' | 'announce';
+type SearchMode = 'id' | 'name' | 'email' | 'recent';
+type SendKind = 'frame' | 'crystals';
+
+const petName = (petId?: string): string =>
+  PETS.find((pet) => pet.id === petId)?.name ?? 'sem pet definido';
+const fmtNum = (n: number): string => n.toLocaleString('pt-BR');
+const newIdempotencyKey = (): string =>
+  typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `pn-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+
+/** Botão de segurar 2s com progresso (dupla confirmação do envio). */
+function HoldButton({
+  label, disabled, onHold, danger,
+}: {
+  label: string; disabled?: boolean; onHold: () => void; danger?: boolean;
+}) {
+  const [progress, setProgress] = useState(0);
+  const rafRef = useRef<number | null>(null);
+  const startRef = useRef(0);
+  const doneRef = useRef(false);
+  const stop = () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    if (!doneRef.current) setProgress(0);
+  };
+  const start = () => {
+    if (disabled || doneRef.current) return;
+    startRef.current = performance.now();
+    const tick = (now: number) => {
+      const pct = Math.min(1, (now - startRef.current) / 2000);
+      setProgress(pct);
+      if (pct >= 1) {
+        doneRef.current = true;
+        onHold();
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+    rafRef.current = requestAnimationFrame(tick);
+  };
+  useEffect(() => () => {
+    if (rafRef.current !== null) cancelAnimationFrame(rafRef.current);
+  }, []);
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      data-testid="pn-hold-send"
+      className={`pn-hold ${danger ? 'pn-hold-danger' : ''}`}
+      onPointerDown={start}
+      onPointerUp={stop}
+      onPointerLeave={stop}
+      onPointerCancel={stop}
+      onKeyDown={(e) => {
+        if ((e.key === 'Enter' || e.key === ' ') && !e.repeat) start();
+      }}
+      onKeyUp={stop}
+      onContextMenu={(e) => e.preventDefault()}
+    >
+      <span className="pn-hold-fill" style={{ width: `${progress * 100}%` }} />
+      <span className="pn-hold-label">{progress > 0 && progress < 1 ? 'Segurando…' : label}</span>
+    </button>
+  );
+}
 
 /** Molduras que o painel pode entregar: todas do catálogo, incluindo
  * as 6 Constelações únicas do Pet (Gabriel, 2026-12-16; whitelist do
@@ -53,11 +141,20 @@ const GRANTABLE_FRAMES =
 /** Prazos da moldura entregue: os mesmos da loja + permanente (presente
  * do admin é a exceção à regra "toda moldura tem prazo"). */
 const FRAME_DAYS: { label: string; days?: number }[] = [
-  { label: '1 dia', days: 1 },
-  { label: '3 dias', days: 3 },
   { label: '7 dias', days: 7 },
+  { label: '30 dias', days: 30 },
   { label: '31 dias', days: 31 },
   { label: 'Permanente' },
+];
+
+const CRYSTAL_PRESETS = [100, 500, 1000, 5000];
+const SEND_REASONS = ['Recompensa', 'Evento', 'Correção', 'Outro'];
+const ANNOUNCE_DURATIONS: { label: string; minutes: number }[] = [
+  { label: '15 min', minutes: 15 },
+  { label: '1 hora', minutes: 60 },
+  { label: '6 horas', minutes: 360 },
+  { label: '24 horas', minutes: 1440 },
+  { label: '3 dias', minutes: 4320 },
 ];
 
 /** Durações da suspensão/banimento (undefined = permanente). */
@@ -70,8 +167,6 @@ const BAN_DAYS: { label: string; days?: number }[] = [
 ];
 
 const FULL_TABS: { id: Section; label: string; icon: IconName }[] = [
-  { id: 'frame', label: 'Enviar moldura', icon: 'sparkles' },
-  { id: 'crystals', label: 'Enviar diamantes', icon: 'gem' },
   { id: 'ban', label: 'Banir', icon: 'flag' },
   { id: 'banned', label: 'Banidos', icon: 'lock' },
   { id: 'photo', label: 'Remover foto', icon: 'image' },
@@ -89,8 +184,6 @@ const LIMITED_TABS: { id: Section; label: string; icon: IconName }[] = [
 
 /** Título e explicação de cada aba, no topo da seção (design 2026-12-13). */
 const SECTION_META: Record<Section, { title: string; desc: string }> = {
-  frame: { title: 'Enviar moldura', desc: 'Escolha a moldura e o prazo para o usuário selecionado.' },
-  crystals: { title: 'Enviar diamantes', desc: 'Só o UID 1 distribui cristais pelo painel.' },
   ban: { title: 'Banir usuário', desc: 'Motivo, duração e protocolo aparecem na tela da pessoa.' },
   banned: { title: 'Banidos', desc: 'Suspensões ativas, com motivo e opção de desbanir.' },
   photo: { title: 'Remover foto', desc: 'Foto de perfil e fotos de capa do usuário selecionado.' },
@@ -108,22 +201,37 @@ const SECTION_META: Record<Section, { title: string; desc: string }> = {
  * 020) e o destinatário resgata ao abrir o app; avisos chegam no canal
  * oficial da pessoa.
  */
+interface PanelDraft {
+  target?: CloudContact; sendKind?: SendKind; frameId?: string;
+  crystals?: string; sendReason?: string;
+}
+function loadPanelDraft(uid: string): PanelDraft {
+  try {
+    const raw = window.sessionStorage.getItem(`fallou.pn.draft.${uid}`);
+    return raw ? (JSON.parse(raw) as PanelDraft) : {};
+  } catch {
+    return {};
+  }
+}
+
 export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
+  const [initialDraft] = useState<PanelDraft>(() => loadPanelDraft(me.uid));
+  const [renderNow] = useState(() => Date.now());
   const baseAccess = adminPanelAccess(me.uid);
   // Acesso conferido na nuvem (migração 024): painel retirado não abre,
   // e se tirarem com ele aberto, fecha sozinho na reconferência.
   const panelAccess = useAdminPanelAccess(me.uid, Boolean(baseAccess));
   const access = panelAccess.access;
-  const [section, setSection] = useState<Section>(baseAccess === 'limited' ? 'photo' : 'frame');
+  const [section, setSection] = useState<Section>(baseAccess === 'limited' ? 'photo' : 'ban');
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<CloudContact[]>([]);
   const [searchState, setSearchState] = useState<'idle' | 'loading' | 'error' | 'empty' | 'done'>('idle');
   const [confirmWelcome, setConfirmWelcome] = useState(false);
-  const [target, setTarget] = useState<CloudContact | null>(null);
-  const [frameId, setFrameId] = useState(() => GRANTABLE_FRAMES.find((i) => i.id !== 'frame-oficial' || me.uid === '1')?.id ?? '');
-  const [frameDays, setFrameDays] = useState<number | undefined>(7);
-  const [crystals, setCrystals] = useState('100');
+  const [target, setTarget] = useState<CloudContact | null>(initialDraft.target?.uid ? initialDraft.target : null);
+  const [frameId, setFrameId] = useState(() => initialDraft.frameId ?? GRANTABLE_FRAMES.find((i) => i.id !== 'frame-oficial' || me.uid === '1')?.id ?? '');
+  const [frameDays, setFrameDays] = useState<number | undefined>(30);
+  const [crystals, setCrystals] = useState(initialDraft.crystals ?? '1000');
   const [banReason, setBanReason] = useState('');
   const [banDays, setBanDays] = useState<number | undefined>(7);
   const [confirmBan, setConfirmBan] = useState(false);
@@ -162,6 +270,41 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   // Sessão Google verificada neste aparelho: sem ela, trocar ID, enviar
   // diamantes/moldura e banir são recusados pelo banco (020/025). Era o
   // motivo silencioso de "não está trocando / não está distribuindo".
+  // Painel refinado (84/100): navegação inferior + fluxo Enviar em passos.
+  const [view, setView] = useState<PanelView>('today');
+  const [searchMode, setSearchMode] = useState<SearchMode>('recent');
+  const [sendStep, setSendStep] = useState<1 | 2 | 3>(1);
+  const [sendKind, setSendKind] = useState<SendKind>(initialDraft.sendKind ?? 'frame');
+  const [sendReason, setSendReason] = useState(initialDraft.sendReason ?? 'Recompensa');
+  const [sendReasonOther, setSendReasonOther] = useState('');
+  const [crystalConfirm, setCrystalConfirm] = useState('');
+  const [sendError, setSendError] = useState('');
+  const [sendDone, setSendDone] = useState('');
+  const [exitSheet, setExitSheet] = useState(false);
+  const [snapshots, setSnapshots] = useState<Map<string, AdminUserSnapshot>>(new Map());
+  const [snapshotError, setSnapshotError] = useState('');
+  const [reports, setReports] = useState<Report[] | null>(null);
+  const [reportsError, setReportsError] = useState(false);
+  const [selectedReportId, setSelectedReportId] = useState('');
+  const [reportDecisionReason, setReportDecisionReason] = useState('');
+  const [reportBanDays, setReportBanDays] = useState<number | undefined>(7);
+  const [confirmReport, setConfirmReport] = useState<'punish' | 'dismiss' | ''>('');
+  const [reportProof, setReportProof] = useState<MomentPost | null>(null);
+  const [audit, setAudit] = useState<AdminAuditEntry[] | null>(null);
+  const [auditError, setAuditError] = useState('');
+  const [annKind, setAnnKind] = useState<AnnouncementKind>('maintenance');
+  const [annTitle, setAnnTitle] = useState('');
+  const [annBody, setAnnBody] = useState('');
+  const [annScheduled, setAnnScheduled] = useState(false);
+  const [annStart, setAnnStart] = useState('');
+  const [annDuration, setAnnDuration] = useState(60);
+  const [annConfirm, setAnnConfirm] = useState(false);
+  const [announcements, setAnnouncements] = useState<GlobalAnnouncement[] | null>(null);
+  const [announcementsError, setAnnouncementsError] = useState('');
+  const [confirmCancelAnn, setConfirmCancelAnn] = useState('');
+  const grantKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const annKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
+  const dirtyRef = useRef(false);
   const [googleEmail, setGoogleEmail] = useState<string | null | undefined>(undefined);
   useEffect(() => {
     void verifiedSessionEmail().then(setGoogleEmail);
@@ -254,47 +397,6 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     };
   }, [section, target?.uid, access]);
 
-  if (!baseAccess) return null;
-  if (panelAccess.checking || !access) {
-    return (
-      <div className="pn-root fixed inset-0 z-[80] flex flex-col">
-        <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-16 text-center">
-          <p className="text-base font-semibold text-paper">
-            {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
-          </p>
-          <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-            {panelAccess.checking
-              ? 'Um instante.'
-              : 'Seu acesso ao painel de administração foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'}
-          </p>
-          <button
-            onClick={onClose}
-            className="pn-btn-secondary mt-6" style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }}
-          >
-            Voltar
-          </button>
-        </main>
-      </div>
-    );
-  }
-  // Distribuir diamantes é SÓ do UID 1 (Gabriel, 2026-12-12): UID 2/3
-  // abrem o painel completo, mas sem essa aba — e o banco também trava.
-  const tabs =
-    access === 'full'
-      ? FULL_TABS.filter((t) => t.id !== 'crystals' || me.uid === '1')
-      : LIMITED_TABS;
-  // Oficial e Constelação primeiro na grade (são as do painel).
-  const grantableFrames = GRANTABLE_FRAMES.filter(
-    (i) => i.id !== 'frame-oficial' || me.uid === '1',
-  ).sort((a, b) => {
-    const rank = (id: string) =>
-      id === 'frame-oficial' ? 0 : id === 'frame-constelacao' ? 1 : 2;
-    // Únicas primeiro: só-painel, depois as 6 Constelações do Pet.
-    const panelRank = (i: (typeof GRANTABLE_FRAMES)[number]) =>
-      i.unlock.type === 'panel' ? 0 : i.unlock.type === 'welcome' ? 1 : 2;
-    return rank(a.id) - rank(b.id) || panelRank(a) - panelRank(b);
-  });
-
   const search = async (raw?: string) => {
     const q = (raw ?? query).trim();
     const seq = ++searchSeqRef.current;
@@ -316,7 +418,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       if (seq === searchSeqRef.current) setSearching(false);
     }
     if (seq !== searchSeqRef.current) return;
-    const visible = found.filter((c) => c.uid !== OFFICIAL_UID);
+    // ID exato mostra só aquela pessoa (nada de parecidos embaixo);
+    // nome filtra pelo nome; e-mail é achado no servidor sem expor.
+    let visible = found.filter((c) => c.uid !== OFFICIAL_UID);
+    if (/^\d+$/.test(q)) visible = visible.filter((c) => c.uid === q);
+    else if (searchMode === 'name' && q) {
+      const plain = (v: string) => v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      visible = visible.filter((c) => plain(c.name).includes(plain(q)));
+    }
     setResults(visible);
     setSearchState(failed ? 'error' : visible.length === 0 ? 'empty' : 'done');
   };
@@ -327,7 +436,200 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     const t = window.setTimeout(() => void search(query), query ? 350 : 0);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, access]);
+  }, [query, access, searchMode]);
+
+  // Saldo/posse/baú de quem está na busca (069): uma chamada só.
+  useEffect(() => {
+    if (access !== 'full' || results.length === 0) return;
+    let alive = true;
+    void getAdminUserSnapshots(results.map((c) => c.uid), me.uid).then((r) => {
+      if (!alive) return;
+      if (r.ok) {
+        setSnapshots((cur) => new Map([...cur, ...r.snapshots]));
+        setSnapshotError('');
+      } else {
+        setSnapshotError(r.error);
+        if (r.needsGoogle) setGoogleEmail(null);
+      }
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [results, access]);
+
+  const loadReports = async () => {
+    const cloud = await listReportsOnCloud().catch(() => null);
+    const map = new Map<string, Report>();
+    for (const r of loadReportsLocal()) map.set(r.id, r);
+    if (cloud) for (const r of cloud) map.set(r.id, r);
+    setReports([...map.values()].sort((a, b) => b.at - a.at));
+    setReportsError(cloud === null);
+  };
+  useEffect(() => {
+    if (access !== 'full') return;
+    void loadReports();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [access]);
+
+  const loadAudit = async () => {
+    setAudit(null);
+    setAuditError('');
+    const r = await listAdminAudit(me.uid);
+    if (r.ok) setAudit(r.entries);
+    else {
+      setAuditError(r.error);
+      if (r.needsGoogle) setGoogleEmail(null);
+    }
+  };
+  useEffect(() => {
+    if (view === 'log' && access === 'full') void loadAudit();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, access]);
+
+  const loadAnnouncements = async () => {
+    const r = await listAdminAnnouncements(me.uid);
+    if (r.ok) {
+      setAnnouncements(r.announcements);
+      setAnnouncementsError('');
+    } else {
+      setAnnouncements([]);
+      setAnnouncementsError(r.error);
+      if (r.needsGoogle) setGoogleEmail(null);
+    }
+  };
+  useEffect(() => {
+    if (view === 'announce' && access === 'full') void loadAnnouncements();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, access]);
+
+  // Prova da denúncia de Momento: o id do post viaja no detalhe.
+  const selectedReport = (reports ?? []).find((r) => r.id === selectedReportId) ?? null;
+  useEffect(() => {
+    if (!selectedReport) return;
+    const match = selectedReport.details.match(/post\s+(\S+)/);
+    if (!match) return;
+    let alive = true;
+    void listMomentsByUserOnCloud(selectedReport.targetUid).then((list) => {
+      if (!alive || !list) return;
+      setReportProof(list.find((post) => post.id === match[1]) ?? null);
+    });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedReportId]);
+
+  // Envio pela metade fica guardado neste aparelho (só o rascunho,
+  // restaurado no estado inicial acima).
+  const sendDirty = Boolean(
+    target && view === 'send' && sendStep > 1,
+  ) || Boolean(annTitle.trim() || annBody.trim());
+  useEffect(() => {
+    dirtyRef.current = sendDirty && !sendDone;
+  }, [sendDirty, sendDone]);
+  useEffect(() => {
+    try {
+      if (target && view === 'send' && !sendDone) {
+        window.sessionStorage.setItem(
+          `fallou.pn.draft.${me.uid}`,
+          JSON.stringify({ target, sendKind, frameId, crystals, sendReason }),
+        );
+      }
+    } catch { /* sem storage, segue sem rascunho */ }
+  }, [target, view, sendKind, frameId, crystals, sendReason, sendDone, me.uid]);
+  const clearDraft = () => {
+    try { window.sessionStorage.removeItem(`fallou.pn.draft.${me.uid}`); } catch { /* ok */ }
+  };
+
+  // Voltar do celular: o painel é UMA camada da pilha comum
+  // (backStack.ts) — sem entrada própria no histórico, sem entrada
+  // morta ao fechar pelo X e sem duplicar com a conversa de trás.
+  // Envio pela metade: voltar abre a folha de saída e veta o
+  // fechamento; na folha, voltar = continuar aqui (cancelar).
+  // Passo do fluxo Enviar e denúncia aberta são passos: voltam um
+  // passo. As abas do painel (Hoje/Denúncias/Enviar/...) são sub-abas
+  // e não empilham. Confirmação destrutiva aberta: voltar cancela.
+  useBackClose(
+    true,
+    () => {
+      if (dirtyRef.current) {
+        setExitSheet(true);
+        return false;
+      }
+      onClose();
+    },
+    BACK_PRIORITY.screen,
+    'painel-pn',
+  );
+  useBackClose(exitSheet, () => setExitSheet(false), BACK_PRIORITY.modal, 'pn-sair-sem-enviar');
+  useBackClose(
+    view === 'send' && sendStep > 1,
+    () => setSendStep((step) => (step > 1 ? ((step - 1) as 1 | 2 | 3) : step)),
+    BACK_PRIORITY.step,
+    'pn-enviar-passo',
+  );
+  useBackClose(
+    !!selectedReportId,
+    () => setSelectedReportId(''),
+    BACK_PRIORITY.step,
+    'pn-denuncia-aberta',
+  );
+  useBackClose(confirmBan, () => setConfirmBan(false), BACK_PRIORITY.modal, 'pn-confirmar-ban');
+  useBackClose(confirmPhoto, () => setConfirmPhoto(false), BACK_PRIORITY.modal, 'pn-confirmar-foto');
+  useBackClose(confirmPromote, () => setConfirmPromote(false), BACK_PRIORITY.modal, 'pn-confirmar-promover');
+  useBackClose(confirmPanel, () => setConfirmPanel(false), BACK_PRIORITY.modal, 'pn-confirmar-painel');
+  useBackClose(confirmWelcome, () => setConfirmWelcome(false), BACK_PRIORITY.modal, 'pn-confirmar-bau');
+  useBackClose(!!confirmReport, () => setConfirmReport(''), BACK_PRIORITY.modal, 'pn-confirmar-denuncia');
+  useBackClose(annConfirm, () => setAnnConfirm(false), BACK_PRIORITY.modal, 'pn-confirmar-aviso');
+  useBackClose(!!confirmCancelAnn, () => setConfirmCancelAnn(''), BACK_PRIORITY.modal, 'pn-confirmar-cancelar-aviso');
+  useBackClose(!!confirmMomentId, () => setConfirmMomentId(''), BACK_PRIORITY.modal, 'pn-confirmar-momento');
+
+  const requestClose = () => {
+    if (dirtyRef.current) {
+      setExitSheet(true);
+      return;
+    }
+    onClose();
+  };
+  const forceClose = () => {
+    clearDraft();
+    setExitSheet(false);
+    dirtyRef.current = false;
+    onClose();
+  };
+
+  if (!baseAccess) return null;
+  if (panelAccess.checking || !access) {
+    return (
+      <div className="pn-root fixed inset-0 z-[80] flex flex-col">
+        <main className="mx-auto w-full max-w-3xl flex-1 px-4 pt-16 text-center">
+          <p className="text-base font-semibold text-paper">
+            {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
+          </p>
+          <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
+            {panelAccess.checking
+              ? 'Um instante.'
+              : 'Seu acesso ao painel de administração foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'}
+          </p>
+          <button
+            onClick={requestClose}
+            className="pn-btn-secondary mt-6" style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }}
+          >
+            ‹ Voltar ao app
+          </button>
+        </main>
+      </div>
+    );
+  }
+  // Distribuir diamantes é SÓ do UID 1 (Gabriel, 2026-12-12): UID 2/3
+  // abrem o painel completo, mas sem essa aba — e o banco também trava.
+  const tabs = access === 'full' ? FULL_TABS : LIMITED_TABS;
+  // Oficial e Constelação primeiro na grade (são as do painel).
+  const grantableFrames = [...GRANTABLE_FRAMES].sort((a, b) => {
+    const rank = (id: string) =>
+      id === 'frame-oficial' ? 0 : id === 'frame-constelacao' ? 1 : 2;
+    // Únicas primeiro: só-painel, depois as 6 Constelações do Pet.
+    const panelRank = (i: (typeof GRANTABLE_FRAMES)[number]) =>
+      i.unlock.type === 'panel' ? 0 : i.unlock.type === 'welcome' ? 1 : 2;
+    return rank(a.id) - rank(b.id) || panelRank(a) - panelRank(b);
+  });
 
   const pickTarget = (c: CloudContact) => {
     setTarget(c);
@@ -339,6 +641,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setConfirmWelcome(false);
     setPanelReason('');
     setMoments(null);
+    setSendDone('');
+    setSendError('');
+    setCrystalConfirm('');
+    grantKeyRef.current = null;
   };
 
   const needTarget = (): CloudContact | null => {
@@ -369,37 +675,77 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return sent !== null;
   };
 
-  const sendFrame = async () => {
+
+  const effectiveSendReason = (): string =>
+    sendReason === 'Outro' ? sendReasonOther.trim() : sendReason;
+  /** Mesma intenção = mesma chave (retry não duplica); mudou, chave nova. */
+  const grantKey = (fingerprint: string): string => {
+    if (grantKeyRef.current?.fingerprint !== fingerprint) {
+      grantKeyRef.current = { fingerprint, key: newIdempotencyKey() };
+    }
+    return grantKeyRef.current.key;
+  };
+  /** Grava no Registro e devolve o aviso se não gravou (nunca silencia). */
+  const auditNote = async (action: string, targetUid?: string, reason?: string): Promise<string> =>
+    (await recordAdminAction({ action, targetUid, reason }))
+      ? ''
+      : ' A ação valeu, mas o Registro não gravou desta vez.';
+  const targetSnapshot = target ? snapshots.get(target.uid) : undefined;
+  const sendBlockReason = !target
+    ? 'Escolha a pessoa primeiro.'
+    : target.uid === me.uid
+      ? 'Autoenvio recusado: você não envia para si mesmo pelo painel.'
+      : target.banned
+        ? 'Esta pessoa está banida: o envio fica travado até desbanir.'
+        : '';
+
+  const sendFrame = async (): Promise<boolean> => {
     const t = needTarget();
-    if (!t || acting || !(await ensureAccess('full'))) return;
+    if (!t || acting || !(await ensureAccess('full'))) return false;
     const item = grantableFrames.find((i) => i.id === frameId);
-    if (!item) return;
-    if (!claimActing()) return;
+    if (!item) return false;
+    const permanentByRule =
+      item.id === 'frame-oficial' || item.unlock.type === 'welcome';
+    const days = permanentByRule ? undefined : frameDays;
+    const reason = effectiveSendReason();
+    if (!claimActing()) return false;
     const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'frame',
       itemId: item.id,
-      durationDays: frameDays,
+      durationDays: days,
       createdBy: me.uid,
+      reason,
+      idempotencyKey: grantKey(`frame|${t.uid}|${item.id}|${days ?? 'perm'}|${reason}`),
     });
     if (!result.ok) {
       releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
-      showNotice(result.error);
-      return;
+      setSendError(result.error);
+      return false;
+    }
+    if (result.already) {
+      releaseActing();
+      grantKeyRef.current = null;
+      clearDraft();
+      setSendDone(`Este envio já estava registrado para ${t.name} (UID ${t.uid}) — nada foi duplicado. Confira no Registro.`);
+      return true;
     }
     // Aviso aguardado e sem antecipar: a moldura só entra na mochila
     // quando a pessoa abrir o app e resgatar a entrega.
     const notified = await notifyOfficial(
       t.uid,
-      `Uma moldura "${item.name}"${frameDays ? ` por ${frameDays} dias` : ' permanente'} foi enviada para você! Ela entra na sua mochila quando você abrir o app (Eu → Meus acessórios).`,
+      `Uma moldura "${item.name}"${days ? ` por ${days} dias` : ' permanente'} foi enviada para você! Ela entra na sua mochila quando você abrir o app (Eu → Minha mochila).`,
     );
     releaseActing();
-    showNotice(
+    grantKeyRef.current = null;
+    clearDraft();
+    setSendDone(
       notified
-        ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app; a pessoa foi avisada no canal oficial.`
-        : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando ele abrir o app. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid})${days ? ` por ${days} dias` : ' permanente'}. Entra na mochila quando a pessoa abrir o app; ela foi avisada no canal oficial. Está no Registro.`
+        : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho. Está no Registro.`,
     );
+    return true;
   };
 
   const sendWelcomeReward = async () => {
@@ -420,53 +766,67 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       return;
     }
     const item = grantableFrames.find((i) => i.id === result.frameId);
+    const audit = await auditNote('welcome_reward', t.uid, 'Recompensa de primeiro usuário pelo painel');
     const notified = await notifyOfficial(
       t.uid,
       `Sua recompensa de primeiro usuário foi concedida pela equipe: moldura "${item?.name ?? 'Constelação do seu pet'}" permanente e ${result.crystals.toLocaleString('pt-BR')} cristais já estão na sua conta!`,
     );
     releaseActing();
     showNotice(
-      `Recompensa de primeiro usuário concedida para ${t.name} (UID ${t.uid}): ${item?.name ?? result.frameId} vestida e ${result.crystals.toLocaleString('pt-BR')} cristais creditados.${notified ? ' A pessoa foi avisada no canal oficial.' : ' O aviso no canal oficial não foi gravado.'}`,
+      `Recompensa de primeiro usuário concedida para ${t.name} (UID ${t.uid}): ${item?.name ?? result.frameId} vestida e ${result.crystals.toLocaleString('pt-BR')} cristais creditados.${notified ? ' A pessoa foi avisada no canal oficial.' : ' O aviso no canal oficial não foi gravado.'}${audit}`,
     );
   };
 
-  const sendCrystals = async () => {
+  const sendCrystals = async (): Promise<boolean> => {
     if (me.uid !== '1') {
-      showNotice('Distribuir diamantes é só do UID 1.');
-      return;
+      setSendError('Distribuir diamantes é só do UID 1.');
+      return false;
     }
     const t = needTarget();
-    if (!t || acting || !(await ensureAccess('full'))) return;
+    if (!t || acting || !(await ensureAccess('full'))) return false;
     const amount = Number(crystals);
     if (!Number.isInteger(amount) || amount <= 0 || amount > MAX_WALLET_BALANCE) {
-      showNotice(
+      setSendError(
         `Digite de 1 a ${MAX_WALLET_BALANCE.toLocaleString('pt-BR')} diamantes (teto da carteira).`,
       );
-      return;
+      return false;
     }
-    if (!claimActing()) return;
+    const reason = effectiveSendReason();
+    if (!claimActing()) return false;
     const result = await createAdminGrant({
       toUid: t.uid,
       kind: 'crystals',
       amount,
       createdBy: me.uid,
+      reason,
+      idempotencyKey: grantKey(`crystals|${t.uid}|${amount}|${reason}`),
     });
     if (!result.ok) {
       releaseActing();
       if (result.needsGoogle) setGoogleEmail(null);
-      showNotice(result.error);
-      return;
+      setSendError(result.error);
+      return false;
+    }
+    if (result.already) {
+      releaseActing();
+      grantKeyRef.current = null;
+      clearDraft();
+      setSendDone(`Este envio já estava registrado para ${t.name} (UID ${t.uid}) — nada foi duplicado. Confira no Registro.`);
+      return true;
     }
     const notified = await notifyOfficial(
       t.uid,
       `${amount.toLocaleString('pt-BR')} cristais foram enviados para você! Eles entram no seu saldo quando você abrir o app.`,
     );
     releaseActing();
-    showNotice(
+    grantKeyRef.current = null;
+    clearDraft();
+    setSendDone(
       notified
-        ? `${amount.toLocaleString('pt-BR')} diamantes enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando ele abrir o app; a pessoa foi avisada no canal oficial.`
-        : `${amount.toLocaleString('pt-BR')} diamantes enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando ele abrir o app. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        ? `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app; ela foi avisada no canal oficial. Está no Registro.`
+        : `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho. Está no Registro.`,
     );
+    return true;
   };
 
   const ban = async () => {
@@ -505,11 +865,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       return;
     }
     const info = result.info;
+    const auditBan = await auditNote('ban', t.uid, reason);
     setBanReason('');
     showNotice(
-      banDays
+      (banDays
         ? `${t.name} (UID ${t.uid}) foi suspenso por ${banDays} ${banDays === 1 ? 'dia' : 'dias'} (protocolo #${info.protocol}). Ele sai do app em até 1 minuto e volta sozinho quando vencer.`
-        : `${t.name} (UID ${t.uid}) foi banido permanentemente (protocolo #${info.protocol}). Ele sai do app em até 1 minuto.`,
+        : `${t.name} (UID ${t.uid}) foi banido permanentemente (protocolo #${info.protocol}). Ele sai do app em até 1 minuto.`) + auditBan,
     );
   };
 
@@ -528,11 +889,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       u.uid,
       'Sua conta foi liberada. Bem-vindo de volta ao Fallou Chat Voice!',
     );
+    const auditUnban = await auditNote('unban', u.uid);
     releaseActing();
     showNotice(
-      notified
+      (notified
         ? `${u.name} (UID ${u.uid}) foi desbanido. A pessoa foi avisada no canal oficial.`
-        : `${u.name} (UID ${u.uid}) foi desbanido. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        : `${u.name} (UID ${u.uid}) foi desbanido. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`) + auditUnban,
     );
   };
 
@@ -588,11 +950,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       t.uid,
       'Sua foto de perfil e suas fotos de capa foram removidas pela moderação do Fallou por violarem as regras da comunidade. Você pode enviar uma nova foto no seu perfil.',
     );
+    const auditPhoto = await auditNote('photo_remove', t.uid);
     releaseActing();
     showNotice(
-      notified
+      (notified
         ? `Fotos de ${t.name} (UID ${t.uid}) removidas. A pessoa foi avisada no canal oficial.`
-        : `Fotos de ${t.name} (UID ${t.uid}) removidas. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        : `Fotos de ${t.name} (UID ${t.uid}) removidas. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`) + auditPhoto,
     );
   };
 
@@ -618,11 +981,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       t.uid,
       'Um momento seu foi removido pela moderação do Fallou por violar as regras da comunidade.',
     );
+    const auditMoment = await auditNote('moment_remove', t.uid);
     releaseActing();
     showNotice(
-      notified
+      (notified
         ? `Momento de ${t.name} removido do feed. A pessoa foi avisada no canal oficial.`
-        : `Momento de ${t.name} removido do feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        : `Momento de ${t.name} removido do feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`) + auditMoment,
     );
   };
 
@@ -645,11 +1009,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       t.uid,
       'Um momento seu que tinha sido removido foi restaurado pela moderação do Fallou.',
     );
+    const auditRestore = await auditNote('moment_restore', t.uid);
     releaseActing();
     showNotice(
-      notified
+      (notified
         ? `Momento de ${t.name} restaurado no feed. A pessoa foi avisada no canal oficial.`
-        : `Momento de ${t.name} restaurado no feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        : `Momento de ${t.name} restaurado no feed. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`) + auditRestore,
     );
   };
 
@@ -696,15 +1061,16 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       newUid,
       `Parabéns! Seu ID mudou para ${newUid} e agora você é ${role} da equipe Fallou. Feche e abra o app para o novo ID valer no seu aparelho.`,
     );
+    const auditPromote = await auditNote('promote', newUid, `UID ${t.uid} virou UID ${newUid}`);
     releaseActing();
     setTarget({ ...t, uid: newUid, isAdmin: true });
     setResults((cur) => cur.map((c) => (c.uid === t.uid ? { ...c, uid: newUid, isAdmin: true } : c)));
     setNewUid('');
     void loadSlots();
     showNotice(
-      notified
+      (notified
         ? `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos (perfil, busca e conversas), sem perder a conta. A pessoa foi avisada no canal oficial.`
-        : `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos, sem perder a conta. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`,
+        : `${t.name} agora é UID ${newUid} (${role}). O ID novo atualiza em até 1 minuto em todos os aparelhos, sem perder a conta. O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.`) + auditPromote,
     );
   };
 
@@ -779,6 +1145,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         ? `Seu acesso ao painel de administração do Fallou foi retirado.${result.state.reason ? ` Motivo: ${result.state.reason}` : ''} Sua conta, seu UID e sua TAG continuam os mesmos.`
         : 'Seu acesso ao painel de administração do Fallou foi devolvido. Digite /pn no canal oficial para abrir.',
     );
+    const auditPanel = await auditNote(revoked ? 'panel_revoke' : 'panel_restore', t.uid, result.state.reason);
     releaseActing();
     showNotice(
       (revoked
@@ -786,7 +1153,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         : `Painel de ${t.name} (UID ${t.uid}) devolvido.`) +
         (notified
           ? ' A pessoa foi avisada no canal oficial.'
-          : ' O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.'),
+          : ' O aviso no canal oficial não foi gravado; avise a pessoa por outro caminho.') + auditPanel,
     );
   };
 
@@ -797,26 +1164,405 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     setPanelStateLoading(false);
   };
 
+  /** Punir/descartar denúncia com motivo (069): punição é ban de verdade. */
+  const decideReport = async (decision: 'punish' | 'dismiss') => {
+    const report = selectedReport;
+    if (!report || acting || !(await ensureAccess('full'))) return;
+    const reason = reportDecisionReason.trim();
+    if (!reason) {
+      showNotice('Digite o motivo da decisão — ele fica gravado no Registro.');
+      return;
+    }
+    if (confirmReport !== decision) {
+      setConfirmReport(decision);
+      return;
+    }
+    if (!claimActing()) return;
+    const result = await decideReportOnCloud({
+      id: report.id,
+      decision,
+      reason,
+      banDays: decision === 'punish' ? reportBanDays : undefined,
+      byUid: me.uid,
+    });
+    releaseActing();
+    setConfirmReport('');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
+      return;
+    }
+    setReports((cur) => (cur ?? []).map((r) => r.id === report.id
+      ? {
+          ...r,
+          status: decision === 'punish' ? 'analisada' : 'dispensada',
+          decisionReason: reason,
+          decidedBy: me.uid,
+          decidedAt: Date.now(),
+          punishmentDays: decision === 'punish' ? reportBanDays : undefined,
+        }
+      : r));
+    setReportDecisionReason('');
+    if (decision === 'punish') {
+      const notified = await notifyOfficial(
+        report.targetUid,
+        `Sua conta foi ${reportBanDays ? `suspensa por ${reportBanDays} ${reportBanDays === 1 ? 'dia' : 'dias'}` : 'banida permanentemente'} pela moderação do Fallou. Motivo: ${reason}${result.protocol ? ` Protocolo #${result.protocol}.` : ''}`,
+      );
+      showNotice(
+        `${report.targetName} (UID ${report.targetUid}) foi ${reportBanDays ? `suspenso por ${reportBanDays} dias` : 'banido permanentemente'}${result.protocol ? ` (protocolo #${result.protocol})` : ''}. A denúncia foi decidida e está no Registro.${notified ? '' : ' O aviso no canal oficial não foi gravado.'}`,
+      );
+    } else {
+      showNotice(`Denúncia contra ${report.targetName} (UID ${report.targetUid}) descartada com motivo. Está no Registro.`);
+    }
+  };
+
+  const announcementWindow = (): { startsAt: number; expiresAt: number } => {
+    const startsAt = annScheduled && annStart
+      ? new Date(annStart).getTime()
+      : Date.now();
+    return { startsAt, expiresAt: startsAt + annDuration * 60_000 };
+  };
+
+  const sendAnnouncement = async () => {
+    if (acting || !(await ensureAccess('full'))) return;
+    const title = annTitle.trim();
+    const body = annBody.trim();
+    if (!title || !body) {
+      showNotice('Aviso precisa de título e texto.');
+      return;
+    }
+    const { startsAt, expiresAt } = announcementWindow();
+    if (!Number.isFinite(startsAt) || expiresAt <= Date.now()) {
+      showNotice('Horário do aviso inválido: confira o início e a duração.');
+      return;
+    }
+    if (!claimActing()) return;
+    const fingerprint = `ann|${annKind}|${title}|${body}|${annScheduled ? startsAt : 'now'}|${annDuration}`;
+    if (annKeyRef.current?.fingerprint !== fingerprint) {
+      annKeyRef.current = { fingerprint, key: newIdempotencyKey() };
+    }
+    const result = await createGlobalAnnouncement({
+      kind: annKind, title, body, startsAt, expiresAt,
+      idempotencyKey: annKeyRef.current.key, byUid: me.uid,
+    });
+    releaseActing();
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
+      return;
+    }
+    annKeyRef.current = null;
+    pingAnnouncementsChanged();
+    setAnnConfirm(false);
+    setAnnTitle('');
+    setAnnBody('');
+    await loadAnnouncements();
+    showNotice(result.already
+      ? 'Este aviso já estava registrado — nada foi duplicado.'
+      : startsAt > Date.now()
+        ? `Aviso agendado para ${new Date(startsAt).toLocaleString('pt-BR')}. Ele aparece como bolha para todo o app e some sozinho ao expirar. Está no Registro.`
+        : 'Aviso global enviado: a bolha aparece para todo o app, em qualquer tela ou sala, e some sozinha ao expirar. Está no Registro.');
+  };
+
+  const cancelAnnouncement = async (ann: GlobalAnnouncement) => {
+    if (acting || !(await ensureAccess('full'))) return;
+    if (confirmCancelAnn !== ann.id) {
+      setConfirmCancelAnn(ann.id);
+      return;
+    }
+    if (!claimActing()) return;
+    const result = await cancelGlobalAnnouncement(ann.id, me.uid);
+    releaseActing();
+    setConfirmCancelAnn('');
+    if (!result.ok) {
+      if (result.needsGoogle) setGoogleEmail(null);
+      showNotice(result.error);
+      return;
+    }
+    pingAnnouncementsChanged();
+    await loadAnnouncements();
+    showNotice(`Aviso "${ann.title}" cancelado: some para todo mundo na próxima conferência.`);
+  };
+
+  const pendingReports = (reports ?? []).filter((r) => r.status === 'pendente').length;
+  const goView = (next: PanelView) => {
+    setView(next);
+    setSendError('');
+    if (next === 'send' && !target) setSendStep(1);
+  };
+
+  const selectedFrame = grantableFrames.find((i) => i.id === frameId);
+  const frameGroups: { title: string; hint: string; items: typeof grantableFrames }[] = [
+    {
+      title: 'Constelações do Pet',
+      hint: 'permanentes',
+      items: grantableFrames.filter((i) => i.unlock.type === 'welcome'),
+    },
+    {
+      title: 'Só do painel',
+      hint: 'não estão na loja',
+      items: grantableFrames.filter((i) => i.unlock.type === 'panel'),
+    },
+    {
+      title: 'Oficial',
+      hint: 'só UID 1 envia',
+      items: grantableFrames.filter((i) => i.id === 'frame-oficial'),
+    },
+    {
+      title: 'Outras molduras do catálogo',
+      hint: 'antigas e da loja',
+      items: grantableFrames.filter(
+        (i) => i.unlock.type !== 'welcome' && i.unlock.type !== 'panel' && i.id !== 'frame-oficial',
+      ),
+    },
+  ];
+  const crystalAmount = Number(crystals);
+  const crystalAmountValid =
+    Number.isInteger(crystalAmount) && crystalAmount > 0 && crystalAmount <= MAX_WALLET_BALANCE;
+  const balanceBefore = targetSnapshot?.crystalsBalance ?? null;
+  const greetingHour = new Date(renderNow).getHours();
+  const greeting = greetingHour < 6 ? 'Boa madrugada' : greetingHour < 12 ? 'Bom dia' : greetingHour < 18 ? 'Boa tarde' : 'Boa noite';
+  const lockedCard = (title: string, text: string) => (
+    <div className="pn-card pn-section" data-testid="pn-locked">
+      <p className="flex items-center gap-2 text-base font-bold text-paper">
+        <Icon name="lock" size={18} /> {title}
+      </p>
+      <p className="pn-hint">{text}</p>
+    </div>
+  );
+  const searchCard = (
+    <div className="pn-card">
+      <label className="pn-label">Usuário (UID, nome ou e-mail)</label>
+      <div className="mt-2 flex gap-2">
+        <input
+          value={query}
+          onChange={(e) => setQuery(e.target.value.slice(0, 60))}
+          placeholder={
+            searchMode === 'id' ? 'Ex.: 10000018'
+              : searchMode === 'email' ? 'Ex.: maria@email.com'
+                : searchMode === 'name' ? 'Ex.: Maria'
+                  : 'Ex.: 10000018, Maria ou maria@email.com'
+          }
+          inputMode={searchMode === 'id' ? 'numeric' : searchMode === 'email' ? 'email' : 'text'}
+          className="pn-input"
+          data-testid="pn-search-input"
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') void search();
+          }}
+        />
+        <button
+          onClick={() => void search()}
+          disabled={searching}
+          className="pn-btn-primary pn-search-btn"
+        >
+          <Icon name="search" size={16} />
+          {searching ? 'Buscando...' : 'Buscar'}
+        </button>
+      </div>
+      <div className="mt-3 flex flex-wrap gap-1" role="tablist" aria-label="Tipo de busca">
+        {([
+          { id: 'id', label: 'ID' },
+          { id: 'name', label: 'Nome' },
+          { id: 'email', label: 'E-mail' },
+          { id: 'recent', label: 'Recentes' },
+        ] as { id: SearchMode; label: string }[]).map((chip) => (
+          <button
+            key={chip.id}
+            role="tab"
+            aria-selected={searchMode === chip.id}
+            data-testid={`pn-search-mode-${chip.id}`}
+            onClick={() => {
+              setSearchMode(chip.id);
+              if (chip.id === 'recent') setQuery('');
+            }}
+            className={`pn-chip ${searchMode === chip.id ? 'pn-chip-active' : ''}`}
+          >
+            {chip.label}
+          </button>
+        ))}
+      </div>
+      {searchState === 'loading' && results.length === 0 && (
+        <p className="pn-hint mt-3">Buscando usuários...</p>
+      )}
+      {searchState === 'error' && (
+        <p className="pn-hint mt-3" role="alert">
+          Não consegui buscar agora. Confira a internet e toque em Buscar de novo.
+        </p>
+      )}
+      {searchState === 'empty' && (
+        <p className="pn-hint mt-3">
+          Nenhum usuário encontrado para essa busca. Confira o UID, o nome ou o e-mail.
+        </p>
+      )}
+      {!query.trim() && results.length > 0 && (
+        <p className="pn-hint mt-3">Usuários mais recentes — toque para selecionar, ou busque por UID, nome ou e-mail. A busca acha até quem está banido.</p>
+      )}
+      {snapshotError && access === 'full' && (
+        <p className="pn-hint mt-3" role="alert">{snapshotError}</p>
+      )}
+      {results.length > 0 && (
+        <div className="mt-3 space-y-1">
+          {results.map((c) => {
+            const snap = snapshots.get(c.uid);
+            const isOwnerCard = c.uid === '1';
+            return (
+              <button
+                key={c.uid}
+                onClick={() => pickTarget(c)}
+                data-testid={`pn-result-${c.uid}`}
+                className={`pn-item ${target?.uid === c.uid ? 'pn-item-active' : ''} ${isOwnerCard ? 'pn-item-immune' : ''}`}
+              >
+                <AvatarBadge name={c.name} color={c.color} size={40} imageUrl={safeImageUrl(c.avatarUrl)} frameId={c.frameId} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
+                    <span className="min-w-0 truncate">{c.name}{c.uid === me.uid ? ' — você' : ''}</span>
+                    <AdminBadges uid={c.uid} size={14} />
+                  </span>
+                  <span className="block text-xs leading-relaxed text-faint/80">
+                    UID {c.uid} · pet {petName(c.petId)}
+                    {adminRoleLabel(c.uid) ? ` · ${adminRoleLabel(c.uid)}` : ''}
+                    {snap && snap.crystalsBalance !== null
+                      ? ` · saldo ${fmtNum(snap.crystalsBalance)} cristais`
+                      : access === 'full' && me.uid !== '1'
+                        ? ' · saldo só o UID 1 vê'
+                        : ''}
+                    {snap && snap.pendingCrystals > 0
+                      ? ` (+${fmtNum(snap.pendingCrystals)} a resgatar)`
+                      : ''}
+                  </span>
+                  {(c.banned || isOwnerCard || c.panelRevokedAt) && (
+                    <span className="mt-1 flex flex-wrap gap-1">
+                      {isOwnerCard && <span className="pn-badge pn-badge-immune">Imune — ninguém pune, silencia ou bloqueia</span>}
+                      {c.banned && <span className="pn-badge pn-badge-banned">Banido — envio travado até desbanir</span>}
+                      {c.panelRevokedAt && <span className="pn-badge">painel retirado</span>}
+                    </span>
+                  )}
+                </span>
+                {target?.uid === c.uid && <Icon name="check" size={18} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+      {target && (
+        <div className="pn-target">
+          <AvatarBadge
+            name={target.name}
+            color={target.color}
+            size={44}
+            imageUrl={safeImageUrl(target.avatarUrl)}
+            frameId={target.frameId}
+          />
+          <span className="min-w-0">
+            <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
+              <span className="min-w-0 truncate">{target.name}</span>
+              <AdminBadges uid={target.uid} size={14} />
+              {target.uid === '1' && <span className="pn-badge pn-badge-immune">Imune — ninguém pune, silencia ou bloqueia</span>}
+            </span>
+            <span className="block text-xs text-faint/80">
+              UID {target.uid} · pet {petName(target.petId)}
+              {targetSnapshot && targetSnapshot.crystalsBalance !== null
+                ? ` · saldo ${fmtNum(targetSnapshot.crystalsBalance)} cristais`
+                : ''}
+              {target.banned ? ' · banido' : ''}
+            </span>
+          </span>
+          <span className="pn-target-badge">
+            <Icon name="check" size={12} />
+            Selecionado
+          </span>
+        </div>
+      )}
+      <p className="pn-hint">
+        Confira o <strong>UID</strong> antes de continuar: nome parecido não é a mesma pessoa.
+      </p>
+    </div>
+  );
+  const reasonChips = (
+    <>
+      <label className="pn-label mt-5">Motivo <span className="text-cyan-300">· vai para o Registro</span></label>
+      <div className="mt-2 flex flex-wrap gap-1">
+        {SEND_REASONS.map((r) => (
+          <button
+            key={r}
+            onClick={() => setSendReason(r)}
+            className={`pn-chip ${sendReason === r ? 'pn-chip-active' : ''}`}
+          >
+            {r}
+          </button>
+        ))}
+      </div>
+      {sendReason === 'Outro' && (
+        <input
+          value={sendReasonOther}
+          onChange={(e) => setSendReasonOther(e.target.value.slice(0, 200))}
+          placeholder="Escreva o motivo para o Registro"
+          className="pn-input mt-2"
+        />
+      )}
+    </>
+  );
+  const welcomeCard = me.uid === '1' && (
+    <div className="pn-card pn-section" data-testid="pn-welcome-reward">
+      <p className="text-sm font-bold text-paper">Recompensa de primeiro usuário</p>
+      <p className="pn-hint mt-1">
+        Botão próprio: moldura Constelação do pet da pessoa (permanente, já vestida)
+        + 1.000 cristais, uma vez por conta. Se o baú bugou, conceda aqui.
+        {targetSnapshot?.welcomeClaimed ? ' Esta pessoa já resgatou — nada é creditado de novo.' : ''}
+      </p>
+      {!confirmWelcome ? (
+        <button
+          onClick={() => {
+            if (needTarget()) setConfirmWelcome(true);
+          }}
+          disabled={acting || Boolean(sendBlockReason) || targetSnapshot?.welcomeClaimed}
+          className="pn-btn-secondary mt-3"
+        >
+          {targetSnapshot?.welcomeClaimed ? 'Já resgatou a recompensa' : 'Dar recompensa de primeiro usuário'}
+        </button>
+      ) : (
+        <div className="mt-3 rounded-xl bg-paper/5 p-3 ring-1 ring-paper/15">
+          <p className="text-sm text-paper">
+            Conceder para <strong>{target?.name}</strong> (UID {target?.uid})
+            {target?.petId ? <> — pet <strong>{petName(target.petId)}</strong>, moldura{' '}
+            <strong>Constelação do {petName(target.petId)}</strong></> : ' — pet ainda não identificado na busca'}
+            {' '}+ <strong>1.000 cristais</strong>?
+          </p>
+          <div className="mt-3 flex gap-2">
+            <button onClick={() => void sendWelcomeReward()} disabled={acting} className="pn-btn-primary flex-1">
+              {acting ? 'Concedendo...' : 'Confirmar e conceder'}
+            </button>
+            <button onClick={() => setConfirmWelcome(false)} disabled={acting} className="pn-btn-secondary flex-1">
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+
   return (
     <div className="pn-root fixed inset-0 z-[80] flex flex-col">
       <header className="pn-header">
         <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
           <button
-            onClick={onClose}
-            className="pn-back"
-            aria-label="Fechar painel"
+            onClick={requestClose}
+            className="pn-exit-pill"
+            aria-label="Voltar ao app"
+            data-testid="pn-exit"
           >
-            <Icon name="chevronLeft" size={20} />
+            <Icon name="chevronLeft" size={17} />
+            Voltar ao app
           </button>
-          <span className="pn-shield">
-            <Icon name="shield" size={22} />
-          </span>
-          <span className="min-w-0">
-            <span className="pn-title">Painel de administração</span>
+          <span className="min-w-0 flex-1 text-right">
+            <span className="flex flex-wrap items-center justify-end gap-1.5">
+              <span className="pn-title min-w-0">{me.name} · UID {me.uid}</span>
+              <AdminBadges uid={me.uid} size={14} />
+            </span>
             <span className="pn-subtitle">
               {access === 'full'
-                ? `Painel completo de dono — UID ${me.uid} (${adminRoleLabel(me.uid)})`
-                : `Painel da staff — UID ${me.uid} (${adminRoleLabel(me.uid)}): só foto e momentos`}
+                ? me.uid === '1' ? 'dono do Fallou · Painel de administração' : `Painel completo — ${adminRoleLabel(me.uid)}`
+                : `Painel da staff — ${adminRoleLabel(me.uid)}: só foto e Momentos`}
             </span>
             <span
               className={`pn-session ${
@@ -832,25 +1578,6 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             </span>
           </span>
         </div>
-        <div className="pn-tabs ux-snap-x mx-auto flex max-w-3xl gap-2 overflow-x-auto px-4">
-          {tabs.map((s) => (
-            <button
-              key={s.id}
-              onClick={() => {
-                setSection(s.id);
-                setConfirmPhoto(false);
-                setConfirmMomentId('');
-                setConfirmBan(false);
-                setConfirmPromote(false);
-                setConfirmPanel(false);
-              }}
-              className={`pn-tab ${section === s.id ? 'pn-tab-active' : ''}`}
-            >
-              <Icon name={s.icon} size={15} />
-              {s.label}
-            </button>
-          ))}
-        </div>
       </header>
 
       <main className="pn-main mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4">
@@ -858,8 +1585,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           <div className="pn-alert">
             <p className="text-sm font-medium leading-relaxed text-amber-200">
               Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar
-              diamantes/moldura e banir só funcionam com ela (trava de segurança do banco) —
-              sem ela, essas ações são recusadas.
+              diamantes/moldura, banir, decidir denúncia e aviso global só funcionam com ela
+              (trava de segurança do banco) — sem ela, essas ações são recusadas.
             </p>
             <button
               onClick={() => void signInWithGoogle()}
@@ -873,236 +1600,876 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </div>
         )}
         {notice && (
-          <p className="pn-notice">{notice}</p>
+          <p className="pn-notice" role="status">{notice}</p>
         )}
 
-        {section !== 'banned' && (
-          <div className="pn-card">
-            <label className="pn-label">
-              Usuário (UID, nome ou e-mail)
-            </label>
-            <div className="mt-2 flex gap-2">
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value.slice(0, 60))}
-                placeholder="Ex.: 10000001, Maria ou maria@email.com"
-                className="pn-input"
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') void search();
-                }}
-              />
-              <button
-                onClick={() => void search()}
-                disabled={searching}
-                className="pn-btn-primary pn-search-btn"
-              >
-                <Icon name="search" size={16} />
-                {searching ? 'Buscando...' : 'Buscar'}
-              </button>
-            </div>
-
-            {searchState === 'loading' && results.length === 0 && (
-              <p className="pn-hint mt-3">Buscando usuários...</p>
-            )}
-            {searchState === 'error' && (
-              <p className="pn-hint mt-3" role="alert">
-                Não consegui buscar agora. Confira a internet e toque em Buscar de novo.
-              </p>
-            )}
-            {searchState === 'empty' && (
-              <p className="pn-hint mt-3">
-                Nenhum usuário encontrado para essa busca. Confira o UID, o nome ou o e-mail.
-              </p>
-            )}
-            {!query.trim() && results.length > 0 && (
-              <p className="pn-hint mt-3">Usuários mais recentes — toque para selecionar, ou busque por UID, nome ou e-mail.</p>
-            )}
-            {results.length > 0 && (
-              <div className="mt-3 space-y-1">
-                {results.map((c) => (
+        {view === 'today' && (
+          <div className="pn-section">
+            <h1 className="pn-h1">{greeting}, {me.name}</h1>
+            <p className="pn-lead">
+              O painel inteiro na sua mão. <strong>Enviar</strong> fica sempre no meio
+              da barra, em todas as telas — moldura e cristal a um toque.
+            </p>
+            {access === 'full' ? (
+              <>
+                <div className="pn-hero-card">
+                  <p className="text-lg font-bold text-paper">Enviar moldura ou cristais</p>
+                  <p className="mt-1 text-sm leading-relaxed text-violet-100/85">
+                    Pesquise pelo ID, escolha a pessoa e o que vai para ela.
+                    {me.uid === '1'
+                      ? ' Só você, UID 1, distribui cristais e a Moldura Oficial.'
+                      : ' Cristais e a Moldura Oficial são só do UID 1 — para você ficam trancados.'}
+                  </p>
                   <button
-                    key={c.uid}
-                    onClick={() => pickTarget(c)}
-                    className={`pn-item ${target?.uid === c.uid ? 'pn-item-active' : ''}`}
+                    className="pn-btn-primary mt-4"
+                    data-testid="pn-today-send"
+                    onClick={() => { setSendStep(target ? 2 : 1); goView('send'); }}
                   >
-                    <AvatarBadge name={c.name} color={c.color} size={40} imageUrl={c.avatarUrl} frameId={c.frameId} />
-                    <span className="min-w-0 flex-1">
-                      <span className="block truncate font-bold text-paper">{c.name}</span>
-                      <span className="block text-xs text-faint/70">
-                        UID {c.uid}
-                        {adminRoleLabel(c.uid) ? ` • ${adminRoleLabel(c.uid)}` : ''}
-                        {c.panelRevokedAt ? ' • painel retirado' : ''}
-                        {c.banned ? ' • banido' : ''}
-                      </span>
+                    Começar um envio
+                    <Icon name="arrowRight" size={16} />
+                  </button>
+                </div>
+                <button className="pn-menu-card" onClick={() => goView('reports')}>
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-paper">
+                      {pendingReports > 0
+                        ? `${pendingReports} ${pendingReports === 1 ? 'denúncia esperando' : 'denúncias esperando'}`
+                        : 'Denúncias'}
                     </span>
-                    {target?.uid === c.uid && <Icon name="check" size={18} />}
+                    <span className="block text-sm text-faint/80">Olhe a prova, escolha, confira. Uma de cada vez.</span>
+                  </span>
+                  {pendingReports > 0 && <span className="pn-badge pn-badge-banned">{pendingReports} novas</span>}
+                </button>
+                <button className="pn-menu-card" onClick={() => goView('announce')} data-testid="pn-today-announce">
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-paper">Aviso global</span>
+                    <span className="block text-sm text-faint/80">
+                      Manutenção programada, atividade ou aviso geral como bolha para todo o app.
+                    </span>
+                  </span>
+                  <span className="pn-badge">Enviar</span>
+                </button>
+              </>
+            ) : (
+              <div className="pn-hero-card">
+                <p className="text-lg font-bold text-paper">Painel da staff</p>
+                <p className="mt-1 text-sm leading-relaxed text-violet-100/85">
+                  Seu painel é só remoção de foto e de Momentos. Enviar, denúncias,
+                  aviso global e Registro são do painel completo (UID 1, 2 ou 3).
+                </p>
+                <button
+                  className="pn-btn-primary mt-4"
+                  onClick={() => { setSection('photo'); goView('people'); }}
+                >
+                  Remover foto ou Momento
+                  <Icon name="arrowRight" size={16} />
+                </button>
+              </div>
+            )}
+            <button className="pn-menu-card" onClick={() => goView('people')}>
+              <span className="min-w-0 flex-1 text-left">
+                <span className="block font-bold text-paper">Pessoas</span>
+                <span className="block text-sm text-faint/80">Buscar por ID, nome ou e-mail — inclusive banidos.</span>
+              </span>
+              <span className="pn-badge pn-badge-cyan">Buscar</span>
+            </button>
+            {access === 'full' && (
+              <button className="pn-menu-card" onClick={() => goView('log')}>
+                <span className="min-w-0 flex-1 text-left">
+                  <span className="block font-bold text-paper">Registro</span>
+                  <span className="block text-sm text-faint/80">Quem fez o quê, com antes e depois. Nada se apaga.</span>
+                </span>
+                <span className="pn-badge">Ver</span>
+              </button>
+            )}
+            <p className="pn-never-trapped">
+              Nunca preso aqui dentro: “Voltar ao app” fica no topo de toda tela, e o botão
+              voltar do celular fecha o painel caindo onde você estava.
+            </p>
+          </div>
+        )}
+
+        {view === 'reports' && access !== 'full' && lockedCard(
+          'Denúncias trancadas para a staff',
+          'A fila de denúncias é do painel completo (UID 1, 2 ou 3). Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'reports' && access === 'full' && (
+          <div className="pn-section">
+            <h1 className="pn-h1">Denúncias</h1>
+            <p className="pn-lead">
+              Fila dentro do painel: olhe a prova, puna de verdade ou descarte —
+              sempre com motivo gravado no Registro.
+            </p>
+            {reportsError && (
+              <p className="pn-alert pn-alert-inline text-sm text-amber-200" role="alert">
+                Sem conexão com o banco — mostrando só denúncias guardadas neste aparelho.
+                Decidir exige a denúncia no servidor.
+              </p>
+            )}
+            {reports === null && <p className="pn-empty">Carregando denúncias...</p>}
+            {reports !== null && reports.length === 0 && (
+              <div className="pn-empty">
+                <p className="text-base font-semibold text-paper">Nenhuma denúncia por aqui</p>
+                <p className="mt-1">Quando alguém denunciar um usuário, a denúncia aparece nesta fila.</p>
+              </div>
+            )}
+            <div className="mt-3 space-y-2">
+              {(reports ?? []).map((r) => {
+                const reason = REPORT_REASONS.find((x) => x.value === r.reason);
+                const selected = selectedReportId === r.id;
+                return (
+                  <div key={r.id} className={`pn-card ${selected ? 'pn-card-selected' : ''}`} style={{ padding: 16 }}>
+                    <button
+                      className="flex w-full items-start gap-3 text-left"
+                      onClick={() => {
+                        setSelectedReportId(selected ? '' : r.id);
+                        setReportProof(null);
+                        setConfirmReport('');
+                      }}
+                      data-testid={`pn-report-${r.id}`}
+                    >
+                      <AvatarBadge name={r.targetName} color="#7C5CFF" size={44} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex flex-wrap items-center gap-2">
+                          <span className="truncate font-bold text-paper">{r.targetName}</span>
+                          <AdminBadges uid={r.targetUid} size={14} />
+                          <span className={`pn-badge ${r.status === 'pendente' ? 'pn-badge-banned' : ''}`}>
+                            {r.status === 'pendente' ? 'Pendente' : r.status === 'analisada' ? 'Punida' : 'Descartada'}
+                          </span>
+                          {r.pendingSync && <span className="pn-badge">só neste aparelho</span>}
+                          {r.targetUid === '1' && <span className="pn-badge pn-badge-immune">UID 1 imune</span>}
+                        </span>
+                        <span className="mt-0.5 block text-xs text-faint/75">
+                          UID {r.targetUid} · {r.targetType === 'room' ? 'Sala' : 'Usuário'} ·{' '}
+                          {formatBanDateTime(r.at)} · denunciado por UID {r.reporterUid}
+                        </span>
+                        <span className="mt-1 block text-sm text-paper">
+                          <strong>{reason?.label ?? r.reason}</strong>
+                          {r.details ? <span className="text-faint/85"> — {r.details}</span> : null}
+                        </span>
+                        {r.decisionReason && (
+                          <span className="mt-1 block text-xs text-faint/75">
+                            Decisão de UID {r.decidedBy}: {r.decisionReason}
+                            {r.punishmentDays ? ` (${r.punishmentDays} dias)` : ''}
+                          </span>
+                        )}
+                      </span>
+                      <Icon name={selected ? 'check' : 'chevronLeft'} size={18} />
+                    </button>
+                    {selected && r.status === 'pendente' && (
+                      <div className="mt-4 border-t border-paper/10 pt-4">
+                        <p className="pn-label">Prova</p>
+                        {reportProof ? (
+                          <div className="mt-2 flex items-start gap-3">
+                            {safeImageUrl(reportProof.imageUrl) && (
+                              <img
+                                src={safeImageUrl(reportProof.imageUrl)}
+                                alt="Foto do Momento denunciado"
+                                loading="lazy"
+                                decoding="async"
+                                className="h-20 w-20 shrink-0 rounded-xl object-cover ring-1 ring-paper/10"
+                              />
+                            )}
+                            <span className="min-w-0 text-sm leading-relaxed text-paper">
+                              {reportProof.text || '(Momento sem texto)'}
+                              <span className="mt-1 block text-xs text-faint/70">
+                                Momento de {formatBanDateTime(reportProof.at)}
+                                {reportProof.hidden ? ' · já removido do feed' : ''}
+                              </span>
+                            </span>
+                          </div>
+                        ) : (
+                          <p className="pn-hint">
+                            {r.details
+                              ? `Relato de quem denunciou: “${r.details}”`
+                              : 'Sem detalhe escrito — a prova é o motivo acima. Confira a pessoa em Pessoas antes de punir.'}
+                          </p>
+                        )}
+                        <label className="pn-label mt-4">Motivo da decisão (obrigatório)</label>
+                        <textarea
+                          value={reportDecisionReason}
+                          onChange={(e) => {
+                            setReportDecisionReason(e.target.value.slice(0, 500));
+                            setConfirmReport('');
+                          }}
+                          rows={3}
+                          placeholder="Ex.: Ofensas repetidas em sala, prova conferida."
+                          className="pn-input pn-textarea mt-2"
+                          data-testid="pn-report-reason"
+                        />
+                        <label className="pn-label mt-4">Se punir, por quanto tempo?</label>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {BAN_DAYS.map((d) => (
+                            <button
+                              key={d.label}
+                              onClick={() => { setReportBanDays(d.days); setConfirmReport(''); }}
+                              className={`pn-chip ${reportBanDays === d.days ? 'pn-chip-active' : ''}`}
+                            >
+                              {d.label}
+                            </button>
+                          ))}
+                        </div>
+                        {r.targetUid === '1' && (
+                          <p className="pn-info mt-4">O UID 1 é imune: esta denúncia só pode ser descartada com motivo.</p>
+                        )}
+                        {r.pendingSync && (
+                          <p className="pn-info mt-4">Esta denúncia ainda não está no servidor: decidir fica travado até ela sincronizar.</p>
+                        )}
+                        <div className="mt-4 flex gap-2">
+                          <button
+                            onClick={() => void decideReport('punish')}
+                            disabled={acting || r.targetUid === '1' || r.pendingSync || r.targetType === 'room'}
+                            className="pn-btn-danger flex-1"
+                            data-testid="pn-report-punish"
+                          >
+                            {acting ? 'Aplicando...' : confirmReport === 'punish'
+                              ? `Confirmar punição (${reportBanDays ? `${reportBanDays} dias` : 'permanente'})?`
+                              : 'Punir'}
+                          </button>
+                          <button
+                            onClick={() => void decideReport('dismiss')}
+                            disabled={acting || r.pendingSync}
+                            className="pn-btn-secondary flex-1"
+                            data-testid="pn-report-dismiss"
+                          >
+                            {confirmReport === 'dismiss' ? 'Confirmar descarte?' : 'Descartar'}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {view === 'send' && access !== 'full' && lockedCard(
+          'Enviar trancado para a staff',
+          'Enviar moldura e cristais é do painel completo (UID 1, 2 ou 3); cristais e a Moldura Oficial, só do UID 1. Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'send' && access === 'full' && sendError && (
+          <div className="pn-section" data-testid="pn-send-error">
+            <h1 className="pn-h1">Não foi aplicado</h1>
+            <div className="pn-card pn-section">
+              <p className="text-sm leading-relaxed text-paper">{sendError}</p>
+              <p className="pn-hint">
+                Nada saiu{sendKind === 'crystals' && balanceBefore !== null
+                  ? `: o saldo de ${target?.name ?? 'quem receberia'} continua ${fmtNum(balanceBefore)} cristais`
+                  : ''}. Se a resposta se perdeu no caminho, confira o Registro antes de repetir —
+                o mesmo envio não duplica.
+              </p>
+              <div className="mt-4 flex gap-2">
+                <button className="pn-btn-secondary flex-1" onClick={() => goView('log')}>
+                  Conferir o Registro
+                </button>
+                <button
+                  className="pn-btn-primary flex-1"
+                  onClick={() => setSendError('')}
+                >
+                  Voltar e corrigir
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {view === 'send' && access === 'full' && !sendError && sendDone && (
+          <div className="pn-section" data-testid="pn-send-done">
+            <h1 className="pn-h1">Envio registrado</h1>
+            <div className="pn-card pn-section">
+              <p className="text-sm leading-relaxed text-paper">{sendDone}</p>
+              <div className="mt-4 flex gap-2">
+                <button className="pn-btn-secondary flex-1" onClick={() => goView('log')}>
+                  Ver no Registro
+                </button>
+                <button
+                  className="pn-btn-primary flex-1"
+                  onClick={() => {
+                    setSendDone('');
+                    setSendStep(1);
+                    setCrystalConfirm('');
+                  }}
+                >
+                  Novo envio
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {view === 'send' && access === 'full' && !sendError && !sendDone && (
+          <div className="pn-section">
+            <p className="pn-step-label">
+              Enviar · passo {sendStep} de 3 —{' '}
+              {sendStep === 1 ? 'para quem?' : sendStep === 2 ? `o que vai para ${target?.name ?? 'a pessoa'}?` : 'conferir antes de valer'}
+            </p>
+            <div className="pn-step-bars" aria-hidden="true">
+              {[1, 2, 3].map((n) => (
+                <span key={n} className={sendStep >= n ? 'pn-step-bar-on' : ''} />
+              ))}
+            </div>
+            <p className="pn-hint mt-2">1 Pessoa · 2 Escolher · 3 Conferir</p>
+
+            {sendStep === 1 && (
+              <>
+                <h1 className="pn-h1">Pesquisar a pessoa</h1>
+                <p className="pn-lead">
+                  Digite o <strong>ID</strong> dela — ou o nome, ou o e-mail. A busca acha até quem está banido.
+                </p>
+                {searchCard}
+                {sendBlockReason && target && <p className="pn-info mt-3">{sendBlockReason}</p>}
+                <button
+                  className="pn-btn-primary mt-4"
+                  disabled={!target || Boolean(sendBlockReason)}
+                  data-testid="pn-send-continue-person"
+                  onClick={() => setSendStep(2)}
+                >
+                  {target ? `Continuar com ${target.name}` : 'Escolha a pessoa'}
+                  <Icon name="arrowRight" size={16} />
+                </button>
+              </>
+            )}
+
+            {sendStep > 1 && target && (
+              <div className="pn-target" style={{ marginTop: 0 }}>
+                <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} />
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
+                    <span className="min-w-0 truncate">{target.name}</span>
+                    <AdminBadges uid={target.uid} size={14} />
+                    {target.uid === '1' && <span className="pn-badge pn-badge-immune">Imune</span>}
+                  </span>
+                  <span className="block text-xs text-faint/80">
+                    UID {target.uid} · pet {petName(target.petId)}
+                    {balanceBefore !== null ? ` · saldo ${fmtNum(balanceBefore)} cristais` : ''}
+                  </span>
+                </span>
+                <button className="pn-chip" onClick={() => setSendStep(1)}>Trocar</button>
+              </div>
+            )}
+
+            {sendStep === 2 && (
+              <>
+                <div className="pn-kind-tabs" role="tablist" aria-label="Tipo de envio">
+                  <button
+                    role="tab"
+                    aria-selected={sendKind === 'frame'}
+                    data-testid="pn-kind-frame"
+                    className={sendKind === 'frame' ? 'pn-kind-tab-on' : ''}
+                    onClick={() => setSendKind('frame')}
+                  >
+                    <Icon name="sparkles" size={16} /> Moldura
+                  </button>
+                  <button
+                    role="tab"
+                    aria-selected={sendKind === 'crystals'}
+                    data-testid="pn-kind-crystals"
+                    className={sendKind === 'crystals' ? 'pn-kind-tab-on' : ''}
+                    onClick={() => setSendKind('crystals')}
+                  >
+                    <Icon name="gem" size={16} /> Cristais
+                    {me.uid !== '1' && <Icon name="lock" size={13} />}
+                  </button>
+                </div>
+
+                {sendKind === 'frame' && (
+                  <div className="pn-card pn-section">
+                    <h2 className="text-base font-bold text-paper">Escolher a moldura</h2>
+                    {frameGroups.map((group) => group.items.length > 0 && (
+                      <div key={group.title} className="mt-4">
+                        <p className="pn-group-head">
+                          <span>{group.title}</span>
+                          <span className="text-cyan-300">{group.hint}</span>
+                        </p>
+                        <div className="mt-2 grid grid-cols-3 gap-2">
+                          {group.items.map((item) => {
+                            const owned = targetSnapshot?.ownedFrameIds.includes(item.id);
+                            const officialLocked = item.id === 'frame-oficial' && me.uid !== '1';
+                            const selected = frameId === item.id;
+                            return (
+                              <button
+                                key={item.id}
+                                disabled={owned || officialLocked}
+                                onClick={() => setFrameId(item.id)}
+                                data-testid={`pn-frame-${item.id}`}
+                                className={`pn-frame-card ${selected ? 'pn-frame-card-active' : ''} ${owned || officialLocked ? 'pn-frame-card-off' : ''}`}
+                              >
+                                <span className="mb-2 flex items-center justify-center py-1">
+                                  <AvatarBadge
+                                    name={target?.name ?? 'Você'}
+                                    color={target?.color ?? item.bg}
+                                    size={52}
+                                    imageUrl={safeImageUrl(target?.avatarUrl)}
+                                    frameId={item.id}
+                                  />
+                                </span>
+                                <span className="block text-xs font-bold leading-tight text-paper">{item.name}</span>
+                                <span className="pn-badge mt-1">
+                                  {officialLocked
+                                    ? 'Só UID 1'
+                                    : owned
+                                      ? 'Já possui'
+                                      : selected
+                                        ? 'Selecionada'
+                                        : item.unlock.type === 'welcome'
+                                          ? 'Única'
+                                          : item.unlock.type === 'panel'
+                                            ? 'Só do painel'
+                                            : item.id === 'frame-oficial'
+                                              ? 'Só UID 1'
+                                              : 'Catálogo'}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ))}
+                    {selectedFrame?.unlock.type === 'welcome'
+                      && target?.petId
+                      && selectedFrame.id !== `frame-constelacao-${target.petId}` && (
+                      <p className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
+                        Atenção: {selectedFrame.name} é de outro pet. O pet de {target.name} é{' '}
+                        {petName(target.petId)} — confira antes de enviar.
+                      </p>
+                    )}
+                    {selectedFrame && selectedFrame.id !== 'frame-oficial' && selectedFrame.unlock.type !== 'welcome' ? (
+                      <>
+                        <label className="pn-label mt-5">Por quanto tempo?</label>
+                        <div className="mt-2 flex flex-wrap gap-1">
+                          {FRAME_DAYS.map((d) => (
+                            <button
+                              key={d.label}
+                              onClick={() => setFrameDays(d.days)}
+                              className={`pn-chip ${frameDays === d.days ? 'pn-chip-active' : ''}`}
+                            >
+                              {d.label}
+                            </button>
+                          ))}
+                        </div>
+                        <p className="pn-hint">Padrão 30 dias. Permanente só por escolha consciente.</p>
+                      </>
+                    ) : (
+                      <p className="pn-hint mt-4">Esta moldura é permanente por regra — sem seletor de prazo.</p>
+                    )}
+                    {reasonChips}
+                    <button
+                      className="pn-btn-primary mt-5"
+                      disabled={!selectedFrame || Boolean(sendBlockReason)
+                        || targetSnapshot?.ownedFrameIds.includes(selectedFrame.id)
+                        || (selectedFrame.id === 'frame-oficial' && me.uid !== '1')
+                        || !effectiveSendReason()}
+                      data-testid="pn-send-continue-frame"
+                      onClick={() => setSendStep(3)}
+                    >
+                      Conferir: {selectedFrame?.name ?? 'moldura'}
+                      <Icon name="arrowRight" size={16} />
+                    </button>
+                    <p className="pn-hint text-center">A moldura entra na mochila da pessoa quando ela abrir o app.</p>
+                  </div>
+                )}
+
+                {sendKind === 'crystals' && me.uid !== '1' && lockedCard(
+                  'Cristais trancados para UID 2 e 3',
+                  'Só o UID 1 distribui cristais/diamantes pelo painel — e o servidor recusa. Você pode enviar molduras (menos a Oficial) na aba Moldura.',
+                )}
+                {sendKind === 'crystals' && me.uid === '1' && (
+                  <div className="pn-card pn-section">
+                    <h2 className="text-base font-bold text-paper">Enviar cristais</h2>
+                    <p className="pn-hint">Só o UID 1 distribui. UID 2/3 veem esta tela trancada; staff nem vê.</p>
+                    <label className="pn-label mt-4">Quantidade de cristais (diamantes)</label>
+                    <div className="mt-2 flex flex-wrap gap-1">
+                      {CRYSTAL_PRESETS.map((amount) => (
+                        <button
+                          key={amount}
+                          onClick={() => setCrystals(String(amount))}
+                          className={`pn-chip ${crystals === String(amount) ? 'pn-chip-active' : ''}`}
+                        >
+                          {fmtNum(amount)}
+                        </button>
+                      ))}
+                    </div>
+                    <input
+                      value={crystals}
+                      onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
+                      inputMode="numeric"
+                      placeholder="Outro valor — ex.: 750"
+                      className="pn-input mt-2"
+                      data-testid="pn-crystals-amount"
+                    />
+                    {balanceBefore !== null && crystalAmountValid ? (
+                      <div className="pn-balance mt-4">
+                        <p><span>Saldo dela agora</span><strong>{fmtNum(balanceBefore)} cristais</strong></p>
+                        <p><span>Saldo dela depois</span><strong className="text-emerald-300">{fmtNum(balanceBefore + crystalAmount)} cristais</strong></p>
+                        {(targetSnapshot?.pendingCrystals ?? 0) > 0 && (
+                          <p><span>A resgatar de envios anteriores</span><strong>+{fmtNum(targetSnapshot?.pendingCrystals ?? 0)}</strong></p>
+                        )}
+                        <p><span>No extrato dela aparece</span><strong>Fallou</strong></p>
+                      </div>
+                    ) : (
+                      <p className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
+                        {snapshotError || 'Conferindo o saldo dela no servidor — sem saldo conferido, o envio fica travado.'}
+                      </p>
+                    )}
+                    {reasonChips}
+                    <button
+                      className="pn-btn-primary mt-5"
+                      disabled={!crystalAmountValid || balanceBefore === null || Boolean(sendBlockReason) || !effectiveSendReason()}
+                      data-testid="pn-send-continue-crystals"
+                      onClick={() => { setCrystalConfirm(''); setSendStep(3); }}
+                    >
+                      Conferir envio de {crystalAmountValid ? fmtNum(crystalAmount) : '—'} cristais
+                      <Icon name="arrowRight" size={16} />
+                    </button>
+                  </div>
+                )}
+                {welcomeCard}
+              </>
+            )}
+
+            {sendStep === 3 && sendKind === 'frame' && selectedFrame && (
+              <div className="pn-card pn-section">
+                <h2 className="text-base font-bold text-paper">Conferir antes de valer</h2>
+                <div className="mt-3 flex items-center gap-3">
+                  <AvatarBadge name={target?.name ?? ''} color={target?.color ?? selectedFrame.bg} size={64} imageUrl={safeImageUrl(target?.avatarUrl)} frameId={selectedFrame.id} />
+                  <span className="min-w-0 text-sm leading-relaxed text-paper">
+                    <strong>{selectedFrame.name}</strong>
+                    {selectedFrame.id === 'frame-oficial' || selectedFrame.unlock.type === 'welcome'
+                      ? ' permanente'
+                      : frameDays ? ` por ${frameDays} dias` : ' permanente'}
+                    {' '}para <strong>{target?.name}</strong> (UID {target?.uid}, pet {petName(target?.petId)}).
+                    <span className="block text-faint/80">Motivo: {effectiveSendReason()} · vai para o Registro.</span>
+                  </span>
+                </div>
+                {selectedFrame.unlock.type === 'welcome'
+                  && target?.petId
+                  && selectedFrame.id !== `frame-constelacao-${target.petId}` && (
+                  <p className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
+                    Atenção: esta Constelação é de outro pet (o dela é {petName(target.petId)}).
+                  </p>
+                )}
+                <div className="mt-5">
+                  <HoldButton
+                    label={`Segurar para enviar ${selectedFrame.name}`}
+                    disabled={acting || Boolean(sendBlockReason)}
+                    onHold={() => void sendFrame()}
+                  />
+                </div>
+                <button className="pn-btn-secondary mt-2" onClick={() => setSendStep(2)}>
+                  Voltar e trocar
+                </button>
+                <p className="pn-hint text-center">
+                  Toque duplo não duplica: o servidor aceita uma vez só. Se a resposta se
+                  perder, confira o Registro antes de repetir.
+                </p>
+              </div>
+            )}
+
+            {sendStep === 3 && sendKind === 'crystals' && (
+              <div className="pn-card pn-section">
+                <h2 className="text-base font-bold text-paper">Enviar cristais</h2>
+                {balanceBefore !== null && crystalAmountValid && (
+                  <div className="pn-balance mt-3">
+                    <p><span>Agora {target?.name} tem</span><strong>{fmtNum(balanceBefore)} cristais</strong></p>
+                    <p><span>Você envia</span><strong>+{fmtNum(crystalAmount)} cristais</strong></p>
+                    <p><span>Depois ela fica com</span><strong className="text-emerald-300">{fmtNum(balanceBefore + crystalAmount)} cristais</strong></p>
+                    <p><span>No extrato dela aparece</span><strong>Fallou</strong></p>
+                    <p><span>Motivo</span><strong>{effectiveSendReason()}</strong></p>
+                  </div>
+                )}
+                <div className="pn-confirm-box mt-4">
+                  <p className="font-bold text-paper">Confirmação dupla</p>
+                  <p className="pn-hint">
+                    Você já conferiu pessoa, valor e saldo. Para valer, digite o valor de novo
+                    e segure o botão por 2 segundos.
+                  </p>
+                  <div className="relative mt-3">
+                    <input
+                      value={crystalConfirm}
+                      onChange={(e) => setCrystalConfirm(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
+                      inputMode="numeric"
+                      placeholder="Digite o valor de novo"
+                      className="pn-input"
+                      data-testid="pn-crystals-confirm"
+                    />
+                    {crystalConfirm && Number(crystalConfirm) === crystalAmount && (
+                      <span className="pn-confirm-ok">confere ✓</span>
+                    )}
+                  </div>
+                  <div className="mt-3">
+                    <HoldButton
+                      label={`Segurar para enviar ${fmtNum(crystalAmount)} cristais`}
+                      disabled={acting || Number(crystalConfirm) !== crystalAmount || Boolean(sendBlockReason)}
+                      onHold={() => void sendCrystals()}
+                    />
+                  </div>
+                </div>
+                <button className="pn-btn-secondary mt-2" onClick={() => setSendStep(2)}>
+                  Voltar e trocar
+                </button>
+                <p className="pn-hint text-center">
+                  Toque duplo não duplica: o servidor aceita uma vez só. Se a resposta se
+                  perder, confira o Registro antes de repetir.
+                </p>
+              </div>
+            )}
+          </div>
+        )}
+
+        {view === 'announce' && access !== 'full' && lockedCard(
+          'Aviso global trancado para a staff',
+          'Aviso global é do painel completo (UID 1, 2 ou 3). Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'announce' && access === 'full' && (
+          <div className="pn-section">
+            <h1 className="pn-h1">Aviso global</h1>
+            <p className="pn-lead">
+              Bolha para todo o app, em qualquer tela ou sala. Com prévia, horário,
+              duração e confirmação — e registro de quem enviou.
+            </p>
+            <div className="pn-card pn-section">
+              <label className="pn-label">Tipo de aviso</label>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {(Object.keys(ANNOUNCEMENT_KIND_LABEL) as AnnouncementKind[]).map((kind) => (
+                  <button
+                    key={kind}
+                    onClick={() => { setAnnKind(kind); setAnnConfirm(false); }}
+                    className={`pn-chip ${annKind === kind ? 'pn-chip-active' : ''}`}
+                  >
+                    {ANNOUNCEMENT_KIND_LABEL[kind]}
                   </button>
                 ))}
               </div>
-            )}
-
-            {target && (
-              <div className="pn-target">
-                <AvatarBadge
-                  name={target.name}
-                  color={target.color}
-                  size={44}
-                  imageUrl={target.avatarUrl}
-                  frameId={target.frameId}
+              <label className="pn-label mt-4">Título</label>
+              <input
+                value={annTitle}
+                onChange={(e) => { setAnnTitle(e.target.value.slice(0, 80)); setAnnConfirm(false); }}
+                placeholder="Ex.: Manutenção hoje às 23h"
+                className="pn-input mt-2"
+                data-testid="pn-announce-title"
+              />
+              <label className="pn-label mt-4">Texto do aviso</label>
+              <textarea
+                value={annBody}
+                onChange={(e) => { setAnnBody(e.target.value.slice(0, 280)); setAnnConfirm(false); }}
+                rows={3}
+                placeholder="Ex.: O Fallou fica fora do ar por 30 minutos para manutenção. Suas salas e cristais ficam guardados."
+                className="pn-input pn-textarea mt-2"
+                data-testid="pn-announce-body"
+              />
+              <label className="pn-label mt-4">Quando aparece?</label>
+              <div className="mt-2 flex flex-wrap gap-1">
+                <button
+                  onClick={() => { setAnnScheduled(false); setAnnConfirm(false); }}
+                  className={`pn-chip ${!annScheduled ? 'pn-chip-active' : ''}`}
+                >
+                  Agora
+                </button>
+                <button
+                  onClick={() => { setAnnScheduled(true); setAnnConfirm(false); }}
+                  className={`pn-chip ${annScheduled ? 'pn-chip-active' : ''}`}
+                >
+                  Agendar horário
+                </button>
+              </div>
+              {annScheduled && (
+                <input
+                  type="datetime-local"
+                  value={annStart}
+                  onChange={(e) => { setAnnStart(e.target.value); setAnnConfirm(false); }}
+                  className="pn-input mt-2"
+                  data-testid="pn-announce-start"
                 />
-                <span className="min-w-0">
-                  <span className="block truncate font-bold text-paper">{target.name}</span>
-                  <span className="block text-xs text-faint/80">
-                    UID {target.uid}
-                    {adminRoleLabel(target.uid) ? ` • ${adminRoleLabel(target.uid)}` : ''}
-                  </span>
-                </span>
-                <span className="pn-target-badge">
-                  <Icon name="check" size={12} />
-                  Selecionado
-                </span>
-              </div>
-            )}
-          </div>
-        )}
-
-        <div className="pn-section-head">
-          <span className="pn-section-icon">
-            <Icon name={tabs.find((t) => t.id === section)?.icon ?? 'shield'} size={20} />
-          </span>
-          <span className="min-w-0">
-            <span className="pn-section-title">{SECTION_META[section].title}</span>
-            <span className="pn-section-desc">{SECTION_META[section].desc}</span>
-          </span>
-        </div>
-
-        {section === 'frame' && access === 'full' && (
-          <div className="pn-card pn-section">
-            <label className="pn-label">
-              Moldura (miniatura de verdade, como fica no avatar)
-            </label>
-            <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
-              {grantableFrames.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => setFrameId(item.id)}
-                  className={`pn-frame-card ${frameId === item.id ? 'pn-frame-card-active' : ''}`}
-                >
-                  <span className="mb-3 flex items-center justify-center py-1">
-                    <AvatarBadge
-                      name={target?.name ?? 'Você'}
-                      color={target?.color ?? item.bg}
-                      size={56}
-                      imageUrl={target?.avatarUrl}
-                      frameId={item.id}
-                    />
-                  </span>
-                  <span className="block text-sm font-bold text-paper">{item.name}</span>
-                  {(item.id === 'frame-oficial' || item.unlock.type === 'panel' || item.unlock.type === 'welcome') && (
-                    <span className="mt-1 inline-block rounded-full bg-paper/10 px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-paper/20">
-                      {item.id === 'frame-oficial'
-                        ? 'Oficial — só você envia'
-                        : item.unlock.type === 'welcome'
-                          ? 'Única — Constelação do Pet'
-                          : 'Só pelo painel'}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-            <label className="pn-label mt-5">
-              Quantos dias?
-            </label>
-            <div className="mt-2 flex flex-wrap gap-1">
-              {FRAME_DAYS.map((d) => (
-                <button
-                  key={d.label}
-                  onClick={() => setFrameDays(d.days)}
-                  className={`pn-chip ${frameDays === d.days ? 'pn-chip-active' : ''}`}
-                >
-                  {d.label}
-                </button>
-              ))}
-            </div>
-            <button
-              onClick={() => void sendFrame()}
-              disabled={acting}
-              className="pn-btn-primary mt-6"
-            >
-              {acting ? 'Enviando...' : 'Enviar moldura'}
-            </button>
-            <p className="pn-hint text-center">
-              A moldura entra na mochila da pessoa quando ela abrir o app.
-            </p>
-            {me.uid === '1' && (
-              <div className="mt-6 border-t border-paper/10 pt-5">
-                <p className="text-sm font-bold text-paper">Recompensa de primeiro usuário</p>
-                <p className="pn-hint mt-1">
-                  Se o baú de boas-vindas bugou, conceda aqui: moldura Constelação do pet
-                  da pessoa (permanente, já vestida) + 1.000 cristais. Se ela já resgatou,
-                  nada é creditado de novo. Só o UID 1 concede.
-                </p>
-                {!confirmWelcome ? (
+              )}
+              <label className="pn-label mt-4">Duração da bolha</label>
+              <div className="mt-2 flex flex-wrap gap-1">
+                {ANNOUNCE_DURATIONS.map((d) => (
                   <button
-                    onClick={() => {
-                      if (needTarget()) setConfirmWelcome(true);
-                    }}
-                    disabled={acting}
-                    className="pn-btn-secondary mt-3"
+                    key={d.minutes}
+                    onClick={() => { setAnnDuration(d.minutes); setAnnConfirm(false); }}
+                    className={`pn-chip ${annDuration === d.minutes ? 'pn-chip-active' : ''}`}
                   >
-                    Dar recompensa de primeiro usuário
+                    {d.label}
                   </button>
-                ) : (
-                  <div className="mt-3 rounded-xl bg-paper/5 p-3 ring-1 ring-paper/15">
-                    <p className="text-sm text-paper">
-                      Conceder para <strong>{target?.name}</strong> (UID {target?.uid})
-                      {target?.petId ? <> — pet <strong>{target.petId}</strong>, moldura{' '}
-                      <strong>Constelação do {target.petId}</strong></> : ' — pet ainda não identificado na busca'}
-                      {' '}+ <strong>1.000 cristais</strong>?
-                    </p>
-                    <div className="mt-3 flex gap-2">
-                      <button onClick={() => void sendWelcomeReward()} disabled={acting} className="pn-btn-primary flex-1">
-                        {acting ? 'Concedendo...' : 'Confirmar e conceder'}
-                      </button>
-                      <button onClick={() => setConfirmWelcome(false)} disabled={acting} className="pn-btn-secondary flex-1">
-                        Cancelar
-                      </button>
-                    </div>
+                ))}
+              </div>
+              <p className="pn-label mt-5">Prévia — é assim que todo mundo vê</p>
+              <div className="pn-announce-preview mt-2">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-violet-500 text-white">
+                  <Icon name="bell" size={20} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-[11px] font-semibold uppercase tracking-wide text-violet-200/80">
+                    {ANNOUNCEMENT_KIND_LABEL[annKind]} · {me.uid === '1' ? 'Fallou Oficial' : `Equipe Fallou · UID ${me.uid}`}
+                  </span>
+                  <span className="block font-bold text-paper">{annTitle.trim() || 'Título do aviso'}</span>
+                  <span className="block text-sm leading-relaxed text-mist">{annBody.trim() || 'Texto do aviso para todo o app.'}</span>
+                </span>
+              </div>
+              <p className="pn-hint">
+                {annScheduled && annStart
+                  ? `Aparece em ${new Date(annStart).toLocaleString('pt-BR')} e some sozinho ${ANNOUNCE_DURATIONS.find((d) => d.minutes === annDuration)?.label} depois.`
+                  : `Aparece agora e some sozinho ${ANNOUNCE_DURATIONS.find((d) => d.minutes === annDuration)?.label} depois.`}
+                {' '}Quem fechar a bolha fecha só no aparelho dele — não apaga para os outros.
+                Você pode cancelar antes da hora na lista abaixo.
+              </p>
+              {!annConfirm ? (
+                <button
+                  className="pn-btn-primary mt-4"
+                  disabled={!annTitle.trim() || !annBody.trim() || (annScheduled && !annStart)}
+                  data-testid="pn-announce-review"
+                  onClick={() => setAnnConfirm(true)}
+                >
+                  Revisar antes de enviar
+                </button>
+              ) : (
+                <div className="pn-confirm-box mt-4">
+                  <p className="font-bold text-paper">Confirmar aviso para todo o app?</p>
+                  <p className="pn-hint">
+                    “{annTitle.trim()}” — {ANNOUNCEMENT_KIND_LABEL[annKind]},{' '}
+                    {annScheduled && annStart
+                      ? `a partir de ${new Date(annStart).toLocaleString('pt-BR')}`
+                      : 'agora'}
+                    , por {ANNOUNCE_DURATIONS.find((d) => d.minutes === annDuration)?.label}.
+                    Enviado por {me.name} (UID {me.uid}); fica no Registro.
+                  </p>
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      className="pn-btn-primary flex-1"
+                      disabled={acting}
+                      data-testid="pn-announce-send"
+                      onClick={() => void sendAnnouncement()}
+                    >
+                      {acting ? 'Enviando...' : 'Confirmar e enviar'}
+                    </button>
+                    <button className="pn-btn-secondary flex-1" disabled={acting} onClick={() => setAnnConfirm(false)}>
+                      Voltar
+                    </button>
                   </div>
-                )}
+                </div>
+              )}
+            </div>
+
+            <h2 className="mt-6 text-base font-bold text-paper">Avisos recentes</h2>
+            {announcementsError && (
+              <p className="pn-alert pn-alert-inline mt-2 text-sm text-amber-200" role="alert">{announcementsError}</p>
+            )}
+            {announcements === null && <p className="pn-empty mt-2">Carregando avisos...</p>}
+            {announcements !== null && announcements.length === 0 && !announcementsError && (
+              <p className="pn-empty mt-2">Nenhum aviso enviado ainda.</p>
+            )}
+            <div className="mt-2 space-y-2">
+              {(announcements ?? []).map((ann) => {
+                const now = renderNow;
+                const status = ann.cancelledAt
+                  ? 'Cancelado'
+                  : ann.expiresAt <= now
+                    ? 'Expirado'
+                    : ann.startsAt > now
+                      ? 'Agendado'
+                      : 'Ativo agora';
+                return (
+                  <div key={ann.id} className="pn-card" style={{ padding: 16 }}>
+                    <p className="flex flex-wrap items-center gap-2 font-bold text-paper">
+                      {ann.title}
+                      <span className={`pn-badge ${status === 'Ativo agora' ? 'pn-badge-immune' : ''}`}>{status}</span>
+                    </p>
+                    <p className="mt-1 text-sm leading-relaxed text-faint/85">{ann.body}</p>
+                    <p className="mt-1 text-xs text-faint/70">
+                      {ANNOUNCEMENT_KIND_LABEL[ann.kind]} · {announcementSignature(ann)} · enviado por UID {ann.createdBy}
+                      {' '}· {new Date(ann.startsAt).toLocaleString('pt-BR')} até {new Date(ann.expiresAt).toLocaleString('pt-BR')}
+                      {ann.cancelledBy ? ` · cancelado por UID ${ann.cancelledBy}` : ''}
+                    </p>
+                    {(status === 'Ativo agora' || status === 'Agendado') && (
+                      <button
+                        className="pn-btn-danger mt-3"
+                        disabled={acting}
+                        onClick={() => void cancelAnnouncement(ann)}
+                      >
+                        {confirmCancelAnn === ann.id ? 'Confirmar cancelamento para todo mundo?' : 'Cancelar aviso'}
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {view === 'log' && access !== 'full' && lockedCard(
+          'Registro trancado para a staff',
+          'O Registro é do painel completo (UID 1, 2 ou 3). Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'log' && access === 'full' && (
+          <div className="pn-section">
+            <h1 className="pn-h1">Registro</h1>
+            <p className="pn-lead">Quem fez o quê, com motivo. Nada se apaga.</p>
+            {auditError && (
+              <div className="pn-empty">
+                <p className="font-semibold text-paper">{auditError}</p>
+                <button className="pn-btn-secondary mt-4" style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }} onClick={() => void loadAudit()}>
+                  Tentar de novo
+                </button>
               </div>
             )}
+            {audit === null && !auditError && <p className="pn-empty">Carregando o Registro...</p>}
+            {audit !== null && audit.length === 0 && (
+              <p className="pn-empty">Nada registrado ainda. Envios, decisões e avisos aparecem aqui.</p>
+            )}
+            <div className="mt-2 space-y-2">
+              {(audit ?? []).map((entry) => (
+                <div key={entry.id} className="pn-card" style={{ padding: 16 }}>
+                  <p className="text-sm font-semibold leading-relaxed text-paper">{entry.summary}</p>
+                  <p className="mt-1 text-xs text-faint/70">
+                    {formatBanDateTime(entry.at)}
+                    {entry.reason ? ` · motivo: ${entry.reason}` : ''}
+                  </p>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
-        {section === 'crystals' && access === 'full' && me.uid === '1' && (
-          <div className="pn-card pn-section">
-            <label className="pn-label">
-              Quantidade de diamantes (cristais)
-            </label>
-            <input
-              value={crystals}
-              onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
-              inputMode="numeric"
-              placeholder="Ex.: 500"
-              className="pn-input mt-2"
-            />
-            <button
-              onClick={() => void sendCrystals()}
-              disabled={acting}
-              className="pn-btn-primary mt-6"
-            >
-              <Icon name="gem" size={16} />
-              {acting ? 'Enviando...' : 'Enviar diamantes'}
-            </button>
-            <p className="pn-hint text-center">
-              Os diamantes somam no saldo de cristais quando a pessoa abrir o app. Só o UID 1
-              distribui, até {MAX_WALLET_BALANCE.toLocaleString('pt-BR')} por envio (teto da
-              carteira).
+        {view === 'people' && (
+          <>
+            <h1 className="pn-h1">Pessoas</h1>
+            <p className="pn-lead">
+              {access === 'full'
+                ? 'Buscar, banir, foto, Momentos, ID, painel e sala — na pessoa escolhida.'
+                : 'Seu painel é só remoção de foto e de Momentos.'}
             </p>
-          </div>
+            {section !== 'banned' && searchCard}
+            <div className="pn-tabs ux-snap-x mt-4 flex gap-2 overflow-x-auto">
+              {tabs.map((s) => (
+                <button
+                  key={s.id}
+                  onClick={() => {
+                    setSection(s.id);
+                    setConfirmPhoto(false);
+                    setConfirmMomentId('');
+                    setConfirmBan(false);
+                    setConfirmPromote(false);
+                    setConfirmPanel(false);
+                  }}
+                  className={`pn-tab ${section === s.id ? 'pn-tab-active' : ''}`}
+                >
+                  <Icon name={s.icon} size={15} />
+                  {s.label}
+                </button>
+              ))}
+            </div>
+            <div className="pn-section-head">
+              <span className="pn-section-icon">
+                <Icon name={tabs.find((t) => t.id === section)?.icon ?? 'shield'} size={20} />
+              </span>
+              <span className="min-w-0">
+                <span className="pn-section-title">{SECTION_META[section].title}</span>
+                <span className="pn-section-desc">{SECTION_META[section].desc}</span>
+              </span>
+            </div>
+          </>
         )}
 
+        {view === 'people' && (<>
         {section === 'ban' && access === 'full' && (
           <div className="pn-card pn-section">
             <label className="pn-label">
@@ -1198,7 +2565,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             {(banned ?? []).map((u) => (
               <div key={u.uid} className="pn-card mb-2" style={{ padding: 16 }}>
                 <div className="flex items-center gap-3">
-                  <AvatarBadge name={u.name} color={u.color} size={44} imageUrl={u.avatarUrl} />
+                  <AvatarBadge name={u.name} color={u.color} size={44} imageUrl={safeImageUrl(u.avatarUrl)} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold text-paper">{u.name}</span>
                     <span className="block text-xs text-faint/70">
@@ -1235,13 +2602,17 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     name={target.name}
                     color={target.color}
                     size={72}
-                    imageUrl={target.avatarUrl}
+                    imageUrl={safeImageUrl(target.avatarUrl)}
                     frameId={target.frameId}
                   />
                   <span className="min-w-0">
-                    <span className="block truncate font-bold text-paper">{target.name}</span>
+                    <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
+                      <span className="min-w-0 truncate">{target.name}</span>
+                      <AdminBadges uid={target.uid} size={14} />
+                      {target.uid === '1' && <span className="pn-badge pn-badge-immune">Imune</span>}
+                    </span>
                     <span className="block text-xs text-faint/70">
-                      {target.avatarUrl ? 'Foto de perfil atual' : 'Sem foto de perfil'}
+                      {safeImageUrl(target.avatarUrl) ? 'Foto de perfil atual' : 'Sem foto de perfil'}
                       {target.coverPhotos && target.coverPhotos.length > 0
                         ? ` • ${target.coverPhotos.length} foto(s) de capa`
                         : ' • sem foto de capa'}
@@ -1250,10 +2621,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 </div>
                 {target.coverPhotos && target.coverPhotos.length > 0 && (
                   <div className="mt-3 grid grid-cols-3 gap-2">
-                    {target.coverPhotos.map((url) => (
+                    {target.coverPhotos.map((url) => safeImageUrl(url)).filter((url): url is string => Boolean(url)).map((url) => (
                       <img
                         key={url}
-                        src={url}
+                        src={safeImageUrl(url)}
                         alt="Foto de capa do usuário"
                         loading="lazy"
                         decoding="async"
@@ -1320,9 +2691,9 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             {(moments ?? []).map((post) => (
               <div key={post.id} className="pn-card mb-2" style={{ padding: 16 }}>
                 <div className="flex items-start gap-3">
-                  {post.imageUrl && (
+                  {safeImageUrl(post.imageUrl) && (
                     <img
-                      src={post.imageUrl}
+                      src={safeImageUrl(post.imageUrl)}
                       alt="Foto do momento"
                       loading="lazy"
                       decoding="async"
@@ -1389,7 +2760,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   if (!claimActing()) return;
                   try {
                     const r = await adminDeleteRoom(target.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.` : (r.error ?? 'Não consegui resetar a sala. Nada foi feito; tente de novo.'));
+                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.${await auditNote('room_reset', target.uid)}` : (r.error ?? 'Não consegui resetar a sala. Nada foi feito; tente de novo.'));
                   } finally {
                     releaseActing();
                   }
@@ -1526,7 +2897,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         uid: slot.uid,
                         name: slot.name,
                         color: slot.color,
-                        avatarUrl: slot.avatarUrl,
+                        avatarUrl: safeImageUrl(slot.avatarUrl),
                         isAdmin: true,
                         panelRevokedAt: slot.panelRevokedAt,
                         panelRevokedBy: slot.panelRevokedBy,
@@ -1535,7 +2906,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     }
                     className={`pn-item ${target?.uid === slot.uid ? 'pn-item-active' : ''}`}
                   >
-                    <AvatarBadge name={slot.name} color={slot.color} size={40} imageUrl={slot.avatarUrl} />
+                    <AvatarBadge name={slot.name} color={slot.color} size={40} imageUrl={safeImageUrl(slot.avatarUrl)} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold text-paper">{slot.name}</span>
                       <span className="block text-xs text-faint/70">
@@ -1682,7 +3053,82 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             )}
           </div>
         )}
+        </>)}
       </main>
+
+      <nav className="pn-bottom-nav" aria-label="Navegação do painel">
+        <button
+          className={`pn-nav-item ${view === 'today' ? 'pn-nav-on' : ''}`}
+          onClick={() => goView('today')}
+          data-testid="pn-nav-today"
+        >
+          <Icon name="home" size={21} />
+          <span>Hoje</span>
+        </button>
+        <button
+          className={`pn-nav-item ${view === 'reports' ? 'pn-nav-on' : ''}`}
+          onClick={() => goView('reports')}
+          data-testid="pn-nav-reports"
+        >
+          <span className="relative">
+            <Icon name="flag" size={21} />
+            {access === 'full' && pendingReports > 0 && (
+              <span className="pn-nav-badge">{pendingReports}</span>
+            )}
+            {access !== 'full' && <span className="pn-nav-lock"><Icon name="lock" size={10} /></span>}
+          </span>
+          <span>Denúncias</span>
+        </button>
+        <button
+          className={`pn-nav-send ${view === 'send' ? 'pn-nav-send-on' : ''}`}
+          onClick={() => goView('send')}
+          data-testid="pn-nav-send"
+          aria-label="Enviar moldura ou cristais"
+        >
+          <span className="pn-nav-send-circle">
+            <Icon name="gem" size={24} />
+            {access !== 'full' && <span className="pn-nav-lock"><Icon name="lock" size={10} /></span>}
+          </span>
+          <span>Enviar</span>
+        </button>
+        <button
+          className={`pn-nav-item ${view === 'people' ? 'pn-nav-on' : ''}`}
+          onClick={() => goView('people')}
+          data-testid="pn-nav-people"
+        >
+          <Icon name="users" size={21} />
+          <span>Pessoas</span>
+        </button>
+        <button
+          className={`pn-nav-item ${view === 'log' ? 'pn-nav-on' : ''}`}
+          onClick={() => goView('log')}
+          data-testid="pn-nav-log"
+        >
+          <span className="relative">
+            <Icon name="chatText" size={21} />
+            {access !== 'full' && <span className="pn-nav-lock"><Icon name="lock" size={10} /></span>}
+          </span>
+          <span>Registro</span>
+        </button>
+      </nav>
+
+      {exitSheet && (
+        <div className="pn-sheet-backdrop" role="dialog" aria-modal="true" aria-label="Sair sem enviar?">
+          <div className="pn-sheet">
+            <p className="text-lg font-bold text-paper">Sair sem enviar?</p>
+            <p className="pn-hint">
+              Nada foi enviado ainda. O rascunho fica guardado neste aparelho se você
+              continuar aqui; sair descarta o envio começado. Sair não pede senha para voltar.
+            </p>
+            <button className="pn-btn-primary mt-4" onClick={() => setExitSheet(false)}>
+              Continuar aqui
+            </button>
+            <button className="pn-btn-secondary mt-2" onClick={forceClose} data-testid="pn-exit-confirm">
+              Sair e descartar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

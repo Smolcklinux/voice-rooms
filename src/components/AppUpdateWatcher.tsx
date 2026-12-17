@@ -67,7 +67,8 @@ export default function AppUpdateWatcher() {
     const url = new URL(window.location.href);
     if (url.searchParams.has('fallou-versao')) {
       url.searchParams.delete('fallou-versao');
-      window.history.replaceState(null, '', url.toString());
+      // Preserva o state: ele carrega o marcador da pilha do voltar.
+      window.history.replaceState(window.history.state, '', url.toString());
     }
   }, []);
 

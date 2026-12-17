@@ -1,4 +1,5 @@
-import { useEffect, useState } from 'react';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
+import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import { addCrystals, addGold, loadWallet, saveWallet, spendCrystals, type WalletState } from '../lib/social';
@@ -13,8 +14,11 @@ import {
   claimCheckinCapped,
   exchangeRemainingCrystals,
   goldEarnRemaining,
+  MAX_WALLET_BALANCE,
   loadLedger,
+  localDateKey,
   markExchanged,
+  mergeLedgerEntries,
   recordLedger,
 } from '../lib/economy';
 import { Icon } from './icons';
@@ -52,6 +56,7 @@ export default function WalletPanel({
   profile: Profile;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'carteira');
   const [tab, setTab] = useState<Currency>('crystals');
   const [wallet, setWallet] = useState<WalletState>(() => loadWallet());
   const [method, setMethod] = useState('PIX');
@@ -62,6 +67,21 @@ export default function WalletPanel({
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [serverMode, setServerMode] = useState(() => isWalletServerMode(profile.uid));
   const [serverLedger, setServerLedger] = useState(false);
+  const busyRef = useRef(false);
+
+  // Extrato do servidor relido depois de ação na própria carteira:
+  // saldo e extrato batem na hora, sem fechar e reabrir (A9).
+  const refreshStatement = async () => {
+    const statement = await fetchServerStatement(profile.uid);
+    if (statement) {
+      // Servidor + só-locais marcados: nada some do extrato em
+      // silêncio ao trocar para o extrato do servidor (A9).
+      setLedger(mergeLedgerEntries(statement, loadLedger()));
+      setServerLedger(true);
+    } else if (!serverLedger) {
+      setLedger(loadLedger());
+    }
+  };
 
   // Ao abrir: sincroniza o saldo do servidor (054), paga o retorno
   // Lucky pendente e mostra o extrato do servidor quando houver.
@@ -90,8 +110,18 @@ export default function WalletPanel({
         const statement = await fetchServerStatement(profile.uid);
         if (!alive) return;
         if (statement) {
-          setLedger(statement);
+          setLedger(mergeLedgerEntries(statement, loadLedger()));
           setServerLedger(true);
+        }
+        setWallet(loadWallet());
+        return;
+      }
+      // Falha de rede NÃO é modo local: pagar o Lucky pendente no
+      // aparelho aqui criava cristal fantasma que sumia na próxima
+      // sincronização boa (A4). Só o fallback sem servidor paga local.
+      if (sync.status === 'failed' || isWalletServerMode(profile.uid)) {
+        if (luckyProgress(profile.uid, 'lucky-clover', 10).pending > 0) {
+          showToast('Sem conexão para confirmar o retorno Lucky guardado — nada foi creditado agora, ele continua guardado.');
         }
         setWallet(loadWallet());
         return;
@@ -116,34 +146,90 @@ export default function WalletPanel({
     saveWallet(w);
   };
 
-  /** Recarga simulada de cristais (com bônus de 20% na primeira vez).
-   * No modo servidor ela NÃO credita: cristal do servidor só entra
-   * com prova, e pagamento real ainda não existe (gateway/CNPJ). */
-  const recharge = (pack: number) => {
-    if (serverMode) {
-      showToast('Recarga de verdade ainda não está ativa — nenhum cristal foi creditado.');
-      return;
+  /**
+   * Recarga gratuita da fase de teste (decisão do Gabriel,
+   * 2026-12-16): clicar credita de verdade, sem pagamento real.
+   * No modo servidor o crédito entra pela fonte provada
+   * 'test_recharge' (pacote validado no banco, bônus de primeira
+   * recarga uma vez só) — crédito só local sumiria na próxima
+   * sincronização e não pagaria presente. Sem servidor (fallback
+   * local), credita neste aparelho como sempre.
+   */
+  const rechargeBusyRef = useRef(false);
+  const rechargeNonceRef = useRef<{ pack: number; nonce: string } | null>(null);
+  const recharge = async (pack: number) => {
+    if (rechargeBusyRef.current) return;
+    rechargeBusyRef.current = true;
+    try {
+      const first = !loadWallet().firstRechargeDone;
+      // Mesmo caminho da recarga da sala: tentativa não confirmada
+      // do MESMO pacote reusa o nonce (servidor idempotente, não
+      // credita 2x) e a falha nunca afirma "nada foi creditado" —
+      // o servidor pode ter creditado e a resposta se perdido.
+      const pending = rechargeNonceRef.current;
+      const nonce =
+        pending && pending.pack === pack
+          ? pending.nonce
+          : typeof crypto !== 'undefined' && 'randomUUID' in crypto
+            ? crypto.randomUUID()
+            : // UUID v4 manual: o servidor exige 36 chars; nonce
+              // curto de reserva matava a recarga em WebView velha.
+              'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                const r = Math.floor(Math.random() * 16);
+                return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+              });
+      rechargeNonceRef.current = { pack, nonce };
+      const credit = await creditProvenSource(profile.uid, 'test_recharge', `${pack}:${nonce}`);
+      if (credit.status === 'failed') {
+        showToast(
+          'Não consegui confirmar a recarga — ela pode ter creditado. Confira seu saldo e toque de novo no mesmo pacote: repetir não credita duas vezes.',
+        );
+        return;
+      }
+      rechargeNonceRef.current = null;
+      if (credit.status === 'server') {
+        const credited = credit.credited;
+        const w = loadWallet();
+        update({ ...w, crystals: credit.crystals, firstRechargeDone: true });
+        await refreshStatement();
+        showToast(
+          first && credited > pack
+            ? `Recarga gratuita de teste: +${credited.toLocaleString('pt-BR')} cristais (inclui bônus de primeira recarga)`
+            : `Recarga gratuita de teste: +${credited.toLocaleString('pt-BR')} cristais`,
+        );
+        setParty(celebration('crystal', `+${credited.toLocaleString('pt-BR')} cristais`, 'Recarga gratuita da fase de teste — nenhum pagamento real foi feito.'));
+        return;
+      }
+      // Fallback local (servidor nunca visto neste aparelho).
+      const bonus = first ? Math.floor(pack * 0.2) : 0;
+      const w = loadWallet();
+      update({
+        ...w,
+        crystals: w.crystals + pack + bonus,
+        firstRechargeDone: true,
+      });
+      recordLedger('crystal', pack + bonus, 'Recarga gratuita de teste');
+      setLedger(loadLedger());
+      showToast(
+        first
+          ? `Recarga gratuita de teste: +${pack + bonus} cristais (inclui bônus de primeira recarga)`
+          : `Recarga gratuita de teste: +${pack} cristais`,
+      );
+      setParty(celebration('crystal', `+${(pack + bonus).toLocaleString('pt-BR')} cristais`, 'Recarga gratuita da fase de teste — nenhum pagamento real foi feito.'));
+    } finally {
+      rechargeBusyRef.current = false;
     }
-    const first = !wallet.firstRechargeDone;
-    const bonus = first ? Math.floor(pack * 0.2) : 0;
-    update({
-      ...wallet,
-      crystals: wallet.crystals + pack + bonus,
-      firstRechargeDone: true,
-    });
-    recordLedger('crystal', pack + bonus, 'Recarga simulada');
-    setLedger(loadLedger());
-    showToast(
-      first
-        ? `Recarga simulada: +${pack + bonus} cristais (inclui bônus de primeira recarga)`
-        : `Recarga simulada: +${pack} cristais`,
-    );
-    setParty(celebration('crystal', `+${(pack + bonus).toLocaleString('pt-BR')} cristais`, first ? 'Recarga simulada com bônus de primeira recarga.' : 'Recarga simulada.'));
   };
 
   const doCheckin = async () => {
+    if (busyRef.current) return;
+    busyRef.current = true;
+    try {
     // Servidor primeiro (055): sequência, valor e teto moram lá.
-    const server = await claimGoldOnServer(profile.uid, 'checkin', '', 'Check-in diário');
+    const server = await claimGoldOnServer(profile.uid, 'checkin', '', 'Check-in diário', {
+      kind: 'checkin',
+      date: localDateKey(),
+    });
     if (server.status === 'failed') {
       showToast(server.message);
       return;
@@ -152,6 +238,11 @@ export default function WalletPanel({
       const { proof } = server;
       setWallet(loadWallet());
       setCheckin(checkinStatus());
+      if (proof.status === 'unproven') {
+        // 065: servidor não provou — nada creditado nem marcado.
+        showToast('O servidor ainda não conseguiu confirmar o check-in — nada foi creditado. Tente mais tarde.');
+        return;
+      }
       if (proof.status === 'already') {
         showToast('Check-in de hoje já feito.');
         return;
@@ -173,6 +264,7 @@ export default function WalletPanel({
           `Check-in do dia ${proof.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
         ),
       );
+      await refreshStatement();
       return;
     }
     // Sem a 055: fluxo local de sempre, dentro do teto de 300/dia.
@@ -199,9 +291,20 @@ export default function WalletPanel({
         `Check-in do dia ${claim.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
       ),
     );
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const doExchange = async () => {
+    if (busyRef.current) return;
+    // Ouro no teto: não debita cristal para creditar 0/parcial (A13).
+    if (loadWallet().gold + EXCHANGE_GOLD > MAX_WALLET_BALANCE) {
+      showToast('Seu ouro está no limite da carteira — a troca não foi feita e nenhum cristal foi debitado.');
+      return;
+    }
+    busyRef.current = true;
+    try {
     // Troca transacional no servidor (055): débito, crédito e teto
     // de 500/dia na mesma transação.
     const exchanged = await exchangeOnServer(profile.uid);
@@ -209,7 +312,7 @@ export default function WalletPanel({
       setServerMode(true);
       if (!exchanged.duplicate) markExchanged(EXCHANGE_CRYSTALS);
       setWallet(loadWallet());
-      if (!serverLedger) setLedger(loadLedger());
+      await refreshStatement();
       showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
       setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
       return;
@@ -251,9 +354,12 @@ export default function WalletPanel({
     markExchanged(EXCHANGE_CRYSTALS);
     addGold(EXCHANGE_GOLD, 'Troca de cristais');
     setWallet(loadWallet());
-    if (!serverLedger) setLedger(loadLedger());
+    await refreshStatement();
     showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
     setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
+    } finally {
+      busyRef.current = false;
+    }
   };
 
   const balance = tab === 'crystals' ? wallet.crystals : wallet.gold;
@@ -314,7 +420,7 @@ export default function WalletPanel({
           )}
           {tab === 'crystals' && wallet.voiceMatchVouchers > 0 && (
             <p className="mt-2 text-xs text-mist">
-              Vales de Match de Voz: {wallet.voiceMatchVouchers} (ganhos nas tarefas)
+              Vales de Match de Voz: {wallet.voiceMatchVouchers} (guardados na carteira — o Match de Voz ainda não abriu)
             </p>
           )}
         </div>
@@ -328,11 +434,12 @@ export default function WalletPanel({
                   Bônus de primeira recarga
                 </p>
                 <p className="mt-1 text-sm text-goldmist">
-                  Na sua primeira recarga simulada você ganha +20% de cristais.
+                  Na sua primeira recarga gratuita da fase de teste você ganha +20% de cristais.
                 </p>
               </div>
             )}
             <p className="text-sm font-medium text-paper">Recarregar cristais</p>
+            <p className="mt-0.5 text-xs text-mist">Recarga gratuita da fase de teste — nenhum pagamento real é feito.</p>
             <div className="ux-stagger mt-2 grid grid-cols-2 gap-2">
               {CRYSTAL_PACKS.map((pack) => (
                 <button
@@ -349,7 +456,7 @@ export default function WalletPanel({
                 </button>
               ))}
             </div>
-            <p className="mt-4 text-sm font-medium text-paper">Forma de pagamento (simulada)</p>
+            <p className="mt-4 text-sm font-medium text-paper">Forma de pagamento (simulada na fase de teste)</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {PAY_METHODS.map((m) => (
                 <button
@@ -420,7 +527,9 @@ export default function WalletPanel({
               <CurrencyIcon kind="gold" size={16} />
               {checkin.claimedToday
                 ? 'Check-in de hoje feito'
-                : `Check-in: +${Math.min(checkin.nextGold, goldEarnRemaining())} ouros`}
+                : goldEarnRemaining() <= 0
+                  ? 'Check-in: teto de ouros de hoje cheio (toque para guardar a sequência)'
+                  : `Check-in: +${Math.min(checkin.nextGold, goldEarnRemaining())} ouros`}
             </button>
             <button
               onClick={doExchange}
@@ -453,6 +562,9 @@ export default function WalletPanel({
 
         <section className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
           <p className="font-medium text-paper">Extrato{serverLedger ? ' do servidor' : ''}</p>
+          {ledger.length > 30 && (
+            <p className="mt-1 text-xs text-faint/60">Mostrando as 30 movimentações mais recentes.</p>
+          )}
           {ledger.length === 0 ? (
             <p className="mt-2 text-sm text-faint/70">Nenhuma movimentação ainda. Ganhos e gastos aparecem aqui com data e valor.</p>
           ) : (
@@ -463,6 +575,7 @@ export default function WalletPanel({
                     <span className="block truncate text-paper">{e.label}</span>
                     <span className="block text-xs text-faint/60">
                       {new Date(e.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                      {e.localOnly ? ' • neste aparelho' : ''}
                     </span>
                   </span>
                   <span className={`flex shrink-0 items-center gap-1 font-bold ${e.amount > 0 ? 'text-emerald-300' : 'text-rose-300'}`}>

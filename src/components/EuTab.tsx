@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { levelFromXp } from '../lib/level';
 import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
@@ -51,10 +52,12 @@ import {
 } from './EuPanels';
 import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
 import { useAdminPanelAccess } from '../lib/admin';
-import { findAccessory, isTimedCategory } from '../lib/accessories';
+import { findAccessory, isExpiringSoon, isTimedCategory } from '../lib/accessories';
+import { CountryFlag } from './CountryFlag';
 import { PETS } from '../lib/personality';
 import { checkinStatus, exchangeRemainingCrystals } from '../lib/economy';
 import { fetchInviteProgress } from '../lib/invite';
+import { syncOwnedFromServer } from '../lib/walletServer';
 
 /** Espera visível de painel lazy: toque não parece morto enquanto baixa. */
 function PanelFallback({ text }: { text: string }) {
@@ -182,8 +185,35 @@ export default function EuTab({
   const [dnd, setDnd] = useState(() => {
     try { return localStorage.getItem(`fallou.dnd:${profile.uid}`) === '1'; } catch { return false; }
   });
+  // Ocultar idade (B4): só vira "Oculta" depois que a nuvem confirma;
+  // enquanto salva, a tela mantém o estado confirmado e trava o toque.
+  const [hideAgeSaving, setHideAgeSaving] = useState(false);
+  const profileRef = useRef(profile);
+  profileRef.current = profile;
   // Moderação (denúncias) é ação de staff: painel retirado some com ela.
   const panelAccess = useAdminPanelAccess(profile.uid, Boolean(profile.isAdmin));
+  useBackClose(
+    panel === 'settings' || panel === 'visitors' || panel === 'calls' ||
+      panel === 'invite' || panel === 'feedback' || panel === 'cp',
+    closePanel,
+    BACK_PRIORITY.screen,
+    'painel-eu-inline',
+  );
+  useBackClose(
+    deleteOpen,
+    () => {
+      if (deleteBusy) return false;
+      if (deleteStep === 2) {
+        setDeleteStep(1);
+        return;
+      }
+      setDeleteOpen(false);
+      setPanel('settings');
+    },
+    BACK_PRIORITY.modal,
+    'excluir-conta',
+  );
+  useBackClose(logoutConfirm, () => setLogoutConfirm(false), BACK_PRIORITY.modal, 'confirmar-sair');
 
   const level = levelFromXp(profile.xp ?? 0);
   const wallet = loadWallet();
@@ -205,7 +235,7 @@ export default function EuTab({
   const backpackCount = Object.values(myAccessories.owned).reduce((n, ids) => n + ids.length, 0);
   const expiringCount = Object.entries(myAccessories.expires ?? {}).filter(([key, exp]) => {
     const category = key.split(':')[0];
-    return isTimedCategory(category) && exp - Date.now() <= 2 * 86_400_000;
+    return isTimedCategory(category) && (isExpiringSoon(exp) || exp <= Date.now());
   }).length;
   void refreshTick;
 
@@ -236,6 +266,14 @@ export default function EuTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshTick]);
 
+  // Posse do servidor relida ao abrir o Eu, para a contagem da
+  // mochila e o aviso "vencendo" não ficarem velhos (Mochila-Casa).
+  useEffect(() => {
+    void syncOwnedFromServer(profile.uid).then((res) => {
+      if (res.status === 'server') setRefreshTick((t) => t + 1);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.uid]);
 
 
   const openDeleteAccount = () => {
@@ -317,7 +355,7 @@ export default function EuTab({
       ? (profile.petEquipped?.[0] ?? myAccessories.equipped['pet'])
       : myAccessories.equipped[category];
     const item = id ? findAccessory(category, id) : null;
-    const exp = id && isTimedCategory(category) ? myAccessories.expires?.[`${category}:${id}`] : undefined;
+    const exp = id ? myAccessories.expires?.[`${category}:${id}`] : undefined;
     const days = exp ? Math.ceil((exp - Date.now()) / 86_400_000) : null;
     return {
       category,
@@ -422,6 +460,7 @@ export default function EuTab({
               {/* Selo real grande + rótulo da faixa (só UID 1–50). */}
               <StaffSealLarge uid={profile.uid} isAdmin={profile.isAdmin} className="mt-2" />
               <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-medium text-paper">
+                {profile.country && <CountryFlag country={profile.country} size={22} />}
                 <span>{[profile.country, myPetName ? `Pet ${myPetName}` : null].filter(Boolean).join(' · ')}</span>
               </p>
             </div>
@@ -777,16 +816,43 @@ export default function EuTab({
               </span>
             </button>
             <button
-              onClick={() => { const next = { ...profile, hideAge: !profile.hideAge }; onProfileChange(next); void syncProfile(next); }}
-              className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
+              disabled={hideAgeSaving}
+              aria-busy={hideAgeSaving}
+              onClick={() => {
+                if (hideAgeSaving) return;
+                const previousHideAge = profile.hideAge;
+                const next = { ...profile, hideAge: !profile.hideAge };
+                setHideAgeSaving(true);
+                // Sem otimismo: nada muda na tela (nem no perfil salvo)
+                // antes de a nuvem confirmar — "Oculta" sem confirmação
+                // era o bug B4. Falhou/sem rede: reverte o hideAge sobre
+                // o perfil mais recente e avisa, sem desfazer outras
+                // edições feitas enquanto salvava.
+                void syncProfile(next)
+                  .then((r) => {
+                    if (r.ok) {
+                      onProfileChange({ ...profileRef.current, hideAge: next.hideAge });
+                      showToast(next.hideAge ? 'Idade oculta para outros usuários.' : 'Idade visível para outros usuários.');
+                    } else {
+                      onProfileChange({ ...profileRef.current, hideAge: previousHideAge });
+                      showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.');
+                    }
+                  })
+                  .catch(() => {
+                    onProfileChange({ ...profileRef.current, hideAge: previousHideAge });
+                    showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.');
+                  })
+                  .finally(() => setHideAgeSaving(false));
+              }}
+              className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5 disabled:opacity-60"
             >
               <Icon name="shield" size={20} className="text-mist" />
               <span className="flex-1">
                 <span className="block font-medium text-paper">Mostrar minha idade no perfil</span>
-                <span className="block text-sm text-faint/70">{profile.hideAge ? 'Oculta para outros usuários' : 'Visível para outros usuários'}</span>
+                <span className="block text-sm text-faint/70">{hideAgeSaving ? 'Salvando na nuvem…' : profile.hideAge ? 'Oculta para outros usuários' : 'Visível para outros usuários'}</span>
               </span>
               <span className={`rounded-full px-3 py-1 text-xs font-semibold ${profile.hideAge ? 'bg-paper/10 text-faint' : 'bg-brand text-paper'}`}>
-                {profile.hideAge ? 'Oculta' : 'Visível'}
+                {hideAgeSaving ? 'Salvando…' : profile.hideAge ? 'Oculta' : 'Visível'}
               </span>
             </button>
             <button
@@ -1287,6 +1353,7 @@ export default function EuTab({
         <AccessoriesPanel
           profile={profile}
           onClose={() => { closePanel(); setRefreshTick((t) => t + 1); }}
+          onOpenShop={() => openPanelFrom('accessories', 'shop')}
         />
       )}
       {panel === 'avatar' && (

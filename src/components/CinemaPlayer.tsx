@@ -17,6 +17,10 @@ import { Icon } from './icons';
  * camada transparente impede o toque no vídeo de pausar localmente e
  * dessincronizar — quem pausa é só o controlador.
  */
+// Escolha de som do usuário sobrevive à remontagem (Cinema <-> mini
+// player) na mesma sessão — antes voltava a pedir "Ativar som".
+let cinemaSoundChoice = false;
+
 export default function CinemaPlayer({
   state,
   onInfo,
@@ -35,8 +39,8 @@ export default function CinemaPlayer({
   stateRef.current = state;
   const callbacksRef = useRef({ onInfo, onEnded, onError });
   callbacksRef.current = { onInfo, onEnded, onError };
-  const [soundOn, setSoundOn] = useState(false);
-  const soundRef = useRef(false);
+  const [soundOn, setSoundOn] = useState(cinemaSoundChoice);
+  const soundRef = useRef(cinemaSoundChoice);
 
   const command = (func: string, args: unknown[] = []) => {
     frameRef.current?.contentWindow?.postMessage(
@@ -71,6 +75,7 @@ export default function CinemaPlayer({
         // Só confirmamos "som ligado" quando o player diz que desmutou.
         if (raw.muted === false && !soundRef.current) {
           soundRef.current = true;
+          cinemaSoundChoice = true;
           setSoundOn(true);
         }
       }
@@ -116,7 +121,9 @@ export default function CinemaPlayer({
       const s = stateRef.current;
       const info = infoRef.current;
       const expected = expectedCinemaPosition(s, Date.now());
-      if (info.duration > 0 && expected <= info.duration && Math.abs(info.currentTime - expected) > 2.5) {
+      // Bufferizando (playerState 3): seek só piora em conexão lenta
+      // (pulava para frente repetidamente) — espera o vídeo voltar.
+      if (info.playerState !== 3 && info.duration > 0 && expected <= info.duration && Math.abs(info.currentTime - expected) > 2.5) {
         commandRef.current('seekTo', [expected, true]);
       }
       if (s.playing && (info.playerState === 2 || info.playerState === 5 || info.playerState === -1)) {
@@ -158,6 +165,16 @@ export default function CinemaPlayer({
     setFrozen({ videoId: state.videoId, src: buildSrc(state) });
   }
   const frozenSrc = frozen.src;
+  // Só YouTube, só ID válido: estado forjado com videoId fora do
+  // formato nunca vira iframe (V35, parte cliente).
+  if (!/^[A-Za-z0-9_-]{6,20}$/.test(state.videoId)) {
+    return (
+      <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-panel px-6 text-center">
+        <Icon name="play" size={36} className="text-paper/70" />
+        <p className="text-sm font-medium text-faint">Vídeo do Cinema indisponível.</p>
+      </div>
+    );
+  }
   return (
     <div className="relative">
       <iframe
@@ -177,6 +194,7 @@ export default function CinemaPlayer({
         <button
           onClick={() => {
             soundRef.current = true;
+            cinemaSoundChoice = true;
             setSoundOn(true);
             commandRef.current('unMute');
             commandRef.current('setVolume', [100]);

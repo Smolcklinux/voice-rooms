@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
@@ -78,9 +79,11 @@ export default function PrivacyPanel({
   profile: Profile;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'privacidade');
   const [marketing, setMarketing] = useState<MarketingConsent>(loadMarketingConsent);
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
+  const [exportError, setExportError] = useState('');
 
   const toggleMarketing = () => {
     const next: MarketingConsent = { granted: !marketing.granted, at: Date.now() };
@@ -89,10 +92,17 @@ export default function PrivacyPanel({
   };
 
   const exportData = async () => {
+    if (exporting) return;
     setExporting(true);
+    setExported(false);
+    setExportError('');
     try {
       await downloadMyData(profile.uid);
       setExported(true);
+    } catch {
+      // Falha visível: antes a promessa rejeitada sumia e o botão só
+      // voltava ao normal, parecendo que o arquivo tinha baixado.
+      setExportError('Não consegui gerar o arquivo agora. Confira sua conexão e tente de novo.');
     } finally {
       setExporting(false);
     }
@@ -118,8 +128,13 @@ export default function PrivacyPanel({
           {exporting ? 'Preparando arquivo…' : 'Baixar meus dados (JSON)'}
         </button>
         {exported && (
-          <p className="mt-2 text-center text-xs text-faint/70">
+          <p role="status" className="mt-2 text-center text-xs text-faint/70">
             Arquivo gerado neste aparelho. Ele contém seus dados pessoais — guarde com cuidado.
+          </p>
+        )}
+        {exportError && (
+          <p role="alert" className="mt-2 rounded-xl bg-red-500/15 px-3 py-2.5 text-center text-xs font-medium leading-relaxed text-red-200 ring-1 ring-red-400/40">
+            {exportError}
           </p>
         )}
         <p className="mt-2 text-xs leading-relaxed text-faint/70">

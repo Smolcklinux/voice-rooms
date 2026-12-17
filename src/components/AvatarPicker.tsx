@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useRef, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
@@ -21,6 +22,7 @@ export default function AvatarPicker({
   onProfileChange: (p: Profile) => void;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'avatar-picker');
   const [color, setColor] = useState(profile.color);
   const [photoUrl, setPhotoUrl] = useState<string | undefined>(profile.avatarUrl);
   const [preview, setPreview] = useState('');
@@ -108,40 +110,39 @@ export default function AvatarPicker({
           />
         </div>
 
-        <label className="mt-5 block text-xs font-medium text-faint/70">Foto do avatar</label>
+        <label className="mt-5 block text-xs font-medium text-faint/70">Foto do avatar · obrigatória</label>
+        <p className="mt-1 text-xs text-faint/60">
+          Troque pela galeria ou câmera. A foto atual continua valendo até salvar a nova — sem foto o perfil não fica.
+        </p>
         <div className="mt-2 flex gap-2">
-          <label
-            className={`flex flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95 ${
-              uploading ? 'pointer-events-none opacity-60' : ''
-            }`}
-          >
-            <Icon name="image" size={16} />
-            {uploading ? 'Enviando...' : 'Enviar foto'}
-            <input
-              type="file"
-              accept="image/*"
-              className="hidden"
-              disabled={uploading}
-              onChange={(e) => {
-                const f = e.target.files?.[0] ?? null;
-                // Limpa o input: sem isso, escolher a MESMA foto de novo
-                // (depois de um erro) não disparava nada e parecia travado.
-                e.target.value = '';
-                void pickPhoto(f);
-              }}
-            />
-          </label>
-          {photoUrl && (
-            <button
-              onClick={() => {
-                setPhotoUrl(undefined);
-                setPreview('');
-              }}
-              className="rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+          {([
+            { label: 'Galeria', icon: 'image' as const, capture: undefined },
+            { label: 'Câmera', icon: 'camera' as const, capture: 'environment' as const },
+          ]).map((src) => (
+            <label
+              key={src.label}
+              className={`flex min-h-[48px] flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95 ${
+                uploading ? 'pointer-events-none opacity-60' : ''
+              }`}
             >
-              Remover foto
-            </button>
-          )}
+              <Icon name={src.icon} size={16} />
+              {uploading ? 'Enviando...' : src.label}
+              <input
+                type="file"
+                accept="image/*"
+                capture={src.capture}
+                className="hidden"
+                disabled={uploading}
+                onChange={(e) => {
+                  const f = e.target.files?.[0] ?? null;
+                  // Limpa o input: sem isso, escolher a MESMA foto de novo
+                  // (depois de um erro) não disparava nada e parecia travado.
+                  e.target.value = '';
+                  void pickPhoto(f);
+                }}
+              />
+            </label>
+          ))}
         </div>
         {error && (
           <p role="alert" className="mt-3 rounded-xl bg-red-500/15 px-3 py-2.5 text-sm font-medium leading-relaxed text-red-200 ring-1 ring-red-400/40">
@@ -151,7 +152,7 @@ export default function AvatarPicker({
 
         <label className="mt-5 block text-xs font-medium text-faint/70">Selo com inicial</label>
         <p className="mt-1 text-xs text-faint/60">
-          A foto, quando houver, aparece no lugar do selo.
+          A foto aparece no lugar do selo.
         </p>
         <div className="mt-2 grid grid-cols-4 gap-2">
           {AVATAR_COLORS.map((c) => (
@@ -159,10 +160,11 @@ export default function AvatarPicker({
               key={c}
               onClick={() => setColor(c)}
               className={`flex h-16 items-center justify-center rounded-2xl text-2xl font-bold text-white ring-2 active:scale-95 ${
-                color === c && !photoUrl ? 'ring-paper' : 'ring-transparent'
+                color === c ? 'ring-paper' : 'ring-transparent'
               }`}
               style={{ background: c }}
-              aria-label={`Cor ${c}`}
+              aria-pressed={color === c}
+              aria-label={`Cor do selo ${c}${color === c ? ' (escolhida)' : ''}`}
             >
               {avatarInitial(profile.name)}
             </button>

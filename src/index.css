@@ -103,6 +103,59 @@ button:active {
   }
 }
 
+/* Chuva dos 6 pets oficiais atrás do cadastro (modelo aprovado por
+   Gabriel em 2026-12-16): teto de 14 elementos, só transform/opacity,
+   sem blur nem sombra animada — leve para o Redmi 15C. A camada é
+   aria-hidden e pointer-events:none (ver PetRain em registration.tsx);
+   teclado aberto, tela oculta e folha modal pausam via .pet-rain-paused. */
+.pet-rain {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.pet-rain img {
+  position: absolute;
+  top: -14%;
+  border-radius: 999px;
+  object-fit: cover;
+  opacity: 0;
+  animation-name: pet-rain-fall;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform, opacity;
+}
+.pet-rain-paused img {
+  animation-play-state: paused;
+}
+@keyframes pet-rain-fall {
+  0% {
+    transform: translate3d(calc(var(--rain-sway, 10px) * -1), -6vh, 0) rotate(-6deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: var(--rain-opacity, 0.45);
+  }
+  50% {
+    transform: translate3d(var(--rain-sway, 10px), 52vh, 0) rotate(5deg);
+    opacity: var(--rain-opacity, 0.45);
+  }
+  90% {
+    opacity: var(--rain-opacity, 0.45);
+  }
+  100% {
+    transform: translate3d(calc(var(--rain-sway, 10px) * -1), 112vh, 0) rotate(-4deg);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pet-rain img {
+    animation: none;
+    top: var(--rain-top, 10%);
+    opacity: calc(var(--rain-opacity, 0.45) * 0.55);
+  }
+}
+
 /* Senha da sala (4 dígitos): dígito entra com pop suave, erro treme
    leve uma vez, cadeado respira. Estrutura quieta, momento no gesto. */
 @keyframes room-pin-pop {
@@ -171,6 +224,22 @@ button:active {
 .speaking {
   animation: speaking-pulse 0.9s ease-out infinite;
   border-color: #eef1f6 !important;
+}
+
+/* Cadeira da sala falando: o halo de 12px do speaking-pulse cruzava
+   o vão entre cadeiras (8px em 360) e pousava na foto vizinha.
+   Escopo da cadeira: halo contido em 6px; quem carrega a leitura
+   (e a endorfina) é o anel de voz por volume, acima da moldura. */
+@keyframes speaking-pulse-seat {
+  0% {
+    box-shadow: 0 0 0 0 rgba(238, 241, 246, 0.55);
+  }
+  100% {
+    box-shadow: 0 0 0 6px rgba(238, 241, 246, 0);
+  }
+}
+.speaking-seat {
+  animation: speaking-pulse-seat 0.9s ease-out infinite;
 }
 
 /* Ondas sonoras ao redor da foto de quem está falando (sala só de voz). */
@@ -1079,6 +1148,125 @@ button:active {
   animation: frame-snow-fall 0.9s linear infinite;
 }
 
+/* Moldura Fallou Oficial (só UID 1): anel conic roxo/dourado girando
+   no ::before (atrás da foto, aparece no padding/por fora no fill) e
+   varrido de brilho no ::after, só na faixa do anel (máscara radial),
+   por cima da borda sem cobrir o rosto. Antes ela caía na classe de
+   fx frame-fx-selo e ficava sem anel nenhum. */
+.avatar-frame-oficial::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: conic-gradient(from 0deg, #7c3aed, #f59e0b, #a855f7, #fde68a, #7c3aed);
+  animation: frame-spin 3.5s linear infinite;
+}
+.avatar-frame-oficial::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: conic-gradient(from 0deg, transparent 0 78%, rgba(253, 224, 71, 0.9) 88%, transparent 96%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: frame-spin 3.5s ease-in-out infinite;
+}
+
+/* Cadeira da sala (AvatarBadge fill, Gabriel 2026-12-16): a foto
+   preenche a cadeira inteira e a moldura encaixa por fora dela,
+   furo exatamente na borda da foto (rodada 2). Sem o padding de
+   3px a foto não encolhe ao vestir moldura; o anel CSS
+   (::before/::after) vai para inset -3px, fora da foto. Escopo
+   só da cadeira: .avatar-frame global e as outras telas não mudam. */
+.avatar-frame-fill {
+  padding: 0;
+}
+/* Na cadeira o respiro da arte pintada é só opacity: o scale de
+   1,03 do constelacao-brilho desencaixaria o furo da borda da
+   foto e somaria ~2px de vazamento no pico. Fora da cadeira a
+   animação continua como estava. */
+.avatar-frame-fill > .avatar-frame-img {
+  animation: constelacao-brilho-fill 2.6s ease-in-out infinite;
+}
+@keyframes constelacao-brilho-fill {
+  0%, 100% { opacity: 0.92; }
+  50% { opacity: 1; }
+}
+/* Foto da cadeira do Cinema no mesmo diâmetro da cadeira comum
+   (rodada 2): 74px fixos, centrada no card 2x2 — a coluna do
+   Cinema (150px em 360, 165px em 390) comporta foto + ornamento
+   inteiro sem tocar a foto vizinha. */
+.cinema-seat-photo {
+  width: 74px;
+}
+.avatar-frame-fill.avatar-frame-fofo::before,
+.avatar-frame-fill.avatar-frame-ouro::before,
+.avatar-frame-fill.avatar-frame-neon::before,
+.avatar-frame-fill.avatar-frame-rainbow::before,
+.avatar-frame-fill.avatar-frame-natal::before,
+.avatar-frame-fill.avatar-frame-oficial::before,
+.avatar-frame-fill.avatar-frame-neon::after,
+.avatar-frame-fill.avatar-frame-oficial::after {
+  inset: -3px;
+}
+/* Natal na cadeira: o overflow hidden do wrapper cortaria o anel de
+   fora; aberto, a neve precisa do próprio recorte redondo. A camada
+   fica parada (inset 0, raio cheio) e quem desce é o padrão de fundo
+   — caixa de 76px, repintura mínima, só nas cadeiras com Natal. */
+.avatar-frame-fill.avatar-frame-natal {
+  overflow: visible;
+}
+/* Neve recortada na faixa do anel (máscara radial, como o varrido
+   da Oficial): floco sobre o aro, nunca sobre o rosto. inset -3px
+   alinha a faixa com o anel de fora da foto. */
+.avatar-frame-fill.avatar-frame-natal::after {
+  inset: -3px;
+  border-radius: 9999px;
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 4px), #000 calc(100% - 3px));
+  animation: frame-snow-fall-fill 0.9s linear infinite;
+}
+/* Fofa na cadeira: o pulso escala só o anel (::before), a foto fica
+   fixa no tamanho da cadeira (antes o wrapper inteiro pulsava
+   76→78,3px e desalinhava da grade/mute). Keyframes combinados de
+   8s (mmc do giro de 4s com a batida de 1,6s): o anel continua
+   girando enquanto bate, sem uma animação apagar a outra. */
+.avatar-frame-fill.avatar-frame-fofo {
+  animation: none;
+}
+.avatar-frame-fill.avatar-frame-fofo::before {
+  animation: fofo-ring-beat-fill 8s linear infinite;
+}
+@keyframes fofo-ring-beat-fill {
+  0% { transform: rotate(0deg) scale(1); }
+  5% { transform: rotate(36deg) scale(1.03); }
+  9% { transform: rotate(64.8deg) scale(0.99); }
+  12% { transform: rotate(86.4deg) scale(1.02); }
+  20% { transform: rotate(144deg) scale(1); }
+  25% { transform: rotate(180deg) scale(1.03); }
+  29% { transform: rotate(208.8deg) scale(0.99); }
+  32% { transform: rotate(230.4deg) scale(1.02); }
+  40% { transform: rotate(288deg) scale(1); }
+  45% { transform: rotate(324deg) scale(1.03); }
+  49% { transform: rotate(352.8deg) scale(0.99); }
+  52% { transform: rotate(374.4deg) scale(1.02); }
+  60% { transform: rotate(432deg) scale(1); }
+  65% { transform: rotate(468deg) scale(1.03); }
+  69% { transform: rotate(496.8deg) scale(0.99); }
+  72% { transform: rotate(518.4deg) scale(1.02); }
+  80% { transform: rotate(576deg) scale(1); }
+  85% { transform: rotate(612deg) scale(1.03); }
+  89% { transform: rotate(640.8deg) scale(0.99); }
+  92% { transform: rotate(662.4deg) scale(1.02); }
+  100% { transform: rotate(720deg) scale(1); }
+}
+@keyframes frame-snow-fall-fill {
+  from { background-position: 0 0; }
+  to { background-position: 0 26px; }
+}
+
 /* Moldura animada por cima da foto: um pouco maior que
    o avatar, para o anel abraçar a foto e as asas/estrelas passarem por
    fora dela. O seletor com `>` ganha do `.avatar-frame > *` (que deixa
@@ -1298,6 +1486,10 @@ button {
   .avatar-frame-natal::before,
   .avatar-frame-rainbow::before,
   .avatar-frame-natal::after,
+  .avatar-frame-oficial::before,
+  .avatar-frame-oficial::after,
+  .avatar-frame-fill.avatar-frame-natal::after,
+  .avatar-frame-fill.avatar-frame-fofo::before,
   .avatar-frame-svg-anim,
   .avatar-frame-svg-anim *,
   .avatar-frame > .avatar-frame-img,

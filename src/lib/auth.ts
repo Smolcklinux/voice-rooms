@@ -24,8 +24,11 @@ import { ageFromBirthDate } from './personality';
  * com a senha armazenada apenas como hash SHA-256 com salt (nunca em texto
  * claro). Login com Google REAL via OAuth do Supabase (quando configurado):
  * o botão Google redireciona para o Google e volta com a sessão; o nome e
- * a foto vêm do Google. O login com Apple continua local — o OAuth da Apple
- * exige conta paga de desenvolvedor e não está nesta versão.
+ * a foto vêm do Google. O botão Apple SAIU das telas (Gabriel,
+ * 2026-12-16): não existe login Apple de verdade e a conta antiga
+ * só-local era um toque para entrar na conta anterior (V06). Quem já
+ * tem conta Apple neste aparelho vincula um e-mail mantendo o UID
+ * (linkLegacyAppleAccount); Apple só volta com OAuth real.
  *
  * Com o Supabase configurado (ver src/lib/db.ts), o UID passa a ser alocado
  * no servidor (rpc next_user_uid) e o perfil é espelhado na tabela profiles
@@ -33,7 +36,7 @@ import { ageFromBirthDate } from './personality';
  */
 
 export interface LocalAccount {
-  uid: string; // UID numérico (8 dígitos; 1–50 reservados p/ admins)
+  uid: string; // UID numérico (comum a partir de 100000; 1–50 reservados p/ admins)
   email: string; // vazio p/ contas sociais locais
   passwordHash: string; // '' p/ contas sociais locais
   salt: string;
@@ -77,7 +80,9 @@ export function authErrorMessage(e: unknown): string {
   return 'Não consegui concluir agora. Confira a conexão e tente de novo.';
 }
 
-const FIRST_USER_UID = 10000000;
+/** Piso do UID comum (reset aprovado por Gabriel em 2026-12-16):
+ * comum a partir de 100000; 1–50 reservados p/ admins (Gabriel = 1). */
+export const FIRST_USER_UID = 100000;
 const ADMIN_UID_MIN = 1;
 const ADMIN_UID_MAX = 50;
 
@@ -804,6 +809,14 @@ export async function createSocialAccount(
   provider: AuthProvider,
   profile: Omit<Profile, 'uid' | 'provider'>,
 ): Promise<LocalAccount> {
+  // Apple não cria mais conta (botão fora das telas, V06): defesa em
+  // profundidade para nenhum caminho voltar a fabricar conta sem prova.
+  if (provider === 'apple') {
+    throw new AuthFlowError(
+      'not-configured',
+      'O login com Apple não está disponível. Entre com Google ou e-mail.',
+    );
+  }
   // Login social local: sem OAuth real, o provedor é apenas registrado no perfil.
   const onlineUid = await allocateUidOnline(false, '');
   const uid = onlineUid ?? allocateUid(false);
@@ -821,6 +834,118 @@ export async function createSocialAccount(
   saveAccounts([...listAccounts(), account]);
   mirrorTermsAcceptance(account);
   return syncAccountToCloud(account);
+}
+
+/** Conta Apple antiga (só neste aparelho, sem prova) aguardando vínculo. */
+export function findLegacyAppleAccount(): LocalAccount | undefined {
+  return listAccounts().find((a) => a.provider === 'apple');
+}
+
+/**
+ * Vincula a conta Apple antiga a um e-mail + senha de verdade,
+ * MANTENDO o mesmo UID e perfil (V06, lote 1). A conta local só vira
+ * conta de e-mail depois que a sessão Auth existe (ou que o cadastro
+ * no Auth foi criado aguardando confirmação): e-mail de outra pessoa
+ * ou senha errada não trancam o dono fora da conta antiga.
+ * E-mail que já pertence a outro UID (local ou nuvem) é recusado —
+ * vínculo nunca funde duas contas.
+ */
+export async function linkLegacyAppleAccount(
+  email: string,
+  password: string,
+): Promise<LocalAccount> {
+  const norm = email.trim().toLowerCase();
+  if (norm === ADMIN_EMAIL) {
+    throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
+  }
+  if (!password || password.length < 6) {
+    throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
+  }
+  const legacy = findLegacyAppleAccount();
+  if (!legacy) {
+    throw new AuthFlowError('not-configured', 'Não há conta antiga neste aparelho para vincular.');
+  }
+  const localByEmail = findAccountByEmail(norm);
+  if (localByEmail && localByEmail.uid !== legacy.uid) {
+    throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+  }
+  const sb = getSupabase();
+  if (!sb) {
+    throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
+  }
+  const cloudOwner = await getProfileByEmail(norm).catch(() => null);
+  if (cloudOwner && cloudOwner.uid !== legacy.uid) {
+    throw new AuthFlowError('email-already-registered', AUTH_MESSAGES['email-already-registered']);
+  }
+  // Prova primeiro: entra no Auth com a senha escolhida ou cria o
+  // usuário Auth. Sem sessão e sem cadastro novo, nada muda localmente.
+  let sessionReady = false;
+  let confirmationPending = false;
+  try {
+    const signIn = await sb.auth.signInWithPassword({ email: norm, password });
+    if (signIn.data.session) {
+      sessionReady = true;
+    } else {
+      const code = classifyAuthError(signIn.error?.message ?? '');
+      if (code === 'email-confirmation-required') {
+        // Usuário Auth existe aguardando confirmação: pode ser o
+        // vínculo começado antes — segue e pede a confirmação.
+        confirmationPending = true;
+      } else if (code === 'network' && !/invalid/.test((signIn.error?.message ?? '').toLowerCase())) {
+        throw new AuthFlowError('network', AUTH_MESSAGES.network);
+      } else {
+        const signUp = await sb.auth.signUp({ email: norm, password });
+        if (signUp.error) {
+          const upCode = classifyAuthError(signUp.error.message);
+          const shown = upCode === 'email-already-registered' ? 'wrong-password' : upCode;
+          throw new AuthFlowError(shown, AUTH_MESSAGES[shown]);
+        }
+        if (signUp.data.session) {
+          sessionReady = true;
+        } else if ((signUp.data.user?.identities ?? []).length === 0) {
+          // E-mail já existe no Auth com outra senha.
+          throw new AuthFlowError('wrong-password', AUTH_MESSAGES['wrong-password']);
+        } else {
+          confirmationPending = true;
+        }
+      }
+    }
+  } catch (e) {
+    if (e instanceof AuthFlowError) throw e;
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  // Agora sim: a MESMA conta (mesmo UID) vira conta de e-mail.
+  const salt = newSalt();
+  const next: LocalAccount = {
+    ...legacy,
+    email: norm,
+    passwordHash: await hashPassword(password, salt),
+    salt,
+    provider: 'email',
+    profile: { ...legacy.profile, uid: legacy.uid, provider: 'email', email: norm },
+  };
+  saveAccounts(listAccounts().map((a) => (a.uid === legacy.uid ? next : a)));
+  const synced = await syncAccountToCloud(next);
+  if (synced.uid !== legacy.uid) {
+    // Colisão de UID na nuvem trocaria o UID: desfaz o vínculo local
+    // em vez de perder a identidade da conta antiga em silêncio.
+    saveAccounts(listAccounts().map((a) => (a.uid === synced.uid ? legacy : a)));
+    throw new AuthFlowError(
+      'link-failed',
+      'Não consegui vincular mantendo seu ID. Sua conta antiga continua neste aparelho; tente de novo ou avise o suporte.',
+    );
+  }
+  if (confirmationPending) {
+    throw new AuthFlowError(
+      'email-confirmation-required',
+      'Conta vinculada ao seu e-mail. Confirme pelo link que enviamos e depois entre com e-mail e senha — seu ID continua o mesmo.',
+    );
+  }
+  if (sessionReady) {
+    const linked = await linkAuthIdDetailed(legacy.uid);
+    if (!linked.ok && linked.code !== 'not-configured') synced.authWarning = linked.message;
+  }
+  return synced;
 }
 
 /**
@@ -911,6 +1036,9 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     birthDate: account.profile.birthDate,
     country: account.profile.country,
     hideAge: account.profile.hideAge,
+    // register_profile (061) só completa o cadastro com os termos;
+    // sem a versão aceita a conta nasce rascunho no servidor novo.
+    termsVersion: account.termsVersion,
   });
   if (!ensured) {
     // ensureProfile não finge mais sucesso: null com nuvem configurada
@@ -1118,12 +1246,26 @@ export async function signInWithGoogle(): Promise<
  * Google) e transforma o usuário do Google num perfil do app.
  *
  * - Nome e foto vêm do user_metadata do Google (a foto vai para avatarUrl).
- * - O UID continua numérico de 8 dígitos: reutiliza o UID do perfil que já
+ * - O UID continua numérico (comum a partir de 100000): reutiliza o UID do perfil que já
  *   existir na nuvem para este e-mail; se for conta nova, aloca via rpc
  *   next_user_uid() (admin 1–50; Gabriel = 1) e espelha o perfil na tabela
  *   profiles, corrigindo colisão de UID como nas contas de e-mail.
  * - Sem sessão ou sem Supabase, devolve null e o app segue o fluxo normal.
  */
+/**
+ * Lápide local de foto removida (B5, integração lote 4): foto que a
+ * pessoa removeu não volta pela foto automática do Google ao reabrir.
+ * Import dinâmico porque profile.ts importa auth.ts (sem ciclo).
+ */
+async function photoRemovedLocally(uid: string): Promise<boolean> {
+  try {
+    const { isPhotoRemovedLocally } = await import('./profile');
+    return isPhotoRemovedLocally(uid);
+  } catch {
+    return false;
+  }
+}
+
 export async function loadGoogleSessionProfile(): Promise<Profile | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -1171,7 +1313,9 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     // do ack deste aparelho: o ack só registra que a foto local foi
     // limpa, e era ele que liberava a foto automática do Google de
     // voltar no login seguinte. Foto nova só pela escolha da pessoa.
-    const photoRemoved = isPhotoRemovalActive(await getPhotoRemovalStatus(uid));
+    const photoRemoved =
+      isPhotoRemovalActive(await getPhotoRemovalStatus(uid)) ||
+      (await photoRemovedLocally(uid));
     if (photoRemoved) avatarUrl = undefined;
     const color = account?.profile.color ?? AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     if (account) {
@@ -1306,6 +1450,11 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
     if (isPhotoRemovalActive(await getPhotoRemovalStatus(profile.uid))) {
       return null;
     }
+    // B5: remoção feita pela própria pessoa (lápide local) também
+    // barra a readocão da foto do Google/nuvem ao reabrir.
+    if (await photoRemovedLocally(profile.uid)) {
+      return null;
+    }
     let photo: string | undefined;
     const { data, error } = await sb.auth.getSession();
     if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
@@ -1351,8 +1500,15 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
   }
 }
 
-/** Encerra a sessão do Supabase (logout do Google) — best-effort. */
+/** Encerra a sessão do Supabase (logout do Google) — best-effort.
+ * As chaves sb-* saem de forma síncrona antes e depois: sem rede, o
+ * token antigo não fica no aparelho esperando relogar sozinho (V16).
+ * A limpeza final só apaga o que continua igual ao retrato de antes:
+ * login novo feito enquanto o signOut voava escreve chaves novas, e
+ * apagá-las por baixo derrubava a sessão recém-criada. */
 export async function signOutFromCloud(): Promise<void> {
+  const before = snapshotSupabaseTokenKeys();
+  clearSupabaseTokenKeys();
   const sb = getSupabase();
   if (!sb) return;
   try {
@@ -1360,6 +1516,54 @@ export async function signOutFromCloud(): Promise<void> {
     if (error) console.warn('[Fallou] signOut da nuvem falhou:', error.message);
   } catch (e) {
     console.warn('[Fallou] signOut da nuvem falhou:', e instanceof Error ? e.message : e);
+  } finally {
+    clearSupabaseTokenKeysIfUnchanged(before);
+  }
+}
+
+/* -------- logout intencional: sair é sair (V16) -------- */
+
+const INTENTIONAL_LOGOUT_KEY = 'fallou.intentionalLogout.v1';
+
+/** Marca que a pessoa saiu de propósito: boot/tela de acesso não
+ * restauram sessão antiga até um login explícito novo. */
+export function hasIntentionalLogout(): boolean {
+  try {
+    return Boolean(localStorage.getItem(INTENTIONAL_LOGOUT_KEY));
+  } catch {
+    return false;
+  }
+}
+
+export function clearIntentionalLogout(): void {
+  try {
+    localStorage.removeItem(INTENTIONAL_LOGOUT_KEY);
+  } catch { /* ignora */ }
+}
+
+/**
+ * Logout de verdade, síncrono no que importa: marca a intenção,
+ * apaga a sessão local e TODAS as chaves sb-* na hora (antes de a
+ * tela de acesso aparecer) e só então avisa o servidor, com prazo
+ * curto. Fechar/reabrir sem rede cai na tela de acesso.
+ */
+export function logoutEverywhere(): void {
+  try {
+    localStorage.setItem(INTENTIONAL_LOGOUT_KEY, new Date().toISOString());
+  } catch { /* ignora */ }
+  clearSession();
+  // Retrato das chaves da sessão que está saindo: a limpeza do finally
+  // (até 3 s depois) só apaga chave que continuar com o MESMO valor.
+  // Login novo nesse intervalo escreve valores novos — ou chave que
+  // nem existia — e não perde a sessão recém-criada por baixo.
+  const before = snapshotSupabaseTokenKeys();
+  clearSupabaseTokenKeys();
+  const sb = getSupabase();
+  if (sb) {
+    void Promise.race([
+      sb.auth.signOut().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, 3000)),
+    ]).finally(() => clearSupabaseTokenKeysIfUnchanged(before));
   }
 }
 
@@ -1370,6 +1574,8 @@ export function getSessionUid(): string | null {
 }
 
 export function setSession(uid: string): void {
+  // Login explícito encerra o estado de logout intencional.
+  clearIntentionalLogout();
   store.setString(KEYS.session, uid);
 }
 
@@ -1378,11 +1584,13 @@ export function clearSession(): void {
 }
 
 /** Perfil da sessão atual (null = ninguém logado). */
-export const SESSION_VERSION = 4;
+export const SESSION_VERSION = 5;
 
-/** Atualização 2026-12-13: desconecta todos uma vez para forçar o registro
- * novo. Sessão antiga é encerrada e contas locais antigas são limpas;
- * a versão gravada garante que não desloga em loop após registrar de novo. */
+/** Reset completo aprovado por Gabriel em 2026-12-16 (versão 5; a 4 foi o
+ * reset de 2026-12-13): desconecta todos uma vez para forçar o registro
+ * novo, com UID comum a partir de 100000. Sessão antiga é encerrada e
+ * contas locais antigas são limpas; a versão gravada garante que não
+ * desloga em loop após registrar de novo. */
 /** Apaga o token de sessão do Supabase guardado no aparelho (chaves
  * `sb-...-auth-token`). Sem isto, o `signOut()` assíncrono podia perder a
  * corrida com a abertura do app: `loadGoogleSessionProfile` lia o token
@@ -1393,6 +1601,34 @@ function clearSupabaseTokenKeys(): void {
   for (const key of Object.keys(localStorage)) {
     if (key.startsWith('sb-')) localStorage.removeItem(key);
   }
+}
+
+/** Retrato (chave → valor) das chaves sb-* num instante. */
+function snapshotSupabaseTokenKeys(): Map<string, string | null> {
+  const snap = new Map<string, string | null>();
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith('sb-')) snap.set(key, localStorage.getItem(key));
+    }
+  } catch { /* sem storage, retrato vazio */ }
+  return snap;
+}
+
+/**
+ * Limpeza tardia do signOut: apaga só a chave sb-* que ainda tiver o
+ * valor do retrato (a sessão antiga reescrita pelo cliente durante o
+ * signOut). Valor diferente — ou chave que não existia no retrato —
+ * é sessão de login novo feito no intervalo e fica intacta.
+ */
+function clearSupabaseTokenKeysIfUnchanged(before: Map<string, string | null>): void {
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith('sb-')) continue;
+      if (before.has(key) && before.get(key) === localStorage.getItem(key)) {
+        localStorage.removeItem(key);
+      }
+    }
+  } catch { /* sem storage, nada a limpar */ }
 }
 
 export function enforceSessionVersion(): void {

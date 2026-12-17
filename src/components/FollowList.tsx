@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile } from '../lib/types';
 import type { Contact } from '../lib/social';
@@ -31,7 +32,7 @@ const TABS: { id: Tab; label: string }[] = [
  * Amigos / Seguindo / Seguidores (Parte 3 — prioridade).
  *
  * - 3 abas com contadores reais (das relações).
- * - Busca única "Buscar por nome ou UID": digitar nome ou os 8 dígitos do UID
+ * - Busca única "Buscar por nome ou UID": digitar nome ou o UID
  *   encontra usuários reais — do Supabase (tabela profiles) quando
  *   configurado, ou dos contatos conhecidos neste aparelho quando não.
  *   Nunca inventa usuários: sem resultado, estado vazio honesto.
@@ -39,6 +40,7 @@ const TABS: { id: Tab; label: string }[] = [
  * - Tocar numa pessoa abre o perfil dela (UserProfile).
  */
 export default function FollowList({ me, onClose }: { me: Profile; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'seguir-seguidores');
   const [tab, setTab] = useState<Tab>('following');
   const [follows, setFollows] = useState<FollowState>(() => loadFollows());
   const [query, setQuery] = useState('');
@@ -47,6 +49,8 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
   const [selected, setSelected] = useState<Contact | null>(null);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const queryRef = useRef('');
+  const [searchError, setSearchError] = useState(false);
+  const [toggling, setToggling] = useState<string | null>(null);
 
   useEffect(() => {
     void refreshFollowsFromCloud(me.uid).then((next) => {
@@ -68,11 +72,18 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
       return;
     }
     setSearching(true);
+    setSearchError(false);
     const t = window.setTimeout(() => {
       void searchUsers(q, me.uid).then((list) => {
         if (queryRef.current !== q) return;
         setResults(list);
-        setSearching(false);
+      }).catch(() => {
+        // Sem catch, uma rejeição prendia a tela em "Buscando..." (S16).
+        if (queryRef.current !== q) return;
+        setResults([]);
+        setSearchError(true);
+      }).finally(() => {
+        if (queryRef.current === q) setSearching(false);
       });
     }, 350);
     return () => window.clearTimeout(t);
@@ -91,6 +102,9 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
   const shown = showingSearch ? results ?? [] : list;
 
   const toggleFollow = async (c: Contact) => {
+    if (toggling) return; // toque duplo não segue→des-segue nem repete push
+    setToggling(c.uid);
+    try {
     if (isFollowing(c.uid)) {
       await unfollowUser(c.uid, me.uid);
     } else {
@@ -99,15 +113,19 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
     setFollows(loadFollows());
     void getFollowCounts(me.uid, me.uid).then((n) => {
       if (n) setCounts(n);
-    });
+    }).catch(() => undefined);
+    } finally { setToggling(null); }
   };
 
+  // Título bate com a lista mostrada (a contagem da nuvem pode incluir
+  // bloqueado que some da lista — S16). counts segue só como reserva.
   const title =
     tab === 'friends'
       ? `Amigos · ${friends.length}`
       : tab === 'following'
-        ? `Seguindo · ${counts?.following ?? follows.following.length}`
-        : `Seguidores · ${counts?.followers ?? follows.followers.length}`;
+        ? `Seguindo · ${follows.following.length}`
+        : `Seguidores · ${follows.followers.length}`;
+  void counts;
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
@@ -164,8 +182,9 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
           <div className="py-12 text-center">
             <p className="text-base font-semibold text-paper">Ninguém encontrado</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Não achei nenhum usuário com esse nome ou UID. Confira os dígitos e tente de novo —
-              a busca só encontra pessoas reais do app.
+              {searchError
+                ? 'A busca falhou agora (rede). Isso não quer dizer que a pessoa não existe — tente de novo.'
+                : 'Não achei nenhum usuário com esse nome ou UID. Confira os dígitos e tente de novo — a busca só encontra pessoas reais do app.'}
             </p>
           </div>
         )}
@@ -189,7 +208,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
         {shown.map((c) => {
           const following = isFollowing(c.uid);
           const follower = isFollower(c.uid);
-          const level = levelFromXp(c.xp ?? 0);
+          const level = c.xp == null ? null : levelFromXp(c.xp); // sem xp não inventa Nível 1
           const remark = getRemark(c.uid);
           return (
             <div
@@ -208,7 +227,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
                     <AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={14} />
                   </span>
                   <span className="block text-xs text-faint/70">
-                    {remark ? `${c.name} • ` : ''}UID {c.uid} • Nível {level.level}
+                    {remark ? `${c.name} • ` : ''}UID {c.uid}{level ? ` • Nível ${level.level}` : ''}
                     {follower && following ? ' • Amigos' : follower ? ' • Segue você' : ''}
                   </span>
                 </span>
@@ -216,7 +235,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
               <span className="flex shrink-0 items-center gap-1.5">
                 {tab === 'followers' && !following ? (
                   <button
-                    onClick={() => void toggleFollow(c)}
+                    onClick={() => void toggleFollow(c)} disabled={toggling === c.uid}
                     data-testid={`follow-btn-${c.uid}`}
                     className="rounded-full bg-brand px-3 py-2 text-xs font-semibold text-paper active:scale-95"
                   >
@@ -224,7 +243,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
                   </button>
                 ) : (
                   <button
-                    onClick={() => void toggleFollow(c)}
+                    onClick={() => void toggleFollow(c)} disabled={toggling === c.uid}
                     data-testid={`follow-btn-${c.uid}`}
                     className={`rounded-full px-3 py-2 text-xs font-medium ring-1 active:scale-95 ${
                       following

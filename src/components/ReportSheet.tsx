@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import { REPORT_REASONS, submitReport, type ReportReason } from '../lib/reports';
 import { Icon } from './icons';
@@ -24,15 +25,16 @@ export default function ReportSheet({
   onClose: () => void;
   onSubmitted?: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.modal, 'denuncia');
   const [reason, setReason] = useState<ReportReason>('spam');
   const [details, setDetails] = useState('');
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<'synced' | 'local' | null>(null);
+  const [sent, setSent] = useState<'synced' | 'local' | 'duplicate' | null>(null);
 
   const send = async () => {
     if (sending || sent) return;
     setSending(true);
-    const { synced } = await submitReport({
+    const { synced, duplicate } = await submitReport({
       reporterUid,
       targetUid,
       targetType,
@@ -41,7 +43,7 @@ export default function ReportSheet({
       details,
     });
     setSending(false);
-    setSent(synced ? 'synced' : 'local');
+    setSent(duplicate ? 'duplicate' : synced ? 'synced' : 'local');
     onSubmitted?.();
   };
 
@@ -66,10 +68,12 @@ export default function ReportSheet({
           <div className="mt-4">
             <p className="flex items-center gap-2 text-sm font-medium text-paper">
               <Icon name="check" size={18} className="text-mist" />
-              Denúncia enviada.
+              {sent === 'duplicate' ? 'Você já denunciou este caso.' : 'Denúncia enviada.'}
             </p>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
-              {sent === 'synced'
+              {sent === 'duplicate'
+                ? 'Sua denúncia das últimas 24 horas já está registrada — não criamos outra igual. Nossa equipe vai analisar.'
+                : sent === 'synced'
                 ? 'Nossa equipe vai analisar e tomar as medidas necessárias.'
                 : 'Ela ficou guardada só neste aparelho (a Moderação ainda não a vê). Na próxima denúncia, com a nuvem disponível, tentamos enviar as pendentes de novo.'}
             </p>

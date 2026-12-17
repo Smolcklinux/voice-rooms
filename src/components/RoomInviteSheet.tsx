@@ -4,6 +4,7 @@
  * dentro do app e por push, e ele entra direto na sala. Sem Supabase,
  * a folha oferece copiar o link da sala (comportamento antigo).
  */
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
 import type { Contact } from '../lib/social';
@@ -23,12 +24,15 @@ export default function RoomInviteSheet({
   profile: Profile;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'convidar-sala');
   const [friends, setFriends] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [invited, setInvited] = useState<Set<string>>(new Set());
   const [copied, setCopied] = useState(false);
   const [noCloud, setNoCloud] = useState(false);
   const [inviteError, setInviteError] = useState(false);
+  const [sending, setSending] = useState<Set<string>>(new Set());
+  const [copyError, setCopyError] = useState(false);
 
   useEffect(() => {
     let alive = true;
@@ -64,16 +68,28 @@ export default function RoomInviteSheet({
     try {
       await navigator.clipboard.writeText(`Entre na sala ${roomName} no Fallou Chat Voice! Código: ${roomCode} — ${link}`);
       setCopied(true);
+      setCopyError(false);
       window.setTimeout(() => setCopied(false), 2500);
     } catch {
-      // sem acesso à área de transferência: mostra o código na folha
+      // Sem acesso à área de transferência: avisa (antes falhava em
+      // silêncio) e o código continua visível na folha para copiar na mão.
       setCopied(false);
+      setCopyError(true);
     }
   };
 
   const inviteFriend = async (friend: Contact) => {
+    // Toque duplo mandava push duplicado (a linha já era deduplicada).
+    if (sending.has(friend.uid) || invited.has(friend.uid)) return;
+    setSending((cur) => new Set(cur).add(friend.uid));
     setInviteError(false);
-    const invite = await sendRoomInvite(roomCode, roomName, profile.uid, profile.name, friend.uid);
+    const invite = await sendRoomInvite(roomCode, roomName, profile.uid, profile.name, friend.uid)
+      .catch(() => null)
+      .finally(() => setSending((cur) => {
+        const next = new Set(cur);
+        next.delete(friend.uid);
+        return next;
+      }));
     if (invite) {
       setInvited((cur) => new Set(cur).add(friend.uid));
       // Push (item 10): o toque na notificação abre a sala direto.
@@ -121,6 +137,11 @@ export default function RoomInviteSheet({
           {copied ? 'Link copiado!' : 'Copiar link da sala'}
         </button>
         <p className="mt-2 text-center text-xs text-faint/50">Código da sala: {roomCode}</p>
+        {copyError && (
+          <p role="alert" className="mt-2 text-center text-xs font-medium text-red-300">
+            Não consegui copiar automaticamente. Copie o código da sala acima na mão.
+          </p>
+        )}
 
         {noCloud && (
           <p className="mt-3 rounded-xl bg-paper/5 px-3 py-2 text-center text-xs text-faint/70 ring-1 ring-paper/10">
@@ -153,14 +174,14 @@ export default function RoomInviteSheet({
                   </span>
                   <button
                     onClick={() => void inviteFriend(f)}
-                    disabled={wasInvited}
+                    disabled={wasInvited || sending.has(f.uid)}
                     className={`shrink-0 rounded-full px-4 py-2 text-xs font-medium active:scale-95 ${
                       wasInvited
                         ? 'bg-paper/10 text-mist ring-1 ring-paper/20'
                         : 'bg-brand text-paper'
                     }`}
                   >
-                    {wasInvited ? 'Convidado' : 'Convidar'}
+                    {wasInvited ? 'Convidado' : sending.has(f.uid) ? 'Convidando...' : 'Convidar'}
                   </button>
                 </li>
               );

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Contact } from '../lib/social';
 import {
   deleteAllMyDMs,
@@ -225,6 +226,7 @@ export default function Mensagem({
   const [unread, setUnreadState] = useState<Record<string, number>>(() => loadUnread());
   // Excluir todas as conversas (DMs): confirmação antes de apagar.
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  useBackClose(showDeleteConfirm, () => setShowDeleteConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversas');
   const [deleting, setDeleting] = useState(false);
   // Seguir/deixar de seguir dentro do perfil aberto daqui precisa
   // atualizar as listas (antes elas só recarregavam ao trocar de aba).
@@ -232,6 +234,15 @@ export default function Mensagem({
   const online = useOnline();
   const [toast, showToast] = useToast();
   const family = loadFamily();
+  // Exclusão que a nuvem recusou (S5): o social anuncia, a tela
+  // avisa — nunca fechar modal/conversa como se tivesse excluído.
+  useEffect(() => {
+    const onFailed = () =>
+      showToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+    window.addEventListener('fallou:dm-delete-failed', onFailed);
+    return () => window.removeEventListener('fallou:dm-delete-failed', onFailed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -402,12 +413,9 @@ export default function Mensagem({
     } finally {
       setDeleting(false);
     }
-    // Sem confirmação da nuvem: modal fica aberto e o toast explica
-    // — nada some fingindo exclusão.
-    if (!ok) {
-      showToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
-      return;
-    }
+    // Sem confirmação da nuvem (S5): modal fica aberto e o toast do
+    // evento fallou:dm-delete-failed explica — nada some fingindo.
+    if (!ok) return;
     setOpen(null);
     setShowDeleteConfirm(false);
     // Recarrega a lista: as DMs somem; salas e avisos ficam.
@@ -852,8 +860,18 @@ function ThreadView({
   const [peerBlocked, setPeerBlocked] = useState(() => thread.kind === 'dm' && thread.contact ? isDmPeerBlocked(thread.contact.uid) : false);
   const [dmNotice, setDmNotice] = useState('');
   const [ownerCardDismissed, setOwnerCardDismissed] = useState(false);
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'conversa');
+  useBackClose(showStickers, () => setShowStickers(false), BACK_PRIORITY.sheet, 'figurinhas');
+  useBackClose(showDeleteOneConfirm, () => setShowDeleteOneConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversa');
   const [deletingOne, setDeletingOne] = useState(false);
   const [deleteToast, showDeleteToast] = useToast();
+  useEffect(() => {
+    const onFailed = () =>
+      showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+    window.addEventListener('fallou:dm-delete-failed', onFailed);
+    return () => window.removeEventListener('fallou:dm-delete-failed', onFailed);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   // Rolagem da conversa (caça-bugs S1): abre no fim, mensagem nova
   // entra visível; quem rolou para cima lendo histórico não é
   // arrastado — ganha botão "mensagens novas" para descer.
@@ -913,11 +931,8 @@ function ThreadView({
     } finally {
       setDeletingOne(false);
     }
-    // Nuvem recusou: conversa e confirmação ficam, toast avisa.
-    if (!ok) {
-      showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
-      return;
-    }
+    // Nuvem recusou (S5): conversa e confirmação ficam, toast avisa.
+    if (!ok) return;
     setShowDeleteOneConfirm(false);
     onThreadDeleted?.();
     onClose();

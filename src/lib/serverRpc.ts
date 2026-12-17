@@ -1,0 +1,204 @@
+import { getSupabase } from './supabase';
+
+/**
+ * Contrato cliente↔servidor do lote 6 (migrações 060–066, ainda NÃO
+ * aplicadas em produção): as RPCs novas (register_profile, room_join,
+ * room_chat_send, gift_event_verify, xp_claim, megaphone_send,
+ * people_search) são chamadas primeiro; se a função não existe no
+ * servidor atual (PGRST202 / "could not find the function"), o cliente
+ * cai no caminho de hoje sem erro para a pessoa — o app atual não pode
+ * quebrar antes da migração.
+ *
+ * Recusa de regra do servidor novo (banido, silenciado, sem passe,
+ * cadastro incompleto, presente sem prova) NUNCA cai para o caminho
+ * antigo: o fallback ali reabriria o buraco que a RPC fecha. A única
+ * exceção é "sessão verificada necessária" nas RPCs de sala/cadastro
+ * durante a transição aditiva (061/063 antes de 062/064): conta antiga
+ * ainda não vinculada continua pelo caminho atual, e quando a
+ * migração restritiva fechar a escrita direta esse caminho passa a
+ * falhar sozinho no banco. Registrado em
+ * fallou-motion/correcao-tudo/integracao-cliente-rpcs.md.
+ */
+
+export function isRpcMissingError(error: unknown): boolean {
+  const e = error as { code?: string; message?: string } | null;
+  return (
+    e?.code === 'PGRST202' ||
+    e?.code === '42883' ||
+    /could not find the function|does not exist|schema cache/i.test(
+      e?.message ?? '',
+    )
+  );
+}
+
+/** Sessão sem vínculo (conta antiga) — transição aditiva, ver cabeçalho. */
+export function isUnverifiedSessionError(error: unknown): boolean {
+  const e = error as { message?: string } | null;
+  return /sessão verificada necessária/i.test(e?.message ?? '');
+}
+
+/**
+ * Ausência conhecida por sessão do app: sem isto, cada presente/chat
+ * pagaria uma chamada falhada a mais no servidor antigo. Se a migração
+ * for aplicada com o app aberto, o próximo abrir do app já usa a RPC.
+ */
+const knownMissing = new Set<string>();
+const knownPresent = new Set<string>();
+
+export function markRpcMissing(name: string): void {
+  knownMissing.add(name);
+  knownPresent.delete(name);
+}
+
+export function markRpcPresent(name: string): void {
+  knownPresent.add(name);
+  knownMissing.delete(name);
+}
+
+export function isRpcKnownMissing(name: string): boolean {
+  return knownMissing.has(name);
+}
+
+export function isRpcKnownPresent(name: string): boolean {
+  return knownPresent.has(name);
+}
+
+const UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && UUID_RE.test(value);
+}
+
+/* ---------------- presente provado (gift_event_verify, 065) ---------------- */
+
+export interface GiftProofExpectation {
+  fromUid: string;
+  toUid: string;
+  giftId: string;
+  /** Total do evento (preço do catálogo x quantidade). */
+  amount: number;
+  /** Sala onde a cena/PK/balão vai tocar. Prova de outra sala
+   * (replay entre salas) não vale. */
+  roomCode?: string;
+  /** Balão público anuncia a sala: aí room_code precisa vir e
+   * bater. Na sala privada/com senha o gift_event_verify devolve
+   * room_code null de propósito (065) — sem esta flag, null passa
+   * e código presente divergente cai. */
+  roomCodeRequired?: boolean;
+}
+
+export interface GiftProofRow {
+  event_id?: unknown;
+  from_uid?: unknown;
+  to_uid?: unknown;
+  gift_id?: unknown;
+  amount?: unknown;
+  room_code?: unknown;
+}
+
+/**
+ * A prova do servidor precisa bater com o evento do fio: quem mandou,
+ * PARA QUEM, qual presente e quanto. Desde a 073 o gift_send_server
+ * devolve um event_id por destinatário (event_ids), então to_uid é
+ * exigido: reusar a prova de um presente pago para outra pessoa —
+ * o replay que pontuava infinitas vezes no PK (auditoria A2) — não
+ * prova cena/PK/balão para o capitão. Ordem obrigatória registrada
+ * na migração: aplicar a 073 antes de publicar este cliente.
+ */
+export function giftProofMatches(
+  row: GiftProofRow | null | undefined,
+  expect: GiftProofExpectation,
+): boolean {
+  if (!row) return false;
+  const roomOk =
+    expect.roomCode === undefined ||
+    (typeof row.room_code === 'string' && row.room_code
+      ? row.room_code === expect.roomCode
+      : !expect.roomCodeRequired);
+  return (
+    roomOk &&
+    String(row.from_uid) === expect.fromUid &&
+    String(row.to_uid) === expect.toUid &&
+    row.gift_id === expect.giftId &&
+    Number(row.amount) === expect.amount
+  );
+}
+
+export type GiftVerifyResult =
+  /** Servidor confirmou o evento: cena/PK/balão podem tocar. */
+  | 'verified'
+  /** Servidor antigo (sem a RPC) ou sem Supabase: caminho de hoje. */
+  | 'legacy'
+  /** Servidor novo sem prova deste evento: NÃO toca cena/PK/balão. */
+  | 'unproven';
+
+const ZERO_UUID = '00000000-0000-0000-0000-000000000000';
+
+async function callGiftVerify(eventId: string) {
+  const sb = getSupabase();
+  if (!sb) return null;
+  return sb.rpc('gift_event_verify', { p_event_id: eventId });
+}
+
+/**
+ * Só toca cena/PK/balão com evento que o servidor confirma (V19).
+ * Evento sem serverEventId (cliente antigo, presente de mochila) num
+ * servidor que já tem a RPC é 'unproven' — fail-closed, porque aceitar
+ * o fio sem prova é exatamente o buraco. No servidor de hoje (RPC
+ * ausente) devolve 'legacy' e o comportamento atual continua.
+ */
+export async function verifyGiftEventOnServer(
+  serverEventId: string | undefined,
+  expect: GiftProofExpectation,
+): Promise<GiftVerifyResult> {
+  const sb = getSupabase();
+  if (!sb) return 'legacy';
+  if (isRpcKnownMissing('gift_event_verify')) return 'legacy';
+  try {
+    if (!isUuid(serverEventId)) {
+      if (isRpcKnownPresent('gift_event_verify')) return 'unproven';
+      // Sonda de existência: UUID zerado não prova presente nenhum,
+      // só diz se a função existe neste servidor.
+      const probe = await callGiftVerify(ZERO_UUID);
+      if (!probe) return 'legacy';
+      if (probe.error) {
+        if (isRpcMissingError(probe.error)) {
+          markRpcMissing('gift_event_verify');
+          return 'legacy';
+        }
+        // Recusa (sessão/cadastro) também prova que a função existe.
+        markRpcPresent('gift_event_verify');
+        return 'unproven';
+      }
+      markRpcPresent('gift_event_verify');
+      return 'unproven';
+    }
+    let res = await callGiftVerify(serverEventId);
+    if (res?.error && !isRpcMissingError(res.error)) {
+      // Uma repetição para rede instável: quem pagou não perde a cena
+      // por um soluço, mas erro persistente continua fail-closed.
+      res = await callGiftVerify(serverEventId);
+    }
+    if (!res) return 'legacy';
+    if (res.error) {
+      if (isRpcMissingError(res.error)) {
+        markRpcMissing('gift_event_verify');
+        return 'legacy';
+      }
+      markRpcPresent('gift_event_verify');
+      return 'unproven';
+    }
+    markRpcPresent('gift_event_verify');
+    const row = (Array.isArray(res.data) ? res.data[0] : res.data) as
+      | GiftProofRow
+      | null
+      | undefined;
+    return giftProofMatches(row, expect) ? 'verified' : 'unproven';
+  } catch {
+    // Rede caiu na verificação: com a RPC conhecida, fail-closed;
+    // sem saber se ela existe, o caminho de hoje (servidor antigo
+    // offline já não entregaria o presente pelo fio da sala).
+    return isRpcKnownPresent('gift_event_verify') ? 'unproven' : 'legacy';
+  }
+}

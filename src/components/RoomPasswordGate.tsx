@@ -3,6 +3,7 @@ import type { RoomInfo } from '../lib/types';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { verifyRoomPassword } from '../lib/db';
 import { Icon } from './icons';
+import { safeColor, safeImageUrl } from '../lib/wireGuard';
 
 /**
  * Janela da senha da sala (4 dígitos): estrutura quieta, momento alto
@@ -30,6 +31,10 @@ export default function RoomPasswordGate({
   }, []);
 
   const pin = digits.join('');
+  // Capa/cor vêm da sala (dado de outro usuário): só URL da cloud do
+  // app e cor hex válida entram na tela (V32).
+  const coverUrl = safeImageUrl(room.coverUrl);
+  const coverColor = safeColor(room.cover ?? room.color, '#8b5cf6');
 
   const fail = (message: string) => {
     setError(message);
@@ -101,19 +106,19 @@ export default function RoomPasswordGate({
         <div
           className="relative flex flex-col items-center px-5 pb-5 pt-7 text-center"
           style={{
-            background: `linear-gradient(160deg, ${room.cover ?? room.color ?? '#8b5cf6'}33, transparent 65%)`,
+            background: `linear-gradient(160deg, ${coverColor}33, transparent 65%)`,
           }}
         >
-          {room.coverUrl && room.coverUrl.startsWith('http') ? (
+          {coverUrl ? (
             <img
-              src={room.coverUrl}
+              src={coverUrl}
               alt=""
               className="h-16 w-16 rounded-2xl object-cover ring-1 ring-paper/20"
             />
           ) : (
             <span
               className="flex h-16 w-16 items-center justify-center rounded-2xl text-3xl font-bold text-white ring-1 ring-paper/20"
-              style={{ background: `linear-gradient(135deg, ${room.cover ?? room.color ?? '#8b5cf6'}, #141a24)` }}
+              style={{ background: `linear-gradient(135deg, ${coverColor}, #141a24)` }}
             >
               {(room.name.trim().charAt(0) || 'F').toUpperCase()}
             </span>
@@ -169,7 +174,7 @@ export default function RoomPasswordGate({
             ) : error ? (
               <p className="text-sm font-medium leading-relaxed text-red-300">{error}</p>
             ) : (
-              <p className="text-xs text-faint/50">Código da sala: {room.code}</p>
+              <p className="text-xs text-faint/50">Peça a senha ao dono da sala se não tiver.</p>
             )}
           </div>
 

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AvatarBadge, Icon, type IconName } from './icons';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { REPORT_REASONS, type ReportReason } from '../lib/reports';
 import {
   blockDmPeer,
@@ -20,7 +21,7 @@ import {
  * inferior (a barra padrão do app continua única, fora daqui).
  *
  * Tudo funcional sobre a infraestrutura existente (lib/dmCallBlock):
- * chamada PeerJS existente (mic do palco fechado no cliente),
+ * chamada PeerJS com palco fechado no cliente e no servidor,
  * bloqueio local+nuvem, denúncia na fila do painel. Imunidade do
  * UID 1 na tela: bloquear aparece desabilitado com o motivo (nunca
  * um botão que finge), denunciar continua possível sem punição
@@ -49,7 +50,7 @@ function DmSheet({
   onClose: () => void;
   children: ReactNode;
 }) {
-  void label;
+  useBackClose(true, onClose, BACK_PRIORITY.modal, label);
   const panelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -148,8 +149,8 @@ function DmPeerLine({ peer, caption }: { peer: DmPeer; caption: string }) {
 /* ---------------- botão de ligar (cabeçalho da DM) ---------------- */
 
 /**
- * Ligação de voz 1 a 1 pela infraestrutura existente (requestCall,
- * que fecha o mic do palco neste aparelho antes de discar).
+ * Ligação de voz 1 a 1. Fecha o palco (cliente + servidor) antes de
+ * discar e avisa com honestidade quando o servidor não confirmou.
  * Pessoa bloqueada: o botão some da conversa (banner assume) — aqui
  * ele só desabilita, para nunca ligar para quem eu bloqueei.
  */
@@ -166,9 +167,21 @@ export function DmCallButton({
     if (dialing || blocked) return;
     setDialing(true);
     try {
-      const { started } = await startDmCall(peer, myUid);
+      const { started, guard } = await startDmCall(peer, myUid);
       if (!started) {
         onNotice?.('Desbloqueie a pessoa para poder ligar para ela.');
+        return;
+      }
+      if (guard.server === 'closed') {
+        onNotice?.('Microfone do palco fechado no servidor — a sala não ouve esta chamada.');
+      } else if (guard.server === 'kept-owner') {
+        onNotice?.(
+          'Microfone da sala fechado neste aparelho. Como dono da sala, sua permissão de palco continua no servidor.',
+        );
+      } else if (guard.server === 'failed') {
+        onNotice?.(
+          'Microfone da sala fechado neste aparelho. O servidor não confirmou o fechamento do palco.',
+        );
       }
     } finally {
       setDialing(false);

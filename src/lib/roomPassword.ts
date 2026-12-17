@@ -24,3 +24,24 @@ export function needsRoomPassword(
   if (uid && room.hostUid && uid === room.hostUid) return false;
   return true;
 }
+
+/**
+ * Balão de presente nunca anuncia nem abre sala privada/com senha
+ * (lote 1, 2026-12-16): anunciar vazaria quem está onde e o código
+ * clicável ofereceria a tela de senha de sala fechada a qualquer um.
+ * Dono e UID 1 (imunidade) continuam entrando direto pelo balão.
+ */
+export function isRoomAnnounceable(
+  room: Pick<RoomInfo, 'isPrivate' | 'hasPassword'>,
+): boolean {
+  return !room.isPrivate && !room.hasPassword;
+}
+
+export function canOpenRoomFromBalloon(
+  room: Pick<RoomInfo, 'isPrivate' | 'hasPassword' | 'hostUid'>,
+  uid: string | undefined,
+): boolean {
+  if (uid === '1') return true;
+  if (uid && room.hostUid && uid === room.hostUid) return true;
+  return isRoomAnnounceable(room);
+}

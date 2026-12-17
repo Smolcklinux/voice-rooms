@@ -17,8 +17,10 @@ import { Icon } from './icons';
  *    ou foto.
  *
  * LIMITE HONESTO (não fingir débito): hoje NÃO existe caminho provado de
- * débito de presente no privado — o envio provado no servidor exige
- * sala e destinatário dentro dela.
+ * débito de presente no privado. `sendGiftOnServer`
+ * (lib/walletServer.ts) chama a RPC `gift_send_server`, e a definição
+ * vigente (migração 073, igual à 065) recusa presente sem sala —
+ * "Presente precisa de uma sala" — e exige destinatário dentro da sala.
  * Por isso este arquivo é só visual + props: quem integra liga
  * `onCombo`/`onReplay` ao envio real quando existir uma RPC de presente
  * no privado (débito no servidor, uma vez só, com prova). Nada aqui

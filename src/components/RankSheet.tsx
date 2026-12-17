@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Contact } from '../lib/social';
 import { AvatarBadge, Icon } from './icons';
 import { AdminBadges } from './AdminBadge';
@@ -38,6 +39,7 @@ export default function RankSheet({
   onToggleFollow,
   onClose,
 }: RankSheetProps) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'ranking');
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">

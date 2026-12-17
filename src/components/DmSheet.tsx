@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { Icon } from './icons';
 import Mensagem from './Mensagem';
@@ -17,6 +18,7 @@ export default function DmSheet({
   onJoinRoom: (room: RoomInfo, isHost: boolean) => void;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'dm-na-sala');
   return (
     <div
       className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80"

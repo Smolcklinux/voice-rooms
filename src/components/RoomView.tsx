@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { registerDmStageContext } from '../lib/dmCallBlock';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { ChatMessage, CinemaState, GiftEvent, PkState, Profile, RoomInfo } from '../lib/types';
 import { isCustomSenderAuthorized, safeColor } from '../lib/wireGuard';
 import {
@@ -35,6 +37,7 @@ import {
   loadAccessories,
   loadBlockedUids,
   loadWallet,
+  saveWallet,
   recordContact,
   recordGiftReceived,
   recordGiftSent,
@@ -45,9 +48,9 @@ import {
   recordStageSeconds,
   type Contact,
 } from '../lib/social';
-import { bubbleClassFor, bubbleStyleFor, waveClassFor } from '../lib/accessories';
+import { bubbleClassFor, bubbleStyleFor, seatFrameCenter, seatFrameScaleFactor, waveClassFor } from '../lib/accessories';
 import { KEYS } from '../lib/store';
-import { chatTagFor, isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
+import { isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
 import { applyExtras } from '../lib/roomExtras';
 import { wallpaperStyle } from '../lib/wallpapers';
 import { displayName } from '../lib/remarks';
@@ -65,7 +68,7 @@ import GiftOverlay, { EntryOverlay, type BigGift, type EntryFx } from './GiftOve
 import { isEntryEffect, preloadEntryImages } from './EntryEffect';
 import GiftFly, { type GiftFlyItem } from './GiftFly';
 import RoomInviteSheet from './RoomInviteSheet';
-import { AdminBadges } from './AdminBadge';
+import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Pet from './Pet';
 import PetEmojiCard, { type PetReactionDef } from './PetEmojis';
@@ -73,20 +76,28 @@ import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedE
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
+import { checkGiftRecipients, giftSendFingerprint, type GiftSendOutcome } from '../lib/giftGuard';
 import CurrencyIcon from './CurrencyIcon';
-import { LUCKY_BAG_DAILY_CREDIT_CAP, LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagRefunded, markLuckyBagShareClaimed, markMegaphoneSent, pendingLuckyBagsFor, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
+import { LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, localDateKey, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagRefunded, markLuckyBagShareClaimed, markMegaphoneSent, pendingLuckyBagsFor, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
 import {
   claimGoldOnServer,
+  clearUncertainGiftAttempt,
+  creditProvenSource,
   isGoldServerMode,
   isWalletServerMode,
+  loadUncertainGiftAttempt,
   luckyBagClaimOnServer,
   luckyBagRefundOnServer,
   luckyBagSendOnServer,
   megaphoneBeginOnServer,
   megaphoneCancelOnServer,
   megaphoneConfirmOnServer,
+  megaphoneSendOnServer,
   sendGiftOnServer,
+  attestLudoMatch,
+  spinWheelOnServer,
+  verifyWheelSpin,
 } from '../lib/walletServer';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
@@ -94,12 +105,14 @@ import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
-import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, type LudoState } from './RoomLudo';
+import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState } from './RoomLudo';
+import { maybeRecordLudoFinished } from '../lib/ludoTask';
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
-import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLuckyActive, pkStateAcceptable, pkTakeoverDecision } from '../lib/pkCinema';
+import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
+import { fetchPkScoreOnServer, finishPkOnServer, isPkServerRpcKnownPresent, startPkOnServer, type ServerPk } from '../lib/pkServer';
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -161,33 +174,32 @@ function VideoTile({
     }
   }, [peer.stream, audioTracks, peer.meta.peerId, isSelf, volume, muted, onAudioBlocked]);
 
+  // Cadeira da sala (Gabriel, 2026-12-16): foto preenche a cadeira
+  // inteira, moldura encaixada por fora sem corte e mute fora da foto,
+  // no canto de cima ao lado da cadeira. Por isso nada aqui recorta:
+  // wrapper e botão overflow-visible (quem recorta o círculo da foto é
+  // o próprio AvatarBadge), mute é filho do wrapper, acima da
+  // moldura (z-30) e sem roubar toque (pointer-events-none). O anel de
+  // voz fica entre a moldura e o mute (z-[15]), contido: no volume
+  // máximo são ~1.17x a cadeira (~6px por lado em 74px, dentro do
+  // vão de 34,7px em 360) e a cadeira falando não escala (grade
+  // alinhada). Rodada 2 (Gabriel reprovou a 1: aro dentro da foto):
+  // a geometria da moldura pintada é por arte e põe o furo
+  // exatamente na borda da foto, ornamento inteiro por fora
+  // (seatFrameScaleFactor/seatFrameCenter); quem dá espaço para
+  // isso sem cobrir o vizinho é a grade de 3 colunas (Cinema 2x2).
   return (
-    <div className="relative w-full">
-      {peer.speaking && (
-        <span
-          className="pointer-events-none absolute inset-0 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-linear"
-          style={{
-            transform: `scale(${1 + (peer.audioLevel ?? 0) * 0.18})`,
-            opacity: 0.45 + (peer.audioLevel ?? 0) * 0.55,
-          }}
-        >
-          <span className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-2 ring-goldmist'}`} />
-          <span
-            className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-2 ring-goldmist'}`}
-            style={{ transform: 'scale(1.18)', opacity: 0.45 }}
-          />
-        </span>
-      )}
+    <div className="relative aspect-square w-full overflow-visible">
       <button
         onClick={onSelect}
-        aria-label={peer.meta.name}
-        className={`tile-enter relative flex aspect-square w-full flex-col items-center justify-center overflow-hidden rounded-full ring-2 transition-[background-color,border-color,color,opacity,transform] duration-300 ${
-          peer.speaking ? 'speaking scale-[1.05] ring-goldmist' : 'ring-paper/15'
+        aria-label={`${peer.meta.name} — microfone ${peer.meta.micOn ? 'ligado' : 'desligado'}`}
+        className={`tile-enter absolute inset-0 flex flex-col items-center justify-center overflow-visible rounded-full ring-2 transition-[background-color,border-color,color,opacity,transform] duration-300 ${
+          peer.speaking ? 'speaking speaking-seat ring-goldmist' : 'ring-paper/15'
         }`}
         style={{ background: peer.meta.color + '33' }}
       >
         <span className="absolute inset-0">
-          <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill />
+          <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill frameScaleFactor={seatFrameScaleFactor(peer.meta.frame)} frameCenterOverride={seatFrameCenter(peer.meta.frame)} />
         </span>
         {!isSelf && (
           <audio
@@ -199,23 +211,86 @@ function VideoTile({
             playsInline
           />
         )}
-        <span
-          className={`absolute right-0 top-0 flex items-center justify-center rounded-full ring-1 ring-paper/20 ${
-            peer.meta.micOn
-              ? 'h-5 w-5 bg-inkdeep/80 text-paper'
-              : 'h-6 w-6 bg-red-500 text-white'
-          }`}
-          aria-label={peer.meta.micOn ? 'Microfone ligado' : 'Microfone desligado'}
-        >
-          <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={peer.meta.micOn ? 11 : 13} />
-        </span>
-        {peer.meta.isHost && (
-          <span className="absolute -top-0.5 left-0 flex h-5 w-5 items-center justify-center rounded-full bg-goldmist text-inkdeep ring-1 ring-paper/30">
-            <Icon name="crown" size={11} />
-          </span>
-        )}
       </button>
+      {peer.speaking && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[15] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-linear"
+          style={{
+            transform: `scale(${1 + (peer.audioLevel ?? 0) * 0.08})`,
+            opacity: 0.6 + (peer.audioLevel ?? 0) * 0.4,
+          }}
+        >
+          <span className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-[3px] ring-goldmist shadow-[0_0_10px_rgba(201,180,138,0.65)]'}`} />
+          <span
+            className={`absolute inset-0 rounded-full ${waveClassFor(peer.meta.wave) || 'ring-[3px] ring-goldmist'}`}
+            style={{ transform: 'scale(1.08)', opacity: 0.5 }}
+          />
+        </span>
+      )}
+      <span
+        className={`pointer-events-none absolute -right-2.5 -top-2.5 z-30 flex items-center justify-center rounded-full shadow-[0_2px_8px_rgba(0,0,0,0.45)] ring-2 ring-inkdeep ${
+          peer.meta.micOn
+            ? 'h-5 w-5 bg-inkdeep/90 text-paper'
+            : 'h-6 w-6 bg-red-500 text-white'
+        }`}
+        aria-hidden="true"
+      >
+        <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={peer.meta.micOn ? 11 : 13} />
+      </span>
+      {/* Sem coroa por isHost declarado (PeerJS): dono/admin da sala
+          aparecem pelo selo de sala junto ao nome (RoomSealBadge),
+          só para UID igual ao dono conhecido ou da lista de admins. */}
     </div>
+  );
+}
+
+/**
+ * Áudio de quem está no palco fora da grade visível (caça-bugs
+ * B4/B5, lote 3): no Cinema a grade mostra as cadeiras 1–4 e o
+ * dono (0), o UID 1 e quem sentou acima da 4 ficavam sem tile —
+ * e sem tile não havia <audio>, ou seja, falavam e ninguém ouvia.
+ * Idem reduzir o nº de cadeiras com gente acima do limite. Este
+ * componente mantém o <audio> (volume/mudo por pessoa valem igual)
+ * sem desenhar cadeira nova: ninguém desce do palco por causa do
+ * Cinema nem da redução, e todo ocupante continua audível.
+ */
+function HiddenPeerAudio({
+  peer,
+  volume,
+  muted,
+  onAudioEl,
+  onAudioBlocked,
+}: {
+  peer: PeerState;
+  volume: number;
+  muted: boolean;
+  onAudioEl: (peerId: string, el: HTMLAudioElement | null) => void;
+  onAudioBlocked: (peerId: string) => void;
+}) {
+  const audioRef = useRef<HTMLAudioElement>(null);
+  const audioTracks = peer.stream ? peer.stream.getAudioTracks().length : 0;
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.srcObject = peer.stream;
+    el.volume = volume;
+    el.muted = muted;
+    if (peer.stream && (audioTracks > 0 || el.paused)) {
+      void el.play().catch(() => onAudioBlocked(peer.meta.peerId));
+    }
+  }, [peer.stream, audioTracks, peer.meta.peerId, volume, muted, onAudioBlocked]);
+  return (
+    <audio
+      ref={(el) => {
+        audioRef.current = el;
+        onAudioEl(peer.meta.peerId, el);
+      }}
+      autoPlay
+      playsInline
+      className="hidden"
+      aria-hidden="true"
+    />
   );
 }
 
@@ -224,28 +299,46 @@ type Tab = 'chat' | 'gifts';
 /** Reações com emoji (pedido do Gabriel): tocam e voam na tela de todo mundo. */
 const REACTION_EMOJIS = ['❤️', '😂', '👏', '🔥', '😮', '🎉', '😍', '👍'];
 
-/** TAG da hierarquia da staff no chat da sala (medalha + texto), antes do nome. */
 /**
  * UID canônico de staff (1–50, sem zeros à esquerda nem formato
- * alternativo): "01"/"1e1" não ganham TAG nem check na sala.
+ * alternativo): "01"/"1e1" não ganham selo de cargo na sala.
  */
 function canonicalStaffUid(uid?: string): string {
   return uid && /^[1-9]\d?$/.test(uid) && Number(uid) <= 50 ? uid : '';
 }
 
-function StaffChatTag({ uid, roomOwnerUid, displayTag }: { uid?: string; roomOwnerUid?: string; displayTag?: string | null }) {
-  // Staff só com UID canônico; dono da sala continua reconhecido pelo
-  // UID exato dele (comparação de igualdade dentro de chatTagFor).
-  const tag = chatTagFor(canonicalStaffUid(uid) || uid, roomOwnerUid, canonicalStaffUid(uid) ? displayTag : null);
-  if (tag && tag.role !== 'dono' && !canonicalStaffUid(uid)) return null;
-  if (!tag) return null;
+/**
+ * Papel NA SALA para o selo de sala (máx. 1 selo de cargo +
+ * 1 selo de sala por pessoa, sem TAG+AdminBadges+coroa duplicados):
+ * dono só quando o UID é o dono conhecido da sala (hostUid do
+ * registro) ou sou eu, o host local; admin só quem está na lista de
+ * admins da sala (recebida de dono/UID 1 ou nomeada nesta sessão).
+ * isHost declarado no PeerJS NÃO cria selo. Limite conhecido: o UID
+ * do participante continua declarado no wire — onde AdminBadges já
+ * renderizava (cadeira/chat/lista online), a troca é só visual.
+ */
+type RoomRole = 'owner' | 'admin' | null;
+function roomRoleFor(
+  uid: string | undefined,
+  roomOwnerUid: string | undefined,
+  roomAdmins: string[],
+  selfHostUid?: string,
+): RoomRole {
+  if (!uid) return null;
+  if ((roomOwnerUid && uid === roomOwnerUid) || (selfHostUid && uid === selfHostUid)) return 'owner';
+  if (roomAdmins.includes(uid)) return 'admin';
+  return null;
+}
+
+/** Selo de sala compacto: dono maior, admin da sala menor. */
+function RoomRoleSeal({ role, size }: { role: RoomRole; size?: number }) {
+  if (!role) return null;
   return (
-    <span
-      className={`${tag.tagClass} mr-1.5 inline-flex items-center rounded-full px-1.5 py-px align-middle text-[11px] font-semibold text-white`}
-    >
-      <Icon name={tag.medal} size={10} className="mr-0.5 shrink-0" />
-      {tag.label}
-    </span>
+    <RoomSealBadge
+      role={role}
+      size={size ?? (role === 'owner' ? 16 : 14)}
+      label={role === 'owner' ? 'Dono(a)' : 'Admin'}
+    />
   );
 }
 
@@ -318,6 +411,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
   // Galeria nova: várias pessoas selecionadas no "Para".
   const [giftTargets, setGiftTargets] = useState<string[]>([]);
+  // Nome de quem foi selecionado (para avisar QUEM saiu da sala —
+  // o peer some da lista e o nome iria junto sem isto).
+  const giftTargetNamesRef = useRef<Record<string, string>>({});
+  const missingGiftToastRef = useRef<Set<string>>(new Set());
+  // Saída da tentativa incerta: fingerprint já avisado uma vez;
+  // repetir o envio diferente libera (ver sendGiftLocked).
+  const uncertainReleaseRef = useRef<string | null>(null);
   // Combo tocando: selo dourado na sala + linha única no chat atualizando.
   const [comboBanner, setComboBanner] = useState<{ count: number; giftId: string; key: number } | null>(null);
   const [luckyReturn, setLuckyReturn] = useState<{ amount: number; pending: number; milestone: number; giftId: string; name: string; mine: boolean; key: number } | null>(null);
@@ -326,11 +426,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // cheia, efeito de entrada e folha de configurações.
   const [roomFx, setRoomFx] = useState<RoomFxPrefs>(() => loadRoomFx());
   const [bigGift, setBigGift] = useState<BigGift | null>(null);
-  // Vídeo do presente rodando por completo (Gabriel, 2026-12-14): combo
-  // do mesmo presente não corta nem reinicia o vídeo; presente em vídeo
-  // diferente espera na fila (no máximo 1) e toca quando o atual acaba.
+  // Vídeo do presente rodando por completo (Gabriel, 2026-12-14): a
+  // cena atual nunca corta nem reinicia; todo presente grande que
+  // chega durante ela — inclusive o mesmo de novo, que não tem
+  // combo — espera na fila e toca em seguida (B10).
   const bigGiftRef = useRef<BigGift | null>(null);
-  const bigGiftQueueRef = useRef<BigGift | null>(null);
+  const bigGiftQueueRef = useRef<BigGift[]>([]);
   // Combo flutuante: para TODO presente SEM vídeo (Gabriel,
   // 2026-12-15) — ao enviar, a loja fecha sozinha e sobra este botão
   // pequeno no canto para mandar vários em combo. Presente com vídeo
@@ -340,7 +441,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     giftId: string;
     qty: number;
     fromBag: boolean;
-    recipientIds: string[];
+    recipientUids: string[];
     count: number;
     endsAt: number;
   } | null>(null);
@@ -386,10 +487,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const entrySeenRef = useRef<Map<string, number> | null>(null);
   const entryShownRef = useRef<Set<string>>(new Set());
   const [showRecharge, setShowRecharge] = useState(false);
+  // Trava contra toque duplo na recarga gratuita de teste da sala.
+  const rechargeBusyRef = useRef(false);
+  // Nonce da tentativa de recarga não confirmada: repetir o MESMO
+  // pacote reusa o nonce (servidor idempotente, não credita 2x).
+  const rechargeNonceRef = useRef<{ amount: number; nonce: string } | null>(null);
   const [audioBlocked, setAudioBlocked] = useState<Set<string>>(new Set());
   const [peerAudio, setPeerAudio] = useState<Record<string, PeerAudioSetting>>({});
   // Chat do Supabase (null = sala só local / sem Supabase: chat via PeerJS).
   const [sbChat, setSbChat] = useState<ChatMessage[] | null>(null);
+  // Relógio do TTL do chat (B7): declarado aqui porque a lista
+  // exibida filtra por ele antes do efeito do chat da nuvem.
+  const [chatNow, setChatNow] = useState(() => Date.now());
   const chatEndRef = useRef<HTMLDivElement>(null);
   // Sala exibida (com extras locais: capa, anúncio, etiquetas).
   const [roomState, setRoomState] = useState<RoomInfo>(() => applyExtras(room));
@@ -463,6 +572,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Folha de ações da cadeira (abre ao tocar numa cadeira): Subir, Convidar,
   // Silenciar, Trancar/Destrancar o assento e Silenciar todos (dono).
   const [seatSheet, setSeatSheet] = useState<{ seat: number; peerId: string | null } | null>(null);
+  // Subida em andamento (B8): segundo toque avisa em vez de sumir.
+  const seatClaimUiRef = useRef(false);
   // Seletor de emojis da barra de baixo (emojis animados do pet + reações).
   const [showEmojiSheet, setShowEmojiSheet] = useState(false);
   // Mensagens privadas dentro da sala (ALL / Friends / Official).
@@ -556,22 +667,47 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   ludoInvitedRef.current = ludoInvited;
   const ludoLastStateAtRef = useRef(0);
   const ludoAuthorityAbsentSinceRef = useRef<number | null>(null);
-  const ludoRecordedRef = useRef<string | null>(null);
+  const ludoAttestedFinishRef = useRef<string | null>(null);
   const moderatorUidsNow = () =>
     [room.hostUid, ...roomAdminsRef.current, '1'].filter((u): u is string => Boolean(u));
   const presentUidsNow = () => peersRef.current.map((x) => x.meta.uid);
   const ludoAuthorityMine = (st: LudoState | null) =>
     Boolean(st && (st.authorityUid ? st.authorityUid === profile.uid : isHostRef.current));
-  /** Autoridade do Ludo publica estado novo (seq sobe, resultado conta 1x). */
+  /**
+   * Autoridade do Ludo publica estado novo. Ação ilegal devolve a
+   * MESMA referência na engine: aqui ela não vira broadcast nem
+   * sobe seq (spam de clique não estende vez nem dessincroniza).
+   * Nascimento nasce seq 0 e a posse do sucessor (assumeLudo) já
+   * sobe epoch+seq — nenhum dos dois ganha bump de novo, senão o
+   * receptor recusaria a transição (seq tem que subir de 1 em 1).
+   * Ação comum derivada do estado atual sobe seq uma vez aqui.
+   */
   const broadcastLudo = (next: LudoState) => {
-    const bumped = bumpLudo(next);
+    const cur = ludoRef.current;
+    if (next === cur) return;
+    const sameGame = Boolean(cur && next.id && cur.id === next.id);
+    const alreadyVersioned = !sameGame || (next.seq ?? 0) === (cur?.seq ?? 0) + 1;
+    if (sameGame && !alreadyVersioned && (next.seq ?? 0) !== (cur?.seq ?? 0)) return;
+    const bumped = alreadyVersioned
+      ? { ...next, finished: next.finished === true || next.winner !== null }
+      : bumpLudo(next);
     ludoRef.current = bumped;
     setLudo(bumped);
     ludoLastStateAtRef.current = Date.now();
-    if ((bumped.finished || bumped.winner !== null) && bumped.id && ludoRecordedRef.current !== bumped.id) {
-      ludoRecordedRef.current = bumped.id;
-      recordLudoGame();
+    if (bumped.id && bumped.players.some((pl) => pl.uid === profile.uid && !pl.bot)) {
+      // Prova da tarefa de Ludo no servidor (072): inicio e fim
+      // registrados com presenca viva; sem a RPC, nada quebra.
+      if (!bumped.finished && bumped.winner === null) {
+        attestLudoMatch('begin', bumped.id, room.code);
+      }
+      if ((bumped.finished || bumped.winner !== null) && ludoAttestedFinishRef.current !== bumped.id) {
+        ludoAttestedFinishRef.current = bumped.id;
+        attestLudoMatch('finish', bumped.id, room.code);
+      }
     }
+    // Tarefa local: só humano da mesa, partida com movimentos de
+    // verdade e uma vez por partida (dedupe persistido).
+    maybeRecordLudoFinished(bumped, profile.uid, { record: recordLudoGame });
     engineRef.current?.sendCustom({ kind: 'ludo-state', state: bumped });
   };
   useEffect(
@@ -600,16 +736,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (left > 0) return;
       window.clearInterval(timer);
       ludoTimerRef.current = null;
-      const seated = peersRef.current
-        .filter((x) => x.meta.onStage || ludoInvitedRef.current.includes(x.meta.uid))
-        .sort((a, b) => a.meta.seat - b.meta.seat)
-        .slice(0, 4)
-        .map((x) => ({ uid: x.meta.uid, name: x.meta.name }));
+      // Dono entra na própria partida mesmo na plateia (B15): ele
+      // abre e convida, não pode ficar de fora por ordem de cadeira.
+      const seatedAll = peersRef.current
+        .filter((x) => x.meta.onStage || x.meta.uid === profile.uid || ludoInvitedRef.current.includes(x.meta.uid))
+        .sort((a, b) => a.meta.seat - b.meta.seat);
+      const ownerFirst = [
+        ...seatedAll.filter((x) => x.meta.uid === profile.uid),
+        ...seatedAll.filter((x) => x.meta.uid !== profile.uid),
+      ];
+      const seated = ownerFirst.slice(0, 4).map((x) => ({ uid: x.meta.uid, name: x.meta.name }));
       const players = [...seated];
       const bots = [...LUDO_BOTS].sort(() => Math.random() - 0.5);
       while (players.length < 4 && bots.length) players.push(bots.pop()!);
       const state = newLudoState(players, profile.uid, randomEventId());
-      ludoRecordedRef.current = null;
+      ludoAttestedFinishRef.current = null;
       broadcastLudo(state);
     }, 1000);
     ludoTimerRef.current = timer;
@@ -629,14 +770,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ludo]);
 
-  // Item 26: timer da vez do Ludo. Cada ação humana (rolar/mover) tem
-  // LUDO_TURN_SECONDS; a contagem aparece para todo mundo e a
+  // Item 26: timer da vez do Ludo. Os LUDO_TURN_SECONDS são da vez
+  // INTEIRA (rolar + mover): quem manda é o turnDeadlineAt do
+  // estado, não um relógio local reiniciado a cada ação — rolar,
+  // tirar 6 sem movimento, spam ilegal ou outro jogador sair não
+  // renovam o prazo. A contagem aparece para todo mundo e a
   // autoridade pula a vez de quem ficou sem agir — ou de quem saiu
   // da sala, após a folga de LUDO_ABSENT_SKIP_SECONDS. Pular não é
   // desistir: a pessoa continua na partida. Bots não entram aqui
-  // (jogam pelo efeito acima, só na autoridade).
+  // (jogam pelo efeito acima, só na autoridade). Estado antigo sem
+  // turnDeadlineAt ganha um prazo local único por vez (chave sem
+  // seq/rolled, para rolar não reiniciar nem no legado).
   const [ludoTurnLeft, setLudoTurnLeft] = useState<number | null>(null);
-  const ludoTurnRef = useRef<{ key: string; deadline: number; absentSince: number | null } | null>(null);
+  const ludoTurnRef = useRef<{ key: string; fallbackDeadline: number; absentSince: number | null } | null>(null);
   useEffect(() => {
     const player = ludo?.players[ludo.turn];
     if (!ludo || ludo.finished || ludo.winner !== null || !player || player.bot || player.quit) {
@@ -644,16 +790,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       ludoTurnRef.current = null;
       return;
     }
-    const key = `${ludo.id ?? ''}:${ludo.seq ?? 0}:${ludo.turn}:${ludo.rolled ? 'move' : 'roll'}`;
+    const key = `${ludo.id ?? ''}:${ludo.turn}:${ludo.turnDeadlineAt ?? `legacy-${ludo.moves ?? 0}`}`;
     if (ludoTurnRef.current?.key !== key) {
-      ludoTurnRef.current = { key, deadline: Date.now() + LUDO_TURN_SECONDS * 1000, absentSince: null };
+      ludoTurnRef.current = { key, fallbackDeadline: Date.now() + LUDO_TURN_SECONDS * 1000, absentSince: null };
     }
     const tick = () => {
       const cur = ludoRef.current;
       const track = ludoTurnRef.current;
       if (!cur || !track || track.key !== key) return;
       const current = cur.players[cur.turn];
-      setLudoTurnLeft(Math.max(0, Math.ceil((track.deadline - Date.now()) / 1000)));
+      const deadline = cur.turnDeadlineAt ?? track.fallbackDeadline;
+      setLudoTurnLeft(Math.min(
+        LUDO_TURN_SECONDS,
+        Math.max(0, Math.ceil((deadline - Date.now()) / 1000)),
+      ));
       if (!ludoAuthorityMine(cur) || !current || current.bot || current.quit) return;
       const present = current.uid === profile.uid || presentUidsNow().includes(current.uid);
       if (!present) {
@@ -667,7 +817,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       } else {
         track.absentSince = null;
       }
-      if (Date.now() >= track.deadline) {
+      if (Date.now() >= deadline) {
         ludoTurnRef.current = null;
         broadcastLudo(ludoSkipTurn(cur, 'ficou sem agir.'));
       }
@@ -753,8 +903,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.setInviteOnly(inviteOnly);
     try { localStorage.setItem(`fallou.inviteOnly.${room.code}`, inviteOnly ? '1' : '0'); } catch { /* ignora */ }
   }, [inviteOnly, room.code]);
-  // PK completo sincronizado: dono/admin inicia, o aparelho dele é a
-  // autoridade do relógio/placar e retransmite o estado (pk-state).
+  // PK completo sincronizado: dono/admin inicia e retransmite o
+  // estado (pk-state). Com a 073 o PK nasce no servidor e o placar
+  // é derivado do gifts_log (room_pk_score): o fio só anuncia o
+  // serverPkId; placar/vencedor do fio nunca são aceitos. Sem a 073
+  // (legacy), o aparelho autoridade pontua como antes.
   const [showPk, setShowPk] = useState(false);
   const [pk, setPk] = useState<PkState | null>(null);
   const pkRef = useRef<PkState | null>(null);
@@ -776,6 +929,83 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const [pkNow, setPkNow] = useState(Date.now());
   const [pkResultDismissed, setPkResultDismissed] = useState<string | null>(null);
+  const pkServerRefreshTimerRef = useRef<number | null>(null);
+  /** Nome cosmético do capitão pela presença da sala; o UID do
+   * capitão é sempre o do servidor. */
+  const pkCaptainName = (uid: string): string | undefined =>
+    uid === profile.uid
+      ? profile.name
+      : peersRef.current.find((x) => x.meta.uid === uid)?.meta.name;
+  /** Adota o PK DO SERVIDOR (073) a partir da resposta do
+   * room_pk_score: capitães/janela/placar/vencedor vêm dela, nunca
+   * do fio divergente (o fio só anuncia o serverPkId; nome do fio
+   * só entra se o UID bater com o capitão do servidor). Resposta
+   * de outra sala, ou replay de outro PK por cima do ativo, não
+   * entra. */
+  const adoptServerPk = (srv: ServerPk, wire?: PkState | null): boolean => {
+    const cur = pkRef.current;
+    if (srv.roomCode !== room.code) return false;
+    if (!pkServerReplacementAllowed(cur, srv, Date.now())) return false;
+    const next = pkStateFromServerTruth(srv, {
+      roomCode: room.code,
+      wire,
+      current: cur,
+      nameForUid: pkCaptainName,
+    });
+    if (!next) return false;
+    pkRef.current = next;
+    setPk(next);
+    if (next.authorityUid === profile.uid) pkAuthorityRef.current = next.id;
+    else if (pkAuthorityRef.current === next.id) pkAuthorityRef.current = null;
+    if (srv.finished) setPkResultDismissed(null);
+    return true;
+  };
+  /** Releitura/encerramento: só o PK já adotado — resposta atrasada
+   * de PK limpo/trocado não ressuscita estado na tela. */
+  const applyServerPk = (srv: ServerPk): boolean => {
+    const cur = pkRef.current;
+    if (!cur || cur.serverPkId !== srv.id) return false;
+    return adoptServerPk(srv);
+  };
+  const refreshPkFromServer = (pkId: string, finish = false) => {
+    void (finish ? finishPkOnServer(pkId) : fetchPkScoreOnServer(pkId)).then((srv) => {
+      if (srv) applyServerPk(srv);
+    });
+  };
+  /** Presente durante PK do servidor: relê o placar derivado
+   * (agrupado, combo não vira uma chamada por toque). */
+  const refreshPkSoon = () => {
+    if (pkServerRefreshTimerRef.current !== null) return;
+    pkServerRefreshTimerRef.current = window.setTimeout(() => {
+      pkServerRefreshTimerRef.current = null;
+      const cur = pkRef.current;
+      if (cur?.serverPkId && !cur.finished) refreshPkFromServer(cur.serverPkId);
+    }, 600);
+  };
+  // Placar do servidor relido a cada 3 s durante o PK (presente de
+  // quem entrou agora, fim no horário mesmo sem autoridade): depois
+  // do endsAt fecha pelo servidor; se o servidor ficar 30 s sem
+  // responder após o fim, encerra local com o ÚLTIMO placar do
+  // servidor conhecido — nunca com placar vindo do fio.
+  useEffect(() => {
+    if (!pk?.serverPkId || pk.finished) return;
+    const pkId = pk.serverPkId;
+    refreshPkFromServer(pkId);
+    const id = window.setInterval(() => {
+      const cur = pkRef.current;
+      if (!cur || cur.serverPkId !== pkId || cur.finished) return;
+      if (Date.now() >= cur.endsAt + 30_000) {
+        const done = finishPk(cur);
+        pkRef.current = done;
+        setPk(done);
+        setPkResultDismissed(null);
+        return;
+      }
+      refreshPkFromServer(pkId, Date.now() >= cur.endsAt);
+    }, 3000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pk?.serverPkId, pk?.finished]);
   // Perfil aberto a partir de um participante (para seguir/bloquear).
   const [profilePeer, setProfilePeer] = useState<Contact | null>(null);
   // Denúncia de um participante da sala (item 6 — reusa o ReportSheet).
@@ -886,6 +1116,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       roomCode: room.code,
       roomDbId: room.dbId,
       hostUid: room.hostUid,
+      // Sala com senha + visitante nunca cai para PeerJS (V27/lote 1).
+      hasPassword: room.hasPassword,
       profile,
       isHost,
       cb: {
@@ -1009,23 +1241,67 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           // Autoridade do Ludo (lote 3): partida nova só do dono/UID 1;
           // mesma partida só da autoridade atual, do dono/UID 1 ou do
           // sucessor determinístico quando a autoridade sumiu. Formato
-          // fechado + epoch/seq no sanitizeLudoState.
+          // fechado + epoch/seq/prazo no sanitizeLudoState e, na mesma
+          // partida, a transição tem que ser UMA ação legal a partir
+          // do estado local (validateTransition): teleporte, vencedor
+          // forjado, seq pulando, prazo renovado e pulo antes da hora
+          // com o jogador presente caem aqui.
           const cur = ludoRef.current;
-          const clean = sanitizeLudoState(msg.state, cur);
+          const now = Date.now();
+          const presentUids = [...presentUidsNow(), profile.uid];
+          const clean = sanitizeLudoState(msg.state, cur, now);
           if (!clean) return;
           const senderIsHost = senderUid === room.hostUid || senderUid === '1';
           const sameGame = Boolean(cur && clean.id && cur.id === clean.id);
-          if (!sameGame && !senderIsHost) return;
+          if (!sameGame) {
+            if (!clean.id) return;
+            if (clean.authorityUid && clean.authorityUid !== senderUid) return;
+            if (cur && (clean.seq ?? 0) !== 0) return;
+            // Nascimento (seq 0) só do dono/UID 1, já vem fresco do
+            // sanitize e quem abre a mesa joga nela. Sem partida
+            // local, seq maior é snapshot de quem entrou no meio:
+            // vale do dono/UID 1 ou da autoridade do estado — o
+            // sucessor que assumiu quando o dono saiu é quem
+            // retransmite, e a autoridade declarada tem que ser o
+            // próprio remetente (conferido acima).
+            if ((clean.seq ?? 0) === 0) {
+              if (!senderIsHost) return;
+              if (!clean.players.some((pl) => pl.uid === senderUid && !pl.bot)) return;
+            } else if (!senderIsHost && clean.authorityUid !== senderUid) return;
+          }
           if (sameGame && cur) {
-            const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : false;
-            const successor = ludoSuccessor(cur, presentUidsNow(), moderatorUidsNow());
+            const authorityHere = cur.authorityUid ? presentUids.includes(cur.authorityUid) : false;
+            const successor = ludoSuccessor(cur, presentUids, moderatorUidsNow());
             const epochRose = (clean.authorityEpoch ?? 0) > (cur.authorityEpoch ?? 0);
             if (epochRose) {
               if (clean.authorityUid !== senderUid) return;
               if (!senderIsHost && senderUid !== cur.authorityUid && (authorityHere || senderUid !== successor)) return;
             } else if (!senderIsHost && senderUid !== cur.authorityUid) return;
+            const quitDiffs = clean.players.filter((pl, i) => pl.quit && !cur.players[i]?.quit);
+            // Parceiro nunca desiste sozinho: quit de parceiro é forja.
+            if (quitDiffs.some((pl) => pl.bot)) return;
+            // Quit provável: o próprio remetente saiu, ou quem saiu
+            // sumiu da sala. Quit voluntário de quem continua na sala
+            // chega relayado pela autoridade e não dá para provar
+            // aqui (limite da autoridade, dado/prova são do servidor).
+            const allowQuitUid = quitDiffs.length === 1
+              && (quitDiffs[0].uid === senderUid || !presentUids.includes(quitDiffs[0].uid))
+              ? quitDiffs[0].uid
+              : undefined;
+            if (!validateTransition(cur, clean, { now, presentUids, allowQuitUid })) return;
           }
           const isNewGame = !sameGame;
+          if (clean.id && clean.players.some((pl) => pl.uid === profile.uid && !pl.bot)) {
+            if (clean.finished || clean.winner !== null) {
+              if (ludoAttestedFinishRef.current !== clean.id) {
+                ludoAttestedFinishRef.current = clean.id;
+                attestLudoMatch('finish', clean.id, room.code);
+              }
+            } else {
+              attestLudoMatch('begin', clean.id, room.code);
+            }
+          }
+          maybeRecordLudoFinished(clean, profile.uid, { record: recordLudoGame });
           ludoRef.current = clean;
           setLudo(clean);
           ludoLastStateAtRef.current = Date.now();
@@ -1060,12 +1336,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const canClose = senderUid === room.hostUid || senderUid === '1' || senderUid === cur?.authorityUid;
           if (!canClose) return;
           if (cur && !cur.finished && cur.winner === null) {
-            // Fechar no meio nunca some sem resultado.
+            // Fechar no meio nunca some sem resultado — e só conta
+            // para a tarefa se houve jogo de verdade (moves/dedupe).
             const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
             ludoRef.current = done;
             setLudo(done);
+            maybeRecordLudoFinished(done, profile.uid, { record: recordLudoGame });
             showToast(done.log);
           } else {
+            maybeRecordLudoFinished(cur, profile.uid, { record: recordLudoGame });
             setLudo(null);
             setShowGames(false);
             setLudoNotice(false);
@@ -1125,53 +1404,91 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         } else if (msg.kind === 'cinema') {
           setCinemaMode(msg.on);
           if (!msg.on) { cinemaRef.current = null; setCinema(null); }
-          if (msg.on) {
-            const self = peersRef.current.find((x) => x.meta.uid === profile.uid);
-            // Imunidade do UID 1: o Cinema nunca derruba o dono do app
-            // da cadeira, nem pelo próprio cliente dele.
-            // Dono protegido: Cinema ligado por admin não desce o dono
-            // da sala (só ele mesmo ou o UID 1); UID 1 nunca desce.
-            const cinemaCanDescendMe = !isHostRef.current || senderUid === profile.uid || senderUid === '1';
-            if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid) && cinemaCanDescendMe) {
-              void engineRef.current?.leaveSeat();
-              setMicOn(false);
-              showToast('Modo Cinema: você desceu para a plateia');
-            }
-          }
+          // Cinema NÃO desce ninguém (caça-bugs B4, lote 3): dono
+          // (cadeira 0), UID 1 e quem está acima da cadeira 4 ficam
+          // no palco e continuam audíveis pelo HiddenPeerAudio —
+          // antes eram descidos ou ficavam sem tile/sem áudio.
           if (cinemaModeRef.current !== msg.on) showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
         } else if (msg.kind === 'youtube') {
           // Compatibilidade com cliente antigo: vira estado de cinema.
           setCinema({ videoId: msg.videoId, title: msg.title, playing: true, positionSec: 0, updatedAt: msg.startedAt, queue: [], controllerUid: senderUid });
           showToast('Vídeo/música tocando na sala');
         } else if (msg.kind === 'cinema-state') {
-          cinemaRef.current = msg.state;
-          setCinema(msg.state);
+          // Controlador é quem mandou (V35): estado declarando
+          // controllerUid de outra pessoa não entra.
+          const cleanCinema = msg.state ? cinemaStateFromSender(msg.state, senderUid) : null;
+          if (msg.state && !cleanCinema) return;
+          cinemaRef.current = cleanCinema;
+          setCinema(cleanCinema);
           // Quem entra no meio do filme cai direto no Cinema.
           if (msg.state) setCinemaMode(true);
         } else if (msg.kind === 'pk-state') {
           if (!msg.state) {
             // Limpar PK só depois do resultado; no meio, ignora.
             if (pkRef.current?.finished) { pkRef.current = null; setPk(null); pkAuthorityRef.current = null; }
-          } else if (!pkStateAcceptable(pkRef.current, msg.state)) {
-            // Epoch menor (autoridade antiga) ou placar andando para trás.
+          } else if (!pkStateFromSender(msg.state, senderUid)) {
+            // Autoridade declarada diferente de quem mandou, ou
+            // placar impossível (V35): não entra.
           } else {
-            const prevPk = pkRef.current;
-            const incoming = { ...msg.state, authorityUid: msg.state.authorityUid ?? senderUid };
-            pkLastStateAtRef.current = Date.now();
-            if (incoming.authorityUid === profile.uid) pkAuthorityRef.current = incoming.id;
-            else if (pkAuthorityRef.current === incoming.id) pkAuthorityRef.current = null;
-            pkRef.current = incoming;
-            setPk(incoming);
-            if (!incoming.finished && prevPk?.id !== incoming.id) {
-              showToast(`PK: ${incoming.teamA.name} x ${incoming.teamB.name} — presentes para os capitães valem pontos!`);
-            }
-            if (incoming.finished && !(prevPk?.id === incoming.id && prevPk.finished)) {
-              setPkResultDismissed(null);
+            const incoming = pkStateFromSender(msg.state, senderUid)!;
+            if (pkLegacyDowngradeBlocked(pkRef.current, incoming, isPkServerRpcKnownPresent())) {
+              // Rebaixamento forjável: servidor com a 073 conhecida
+              // (ou PK do servidor já nesta tela) não aceita
+              // pk-state legacy sem serverPkId — placar/janela do
+              // fio de um admin não substituem o PK do servidor.
+            } else if (incoming.serverPkId) {
+              // PK do servidor (073): placar/contribuidores/fim/vencedor
+              // do fio são descartados, e capitães/janela também —
+              // o fio só anuncia o serverPkId e o estado exibido
+              // nasce da resposta do room_pk_score. Admin forjando
+              // 50 milhões, capitão trocado ou janela infinita no
+              // pk-state não muda nada em ninguém; sem resposta do
+              // servidor, nada é adotado (a retransmissão tenta de
+              // novo).
+              if (pkRef.current?.serverPkId === incoming.serverPkId) {
+                pkLastStateAtRef.current = Date.now();
+                refreshPkFromServer(incoming.serverPkId);
+              } else {
+                const announcedId = incoming.serverPkId;
+                void fetchPkScoreOnServer(announcedId).then((srv) => {
+                  if (!srv) return;
+                  const prevPk = pkRef.current;
+                  if (!adoptServerPk(srv, incoming)) return;
+                  pkLastStateAtRef.current = Date.now();
+                  const adopted = pkRef.current;
+                  if (adopted && !adopted.finished && prevPk?.serverPkId !== adopted.serverPkId) {
+                    showToast(`PK: ${adopted.teamA.name} x ${adopted.teamB.name} — presentes para os capitães valem pontos!`);
+                  }
+                });
+              }
+            } else if (!pkStateAcceptable(pkRef.current, incoming)) {
+              // Epoch menor (autoridade antiga) ou placar andando para trás.
+            } else {
+              // Legacy de verdade: servidor sem a 073 conhecida e
+              // sem PK do servidor nesta tela — aparelho autoridade
+              // pontua como antes.
+              const prevPk = pkRef.current;
+              pkLastStateAtRef.current = Date.now();
+              if (incoming.authorityUid === profile.uid) pkAuthorityRef.current = incoming.id;
+              else if (pkAuthorityRef.current === incoming.id) pkAuthorityRef.current = null;
+              pkRef.current = incoming;
+              setPk(incoming);
+              if (!incoming.finished && prevPk?.id !== incoming.id) {
+                showToast(`PK: ${incoming.teamA.name} x ${incoming.teamB.name} — presentes para os capitães valem pontos!`);
+              }
+              if (incoming.finished && !(prevPk?.id === incoming.id && prevPk.finished)) {
+                setPkResultDismissed(null);
+              }
             }
           }
         } else if (msg.kind === 'wheel') {
-          setWheel({ names: msg.names, winner: msg.winner, spinning: true });
-          window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
+          // Vencedor so vale provado no servidor (072): o fio traz o
+          // spinId, nomes/vencedor exibidos vem da verificacao.
+          void verifyWheelSpin(msg.spinId).then((proof) => {
+            if (!proof) return;
+            setWheel({ names: proof.names, winner: proof.winner, spinning: true });
+            window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
+          });
         } else if (msg.kind === 'bullet') {
           const id = `${Date.now()}-${Math.random()}`;
           setBullets((cur) => [...cur.slice(-7), { id, text: msg.text.slice(0, 60), name: msg.name, top: 12 + Math.random() * 30 }]);
@@ -1251,7 +1568,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const claim = claimLuckyBagCredit(profile.uid, msg.bagId, msg.amount);
           luckyResultReceivedRef.current.add(msg.bagId);
           if (claim.credited <= 0) {
-            if (claim.capped) showToast(`Teto diário do saco da sorte (${LUCKY_BAG_DAILY_CREDIT_CAP.toLocaleString('pt-BR')} ouros) já atingido hoje.`);
+            if (claim.capped) showToast('Teto diário de 300 ouros já atingido hoje — a parte fica para outra pessoa.');
             return;
           }
           onGoldChange(loadWallet().gold + claim.credited);
@@ -1279,13 +1596,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
       },
       onGift: (event) => {
-        // PK completo: só a autoridade pontua, só com presente validado
-        // (preço do catálogo/remetente real vêm do wireGuard do motor).
+        // PK do servidor (073): presente não pontua pelo fio — só
+        // dispara a releitura do placar derivado do gifts_log, onde
+        // cada linha paga conta uma vez (replay não cria linha).
+        // PK local (legacy): só a autoridade pontua, e a chave é o
+        // event_id provado quando existe (replay com id de fio novo
+        // não pontua de novo neste aparelho).
         const pkCur = pkRef.current;
-        if (pkCur && pkAuthorityRef.current === pkCur.id && !pkCur.finished) {
-          const giftKey = `${event.id}|${event.fromPeerId ?? event.fromName}|${event.toPeerId}`;
+        if (pkCur && !pkCur.finished && (pkCur.serverPkId || pkAuthorityRef.current === pkCur.id)) {
+          const giftKey = event.serverEventId
+            ? `srv:${event.serverEventId}`
+            : `${event.id}|${event.fromPeerId ?? event.fromName}|${event.toPeerId}`;
           if (!pkGiftIdsRef.current.has(giftKey)) {
             pkGiftIdsRef.current.add(giftKey);
+            if (pkCur.serverPkId) {
+              refreshPkSoon();
+            } else {
             const toUidPk = peersRef.current.find((x) => x.meta.peerId === event.toPeerId)?.meta.uid ?? '';
             const fromPeer = event.fromPeerId
               ? peersRef.current.find((x) => x.meta.peerId === event.fromPeerId)
@@ -1302,6 +1628,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               pkRef.current = next;
               setPk(next);
               broadcastPkSoon();
+            }
             }
           }
         }
@@ -1408,18 +1735,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         if (def?.video || event.price * (event.qty ?? 1) >= 499) {
           const comboCount = c.count;
           window.setTimeout(() => {
-            const next: BigGift = { event, combo: comboCount, key: now };
+            // Chave única por cena: dois envios no mesmo milissegundo
+            // não podem colidir (o vídeo remontaria com a mesma key).
+            const next: BigGift = { event, combo: comboCount, key: now + Math.random() };
             const playing = bigGiftRef.current;
             if (!playing) {
               bigGiftRef.current = next;
               setBigGift(next);
-            } else if (playing.event.giftId !== event.giftId) {
-              // Outro presente grande: espera o atual rodar por
-              // completo e toca em seguida (fila de 1, o mais novo).
-              bigGiftQueueRef.current = next;
+            } else {
+              // Fila de verdade (caça-bugs B10): presente grande em
+              // vídeo NÃO tem combo — o segundo envio do MESMO
+              // presente também é cena paga e toca em seguida, sem
+              // cortar a atual. Teto de 10 esperando para uma
+              // enxurrada não virar minutos de tela cheia; acima
+              // disso o mais antigo da fila cai (limite registrado).
+              bigGiftQueueRef.current = [...bigGiftQueueRef.current.slice(-9), next];
             }
-            // Mesmo presente de novo (combo): a cena atual NÃO corta
-            // nem reinicia; o selo de combo mostra a contagem.
           }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 150 : 1200);
         }
       },
@@ -1495,7 +1826,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   // Chat exibido: do Supabase quando a sala está no banco, senão via PeerJS.
   // Mensagens e participantes de quem eu bloqueei não aparecem.
-  const chatRaw = sbChat ?? snap?.chat ?? [];
+  const chatRawAll = sbChat ?? snap?.chat ?? [];
+  const chatRaw = sbChat ? chatRawAll.filter((m) => chatNow - m.at < 15 * 60 * 1000) : chatRawAll;
   // Aviso do Fallou Oficial no topo do chat da sala (só no chat da nuvem):
   // as mensagens são apagadas sozinhas a cada 15 minutos.
   const chatNotice: ChatMessage | null = sbChat
@@ -1578,7 +1910,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const cur = pkRef.current;
       if (cur && !cur.finished) {
         if (pkAuthorityRef.current === cur.id) {
-          if (now >= cur.endsAt) {
+          // PK do servidor encerra pelo room_pk_finish (efeito de
+          // releitura acima); fim local só no PK legacy.
+          if (now >= cur.endsAt && !cur.serverPkId) {
             const done = finishPk(cur);
             pkRef.current = done;
             setPk(done);
@@ -1603,7 +1937,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             setPk(assumed);
             showToast('Quem comandava o PK saiu — você assumiu o placar.');
             engineRef.current?.sendCustom({ kind: 'pk-state', state: assumed });
-          } else if (decision === 'finish-local') {
+          } else if (decision === 'finish-local' && !cur.serverPkId) {
             const done = finishPk(cur);
             pkRef.current = done;
             setPk(done);
@@ -1792,7 +2126,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           return;
         }
         engineRef.current?.removeFromStage(occupant.meta.peerId);
-        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat + 1} foi trancada`);
+        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
         engineRef.current?.lockSeat(seat, true);
         engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
         return;
@@ -1994,11 +2328,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       return;
     }
     let id: string;
-    let shares: number[];
+    let shares: number[] | undefined;
     let expiresAt: number;
     if (server.status === 'server') {
       id = server.bagId;
-      shares = server.shares;
+      // Partes sorteadas e escondidas no servidor (072): nao viajam.
+      shares = undefined;
       expiresAt = server.expiresAt;
       onGoldChange(server.gold);
     } else {
@@ -2010,10 +2345,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
     luckyBagSeenRef.current.add(id);
     luckyClaimedSharesRef.current = new Set();
-    luckyRef.current = { id, total, parts, shares, claimedShares: new Set(), grabbedBy: new Set(), expiresAt };
+    luckyRef.current = { id, total, parts, shares: shares ?? [], claimedShares: new Set(), grabbedBy: new Set(), expiresAt };
     luckyBagOwnerRef.current = { id, fromUid: profile.uid, total, parts, shares, expiresAt };
     // Persistido: parte não pega volta no vencimento, mesmo se sair.
-    savePendingLuckyBag({ id, uid: profile.uid, roomCode: room.code, total, shares, claimedShares: [], expiresAt, refunded: false });
+    // No servidor o reembolso e calculado la (total - creditado).
+    savePendingLuckyBag({ id, uid: profile.uid, roomCode: room.code, total, shares: shares ?? [], claimedShares: [], expiresAt, refunded: false });
     engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts, shares, expiresAt });
     setShowLucky(false);
     showToast(`Saco da sorte de ${total} ouros na sala por ${Math.round(LUCKY_BAG_TTL_MS / 1000)}s — o que ninguém pegar volta para você.`);
@@ -2034,7 +2370,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ? `Você pegou ${server.credited} ouros do saco da sorte (teto diário aplicado).`
           : `Você pegou ${server.credited} ouros do saco da sorte!`);
       } else {
-        showToast(`Teto diário do saco da sorte (${LUCKY_BAG_DAILY_CREDIT_CAP.toLocaleString('pt-BR')} ouros) já atingido hoje.`);
+        showToast('Teto diário de 300 ouros já atingido hoje.');
       }
       setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
       return;
@@ -2195,10 +2531,23 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (heat < 100) { showToast(`Baú abre com 100 de calor — agora está em ${heat}.`); return; }
     // Baú do tesouro no servidor (055): +50 uma vez por sala/dia,
     // dentro do teto de 300. Sem a 055, fluxo local abaixo.
-    const server = await claimGoldOnServer(profile.uid, 'treasure', room.code, 'Baú do tesouro da sala');
+    const server = await claimGoldOnServer(profile.uid, 'treasure', room.code, 'Baú do tesouro da sala', {
+      kind: 'treasure',
+      roomCode: room.code,
+      heat,
+      goal: 100,
+      present: true,
+      date: localDateKey(),
+    });
     if (server.status === 'failed') { showToast(server.message); return; }
     if (server.status === 'server') {
       const { proof } = server;
+      // 'unproven' (065): servidor não provou a conclusão — nada
+      // creditado, baú continua fechado, repetir agora não muda.
+      if ((proof.status as string) === 'unproven') {
+        showToast('O servidor ainda não conseguiu confirmar o calor da sala — nada foi creditado. Tente mais tarde.');
+        return;
+      }
       if (proof.status === 'capped') {
         showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.');
         return;
@@ -2220,11 +2569,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showToast(`Baú do tesouro aberto: +${reward} ouros!`);
   };
 
-  const spinWheel = () => {
-    const names = stage.map((x) => x.meta.name);
-    if (names.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco'); return; }
-    const winner = names[Math.floor(Math.random() * names.length)];
-    engineRef.current?.sendCustom({ kind: 'wheel', names, winner });
+  const spinWheel = async () => {
+    if (stage.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco'); return; }
+    // Sorteio no servidor (072): vencedor nunca e escolhido aqui.
+    const spin = await spinWheelOnServer(room.code);
+    if (spin.status === 'failed') { showToast(spin.message); return; }
+    engineRef.current?.sendCustom({
+      kind: 'wheel', names: spin.names, winner: spin.winner, spinId: spin.spinId,
+    });
   };
 
   /**
@@ -2254,6 +2606,43 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const serverMegaphone = begin.status === 'server';
     setTrumpetSending(true);
     try {
+      // Lote 6 (065): com megaphone_send, o servidor entrega e debita
+      // numa chamada só (DM reconhecida, bloqueio respeitado). Sem a
+      // RPC ('missing', servidor de hoje) segue o envio DM a DM +
+      // confirm abaixo. Falha que não é ausência não repete manual:
+      // duplicaria entrega e débito.
+      if (serverMegaphone) {
+        const delivered = await megaphoneSendOnServer(
+          profile.uid,
+          `Megafone de ${profile.name}: ${text} (sala ${roomState.code})`,
+        );
+        if (delivered.status === 'server') {
+          if (delivered.sent === 0) {
+            // O servidor confirma (debita) antes de contar quem
+            // recebeu: zero destinatário com débito é dito como é.
+            markMegaphoneSent(profile.uid);
+            setShowTrumpet(false);
+            setTrumpetText('');
+            showToast('O megafone foi debitado, mas não chegou a ninguém agora — confira o extrato.');
+            return;
+          }
+          onGoldChange(loadWallet().gold);
+          markMegaphoneSent(profile.uid);
+          setShowTrumpet(false);
+          setTrumpetText('');
+          showToast(
+            `Megafone enviado para ${delivered.sent} pessoas (${MEGAPHONE_COST_GOLD} ouros)`,
+          );
+          return;
+        }
+        if (delivered.status === 'failed') {
+          markMegaphoneSent(profile.uid);
+          setShowTrumpet(false);
+          setTrumpetText('');
+          showToast(delivered.message);
+          return;
+        }
+      }
       // Item 53: teto de tempo em tudo — lista com limite, envios em
       // lotes pequenos (nunca 100 pendurados em sequência) e prazo total.
       const all = await withTimeout(db.listRecentProfiles(100), 12000);
@@ -2357,16 +2746,38 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
   };
 
-  const startPk = () => {
+  const startPk = async () => {
     if (!isRoomAdmin) { showToast('Só o dono ou admin da sala inicia o PK'); return; }
     const a = peers.find((x) => x.meta.uid === pkTeamA);
     const b = peers.find((x) => x.meta.uid === pkTeamB);
     if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco'); return; }
-    const state = createPkState({
+    const punishment = (pkCustomPunish.trim() || pkPunish).slice(0, 80);
+    // PK nasce no servidor (073): janela/capitães/placar são dele.
+    // Recusa do servidor é erro visível, nunca PK local por baixo;
+    // só RPC ausente (servidor sem a 073) cai no PK local de hoje.
+    const started = await startPkOnServer({
+      roomCode: room.code,
+      teamAuid: a.meta.uid,
+      teamBuid: b.meta.uid,
+      durationMin: pkDuration,
+      punishment,
+    });
+    if (started.status === 'failed') { showToast(started.message); return; }
+    // Capitães/janela/placar do estado exibido são os da resposta
+    // do servidor (room_pk_start devolve a linha do room_pk_score),
+    // não os da escolha local divergente.
+    const serverState = started.status === 'server'
+      ? pkStateFromServerTruth(started.pk, { roomCode: room.code, nameForUid: pkCaptainName })
+      : null;
+    if (started.status === 'server' && !serverState) {
+      showToast('O servidor respondeu um PK de outra sala — tente de novo.');
+      return;
+    }
+    const state: PkState = serverState ?? createPkState({
       id: randomEventId(),
       now: Date.now(),
       durationMin: pkDuration,
-      punishment: (pkCustomPunish.trim() || pkPunish).slice(0, 80),
+      punishment,
       teamA: { uid: a.meta.uid, name: a.meta.name },
       teamB: { uid: b.meta.uid, name: b.meta.name },
       authorityUid: profile.uid,
@@ -2387,6 +2798,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : false;
     const wasMine = pkAuthorityRef.current === cur.id;
     if (!wasMine && !(isRoomAdmin && !authorityHere)) return;
+    if (cur.serverPkId) {
+      // Encerra no servidor e exibe o placar final derivado dele;
+      // sem resposta, erro visível — fim local forjado não entra.
+      void finishPkOnServer(cur.serverPkId).then((srv) => {
+        if (!srv) {
+          showToast('Não consegui encerrar o PK no servidor — confira a internet e tente de novo.');
+          return;
+        }
+        pkAuthorityRef.current = cur.id;
+        if (applyServerPk(srv) && pkRef.current) {
+          engineRef.current?.sendCustom({ kind: 'pk-state', state: pkRef.current });
+        }
+      });
+      return;
+    }
     pkAuthorityRef.current = cur.id;
     const done = { ...finishPk(cur), authorityUid: profile.uid, authorityEpoch: (cur.authorityEpoch ?? 0) + (wasMine ? 0 : 1) };
     pkRef.current = done;
@@ -2453,7 +2879,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (p.meta.peerId === snap?.selfId) continue;
       if (welcomedRef.current.has(p.meta.peerId)) continue;
       welcomedRef.current.add(p.meta.peerId);
-      if (sbChatRef.current !== null && room.dbId) {
+      if (room.dbId && db.isSupabaseConfigured()) {
         void db.sendMessage(room.dbId, profile.uid, profile.name, welcome.slice(0, 200));
       } else {
         engineRef.current?.sendChat(welcome.slice(0, 200));
@@ -2470,36 +2896,63 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // o servidor): só mostra mensagens recentes e limpa as antigas no banco.
   const CHAT_TTL_MS = 15 * 60 * 1000;
   const freshOnly = (msgs: ChatMessage[]) => msgs.filter((m) => Date.now() - m.at < CHAT_TTL_MS);
+  // TTL reaplicado com a sala aberta (caça-bugs B7): relógio de 30 s
+  // faz a tela soltar mensagem que passou de 15 min, sem recarregar.
+  useEffect(() => {
+    const id = window.setInterval(() => setChatNow(Date.now()), 30_000);
+    return () => window.clearInterval(id);
+  }, []);
   useEffect(() => {
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     const roomId = room.dbId;
     void db.joinRoom(roomId, profile.uid, profile.name, isHost);
     void db.deleteOldRoomMessages(roomId);
-    void db.listMessages(roomId).then((msgs) => {
-      if (msgs) setSbChat(freshOnly(msgs));
-    });
+    // Corrida na entrada (B7): histórico e realtime FUNDem por id —
+    // mensagem realtime que chega antes do histórico não some quando
+    // ele carrega, e histórico que falha não cancela a busca: o
+    // polling continua até a primeira carga dar certo (antes, com
+    // realtime OK e listMessages falho, o histórico nunca vinha).
+    let historyLoaded = false;
+    let realtimeOk = false;
+    const mergeChat = (incoming: ChatMessage[]) =>
+      setSbChat((cur) => {
+        const byId = new Map((cur ?? []).map((m) => [m.id, m]));
+        for (const m of incoming) if (!byId.has(m.id)) byId.set(m.id, m);
+        return freshOnly([...byId.values()].sort((a, b) => a.at - b.at)).slice(-200);
+      });
+    const loadHistory = () =>
+      void db.listMessages(roomId).then((msgs) => {
+        if (!msgs) return;
+        historyLoaded = true;
+        mergeChat(msgs);
+      });
+    loadHistory();
     const cleanupId = window.setInterval(() => {
       void db.deleteOldRoomMessages(roomId);
+      // Poda local junto: estado não guarda mensagem vencida.
+      setSbChat((cur) => (cur ? freshOnly(cur) : cur));
     }, 60000);
     let pollId: number | undefined;
     const fallbackTimer = window.setTimeout(() => {
       pollId = window.setInterval(() => {
-        void db.listMessages(roomId).then((msgs) => {
-          if (msgs) setSbChat(freshOnly(msgs));
-        });
+        if (historyLoaded && realtimeOk) {
+          if (pollId !== undefined) window.clearInterval(pollId);
+          return;
+        }
+        if (!historyLoaded) loadHistory();
+        else if (!realtimeOk) {
+          void db.listMessages(roomId).then((msgs) => {
+            if (msgs) mergeChat(msgs);
+          });
+        }
       }, 5000);
     }, 3000);
     const unsubscribe = db.subscribeMessages(
       roomId,
-      (msg) => {
-        setSbChat((cur) => {
-          if (!cur) return [msg];
-          if (cur.some((m) => m.id === msg.id)) return cur;
-          return [...cur, msg].slice(-200);
-        });
-      },
+      (msg) => mergeChat([msg]),
       (ok) => {
-        if (ok) {
+        realtimeOk = ok;
+        if (ok && historyLoaded) {
           window.clearTimeout(fallbackTimer);
           if (pollId !== undefined) window.clearInterval(pollId);
         }
@@ -2520,6 +2973,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     void db.setMemberSpeaker(room.dbId, profile.uid, onStage);
   }, [onStage]);
+
+  // Chamada 1 a 1 na DM: registra palco p/ guarda fechar mic no servidor.
+  useEffect(() => {
+    registerDmStageContext({ roomCode: room.code, myUid: profile.uid, onStage });
+    return () => registerDmStageContext(null);
+  }, [room.code, profile.uid, onStage]);
 
   // Lista negra barra a volta: se a pessoa banida entrar (outro
   // aparelho, lista ainda não retransmitida para ela) e eu for
@@ -2570,20 +3029,45 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Nível de riqueza (Aristocracia) para a trava dos exclusivos na aba
   // Presentes — mesma fonte da galeria e do sendGift.
   const giftWealthLevel = levelFromXp(loadWallet().totalGiftSpent).level;
+  // Destino escolhido explicitamente que saiu da sala NÃO cai para
+  // outra pessoa em silêncio (presente para a pessoa errada): fica
+  // sem destino até escolher de novo. O padrão dono/primeiro só
+  // vale quando nada foi escolhido ainda (e aparece selecionado).
   const targetPeer =
-    otherPeers.find((p) => p.meta.peerId === giftTarget) ??
-    otherPeers.find((p) => p.meta.isHost) ??
-    otherPeers[0] ??
-    null;
+    giftTarget && giftTarget !== 'all'
+      ? (otherPeers.find((p) => p.meta.peerId === giftTarget) ?? null)
+      : (otherPeers.find((p) => p.meta.isHost) ?? otherPeers[0] ?? null);
   // Destinatário consistente (item 75): galeria e aba Presentes aceitam
   // qualquer outro participante, no palco ou na plateia — nunca a si.
   const giftEligiblePeers = otherPeers;
+  // Seleção CRUA para a loja (validador lote 2): quem saiu continua
+  // na seleção, a loja mostra o aviso e barra o envio — filtrar
+  // aqui mandava para menos gente/outra pessoa sem aviso. Só sem
+  // seleção nenhuma entra o destino padrão visível.
   const selectedGiftPeerIds =
-    giftTargets.filter((id) => giftEligiblePeers.some((p) => p.meta.peerId === id)).length > 0
-      ? giftTargets.filter((id) => giftEligiblePeers.some((p) => p.meta.peerId === id))
+    giftTargets.length > 0
+      ? giftTargets
       : targetPeer
         ? [targetPeer.meta.peerId]
         : [];
+  // Avisa quem saiu da seleção (uma vez por pessoa): sem isto a
+  // pessoa só descobria na loja, sem saber quem foi.
+  useEffect(() => {
+    const missing = giftTargets.filter(
+      (id) => !otherPeers.some((p) => p.meta.peerId === id),
+    );
+    for (const id of missing) {
+      if (missingGiftToastRef.current.has(id)) continue;
+      missingGiftToastRef.current.add(id);
+      const name = giftTargetNamesRef.current[id];
+      showToast(
+        name
+          ? `${name} saiu da sala e continua na seleção do presente — confira quem vai receber antes de enviar.`
+          : 'Alguém selecionado para o presente saiu da sala — confira quem vai receber antes de enviar.',
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [giftTargets, peers]);
 
   // Calor da sala: gente online + presentes da sessão + reações. O calor
   // aparece no topo (chama + número); tocar nele abre a folha do rank com
@@ -2648,6 +3132,30 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.setMic(next);
   };
 
+  // Privacidade da chamada 1 a 1 (B9/V15): registra no módulo de
+  // chamada o fechamento do mic do palco. Ligar ou aceitar fecha o
+  // mic da sala antes de a conversa abrir, com este aviso; ele não
+  // reabre sozinho ao encerrar. Import dinâmico para não puxar o
+  // PeerJS da chamada para o pacote da sala.
+  useEffect(() => {
+    let alive = true;
+    void import('../lib/call').then((m) => {
+      if (!alive) return;
+      m.registerStageMicCloser(() => {
+        if (!micOn) return false;
+        setMicOn(false);
+        engineRef.current?.setMic(false);
+        showToast('Microfone da sala fechado para a chamada 1 a 1 — a sala não ouve a conversa.');
+        return true;
+      });
+    }).catch(() => undefined);
+    return () => {
+      alive = false;
+      void import('../lib/call').then((m) => m.registerStageMicCloser(null)).catch(() => undefined);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [micOn]);
+
   // Microfone da barra de baixo: no palco muta/desmuta; na plateia avisa
   // que é preciso subir numa cadeira para falar.
   const handleMicButton = () => {
@@ -2659,7 +3167,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const text = chatText.trim();
     if (!text) return;
     setChatText('');
-    if (sbChat !== null && room.dbId) {
+    if (room.dbId && db.isSupabaseConfigured()) {
+      // Corrida na entrada (B7): sala que existe no banco manda pela
+      // nuvem desde o primeiro toque, mesmo com o histórico ainda
+      // carregando (sbChat null) — antes ia pelo wire e sumia da
+      // própria tela quando o histórico chegava.
       // Item 53: mensagem que falha NÃO some em silêncio — o texto volta
       // para o campo (se ele estiver livre) e o erro aparece na tela.
       const restore = () => {
@@ -2681,7 +3193,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setSbChat((cur) => {
             if (!cur) return [msg];
             if (cur.some((m) => m.id === msg.id)) return cur;
-            return [...cur, msg].slice(-200);
+            return [...cur, msg].filter((m) => Date.now() - m.at < 15 * 60 * 1000).slice(-200);
           });
         })
         .catch(restore);
@@ -2699,7 +3211,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     fromBag = false,
     recipientIds?: string[],
     comboTap = false,
-  ): Promise<boolean> => {
+  ): Promise<GiftSendOutcome> => {
     const gift = GIFT_CATALOG.find((g) => g.id === giftId);
     const engine = engineRef.current;
     if (!gift || !engine) return false;
@@ -2710,6 +3222,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // Gesto do envio desbloqueia o áudio para a música do presente tocar.
     unlockFxAudio();
     const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
+    // Reconferência de presença imediatamente antes do envio: se
+    // alguém selecionado saiu da sala, o envio inteiro é barrado —
+    // nunca manda para menos gente cobrando outro total em silêncio
+    // (A10/lote 2). Vale também para o combo flutuante.
+    if (recipientIds?.length) {
+      const check = checkGiftRecipients(
+        recipientIds,
+        otherPeers.map((x) => x.meta.peerId),
+      );
+      if (!check.ok) {
+        const names = check.missingIds
+          .map((id) => giftTargetNamesRef.current[id])
+          .filter(Boolean);
+        const message =
+          names.length > 0
+            ? `${names.join(', ')} saiu da sala — nada foi debitado. Confira quem vai receber e tente de novo.`
+            : 'Alguém selecionado saiu da sala — nada foi debitado. Confira quem vai receber e tente de novo.';
+        showToast(message);
+        return { ok: false, message };
+      }
+    }
     const recipients = recipientIds?.length
       ? otherPeers.filter((x) => recipientIds.includes(x.meta.peerId))
       : giftToAll && !fromBag
@@ -2740,7 +3273,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // registrados sem débito nem animação, e tentar de novo duplicava.
     const validUid = (uid: string) => {
       const n = Number(uid);
-      return Number.isInteger(n) && ((n >= 1 && n <= 50) || n >= 10000000);
+      return Number.isInteger(n) && ((n >= 1 && n <= 50) || n >= 100000);
     };
     if (!validUid(profile.uid) || recipients.some((r) => !validUid(r.meta.uid))) {
       showToast('Um dos destinatários está com ID inválido — nada foi enviado nem debitado.');
@@ -2760,8 +3293,40 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // Erro de rede NÃO cai para débito local: o servidor pode ter
     // debitado e a resposta se perdido — a chave pendente faz a
     // repetição devolver a prova sem debitar de novo.
-    let serverProof: { crystals: number; luckyPaid: number; luckyPending: number; luckyMilestone: number } | null = null;
+    let serverProof: { crystals: number; luckyPaid: number; luckyPending: number; luckyMilestone: number; eventId?: string; eventIds?: Record<string, string>; roomIsPublic?: boolean; roomHasPassword?: boolean } | null = null;
     if (!fromBag && total > 0) {
+      // Saída da tentativa incerta (validador lote 2): sem ela, um
+      // presente não confirmado travava TODOS os outros para sempre
+      // neste aparelho (ex.: destinatário saiu de vez e repetir o
+      // mesmo envio é impossível). Envio diferente do incerto: o
+      // primeiro toque avisa para conferir saldo/extrato; repetir
+      // o toque libera a trava — a chave pendente do envio antigo
+      // continua guardada, então repetir AQUELE envio um dia ainda
+      // devolve a prova sem debitar de novo.
+      const uncertain = loadUncertainGiftAttempt(profile.uid);
+      if (uncertain) {
+        // Fingerprint inclui a sala (mesma conta do
+        // sendGiftOnServer); o formato sem sala reconhece
+        // tentativa incerta gravada antes dessa mudança.
+        const recipientUids = recipients.map((r) => r.meta.uid);
+        const fingerprint = giftSendFingerprint(gift.id, count, recipientUids, room.dbId);
+        const legacyFingerprint = giftSendFingerprint(gift.id, count, recipientUids);
+        if (
+          uncertain.fingerprint !== fingerprint &&
+          uncertain.fingerprint !== legacyFingerprint
+        ) {
+          if (uncertainReleaseRef.current !== uncertain.fingerprint) {
+            uncertainReleaseRef.current = uncertain.fingerprint;
+            const message =
+              'Um presente anterior não foi confirmado e pode ter debitado. Confira seu saldo/extrato; se já conferiu, toque em enviar de novo para liberar novos presentes.';
+            showToast(message);
+            return { ok: false, uncertain: true, message };
+          }
+          clearUncertainGiftAttempt(profile.uid, uncertain.fingerprint);
+          uncertainReleaseRef.current = null;
+          showToast('Tentativa anterior liberada — confira o extrato se o presente antigo debitou.');
+        }
+      }
       const sent = await sendGiftOnServer(profile.uid, {
         roomId: room.dbId,
         giftId: gift.id,
@@ -2776,7 +3341,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       }
       if (sent.status === 'failed') {
         showToast(sent.message);
-        return false;
+        // Repassa uncertain/message à loja (GiftSendOutcome): falha
+        // incerta nunca vira "nada foi debitado" na tela (A10).
+        return { ok: false, uncertain: sent.uncertain === true, message: sent.message };
       }
       if (sent.status === 'server') serverProof = sent.proof;
     }
@@ -2850,6 +3417,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     onCrystalsChange(serverProof ? serverProof.crystals : balanceNow - total + luckyPaid);
     onAwardXp(XP_PER_GIFT * count);
     recordGiftSent(total);
+    // Meu presente também pontua pelo servidor: relê o placar do PK.
+    if (pkRef.current?.serverPkId) refreshPkSoon();
     recordGiftPopularity(profile.uid, gift.id, count * recipients.length);
     if (luckyMilestone > 0 && (luckyPaid > 0 || luckyPending > 0)) {
       const key = Date.now();
@@ -2882,6 +3451,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         at: Date.now(),
         qty: count,
         total: gift.price * count,
+        // Prova do servidor por destinatário (073): cada evento
+        // carrega o event_id da linha DESTE destinatário, e quem
+        // recebe exige to_uid no gift_event_verify. Sem o mapa
+        // (servidor anterior à 073) só envio para 1 pessoa tem
+        // prova certa — multi sem mapa fica sem prova (fail
+        // closed; ordem: aplicar a 073 antes deste cliente).
+        serverEventId:
+          serverProof?.eventIds?.[recipient.meta.uid] ??
+          (recipients.length === 1 ? serverProof?.eventId : undefined),
       };
       engine.sendGift(event);
       void reportGift({
@@ -2894,9 +3472,26 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
     // Balão flutuante global: só no envio inicial, nunca a cada toque do
     // combo (sem spam). Um anúncio por envio, alvo principal.
-    if (!comboTap && isBigGiftAnnouncement(gift.id, count)) {
+    // Sala privada/com senha nunca anuncia para o app inteiro (S3):
+    // o balão levaria nomes, fotos e o código da sala para todos.
+    if (
+      !comboTap &&
+      isBigGiftAnnouncement(gift.id, count) &&
+      !room.isPrivate && !room.hasPassword &&
+      // Com prova do servidor (065), a publicidade da sala é a dele:
+      // sala privada/com senha nunca anuncia, mesmo se a tela local
+      // estiver desatualizada.
+      serverProof?.roomIsPublic !== false &&
+      serverProof?.roomHasPassword !== true
+    ) {
       announceBigGift({
-        id: randomEventId(),
+        // Id do anúncio = evento provado DO destinatário anunciado
+        // (quem recebe verifica com to_uid); sem prova (servidor de
+        // hoje) segue o id local de sempre.
+        id:
+          serverProof?.eventIds?.[recipients[0].meta.uid] ??
+          (recipients.length === 1 ? serverProof?.eventId : undefined) ??
+          randomEventId(),
         fromUid: profile.uid,
         fromName: profile.name,
         fromAvatarUrl: profile.avatarUrl,
@@ -2907,6 +3502,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         qty: count,
         total: gift.price * count,
         roomCode: room.code,
+        roomPublic: true,
         at: Date.now(),
       });
     }
@@ -2920,7 +3516,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         giftId: gift.id,
         qty: count,
         fromBag,
-        recipientIds: recipients.map((r) => r.meta.peerId),
+        recipientUids: recipients.map((r) => r.meta.uid),
         count,
         endsAt: Date.now() + 12000,
       });
@@ -2967,7 +3563,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     fromBag = false,
     recipientIds?: string[],
     comboTap = false,
-  ): Promise<boolean> => {
+  ): Promise<GiftSendOutcome> => {
     if (giftSendingRef.current) return false;
     giftSendingRef.current = true;
     setGiftSending(true);
@@ -2978,6 +3574,138 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       setGiftSending(false);
     }
   };
+
+  /**
+   * Recarga gratuita da fase de teste (decisão do Gabriel,
+   * 2026-12-16) — MESMO caminho da carteira (WalletPanel.recharge):
+   * no modo servidor credita pela fonte provada 'test_recharge'
+   * (um nonce por clique, bônus de primeira recarga no banco);
+   * soma só local seria fantasma e sumiria na sincronização.
+   * Sem servidor (fallback local), credita neste aparelho com o
+   * bônus de 20% da primeira, igual à carteira.
+   */
+  const rechargeInRoom = async (amount: number) => {
+    if (rechargeBusyRef.current) return;
+    rechargeBusyRef.current = true;
+    try {
+      const first = !loadWallet().firstRechargeDone;
+      // Tentativa não confirmada do MESMO pacote reusa o nonce: o
+      // servidor pode ter creditado e a resposta se perdido — com
+      // nonce novo creditaria de novo e o texto "nada foi
+      // creditado" seria falso (validador lote 2).
+      const pending = rechargeNonceRef.current;
+      const nonce =
+        pending && pending.amount === amount
+          ? pending.nonce
+          : typeof crypto !== 'undefined' && 'randomUUID' in crypto
+            ? crypto.randomUUID()
+            : // UUID v4 manual: o servidor exige 36 chars; nonce
+              // curto de reserva matava a recarga em WebView velha.
+              'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, (c) => {
+                const r = Math.floor(Math.random() * 16);
+                return (c === 'x' ? r : (r & 0x3) | 0x8).toString(16);
+              });
+      rechargeNonceRef.current = { amount, nonce };
+      const credit = await creditProvenSource(
+        profile.uid,
+        'test_recharge',
+        `${amount}:${nonce}`,
+      );
+      if (credit.status === 'failed') {
+        showToast(
+          'Não consegui confirmar a recarga — ela pode ter creditado. Confira seu saldo e toque de novo no mesmo pacote: repetir não credita duas vezes.',
+        );
+        return;
+      }
+      rechargeNonceRef.current = null;
+      if (credit.status === 'server') {
+        const w = loadWallet();
+        saveWallet({ ...w, crystals: credit.crystals, firstRechargeDone: true });
+        onCrystalsChange(credit.crystals);
+        setShowRecharge(false);
+        showToast(
+          first && credit.credited > amount
+            ? `Recarga gratuita de teste: +${credit.credited.toLocaleString('pt-BR')} cristais (inclui bônus de primeira recarga)`
+            : `Recarga gratuita de teste: +${credit.credited.toLocaleString('pt-BR')} cristais`,
+        );
+        return;
+      }
+      // Fallback local (servidor nunca visto neste aparelho).
+      const bonus = first ? Math.floor(amount * 0.2) : 0;
+      const w = loadWallet();
+      const next = w.crystals + amount + bonus;
+      saveWallet({ ...w, crystals: next, firstRechargeDone: true });
+      recordLedger('crystal', amount + bonus, 'Recarga gratuita de teste');
+      onCrystalsChange(next);
+      setShowRecharge(false);
+      showToast(
+        first
+          ? `Recarga gratuita de teste: +${amount + bonus} cristais (inclui bônus de primeira recarga)`
+          : `Recarga gratuita de teste: +${amount} cristais`,
+      );
+    } finally {
+      rechargeBusyRef.current = false;
+    }
+  };
+
+  /* Voltar do celular nas folhas inline da sala (pilha única): fecha a
+   * folha do topo e continua na sala; sem folha, o voltar sai da sala
+   * (camada da sala no App). Folha de componente (loja, cadeira, DM,
+   * perfil...) se registra sozinha. Cinema é modo da sala sincronizado
+   * e não empilha: voltar sai da sala. */
+  useBackClose(showEmojiSheet, () => setShowEmojiSheet(false), BACK_PRIORITY.sheet, 'emojis-sala');
+  useBackClose(showFxSettings, () => setShowFxSettings(false), BACK_PRIORITY.sheet, 'efeitos-sala');
+  useBackClose(showGearMenu, () => setShowGearMenu(false), BACK_PRIORITY.sheet, 'menu-sala');
+  useBackClose(showRoomManage, () => setShowRoomManage(false), BACK_PRIORITY.sheet, 'gerenciar-sala');
+  useBackClose(showLucky, () => setShowLucky(false), BACK_PRIORITY.sheet, 'saco-da-sorte');
+  useBackClose(showYoutube, () => setShowYoutube(false), BACK_PRIORITY.sheet, 'cinema-folha');
+  useBackClose(showTrumpet, () => setShowTrumpet(false), BACK_PRIORITY.sheet, 'megafone');
+  useBackClose(showBullet, () => setShowBullet(false), BACK_PRIORITY.sheet, 'comentario-voador');
+  useBackClose(showFunCenter, () => setShowFunCenter(false), BACK_PRIORITY.sheet, 'centro-diversao');
+  useBackClose(showGamesCard, () => setShowGamesCard(false), BACK_PRIORITY.sheet, 'jogos-sala');
+  useBackClose(showPk, () => setShowPk(false), BACK_PRIORITY.sheet, 'pk');
+  useBackClose(showAudience, () => setShowAudience(false), BACK_PRIORITY.sheet, 'plateia');
+  useBackClose(
+    !!pk?.finished && pkResultDismissed !== pk.id,
+    () => { if (pk) setPkResultDismissed(pk.id); },
+    BACK_PRIORITY.modal,
+    'resultado-pk',
+  );
+  useBackClose(
+    !!wheel,
+    () => (wheel?.spinning ? false : setWheel(null)),
+    BACK_PRIORITY.modal,
+    'roleta',
+  );
+  useBackClose(
+    seatInvites.length > 0,
+    () => {
+      const inv = seatInvites[0];
+      if (inv) {
+        void seatAction(
+          engineRef.current?.declineSeatInvite(inv.id),
+          'Você recusou o convite.',
+          'Não consegui recusar o convite agora. Tente de novo.',
+        );
+      }
+    },
+    BACK_PRIORITY.modal,
+    'convite-cadeira',
+  );
+  // Ludo: voltar só esconde o painel (a partida continua); na contagem
+  // de espera, cancela igual ao fechar (item 46). Encerrar partida do
+  // dono continua sendo o botão fechar em tela, não o voltar.
+  useBackClose(
+    showGames,
+    () => {
+      if (cancelLudoWaiting()) {
+        showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+      }
+      setShowGames(false);
+    },
+    BACK_PRIORITY.sheet,
+    'ludo',
+  );
 
   if (error) {
     return (
@@ -2996,6 +3724,36 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       </div>
     );
   }
+
+  // Respiro superior da grade conforme a necessidade: pt-10 só
+  // quando a cadeira 0 ocupada veste moldura pintada na geometria
+  // da rodada 2 (ornamento vaza até ~34px para cima em 92px:
+  // Chamas/Cristal). Cinema não tem cadeira 0 e o card já tem pt-8
+  // para mute/selo/ornamento, então pt-2 basta; dono sem moldura
+  // pintada precisa cobrir o selo de sala externo (-14px), pt-4; cadeira
+  // do dono vazia, só respiro, pt-3. Moldura desconhecida conta
+  // como pintada (seguro, sem corte).
+  const ownerSeatPeer = stage.find((p) => p.meta.seat === 0);
+  const ownerSeatPaintedFrame =
+    !!ownerSeatPeer?.meta.frame &&
+    !['frame-purple', 'frame-gold', 'frame-hearts', 'frame-rainbow', 'frame-fofo', 'frame-neon-vivo', 'frame-natal', 'frame-oficial'].includes(ownerSeatPeer.meta.frame);
+  const seatGridTopPad = cinemaMode ? 'pt-2' : ownerSeatPaintedFrame ? 'pt-10' : ownerSeatPeer ? 'pt-4' : 'pt-3';
+  // Quem está no palco fora da grade visível (B4 Cinema 1–4 sem o
+  // dono/UID 1/acima da 4; B5 redução de cadeiras com ocupante
+  // acima do limite): continua audível pelo HiddenPeerAudio e
+  // aparece na faixa "também no palco" — reduzir cadeira ou ligar
+  // o Cinema nunca corta o áudio de quem já estava sentado.
+  const visibleSeatNumbers = Array.from({ length: cinemaMode ? 5 : seatCount }, (_, seat) => seat).filter(
+    (seat) => !cinemaMode || seat > 0,
+  );
+  const visibleStagePeerIds = new Set(
+    visibleSeatNumbers
+      .map((seat) => stage.find((x) => x.meta.seat === seat)?.meta.peerId)
+      .filter((id): id is string => Boolean(id)),
+  );
+  const hiddenStagePeers = stage.filter(
+    (x) => x.meta.peerId !== snap?.selfId && !visibleStagePeerIds.has(x.meta.peerId),
+  );
 
   return (
     <div
@@ -3048,7 +3806,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </span>
           {wealthHour[0] && (
             <span className="hidden min-h-11 max-w-[9rem] shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50 md:flex" title="Top 1 da hora">
-              <Icon name="crown" size={13} /> <span className="truncate">{wealthHour[0].name}</span>
+              <Icon name="trophy" size={13} /> <span className="truncate">{wealthHour[0].name}</span>
             </span>
           )}
           {heat >= 100 && !treasureClaimed && (
@@ -3255,7 +4013,76 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
           </div>
         )}
-        <div className={`mt-4 grid grid-cols-4 gap-x-2 gap-y-4 rounded-[24px] px-2 py-4 ring-1 ${cinemaMode ? 'bg-transparent ring-transparent' : 'bg-panel/80 ring-[var(--fallou-border)]'}`}>
+        {hiddenStagePeers.map((p) => {
+          const setting = audioFor(p.meta.peerId);
+          return (
+            <HiddenPeerAudio
+              key={p.meta.peerId}
+              peer={p}
+              volume={setting.volume}
+              muted={setting.muted}
+              onAudioEl={handleAudioEl}
+              onAudioBlocked={handleAudioBlocked}
+            />
+          );
+        })}
+        {hiddenStagePeers.length > 0 && (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5" aria-label="Também no palco, fora da grade">
+            <span className="text-xs font-medium text-faint/70">Também no palco:</span>
+            {hiddenStagePeers.map((p) => (
+              <button
+                key={p.meta.peerId}
+                onClick={() => setSeatSheet({ seat: p.meta.seat, peerId: p.meta.peerId })}
+                className="flex min-h-11 items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95"
+                aria-label={`${p.meta.name} no palco, microfone ${p.meta.micOn ? 'ligado' : 'desligado'} — tocar para ações`}
+              >
+                <AvatarBadge name={p.meta.name} color={p.meta.color} size={22} fontSize={10} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                <span className="max-w-[7rem] truncate">{p.meta.name}</span>
+                {(() => {
+                  const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                  return role ? <RoomSealBadge role={role} size={14} showLabel={false} /> : null;
+                })()}
+                <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} className={p.meta.micOn ? 'text-paper' : 'text-red-400'} />
+              </button>
+            ))}
+          </div>
+        )}
+        {/* Grade da sala (rodada 2, Gabriel 2026-12-16): 3 colunas
+            (Cinema 2x2), porque o furo da moldura exatamente na
+            borda da foto vaza 9–32px de ornamento por lado e a
+            grade de 4 colunas (vão de 11,5px em 390, 8px em 360)
+            só comportava isso encolhendo a arte para dentro da
+            foto — o que ele reprovou. Foto comum de 74px centrada
+            num bloco de 92px (nome mais largo). Conta do passo
+            (centro a centro, medido no Chromium): conteúdo da
+            grade = vw − 32 (px-4 do main) − 16 (px-2 da grade);
+            coluna = (conteúdo − 2×14 de gap-x-3.5)/3, ou seja
+            104,7px em 390 e 94,7px em 360; passo = coluna + gap
+            = 118,7/108,7px e vão entre fotos de 74px =
+            44,7/34,7px — maior que o maior vazamento lateral
+            opaco (Ondas de Som, 31,4px em 74px; Pulso 29,9;
+            Selo 27,3), com margem de 3,3px em 360. (98,7px, que
+            apareceu na validação, é a largura da coluna com o
+            gap-x-2 antigo, sem somar o gap: não é o passo.)
+            Ornamento de vizinhos largos se cruza no vão, mas a
+            ponta opaca não alcança o disco da foto vizinha nem
+            em 360. Nas pontas, a Ondas de Som chega a 2,9px da
+            borda da tela em 360 (7,9px em 390): cruza a borda do
+            painel, sem sair da tela e sem rolagem horizontal.
+            Custo: dono+14
+            cadeiras viram 5 fileiras em vez de 4 e o palco fica
+            mais longo (gap-y-8 cobre o vazamento de cima, até
+            ~27px; nome a mt-4 da foto). Respiro superior
+            condicional (seatGridTopPad): pt-10 só com moldura
+            pintada na cadeira 0; Cinema pt-2 (card pt-8 cobre
+            mute/selo/ornamento); dono sem pintada pt-4; vazio
+            pt-3. relative z-0 cria o stacking context da grade:
+            mute/selo z-30 ficam dentro dela e nunca passam sobre
+            o header sticky (também z-30) ao rolar. Sem overflow-x
+            clip de propósito: o vazamento lateral cabe nas margens
+            (px-2 da grade + px-4 do main) sem rolar a tela em
+            360/390, e clip amputaria o ornamento das pontas. */}
+        <div className={`relative z-0 mt-4 grid gap-y-8 rounded-[24px] px-2 ${seatGridTopPad} ring-1 ${cinemaMode ? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-3 gap-x-3.5 pb-7 bg-panel/80 ring-[var(--fallou-border)]'}`}>
           {/* seatCount é o TOTAL de cadeiras (4/8/12/15): dono no índice
               0 e as demais em 1..seatCount-1 (máx. 14). Antes era
               seatCount+1 e desenhava uma cadeira a mais (ex.: índice 15
@@ -3274,7 +4101,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-white/[0.05] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}
+                  className={seat === 0 ? 'relative col-span-3 mx-auto flex w-[92px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'mx-auto flex w-[92px] max-w-full flex-col items-center'}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
@@ -3287,11 +4114,24 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       <span aria-hidden="true" className="fallou-eq absolute -right-16 top-8 hidden sm:inline-flex">
                         <span className="h-6" /><span className="h-4" /><span className="h-7" /><span className="h-5" /><span className="h-3" />
                       </span>
-                      <span className="absolute -top-3.5 left-1/2 z-10 flex -translate-x-1/2 items-center justify-center rounded-full bg-gradient-to-b from-solargoldsoft to-solargold p-1 text-inkdeep shadow-[0_0_16px_rgba(245,158,11,0.65)]">
-                        <Icon name="crown" size={15} />
+                      {/* Selo de sala do dono (substitui a coroa):
+                          fora da foto, acima da moldura (z-30), sem
+                          roubar toque. É o único selo de sala dele
+                          nesta cadeira — junto ao nome fica só o
+                          selo de cargo, se houver. */}
+                      <span className="pointer-events-none absolute -top-3.5 left-1/2 z-30 flex -translate-x-1/2 items-center justify-center rounded-full bg-inkdeep/85 p-0.5 shadow-[0_0_16px_rgba(245,158,11,0.45)] ring-2 ring-inkdeep">
+                        <RoomSealBadge role="owner" size={20} showLabel={false} />
                       </span>
                     </>
                   )}
+                  {/* Foto da cadeira comum de 74px centrada no bloco
+                      de 92px (o bloco largo é para o nome; quem
+                      recebe toque é o botão da foto, 74px). Dono
+                      92px. Cinema no MESMO diâmetro da comum (74px,
+                      .cinema-seat-photo) centrada no card 2x2, com
+                      pt-8 para o ornamento de cima (até ~27px) e o
+                      mute ficarem dentro do card. */}
+                  <div className={cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[74px] shrink-0'}>
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -3304,25 +4144,54 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
                   />
-                  <span className="mt-1.5 flex w-full items-center justify-center gap-1 text-center text-xs font-semibold text-paper">
-                    <span className="min-w-0 truncate">{p.meta.name}</span>
-                    <AdminBadges uid={canonicalStaffUid(p.meta.uid)} size={14} />
-                    {roomAdmins.includes(p.meta.uid) && (
-                      <span className="shrink-0 rounded-full bg-brand px-1.5 py-px text-[11px] font-semibold text-paper">Admin</span>
-                    )}
+                  </div>
+                  {/* Nome acima do ornamento da moldura (z-20) com
+                      fundo legível, a mt-4 da foto: o ornamento de
+                      baixo vaza 13–25px e a ponta central das mais
+                      largas (Selo/Cristal) passa atrás da pill, sem
+                      cobrir o texto. Pill de 102px (inner 98px;
+                      vizinhas ficam a 6,7px uma da outra em 360,
+                      passo de 108,7px): nome comum a 11,5px e
+                      nome com mais de 16 caracteres a 10px, para
+                      os 20 caracteres do cadastro caberem em até
+                      2 linhas sem truncar no line-clamp-2 —
+                      inclusive "Wagner Wenceslau Www" (93,1px a
+                      10px na primeira linha), nome sem espaços e
+                      20 letras largas (10 W = 95,3px a 10px).
+                      Altura reservada de 2 linhas (min-h-[30px])
+                      para a fileira alinhar; selos Admin/Dono em
+                      linha centrada abaixo, sem espremer o nome.
+                      No Cinema a pill é limitada a 112px para não
+                      esticar pelo card inteiro. */}
+                  <span className={`relative z-20 mt-4 flex flex-col items-center justify-center gap-y-0.5 rounded-2xl bg-inkdeep/70 px-0.5 py-1 text-center font-semibold text-paper ${p.meta.name.length > 16 ? 'text-[10px] leading-[13px]' : 'text-[11.5px] leading-[15px]'} ${cinemaMode && seat !== 0 ? 'w-full max-w-[112px]' : 'w-[102px]'}`}>
+                    <span className="flex min-h-[30px] w-full items-center justify-center">
+                      <span className="min-w-0 break-words [overflow-wrap:anywhere] line-clamp-2">{p.meta.name}</span>
+                    </span>
+                    {(() => {
+                      const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                      // Cadeira 0 do dono: o selo de sala já está no
+                      // topo da cadeira; aqui só o cargo (sem repetir).
+                      const showRoomSeal = role && !(seat === 0 && seatOccupantIsOwner);
+                      if (!canonicalStaffUid(p.meta.uid) && !showRoomSeal) return null;
+                      return (
+                        <span className="flex max-w-full flex-wrap items-center justify-center gap-x-1 gap-y-0.5">
+                          <AdminBadges uid={canonicalStaffUid(p.meta.uid)} size={14} />
+                          {showRoomSeal && <RoomRoleSeal role={role} />}
+                        </span>
+                      );
+                    })()}
                   </span>
-                  {seat === 0 && seatOccupantIsOwner && <span className="mt-0.5 rounded-full bg-solargold px-2 py-px text-[11px] font-semibold text-inkdeep">Dono(a)</span>}
                 </div>
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-4 mx-auto flex w-[92px] flex-col items-center' : `relative mx-auto flex w-[76px] max-w-full flex-col items-center ${cinemaMode ? 'w-full rounded-[20px] bg-white/[0.05] px-1 pb-2 pt-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : ''}`}>
+              <div key={seat} className={seat === 0 ? 'relative col-span-3 mx-auto flex w-[92px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'relative mx-auto flex w-[92px] max-w-full flex-col items-center'}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
                     setSeatSheet({ seat, peerId: null });
                   }}
-                  className={`relative flex aspect-square w-full items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${
+                  className={`relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[74px] shrink-0'} ${
                     locked
                       ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
                       : 'border-brand/35 bg-white/[0.06] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
@@ -3331,7 +4200,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 >
                   <Icon name={locked ? 'lock' : 'plus'} size={26} />
                 </button>
-                <span className="mt-1.5 text-center text-xs font-medium leading-tight text-faint/70">
+                <span className="mt-4 flex min-h-[38px] w-full flex-col items-center justify-start text-center text-xs font-medium leading-tight text-faint/70">
                   {seat === 0 ? 'Cadeira do dono' : locked ? 'Trancada' : `Cadeira ${seat}`}
                   {seat !== 0 && !locked && <span className="block text-[11px] font-semibold text-faint/50">Subir</span>}
                 </span>
@@ -3457,7 +4326,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       <span className="font-bold">{inv.fromName}</span> te convidou para subir{' '}
                       {inv.seat !== null ? (
                         <>
-                          na cadeira <span className="font-medium">Nº{inv.seat + 1}</span>
+                          na cadeira <span className="font-medium">Nº{inv.seat}</span>
                         </>
                       ) : (
                         'no palco'
@@ -3668,9 +4537,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         frameId={sender?.meta.frame}
                       />
                       <div className="min-w-0 break-words rounded-2xl rounded-tl-md bg-inkdeep/70 px-3 py-1.5 ring-1 ring-paper/10 [overflow-wrap:anywhere]">
-                      <StaffChatTag uid={m.uid} roomOwnerUid={roomState.hostUid} displayTag={sender?.meta.displayTag} />
+                      {(() => {
+                        const role = roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                        return role ? <span className="mr-1.5 inline-flex align-middle"><RoomRoleSeal role={role} /></span> : null;
+                      })()}
                       <span style={{ color: safeColor(m.color) }} className="font-bold">
-                        {displayName(m.uid ?? '', m.from)}
+                        {displayName(m.uid ?? '', m.from)}{' '}
                         <AdminBadges uid={canonicalStaffUid(m.uid)} size={13} />
                         {m.level ? ` • Nv.${m.level}` : ''}:
                       </span>{' '}
@@ -3802,8 +4674,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <GiftOverlay
           gift={bigGift}
           onClose={() => {
-            const queued = bigGiftQueueRef.current;
-            bigGiftQueueRef.current = null;
+            const queued = bigGiftQueueRef.current.shift() ?? null;
             bigGiftRef.current = queued;
             setBigGift(queued);
           }}
@@ -3821,7 +4692,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             const fc = floatComboRef.current;
             if (!fc) return;
             unlockFxAudio();
-            void sendGift(fc.giftId, fc.qty, fc.fromBag, fc.recipientIds, true).then((ok) => {
+            // Combo por UID (B11): quem saiu e voltou tem peerId novo
+            // e continua recebendo — resolve o peer atual no toque.
+            const currentIds = otherPeers.filter((x) => fc.recipientUids.includes(x.meta.uid)).map((x) => x.meta.peerId);
+            // Combo barrado se alguém saiu: não manda para menos
+            // gente em silêncio nem conta combo de envio que falhou.
+            if (currentIds.length < fc.recipientUids.length) {
+              setFloatCombo(null);
+              showToast('Alguém do combo saiu da sala — combo encerrado, nada foi debitado.');
+              return;
+            }
+            void sendGift(fc.giftId, fc.qty, fc.fromBag, currentIds, true).then((outcome) => {
+              const ok = outcome === true || (typeof outcome === 'object' && outcome.ok);
               if (!ok) return;
               setFloatCombo((cur) =>
                 cur
@@ -3859,6 +4741,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             const occupant = peers.find((p) => p.meta.peerId === seatSheet.peerId);
             return occupant ? targetProtected(occupant.meta.uid) : false;
           })()}
+          peerMuted={(() => { const occ = peers.find((x) => x.meta.peerId === seatSheet.peerId); return occ ? mutedUids.includes(occ.meta.uid) : false; })()}
+          selfMuted={mutedUids.includes(profile.uid)}
           locked={lockedSeats.includes(seatSheet.seat)}
           audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
           sentSeatInvites={sentSeatInvites}
@@ -3868,9 +4752,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast('Esta cadeira está trancada pelo dono ou admin da sala.');
               return;
             }
-            void withTimeout(engineRef.current?.takeSeat(seat) ?? Promise.resolve(), 12000).catch(() =>
-              showToast('Não consegui subir no palco agora. Tente de novo.'),
-            );
+            // Cadeira que acabou de ser ocupada (caça-bugs B8): erro
+            // visível na hora, nunca folha fechando em silêncio.
+            const occupant = stage.find((x) => x.meta.seat === seat && x.meta.peerId !== snap?.selfId);
+            if (occupant) {
+              showToast(`Esta cadeira acabou de ser ocupada por ${occupant.meta.name}. Escolha outra cadeira livre.`);
+              return;
+            }
+            if (seatClaimUiRef.current) {
+              showToast('Você já está subindo no palco — espera um instante.');
+              return;
+            }
+            seatClaimUiRef.current = true;
+            void withTimeout(engineRef.current?.takeSeat(seat) ?? Promise.resolve(), 12000)
+              .catch(() => showToast('Não consegui subir no palco agora. Tente de novo.'))
+              .finally(() => { seatClaimUiRef.current = false; });
           }}
           onInvite={(peer, seat) => {
             if (seat === 0 && !isHost && !isAppOwner(profile.uid)) {
@@ -3882,7 +4778,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
                 seat,
               ),
-              `Convite enviado para ${peer.meta.name} — cadeira Nº${seat + 1}`,
+              `Convite enviado para ${peer.meta.name} — cadeira Nº${seat}`,
               `Não consegui convidar ${peer.meta.name} agora. Tente de novo.`,
             );
           }}
@@ -3936,6 +4832,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             setProfilePeer({ uid: peer.meta.uid, name: peer.meta.name, color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
           }}
           onGift={(peer) => {
+            giftTargetNamesRef.current[peer.meta.peerId] = peer.meta.name;
             setGiftTarget(peer.meta.peerId);
             setTab('gifts');
           }}
@@ -4030,22 +4927,34 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             avatarUrl: p.meta.avatarUrl,
           }))}
           selectedIds={selectedGiftPeerIds}
-          onToggleTarget={(peerId) =>
+          onToggleTarget={(peerId) => {
+            const peer = giftEligiblePeers.find((p) => p.meta.peerId === peerId);
+            if (peer) giftTargetNamesRef.current[peerId] = peer.meta.name;
             setGiftTargets((cur) => {
+              // Base crua; tocar em alguém presente com o aviso de
+              // quem saiu na tela é a reescolha consciente que
+              // limpa os ausentes (sem isso a seleção travava:
+              // ausente não aparece na lista para desmarcar).
+              const present = cur.filter((id) =>
+                giftEligiblePeers.some((p) => p.meta.peerId === id),
+              );
               const base =
-                cur.filter((id) => giftEligiblePeers.some((p) => p.meta.peerId === id)).length > 0
-                  ? cur.filter((id) => giftEligiblePeers.some((p) => p.meta.peerId === id))
+                cur.length > 0
+                  ? present
                   : targetPeer
                     ? [targetPeer.meta.peerId]
                     : [];
               return base.includes(peerId)
                 ? base.filter((id) => id !== peerId)
                 : [...base, peerId];
-            })
-          }
-          onSelectAllTargets={() =>
-            setGiftTargets(giftEligiblePeers.map((p) => p.meta.peerId))
-          }
+            });
+          }}
+          onSelectAllTargets={() => {
+            for (const p of giftEligiblePeers) {
+              giftTargetNamesRef.current[p.meta.peerId] = p.meta.name;
+            }
+            setGiftTargets(giftEligiblePeers.map((p) => p.meta.peerId));
+          }}
           onSend={(giftId, qty, fromBag, comboTap) =>
             sendGift(
               giftId,
@@ -4328,7 +5237,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               {peers.filter((x) => x.meta.uid !== profile.uid).map((x) => (
                 <div key={x.meta.peerId} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <AvatarBadge name={x.meta.name} color={x.meta.color} size={32} fontSize={14} imageUrl={x.meta.avatarUrl} />
-                  <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{x.meta.name}{roomAdmins.includes(x.meta.uid) ? ' • Admin' : ''}</span>
+                  <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-bold text-paper">
+                    <span className="min-w-0 truncate">{x.meta.name}</span>
+                    <RoomRoleSeal role={roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
+                  </span>
                   {isHost && !isAppOwner(x.meta.uid) && (
                     <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                       {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
@@ -4491,7 +5403,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       )}
 
       {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem
-          no app — Loja, Meus acessórios, Tarefas diárias e Sala de games.
+          no app — Loja, Minha mochila, Tarefas diárias e Sala de games.
           Nada de família completa nem recarga de verdade (adiados). */}
       {showFunCenter && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
@@ -4517,20 +5429,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   const next = !cinemaMode;
                   if (!next) { closeCinema(); return; }
                   setCinemaMode(next);
-                  if (next) {
-                    for (const p of peers) {
-                      if (p.meta.onStage && (p.meta.seat === 0 || p.meta.seat > 4) && p.meta.uid !== profile.uid && !isAppOwner(p.meta.uid)) {
-                        engineRef.current?.removeFromStage(p.meta.peerId);
-                      }
-                    }
-                    const self = peers.find((x) => x.meta.uid === profile.uid);
-                    // UID 1 nunca desce da cadeira pelo Cinema, nem
-                    // quando é ele quem liga pelo menu.
-                    if (self?.meta.onStage && (self.meta.seat === 0 || self.meta.seat > 4) && !isAppOwner(profile.uid)) {
-                      void engineRef.current?.leaveSeat();
-                      setMicOn(false);
-                    }
-                  }
+                  // Cinema não desce dono/UID 1/quem está acima da
+                  // cadeira 4 (B4): todos seguem no palco e audíveis
+                  // pelo HiddenPeerAudio fora da grade 2x2.
                   engineRef.current?.sendCustom({ kind: 'cinema', on: next });
                   if (next) setShowYoutube(true);
                 }}
@@ -4557,7 +5458,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="sparkles" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">Meus acessórios</span>
+                <span className="text-sm font-medium text-paper">Minha mochila</span>
               </button>
               <button
                 onClick={() => {
@@ -4589,7 +5490,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <ShopPanel profile={profile} onClose={() => setFunPanel('none')} />
       )}
       {funPanel === 'accessories' && (
-        <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} />
+        <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} onOpenShop={() => setFunPanel('shop')} />
       )}
       {funPanel === 'tasks' && (
         <TasksPanel
@@ -4797,11 +5698,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <RechargeModal
           gold={crystals}
           kind="crystal"
-          onRecharge={(amount) => {
-            onCrystalsChange(crystals + amount);
-            setShowRecharge(false);
-            showToast(`+${amount} cristais adicionados à sua carteira`);
-          }}
+          onRecharge={(amount) => void rechargeInRoom(amount)}
           onClose={() => setShowRecharge(false)}
         />
       )}
@@ -4820,7 +5717,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           gold={gold}
           peers={peers}
           leaderboard={leaderboard}
-          isHost={isRoomAdmin}
+          // Editar a sala é só do dono — admin abria a edição e o
+          // servidor recusava com erro genérico (B15). Moderação do
+          // admin continua nos outros caminhos (isRoomAdmin).
+          isHost={isHost}
           onClose={() => setShowInfo(false)}
           onEdit={() => {
             setShowInfo(false);
@@ -5111,16 +6011,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 {members.map((m) => (
                   <button key={m.uid} onClick={() => { setProfilePeer(m); setShowAudience(false); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-3 py-2.5 text-left ring-1 ring-paper/10 active:scale-[0.99]">
                     <AvatarBadge name={m.name} color={m.color} size={36} fontSize={15} imageUrl={m.avatarUrl} />
-                    <span className="flex-1 truncate font-bold text-paper">{m.name}</span>
+                    <span className="flex min-w-0 flex-1 items-center gap-1.5 font-bold text-paper">
+                      <span className="min-w-0 truncate">{m.name}</span>
+                      <RoomRoleSeal role={roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
+                    </span>
                     <span className="text-xs font-semibold text-faint/60">UID {m.uid}</span>
                   </button>
                 ))}
               </div>
-            ) : (audienceTab === 'admins' ? peers.filter((x) => x.meta.isHost || roomAdmins.includes(x.meta.uid)) : peers).length === 0 ? (
+            ) : (audienceTab === 'admins' ? peers.filter((x) => roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)) : peers).length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">Ninguém aqui agora.</p>
             ) : (
               <div className="mt-3 space-y-2">
-                {(audienceTab === 'admins' ? peers.filter((x) => x.meta.isHost || roomAdmins.includes(x.meta.uid)) : peers).map((p) => (
+                {(audienceTab === 'admins' ? peers.filter((x) => roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)) : peers).map((p) => (
                   <button
                     key={p.meta.peerId}
                     onClick={() => {
@@ -5137,9 +6040,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       imageUrl={p.meta.avatarUrl}
                       frameId={p.meta.frame}
                     />
-                    <span className="flex flex-1 items-center gap-1.5 truncate font-medium text-paper">
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 font-medium text-paper">
                       <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>
                       <AdminBadges uid={canonicalStaffUid(p.meta.uid)} size={14} />
+                      <RoomRoleSeal role={roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
                     </span>
                     <span className="flex items-center gap-1 text-xs font-medium text-faint/60">
                       <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} />

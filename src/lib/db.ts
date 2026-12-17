@@ -10,11 +10,19 @@ import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { findAccessory, petItemsByIds, sanitizeFrameForUid } from './accessories';
 import { cleanText, isValidUid, safeAudioUrl, safeColor, safeDisplayName, safeImageUrl } from './wireGuard';
-import { findWallpaperPreset, wallpaperPresetId } from './wallpapers';
+import { findWallpaperPreset, wallpaperPresetId, wallpaperPresetValue } from './wallpapers';
 import { levelFromXp } from './level';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
+import { COUNTRIES } from './personality';
+import {
+  isRpcKnownMissing,
+  isRpcMissingError,
+  isUnverifiedSessionError,
+  markRpcMissing,
+  markRpcPresent,
+} from './serverRpc';
 
 /**
  * Operações no Supabase (plano gratuito).
@@ -32,8 +40,28 @@ import { MAX_WALLET_BALANCE } from './economy';
 export { isSupabaseConfigured };
 
 /**
+ * V32 — URL de imagem que entra/sai da nuvem só da cloud do app ou do
+ * Google (`safeImageUrl`, amarrado em wireGuard). Leitura filtra o que
+ * já está gravado (cliente modificado gravou pixel/svg de terceiro);
+ * escrita nunca grava URL crua, para o rastreio não nascer no banco.
+ * Foto legítima do Google (*.googleusercontent.com) continua valendo.
+ */
+function safeCoverPhotos(raw: unknown): string[] {
+  return Array.isArray(raw)
+    ? raw.slice(0, 3).map((u) => safeImageUrl(u)).filter((u): u is string => Boolean(u))
+    : [];
+}
+
+/** Capa da sala: preset pronto vira o valor canônico `preset:<id>`
+ *  (nunca a string crua do banco) ou foto segura; resto some. */
+function safeRoomCoverUrl(raw: unknown): string | undefined {
+  const preset = findWallpaperPreset(wallpaperPresetId(typeof raw === 'string' ? raw : undefined));
+  return preset ? wallpaperPresetValue(preset.id) : safeImageUrl(raw);
+}
+
+/**
  * Identidade da conta Fallou Oficial nas DMs (direct_messages.from_uid).
- * UID 0 nunca é alocado para uma pessoa (admins 1–50, usuários 8 dígitos),
+ * UID 0 nunca é alocado para uma pessoa (admins 1–50, usuários a partir de 100000),
  * então a transmissão oficial chega como "Fallou Oficial" no canal oficial
  * do destinatário — nunca como DM do UID 1 ("Staff").
  */
@@ -98,8 +126,7 @@ export async function verifiedSessionEmail(): Promise<string | null> {
 }
 
 function rpcMissing(error: unknown): boolean {
-  const e = error as { code?: string; message?: string } | null;
-  return e?.code === 'PGRST202' || /could not find the function|does not exist|schema cache/i.test(e?.message ?? '');
+  return isRpcMissingError(error);
 }
 
 /**
@@ -114,7 +141,7 @@ function friendlyPanelError(msg: string, fallback: string): string {
   const technical =
     /supabase|migraç|postgres|postgrest|schema|relation|does not exist|permission denied|violates|duplicate key|syntax|column|table|function|rpc|sql|jwt|auth/i;
   const knownRule =
-    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens/i;
+    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens|autoenvio|imune|denúncia|aviso/i;
   return clean && clean.length <= 240 && !technical.test(clean) && knownRule.test(clean)
     ? clean
     : fallback;
@@ -219,7 +246,7 @@ export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalSt
       removedAt: Date.parse(row.photo_removed_at) || 0,
       removedBy: row.photo_removed_by != null ? String(row.photo_removed_by) : undefined,
       avatarUrl: safeImageUrl(row.avatar_url),
-      coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos : [],
+      coverPhotos: safeCoverPhotos(row.cover_photos),
     };
   } catch {
     return null;
@@ -339,6 +366,8 @@ interface DbProfileRow {
   /** TAG escolhida para exibir — migração 016. */
   display_tag?: string | null;
   pet_id?: string | null;
+  /** País do cadastro (people_search, migração 066). */
+  country?: string | null;
   /** Última vez com o app aberto (heartbeat) — migração 018. */
   last_seen_at?: string | null;
   /** Banimento/suspensão — migração 020. */
@@ -423,7 +452,7 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     language: langCode(row.language),
     vibe: ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : 'Descontraída',
     dbId: row.id,
-    coverUrl: findWallpaperPreset(wallpaperPresetId(row.cover_url ?? undefined)) ? (row.cover_url as string) : safeImageUrl(row.cover_url),
+    coverUrl: safeRoomCoverUrl(row.cover_url),
     welcomeMessage: row.welcome_message ? cleanText(row.welcome_message, 200) : undefined,
   };
 }
@@ -781,7 +810,7 @@ export async function updateRoom(room: RoomInfo, uid: string): Promise<boolean> 
       language: LANG_TO_LABEL[room.language ?? 'pt-BR'],
       vibe: room.vibe ?? 'Descontraída',
       is_public: !room.isPrivate,
-      cover_url: room.coverUrl ?? null,
+      cover_url: safeRoomCoverUrl(room.coverUrl) ?? null,
       welcome_message: room.welcomeMessage?.trim() ? room.welcomeMessage.trim().slice(0, 200) : null,
     };
     const { data, error } = await sb
@@ -884,6 +913,32 @@ export async function listRoomTopSupporters(roomId: string, limit = 2): Promise<
  */
 const roomPresenceJoins = new Map<string, number>();
 
+/** Código da sala por id (as RPCs do lote 6 são por código). Cache da
+ * sessão: código de sala não muda no uso comum; troca pelo painel
+ * resolve no próximo abrir do app. */
+const roomCodeById = new Map<string, string>();
+
+async function resolveRoomCode(
+  sb: NonNullable<ReturnType<typeof getSupabase>>,
+  roomId: string,
+): Promise<string | null> {
+  const cached = roomCodeById.get(roomId);
+  if (cached) return cached;
+  try {
+    const { data, error } = await sb
+      .from('rooms')
+      .select('code')
+      .eq('id', roomId)
+      .maybeSingle();
+    const code = (data as { code?: string } | null)?.code;
+    if (error || !code) return null;
+    roomCodeById.set(roomId, code);
+    return code;
+  } catch {
+    return null;
+  }
+}
+
 export async function joinRoom(
   roomId: string,
   uid: string,
@@ -894,6 +949,28 @@ export async function joinRoom(
   const sb = getSupabase();
   if (!sb) return;
   try {
+    // Lote 6 (063): presença entra por room_join, que confere ban,
+    // lista negra, bloqueio do dono, convite e passe de senha no
+    // servidor. Sem a RPC (servidor de hoje) ou com conta antiga sem
+    // sessão vinculada (transição 063→064), cai no upsert atual.
+    // Recusa de regra NÃO cai: presença direta furaria a lista negra.
+    if (!isRpcKnownMissing('room_join')) {
+      const code = await resolveRoomCode(sb, roomId);
+      if (code) {
+        const rpc = await sb.rpc('room_join', { p_code: code });
+        if (!rpc.error) {
+          markRpcPresent('room_join');
+          return;
+        }
+        if (rpcMissing(rpc.error)) {
+          markRpcMissing('room_join');
+        } else if (!isUnverifiedSessionError(rpc.error)) {
+          markRpcPresent('room_join');
+          logDbError('entrada na sala recusada pelo servidor', rpc.error);
+          return;
+        }
+      }
+    }
     // Entrada sempre como ouvinte: o assento começa vazio (limpa assento
     // velho de sessão anterior — sem isso, o usuário reentrava "no palco"
     // sem microfone e o pedido de subida era ignorado em silêncio).
@@ -1003,6 +1080,57 @@ export async function sendMessage(
   const safeBody = cleanText(body, 200);
   if (!safeBody && !audio) return null;
   try {
+    // Lote 6 (063): chat entra por room_chat_send — presença na sala,
+    // mute persistido, passe de senha e teto de 30/min conferidos no
+    // servidor; a RPC devolve o id da linha salva. Sem a RPC
+    // (servidor de hoje) ou conta antiga sem sessão vinculada
+    // (transição 063→064), cai no insert atual. Recusa de regra
+    // (silenciado/banido/sem passe) NÃO cai: insert direto furaria o
+    // mute. Null aqui = mensagem não enviada; quem chama avisa.
+    if (!isRpcKnownMissing('room_chat_send')) {
+      const code = await resolveRoomCode(sb, roomId);
+      if (code) {
+        const audioUrl = safeAudioUrl(audio?.url) ?? null;
+        const rpc = await sb.rpc('room_chat_send', {
+          p_code: code,
+          p_body: safeBody,
+          p_audio_url: audioUrl,
+          p_audio_duration:
+            audio && audioUrl
+              ? Math.min(120, Math.max(0, Math.round(audio.duration) || 0))
+              : null,
+          p_bubble_id: opts?.bubble ?? null,
+        });
+        if (!rpc.error && typeof rpc.data === 'string' && rpc.data) {
+          markRpcPresent('room_chat_send');
+          return {
+            id: rpc.data,
+            from: safeName,
+            avatar: avatarInitial(safeName),
+            color: AVATAR_COLORS[Math.abs(Number(uid)) % AVATAR_COLORS.length],
+            text: safeBody,
+            audioUrl: audioUrl ?? undefined,
+            audioDuration:
+              audio && audioUrl
+                ? Math.min(120, Math.max(0, Math.round(audio.duration) || 0))
+                : undefined,
+            at: Date.now(),
+            uid,
+            bubble:
+              opts?.bubble && findAccessory('bubble', opts.bubble)
+                ? opts.bubble
+                : undefined,
+          };
+        }
+        if (rpc.error && rpcMissing(rpc.error)) {
+          markRpcMissing('room_chat_send');
+        } else if (rpc.error && !isUnverifiedSessionError(rpc.error)) {
+          markRpcPresent('room_chat_send');
+          logDbError('mensagem recusada pelo servidor', rpc.error);
+          return null;
+        }
+      }
+    }
     const insertOnce = async (withBubble: boolean) => {
       const { data, error } = await sb
         .from('messages')
@@ -1170,6 +1298,20 @@ export function subscribeDirectMessages(
           if (msg) onInsert(msg);
         },
       )
+      // Tick de lido ao vivo (S4): UPDATE de read_at nas MINHAS mensagens
+      // anuncia para social.ts aplicar sem reabrir a conversa.
+      .on(
+        'postgres_changes',
+        { event: 'UPDATE', schema: 'public', table: 'direct_messages', filter: `from_uid=eq.${Number(myUid)}` },
+        (payload) => {
+          const msg = toDmMessage(payload.new as DbDmRow);
+          if (msg?.readAt && typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('fallou:dm-read', {
+              detail: { otherUid: String((payload.new as DbDmRow).to_uid), id: msg.id, readAt: msg.readAt },
+            }));
+          }
+        },
+      )
       .subscribe((status) => {
         if (status === 'SUBSCRIBED') onSubscribed?.(true);
         else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') onSubscribed?.(false);
@@ -1287,7 +1429,7 @@ export async function logGift(
 
 /* ---------------- perfis / UID / moedas ---------------- */
 
-/** Próximo UID numérico (8 dígitos) gerado no servidor — sem colisão entre aparelhos. */
+/** Próximo UID numérico (comum a partir de 100000) gerado no servidor — sem colisão entre aparelhos. */
 export async function nextUid(): Promise<string | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -1302,12 +1444,42 @@ export async function nextUid(): Promise<string | null> {
 
 /**
  * Aloca um UID no servidor. Admins usam 1–50 (Gabriel = 1, se livre ou já dele);
- * usuários comuns usam a sequência de 8 dígitos. Null = sem Supabase/falha.
+ * usuários comuns usam a sequência a partir de 100000. Null = sem Supabase/falha.
  */
 export async function allocateUidOnline(isAdmin: boolean, email: string): Promise<string | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Lote 6 (061/062): UID nasce no register_profile (rascunho sem
+    // acesso social até completar; dono verificado volta como 1;
+    // conta antiga do mesmo e-mail mantém o UID). next_user_uid é
+    // revogado na 062 — sem esta rota o cadastro novo morria na
+    // alocação. Sem a RPC (servidor de hoje), caminho atual abaixo.
+    if (
+      email?.trim() &&
+      !isRpcKnownMissing('register_profile') &&
+      (await sessionMatchesEmail(sb, email))
+    ) {
+      const rpc = await sb.rpc('register_profile', {});
+      if (!rpc.error) {
+        markRpcPresent('register_profile');
+        const rpcRow = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+          | { uid?: unknown }
+          | null
+          | undefined;
+        const rpcUid = Number(rpcRow?.uid);
+        return Number.isInteger(rpcUid) && rpcUid > 0 ? String(rpcUid) : null;
+      }
+      if (rpcMissing(rpc.error)) {
+        markRpcMissing('register_profile');
+      } else {
+        // Servidor novo recusou/rede: não inventa UID local nem cai
+        // para a sequência antiga (revogada na 062).
+        markRpcPresent('register_profile');
+        logDbError('alocação de UID recusada pelo servidor', rpc.error);
+        return null;
+      }
+    }
     if (isAdmin) {
       // Sem buscar e-mail de ninguém: quem já tem perfil (ex.: o dono
       // voltando) é encontrado antes, pelo próprio e-mail verificado
@@ -1362,6 +1534,8 @@ export interface EnsureProfileInput {
   hideAge?: boolean;
   frameId?: string;
   bubbleId?: string;
+  /** Versão dos termos aceita (register_profile, migração 061). */
+  termsVersion?: string;
 }
 
 /**
@@ -1443,8 +1617,8 @@ export async function ensureProfile(
     // salvar explícito do perfil, syncProfileFields).
     const photoRemovalActive =
       removedAt > 0 &&
-      !row?.avatar_url &&
-      (!Array.isArray(row?.cover_photos) || row.cover_photos.length === 0);
+      !safeImageUrl(row?.avatar_url) &&
+      safeCoverPhotos(row?.cover_photos).length === 0;
     // Só grava o que o chamador informou: campo omitido/vazio NÃO vira
     // null/false/[] por cima do banco (antes todo sync apagava e-mail,
     // interesses e is_admin de quem não trazia esses campos). Em linha
@@ -1468,9 +1642,102 @@ export async function ensureProfile(
     // perfil local, a foto que já estiver na nuvem é preservada — antes
     // o boot apagava avatar_url com null e a foto sumia de todo o app.
     if (input.avatarUrl !== undefined && !photoRemovalActive) {
-      fields.avatar_url = input.avatarUrl;
+      const safeAvatar = safeImageUrl(input.avatarUrl);
+      if (safeAvatar) fields.avatar_url = safeAvatar;
+      else if (!input.avatarUrl) fields.avatar_url = null;
+      // URL presente mas inválida (terceiro/svg): não grava o rastreio
+      // e não apaga uma foto boa que já esteja na nuvem.
     }
-    if (row) {
+    // Lote 6 (061): cadastro/vínculo por register_profile — UID,
+    // e-mail, auth_id e created_at são do servidor (dono verificado
+    // volta como UID 1; conta antiga vincula pelo e-mail confirmado
+    // mantendo o UID). Só chama com a sessão do PRÓPRIO e-mail: sem
+    // sessão (confirmação pendente, conta local antiga) ou sem a RPC
+    // (servidor de hoje), cai no insert/update atual — transição
+    // aditiva 061→062, registrada no relatório. Recusa de regra
+    // (gênero/nascimento imutável, nome reservado, e-mail vinculado a
+    // outra sessão) NÃO cai para escrita direta: furaria a trava.
+    // Parâmetro fora da whitelist do servidor vira null (mantém o que
+    // já está na nuvem) em vez de derrubar a sincronização inteira.
+    let mainViaRpc = false;
+    if (
+      !isRpcKnownMissing('register_profile') &&
+      input.email?.trim() &&
+      (await sessionMatchesEmail(sb, input.email))
+    ) {
+      const rpcName = input.name?.trim();
+      const rpc = await sb.rpc('register_profile', {
+        p_display_name:
+          rpcName && rpcName.length >= 2 ? rpcName.slice(0, 20) : null,
+        p_birth_date:
+          input.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)
+            ? input.birthDate
+            : null,
+        p_gender:
+          input.gender &&
+          ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'].includes(
+            input.gender,
+          )
+            ? input.gender
+            : null,
+        p_country:
+          input.country && COUNTRIES.includes(input.country)
+            ? input.country
+            : null,
+        p_avatar_url:
+          typeof fields.avatar_url === 'string' ? fields.avatar_url : null,
+        p_pet_id:
+          input.petId &&
+          ['astuto', 'carismatico', 'apaixonado', 'energetico', 'misterioso', 'ousado'].includes(
+            input.petId,
+          )
+            ? input.petId
+            : null,
+        p_bio: input.bio !== undefined ? input.bio.slice(0, 140) : null,
+        p_terms_version:
+          input.termsVersion && /^\d{4}-\d{2}-\d{2}$/.test(input.termsVersion)
+            ? input.termsVersion
+            : null,
+        p_interests:
+          input.interests !== undefined
+            ? input.interests.slice(0, 12).map((i) => i.slice(0, 30))
+            : null,
+        p_language: input.language ? LANG_TO_LABEL[input.language] : null,
+        p_vibe:
+          input.vibe &&
+          ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(input.vibe)
+            ? input.vibe
+            : null,
+        p_avatar_color: input.avatarColor?.trim() || null,
+        p_hide_age: input.hideAge ?? null,
+      });
+      if (!rpc.error) {
+        markRpcPresent('register_profile');
+        const rpcRow = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+          | { uid?: unknown }
+          | null
+          | undefined;
+        const rpcUid = Number(rpcRow?.uid);
+        if (!Number.isInteger(rpcUid) || rpcUid <= 0) return null;
+        // Servidor alocou/vinculou outro UID (ex.: dono verificado
+        // como 1, ou conta antiga do mesmo e-mail): quem chama corrige
+        // a conta local e o próximo sync completa os campos secundários.
+        if (rpcUid !== uidNum) return { uidChanged: String(rpcUid) };
+        mainViaRpc = true;
+      } else if (rpcMissing(rpc.error)) {
+        markRpcMissing('register_profile');
+      } else if (!isUnverifiedSessionError(rpc.error)) {
+        markRpcPresent('register_profile');
+        console.error(
+          'ensureProfile: register_profile recusado',
+          rpc.error.message,
+        );
+        return null;
+      }
+    }
+    if (mainViaRpc) {
+      // Linha principal já gravada pela RPC; secundários abaixo.
+    } else if (row) {
       if (Object.keys(fields).length > 0) {
         const { data, error } = await sb
           .from('profiles')
@@ -1544,7 +1811,12 @@ export async function ensureProfile(
     try {
       const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
       if (input.coverPhotos !== undefined && !photoRemovalActive) {
-        extraFields.cover_photos = input.coverPhotos;
+        const safeCovers = safeCoverPhotos(input.coverPhotos);
+        // Lista só com URL inválida: preserva a capa da nuvem em vez
+        // de gravar rastreio ou zerar capa boa de outro aparelho.
+        if (input.coverPhotos.length === 0 || safeCovers.length > 0) {
+          extraFields.cover_photos = safeCovers;
+        }
       }
       if (input.bio !== undefined) extraFields.bio = input.bio;
       if (input.tags !== undefined) extraFields.tags = input.tags;
@@ -1611,7 +1883,7 @@ export async function getProfileByEmail(
         | null
         | undefined;
       if (!row) return null;
-      return { uid: String(row.uid), name: row.display_name, avatarUrl: row.avatar_url ?? undefined };
+      return { uid: String(row.uid), name: row.display_name, avatarUrl: safeImageUrl(row.avatar_url) };
     }
     if (!rpcMissing(rpc.error)) return null;
     // Antes da 048: consulta antiga por e-mail.
@@ -1622,7 +1894,7 @@ export async function getProfileByEmail(
       .maybeSingle();
     if (error || !data) return null;
     const row = data as DbProfileRow;
-    return { uid: String(row.uid), name: row.display_name, avatarUrl: row.avatar_url ?? undefined };
+    return { uid: String(row.uid), name: row.display_name, avatarUrl: safeImageUrl(row.avatar_url) };
   } catch {
     return null;
   }
@@ -1725,7 +1997,7 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       interests: arr(row.interests),
       language: row.language ? langCode(row.language as string) : undefined,
       vibe: str(row.vibe),
-      coverPhotos: arr(row.cover_photos),
+      coverPhotos: Array.isArray(row.cover_photos) ? safeCoverPhotos(row.cover_photos) : undefined,
       tags: arr(row.tags),
       frameId: sanitizeFrameForUid(Number(row.uid), row.equipped_frame as string | null, { petId: str(row.pet_id) }),
       bubbleId: str(row.equipped_bubble),
@@ -1872,6 +2144,11 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       };
     }
     const photoWriteBlocked = removalActive && !removalApplied;
+    // V32: salvar explícito limpa URL inválida antiga (vira null) em
+    // vez de regravar rastreio; a conferência de volta compara com o
+    // valor seguro que foi realmente gravado.
+    const safeAvatarUrl = safeImageUrl(profile.avatarUrl) ?? null;
+    const safeCovers = profile.coverPhotos !== undefined ? safeCoverPhotos(profile.coverPhotos) : undefined;
     // Linha ainda inexistente (Google que só agora completou o cadastro:
     // a linha não é criada antes, para não aparecer incompleto para os
     // outros): cria agora, com e-mail/provedor do próprio perfil.
@@ -1895,7 +2172,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
           provider: profile.provider,
           display_name: profile.name,
           avatar_color: profile.color,
-          avatar_url: photoWriteBlocked ? null : (profile.avatarUrl ?? null),
+          avatar_url: photoWriteBlocked ? null : safeAvatarUrl,
           is_admin: profile.isAdmin ?? false,
         });
         if (insertError) return { ok: false, error: insertError.message };
@@ -1911,7 +2188,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       .update({
         display_name: profile.name,
         avatar_color: profile.color,
-        ...(photoWriteBlocked ? {} : { avatar_url: profile.avatarUrl ?? null }),
+        ...(photoWriteBlocked ? {} : { avatar_url: safeAvatarUrl }),
       })
       .eq('uid', Number(profile.uid));
     if (coreError) return { ok: false, error: coreError.message };
@@ -1927,7 +2204,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
         .maybeSingle();
       if (checkError) return { ok: false, error: checkError.message };
       const saved = (check as { avatar_url: string | null } | null)?.avatar_url ?? null;
-      if (!check || saved !== (profile.avatarUrl ?? null)) {
+      if (!check || saved !== safeAvatarUrl) {
         return {
           ok: false,
           error: 'a nuvem não confirmou a foto nova (entre de novo na sua conta e tente outra vez)',
@@ -1936,7 +2213,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     }
     // Campos opcionais best-effort, sem derrubar nome/cor/foto — mas
     // erro que não é coluna ausente fica registrado (item 32).
-    const optional = async (label: string, fields: Record<string, unknown>) => {
+    const optional = async (label: string, fields: Record<string, unknown>): Promise<boolean> => {
       try {
         const { error } = await sb
           .from('profiles')
@@ -1944,9 +2221,12 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
           .eq('uid', Number(profile.uid));
         if (error && !columnMissing(error)) {
           logDbError(`perfil: ${label} não sincronizado`, error);
+          return false;
         }
+        return !error;
       } catch (e) {
         logDbError(`perfil: ${label} não sincronizado`, e);
+        return false;
       }
     };
     await optional('dados básicos', {
@@ -1958,7 +2238,7 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     if (
       removalActive &&
       removalApplied &&
-      (profile.avatarUrl || (profile.coverPhotos && profile.coverPhotos.length > 0))
+      (safeAvatarUrl || (safeCovers && safeCovers.length > 0))
     ) {
       // Foto nova depois da remoção: tenta limpar a lápide. Antes da
       // migração 051 a trava de colunas da staff recusa este update
@@ -1988,8 +2268,8 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     // pode zerar a capa que já está na nuvem.
     try {
       const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
-      if (profile.coverPhotos !== undefined && !photoWriteBlocked) {
-        extraFields.cover_photos = profile.coverPhotos;
+      if (safeCovers !== undefined && !photoWriteBlocked) {
+        extraFields.cover_photos = safeCovers;
       }
       if (profile.bio !== undefined) extraFields.bio = profile.bio;
       if (profile.tags !== undefined) extraFields.tags = profile.tags;
@@ -2009,10 +2289,29 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       if (profile.country !== undefined) reg.country = profile.country;
       if (profile.hideAge !== undefined) reg.hide_age = profile.hideAge;
       if (Object.keys(reg).length > 0) {
-        await optional('pet/nascimento/país', reg);
+        const regOk = await optional('pet/nascimento/país', reg);
+        // Ocultar idade é privacidade (B4): falha NÃO pode voltar ok —
+        // a tela precisa avisar/reverter em vez de dizer "Oculta".
+        if (profile.hideAge !== undefined) {
+          if (!regOk) return { ok: false, error: 'a nuvem não confirmou a privacidade da idade (confira a internet e tente de novo)' };
+          const { data: check, error: checkError } = await sb.from('profiles').select('hide_age').eq('uid', Number(profile.uid)).maybeSingle();
+          if (checkError || !check || (check as { hide_age: boolean | null }).hide_age !== profile.hideAge) {
+            return { ok: false, error: 'a nuvem não confirmou a privacidade da idade (entre de novo na sua conta e tente outra vez)' };
+          }
+        }
       }
     } catch (e) {
       logDbError('perfil: pet/nascimento/país não sincronizado', e);
+      // Exceção aqui (ex.: a leitura de volta de hide_age lançando em
+      // vez de retornar erro) é a mesma falha do regOk acima:
+      // privacidade pedida e não confirmada nunca volta {ok:true} —
+      // a tela precisa reverter/avisar em vez de dizer "Oculta".
+      // Pet/nascimento/país seguem best-effort, igual ao caminho de
+      // erro normal do optional() (registrado, sem derrubar nome/foto
+      // já confirmados); só hideAge é fail-closed neste bloco.
+      if (profile.hideAge !== undefined) {
+        return { ok: false, error: 'a nuvem não confirmou a privacidade da idade (confira a internet e tente de novo)' };
+      }
     }
     // Visual vestido (migração 015): o Profile quase nunca traz
     // frameId/bubbleId — quem sabe o vestido é a mochila DESTA conta
@@ -2219,7 +2518,7 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     interests: Array.isArray(row.interests) ? row.interests.slice(0, 8).map((i) => cleanText(i, 30)).filter(Boolean) : undefined,
     vibe: row.vibe && ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : undefined,
     createdAt: row.created_at ? Date.parse(row.created_at) || undefined : undefined,
-    coverPhotos: Array.isArray(row.cover_photos) ? row.cover_photos.slice(0, 3).map((u) => safeImageUrl(u)).filter((u): u is string => Boolean(u)) : undefined,
+    coverPhotos: Array.isArray(row.cover_photos) ? safeCoverPhotos(row.cover_photos) : undefined,
     bio: row.bio ? cleanText(row.bio, 140) : undefined,
     tags: Array.isArray(row.tags) ? row.tags.slice(0, 8).map((t) => cleanText(t, 30)).filter(Boolean) : undefined,
     isAdmin: row.is_admin === true && row.uid >= 1 && row.uid <= 50 ? true : undefined,
@@ -2833,6 +3132,10 @@ export async function listReportsOnCloud(): Promise<
       details: string;
       status: string;
       created_at: string;
+      decision_reason?: string | null;
+      decided_by?: number | null;
+      decided_at?: string | null;
+      punishment_days?: number | null;
     }[]).map((r) => ({
       id: r.id,
       reporterUid: String(r.reporter_uid),
@@ -2840,6 +3143,7 @@ export async function listReportsOnCloud(): Promise<
       targetType: r.target_type === 'room' ? 'room' : 'user',
       targetName: r.target_name,
       reason: (r.reason === 'spam' || r.reason === 'assedio' || r.reason === 'conteudo'
+        || r.reason === 'direitos-autorais'
         ? r.reason
         : 'outro') as import('./reports').ReportReason,
       details: r.details ?? '',
@@ -2848,6 +3152,10 @@ export async function listReportsOnCloud(): Promise<
         : 'pendente') as import('./reports').ReportStatus,
       at: Date.parse(r.created_at) || Date.now(),
       pendingSync: false,
+      decisionReason: r.decision_reason ?? undefined,
+      decidedBy: r.decided_by != null ? String(r.decided_by) : undefined,
+      decidedAt: r.decided_at ? Date.parse(r.decided_at) || undefined : undefined,
+      punishmentDays: r.punishment_days ?? undefined,
     }));
   } catch {
     return null;
@@ -2876,6 +3184,70 @@ export async function updateReportStatusOnCloud(
   }
 }
 
+export type DecideReportResult =
+  | { ok: true; decision: 'punish' | 'dismiss'; targetUid: string; protocol?: string; banDays?: number }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+/**
+ * Decisão da fila de denúncias do painel (migração 069): punir é ban de
+ * verdade e descartar arquiva, sempre com motivo gravado, numa transação
+ * só. Só painel completo (UID 1–3); staff 4–50 não decide denúncia.
+ * Sem a 069 no servidor, falha fechado e visível — nunca finge decisão.
+ */
+export async function decideReportOnCloud(input: {
+  id: string;
+  decision: 'punish' | 'dismiss';
+  reason: string;
+  banDays?: number;
+  byUid: string;
+}): Promise<DecideReportResult> {
+  if (!(await actorHasPanelAccess(input.byUid, 'full'))) {
+    return { ok: false, error: 'Só o painel completo (UID 1, 2 ou 3) decide denúncias. Nada foi feito.' };
+  }
+  if (!input.reason.trim()) {
+    return { ok: false, error: 'Digite o motivo da decisão. Nada foi feito.' };
+  }
+  const sb = getSupabase();
+  if (!sb || input.id.startsWith('local-')) {
+    return { ok: false, error: 'Esta denúncia ainda não está no servidor. Nada foi decidido.' };
+  }
+  if (!(await verifiedSessionEmail())) {
+    return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada: entre com o Google para decidir denúncias.' };
+  }
+  try {
+    const rpc = await sb.rpc('admin_decide_report', {
+      p_report_id: input.id,
+      p_decision: input.decision,
+      p_reason: input.reason.trim().slice(0, 500),
+      p_ban_days: input.decision === 'punish' ? (input.banDays ?? null) : null,
+    });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'A decisão de denúncias ainda não está ativa no servidor. Nada foi feito.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui decidir a denúncia. Nada foi feito; tente de novo.'),
+      };
+    }
+    const row = rpc.data as {
+      decision?: string; target_uid?: number; protocol?: string; ban_days?: number | null;
+    } | null;
+    if (!row) return { ok: false, error: 'O servidor não confirmou a decisão. Confira a fila antes de repetir.' };
+    return {
+      ok: true,
+      decision: row.decision === 'punish' ? 'punish' : 'dismiss',
+      targetUid: String(row.target_uid ?? ''),
+      protocol: row.protocol,
+      banDays: row.ban_days ?? undefined,
+    };
+  } catch {
+    return { ok: false, error: 'Não consegui decidir a denúncia (sem rede?). Nada foi feito; tente de novo.' };
+  }
+}
+
 /**
  * Busca usuários reais por nome (parcial) ou UID numérico exato.
  * Null = sem Supabase/falha (quem chama cai para os contatos locais).
@@ -2888,6 +3260,35 @@ export async function searchProfilesOnCloud(
   if (!sb) return null;
   try {
     const q = query.trim().replace(/[%_,()]/g, '');
+    // Lote 6 (066): busca pública por people_search — só cadastro
+    // completo, sem e-mail/nascimento, teto de 30 e sem oráculo de
+    // UID parcial. Painel (includeIncomplete/includeBanned) continua
+    // na rota própria. Sem a RPC (servidor de hoje), consulta direta
+    // atual. Recusa de sessão/cadastro incompleto devolve lista
+    // vazia honesta, sem cair para a consulta direta que a 066 fecha.
+    if (q && !opts?.includeIncomplete && !opts?.includeBanned && !isRpcKnownMissing('people_search')) {
+      const rpc = await sb.rpc('people_search', { p_query: q });
+      if (!rpc.error && Array.isArray(rpc.data)) {
+        markRpcPresent('people_search');
+        return (rpc.data as DbProfileRow[]).map((r) => ({
+          ...toCloudContact(r),
+          petId:
+            r.pet_id && VALID_PET_IDS.has(r.pet_id) ? r.pet_id : undefined,
+          country: r.country ?? undefined,
+          profileComplete: true,
+        }));
+      }
+      if (rpc.error && rpcMissing(rpc.error)) {
+        markRpcMissing('people_search');
+      } else if (rpc.error && isUnverifiedSessionError(rpc.error)) {
+        markRpcPresent('people_search');
+        return [];
+      } else if (rpc.error) {
+        // Rede/servidor: null = quem chama usa os contatos locais.
+        logDbError('busca de usuários falhou', rpc.error);
+        return null;
+      }
+    }
     const numeric = /^\d+$/.test(q);
     let req = sb.from('profiles').select(PROFILE_COLUMNS)
       .order('created_at', { ascending: false }).limit(50);
@@ -2964,15 +3365,12 @@ export async function getProfileOnCloud(
         contact.hideAge = row.hide_age === true;
         // Sem birth_date de terceiros: só a idade pronta, e só se a
         // pessoa não ocultou.
-        if (typeof row.age === 'number' && row.age >= 0 && row.age <= 120 && !contact.hideAge) {
-          contact.age = row.age;
-        } else if (!contact.hideAge) {
-          // Coluna age vazia (conta antiga): idade calculada no banco a
-          // partir de birth_date, sem a data sair de lá (migração 048).
+        if (!contact.hideAge) {
+          // Idade calculada no banco (birth_date) vence a coluna age
+          // congelada do cadastro (B6); age é só reserva sem RPC.
           const ageRpc = await sb.rpc('profile_public_age', { p_uid: Number(uid) });
-          if (!ageRpc.error && typeof ageRpc.data === 'number') {
-            contact.age = ageRpc.data;
-          }
+          if (!ageRpc.error && typeof ageRpc.data === 'number') contact.age = ageRpc.data;
+          else if (typeof row.age === 'number' && row.age >= 0 && row.age <= 120) contact.age = row.age;
         }
         contact.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
         contact.profileComplete = isCompleteCloudProfile(
@@ -3037,7 +3435,7 @@ export async function recordVisitOnCloud(
     const avatarUrl =
       visitorAvatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(visitorUid))
         ? null
-        : (visitorAvatarUrl ?? null);
+        : (safeImageUrl(visitorAvatarUrl) ?? null);
     const { error } = await sb.from('profile_visits').upsert(
       {
         visited_uid: Number(visitedUid),
@@ -3074,7 +3472,7 @@ export async function listVisitorsOnCloud(uid: string): Promise<ProfileVisitRow[
     }[]).map((r) => ({
       visitorUid: String(r.visitor_uid),
       visitorName: r.visitor_name,
-      visitorAvatarUrl: r.visitor_avatar_url ?? undefined,
+      visitorAvatarUrl: safeImageUrl(r.visitor_avatar_url),
       visitedAt: Date.parse(r.visited_at) || Date.now(),
     }));
   } catch {
@@ -3204,7 +3602,7 @@ function toMomentPost(
     kind: r.kind === 'story' ? 'story' : 'moment',
     mediaType: (['image', 'video', 'audio', 'text'].includes(r.media_type ?? '')
       ? r.media_type
-      : r.image_url ? 'image' : 'text') as import('./social').MomentPost['mediaType'],
+      : safeImageUrl(r.image_url) ? 'image' : 'text') as import('./social').MomentPost['mediaType'],
     expiresAt: r.expires_at ? Date.parse(r.expires_at) || undefined : undefined,
     hiddenAt: r.hidden_at ? Date.parse(r.hidden_at) || undefined : undefined,
     hiddenBy: r.hidden_by != null ? String(r.hidden_by) : undefined,
@@ -3232,10 +3630,13 @@ export async function listMomentsOnCloud(
     // Posts removidos pela staff (soft-delete, migração 020) fora do feed.
     // Sem a coluna hidden_at (migração ainda não aplicada), a consulta
     // falha e repete sem o filtro — o feed nunca quebra por isso.
+    // Filtro ANTES do limite (S7): stories recentes não engolem o feed.
+    // kind null (posts pré-059) continua sendo Momento.
     let { data, error } = await sb
       .from('moments_posts')
       .select('*')
       .is('hidden_at', null)
+      .or('kind.is.null,kind.neq.story')
       .order('created_at', { ascending: false })
       .limit(Math.min(200, Math.max(1, limit)));
     if (error) {
@@ -3300,6 +3701,19 @@ export async function listHiddenMomentIdsOnCloud(): Promise<string[]> {
  * com hidden — a staff vê o estado e pode restaurar). Null = sem
  * Supabase/falha.
  */
+/** Momentos visíveis de UMA pessoa (perfil, S8): consulta por uid, sem depender da janela do feed. */
+export async function listVisibleMomentsByUserOnCloud(uid: string, limit = 100): Promise<import('./social').MomentPost[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.from('moments_posts').select('*')
+      .eq('uid', Number(uid)).is('hidden_at', null).or('kind.is.null,kind.neq.story')
+      .order('created_at', { ascending: false }).limit(Math.min(200, Math.max(1, limit)));
+    if (error || !data) return null;
+    return (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.kind !== 'story').map((r) => toMomentPost(r, 0, []));
+  } catch { return null; }
+}
+
 export async function listMomentsByUserOnCloud(
   uid: string,
 ): Promise<import('./social').MomentPost[] | null> {
@@ -3492,7 +3906,7 @@ export async function createMomentOnCloud(
     const avatarUrl =
       author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
         ? null
-        : (author.avatarUrl ?? null);
+        : (safeImageUrl(author.avatarUrl) ?? null);
     const { data, error } = await sb
       .from('moments_posts')
       .insert({
@@ -3501,7 +3915,7 @@ export async function createMomentOnCloud(
         avatar_color: author.color,
         avatar_url: avatarUrl,
         body: text,
-        image_url: imageUrl ?? null,
+        image_url: safeImageUrl(imageUrl) ?? null,
       })
       .select('id')
       .single();
@@ -3558,13 +3972,13 @@ export async function createStoryOnCloud(
     const avatarUrl =
       author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
         ? null
-        : (author.avatarUrl ?? null);
+        : (safeImageUrl(author.avatarUrl) ?? null);
     const { data, error } = await sb
       .from('moments_posts')
       .insert({
         uid: Number(author.uid), display_name: author.name,
         avatar_color: author.color, avatar_url: avatarUrl,
-        body: text, image_url: mediaUrl ?? null,
+        body: text, image_url: (mediaType === 'audio' ? safeAudioUrl(mediaUrl) : safeImageUrl(mediaUrl)) ?? null,
         kind: 'story', media_type: mediaType,
         expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
       })
@@ -3792,7 +4206,7 @@ export async function getLastRoomMessageOnCloud(
 export async function setMyPeerId(uid: string, peerId: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
-  const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+  const m = String(peerId).match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/);
   if (!m || m[1] !== String(uid)) return;
   try {
     const { error } = await sb.from('profiles').update({ peer_id: peerId }).eq('uid', Number(uid));
@@ -3819,7 +4233,7 @@ export async function getPeerIdOnCloud(uid: string): Promise<string | null> {
     // redireciona a ligação para peer arbitrário). Formato antigo
     // sem sufixo ainda vale para cliente desatualizado.
     const peerId = row.peer_id ?? '';
-    const m = peerId.match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+    const m = peerId.match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/);
     return m && m[1] === String(uid) ? peerId : null;
   } catch {
     return null;
@@ -4312,6 +4726,7 @@ export interface AdminGrant {
   durationDays?: number;
   createdBy: string;
   createdAt: number;
+  reason?: string;
 }
 
 interface DbGrantRow {
@@ -4323,6 +4738,7 @@ interface DbGrantRow {
   duration_days: number | null;
   created_by: number;
   created_at: string;
+  reason?: string | null;
 }
 
 function toAdminGrant(row: DbGrantRow): AdminGrant {
@@ -4335,11 +4751,12 @@ function toAdminGrant(row: DbGrantRow): AdminGrant {
     durationDays: row.duration_days ?? undefined,
     createdBy: String(row.created_by),
     createdAt: Date.parse(row.created_at) || Date.now(),
+    reason: row.reason ?? undefined,
   };
 }
 
 export type CreateGrantResult =
-  | { ok: true; grant: AdminGrant }
+  | { ok: true; grant: AdminGrant; already?: boolean }
   | { ok: false; error: string; needsGoogle?: boolean };
 
 /**
@@ -4358,7 +4775,14 @@ export async function createAdminGrant(input: {
   amount?: number;
   durationDays?: number;
   createdBy: string;
+  /** Motivo para o Registro (migração 069). */
+  reason?: string;
+  /** Chave de idempotência: retry com a mesma chave não duplica. */
+  idempotencyKey?: string;
 }): Promise<CreateGrantResult> {
+  if (String(input.toUid) === String(input.createdBy)) {
+    return { ok: false, error: 'Autoenvio recusado: você não envia moldura nem cristais para si mesmo pelo painel.' };
+  }
   if (input.kind === 'crystals' && input.createdBy !== '1') {
     return { ok: false, error: 'Distribuir diamantes é só do UID 1. UID 2 e 3 não têm essa opção.' };
   }
@@ -4400,6 +4824,35 @@ export async function createAdminGrant(input: {
     };
   }
   try {
+    // Painel refinado (069): com chave de idempotência, o envio é o v2
+    // (motivo + toque duplo não duplica + banido travado). Sem a 069 no
+    // servidor, falha fechado: nunca cai para o envio sem trava.
+    if (input.idempotencyKey) {
+      const rpc = await sb.rpc('admin_create_grant_v2', {
+        p_to_uid: Number(input.toUid),
+        p_kind: input.kind,
+        p_item_id: input.kind === 'frame' ? (input.itemId ?? null) : null,
+        p_amount: input.kind === 'crystals' ? (input.amount ?? null) : null,
+        p_duration_days: input.kind === 'frame' ? (input.durationDays ?? null) : null,
+        p_reason: (input.reason ?? '').trim().slice(0, 200),
+        p_idempotency_key: input.idempotencyKey,
+      });
+      if (rpc.error) {
+        if (rpcMissing(rpc.error)) {
+          return { ok: false, error: 'O envio seguro ainda não está ativo no servidor. Nada foi enviado.' };
+        }
+        const msg = rpc.error.message ?? '';
+        return {
+          ok: false,
+          needsGoogle: /sessão verificada|permission denied/i.test(msg),
+          error: friendlyPanelError(msg, 'Não consegui entregar. Nada foi enviado; tente de novo.'),
+        };
+      }
+      const row = rpc.data as { already?: boolean; grant?: DbGrantRow } | null;
+      return row?.grant
+        ? { ok: true, grant: toAdminGrant(row.grant), already: row.already === true }
+        : { ok: false, error: 'A entrega não foi registrada na nuvem. Confira o Registro antes de repetir.' };
+    }
     const rpc = await sb.rpc('admin_create_grant', {
       p_to_uid: Number(input.toUid),
       p_kind: input.kind,
@@ -4457,6 +4910,309 @@ export async function grantWelcomeReward(
     return { ok: true, granted: row.granted, already: row.already, frameId: row.frame_id, crystals: Number(row.crystals) || 0 };
   } catch {
     return { ok: false, error: 'Não consegui conceder (sem rede?). Confira a internet e tente de novo.' };
+  }
+}
+
+/* ---------------- painel refinado (migração 069) ---------------- */
+
+export interface AdminUserSnapshot {
+  uid: string;
+  /** Saldo de cristais no servidor; null = quem olha não é o UID 1. */
+  crystalsBalance: number | null;
+  /** Cristais de entregas ainda não resgatadas pela pessoa. */
+  pendingCrystals: number;
+  ownedFrameIds: string[];
+  welcomeClaimed: boolean;
+}
+
+export type AdminSnapshotsResult =
+  | { ok: true; snapshots: Map<string, AdminUserSnapshot> }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+/** Saldo/posse/baú das pessoas da busca (069). Só painel completo;
+ * saldo só sai para o UID 1 (o servidor decide, não a tela). */
+export async function getAdminUserSnapshots(
+  uids: string[],
+  byUid: string,
+): Promise<AdminSnapshotsResult> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'Saldo e posse são do painel completo (UID 1, 2 ou 3).' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  const ids = [...new Set(uids.map(Number).filter((n) => Number.isFinite(n) && n > 0))].slice(0, 60);
+  if (ids.length === 0) return { ok: true, snapshots: new Map() };
+  try {
+    const rpc = await sb.rpc('admin_panel_snapshots', { p_uids: ids });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'Saldo e posse ainda não estão ativos no servidor.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui conferir saldo e posse agora.'),
+      };
+    }
+    const snapshots = new Map<string, AdminUserSnapshot>();
+    for (const r of (Array.isArray(rpc.data) ? rpc.data : []) as {
+      uid: number; crystals_balance: number | null; pending_crystals: number;
+      owned_frame_ids: string[] | null; welcome_claimed: boolean;
+    }[]) {
+      snapshots.set(String(r.uid), {
+        uid: String(r.uid),
+        crystalsBalance: r.crystals_balance == null ? null : Number(r.crystals_balance),
+        pendingCrystals: Number(r.pending_crystals) || 0,
+        ownedFrameIds: Array.isArray(r.owned_frame_ids) ? r.owned_frame_ids : [],
+        welcomeClaimed: r.welcome_claimed === true,
+      });
+    }
+    return { ok: true, snapshots };
+  } catch {
+    return { ok: false, error: 'Não consegui conferir saldo e posse (sem rede?).' };
+  }
+}
+
+export interface AdminAuditEntry {
+  id: string;
+  actorUid: string;
+  action: string;
+  targetUid?: string;
+  summary: string;
+  reason?: string;
+  at: number;
+}
+
+/** Registro do painel (069): envios + decisões + ações gravadas. */
+export async function listAdminAudit(
+  byUid: string,
+): Promise<{ ok: true; entries: AdminAuditEntry[] } | { ok: false; error: string; needsGoogle?: boolean }> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'O Registro é do painel completo (UID 1, 2 ou 3).' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  try {
+    const rpc = await sb.rpc('admin_panel_audit', { p_limit: 80 });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'O Registro ainda não está ativo no servidor.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui carregar o Registro agora.'),
+      };
+    }
+    const entries = ((Array.isArray(rpc.data) ? rpc.data : []) as {
+      id: string; actor_uid: number; action: string; target_uid: number | null;
+      summary: string; reason: string | null; created_at: string;
+    }[]).map((r) => ({
+      id: r.id,
+      actorUid: String(r.actor_uid),
+      action: r.action,
+      targetUid: r.target_uid != null ? String(r.target_uid) : undefined,
+      summary: r.summary,
+      reason: r.reason ?? undefined,
+      at: Date.parse(r.created_at) || Date.now(),
+    }));
+    return { ok: true, entries };
+  } catch {
+    return { ok: false, error: 'Não consegui carregar o Registro (sem rede?).' };
+  }
+}
+
+/** Grava uma ação já feita no Registro (ator vem da sessão no servidor). */
+export async function recordAdminAction(input: {
+  action: string;
+  targetUid?: string;
+  reason?: string;
+}): Promise<boolean> {
+  const sb = getSupabase();
+  if (!sb) return false;
+  try {
+    const rpc = await sb.rpc('admin_panel_record_action', {
+      p_action: input.action,
+      p_target_uid: input.targetUid ? Number(input.targetUid) : null,
+      p_reason: input.reason?.trim().slice(0, 500) || null,
+    });
+    return !rpc.error;
+  } catch {
+    return false;
+  }
+}
+
+/* ---------------- aviso global (migração 069) ---------------- */
+
+export type AnnouncementKind = 'maintenance' | 'activity' | 'general';
+
+export interface GlobalAnnouncement {
+  id: string;
+  kind: AnnouncementKind;
+  title: string;
+  body: string;
+  startsAt: number;
+  expiresAt: number;
+  createdBy: string;
+  createdAt: number;
+  cancelledAt?: number;
+  cancelledBy?: string;
+}
+
+interface DbAnnouncementRow {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  starts_at: string;
+  expires_at: string;
+  created_by: number;
+  created_at: string;
+  cancelled_at?: string | null;
+  cancelled_by?: number | null;
+}
+
+function toAnnouncement(r: DbAnnouncementRow): GlobalAnnouncement {
+  return {
+    id: r.id,
+    kind: r.kind === 'maintenance' || r.kind === 'activity' ? r.kind : 'general',
+    title: cleanText(r.title, 80),
+    body: cleanText(r.body, 280),
+    startsAt: Date.parse(r.starts_at) || Date.now(),
+    expiresAt: Date.parse(r.expires_at) || Date.now(),
+    createdBy: String(r.created_by),
+    createdAt: Date.parse(r.created_at) || Date.now(),
+    cancelledAt: r.cancelled_at ? Date.parse(r.cancelled_at) || undefined : undefined,
+    cancelledBy: r.cancelled_by != null ? String(r.cancelled_by) : undefined,
+  };
+}
+
+/** Avisos ativos agora (bolha global). Null = sem servidor/falha. */
+export async function listActiveAnnouncements(): Promise<GlobalAnnouncement[] | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const rpc = await sb.rpc('active_announcements');
+    if (rpc.error || !Array.isArray(rpc.data)) return null;
+    const now = Date.now();
+    return (rpc.data as DbAnnouncementRow[])
+      .map(toAnnouncement)
+      .filter((a) => a.startsAt <= now && a.expiresAt > now && !a.cancelledAt);
+  } catch {
+    return null;
+  }
+}
+
+/** Avisos recentes para o painel (ativos, agendados e encerrados). */
+export async function listAdminAnnouncements(
+  byUid: string,
+): Promise<{ ok: true; announcements: GlobalAnnouncement[] } | { ok: false; error: string; needsGoogle?: boolean }> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'Aviso global é do painel completo (UID 1, 2 ou 3).' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  try {
+    const rpc = await sb.rpc('admin_list_announcements', { p_limit: 30 });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'O aviso global ainda não está ativo no servidor.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui carregar os avisos agora.'),
+      };
+    }
+    return {
+      ok: true,
+      announcements: ((Array.isArray(rpc.data) ? rpc.data : []) as DbAnnouncementRow[]).map(toAnnouncement),
+    };
+  } catch {
+    return { ok: false, error: 'Não consegui carregar os avisos (sem rede?).' };
+  }
+}
+
+export type CreateAnnouncementResult =
+  | { ok: true; announcement: GlobalAnnouncement; already?: boolean }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+/** Cria aviso global agendado/ativo (069), idempotente pela chave. */
+export async function createGlobalAnnouncement(input: {
+  kind: AnnouncementKind;
+  title: string;
+  body: string;
+  startsAt: number;
+  expiresAt: number;
+  idempotencyKey: string;
+  byUid: string;
+}): Promise<CreateAnnouncementResult> {
+  if (!(await actorHasPanelAccess(input.byUid, 'full'))) {
+    return { ok: false, error: 'Aviso global é do painel completo (UID 1, 2 ou 3). Nada foi enviado.' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi enviado.' };
+  if (!(await verifiedSessionEmail())) {
+    return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada: entre com o Google para enviar aviso global.' };
+  }
+  try {
+    const rpc = await sb.rpc('admin_create_announcement', {
+      p_kind: input.kind,
+      p_title: input.title.trim().slice(0, 80),
+      p_body: input.body.trim().slice(0, 280),
+      p_starts_at: new Date(input.startsAt).toISOString(),
+      p_expires_at: new Date(input.expiresAt).toISOString(),
+      p_idempotency_key: input.idempotencyKey,
+    });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'O aviso global ainda não está ativo no servidor. Nada foi enviado.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui enviar o aviso. Nada foi enviado; tente de novo.'),
+      };
+    }
+    const row = rpc.data as { already?: boolean; announcement?: DbAnnouncementRow } | null;
+    return row?.announcement
+      ? { ok: true, announcement: toAnnouncement(row.announcement), already: row.already === true }
+      : { ok: false, error: 'O servidor não confirmou o aviso. Confira a lista antes de repetir.' };
+  } catch {
+    return { ok: false, error: 'Não consegui enviar o aviso (sem rede?). Nada foi enviado; tente de novo.' };
+  }
+}
+
+/** Cancela um aviso (some para todo mundo na próxima conferência). */
+export async function cancelGlobalAnnouncement(
+  id: string,
+  byUid: string,
+): Promise<{ ok: true } | { ok: false; error: string; needsGoogle?: boolean }> {
+  if (!(await actorHasPanelAccess(byUid, 'full'))) {
+    return { ok: false, error: 'Aviso global é do painel completo (UID 1, 2 ou 3).' };
+  }
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  try {
+    const rpc = await sb.rpc('admin_cancel_announcement', { p_id: id });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) {
+        return { ok: false, error: 'O aviso global ainda não está ativo no servidor.' };
+      }
+      const msg = rpc.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui cancelar o aviso. Tente de novo.'),
+      };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Não consegui cancelar o aviso (sem rede?).' };
   }
 }
 

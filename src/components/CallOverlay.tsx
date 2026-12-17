@@ -1,6 +1,5 @@
 import type { RefObject } from 'react';
 import { AvatarBadge, Icon } from './icons';
-import { AdminBadges } from './AdminBadge';
 import Pet from './Pet';
 import { formatVoiceDuration } from './VoicePlayer';
 
@@ -72,9 +71,16 @@ export default function CallOverlay({
         />
         <p className="mt-5 flex items-center gap-2 text-2xl font-bold text-paper">
           {call.peerName}
-          <AdminBadges uid={call.peerUid} size={20} />
         </p>
         <p className="mt-1 text-sm text-faint/70">UID {call.peerUid}</p>
+        {/* Identidade da chamada não tem prova (V15): UID de equipe
+            declarado no PeerJS não ganha selo aqui — quem se passar
+            pelo UID 1 aparece como usuário comum, com este aviso. */}
+        {/^[1-9]\d?$/.test(call.peerUid) && Number(call.peerUid) <= 50 && (
+          <p className="mt-2 max-w-xs rounded-2xl bg-amber-400/15 px-3 py-2 text-xs font-medium text-amber-200 ring-1 ring-amber-400/40">
+            UID de equipe sem prova nesta chamada. Se pedirem algo em nome do Fallou, confirme antes pelo canal oficial.
+          </p>
+        )}
         <p className="mt-3 text-base font-semibold text-mist">{statusText}</p>
         {call.status === 'calling' && (
           <p className="mt-1 text-xs text-faint/60">
@@ -84,6 +90,11 @@ export default function CallOverlay({
         {call.status === 'ringing' && (
           <p className={`mt-1 text-xs ${(call.ringingLeft ?? 45) <= 10 ? 'font-semibold text-amber-300' : 'text-faint/60'}`}>
             Atenda em até {Math.max(0, call.ringingLeft ?? 45)} s — depois a chamada expira.
+          </p>
+        )}
+        {(call.status === 'ringing' || call.status === 'calling') && (
+          <p className="mt-1 max-w-xs text-xs text-faint/60">
+            Ao {call.status === 'ringing' ? 'atender' : 'ligar'}, o microfone do palco da sala é fechado — a sala não ouve esta conversa.
           </p>
         )}
       </div>

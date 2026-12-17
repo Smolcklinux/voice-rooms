@@ -106,13 +106,39 @@ export const COUNTRIES = [
   'Guiné-Bissau', 'São Tomé e Príncipe', 'Timor-Leste', 'Outro',
 ];
 
-export function ageFromBirthDate(birthDate?: string): number | null {
-  if (!birthDate) return null;
-  const d = new Date(`${birthDate}T12:00:00`);
-  if (Number.isNaN(d.getTime())) return null;
-  const now = new Date();
-  let age = now.getFullYear() - d.getFullYear();
-  const m = now.getMonth() - d.getMonth();
-  if (m < 0 || (m === 0 && now.getDate() < d.getDate())) age -= 1;
-  return age >= 0 && age <= 120 ? age : null;
+/** Teto de idade aceito em TODOS os cadastros (antes: 120 aqui, 100 no CompleteProfile). */
+export const MAX_AGE = 100;
+
+export type BirthDateProblem = 'vazia' | 'invalida' | 'futura' | 'acima-do-teto';
+
+/**
+ * Por que a data não serve (null = serve). Parse estrito AAAA-MM-DD com
+ * conferência de calendário: 30/02 NÃO rola para março (o `new Date`
+ * antigo aceitava e calculava idade), data futura e idade acima do teto
+ * têm motivo próprio para a tela não dizer só "informe sua data".
+ */
+export function birthDateProblem(birthDate?: string, now = new Date()): BirthDateProblem | null {
+  if (!birthDate) return 'vazia';
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(birthDate.trim());
+  if (!m) return 'invalida';
+  const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  const date = new Date(y, mo - 1, d, 12);
+  if (date.getFullYear() !== y || date.getMonth() !== mo - 1 || date.getDate() !== d) {
+    return 'invalida';
+  }
+  if (date.getTime() > now.getTime()) return 'futura';
+  return ageOn(date, now) > MAX_AGE ? 'acima-do-teto' : null;
+}
+
+function ageOn(birth: Date, now: Date): number {
+  let age = now.getFullYear() - birth.getFullYear();
+  const m = now.getMonth() - birth.getMonth();
+  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) age -= 1;
+  return age;
+}
+
+export function ageFromBirthDate(birthDate?: string, now = new Date()): number | null {
+  if (birthDateProblem(birthDate, now)) return null;
+  const [y, mo, d] = birthDate!.trim().split('-').map(Number);
+  return ageOn(new Date(y, mo - 1, d, 12), now);
 }

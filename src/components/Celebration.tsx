@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useMemo, useRef } from 'react';
 import CurrencyIcon from './CurrencyIcon';
 import { Icon } from './icons';
@@ -38,6 +39,7 @@ export default function Celebration({
   onDone: () => void;
   durationMs?: number;
 }) {
+  useBackClose(!!data, onDone, BACK_PRIORITY.overlay, 'celebracao');
   const particles = useMemo(
     () =>
       Array.from({ length: PARTICLES }, (_, i) => ({

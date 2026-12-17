@@ -1,11 +1,13 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useToast } from '../lib/useToast';
+import { safeColor } from '../lib/wireGuard';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
 import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
-import { loadAccessories, loadBlockedUids } from '../lib/social';
+import { loadAccessories, loadBlockedUids, recordLudoGame } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -85,6 +87,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [showCreate, setShowCreate] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showMyRoom, setShowMyRoom] = useState<RoomInfo | null>(null);
+  useBackClose(showCreate, () => setShowCreate(false), BACK_PRIORITY.sheet, 'criar-sala');
+  useBackClose(showProfile, () => setShowProfile(false), BACK_PRIORITY.sheet, 'perfil-festa');
+  useBackClose(!!showMyRoom, () => setShowMyRoom(null), BACK_PRIORITY.sheet, 'ja-tem-sala');
   const [toast, showToast] = useToast();
 
   const [roomName, setRoomName] = useState('');
@@ -296,12 +301,21 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.');
       return;
     }
+    // Senha pedida mas não aplicada (sala só local ou já existente):
+    // avisa em vez de ignorar o PIN em silêncio (lote 5).
+    if (roomPin && (!created.cloudSaved || created.existing)) {
+      showToast('A senha não foi ativada agora. Defina a senha em Editar sala quando a sala estiver na nuvem.');
+      setRoomPin('');
+    }
     // Senha de 4 dígitos: hash só no servidor. Sem a migração 057,
     // avisa honestamente em vez de fingir que a sala está protegida.
     if (roomPin && created.cloudSaved && !created.existing) {
       const pinResult = await setRoomPassword(created.room.code, roomPin);
       if (pinResult.status === 'ok') {
         created.room.hasPassword = true;
+        // Cadeado também na lista local/fallback (lote 1): sem isto a
+        // cópia local da sala aparecia sem senha até recarregar da nuvem.
+        setRooms((cur) => cur.map((r) => (r.code === created.room.code ? { ...r, hasPassword: true } : r)));
       } else if (pinResult.status === 'missing') {
         showToast('Sala criada, mas a senha só ativa após a atualização do servidor. Por enquanto ela está sem senha.');
       } else {
@@ -504,7 +518,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </p>
               }
             >
-              <Ludo />
+              {/* Solo conta para a tarefa: o Ludo só chama no fim
+                  com movimentos de verdade, uma vez por partida. */}
+              <Ludo onGamePlayed={() => recordLudoGame()} />
             </Suspense>
           </div>
         ) : (
@@ -567,7 +583,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 <p className="mt-1 text-sm text-faint/60">
                   {search
                     ? 'Confira a busca ou entre direto com o código da sala.'
-                    : 'Crie a primeira sala e chame seus amigos com o código.'}
+                    : rooms.length > 0
+                      ? 'Nenhuma sala nesta categoria agora. Veja outra categoria ou crie a sua.'
+                      : 'Crie a primeira sala e chame seus amigos com o código.'}
                 </p>
               </div>
             ) : (
@@ -585,6 +603,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <Icon name="flame" size={12} />
                       {formatHeat(heatScore(featured, (featured.dbId ? giftTotals.get(featured.dbId)?.total : 0) ?? 0))} calor
                     </span>
+                    {(featured.isPrivate || featured.hasPassword) && (
+                      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-inkdeep/70 text-paper" aria-label="Sala protegida por senha">
+                        <Icon name="lock" size={12} />
+                      </span>
+                    )}
                     <span className="fallou-eq ml-auto" aria-hidden="true">
                       <span className="h-3" /><span className="h-5" /><span className="h-7" />
                       <span className="h-4" /><span className="h-6" /><span className="h-3" />
@@ -594,7 +617,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   <p className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-mist">
                     <span
                       className="rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                      style={{ background: featured.color ?? '#8b5cf6' }}
+                      style={{ background: safeColor(featured.color) }}
                     >
                       {featured.topic}
                     </span>
@@ -625,7 +648,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                     <div
                       className="relative flex h-24 items-center justify-center"
                       style={{
-                        background: `linear-gradient(135deg, ${room.cover ?? room.color ?? '#8b5cf6'}, #141a24)`,
+                        background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)`,
                       }}
                     >
                       <span className="text-4xl font-bold text-white/90">
@@ -655,7 +678,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                       <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
                         <span
                           className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                          style={{ background: room.color ?? '#8b5cf6' }}
+                          style={{ background: safeColor(room.color) }}
                         >
                           <Icon name={topicIcon(room.topic)} size={11} />
                           {room.topic}
@@ -682,7 +705,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
         <p className="mt-8 text-center text-xs leading-relaxed text-faint/40">
           Fallou Chat Voice • As salas usam conexão direta entre os participantes (WebRTC). Funciona melhor com até
-          8 pessoas no palco. Presentes e moedas são simulados no seu aparelho.
+          8 pessoas no palco. Cristais e ouros ficam guardados na sua conta.
         </p>
       </main>
 

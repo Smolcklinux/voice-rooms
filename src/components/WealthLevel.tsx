@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import { collectLevelItem, isOwned, loadWallet } from '../lib/social';
@@ -35,6 +36,7 @@ const MILESTONES: Milestone[] = [
  * grade de marcos reais desbloqueados e bloqueados por nível.
  */
 export default function WealthLevel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'nivel-riqueza');
   const [wallet] = useState(() => loadWallet());
   const [toast, setToast] = useState('');
   const [party, setParty] = useState<CelebrationData | null>(null);
@@ -115,7 +117,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
         <h2 className="mt-6 text-base font-semibold text-paper">Itens de nível</h2>
         <p className="mt-1 text-xs leading-relaxed text-faint/70">
           Seu nível de atividade: {xpLevel}. Colete aqui — depois de coletar, o item vai para a mochila.
-          Moldura coletada vale {LEVEL_FRAME_DAYS} dias.
+          Moldura e bolha coletadas valem {LEVEL_FRAME_DAYS} dias e renovam com ouros na mochila.
         </p>
         <div className="mt-3 grid grid-cols-2 gap-2">
           {levelItems.map((item) => {
@@ -141,7 +143,7 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                     if (collectLevelItem(item.category, item.id, xpLevel)) {
                       setTick((t) => t + 1);
                       setToast(
-                        item.category === 'frame'
+                        item.category === 'frame' || item.category === 'bubble'
                           ? `${item.name} coletada — vale ${LEVEL_FRAME_DAYS} dias. Veja na mochila.`
                           : `${item.name} coletado — veja na mochila.`,
                       );

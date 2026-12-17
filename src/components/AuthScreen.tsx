@@ -1,7 +1,8 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { markWelcomeChestPending } from '../lib/welcome';
-import type { AuthProvider, Gender, Language, Profile } from '../lib/types';
-import { AVATAR_COLORS, INTERESTS, LANGUAGES, VIBES, avatarInitial } from '../lib/types';
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
+import type { AuthProvider, Gender, Profile } from '../lib/types';
+import { AVATAR_COLORS, avatarInitial } from '../lib/types';
 import {
   authErrorMessage,
   completePendingEmailRegistration,
@@ -10,6 +11,10 @@ import {
   currentAuthEmail,
   findAccountByEmail,
   findAccountByProvider,
+  findLegacyAppleAccount,
+  hasIntentionalLogout,
+  clearIntentionalLogout,
+  linkLegacyAppleAccount,
   loadPendingRegistration,
   isReservedAdminEmail,
   loginWithEmail,
@@ -23,15 +28,32 @@ import {
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
 import type { LegalDoc } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
-import { AvatarBadge, Icon } from './icons';
+import { Icon } from './icons';
 // Teste de personalidade só carrega ao chegar nele (pré-carregado no
 // formulário): fora do peso da tela de acesso/cadastro.
 const PersonalityTest = lazy(() => import('./PersonalityTest'));
 import { ageFromBirthDate, type PetId } from '../lib/personality';
-import { CountrySelect, GenderPicker, LegalAcceptance, MusicToggle, OptionalSection, usePhotoUpload } from './registration';
+import {
+  BirthDatePicker,
+  CountrySelect,
+  GenderPicker,
+  LegalAcceptance,
+  MusicToggle,
+  OptionalSection,
+  PhotoField,
+  RegistrationShell,
+  RegistrationSteps,
+  missingMessage,
+  registrationMissing,
+  usePhotoUpload,
+} from './registration';
 import { useCalmMusic } from '../lib/calmMusic';
+import { listAccounts } from '../lib/auth';
+import { PET_IMAGES } from '../assets/pets';
+import { PETS } from '../lib/personality';
+import '../login-porta.css';
 
-type Step = 'main' | 'email' | 'forgot' | 'reset' | 'onboarding' | 'personality' | 'privacy' | 'terms';
+type Step = 'main' | 'link-apple' | 'forgot' | 'reset' | 'onboarding' | 'personality' | 'privacy' | 'terms';
 
 type Pending =
   | { kind: 'email'; email: string; password: string }
@@ -50,23 +72,101 @@ function GoogleMark() {
   );
 }
 
-function AppleMark() {
+
+/**
+ * Campos premium da conta (modelo aprovado): rótulos em caixa alta,
+ * ícone à esquerda, olho de mostrar senha (alvo 44px) e medidor de
+ * força. Cabeçalho quieto, sem caixa azul — estrutura quieta.
+ */
+function EmailPasswordFields({
+  email,
+  password,
+  onEmail,
+  onPassword,
+  emailTestId = 'input-email',
+  passwordTestId = 'input-password',
+}: {
+  email: string;
+  password: string;
+  onEmail: (v: string) => void;
+  onPassword: (v: string) => void;
+  emailTestId?: string;
+  passwordTestId?: string;
+}) {
+  const [show, setShow] = useState(false);
+  const strength =
+    password.length === 0
+      ? null
+      : password.length < 6
+        ? { label: 'Senha curta', bars: 1, cls: 'bg-rose-400' }
+        : password.length >= 10 && /[A-Za-z]/.test(password) && /\d/.test(password)
+          ? { label: 'Senha forte', bars: 3, cls: 'bg-neonemerald' }
+          : { label: 'Senha boa', bars: 2, cls: 'bg-voicecyan' };
+  const field =
+    'flex min-h-[52px] items-center gap-2 rounded-2xl bg-ink px-3 ring-1 ring-paper/10 focus-within:ring-brand/70';
   return (
-    <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-      <path d="M16.365 1.43c0 1.14-.47 2.2-1.23 3.02-.8.86-2.1 1.52-3.18 1.45-.13-1.1.42-2.27 1.17-3.05.83-.86 2.25-1.48 3.24-1.42zM20.94 17.1c-.55 1.25-.8 1.8-1.5 2.9-1 1.5-2.4 3.4-4.1 3.4-1.5 0-1.9-1-4-1-2 0-2.5 1-4 1-1.7 0-3-1.6-4-3.1C1.3 17 1 13.3 2.6 10.6c1-1.7 2.7-2.8 4.5-2.8 1.7 0 2.8 1 4.2 1 1.3 0 2.2-1 4.1-1 1.5 0 3 .8 4.1 2.2-3.6 2-3 6.4.4 7.1z" />
-    </svg>
+    <>
+      <label className="mt-4 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">E-mail</label>
+      <div className={`${field} mt-1`}>
+        <Icon name="mail" size={18} className="shrink-0 text-faint" />
+        <input
+          data-testid={emailTestId}
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => onEmail(e.target.value)}
+          placeholder="seu@email.com"
+          className="min-w-0 flex-1 bg-transparent text-base text-paper outline-none placeholder:text-faint/60"
+        />
+      </div>
+      <label className="mt-4 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">Senha</label>
+      <div className={`${field} mt-1`}>
+        <Icon name="lock" size={18} className="shrink-0 text-faint" />
+        <input
+          data-testid={passwordTestId}
+          type={show ? 'text' : 'password'}
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => onPassword(e.target.value)}
+          placeholder="Mínimo de 6 caracteres"
+          className="min-w-0 flex-1 bg-transparent text-base text-paper outline-none placeholder:text-faint/60"
+        />
+        <button
+          type="button"
+          data-testid="btn-toggle-password"
+          aria-label={show ? 'Ocultar senha' : 'Mostrar senha'}
+          aria-pressed={show}
+          onClick={() => setShow((v) => !v)}
+          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-faint active:scale-90"
+        >
+          <Icon name={show ? 'eyeOff' : 'eye'} size={20} />
+        </button>
+      </div>
+      {strength && (
+        <div className="mt-2 flex items-center gap-2" data-testid="password-strength">
+          <span className="flex gap-1" aria-hidden="true">
+            {[1, 2, 3].map((i) => (
+              <span key={i} className={`h-1.5 w-8 rounded-full ${i <= strength.bars ? strength.cls : 'bg-paper/15'}`} />
+            ))}
+          </span>
+          <span className="text-xs font-medium text-faint/90">{strength.label}</span>
+        </div>
+      )}
+    </>
   );
 }
 
 export default function AuthScreen({
   legacyName,
   onAuth,
-  onLatePhoto,
 }: {
   legacyName: string | null;
   onAuth: (profile: Profile) => void;
-  /** Foto que terminou de enviar depois de entrar (uid, url). */
+  // Foto do cadastro é obrigatória: a conta só nasce com o upload
+  // confirmado, então não há foto tardia daqui. As props seguem
+  // aceitas por compatibilidade com quem monta a tela.
   onLatePhoto?: (uid: string, avatarUrl: string) => void;
+  onLatePhotoError?: (uid: string) => void;
 }) {
   const [step, setStep] = useState<Step>('main');
   const [reloginNotice] = useState<string | null>(() => {
@@ -80,12 +180,26 @@ export default function AuthScreen({
   });
   // De onde a tela de Termos/Privacidade foi aberta, para voltar ao mesmo
   // lugar (ex.: cadastro em andamento não se perde ao ler os termos).
+  // Conta Apple antiga neste aparelho (V06): sem botão Apple, o
+  // caminho é vincular um e-mail mantendo o mesmo ID.
+  const [legacyApple] = useState(() => findLegacyAppleAccount());
   const [legalReturn, setLegalReturn] = useState<Step>('main');
+  // Porta da Casa: conta já criada NESTE aparelho (espelho local) é
+  // recebida pelo nome e pelo pet dela, só com o login dela. Nome/pet
+  // dos erros vêm só daqui — nunca de consulta pelo e-mail digitado.
+  const [remembered] = useState(() =>
+    listAccounts()
+      .filter((a) => a.provider !== 'apple' && a.profile?.name)
+      .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
+  );
+  const [portaView, setPortaView] = useState<'porta' | 'form'>('porta');
+  const [switchedAccount, setSwitchedAccount] = useState(false);
+  const [balloonSkipped, setBalloonSkipped] = useState(false);
   // Aceite explícito dos Termos no cadastro (conta nova). Quem já tem
   // conta entra normalmente; a linha "Ao continuar..." cobre o aceite.
   const [acceptedTerms, setAcceptedTerms] = useState(false);
 
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => remembered?.provider === 'email' ? remembered.email : '');
   const [password, setPassword] = useState('');
   const [emailError, setEmailError] = useState('');
 
@@ -93,16 +207,21 @@ export default function AuthScreen({
 
   const [name, setName] = useState(legacyName ?? '');
   const [birthDate, setBirthDate] = useState('');
-  const [country, setCountry] = useState('Brasil');
+  // País obrigatório SEM pré-preenchimento: nasce vazio e quem se
+  // cadastra escolhe — pré-preencher "Brasil" punha bandeirinha
+  // errada em quem nunca abria a seção.
+  const [country, setCountry] = useState('');
   const [bio, setBio] = useState('');
-  const [interests, setInterests] = useState<string[]>([]);
-  const [language, setLanguage] = useState<Language>('pt-BR');
-  const [vibe, setVibe] = useState('Descontraída');
+  const [hideAge, setHideAge] = useState(false);
+  // Conta: criar ou entrar com o mesmo e-mail/senha (um caminho só,
+  // sem tratar e-mail como provisório). O modo só muda os textos.
+  const [emailMode, setEmailMode] = useState<'create' | 'login'>('create');
   // Sem escolha prévia: o gênero é obrigatório no cadastro e não pode ser alterado depois.
   const [gender, setGender] = useState<Gender | ''>('');
   const [onboardingError, setOnboardingError] = useState('');
-  // Foto de perfil opcional, da galeria, em segundo plano: nunca trava
-  // o avanço do cadastro (ver usePhotoUpload em registration.tsx).
+  // Foto de perfil obrigatória, da galeria, em segundo plano: não
+  // trava o avanço para o teste do pet, mas a conta só é criada com
+  // o upload confirmado (ver createAccount).
   const photo = usePhotoUpload();
   const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic(step === 'onboarding');
 
@@ -135,6 +254,20 @@ export default function AuthScreen({
     setBusy(false);
   };
 
+  // B15 (lote 5): dado de cadastro não fica no estado ao concluir nem
+  // ao voltar para trocar de conta — a próxima conta neste aparelho
+  // não herda nome, nascimento, gênero nem aceite da anterior.
+  const clearRegistrationData = () => {
+    setName('');
+    setBirthDate('');
+    setGender('');
+    setCountry('');
+    setBio('');
+    setHideAge(false);
+    setAcceptedTerms(false);
+    photo.removePhoto();
+  };
+
   const loginExisting = (account: {
     uid: string;
     profile: Profile;
@@ -150,6 +283,7 @@ export default function AuthScreen({
         localStorage.setItem('fallou.reloginNotice', account.authWarning);
       } catch { /* ignora */ }
     }
+    clearRegistrationData();
     onAuth(account.profile);
   };
 
@@ -183,6 +317,9 @@ export default function AuthScreen({
       // Só conclui sozinho quem estava confirmando cadastro ou já tem
       // conta de e-mail neste aparelho; sessão Google é do fluxo do App.
       if (!loadPendingRegistration(sessionEmail) && !findAccountByEmail(sessionEmail)) return;
+      // Logout intencional (V16): sessão antiga não reloga sozinha.
+      // Volta de confirmação de cadastro pendente continua valendo.
+      if (hasIntentionalLogout() && !loadPendingRegistration(sessionEmail)) return;
       // Confirmação de cadastro: conclui o cadastro pendente ou
       // restaura a conta existente com o mesmo UID.
       if (!beginBusy()) return;
@@ -208,6 +345,7 @@ export default function AuthScreen({
   }, []);
 
   const continueWithEmail = async () => {
+    clearIntentionalLogout();
     const em = email.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
       setEmailError('Digite um e-mail válido.');
@@ -312,6 +450,13 @@ export default function AuthScreen({
   };
 
   const continueWithSocial = async (provider: AuthProvider) => {
+    clearIntentionalLogout();
+    // Apple saiu das telas (V06): nenhum caminho entra/cria conta
+    // Apple local — conta antiga vincula e-mail mantendo o ID.
+    if (provider === 'apple') {
+      setStep(legacyApple ? 'link-apple' : 'main');
+      return;
+    }
     // Google com Supabase configurado: OAuth de verdade (redireciona para
     // o Google e volta para o app). Sem Supabase, cai para o fluxo local.
     if (provider === 'google' && isSupabaseConfigured()) {
@@ -342,38 +487,63 @@ export default function AuthScreen({
     setStep('onboarding');
   };
 
+  const submitLinkApple = async () => {
+    const em = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+      setEmailError('Digite um e-mail válido.');
+      return;
+    }
+    if (password.length < 6) {
+      setEmailError('A senha precisa ter pelo menos 6 caracteres.');
+      return;
+    }
+    if (!beginBusy()) return;
+    clearIntentionalLogout();
+    setEmailError('');
+    setNeedsConfirmation(false);
+    try {
+      const account = await linkLegacyAppleAccount(em, password);
+      loginExisting(account);
+    } catch (e) {
+      const message = authErrorMessage(e);
+      setEmailError(message);
+      if (/Confirme pelo link|Confirme seu e-mail/.test(message)) setNeedsConfirmation(true);
+    } finally {
+      endBusy();
+    }
+  };
+
   const finishOnboarding = async () => {
-    // Foto enviando NÃO trava: o upload continua durante o teste de
-    // personalidade e a foto entra na conta ao criar (ou logo depois
-    // de entrar, via onLatePhoto, se a rede estiver muito lenta).
-    const nm = name.trim();
-    if (nm.length < 2) {
-      setOnboardingError('Digite seu nome.');
-      return;
-    }
-    const age = ageFromBirthDate(birthDate);
-    if (!birthDate || age == null) {
-      setOnboardingError('Informe sua data de nascimento.');
-      return;
-    }
-    if (age < 18) {
-      setOnboardingError('O Fallou é para maiores de 18 anos.');
-      return;
-    }
-    // Interesses são opcionais: não seguram o cadastro (dá para
-    // escolher depois no perfil); sem nenhum, o Planeta usa o resto.
-    if (!gender) {
-      setOnboardingError('Escolha seu gênero.');
-      return;
-    }
-    if (!acceptedTerms) {
-      setOnboardingError('Para criar a conta, confirme que leu e concorda com os Termos de Uso e a Política de Privacidade.');
+    // Foto enviando NÃO trava esta etapa: o upload continua durante o
+    // teste de personalidade. Mas foto obrigatória só vale com upload
+    // confirmado — createAccount espera o fim e, se falhar sem foto
+    // anterior, não cria a conta e volta para cá com o erro visível.
+    // Só a bio é opcional; o erro nomeia tudo o que falta.
+    const missing = registrationMissing({
+      name,
+      birthDate,
+      gender,
+      country,
+      hasPhoto: photo.hasPhoto,
+      termsAccepted: acceptedTerms,
+      requireTerms: true,
+    });
+    if (missing.length > 0) {
+      const age = ageFromBirthDate(birthDate);
+      setOnboardingError(
+        age != null && age < 18
+          ? 'O Fallou é só para maiores de 18 anos.'
+          : photo.photoError && !photo.hasPhoto
+            ? `${photo.photoError} Escolha outra foto para continuar.`
+            : missingMessage(missing),
+      );
       return;
     }
     if (!pending) {
       setOnboardingError('Sessão expirada. Volte e tente de novo.');
       return;
     }
+    setOnboardingError('');
     // Cadastro válido: teste de personalidade obrigatório antes de criar.
     setStep('personality');
   };
@@ -382,16 +552,25 @@ export default function AuthScreen({
     const nm = name.trim();
     if (!pending) return;
     if (!beginBusy()) return; // toque duplo não cria duas contas
-    // Foto: normalmente já terminou durante o teste. Espera no máximo
-    // 6 s pelo resto; se passar disso, entra sem esperar e a foto é
-    // aplicada ao terminar (onLatePhoto), sem segurar a entrada.
+    // Foto obrigatória de verdade: normalmente o upload já terminou
+    // durante o teste; se ainda estiver enviando, espera o fim (o
+    // upload tem prazo próprio no cloudinary.ts). Se falhar, a conta
+    // NÃO nasce sem foto: volta ao cadastro com o erro visível e a
+    // pessoa escolhe a foto de novo — nada de toast tardio já dentro.
     const pendingPhoto = photo.pendingPhoto();
     let photoUrl = photo.photoUrl;
     if (pendingPhoto) {
-      photoUrl = await Promise.race([
-        pendingPhoto,
-        new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), 6000)),
-      ]);
+      photoUrl = (await pendingPhoto.catch(() => undefined)) ?? photo.photoUrl;
+    }
+    if (!photoUrl) {
+      setOnboardingError(
+        photo.photoError
+          ? `${photo.photoError} Escolha a foto de novo para concluir o cadastro.`
+          : 'Não consegui enviar sua foto. Escolha a foto de novo para concluir o cadastro.',
+      );
+      setStep('onboarding');
+      endBusy();
+      return;
     }
     const color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const base = {
@@ -404,9 +583,12 @@ export default function AuthScreen({
       country,
       bio: bio.trim().slice(0, 140) || undefined,
       petId,
-      interests,
-      language,
-      vibe,
+      hideAge,
+      // Só a bio é opcional no cadastro: interesses/idioma/vibe não
+      // são perguntados aqui e nascem no padrão (editáveis depois).
+      interests: [],
+      language: 'pt-BR' as const,
+      vibe: 'Descontraída',
       gender: gender as Gender,
     };
     try {
@@ -414,11 +596,6 @@ export default function AuthScreen({
         pending.kind === 'email'
           ? await createEmailAccount(pending.email, pending.password, base)
           : await createSocialAccount(pending.provider, base);
-      if (pendingPhoto && !photoUrl && onLatePhoto) {
-        void pendingPhoto.then((url) => {
-          if (url) onLatePhoto(account.uid, url);
-        });
-      }
       markWelcomeChestPending(account.uid);
       loginExisting(account);
     } catch (e) {
@@ -438,19 +615,25 @@ export default function AuthScreen({
     }
   };
 
-  const toggleInterest = (tag: string) => {
-    setInterests((cur) => (cur.includes(tag) ? cur.filter((t) => t !== tag) : [...cur, tag]));
-  };
-
-  const chip = (selected: boolean) =>
-    `rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${
-      selected ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-panel text-mist ring-paper/10'
-    }`;
-
   const goBack = () => {
+    if (busy) return;
     setEmailError('');
     setOnboardingError('');
+    setPassword('');
+    setNewPassword('');
+    setNewPassword2('');
+    // Voltar à tela principal é o caminho de trocar de conta: o
+    // cadastro em andamento não vaza para a próxima tentativa.
+    clearRegistrationData();
     setStep('main');
+  };
+
+  // B12 (lote 5): Enter num campo envia o passo atual.
+  const submitOnEnter = (submit: () => void) => (e: React.KeyboardEvent) => {
+    if (e.key !== 'Enter' || busy) return;
+    if (!(e.target instanceof HTMLInputElement)) return;
+    e.preventDefault();
+    submit();
   };
 
   const [legalDoc, setLegalDoc] = useState<LegalDoc | null>(null);
@@ -469,6 +652,25 @@ export default function AuthScreen({
   const closeLegal = () => {
     setStep(legalReturn);
   };
+
+  // Passo de fluxo empilha: voltar do celular espelha o voltar em tela
+  // de cada passo. Na tela principal (porta), voltar sai do app.
+  // Durante envio (busy), veta em vez de perder a camada da pilha.
+  useBackClose(
+    step !== 'main' || portaView === 'form',
+    () => {
+      if (busy) return false;
+      if (step === 'privacy' || step === 'terms') closeLegal();
+      else if (step === 'personality') setStep('onboarding');
+      else if (step === 'reset') { setResetError(''); setStep('forgot'); }
+      else if (step === 'forgot') { setForgotSent(false); setEmailError(''); setStep('main'); }
+      else if (step === 'onboarding') goBack();
+      else if (step === 'link-apple') { setEmailError(''); setPassword(''); setStep('main'); }
+      else { setEmailError(''); setPassword(''); setPortaView('porta'); }
+    },
+    BACK_PRIORITY.step,
+    'acesso-passo',
+  );
 
   // Linha de aceitação com os links dos textos legais.
   const acceptanceLine = (
@@ -564,201 +766,155 @@ export default function AuthScreen({
     );
   }
 
-  /* ---------- formulário de cadastro (primeira vez) ----------
-   * Essencial primeiro (nome, nascimento 18+, gênero travado, aceite):
-   * dá para concluir sem rolar a tela toda. Foto, país, bio, interesses,
-   * idioma e vibe ficam no bloco opcional recolhido, com padrões bons
-   * (Brasil, português) — nada disso segura a entrada. */
+  /* ---------- formulário de cadastro (etapa 2: seu perfil) ----------
+   * Modelo aprovado: foto, nome, data 18+ em seletores, gênero
+   * travado, país com bandeirinha e aceite — todos obrigatórios e
+   * visíveis, sem seção recolhida. Só a bio é opcional. Chuva dos
+   * 6 pets atrás da folha translúcida. */
   if (step === 'onboarding') {
+    const missing = registrationMissing({
+      name,
+      birthDate,
+      gender,
+      country,
+      hasPhoto: photo.hasPhoto,
+      termsAccepted: acceptedTerms,
+      requireTerms: true,
+    });
     return (
-      <div className="min-h-full bg-ink">
-        <div className="mx-auto max-w-md px-5 py-6">
-          <div className="flex items-center justify-between gap-3">
-            <h1 className="text-2xl font-bold text-paper">Crie seu perfil</h1>
+      <RegistrationShell onKeyDown={submitOnEnter(() => void finishOnboarding())}>
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="flex items-center gap-2 text-sm font-semibold text-paper">
+              <span className="h-2 w-2 rounded-full bg-voicecyan" aria-hidden="true" />
+              Fallou
+            </p>
+            <h1 className="mt-1 text-2xl font-bold text-paper">Chega mais.</h1>
+            <p className="mt-0.5 text-sm text-faint/80">
+              {name.trim() ? `Pronto, ${name.trim().split(' ')[0]} — um deles te espera.` : 'Seu perfil, do seu jeito.'}
+            </p>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-2">
+            <img src={PET_LOGIN_IMAGE} alt="" className="h-14 w-14 rounded-full object-cover ring-2 ring-brand/50" />
             <MusicToggle muted={musicMuted} toggle={toggleMusic} />
           </div>
-          <p className="mt-1 text-sm text-faint/70">
-            Só o essencial para entrar. O nome e a cor do avatar podem mudar depois no perfil; o
-            gênero, escolhido aqui, não pode ser alterado.
+        </div>
+        <RegistrationSteps current={2} />
+
+        <div className="mt-4 flex min-h-[44px] items-center gap-2 rounded-2xl bg-ink px-3 py-2 ring-1 ring-paper/10">
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neonemerald text-ink">
+            <Icon name="check" size={14} />
+          </span>
+          <p className="min-w-0 flex-1 truncate text-sm text-mist">
+            <span className="font-semibold text-paper">Conta conectada</span>
+            {pending?.kind === 'email' ? ` · ${pending.email}` : pending?.kind === 'social' ? ' · Google' : ''}
           </p>
-
-          <label className="mt-5 block text-xs font-medium text-faint/70">Nome ou apelido</label>
-          <input
-            data-testid="input-name"
-            value={name}
-            onChange={(e) => setName(e.target.value.slice(0, 20))}
-            placeholder="Como você quer ser chamado?"
-            maxLength={20}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-          />
-
-          <label className="mt-5 block text-xs font-medium text-faint/70">
-            Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
-          </label>
-          <input
-            data-testid="input-birthdate"
-            type="date"
-            value={birthDate}
-            max={new Date().toISOString().slice(0, 10)}
-            onChange={(e) => setBirthDate(e.target.value)}
-            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
-          />
-          {birthDate && ageFromBirthDate(birthDate) != null && (
-            <p className="mt-1.5 text-xs font-medium text-faint/70">Você tem {ageFromBirthDate(birthDate)} anos.</p>
-          )}
-
-          <label className="mt-5 block text-xs font-medium text-faint/70">
-            Gênero <span className="font-normal">(obrigatório — não pode ser alterado depois)</span>
-          </label>
-          <GenderPicker value={gender} onChange={setGender} testPrefix="gender" />
-
-          <OptionalSection title="Foto, país, bio e interesses (opcional)">
-            <label className="mt-3 block text-xs font-medium text-faint/70">
-              Foto de perfil <span className="font-normal">(se não escolher, fica sem foto ou a do Google)</span>
-            </label>
-            <div className="mt-2 flex items-center gap-3">
-              {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
-                  o <img> com object-cover aqui cortava retrato no círculo. */}
-              <AvatarBadge
-                name={name || 'Você'}
-                color={AVATAR_COLORS[0]}
-                size={64}
-                fontSize={26}
-                imageUrl={photo.photoPreview || photo.photoUrl}
-              />
-              <div className="flex flex-1 flex-col gap-2">
-                <label
-                  className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium ring-1 active:scale-95 ${
-                    photo.cloudConfigured ? 'bg-ink text-paper ring-paper/10' : 'bg-ink text-faint/50 ring-paper/10'
-                  }`}
-                >
-                  {photo.photoUploading ? 'Enviando foto...' : 'Escolher foto da galeria'}
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    disabled={!photo.cloudConfigured}
-                    onChange={(e) => photo.pickPhoto(e.target.files?.[0] ?? null)}
-                  />
-                </label>
-                {photo.photoUrl && (
-                  <button
-                    type="button"
-                    onClick={photo.removePhoto}
-                    className="rounded-xl bg-ink py-2 text-xs font-medium text-faint/70 ring-1 ring-paper/10 active:scale-95"
-                  >
-                    Remover foto
-                  </button>
-                )}
-              </div>
-            </div>
-            {photo.photoUploading && (
-              <p className="mt-2 text-xs text-faint/70">
-                A foto está enviando em segundo plano. Você já pode continuar.
-              </p>
-            )}
-            {photo.photoError && (
-              <p className="mt-2 text-xs leading-relaxed text-paper">
-                {photo.photoError} Você pode continuar sem foto.
-              </p>
-            )}
-            {!photo.cloudConfigured && (
-              <p className="mt-2 text-xs text-faint/50">O envio de foto não está disponível agora. Você pode continuar sem foto.</p>
-            )}
-
-            <label className="mt-5 block text-xs font-medium text-faint/70">País</label>
-            <CountrySelect testId="select-country" value={country} onChange={setCountry} />
-
-            <label className="mt-5 block text-xs font-medium text-faint/70">Bio</label>
-            <textarea
-              data-testid="input-bio"
-              value={bio}
-              onChange={(e) => setBio(e.target.value.slice(0, 140))}
-              placeholder="Conte um pouco sobre você..."
-              rows={2}
-              className="mt-1 w-full rounded-xl bg-ink px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-            />
-
-            <label className="mt-5 block text-xs font-medium text-faint/70">
-              Interesses <span className="font-normal">(opcional)</span>
-            </label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {INTERESTS.map((tag) => (
-                <button
-                  key={tag}
-                  data-testid={`interest-${tag}`}
-                  onClick={() => toggleInterest(tag)}
-                  className={chip(interests.includes(tag))}
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-
-            <label className="mt-5 block text-xs font-medium text-faint/70">Idioma</label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {LANGUAGES.map((l) => (
-                <button
-                  key={l.code}
-                  data-testid={`lang-${l.code}`}
-                  onClick={() => setLanguage(l.code)}
-                  className={chip(language === l.code)}
-                >
-                  {l.label}
-                </button>
-              ))}
-            </div>
-
-            <label className="mt-5 block text-xs font-medium text-faint/70">Vibe da sala que você procura</label>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {VIBES.map((v) => (
-                <button key={v} data-testid={`vibe-${v}`} onClick={() => setVibe(v)} className={chip(vibe === v)}>
-                  {v}
-                </button>
-              ))}
-            </div>
-          </OptionalSection>
-
-          <LegalAcceptance
-            checked={acceptedTerms}
-            onChange={setAcceptedTerms}
-            testId="checkbox-accept-terms"
-          />
-
-          {onboardingError && <p className="mt-4 text-sm text-paper">{onboardingError}</p>}
-          {needsConfirmation && (
-            <button
-              data-testid="btn-resend-confirmation-onboarding"
-              onClick={() => void resendConfirmation()}
-              disabled={busy}
-              className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
-            >
-              Reenviar e-mail de confirmação
-            </button>
-          )}
-          <button
-            data-testid="btn-finish-onboarding"
-            onClick={() => void finishOnboarding()}
-            disabled={busy}
-            className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
-          >
-            Continuar para o teste de personalidade
-          </button>
-          <button onClick={goBack} className="mt-3 w-full py-2 text-sm font-medium text-faint/70 active:scale-95">
-            Voltar
+          <button type="button" onClick={goBack} className="min-h-[44px] shrink-0 px-2 text-sm font-semibold text-faint active:scale-95">
+            Trocar
           </button>
         </div>
-      </div>
+
+        <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+          Foto de perfil · obrigatória
+        </label>
+        <div className="mt-2">
+          <PhotoField photo={photo} name={name} testPrefix="onboarding" disabled={busy} />
+        </div>
+
+        <label className="mt-5 block text-sm font-medium text-mist">
+          Nome ou apelido <span className="text-faint/70">· obrigatório · até 20 letras</span>
+        </label>
+        <input
+          data-testid="input-name"
+          value={name}
+          onChange={(e) => setName(e.target.value.slice(0, 20))}
+          placeholder="Como você quer ser chamado?"
+          maxLength={20}
+          className="mt-1 min-h-[52px] w-full rounded-2xl bg-ink px-4 py-3 text-base text-paper outline-none ring-1 ring-paper/10 focus:ring-brand/70"
+        />
+
+        <label className="mt-5 block text-sm font-medium text-mist">
+          Data de nascimento <span className="text-faint/70">· 18+ · só a idade aparece</span>
+        </label>
+        <BirthDatePicker
+          value={birthDate}
+          onChange={setBirthDate}
+          testPrefix="birth"
+          hideAge={hideAge}
+          onHideAgeChange={setHideAge}
+        />
+
+        <label className="mt-5 block text-sm font-medium text-mist">
+          Gênero <span className="text-faint/70">· obrigatório · depois não dá para trocar</span>
+        </label>
+        <GenderPicker value={gender} onChange={setGender} testPrefix="gender" />
+
+        <label className="mt-5 block text-sm font-medium text-mist">País</label>
+        <CountrySelect testId="select-country" value={country} onChange={setCountry} />
+
+        <OptionalSection title="Bio (único opcional)">
+          <label className="mt-3 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+            Bio · opcional
+          </label>
+          <textarea
+            data-testid="input-bio"
+            value={bio}
+            onChange={(e) => setBio(e.target.value.slice(0, 140))}
+            placeholder="Conte um pouco sobre você..."
+            rows={2}
+            className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-base text-paper outline-none ring-1 ring-paper/10 focus:ring-brand/70"
+          />
+          <p className="mt-1 text-xs text-faint/70">Pode pular a bio e escrever depois no perfil.</p>
+        </OptionalSection>
+
+        <LegalAcceptance
+          checked={acceptedTerms}
+          onChange={setAcceptedTerms}
+          testId="checkbox-accept-terms"
+        />
+
+        {onboardingError && (
+          <p role="alert" className="mt-4 text-sm font-medium text-rose-300">{onboardingError}</p>
+        )}
+        {needsConfirmation && (
+          <button
+            data-testid="btn-resend-confirmation-onboarding"
+            onClick={() => void resendConfirmation()}
+            disabled={busy}
+            className="mt-3 min-h-[48px] w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-[0.98]"
+          >
+            Reenviar e-mail de confirmação
+          </button>
+        )}
+        {!onboardingError && (
+          <p data-testid="onboarding-missing" className="mt-4 text-center text-xs text-faint/80">
+            {missing.length > 0
+              ? missingMessage(missing)
+              : 'Tudo obrigatório pronto · a bio pode ficar para depois'}
+          </p>
+        )}
+        <button
+          data-testid="btn-finish-onboarding"
+          onClick={() => void finishOnboarding()}
+          disabled={busy}
+          className="mt-3 min-h-[52px] w-full rounded-2xl bg-brand py-3.5 text-base font-semibold text-paper disabled:opacity-50 active:scale-[0.98]"
+        >
+          Descobrir meu pet · 6 perguntas
+        </button>
+        <button onClick={goBack} className="mt-2 min-h-[44px] w-full py-2 text-sm font-medium text-faint/80 active:scale-95">
+          Voltar
+        </button>
+      </RegistrationShell>
     );
   }
 
   /* ---------- esqueci minha senha ---------- */
   if (step === 'forgot') {
     return (
-      <div className="min-h-full bg-ink">
+      <div className="min-h-full bg-ink" onKeyDown={submitOnEnter(() => void sendPasswordReset())}>
         <div className="mx-auto max-w-md px-5 py-6">
           <button
-            onClick={() => { setForgotSent(false); setEmailError(''); setStep('email'); }}
+            onClick={() => { if (busy) return; setForgotSent(false); setEmailError(''); setStep('main'); }} disabled={busy}
             className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95"
           >
             <Icon name="chevronLeft" size={16} />
@@ -774,7 +930,7 @@ export default function AuthScreen({
             type="email"
             autoComplete="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => { setEmail(e.target.value); setForgotSent(false); setEmailError(''); }}
             placeholder="voce@exemplo.com"
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
@@ -800,7 +956,7 @@ export default function AuthScreen({
   /* ---------- nova senha (volta do link de recuperação) ---------- */
   if (step === 'reset') {
     return (
-      <div className="min-h-full bg-ink">
+      <div className="min-h-full bg-ink" onKeyDown={submitOnEnter(() => void saveNewPassword())}>
         <div className="mx-auto max-w-md px-5 py-6">
           <h1 className="text-xl font-bold text-paper">Criar senha nova</h1>
           <p className="mt-1 text-sm text-faint/70">
@@ -846,22 +1002,24 @@ export default function AuthScreen({
     );
   }
 
-  /* ---------- e-mail + senha ---------- */
-  if (step === 'email') {
+  /* ---------- vincular conta Apple antiga (V06) ---------- */
+  if (step === 'link-apple' && legacyApple) {
     return (
-      <div className="min-h-full bg-ink">
+      <div className="min-h-full bg-ink" onKeyDown={submitOnEnter(() => void submitLinkApple())}>
         <div className="mx-auto max-w-md px-5 py-6">
-          <button onClick={goBack} className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95">
+          <button onClick={() => { if (busy) return; setEmailError(''); setPassword(''); setStep('main'); }} disabled={busy} className="flex items-center gap-1 text-sm font-medium text-faint/80 active:scale-95 disabled:opacity-50">
             <Icon name="chevronLeft" size={16} />
             Voltar
           </button>
-          <h1 className="mt-4 text-xl font-bold text-paper">Continuar com e-mail</h1>
-          <p className="mt-1 text-sm text-faint/70">
-            Se o e-mail já tiver conta, validamos a senha. Se não tiver, criamos a conta na hora.
+          <h1 className="mt-4 text-xl font-bold text-paper">Manter sua conta antiga</h1>
+          <p className="mt-1 text-sm leading-relaxed text-faint/70">
+            A conta de {legacyApple.profile.name} (ID {legacyApple.uid}) existia só neste aparelho,
+            sem senha. Vincule um e-mail e uma senha para continuar com o mesmo ID,
+            perfil e itens — e poder entrar de outro aparelho.
           </p>
           <label className="mt-5 block text-xs font-medium text-faint/70">E-mail</label>
           <input
-            data-testid="input-email"
+            data-testid="input-link-email"
             type="email"
             autoComplete="email"
             value={email}
@@ -869,11 +1027,11 @@ export default function AuthScreen({
             placeholder="voce@exemplo.com"
             className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
           />
-          <label className="mt-4 block text-xs font-medium text-faint/70">Senha</label>
+          <label className="mt-4 block text-xs font-medium text-faint/70">Senha nova da conta</label>
           <input
-            data-testid="input-password"
+            data-testid="input-link-password"
             type="password"
-            autoComplete="current-password"
+            autoComplete="new-password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             placeholder="Mínimo de 6 caracteres"
@@ -882,7 +1040,7 @@ export default function AuthScreen({
           {emailError && <p className="mt-3 text-sm text-paper">{emailError}</p>}
           {needsConfirmation && (
             <button
-              data-testid="btn-resend-confirmation"
+              data-testid="btn-link-resend"
               onClick={() => void resendConfirmation()}
               disabled={busy}
               className="mt-3 w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-95"
@@ -891,86 +1049,253 @@ export default function AuthScreen({
             </button>
           )}
           <button
-            data-testid="btn-email-continue"
-            onClick={() => void continueWithEmail()}
+            data-testid="btn-link-apple"
+            onClick={() => void submitLinkApple()}
             disabled={busy}
             className="mt-5 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
           >
-            {busy ? 'Verificando...' : 'Continuar'}
-          </button>
-          <button
-            data-testid="link-forgot-password"
-            onClick={() => { setEmailError(''); setForgotSent(false); setStep('forgot'); }}
-            className="mt-3 w-full py-2 text-center text-sm font-medium text-faint/80 underline underline-offset-4 active:scale-95"
-          >
-            Esqueci minha senha
+            {busy ? 'Vinculando...' : 'Vincular e manter meu ID'}
           </button>
           <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-            Sua senha é verificada com segurança — nem a equipe tem acesso a ela.
-            Seu perfil é salvo na nuvem para as salas funcionarem entre aparelhos.
+            Depois do vínculo, você entra com esse e-mail e senha em qualquer aparelho.
           </p>
-          <div className="mt-4">{acceptanceLine}</div>
         </div>
       </div>
     );
   }
 
-  /* ---------- tela principal de acesso ---------- */
-  return (
-    <div className="min-h-full bg-ink">
-      <div className="mx-auto flex min-h-full max-w-md flex-col">
-        <div className="relative h-[300px] shrink-0 overflow-hidden">
-          <img
-            src={PET_LOGIN_IMAGE}
-            alt="Pet do Fallou Chat Voice"
-            data-testid="login-pet"
-            className="pet-float h-full w-full object-cover"
-          />
-        </div>
-        <div className="flex flex-1 flex-col px-5 pb-6 pt-2">
-          <p className="text-center text-lg font-semibold text-paper">Fallou Chat Voice</p>
-          <p className="mt-1 text-center text-sm text-faint/70">Salas de voz ao vivo</p>
-          {reloginNotice && (
-            <p className="mt-4 rounded-xl bg-panel px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-brand/50">
-              {reloginNotice}
-            </p>
+  /* ---------- Porta da Casa (refinado 3 aprovado, 2026-12-16) ----------
+   * Chuva dos 6 pets oficiais atrás (RegistrationShell), balão de
+   * pensamento pulável sem atrasar a entrada, novato direto para
+   * cadastrar em destaque e quem já tem conta neste aparelho vê só
+   * o login dela, recebido pelo pet certo — inclusive nos erros.
+   * E-mail para todo mundo, Google do mesmo peso, Apple fora. */
+  const showVolta = Boolean(remembered) && !switchedAccount && portaView === 'porta';
+  const hostPetId = showVolta ? (remembered!.profile.petId ?? 'carismatico') : 'carismatico';
+  const hostPetName = PETS.find((pet) => pet.id === hostPetId)?.name ?? 'Carismático';
+  const hostImage = PET_IMAGES[hostPetId] ?? PET_LOGIN_IMAGE;
+  const firstName = remembered?.profile.name.trim().split(' ')[0] ?? '';
+
+  const portaHeader = (
+    <div className="flex flex-col items-center text-center">
+      <p className="flex items-center gap-2 self-start text-sm font-semibold text-paper">
+        <span className="h-2 w-2 rounded-full bg-voicecyan" aria-hidden="true" />
+        Fallou
+      </p>
+      <button
+        type="button"
+        data-testid="porta-balloon"
+        aria-label={balloonSkipped ? 'Balão do pet' : 'Pular a animação do balão do pet'}
+        onClick={() => setBalloonSkipped(true)}
+        className={`porta-balloon mt-3 ${balloonSkipped ? 'porta-balloon-skipped' : ''}`}
+      >
+        <span className="block text-base font-semibold">
+          {showVolta ? `Que bom te ver, ${firstName}!` : 'Olá, seja bem-vindo ao Fallou'}
+        </span>
+      </button>
+      <img
+        src={hostImage}
+        alt={showVolta ? `Seu pet ${hostPetName}` : 'Pet do Fallou Chat Voice'}
+        data-testid="login-pet"
+        className="porta-host mt-5 h-32 w-32 rounded-full object-cover ring-2 ring-brand/60"
+      />
+      <h1 className="mt-3 text-2xl font-bold text-paper">
+        {showVolta ? `Olá de novo, ${firstName}` : 'Chega mais.'}
+      </h1>
+      <p className="mt-0.5 rounded-full bg-ink/80 px-3 py-1 text-sm text-faint">
+        {showVolta
+          ? `Seu pet ${hostPetName} te espera na porta.`
+          : 'Um dos 6 pets é o seu — 6 perguntas decidem'}
+      </p>
+    </div>
+  );
+
+  if (showVolta && remembered) {
+    return (
+      <RegistrationShell onKeyDown={submitOnEnter(() => void continueWithEmail())}>
+        {portaHeader}
+        {reloginNotice && (
+          <p role="alert" className="mt-4 rounded-xl bg-ink px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-brand/50">
+            {reloginNotice}
+          </p>
+        )}
+        <div className="mt-5 flex items-center gap-3 rounded-[24px] bg-ink px-4 py-3 ring-1 ring-paper/10">
+          {remembered.profile.avatarUrl ? (
+            <img src={remembered.profile.avatarUrl} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
+          ) : (
+            <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold text-paper" style={{ background: remembered.profile.color }}>
+              {avatarInitial(remembered.profile.name)}
+            </span>
           )}
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-base font-semibold text-paper">{remembered.profile.name}</span>
+            <span className="block truncate text-sm text-faint">
+              {remembered.provider === 'google' ? 'Conta Google neste aparelho' : remembered.email}
+            </span>
+          </span>
+        </div>
+        {remembered.provider === 'email' ? (
+          <>
+            <EmailPasswordFields
+              email={email}
+              password={password}
+              onEmail={setEmail}
+              onPassword={setPassword}
+            />
+            {emailError && <p role="alert" className="mt-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-rose-300 ring-1 ring-rose-400/40">{emailError}</p>}
+            {needsConfirmation && (
+              <button data-testid="btn-resend-confirmation" onClick={() => void resendConfirmation()} disabled={busy} className="mt-3 min-h-[48px] w-full rounded-xl bg-ink py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-[0.98]">
+                Reenviar e-mail de confirmação
+              </button>
+            )}
+            <button
+              data-testid="btn-email-continue"
+              onClick={() => void continueWithEmail()}
+              disabled={busy || password.length === 0}
+              className="mt-4 min-h-[54px] w-full rounded-2xl bg-brand py-3.5 text-base font-semibold text-paper disabled:opacity-50 active:scale-[0.98]"
+            >
+              {busy ? 'Verificando...' : password.length === 0 ? 'Digite a senha para entrar' : 'Entrar'}
+            </button>
+            <button data-testid="link-forgot-password" onClick={() => { setEmailError(''); setForgotSent(false); setStep('forgot'); }} className="mt-1 min-h-[44px] w-full py-2 text-center text-sm font-medium text-faint underline underline-offset-4 active:scale-95">
+              Esqueci minha senha
+            </button>
+          </>
+        ) : (
+          <>
+            {googleError && <p role="alert" className="mt-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-rose-300 ring-1 ring-rose-400/40">{googleError}</p>}
+            <button data-testid="btn-google" onClick={() => void continueWithSocial('google')} disabled={busy} className="mt-4 flex min-h-[58px] w-full items-center justify-center gap-3 rounded-2xl bg-brand px-4 py-3 text-base font-semibold text-paper disabled:opacity-50 active:scale-[0.98]">
+              <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white"><GoogleMark /></span>
+              {busy ? 'Abrindo o Google...' : 'Continuar com o Google'}
+            </button>
+          </>
+        )}
+        <button
+          type="button"
+          data-testid="btn-switch-account"
+          onClick={() => { setSwitchedAccount(true); setEmail(''); setPassword(''); setEmailError(''); setPortaView('porta'); }}
+          className="mt-2 min-h-[44px] w-full py-2 text-center text-sm font-medium text-faint underline underline-offset-4 active:scale-95"
+        >
+          Trocar de conta
+        </button>
+        <div className="mt-3">{acceptanceLine}</div>
+      </RegistrationShell>
+    );
+  }
 
-          <div className="mt-6 flex flex-col gap-3">
-            <button
-              data-testid="btn-google"
-              onClick={() => void continueWithSocial('google')}
-              disabled={busy}
-              className="flex items-center justify-center gap-3 rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-[0.98]"
-            >
-              <GoogleMark />
-              {busy ? 'Abrindo o Google...' : 'Continuar com Google'}
+  if (portaView === 'porta') {
+    return (
+      <RegistrationShell>
+        {portaHeader}
+        <RegistrationSteps current={1} />
+        {reloginNotice && (
+          <p role="alert" className="mt-4 rounded-xl bg-ink px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-brand/50">{reloginNotice}</p>
+        )}
+        <button
+          type="button"
+          data-testid="btn-porta-create-email"
+          onClick={() => { setEmailMode('create'); setEmailError(''); setPortaView('form'); }}
+          className="mt-5 flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-brand px-4 py-3 text-left text-paper active:scale-[0.99]"
+        >
+          <Icon name="mail" size={22} className="shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-semibold">Criar conta com e-mail</span>
+            <span className="block text-sm text-paper/85">Com e-mail e senha, para todo mundo</span>
+          </span>
+        </button>
+        <button
+          type="button"
+          data-testid="btn-google"
+          onClick={() => void continueWithSocial('google')}
+          disabled={busy}
+          className="mt-3 flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]"
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white"><GoogleMark /></span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-semibold text-paper">{busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
+            <span className="block text-sm text-faint">Entre com sua conta Google</span>
+          </span>
+        </button>
+        {googleError && <p role="alert" className="mt-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-rose-300 ring-1 ring-rose-400/40">{googleError}</p>}
+        {legacyApple && (
+          <div className="mt-4 rounded-2xl bg-ink px-4 py-4 ring-1 ring-brand/50">
+            <p className="text-sm font-semibold text-paper">Conta antiga neste aparelho: {legacyApple.profile.name} · ID {legacyApple.uid}</p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">O acesso antigo sem senha saiu por segurança. Vincule um e-mail para manter o mesmo ID, perfil e itens.</p>
+            <button data-testid="btn-link-legacy" onClick={() => { setEmailError(''); setStep('link-apple'); }} className="mt-3 min-h-[48px] w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-[0.98]">
+              Vincular e-mail e manter meu ID
             </button>
-            {googleError && <p className="text-sm text-paper">{googleError}</p>}
-            <button
-              data-testid="btn-apple"
-              onClick={() => void continueWithSocial('apple')}
-              className="flex items-center justify-center gap-3 rounded-xl bg-panel py-3.5 text-sm font-medium text-paper ring-1 ring-paper/25 active:scale-[0.98]"
-            >
-              <AppleMark />
-              Continuar com Apple
-            </button>
-            <p className="text-center text-xs leading-relaxed text-faint/50">
-              Entre com sua conta Google, Apple ou e-mail. Seu perfil e suas salas ficam salvos na nuvem.
-            </p>
           </div>
+        )}
+        <p className="mt-4 rounded-2xl bg-brand/15 px-4 py-3 text-center text-sm text-mist ring-1 ring-brand/40" data-testid="welcome-chest-note">
+          <span className="font-semibold text-paper">Baú no fim:</span> Moldura Constelação permanente + 1.000 cristais · 1 vez por conta
+        </p>
+        <button
+          type="button"
+          data-testid="btn-porta-login"
+          onClick={() => { setEmailMode('login'); setEmailError(''); setPortaView('form'); }}
+          className="mt-3 min-h-[44px] w-full py-2 text-center text-sm font-medium text-faint underline underline-offset-4 active:scale-95"
+        >
+          Já tenho conta · Entrar
+        </button>
+        <div className="mt-2">{acceptanceLine}</div>
+      </RegistrationShell>
+    );
+  }
 
-          <button
-            data-testid="link-email"
-            onClick={() => setStep('email')}
-            className="mt-5 text-center text-sm font-medium text-faint/80 underline underline-offset-4 active:scale-95"
-          >
-            Continuar com e-mail
-          </button>
-
-          <div className="mt-auto pt-8">{acceptanceLine}</div>
+  return (
+    <RegistrationShell onKeyDown={submitOnEnter(() => void continueWithEmail())}>
+      <button type="button" onClick={() => { setEmailError(''); setPassword(''); setPortaView('porta'); }} className="flex min-h-[44px] items-center gap-1 text-sm font-medium text-faint active:scale-95">
+        <Icon name="chevronLeft" size={16} /> Voltar
+      </button>
+      <div className="flex items-center gap-3">
+        <img src={hostImage} alt="" data-testid="login-pet" className="h-14 w-14 shrink-0 rounded-full object-cover ring-2 ring-brand/50" />
+        <div>
+          <h1 className="text-xl font-bold text-paper">{emailMode === 'create' ? 'Criar conta com e-mail' : 'Entrar com e-mail'}</h1>
+          <p className="text-sm text-faint">{emailMode === 'create' ? 'Com e-mail e senha, para todo mundo' : 'Use o e-mail e a senha da sua conta'}</p>
         </div>
       </div>
-    </div>
+      <RegistrationSteps current={1} />
+      {reloginNotice && (
+        <p role="alert" className="mt-4 rounded-xl bg-ink px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-brand/50">{reloginNotice}</p>
+      )}
+      <section className="mt-4 rounded-[24px] bg-ink/90 px-4 py-4 ring-1 ring-paper/10" aria-label="Conta com e-mail">
+        <EmailPasswordFields email={email} password={password} onEmail={setEmail} onPassword={setPassword} />
+        {emailError && <p role="alert" className="mt-3 text-sm font-medium text-rose-300">{emailError}</p>}
+        {needsConfirmation && (
+          <button data-testid="btn-resend-confirmation" onClick={() => void resendConfirmation()} disabled={busy} className="mt-3 min-h-[48px] w-full rounded-xl bg-panel py-3 text-sm font-medium text-paper ring-1 ring-paper/25 disabled:opacity-50 active:scale-[0.98]">
+            Reenviar e-mail de confirmação
+          </button>
+        )}
+        <button data-testid="btn-email-continue" onClick={() => void continueWithEmail()} disabled={busy} className="mt-4 min-h-[52px] w-full rounded-2xl bg-brand py-3.5 text-base font-semibold text-paper disabled:opacity-50 active:scale-[0.98]">
+          {busy ? 'Verificando...' : emailMode === 'create' ? 'Criar conta' : 'Entrar'}
+        </button>
+        <p className="mt-3 flex items-start gap-2 text-xs leading-relaxed text-faint/80">
+          <Icon name="shield" size={14} className="mt-0.5 shrink-0" />
+          {emailMode === 'create' ? 'Enviamos um link de confirmação para o seu e-mail. Nada de spam.' : 'Sua senha é verificada com segurança — nem a equipe tem acesso a ela.'}
+        </p>
+        <button data-testid="link-forgot-password" onClick={() => { setEmailError(''); setForgotSent(false); setStep('forgot'); }} className="mt-1 min-h-[44px] w-full py-2 text-center text-sm font-medium text-faint underline underline-offset-4 active:scale-95">
+          Esqueci minha senha
+        </button>
+      </section>
+      <div className="my-4 flex items-center gap-3" aria-hidden="true">
+        <span className="h-px flex-1 bg-paper/15" /><span className="text-xs font-medium text-faint/70">ou</span><span className="h-px flex-1 bg-paper/15" />
+      </div>
+      <button data-testid="btn-google" onClick={() => void continueWithSocial('google')} disabled={busy} className="flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white"><GoogleMark /></span>
+        <span className="min-w-0 flex-1">
+          <span className="block text-base font-semibold text-paper">{busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
+          <span className="block text-sm text-faint">Se sua conta tiver foto, ela já entra no cadastro — e você pode trocar</span>
+        </span>
+      </button>
+      {googleError && <p role="alert" className="mt-3 text-sm font-medium text-rose-300">{googleError}</p>}
+      <button
+        type="button"
+        data-testid="btn-toggle-email-mode"
+        onClick={() => { setEmailMode((m) => (m === 'create' ? 'login' : 'create')); setEmailError(''); setNeedsConfirmation(false); }}
+        className="mt-3 min-h-[44px] w-full py-2 text-center text-sm font-medium text-faint underline underline-offset-4 active:scale-95"
+      >
+        {emailMode === 'create' ? 'Já tenho conta · Entrar' : 'Ainda não tenho conta · Criar'}
+      </button>
+      <div className="mt-3">{acceptanceLine}</div>
+    </RegistrationShell>
   );
 }

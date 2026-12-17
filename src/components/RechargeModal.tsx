@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { RECHARGE_OPTIONS } from '../lib/gifts';
 import CurrencyIcon from './CurrencyIcon';
 
@@ -5,7 +6,7 @@ import CurrencyIcon from './CurrencyIcon';
  * Tela de recarga (cristais para presentes; ouros para pet/renovação) — TEMA PRÓPRIO, diferente do resto do app:
  * tons quentes/dourados escuros (fundo #1e1710, painéis #2b2113, dourado
  * #e0a93e), em vez do tema principal cinza-azulado com roxo.
- * A recarga continua simulada: nenhum pagamento real é feito.
+ * Recarga gratuita da fase de teste (decisão do Gabriel): nenhum pagamento real é feito.
  */
 export default function RechargeModal({
   gold,
@@ -18,6 +19,7 @@ export default function RechargeModal({
   onRecharge: (amount: number) => void;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.modal, 'recarga');
   const label = kind === 'crystal' ? 'cristais' : 'ouros';
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/85 p-4 sm:items-center">
@@ -27,7 +29,7 @@ export default function RechargeModal({
           Recarregar {label}
         </h3>
         <p className="mt-1 text-sm text-goldmist">
-          Recarga simulada para demonstração — nenhum pagamento real é feito e nenhuma cobrança acontece.
+          Recarga gratuita da fase de teste — nenhum pagamento real é feito e nenhuma cobrança acontece.
         </p>
         <p className="mt-3 text-sm text-goldmist">
           Seu saldo atual:{' '}

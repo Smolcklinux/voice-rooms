@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useMemo, useRef, useState } from 'react';
 import type { Profile } from '../lib/types';
 import { ACCESSORY_CATEGORIES, type AccessoryItem, type PetSlot } from '../lib/accessories';
@@ -59,6 +60,7 @@ export default function PetStudio({
   onClose: () => void;
   onOpenShop: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'estudio-pet');
   const [tab, setTab] = useState('todos');
   const [draft, setDraft] = useState<string[]>(() => loadAccessories().petEquipped ?? []);
   const [owned, setOwned] = useState<string[]>(() => loadAccessories().owned['pet'] ?? []);
@@ -404,6 +406,7 @@ export default function PetStudio({
     setPendingBuy(null);
     pendingBuyElRef.current = null;
   };
+  useBackClose(!!pendingBuy, cancelBuy, BACK_PRIORITY.modal, 'confirmar-compra-pet');
 
   const save = () => {
     // Salvar no meio de um voo gravava sem o item que ainda estava

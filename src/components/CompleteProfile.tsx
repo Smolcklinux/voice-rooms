@@ -1,51 +1,68 @@
 import { useState } from 'react';
 import type { Gender, Profile } from '../lib/types';
 import { avatarInitial } from '../lib/types';
-import { PET_LOGIN_IMAGE } from '../assets/petLogin';
-import { AvatarBadge } from './icons';
 import { ageFromBirthDate } from '../lib/personality';
 import {
+  BirthDatePicker,
   CountrySelect,
   GenderPicker,
   LegalAcceptance,
   MusicToggle,
   OptionalSection,
+  PhotoField,
+  RegistrationShell,
+  RegistrationSteps,
+  missingMessage,
+  registrationMissing,
   usePhotoUpload,
 } from './registration';
 import { useCalmMusic } from '../lib/calmMusic';
+import { PET_LOGIN_IMAGE } from '../assets/petLogin';
+import { Icon } from './icons';
 
 /**
- * Tela "Complete seu cadastro" — aparece logo após o primeiro login com
- * Google quando o perfil está incompleto (sem gênero, sem idade e/ou sem
- * nome de usuário). Não pode ser pulada: sem botão de fechar ou de pular.
- * Depois de salvo, o gênero fica travado (mesma regra do cadastro normal).
+ * Tela "Complete seu cadastro" — aparece logo após o primeiro login
+ * com Google quando o perfil está incompleto. Não pode ser pulada:
+ * sem botão de fechar ou de pular foto. Depois de salvo, o gênero
+ * fica travado (mesma regra do cadastro normal).
  *
- * Cadastro rápido (2026-12-15): o essencial (nome, gênero, nascimento)
- * vem primeiro; foto/país/bio ficam no bloco opcional; o aceite dos
- * Termos entra NESTA tela (sem tela de aceite separada depois) e a foto
- * enviando não trava o "Salvar e entrar" — se terminar depois, entra
- * pelo onLatePhoto já dentro do app.
+ * Modelo aprovado por Gabriel em 2026-12-16: só a bio é opcional;
+ * nome, data de nascimento 18+ em seletores dia/mês/ano, gênero,
+ * país com bandeirinha, foto (a do Google já vem preenchida e pode
+ * trocar por galeria/câmera com enquadramento) e aceite dos termos
+ * são obrigatórios, com erro nomeando o que falta. Chuva dos 6 pets
+ * atrás da folha translúcida. O "Salvar e entrar" espera o upload
+ * da foto terminar — se falhar sem foto anterior, o perfil NÃO
+ * completa: erro visível nesta tela, dados preservados.
  */
 export default function CompleteProfile({
   profile,
   onComplete,
   requireTermsAcceptance = false,
   onAcceptTerms,
-  onLatePhoto,
+  onLogout,
 }: {
   profile: Profile;
   onComplete: (next: Profile) => void;
+  /** Saída da tela (conta Google errada/menor): App passa o logout. */
+  onLogout?: () => void;
   /** Conta nova ainda sem aceite registrado: checkbox obrigatório aqui. */
   requireTermsAcceptance?: boolean;
   onAcceptTerms?: () => void;
-  /** Foto que terminou de enviar depois de entrar (uid, url). */
+  // Foto é obrigatória: o perfil só completa com o upload confirmado,
+  // então não há foto tardia daqui. As props seguem aceitas por
+  // compatibilidade com quem monta a tela (App), sem uso.
   onLatePhoto?: (uid: string, avatarUrl: string) => void;
+  onLatePhotoError?: (uid: string) => void;
 }) {
   const [name, setName] = useState(profile.name.trim().length >= 2 ? profile.name : '');
   const [gender, setGender] = useState<Gender | ''>(profile.gender ?? '');
   const [birthDate, setBirthDate] = useState(profile.birthDate ?? '');
-  const [country, setCountry] = useState(profile.country ?? 'Brasil');
+  // País obrigatório SEM pré-preenchimento: nasce vazio e a pessoa
+  // escolhe (só mantém o que ela já tinha salvo no perfil).
+  const [country, setCountry] = useState(profile.country ?? '');
   const [bio, setBio] = useState(profile.bio ?? '');
+  const [hideAge, setHideAge] = useState(Boolean(profile.hideAge));
   const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -53,193 +70,219 @@ export default function CompleteProfile({
   const { muted: musicMuted, toggle: toggleMusic } = useCalmMusic();
 
   const genderLocked = Boolean(profile.gender);
-  const save = () => {
+  const googlePhoto = profile.provider === 'google' && Boolean(profile.avatarUrl);
+  // Conta já criada com idade menor guardada não é bloqueada aqui
+  // (decisão do Gabriel: não travar quem já tem conta) — só não pode
+  // trocar para outra idade menor.
+  const grandfatheredAge = profile.age != null && profile.age < 18 ? profile.age : undefined;
+  const missing = registrationMissing({
+    name,
+    birthDate,
+    gender,
+    country,
+    hasPhoto: photo.hasPhoto,
+    termsAccepted: acceptedTerms,
+    requireTerms: requireTermsAcceptance,
+    grandfatheredAge,
+  });
+
+  const save = async () => {
     if (busy) return;
+    if (missing.length > 0) {
+      const age = ageFromBirthDate(birthDate);
+      setError(
+        age != null && age < 18 && age !== grandfatheredAge
+          ? 'O Fallou é só para maiores de 18 anos.'
+          : missingMessage(missing),
+      );
+      return;
+    }
     const nm = name.trim();
-    if (nm.length < 2) {
-      setError('Digite seu nome de usuário (mínimo 2 letras).');
-      return;
-    }
-    if (!gender) {
-      setError('Escolha seu gênero.');
-      return;
-    }
-    const n = ageFromBirthDate(birthDate);
-    if (!birthDate || n == null) {
-      setError('Informe sua data de nascimento.');
-      return;
-    }
-    // App somente para maiores de 18 anos. Conta já criada com idade
-    // menor guardada não é bloqueada aqui (decisão do Gabriel: não travar
-    // quem já tem conta) — só não pode trocar para outra idade menor.
-    if (n > 100) {
-      setError('Confira a data de nascimento.');
-      return;
-    }
-    if (n < 18 && n !== profile.age) {
-      setError('O Fallou é para maiores de 18 anos.');
-      return;
-    }
-    if (requireTermsAcceptance && !acceptedTerms) {
-      setError('Para entrar, confirme que leu e concorda com os Termos de Uso e a Política de Privacidade.');
-      return;
-    }
+    const n = ageFromBirthDate(birthDate)!;
     setBusy(true);
-    if (requireTermsAcceptance) onAcceptTerms?.();
-    // Foto ainda enviando não segura a entrada: entra agora (com a foto
-    // atual/do Google) e a nova é aplicada quando o upload terminar.
+    setError('');
+    // Foto obrigatória de verdade: se ainda estiver enviando, espera
+    // o fim (o upload tem prazo próprio no cloudinary.ts). Se a troca
+    // falhar, a foto anterior (ex.: a do Google) continua valendo e
+    // conclui com ela; sem foto anterior, o perfil NÃO completa e a
+    // pessoa fica nesta tela, com os dados preservados.
+    let photoUrl = photo.photoUrl;
     const pending = photo.pendingPhoto();
-    if (pending && onLatePhoto) {
-      void pending.then((url) => {
-        if (url) onLatePhoto(profile.uid, url);
-      });
+    if (pending) {
+      const uploaded = await pending.catch(() => undefined);
+      if (uploaded) {
+        photoUrl = uploaded;
+      } else if (!photoUrl) {
+        setError('Não consegui enviar sua foto. Escolha a foto de novo para concluir o cadastro.');
+        setBusy(false);
+        return;
+      }
     }
+    if (!photoUrl) {
+      setError('Escolha uma foto de perfil para continuar.');
+      setBusy(false);
+      return;
+    }
+    if (requireTermsAcceptance) onAcceptTerms?.();
     // Gênero já escolhido no cadastro nunca muda aqui, mesmo que o
     // estado local tenha sido alterado de alguma forma.
-    onComplete({ ...profile, name: nm, avatar: avatarInitial(nm), gender: profile.gender ?? gender, age: n, birthDate, country, bio: bio.trim().slice(0, 140) || undefined, avatarUrl: photo.photoUrl });
+    onComplete({
+      ...profile,
+      name: nm,
+      avatar: avatarInitial(nm),
+      gender: (profile.gender ?? gender) as Gender,
+      age: n,
+      birthDate,
+      country,
+      hideAge,
+      bio: bio.trim().slice(0, 140) || undefined,
+      avatarUrl: photoUrl,
+    });
   };
 
   return (
-    <div className="min-h-full bg-ink">
-      <div className="mx-auto max-w-md px-5 py-6">
-        <img
-          src={PET_LOGIN_IMAGE}
-          alt="Pet do Fallou Chat Voice"
-          data-testid="complete-pet"
-          className="h-28 w-full rounded-2xl object-cover"
-        />
-        <div className="mt-5 flex items-center justify-between gap-3">
-          <h1 className="text-2xl font-bold text-paper">Complete seu cadastro</h1>
+    <RegistrationShell>
+      <div className="flex items-start justify-between gap-3">
+        <div>
+          <p className="flex items-center gap-2 text-sm font-semibold text-paper">
+            <span className="h-2 w-2 rounded-full bg-voicecyan" aria-hidden="true" />
+            Fallou
+          </p>
+          <h1 className="mt-1 text-2xl font-bold text-paper">Chega mais.</h1>
+          <p className="mt-0.5 text-sm text-faint/80">
+            Complete seu cadastro: só a bio é opcional. O gênero, depois de salvo, não pode ser alterado.
+          </p>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-2">
+          <img src={PET_LOGIN_IMAGE} alt="" className="h-14 w-14 rounded-full object-cover ring-2 ring-brand/50" />
           <MusicToggle muted={musicMuted} toggle={toggleMusic} />
         </div>
-        <p className="mt-1 text-sm text-faint/70">
-          Falta pouco para entrar: confirme seus dados. O gênero, depois de salvo, não pode ser alterado.
-        </p>
-
-        <label className="mt-5 block text-xs font-medium text-faint/70">Nome ou apelido</label>
-        <input
-          data-testid="complete-name"
-          value={name}
-          onChange={(e) => setName(e.target.value.slice(0, 20))}
-          placeholder="Como você quer ser chamado?"
-          maxLength={20}
-          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-        />
-
-        <label className="mt-5 block text-xs font-medium text-faint/70">
-          Gênero{' '}
-          <span className="font-normal">
-            {genderLocked ? '(escolhido no cadastro — não pode ser alterado)' : '(obrigatório — não pode ser alterado depois)'}
-          </span>
-        </label>
-        <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" disabled={genderLocked} />
-
-        <label className="mt-5 block text-xs font-medium text-faint/70">
-          Data de nascimento <span className="font-normal">(só a idade aparece no perfil, nunca a data)</span>
-        </label>
-        <input
-          data-testid="complete-birthdate"
-          type="date"
-          value={birthDate}
-          max={new Date().toISOString().slice(0, 10)}
-          onChange={(e) => setBirthDate(e.target.value)}
-          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40 [color-scheme:dark]"
-        />
-
-        <OptionalSection title="Foto, país e bio (opcional)">
-          <label className="mt-3 block text-xs font-medium text-faint/70">
-            Foto de perfil <span className="font-normal">(se não escolher, usamos a foto do Google)</span>
-          </label>
-          <div className="mt-2 flex items-center gap-3">
-            {/* AvatarBadge mostra a foto inteira (fundo desfocado + contain):
-                o <img> com object-cover aqui cortava retrato no círculo. */}
-            <AvatarBadge
-              name={name || profile.name}
-              color={profile.color}
-              size={64}
-              fontSize={26}
-              imageUrl={photo.photoPreview || photo.photoUrl}
-            />
-            <div className="flex flex-1 flex-col gap-2">
-              <label
-                className={`flex cursor-pointer items-center justify-center gap-2 rounded-xl py-3 text-sm font-medium ring-1 active:scale-95 ${
-                  photo.cloudConfigured ? 'bg-ink text-paper ring-paper/10' : 'bg-ink text-faint/50 ring-paper/10'
-                }`}
-              >
-                {photo.photoUploading ? 'Enviando foto...' : 'Escolher foto da galeria'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="hidden"
-                  disabled={!photo.cloudConfigured}
-                  onChange={(e) => photo.pickPhoto(e.target.files?.[0] ?? null)}
-                />
-              </label>
-              {photo.photoUrl && (
-                <button
-                  type="button"
-                  onClick={photo.removePhoto}
-                  className="rounded-xl bg-ink py-2 text-xs font-medium text-faint/70 ring-1 ring-paper/10 active:scale-95"
-                >
-                  Remover foto
-                </button>
-              )}
-            </div>
-          </div>
-          {photo.photoUploading && (
-            <p className="mt-2 text-xs text-faint/70">
-              A foto está enviando em segundo plano. Você já pode salvar e entrar.
-            </p>
-          )}
-          {photo.photoError && (
-            <p data-testid="complete-photo-error" className="mt-2 text-xs leading-relaxed text-paper">
-              {photo.photoError} Você pode continuar sem foto.
-            </p>
-          )}
-          {!photo.cloudConfigured && (
-            <p className="mt-2 text-xs text-faint/50">O envio de foto precisa do Cloudinary configurado.</p>
-          )}
-
-          <label className="mt-5 block text-xs font-medium text-faint/70">País</label>
-          <CountrySelect testId="complete-country" value={country} onChange={setCountry} />
-          <label className="mt-5 block text-xs font-medium text-faint/70">
-            Bio <span className="font-normal">(opcional)</span>
-          </label>
-          <textarea
-            data-testid="complete-bio"
-            value={bio}
-            onChange={(e) => setBio(e.target.value.slice(0, 140))}
-            placeholder="Conte um pouco sobre você..."
-            rows={2}
-            className="mt-1 w-full rounded-xl bg-ink px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
-          />
-        </OptionalSection>
-
-        {requireTermsAcceptance && (
-          <LegalAcceptance
-            checked={acceptedTerms}
-            onChange={setAcceptedTerms}
-            testId="checkbox-accept-terms-complete"
-          />
-        )}
-
-        {error && (
-          <p data-testid="complete-error" className="mt-4 text-sm text-paper">
-            {error}
-          </p>
-        )}
-        <button
-          data-testid="complete-save"
-          onClick={save}
-          disabled={busy}
-          className="mt-6 w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
-        >
-          {busy ? 'Salvando...' : 'Salvar e entrar'}
-        </button>
-        <p className="mt-4 text-center text-xs leading-relaxed text-faint/50">
-          Seus dados ficam guardados no seu perfil.
-        </p>
       </div>
-    </div>
+      <RegistrationSteps current={2} />
+      <div className="mt-4 flex min-h-[44px] items-center gap-2 rounded-2xl bg-ink px-3 py-2 ring-1 ring-paper/10">
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-neonemerald text-ink">
+          <Icon name="check" size={14} />
+        </span>
+        <p className="min-w-0 flex-1 truncate text-sm text-mist">
+          <span className="font-semibold text-paper">Conta conectada</span>
+          {profile.provider === 'google' ? ' · Google' : profile.email ? ` · ${profile.email}` : ''}
+        </p>
+        {onLogout && (
+          <button type="button" onClick={onLogout} disabled={busy} className="min-h-[44px] shrink-0 px-2 text-sm font-semibold text-faint active:scale-95 disabled:opacity-50">
+            Trocar
+          </button>
+        )}
+      </div>
+
+      <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+        Foto de perfil · obrigatória
+      </label>
+      <div className="mt-2">
+        <PhotoField
+          photo={photo}
+          name={name || profile.name}
+          googlePhoto={googlePhoto}
+          testPrefix="complete"
+          disabled={busy}
+        />
+      </div>
+      {profile.provider === 'google' && !profile.avatarUrl && (
+        <p className="mt-2 text-xs leading-relaxed text-faint/80">
+          Sua conta Google não trouxe foto — toque para adicionar.
+        </p>
+      )}
+
+      <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+        Nome ou apelido · obrigatório
+      </label>
+      <input
+        data-testid="complete-name"
+        value={name}
+        onChange={(e) => setName(e.target.value.slice(0, 20))}
+        placeholder="Como você quer ser chamado?"
+        maxLength={20}
+        className="mt-1 min-h-[48px] w-full rounded-xl bg-ink px-4 py-3 text-base text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+      />
+
+      <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+        Data de nascimento · obrigatório
+      </label>
+      <BirthDatePicker
+        value={birthDate}
+        onChange={setBirthDate}
+        testPrefix="complete-birth"
+        hideAge={hideAge}
+        onHideAgeChange={setHideAge}
+      />
+
+      <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+        Gênero · obrigatório{' '}
+        <span className="font-normal normal-case">
+          {genderLocked ? '(escolhido no cadastro — não pode ser alterado)' : '(não pode ser alterado depois)'}
+        </span>
+      </label>
+      <GenderPicker value={gender} onChange={setGender} testPrefix="complete-gender" disabled={genderLocked} />
+
+      <label className="mt-5 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+        País · obrigatório
+      </label>
+      <CountrySelect testId="complete-country" value={country} onChange={setCountry} />
+
+      <OptionalSection title="Bio (único opcional)">
+        <label className="mt-3 block text-[11px] font-semibold uppercase tracking-wide text-faint/80">
+          Bio · opcional
+        </label>
+        <textarea
+          data-testid="complete-bio"
+          value={bio}
+          onChange={(e) => setBio(e.target.value.slice(0, 140))}
+          placeholder="Conte um pouco sobre você..."
+          rows={2}
+          className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-base text-paper outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+        />
+        <p className="mt-1 text-xs text-faint/70">Pode pular a bio e escrever depois no perfil.</p>
+      </OptionalSection>
+
+      {requireTermsAcceptance && (
+        <LegalAcceptance
+          checked={acceptedTerms}
+          onChange={setAcceptedTerms}
+          testId="checkbox-accept-terms-complete"
+        />
+      )}
+
+      {error && (
+        <p data-testid="complete-error" role="alert" className="mt-4 text-sm font-medium text-rose-300">
+          {error}
+        </p>
+      )}
+      <button
+        data-testid="complete-save"
+        onClick={() => void save()}
+        disabled={busy}
+        className="mt-6 min-h-[48px] w-full rounded-xl bg-brand py-3.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-[0.98]"
+      >
+        {busy ? 'Salvando...' : 'Salvar e entrar'}
+      </button>
+      {missing.length > 0 && !error && (
+        <p data-testid="complete-missing" className="mt-2 text-center text-xs text-faint/80">
+          {missingMessage(missing)}
+        </p>
+      )}
+      <p className="mt-4 text-center text-xs leading-relaxed text-faint/60">
+        Seus dados ficam guardados no seu perfil.
+      </p>
+      {onLogout && (
+        <button
+          type="button"
+          data-testid="complete-logout"
+          disabled={busy}
+          onClick={onLogout}
+          className="mt-2 min-h-[44px] w-full rounded-xl py-3 text-sm font-medium text-faint active:scale-95 disabled:opacity-50"
+        >
+          Não é você? Sair e trocar de conta
+        </button>
+      )}
+    </RegistrationShell>
   );
 }

@@ -52,6 +52,8 @@ export type IconName =
   | 'sparkles'
   | 'image'
   | 'eye'
+  | 'eyeOff'
+  | 'mail'
   | 'shield'
   | 'filter'
   | 'pin'
@@ -354,6 +356,18 @@ const PATHS: Record<IconName, ReactElement> = {
       <circle cx="12" cy="12" r="3" />
     </>
   ),
+  eyeOff: (
+    <>
+      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+      <line x1="1" y1="1" x2="23" y2="23" />
+    </>
+  ),
+  mail: (
+    <>
+      <rect x="2" y="4" width="20" height="16" rx="2" />
+      <path d="m22 7-10 6L2 7" />
+    </>
+  ),
   shield: (
     <>
       <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
@@ -574,6 +588,8 @@ export const AvatarBadge = memo(function AvatarBadge({
   frameId,
   petId: _petId,
   fill,
+  frameScaleFactor = 1,
+  frameCenterOverride,
 }: {
   name: string;
   color: string;
@@ -585,6 +601,22 @@ export const AvatarBadge = memo(function AvatarBadge({
   petId?: string;
   /** Preenche o pai (ex.: a cadeira do palco) em vez de ter tamanho fixo. */
   fill?: boolean;
+  /**
+   * Fator aplicado ao frameScale da moldura pintada (padrão 1 = catálogo).
+   * Só a cadeira da sala passa fator, por moldura
+   * (seatFrameScaleFactor em accessories, rodada 2: 0,969–1,11),
+   * para o furo da arte encaixar exatamente na borda da foto e o
+   * ornamento ficar inteiro por fora dela. Nenhuma outra tela
+   * passa o fator.
+   */
+  frameScaleFactor?: number;
+  /**
+   * Centro real do furo da arte em % da imagem, quando difere do
+   * frameCenter do catálogo. Só a cadeira da sala passa
+   * (seatFrameCenter em accessories); sem ele vale o catálogo e
+   * as outras telas não mudam.
+   */
+  frameCenterOverride?: [number, number];
 }) {
   const safeName = cleanText(name, 20, 'Usuário');
   const initial = (safeName.charAt(0) || 'F').toUpperCase();
@@ -641,6 +673,11 @@ export const AvatarBadge = memo(function AvatarBadge({
   // em <img>, porque o navegador bloqueia as animações CSS dentro de
   // <img>. Sem ela, vale a Lottie; sem ela, o anel CSS de sempre (ou o
   // anel estático das antigas).
+  // Escopo fill (cadeira da sala, único uso de fill): a classe
+  // avatar-frame-fill tira o padding de 3px que encolhia a foto dentro
+  // da cadeira e põe o anel CSS por fora dela (index.css). Fora da
+  // cadeira nada muda: sem fill, sem a classe.
+  const fillCls = fill ? ' avatar-frame-fill h-full w-full' : '';
   const wrapWithFrame = (badge: ReactElement) => {
     // Moldura-imagem (Constelação, só pelo painel): PNG/WebP transparente
     // por cima da foto, mesma geometria das SVG/Lottie, com brilho
@@ -653,13 +690,16 @@ export const AvatarBadge = memo(function AvatarBadge({
       // foto (Gabriel, 2026-12-14). left/top colocam o centro do furo
       // em 50%/50% do avatar, em qualquer tamanho.
       const item = findAccessory('frame', frameId ?? '');
-      const scale = item?.frameScale ?? 128;
-      const [cx, cy] = item?.frameCenter ?? [50, 50];
+      // frameScaleFactor só encolhe a caixa da arte na cadeira; o
+      // frameScale/frameCenter do catálogo ficam intactos e o centro
+      // do furo continua em 50%/50% da foto (left/top recalculados).
+      const scale = (item?.frameScale ?? 128) * frameScaleFactor;
+      const [cx, cy] = frameCenterOverride ?? item?.frameCenter ?? [50, 50];
       const left = 50 - (cx * scale) / 100;
       const top = 50 - (cy * scale) / 100;
       const box = { left: `${left}%`, top: `${top}%`, width: `${scale}%`, height: `${scale}%` };
       return (
-        <span ref={frameRef} className={`avatar-frame avatar-frame-image${framePausedCls} ${fill ? 'h-full w-full' : ''}`}>
+        <span ref={frameRef} className={`avatar-frame avatar-frame-image${framePausedCls}${fillCls}`}>
           {badge}
           <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} onError={() => setFailedFrameId(frameId)} />
           {item?.animClass && (
@@ -673,7 +713,7 @@ export const AvatarBadge = memo(function AvatarBadge({
     return (
       <span
         ref={frameRef}
-        className={`avatar-frame ${frameCls}${framePausedCls} ${fill ? 'h-full w-full' : ''}`}
+        className={`avatar-frame ${frameCls}${framePausedCls}${fillCls}`}
         style={
           frameColor
             ? ({ '--frame-color': frameColor } as CSSProperties)

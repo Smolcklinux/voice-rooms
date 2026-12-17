@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
@@ -14,10 +15,13 @@ import { AdminBadges } from './AdminBadge';
  * Usuários bloqueados (Parte 5).
  *
  * Quem eu bloqueei some das bolhas do Planeta, da busca, das listas, do
- * feed Momento e das mensagens; não pode entrar na minha sala nem ver
- * meus posts. Aqui dá para desbloquear, um por um.
+ * feed Momento e das mensagens para MIM e não pode entrar na minha sala.
+ * O filtro é do meu lado: sem trava no servidor, a pessoa ainda pode ver
+ * meus posts públicos — o texto da tela diz exatamente isso, sem
+ * prometer o que o código não cumpre. Aqui dá para desbloquear.
  */
 export default function BlockedList({ me, onClose }: { me: Profile; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'bloqueados');
   const [blocked, setBlocked] = useState<BlockedUser[]>(() => loadBlocked());
 
   useEffect(() => {
@@ -52,8 +56,9 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
         <p className="py-3 text-sm leading-relaxed text-faint/70">
-          Quem está aqui não vê seus posts e mensagens, não aparece nas suas listas e não pode
-          entrar na sua sala. Toque em Desbloquear para reverter.
+          Quem está aqui some das suas listas, do Planeta e das suas mensagens, e não pode entrar
+          na sua sala. Seus posts públicos ainda podem aparecer para a pessoa. Toque em
+          Desbloquear para reverter.
         </p>
         {blocked.length === 0 && (
           <div className="py-12 text-center">

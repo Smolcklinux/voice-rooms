@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
@@ -10,6 +11,7 @@ import {
   lookupInviter,
   normalizeInviteCode,
   openInviteChest,
+  clearPendingInviteCode,
   savePendingInviteCode,
   type InviteProgress,
   type InviterInfo,
@@ -117,6 +119,7 @@ export default function InvitePanel({
   profile: Profile;
   onClose: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'convide-e-ganhe');
   const [toast, showToast] = useToast(4200);
   const [progress, setProgress] = useState<InviteProgress | null>(null);
   const [opening, setOpening] = useState(0);
@@ -214,6 +217,7 @@ export default function InvitePanel({
     window.setTimeout(() => setJustOpened(0), 2600);
   };
 
+  const readyChest = INVITE_CHESTS.find((c) => invited >= c.goal && !opened.includes(c.n));
   const nextChest = INVITE_CHESTS.find((c) => invited < c.goal && !opened.includes(c.n));
 
   return (
@@ -276,8 +280,9 @@ export default function InvitePanel({
           </div>
           {!progress?.fromServer && progress && (
             <p className="mt-3 text-xs leading-snug text-amber-300/90">
-              A contagem de convidados e os baús ainda estão sendo ativados.
-              Seu link já pode ser compartilhado.
+              Não consegui confirmar seu código no servidor agora. Este link de reserva
+              pode NÃO contar quando o servidor gerar seu código oficial — confira a
+              internet, feche e abra esta tela, e só compartilhe quando o aviso sumir.
             </p>
           )}
         </div>
@@ -290,6 +295,11 @@ export default function InvitePanel({
             </p>
             <FallouStarBadge until={progress?.starUntil} />
           </div>
+          {readyChest && (
+            <p className="mt-2 text-sm font-semibold text-amber-300" role="status">
+              Baú {readyChest.n} pronto para abrir abaixo — ele já está esperando você.
+            </p>
+          )}
           {nextChest ? (
             <>
               <div className="mt-3 h-2.5 overflow-hidden rounded-full bg-inkdeep/70">
@@ -468,7 +478,7 @@ export function InviteLanding({
           {confirmed ? 'Criar conta e ganhar' : 'Criar conta'}
         </button>
         <button
-          onClick={onSkip}
+          onClick={() => { clearPendingInviteCode(); onSkip(); }}
           className="mt-3 min-h-11 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
         >
           Já tenho conta

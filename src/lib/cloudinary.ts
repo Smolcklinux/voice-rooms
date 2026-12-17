@@ -46,6 +46,11 @@ export function getCloudinaryConfig(): { cloudName: string; uploadPreset: string
   };
 }
 
+/** Cloud oficial do app (para amarrar URLs aceitas na tela, V32). */
+export function appCloudinaryCloudName(): string {
+  return getCloudinaryConfig().cloudName;
+}
+
 export function isCloudinaryConfigured(): boolean {
   return getCloudinaryConfig() !== null;
 }
@@ -69,6 +74,8 @@ export type UploadFailureReason =
   | 'not-image'
   | 'not-audio'
   | 'not-video'
+  | 'too-long'
+  | 'unsupported'
   | 'too-large'
   | 'preset'
   | 'timeout'
@@ -94,6 +101,10 @@ export function uploadFailureMessage(reason: UploadFailureReason, detail?: strin
       return 'Escolha um arquivo de áudio.';
     case 'not-video':
       return 'Escolha um arquivo de vídeo.';
+    case 'too-long':
+      return 'O vídeo do story precisa ter no máximo 60 segundos.';
+    case 'unsupported':
+      return 'Não consegui preparar essa foto neste aparelho sem expor os dados dela. Escolha outra foto (JPG ou PNG).';
     case 'too-large':
       return 'A foto é grande demais e não consegui reduzir neste aparelho. Escolha uma foto menor.';
     case 'preset':
@@ -161,6 +172,120 @@ function hasAudioSignature(head: Uint8Array): boolean {
   return false;
 }
 
+/**
+ * Assinatura de vídeo de verdade (V33): MP4/MOV/3GP (ftyp), WebM/MKV
+ * (EBML), AVI (RIFF), OGV (OggS). Tipo declarado vazio/genérico da
+ * galeria não decide — os bytes decidem.
+ */
+export function hasVideoSignatureBytes(head: Uint8Array): boolean {
+  if (ascii(head, 4, 4) === 'ftyp') {
+    const brand = ascii(head, 8, 4);
+    return /^(isom|iso2|iso3|iso4|iso5|iso6|mp41|mp42|avc1|mp4v|M4V |qt  |3gp|3g2|dash|iso7|iso8)/.test(brand);
+  }
+  if (startsWith(head, [0x1a, 0x45, 0xdf, 0xa3])) return true; // WebM/MKV
+  if (startsWith(head, [0x52, 0x49, 0x46, 0x46]) && ascii(head, 8, 4) === 'AVI ') return true;
+  if (startsWith(head, [0x4f, 0x67, 0x67, 0x53])) return true; // OGV
+  return false;
+}
+
+/**
+ * Remove metadados de GIF mantendo a animação (V14): apaga extensões
+ * de comentário (0xFE), texto puro (0x01) e aplicação (0xFF, onde
+ * mora XMP/EXIF), preservando cabeçalho, tabelas de cor, controle
+ * gráfico (0xF9), imagens e o trailer. A única extensão de aplicação
+ * que fica é a de loop (NETSCAPE2.0/ANIMEXTS1.0), reconstruída do
+ * zero só com a contagem de repetições — sem isso o GIF animado
+ * tocava uma vez só, e reconstruir impede contrabandear metadado
+ * em sub-blocos extras dela. GIF malformado devolve null — nunca
+ * sobe o original com metadado.
+ */
+export function stripGifMetadata(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length < 14 || ascii(bytes, 0, 3) !== 'GIF') return null;
+  const out: number[] = [];
+  const push = (from: number, to: number) => { for (let i = from; i < to; i++) out.push(bytes[i]); };
+  // Header (6) + Logical Screen Descriptor (7)
+  push(0, 13);
+  let pos = 13;
+  const packed = bytes[10];
+  if (packed & 0x80) {
+    const gctSize = 3 * 2 ** ((packed & 0x07) + 1);
+    if (pos + gctSize > bytes.length) return null;
+    push(pos, pos + gctSize);
+    pos += gctSize;
+  }
+  const skipSubBlocks = (start: number): number => {
+    let p = start;
+    for (;;) {
+      if (p >= bytes.length) return -1;
+      const size = bytes[p];
+      p += 1;
+      if (size === 0) return p;
+      p += size;
+      if (p > bytes.length) return -1;
+    }
+  };
+  // Extensão de loop (NETSCAPE2.0/ANIMEXTS1.0): primeiro sub-bloco de
+  // 11 bytes com o nome, segundo de 3 bytes [1, repetições lo, hi].
+  // Devolve a contagem (0 = infinito) ou null se não for loop válido.
+  const loopCountOf = (start: number): number | null => {
+    if (bytes[start] !== 11) return null;
+    const name = ascii(bytes, start + 1, 11);
+    if (name !== 'NETSCAPE2.0' && name !== 'ANIMEXTS1.0') return null;
+    const second = start + 12;
+    if (second + 4 > bytes.length) return null;
+    if (bytes[second] !== 3 || bytes[second + 1] !== 1) return null;
+    return bytes[second + 2] | (bytes[second + 3] << 8);
+  };
+  let loopKept = false;
+  while (pos < bytes.length) {
+    const marker = bytes[pos];
+    if (marker === 0x3b) { // trailer
+      out.push(0x3b);
+      return new Uint8Array(out);
+    }
+    if (marker === 0x21) { // extensão
+      if (pos + 2 > bytes.length) return null;
+      const label = bytes[pos + 1];
+      const end = skipSubBlocks(pos + 2);
+      if (end === -1) return null;
+      // Só controle gráfico (animação) fica; resto é metadado. A
+      // extensão de loop fica reconstruída canônica (uma só), para o
+      // GIF continuar repetindo sem carregar sub-bloco extra nenhum.
+      if (label === 0xf9) push(pos, end);
+      else if (label === 0xff && !loopKept) {
+        const loop = loopCountOf(pos + 2);
+        if (loop !== null) {
+          loopKept = true;
+          out.push(0x21, 0xff, 11);
+          for (const ch of 'NETSCAPE2.0') out.push(ch.charCodeAt(0));
+          out.push(3, 1, loop & 0xff, (loop >> 8) & 0xff, 0);
+        }
+      }
+      pos = end;
+      continue;
+    }
+    if (marker === 0x2c) { // imagem
+      if (pos + 10 > bytes.length) return null;
+      const imgPacked = bytes[pos + 9];
+      let p = pos + 10;
+      if (imgPacked & 0x80) {
+        const lctSize = 3 * 2 ** ((imgPacked & 0x07) + 1);
+        p += lctSize;
+        if (p > bytes.length) return null;
+      }
+      if (p >= bytes.length) return null;
+      p += 1; // LZW minimum code size
+      const end = skipSubBlocks(p);
+      if (end === -1) return null;
+      push(pos, end);
+      pos = end;
+      continue;
+    }
+    return null;
+  }
+  return null;
+}
+
 async function postUpload(url: string, form: FormData): Promise<UploadResult> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), UPLOAD_TIMEOUT_MS);
@@ -181,7 +306,11 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
     if (!data.secure_url) return { ok: false, reason: 'server' };
     try {
       const u = new URL(data.secure_url);
-      if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'res.cloudinary.com') {
+      if (
+        u.protocol !== 'https:' ||
+        u.hostname.toLowerCase() !== 'res.cloudinary.com' ||
+        !u.pathname.toLowerCase().startsWith(`/${getCloudinaryConfig().cloudName.toLowerCase()}/`)
+      ) {
         return { ok: false, reason: 'server' };
       }
     } catch { return { ok: false, reason: 'server' }; }
@@ -266,16 +395,26 @@ async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string })
 }
 
 /**
- * Reduz a foto no aparelho antes de subir: foto de galeria/câmera vem
- * com vários MB e 4000px — recusar por tamanho era o que impedia a
- * troca da foto de perfil. Decodifica respeitando a orientação EXIF,
- * limita a 1600px e recodifica em JPEG. GIF (animação) e arquivo já
- * leve sobem como estão; se o aparelho não decodifica o formato (ex.:
- * HEIC em navegador sem suporte), devolve o original e quem chama
- * decide pelo tamanho.
+ * Prepara a foto SEMPRE recodificando no aparelho (V14): o original
+ * nunca sobe, então EXIF (GPS, aparelho, horário) não vaza — nem em
+ * foto leve. Decodifica respeitando a orientação, limita a 1600px e
+ * recodifica (WebP p/ PNG/WebP com transparência, JPEG p/ resto).
+ * GIF mantém a animação com metadados removidos por bloco. Se o
+ * aparelho não decodifica o formato, devolve null e o upload é
+ * recusado com erro honesto — nunca sobe o arquivo cru.
  */
-async function prepareImageForUpload(file: File | Blob): Promise<File | Blob> {
-  if (file.type === 'image/gif' || file.size <= 1500 * 1024) return file;
+async function prepareImageForUpload(file: File | Blob): Promise<Blob | null> {
+  const head = await readHead(file).catch(() => null);
+  const isGif = head ? startsWith(head, [0x47, 0x49, 0x46, 0x38]) : file.type === 'image/gif';
+  if (isGif) {
+    try {
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      const clean = stripGifMetadata(bytes);
+      return clean ? new Blob([clean.buffer as ArrayBuffer], { type: 'image/gif' }) : null;
+    } catch {
+      return null;
+    }
+  }
   try {
     let bitmap: ImageBitmap | null = null;
     try {
@@ -290,15 +429,21 @@ async function prepareImageForUpload(file: File | Blob): Promise<File | Blob> {
     canvas.width = width;
     canvas.height = height;
     const ctx = canvas.getContext('2d');
-    if (!ctx) { bitmap.close(); return file; }
+    if (!ctx) { bitmap.close(); return null; }
     ctx.drawImage(bitmap, 0, 0, width, height);
     bitmap.close();
+    const keepAlpha = file.type === 'image/png' || file.type === 'image/webp';
     const blob = await new Promise<Blob | null>((resolve) =>
-      canvas.toBlob(resolve, 'image/jpeg', 0.85),
+      canvas.toBlob(resolve, keepAlpha ? 'image/webp' : 'image/jpeg', 0.88),
     );
-    return blob && blob.size < file.size ? blob : file;
+    if (blob) return blob;
+    // WebP indisponível neste navegador: PNG também não carrega EXIF.
+    if (keepAlpha) {
+      return await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+    }
+    return null;
   } catch {
-    return file;
+    return null;
   }
 }
 
@@ -319,6 +464,7 @@ export async function uploadImageDetailed(file: File | Blob): Promise<UploadResu
     return { ok: false, reason: 'not-image' };
   }
   const prepared = await prepareImageForUpload(file);
+  if (!prepared) return { ok: false, reason: 'unsupported' };
   if (prepared.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
   const form = await buildUploadForm(prepared, cfg);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
@@ -398,6 +544,47 @@ export function momentImageUrl(url: string): string {
 }
 
 const MAX_VIDEO_BYTES = 25 * 1024 * 1024; // 25 MB (story curto da galeria/câmera)
+/** Story é curto: teto de duração conferido no aparelho (V33). */
+export const MAX_STORY_VIDEO_SECONDS = 60;
+
+/** Duração/dimensões reais do vídeo (metadata), com prazo curto. */
+function probeVideo(file: Blob): Promise<{ duration: number; width: number; height: number } | null> {
+  return new Promise((resolve) => {
+    let url = '';
+    try {
+      url = URL.createObjectURL(file);
+    } catch {
+      resolve(null);
+      return;
+    }
+    const video = document.createElement('video');
+    video.preload = 'metadata';
+    video.muted = true;
+    const done = (value: { duration: number; width: number; height: number } | null) => {
+      window.clearTimeout(timer);
+      URL.revokeObjectURL(url);
+      video.removeAttribute('src');
+      resolve(value);
+    };
+    const timer = window.setTimeout(() => done(null), 6000);
+    video.onloadedmetadata = () => {
+      const duration = video.duration;
+      if (Number.isFinite(duration) && duration > 0) {
+        done({ duration, width: video.videoWidth, height: video.videoHeight });
+        return;
+      }
+      // WebM gravado pode vir com duração infinita até buscar o fim.
+      video.ontimeupdate = () => {
+        if (Number.isFinite(video.duration) && video.duration > 0) {
+          done({ duration: video.duration, width: video.videoWidth, height: video.videoHeight });
+        }
+      };
+      try { video.currentTime = Number.MAX_SAFE_INTEGER; } catch { done(null); }
+    };
+    video.onerror = () => done(null);
+    video.src = url;
+  });
+}
 
 /** Envia um vídeo curto (story) para o Cloudinary. Mesmo contrato honesto dos outros uploads. */
 export async function uploadVideoDetailed(file: File | Blob): Promise<UploadResult> {
@@ -405,6 +592,15 @@ export async function uploadVideoDetailed(file: File | Blob): Promise<UploadResu
   if (file.size === 0) return { ok: false, reason: 'not-video' };
   if (file.size > MAX_VIDEO_BYTES) return { ok: false, reason: 'too-large' };
   if (file.type && !file.type.startsWith('video/')) return { ok: false, reason: 'not-video' };
+  // Magic bytes (V33): arquivo disfarçado com MIME de vídeo não sobe.
+  try {
+    if (!hasVideoSignatureBytes(await readHead(file))) return { ok: false, reason: 'not-video' };
+  } catch {
+    return { ok: false, reason: 'not-video' };
+  }
+  const meta = await probeVideo(file);
+  if (!meta) return { ok: false, reason: 'not-video' };
+  if (meta.duration > MAX_STORY_VIDEO_SECONDS) return { ok: false, reason: 'too-long' };
   const form = await buildUploadForm(file, cfg);
   return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
 }

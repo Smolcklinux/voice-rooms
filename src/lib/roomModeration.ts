@@ -163,6 +163,9 @@ export const ROOM_STATE_ADMIN_ONLY = [
   'room-mutes',
   'stage-mode',
   'locked-seats',
+  // Roleta (072): so dono/admin/UID 1 gira, e o vencedor vem
+  // sorteado do servidor (room_wheel_spin/verify), nunca de quem gira.
+  'wheel',
 ] as const;
 
 /**

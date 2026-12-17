@@ -12,6 +12,7 @@
  * o vídeo em data: — corrigida no loader (src/lib/giftVideo.ts), que
  * entrega URL blob:.
  */
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import type { GiftEvent } from '../lib/types';
 import { GIFT_CATALOG } from '../lib/gifts';
@@ -21,6 +22,7 @@ import { loadGiftVideo } from '../lib/giftVideo';
 import { isEntryVideoEffect, loadEntryVideo } from '../lib/entryVideo';
 import { loadRoomFx } from '../lib/fx';
 import { ENTRY_EFFECT_META, EntryBanner, EntryEffectScene } from './EntryEffect';
+import { giftIsBig } from '../lib/baixosLogic';
 
 export interface BigGift {
   event: GiftEvent;
@@ -35,6 +37,7 @@ const VIDEO_START_TIMEOUT_MS = 15000;
 const VIDEO_ERROR_CLOSE_MS = 6000;
 
 export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.overlay, 'presente-grande');
   const def = GIFT_CATALOG.find((g) => g.id === gift.event.giftId);
   const [giftVideo, setGiftVideo] = useState('');
   const [videoError, setVideoError] = useState(false);
@@ -63,7 +66,9 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [gift.key, gift.event.giftId]);
   const price = def?.price ?? gift.event.price;
-  const isBig = price >= 499;
+  // Grande pelo TOTAL enviado: 100×10 = 1.000 cristais não é presente
+  // menor só porque o unitário é 10.
+  const isBig = giftIsBig(price, gift.event.qty, gift.event.total);
   const videoRef = useRef<HTMLVideoElement | null>(null);
   // Som original do vídeo: quem enviou tem o gesto do envio e toca com
   // som; quem recebe pode ter o autoplay com som bloqueado pelo
@@ -220,22 +225,30 @@ export interface EntryFx {
  * fecha, igual ao presente em vídeo.
  */
 export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.overlay, 'efeito-entrada');
   const reduced =
     typeof window !== 'undefined' &&
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   const isVideo = isEntryVideoEffect(entry.effectId) && !reduced;
   const [videoSrc, setVideoSrc] = useState('');
+  const [videoError, setVideoError] = useState(false);
   const [soundBlocked, setSoundBlocked] = useState(false);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
     if (!isVideo) return;
     const load = loadEntryVideo(entry.effectId);
-    if (!load) return;
+    if (!load) {
+      setVideoError(true);
+      return;
+    }
     let alive = true;
     void load.then((src) => {
       if (alive) setVideoSrc(src);
-    }).catch(() => undefined);
+    }).catch(() => {
+      // Antes engolia o erro e ficava ~16s em poster parado, sem aviso.
+      if (alive) setVideoError(true);
+    });
     return () => { alive = false; };
   }, [entry.effectId, isVideo]);
 
@@ -269,12 +282,23 @@ export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () =
 
   useEffect(() => {
     // Vídeo fecha no onEnded; o teto só cobre vídeo que nunca carrega.
-    // Quando o vídeo chega, o teto recomeça: carregamento lento não
-    // pode cortar o vídeo no meio.
-    const t = window.setTimeout(onClose, isVideo ? 16000 : 3900);
+    // Quando o vídeo chega, o teto recomeça pela duração real dele:
+    // carregamento lento não corta no meio e vídeo longo não é cortado
+    // pelo teto fixo antigo. Erro visível fecha em 6s (toque fecha antes).
+    if (videoError) {
+      const t = window.setTimeout(onClose, VIDEO_ERROR_CLOSE_MS);
+      return () => window.clearTimeout(t);
+    }
+    const v = videoRef.current;
+    const cap = !isVideo
+      ? 3900
+      : videoSrc && v && Number.isFinite(v.duration) && v.duration > 0
+        ? Math.max(0, (v.duration - v.currentTime) * 1000) + 4000
+        : 16000;
+    const t = window.setTimeout(onClose, cap);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [entry.key, videoSrc]);
+  }, [entry.key, videoSrc, videoError]);
 
   if (isVideo) {
     const handleTap = (e: MouseEvent) => {
@@ -305,7 +329,13 @@ export function EntryOverlay({ entry, onClose }: { entry: EntryFx; onClose: () =
           className="min-h-0 w-full flex-1 object-contain"
           aria-label="Efeito de entrada do pet"
           onEnded={onClose}
+          onError={() => setVideoError(true)}
         />
+        {videoError && (
+          <p role="status" className="mx-4 mb-2 rounded-2xl bg-inkdeep/85 px-4 py-3 text-center text-sm font-medium text-paper ring-1 ring-paper/20">
+            Não consegui carregar o vídeo desta entrada. Toque para fechar.
+          </p>
+        )}
         <div className="flex justify-center px-4 pb-6 pt-3">
           <EntryBanner name={entry.name} effectId={entry.effectId} />
         </div>

@@ -8,7 +8,13 @@
  */
 import { useEffect, useState } from 'react';
 import { PETS, type PetId } from '../lib/personality';
-import { WELCOME_CRYSTALS, welcomeFrameId } from '../lib/welcome';
+import {
+  WELCOME_CRYSTALS,
+  consumeLastWelcomeClaimOutcome,
+  welcomeFrameId,
+  type WelcomeClaimOutcome,
+} from '../lib/welcome';
+import { welcomeClaimPresentation } from '../lib/welcomeClaim';
 import { findAccessory } from '../lib/accessories';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import '../welcome-chest.css';
@@ -21,11 +27,13 @@ export default function WelcomeChest({
   onClose,
 }: {
   petId: PetId;
-  onClaim: () => boolean | Promise<boolean>;
+  onClaim: () => boolean | WelcomeClaimOutcome | Promise<boolean | WelcomeClaimOutcome>;
   onClose: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const [claimed, setClaimed] = useState(false);
+  const [alreadyClaimed, setAlreadyClaimed] = useState(false);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [claimError, setClaimError] = useState('');
   const [party, setParty] = useState<CelebrationData | null>(null);
   const pet = PETS.find((p) => p.id === petId) ?? PETS[1];
@@ -41,7 +49,7 @@ export default function WelcomeChest({
 
   const [claiming, setClaiming] = useState(false);
   const claim = async () => {
-    if (claimed) {
+    if (claimed || alreadyClaimed) {
       onClose();
       return;
     }
@@ -49,21 +57,34 @@ export default function WelcomeChest({
     setClaiming(true);
     // Item 64: resgate que falha NÃO fecha mudo — explica, mantém o baú
     // aberto e deixa tentar de novo (ou fechar por escolha da pessoa).
-    let ok = false;
+    let outcome: WelcomeClaimOutcome = 'failed';
     try {
-      ok = await onClaim();
+      const result = await onClaim();
+      // Quem monta a tela pode repassar só sucesso/fracasso: o
+      // resultado real ('already' x 'claimed') vem do resgate.
+      outcome =
+        typeof result === 'string'
+          ? result
+          : result
+            ? (consumeLastWelcomeClaimOutcome() ?? 'claimed')
+            : 'failed';
     } catch {
-      ok = false;
+      outcome = 'failed';
     } finally {
       setClaiming(false);
     }
-    if (!ok) {
+    if (outcome === 'failed') {
       setClaimError(
-        'Não consegui resgatar agora. Pode ser que a recompensa já tenha sido resgatada ou que o aparelho não tenha conseguido salvar. Toque para tentar de novo.',
+        'Não consegui resgatar agora. Confira a conexão e toque para tentar de novo — nada foi creditado nesta tentativa.',
       );
       return;
     }
     setClaimError('');
+    if (outcome === 'already') {
+      // Já resgatado/dispensado: nada creditou agora, sem festa (B9).
+      setAlreadyClaimed(true);
+      return;
+    }
     setClaimed(true);
     setParty(
       celebration(
@@ -113,7 +134,9 @@ export default function WelcomeChest({
         {!open && <p className="welcome-chest-tap">Toque no baú para abrir</p>}
         {open && (
           <div className="welcome-reward-window" role="status">
-            <p className="welcome-reward-title">{claimed ? 'Você recebeu' : 'Dentro do baú'}</p>
+            <p className="welcome-reward-title">
+              {welcomeClaimPresentation(claimed ? 'claimed' : alreadyClaimed ? 'already' : 'failed').title}
+            </p>
             <div className="welcome-reward-grid">
               <div className="welcome-reward-slot">
                 {WELCOME_ART[welcomeFrameId(petId)] && (
@@ -125,7 +148,9 @@ export default function WelcomeChest({
               <div className="welcome-reward-slot">
                 <img className="welcome-reward-crystal" src={CRYSTAL_ART} alt="" draggable={false} />
                 <strong>1.000 cristais</strong>
-                <span>{claimed ? 'Na sua carteira' : 'Ao resgatar'}</span>
+                <span>
+                  {welcomeClaimPresentation(claimed ? 'claimed' : alreadyClaimed ? 'already' : 'failed').crystalsNote}
+                </span>
               </div>
             </div>
           </div>
@@ -136,12 +161,35 @@ export default function WelcomeChest({
           </p>
         )}
         <button type="button" className="welcome-chest-button" onClick={claim} disabled={!open}>
-          {claimed ? 'Entrar no Fallou' : claimError ? 'Tentar resgatar de novo' : 'Resgatar recompensa'}
+          {claimed || alreadyClaimed ? 'Entrar no Fallou' : claimError ? 'Tentar resgatar de novo' : 'Resgatar recompensa'}
         </button>
-        {claimError && !claimed && (
-          <button type="button" className="welcome-chest-note" onClick={onClose} style={{ textDecoration: 'underline' }}>
-            Fechar
+        {!claimed && !alreadyClaimed && !confirmClose && (
+          <button
+            type="button"
+            className="welcome-chest-note"
+            onClick={() => setConfirmClose(true)}
+            style={{ textDecoration: 'underline' }}
+          >
+            Fechar sem resgatar
           </button>
+        )}
+        {confirmClose && !claimed && !alreadyClaimed && (
+          <div role="alert">
+            <p className="welcome-chest-note">
+              Fechar agora dispensa o baú para sempre: os 1.000 cristais e a moldura não voltam depois.
+            </p>
+            <button type="button" className="welcome-chest-note" onClick={() => setConfirmClose(false)} style={{ textDecoration: 'underline' }}>
+              Voltar e resgatar
+            </button>
+            <button type="button" className="welcome-chest-note" onClick={onClose} style={{ textDecoration: 'underline' }}>
+              Fechar mesmo assim
+            </button>
+          </div>
+        )}
+        {alreadyClaimed && (
+          <p className="welcome-chest-note" role="status">
+            Este baú já tinha sido resgatado ou dispensado antes — nenhum cristal novo entrou agora.
+          </p>
         )}
         <p className="welcome-chest-note">
           {WELCOME_CRYSTALS.toLocaleString('pt-BR')} cristais entram na sua carteira e a moldura

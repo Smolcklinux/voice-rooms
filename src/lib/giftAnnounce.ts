@@ -2,6 +2,7 @@ import { GIFT_CATALOG } from './gifts';
 import { getSupabase } from './supabase';
 import { cleanText, isValidUid, safeImageUrl } from './wireGuard';
 import { GiftAnnounceGuard, isOfficialName } from './giftGuard';
+import { verifyGiftEventOnServer } from './serverRpc';
 export { ANNOUNCE_GLOBAL_PER_MINUTE, ANNOUNCE_SENDER_COOLDOWN_MS, GiftAnnounceGuard } from './giftGuard';
 
 /**
@@ -38,6 +39,14 @@ export interface GiftAnnouncement {
   /** Total em cristais (catálogo x qty), conferido no recebimento. */
   total?: number;
   roomCode: string;
+  /**
+   * Prova de sala aberta: só anuncia sala pública SEM senha (lote 1).
+   * Obrigatório e fail-closed — anúncio sem roomPublic:true (cliente
+   * antigo ou forjado) é descartado, porque anunciar sala privada/
+   * com senha vaza quem está onde e expõe o código clicável.
+   * Quem envia (RoomView) passa roomPublic: !room.isPrivate && !room.hasPassword.
+   */
+  roomPublic: true;
   at: number;
 }
 
@@ -80,6 +89,7 @@ export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAn
   if (!isBigGiftAnnouncement(giftId, qty)) return null;
   const roomCode = typeof m.roomCode === 'string' ? m.roomCode.trim().toUpperCase() : '';
   if (!/^[A-Z0-9]{4,8}$/.test(roomCode)) return null;
+  if (m.roomPublic !== true) return null;
   const at = typeof m.at === 'number' && Number.isFinite(m.at) ? m.at : 0;
   if (!at || now - at > 120_000 || at - now > 30_000) return null;
   const fromName = cleanText(m.fromName, 24);
@@ -100,6 +110,7 @@ export function sanitizeGiftAnnouncement(raw: unknown, now = Date.now()): GiftAn
     qty,
     total,
     roomCode,
+    roomPublic: true,
     at,
   };
 }
@@ -124,7 +135,24 @@ function ensureChannel() {
     channel.on('broadcast', { event: EVENT_NAME }, (msg) => {
       const ann = sanitizeGiftAnnouncement((msg as { payload?: unknown }).payload);
       if (!ann || !channelGuard.accept(ann)) return;
-      for (const fn of [...listeners]) fn(ann);
+      // Lote 6 (065, V19): balão só com evento provado — o id do
+      // anúncio é o event_id do gift_send_server. No servidor de
+      // hoje (sem gift_event_verify) é 'legacy' e o balão atual
+      // continua; no novo, anúncio forjado ou de cliente antigo sem
+      // prova não voa. O balão local de quem enviou não passa aqui
+      // (a prova dele é o débito confirmado).
+      void verifyGiftEventOnServer(ann.id, {
+        fromUid: ann.fromUid,
+        toUid: ann.toUid,
+        giftId: ann.giftId,
+        amount: ann.total ?? 0,
+        // Balão anuncia sala pública: a prova precisa ser dela.
+        roomCode: ann.roomCode,
+        roomCodeRequired: true,
+      }).then((verdict) => {
+        if (verdict === 'unproven') return;
+        for (const fn of [...listeners]) fn(ann);
+      });
     });
   }
   if (!subscribed) {

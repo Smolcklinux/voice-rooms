@@ -1,6 +1,9 @@
 import { KEYS, store } from './store';
 import { randomUid } from './types';
 import * as db from './db';
+import { recentDuplicateReport } from './baixosLogic';
+
+export { REPORT_COOLDOWN_MS, recentDuplicateReport } from './baixosLogic';
 
 /**
  * Denúncias (item 6 — o fluxo de envio já nasce aqui, no menu do perfil).
@@ -39,6 +42,11 @@ export interface Report {
   at: number;
   /** true quando a denúncia ainda não foi sincronizada com a nuvem. */
   pendingSync?: boolean;
+  /** Decisão do painel (migração 069): motivo, quem decidiu e punição. */
+  decisionReason?: string;
+  decidedBy?: string;
+  decidedAt?: number;
+  punishmentDays?: number;
 }
 
 export function loadReportsLocal(): Report[] {
@@ -76,6 +84,8 @@ export async function retryPendingReports(): Promise<void> {
 /**
  * Envia a denúncia. Devolve a denúncia salva e se ela chegou à nuvem
  * (false = guardada só neste aparelho; a Moderação ainda não a vê).
+ * `duplicate` = já havia denúncia igual nas últimas 24h; nada novo foi
+ * criado e a tela avisa em vez de fingir um envio novo.
  */
 export async function submitReport(input: {
   reporterUid: string;
@@ -84,7 +94,9 @@ export async function submitReport(input: {
   targetName: string;
   reason: ReportReason;
   details: string;
-}): Promise<{ report: Report; synced: boolean }> {
+}): Promise<{ report: Report; synced: boolean; duplicate?: boolean }> {
+  const duplicate = recentDuplicateReport(loadReportsLocal(), input);
+  if (duplicate) return { report: duplicate, synced: !duplicate.pendingSync, duplicate: true };
   // Primeiro tenta reenviar as pendentes antigas (a nuvem pode ter voltado).
   await retryPendingReports();
   const report: Report = {

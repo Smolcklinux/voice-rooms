@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import type { Contact } from '../lib/social';
@@ -57,6 +58,7 @@ export default function ProfileMenu({
   /** Chamado quando o apelido muda (para o perfil atualizar o nome exibido). */
   onRemarkChange?: () => void;
 }) {
+  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'menu-perfil');
   const [view, setView] = useState<View>('menu');
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
   const [nickname, setNickname] = useState(() => getRemark(contact.uid) ?? '');
@@ -71,37 +73,61 @@ export default function ProfileMenu({
   const saveNickname = async () => {
     if (savingNick) return;
     setSavingNick(true);
-    await setRemark(contact.uid, nickname, me.uid);
-    setSavingNick(false);
-    onRemarkChange?.();
-    setView('menu');
-    showNotice(nickname.trim() ? 'Apelido salvo' : 'Apelido removido');
+    try {
+      await setRemark(contact.uid, nickname, me.uid);
+      onRemarkChange?.();
+      setView('menu');
+      showNotice(nickname.trim() ? 'Apelido salvo' : 'Apelido removido');
+    } catch {
+      showNotice('Não consegui salvar o apelido agora. Tente de novo.');
+    } finally {
+      setSavingNick(false);
+    }
   };
 
   const removeNickname = async () => {
     if (savingNick) return;
     setSavingNick(true);
-    await setRemark(contact.uid, '', me.uid);
-    setNickname('');
-    setSavingNick(false);
-    onRemarkChange?.();
-    setView('menu');
-    showNotice('Apelido removido');
+    try {
+      await setRemark(contact.uid, '', me.uid);
+      setNickname('');
+      onRemarkChange?.();
+      setView('menu');
+      showNotice('Apelido removido');
+    } catch {
+      showNotice('Não consegui remover o apelido agora. Tente de novo.');
+    } finally {
+      setSavingNick(false);
+    }
   };
 
+  // Imunidade do UID 1 em nenhuma camada: bloquear/denunciar o dono
+  // nem aparece no menu (antes bloquear aparecia desativado e
+  // denunciar continuava clicável contra ele).
+  const isOwner = isAppOwner(contact.uid);
+
   const doBlock = async () => {
-    await blockUser(contact, me.uid);
-    setBlocked(true);
-    setView('menu');
-    onBlockChange?.(contact.uid);
-    onClose();
+    if (isOwner) return;
+    try {
+      await blockUser(contact, me.uid);
+      setBlocked(true);
+      setView('menu');
+      onBlockChange?.(contact.uid);
+      onClose();
+    } catch {
+      showNotice('Não consegui bloquear agora. Confira a internet e tente de novo.');
+    }
   };
 
   const doUnblock = async () => {
-    await unblockUser(contact.uid, me.uid);
-    setBlocked(false);
-    onBlockChange?.(contact.uid);
-    showNotice('Usuário desbloqueado');
+    try {
+      await unblockUser(contact.uid, me.uid);
+      setBlocked(false);
+      onBlockChange?.(contact.uid);
+      showNotice('Usuário desbloqueado');
+    } catch {
+      showNotice('Não consegui desbloquear agora. Confira a internet e tente de novo.');
+    }
   };
 
   const shareProfile = async () => {
@@ -125,7 +151,7 @@ export default function ProfileMenu({
             <h3 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">{display}</h3>
             <button
               onClick={onClose}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
               aria-label="Fechar menu"
             >
               <Icon name="close" size={18} />
@@ -205,7 +231,7 @@ export default function ProfileMenu({
               <button
                 onClick={() => setView('nickname')}
                 data-testid="profilemenu-nickname-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
                   <Icon name="edit" size={17} />
@@ -219,11 +245,11 @@ export default function ProfileMenu({
                   </span>
                 </span>
               </button>
-              {blocked ? (
+              {isOwner ? null : blocked ? (
                 <button
                   onClick={() => void doUnblock()}
                   data-testid="profilemenu-unblock-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
                     <Icon name="unlock" size={17} />
@@ -236,9 +262,8 @@ export default function ProfileMenu({
               ) : (
                 <button
                   onClick={() => setView('block-confirm')}
-                  disabled={isAppOwner(contact.uid)}
                   data-testid="profilemenu-block-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99] disabled:opacity-50"
+                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99] disabled:opacity-50"
                 >
                   <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-red-300/90">
                     <Icon name="shield" size={17} />
@@ -246,17 +271,16 @@ export default function ProfileMenu({
                   <span className="min-w-0 flex-1">
                     <span className="block text-sm font-medium text-red-300">Bloquear</span>
                     <span className="block text-xs text-faint/70">
-                      {isAppOwner(contact.uid)
-                        ? 'O dono do app não pode ser bloqueado'
-                        : 'Não ver mais os posts e mensagens dele'}
+                      Não ver mais os posts e mensagens dele
                     </span>
                   </span>
                 </button>
               )}
+              {!isOwner && (
               <button
                 onClick={() => setView('report')}
                 data-testid="profilemenu-report-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
                   <Icon name="flag" size={17} />
@@ -266,10 +290,11 @@ export default function ProfileMenu({
                   <span className="block text-xs text-faint/70">Spam, assédio ou conteúdo impróprio</span>
                 </span>
               </button>
+              )}
               <button
                 onClick={() => void shareProfile()}
                 data-testid="profilemenu-share-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
                   <Icon name="share" size={17} />
@@ -282,7 +307,7 @@ export default function ProfileMenu({
               <button
                 onClick={() => void copyUid()}
                 data-testid="profilemenu-copyuid-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
+                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
               >
                 <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
                   <Icon name="copy" size={17} />
@@ -303,7 +328,7 @@ export default function ProfileMenu({
         </div>
       </div>
 
-      {view === 'report' && (
+      {view === 'report' && !isOwner && (
         <ReportSheet
           targetUid={contact.uid}
           targetName={display}

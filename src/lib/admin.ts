@@ -9,8 +9,11 @@ import {
 import { findAccessory } from './accessories';
 import { addCrystals, ownAccessory } from './social';
 import { MAX_WALLET_BALANCE } from './economy';
-import { creditProvenSource } from './walletServer';
+import { creditProvenSource, recordProvenOwnedItem } from './walletServer';
 import { baseAdminPanelAccess, canonicalUid, isAppOwner, roleForUid, type AdminPanelAccess } from './staff';
+import { panelGrantExpiresAt } from './baixosLogic';
+
+export { panelGrantExpiresAt } from './baixosLogic';
 
 /**
  * Painel de administração (/pn) + banimento (migração 020).
@@ -263,12 +266,33 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
       // quando a entrega veio sem duração (null), dito explicitamente.
       const days = grant.durationDays;
       if (days != null && (!Number.isInteger(days) || days <= 0)) continue;
+      const expiresAt = panelGrantExpiresAt(grant);
+      if (expiresAt != null && expiresAt <= Date.now()) {
+        received.push(`${item.name} (prazo já tinha vencido antes do resgate)`);
+        continue;
+      }
       const applied =
-        days != null
-          ? ownAccessory('frame', grant.itemId, { expiresAt: Date.now() + days * 86_400_000 })
+        expiresAt != null
+          ? ownAccessory('frame', grant.itemId, { expiresAt })
           : ownAccessory('frame', grant.itemId, { permanent: true });
       if (!applied) continue;
-      received.push(`${item.name}${days != null ? ` (${days} dias)` : ' (permanente)'}`);
+      // Prova de entrega do painel (A3): sem ela, o merge com o
+      // servidor apagava a moldura da mochila e desequipa quem
+      // vestia, porque a posse do painel não tem linha em
+      // owned_items ainda.
+      recordProvenOwnedItem(
+        uid,
+        {
+          kind: 'frame',
+          itemId: grant.itemId,
+          expiresAt,
+          permanent: expiresAt == null,
+        },
+        'panel_grant',
+        grant.id,
+      );
+      const leftDays = expiresAt != null ? Math.max(1, Math.ceil((expiresAt - Date.now()) / 86_400_000)) : null;
+      received.push(`${item.name}${leftDays != null ? ` (${leftDays} ${leftDays === 1 ? 'dia restante' : 'dias restantes'})` : ' (permanente)'}`);
     }
   }
   return { labels: received, crystals };

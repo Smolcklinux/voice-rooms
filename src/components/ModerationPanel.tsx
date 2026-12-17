@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
@@ -32,6 +33,7 @@ type Filter = 'todas' | ReportStatus;
  * denunciado. Sem a migração, só aparecem as denúncias deste aparelho.
  */
 export default function ModerationPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
+  useBackClose(true, onClose, BACK_PRIORITY.screen, 'moderacao');
   // Painel retirado (migração 024): moderação de denúncias também para.
   const panelAccess = useAdminPanelAccess(me.uid);
   const [reports, setReports] = useState<Report[]>(() => loadReportsLocal());

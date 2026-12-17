@@ -1,3 +1,4 @@
+import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useMemo, useState } from 'react';
 import {
   GIFT_CATALOG,
@@ -16,6 +17,13 @@ import type { GiftDef } from '../lib/types';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Pet from './Pet';
 import CurrencyIcon from './CurrencyIcon';
+import {
+  GIFT_SEND_SLOW_NOTICE,
+  checkGiftRecipients,
+  giftSendFailureNotice,
+  normalizeGiftSendOutcome,
+  type GiftSendOutcome,
+} from '../lib/giftGuard';
 
 /**
  * Galeria de presentes Fallou (design aprovado do Gemini, 2026-12-14):
@@ -46,8 +54,12 @@ interface GiftShopSheetProps {
   selectedIds: string[];
   onToggleTarget: (peerId: string) => void;
   onSelectAllTargets: () => void;
-  /** Devolve true se enviou (false = saldo/banco recusou, nada debitado). */
-  onSend: (giftId: string, qty: number, fromBag: boolean, comboTap: boolean) => Promise<boolean>;
+  /**
+   * Devolve o resultado do envio: ok, ou falha definitiva, ou
+   * incerto (débito pode ter acontecido sem confirmação). Boolean
+   * antigo continua aceito (true = enviou, false = recusou).
+   */
+  onSend: (giftId: string, qty: number, fromBag: boolean, comboTap: boolean) => Promise<GiftSendOutcome>;
   onRecharge: () => void;
   onClose: () => void;
 }
@@ -101,6 +113,8 @@ export default function GiftShopSheet({
   const [qty, setQty] = useState(1);
   const [notice, setNotice] = useState('');
   const [sending, setSending] = useState(false);
+  // Enviando: voltar veta, igual ao X desabilitado durante o envio.
+  useBackClose(true, () => (sending ? false : onClose()), BACK_PRIORITY.sheet, 'loja-presentes');
   const [previewVideo, setPreviewVideo] = useState('');
   const [failedArt, setFailedArt] = useState<ReadonlySet<string>>(new Set());
   const markArtFailed = (id: string) =>
@@ -113,11 +127,14 @@ export default function GiftShopSheet({
   const fromBag = tab === 'mochila';
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
   const bagQty = gift ? (bag.find((b) => b.giftId === gift.id)?.qty ?? 0) : 0;
-  const recipients = Math.max(0, selectedIds.length);
+  // Quem saiu da sala com a loja aberta não recebe nem é cobrado:
+  // seleção com ausente barra o envio antes de qualquer débito.
+  const recipientCheck = checkGiftRecipients(selectedIds, stagePeers.map((p) => p.peerId));
+  const recipients = recipientCheck.presentIds.length;
   const locked = !!gift && !fromBag && isGiftLocked(gift, wealthLevel);
   const total = gift && !fromBag ? gift.price * qty * Math.max(1, recipients) : 0;
   const canSend =
-    !!gift && recipients > 0 && !locked && !sending &&
+    !!gift && recipientCheck.ok && !locked && !sending &&
     (fromBag ? bagQty >= recipients : crystals >= total);
 
   const shown = useMemo(() => {
@@ -162,6 +179,10 @@ export default function GiftShopSheet({
 
   const doSend = async () => {
     if (!gift || sending) return;
+    if (recipientCheck.missingIds.length > 0) {
+      setNotice('Alguém selecionado saiu da sala — nada foi debitado. Confira quem vai receber e tente de novo.');
+      return;
+    }
     if (recipients === 0) {
       setNotice('Escolha quem vai receber o presente.');
       return;
@@ -179,11 +200,16 @@ export default function GiftShopSheet({
       return;
     }
     setSending(true);
+    // Timeout NÃO abandona o envio: a trava continua até o servidor
+    // responder, com aviso honesto. Antes, aos 15s a loja dizia
+    // "nada foi debitado" e liberava reenvio enquanto o primeiro
+    // envio ainda podia debitar depois (A10).
+    const slowTimer = window.setTimeout(() => setNotice(GIFT_SEND_SLOW_NOTICE), 15000);
     try {
-      const ok = await Promise.race([
-        onSend(gift.id, fromBag ? 1 : qty, fromBag, false),
-        new Promise<boolean>((resolve) => window.setTimeout(() => resolve(false), 15000)),
-      ]);
+      const outcome = normalizeGiftSendOutcome(
+        await onSend(gift.id, fromBag ? 1 : qty, fromBag, false),
+      );
+      const ok = outcome.ok;
       if (ok) {
         setNotice('');
         // Gabriel (2026-12-15): enviou, a loja FECHA sozinha — sempre,
@@ -194,11 +220,12 @@ export default function GiftShopSheet({
         // só fechava tocando fora.
         onClose();
       } else {
-        setNotice('Não consegui enviar agora — nada foi debitado.');
+        setNotice(giftSendFailureNotice(outcome.uncertain, outcome.message));
       }
     } catch {
-      setNotice('Não consegui enviar agora — nada foi debitado.');
+      setNotice(giftSendFailureNotice(true));
     } finally {
+      window.clearTimeout(slowTimer);
       setSending(false);
     }
   };
@@ -209,15 +236,16 @@ export default function GiftShopSheet({
     // de presente grande, que continua só com o balão no topo.
     <div className="fixed inset-0 z-[66] flex items-end justify-center" role="dialog" aria-label="Galeria de presentes">
       {/* topo transparente: a sala continua visível; tocar fecha */}
-      <button className="absolute inset-x-0 top-0 h-[42dvh] cursor-default" onClick={onClose} aria-label="Fechar galeria" />
+      <button className="absolute inset-x-0 top-0 h-[42dvh] cursor-default" onClick={() => { if (!sending) onClose(); }} aria-label="Fechar galeria" />
       <div className="relative flex h-[58dvh] w-full max-w-md animate-pop-in flex-col rounded-t-[24px] bg-[#0d1220] shadow-[0_-10px_28px_rgba(0,0,0,0.5)] ring-1 ring-[var(--fallou-border)]">
         <div className="mx-auto mt-2 h-1.5 w-12 shrink-0 rounded-full bg-paper/25" aria-hidden="true" />
         <div className="flex shrink-0 items-center gap-2 px-4 pb-1 pt-1.5">
           <Pet size={30} />
           <h2 className="text-[17px] font-semibold text-paper">Presentes Fallou</h2>
           <button
-            onClick={onClose}
-            className="ml-auto flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            onClick={() => { if (!sending) onClose(); }}
+            disabled={sending}
+            className="ml-auto flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90 disabled:opacity-40"
             aria-label="Fechar"
           >
             <Icon name="close" size={16} />
@@ -376,7 +404,7 @@ export default function GiftShopSheet({
               <Pet size={72} />
               <p className="max-w-[260px] text-sm font-medium leading-relaxed text-mist">
                 {tab === 'mochila'
-                  ? 'Sua mochila está vazia. Presentes que você ganhar em eventos do app caem aqui — e enviar da mochila é de graça.'
+                  ? 'Sua mochila está vazia por enquanto — nenhum evento está entregando presentes nela agora. Quando houver, enviar da mochila é de graça.'
                   : 'Nenhum presente nesta aba ainda. O pet está preparando novidades.'}
               </p>
             </div>
@@ -449,6 +477,11 @@ export default function GiftShopSheet({
 
         {/* aviso fora da grade rolável: dentro dela, o motivo (saldo,
             trava, mochila) nascia abaixo da dobra e ninguém via */}
+        {!notice && recipientCheck.missingIds.length > 0 && (
+          <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-medium text-red-200 ring-1 ring-red-400/30" role="alert">
+            Alguém selecionado saiu da sala. Confira quem vai receber antes de enviar — nada foi debitado.
+          </p>
+        )}
         {notice && (
           <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-medium text-red-200 ring-1 ring-red-400/30">
             {notice}

@@ -2,7 +2,7 @@ import { getSupabase } from './supabase';
 import { addCrystals, expiryKey, loadAccessories, ownAccessory } from './social';
 import { cleanText, safeImageUrl } from './wireGuard';
 import { KEYS, store } from './store';
-import { creditProvenSource } from './walletServer';
+import { creditProvenSource, recordProvenOwnedItem, syncOwnedFromServer } from './walletServer';
 
 /**
  * Convide e Ganhe (Gabriel, 2026-12-14).
@@ -126,9 +126,20 @@ async function creditChestReward(uid: string, chest: InviteChest, starUntil: num
     const current =
       loadAccessories().expires?.[expiryKey(chest.item.category, chest.item.id)] ?? 0;
     const base = Math.max(Date.now(), current);
-    ownAccessory(chest.item.category, chest.item.id, {
-      expiresAt: base + chest.item.days * 86_400_000,
-    });
+    const expiresAt = base + chest.item.days * 86_400_000;
+    ownAccessory(chest.item.category, chest.item.id, { expiresAt });
+    // Prova de entrega: sem linha em owned_items ainda, o merge da
+    // mochila não apaga nem desequipa o item do baú (A3). A sync em
+    // seguida puxa a linha do servidor quando ela existir.
+    if (uid) {
+      recordProvenOwnedItem(
+        uid,
+        { kind: chest.item.category, itemId: chest.item.id, expiresAt, permanent: false },
+        'invite_chest',
+        String(chest.n),
+      );
+      await syncOwnedFromServer(uid);
+    }
   }
   if (chest.star && starUntil > 0) saveStarUntil(starUntil);
 }
@@ -244,6 +255,29 @@ export async function fetchInviteProgress(uid: string): Promise<InviteProgress> 
     const row = (Array.isArray(data) ? data[0] : data) as ProgressRow | null;
     const progress = toProgress(row, uid);
     if (!progress) return fallback;
+    // Baú de item já aberto e item ainda na mochila: registra a prova
+    // com a validade atual para o merge não apagar na próxima sync
+    // (quem já perdeu o item depende do backfill em owned_items no
+    // servidor — validade antiga não se inventa no cliente).
+    {
+      const accessories = loadAccessories();
+      for (const chest of INVITE_CHESTS) {
+        if (!chest.item || !progress.openedChests.includes(chest.n)) continue;
+        if (!(accessories.owned[chest.item.category] ?? []).includes(chest.item.id)) continue;
+        const expiresAt = accessories.expires?.[expiryKey(chest.item.category, chest.item.id)];
+        recordProvenOwnedItem(
+          uid,
+          {
+            kind: chest.item.category,
+            itemId: chest.item.id,
+            expiresAt: expiresAt ?? null,
+            permanent: expiresAt === undefined,
+          },
+          'invite_chest',
+          String(chest.n),
+        );
+      }
+    }
     // Recuperação: baú aberto no servidor com intenção pendente neste
     // aparelho e crédito ainda não marcado = credita agora, uma vez.
     const journal = loadJournal(uid);

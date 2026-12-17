@@ -10,6 +10,9 @@
  * a folha de convite oferece copiar o link da sala (comportamento antigo).
  */
 import { getSupabase, uniqueChannelTopic } from './supabase';
+import { isRoomInviteFresh, ROOM_INVITE_TTL_MS } from './baixosLogic';
+
+export { isRoomInviteFresh, ROOM_INVITE_TTL_MS } from './baixosLogic';
 
 export interface RoomInvite {
   id: string;
@@ -97,15 +100,17 @@ export async function listPendingRoomInvites(toUid: string): Promise<RoomInvite[
   const sb = getSupabase();
   if (!sb) return [];
   try {
+    const since = new Date(Date.now() - ROOM_INVITE_TTL_MS).toISOString();
     const { data, error } = await sb
       .from('room_invites')
       .select('*')
       .eq('to_uid', Number(toUid))
       .eq('status', 'pending')
+      .gte('created_at', since)
       .order('created_at', { ascending: false })
       .limit(10);
     if (error || !data) return [];
-    return (data as RoomInviteRow[]).map(toInvite);
+    return (data as RoomInviteRow[]).map(toInvite).filter((i) => isRoomInviteFresh(i.createdAt));
   } catch {
     return [];
   }
@@ -140,7 +145,7 @@ export function subscribeRoomInvites(toUid: string, onInvite: (invite: RoomInvit
         { event: 'INSERT', schema: 'public', table: 'room_invites', filter: `to_uid=eq.${Number(toUid)}` },
         (payload) => {
           const row = payload.new as RoomInviteRow | undefined;
-          if (!row || row.status !== 'pending') return;
+          if (!row || row.status !== 'pending' || !isRoomInviteFresh(row.created_at)) return;
           onInvite(toInvite(row));
         },
       )

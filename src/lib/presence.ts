@@ -37,8 +37,8 @@ export function isOnline(lastSeenAt: number | null | undefined, now = Date.now()
 /**
  * Texto do "visto por último", estilo WhatsApp/Telegram, em português.
  * - até 2 min: "online"
- * - até 60 min: "online há X min"
- * - mesmo dia: "online há X h"
+ * - até 60 min: "visto há X min"
+ * - mesmo dia: "visto há X h"
  * - dia anterior: "ontem"
  * - antes disso: a data "dd/mm"
  * Sem registro: "" (a UI não mostra nada).
@@ -51,7 +51,7 @@ export function formatLastSeen(
   const diff = now - lastSeenAt;
   if (diff <= ONLINE_WINDOW_MS) return 'online';
   const minutes = Math.floor(diff / 60_000);
-  if (minutes < 60) return `online há ${Math.max(1, minutes)} min`;
+  if (minutes < 60) return `visto há ${Math.max(1, minutes)} min`;
   const seen = new Date(lastSeenAt);
   const today = new Date(now);
   const sameDay =
@@ -60,7 +60,7 @@ export function formatLastSeen(
     seen.getDate() === today.getDate();
   if (sameDay) {
     const hours = Math.floor(diff / 3_600_000);
-    return `online há ${Math.max(1, hours)} h`;
+    return `visto há ${Math.max(1, hours)} h`;
   }
   const yesterday = new Date(today);
   yesterday.setDate(today.getDate() - 1);
