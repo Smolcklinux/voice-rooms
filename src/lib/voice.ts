@@ -8,6 +8,7 @@ import { canModerateTarget, type RoomAuthority } from './roomModeration';
 import { isAppOwner } from './staff';
 import { sanitizeRemoteFrameForUid } from './accessories';
 import { GiftComboAggregator, GiftWireGuard, safeDisplayName, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction, sanitizeCustomMessage } from './wireGuard';
+import { verifyGiftEventOnServer } from './serverRpc';
 
 export interface PeerState {
   meta: PeerMeta;
@@ -97,7 +98,7 @@ export function uidFromRoomPeerId(roomCode: string, peerId: string): string | nu
   const prefix = `fallou-${roomCode}-`;
   if (!peerId.startsWith(prefix)) return null;
   const rest = peerId.slice(prefix.length);
-  const m = rest.match(/^([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/);
+  const m = rest.match(/^([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/);
   return m ? m[1] : null;
 }
 
@@ -793,22 +794,43 @@ export class VoiceEngine {
         // mostra um a um; o excedente pago é agregado num evento
         // somado (contabilizado já, exibido junto); replay e abuso
         // absurdo caem no GiftWireGuard.
-        const decision = this.giftGuard.accept(clean.id, fromId);
+        const decision = this.giftGuard.accept(clean.id, fromId, Date.now(), clean.serverEventId);
         if (decision.action === 'duplicate' || decision.action === 'drop') break;
-        if (decision.action === 'aggregate') {
-          this.applyGift(clean, false);
-          this.giftAggregator.add(clean);
-          if (this.giftFlushTimer === null) {
-            this.giftFlushTimer = window.setTimeout(() => {
-              this.giftFlushTimer = null;
-              for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
-              this.emit();
-            }, 800);
+        // Lote 6 (065, V19): cena/PK/rank só com evento que o servidor
+        // confirma (gift_event_verify). No servidor de hoje (RPC
+        // ausente) é 'legacy' e o fluxo atual continua; no servidor
+        // novo, presente forjado no fio — ou de cliente antigo sem
+        // prova — não toca cena nem pontua.
+        const senderUid = this.peers.get(fromId)?.meta.uid ?? '';
+        const targetUid =
+          typeof targetId === 'string'
+            ? (this.peers.get(targetId)?.meta.uid ?? '')
+            : '';
+        void verifyGiftEventOnServer(clean.serverEventId, {
+          fromUid: senderUid,
+          toUid: targetUid,
+          giftId: clean.giftId,
+          amount: clean.price * (clean.qty ?? 1),
+          // Prova de outra sala não toca cena/PK aqui; sala
+          // privada devolve room_code null e continua valendo.
+          roomCode: this.roomCode,
+        }).then((verdict) => {
+          if (verdict === 'unproven') return;
+          if (decision.action === 'aggregate') {
+            this.applyGift(clean, false);
+            this.giftAggregator.add(clean);
+            if (this.giftFlushTimer === null) {
+              this.giftFlushTimer = window.setTimeout(() => {
+                this.giftFlushTimer = null;
+                for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
+                this.emit();
+              }, 800);
+            }
+            return;
           }
-          break;
-        }
-        this.applyGift(clean);
-        this.cb.onGift(clean);
+          this.applyGift(clean);
+          this.cb.onGift(clean);
+        });
         break;
       }
       case 'reaction': {
@@ -956,8 +978,13 @@ export class VoiceEngine {
         break;
       }
       case 'seat-invite-reply': {
-        // Só o host recebe a resposta do convidado, dita por ele mesmo.
-        if ((!this.isHost && !this.adminUids.has(this.profile.uid)) || fromId !== msg.peerId) break;
+        // Quem convidou recebe a resposta — dono, admin nomeado ou
+        // UID 1 (caça-bugs B12: a resposta é broadcast e só moderador
+        // processa; antes o UID 1 convidando nunca recebia, porque
+        // ele não é host nem entra na lista de admins). Só vale dita
+        // pelo próprio convidado; o SeatStore confere se o convite
+        // era meu antes de mexer em qualquer estado.
+        if (!this.iCanModerate || fromId !== msg.peerId) break;
         this.cb.onSeatInvite?.({ kind: 'invite-reply', peerId: msg.peerId, accepted: msg.accepted });
         break;
       }

@@ -21,7 +21,14 @@ export interface LiveKitToken {
   canPublish?: boolean;
 }
 
-export type TokenFailureReason = 'not-configured' | 'invalid' | 'unauthorized' | 'blocked' | 'network' | 'error';
+export type TokenFailureReason =
+  | 'not-configured'
+  | 'invalid'
+  | 'unauthorized'
+  | 'blocked'
+  | 'password-required'
+  | 'network'
+  | 'error';
 
 export interface TokenResult {
   ok: boolean;
@@ -62,7 +69,11 @@ async function supabaseAccessToken(): Promise<string | undefined> {
 export async function fetchLiveKitToken(roomCode: string, profile: Profile): Promise<TokenResult> {
   const cacheKey = `${roomCode}:${profile.uid}`;
   const cached = cache.get(cacheKey);
-  if (cached && Date.now() - cached.fetchedAt < (cached.token.expiresIn - 300) * 1000) {
+  // Cache curto (máx. 10 min, V09): reentrar/reconectar depois disso
+  // pede token novo e o servidor reconfere senha, bloqueio e ban —
+  // token velho não atravessa troca de senha/expulsão por ~55 min.
+  const cacheTtlMs = Math.min(Math.max(0, cached?.token.expiresIn ?? 0) - 300, 600) * 1000;
+  if (cached && cacheTtlMs > 0 && Date.now() - cached.fetchedAt < cacheTtlMs) {
     return { ok: true, token: cached.token };
   }
   let res: Response;
@@ -105,6 +116,19 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
       return { ok: false, reason: 'unauthorized' };
     }
     if (reason === 'usuário bloqueado nesta sala' || reason === 'conta suspensa') {
+      cache.delete(cacheKey);
+      return { ok: false, reason: 'blocked' };
+    }
+    // Recusa de senha é TERMINAL (V27): nunca vira erro transitório
+    // nem fallback PeerJS — sala com senha sem passe não abre voz.
+    if (reason === 'sala protegida por senha' || (res.status === 403 && /senha/.test(reason))) {
+      cache.delete(cacheKey);
+      return { ok: false, reason: 'password-required' };
+    }
+    // Qualquer outro 403 também é recusa do servidor, não falha
+    // transitória: cair para PeerJS furaria a decisão dele.
+    if (res.status === 403) {
+      cache.delete(cacheKey);
       return { ok: false, reason: 'blocked' };
     }
     return { ok: false, reason: 'error' };
@@ -153,7 +177,12 @@ export async function requestStagePermission(
   }
 }
 
-/** Esquece o token em cache (ao sair da sala). */
+/** Esquece o token em cache (ao sair da sala). A chave do cache é
+ * `sala:uid` — apagar só `sala` nunca limpava nada (V09): apaga
+ * todas as entradas da sala, de qualquer UID neste aparelho. */
 export function clearLiveKitToken(roomCode: string): void {
-  cache.delete(roomCode);
+  const prefix = `${roomCode}:`;
+  for (const key of [...cache.keys()]) {
+    if (key.startsWith(prefix)) cache.delete(key);
+  }
 }

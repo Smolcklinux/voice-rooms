@@ -1,0 +1,260 @@
+/* Teste do pet (refinado 89/100 aprovado p/ melhorar, 2026-12-16).
+   Estrutura quieta, momento alto: abertura e revelação são a cena;
+   pergunta é leitura rápida. Paleta real do app, sem laranja dominando.
+   Movimento reduzido: tudo aparece direto, sem flutuar nem raiada. */
+
+.tp-root {
+  position: relative;
+  min-height: 100%;
+  overflow: hidden;
+  background:
+    radial-gradient(420px 240px at 50% -90px, rgba(99, 60, 200, 0.34), transparent 70%),
+    radial-gradient(1.5px 1.5px at 12% 18%, rgba(190, 205, 235, 0.5), transparent 60%),
+    radial-gradient(1px 1px at 84% 12%, rgba(190, 205, 235, 0.45), transparent 60%),
+    radial-gradient(1.5px 1.5px at 68% 34%, rgba(190, 205, 235, 0.35), transparent 60%),
+    radial-gradient(1px 1px at 26% 52%, rgba(190, 205, 235, 0.4), transparent 60%),
+    radial-gradient(1.5px 1.5px at 92% 58%, rgba(190, 205, 235, 0.3), transparent 60%),
+    radial-gradient(1px 1px at 8% 76%, rgba(190, 205, 235, 0.35), transparent 60%),
+    radial-gradient(1.5px 1.5px at 54% 88%, rgba(190, 205, 235, 0.3), transparent 60%),
+    #0b0e14;
+}
+
+.tp-music {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  background: #181e30;
+  border: 1px solid #2a3248;
+  color: #22d3ee;
+  flex: none;
+}
+.tp-music:active { transform: scale(0.94); }
+.tp-music[aria-pressed='false'] { color: #788294; }
+.tp-music[aria-pressed='false'] .tp-music-slash { opacity: 1; }
+.tp-music-slash {
+  opacity: 0;
+  position: absolute;
+  width: 26px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: #f45a5a;
+  transform: rotate(-45deg);
+  pointer-events: none;
+}
+
+.tp-back {
+  width: 44px;
+  height: 44px;
+  border-radius: 9999px;
+  display: grid;
+  place-items: center;
+  color: #eef1f6;
+  flex: none;
+}
+.tp-back:active { transform: scale(0.94); }
+.tp-back:disabled { opacity: 0.4; }
+
+@keyframes tp-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-7px); }
+}
+.tp-arc-pet {
+  position: absolute;
+  width: 76px;
+  height: 76px;
+  margin: -38px 0 0 -38px;
+  border-radius: 9999px;
+  background: #161c2c;
+  border: 1px solid #2a3248;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  animation: tp-float 3.6s ease-in-out infinite;
+}
+.tp-arc-pet img { width: 76px; height: 76px; object-fit: cover; border-radius: 9999px; }
+
+.tp-cta {
+  width: 100%;
+  min-height: 56px;
+  border-radius: 9999px;
+  background: #8b5cf6;
+  color: #fff;
+  font-size: 16px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+.tp-cta:active { transform: scale(0.98); }
+.tp-cta:disabled { opacity: 0.6; }
+
+.tp-ghost {
+  width: 100%;
+  min-height: 52px;
+  border-radius: 9999px;
+  background: #141926;
+  border: 1px solid #2a3248;
+  color: #eef1f6;
+  font-size: 15px;
+  font-weight: 600;
+}
+.tp-ghost:active { transform: scale(0.98); }
+
+.tp-card {
+  background: #141926;
+  border: 1px solid #2a3248;
+  border-radius: 20px;
+  padding: 14px 16px;
+}
+.tp-card-chest { background: #122a34; border-color: #1e5a69; }
+
+.tp-option {
+  width: 100%;
+  min-height: 64px;
+  border-radius: 18px;
+  background: #141926;
+  border: 1px solid #2a3248;
+  color: #eef1f6;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.1s ease;
+}
+.tp-option:active { transform: scale(0.985); }
+.tp-option.tp-selected {
+  background: #2b2054;
+  border-color: #8b5cf6;
+  border-width: 2px;
+  padding: 11px 15px;
+}
+.tp-wave { display: flex; align-items: center; gap: 3px; flex: none; }
+.tp-wave i {
+  width: 3.5px;
+  border-radius: 2px;
+  background: #6e7a96;
+  display: block;
+}
+.tp-selected .tp-wave i { background: #22d3ee; }
+.tp-check {
+  margin-left: auto;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 9999px;
+  background: #22d3ee;
+  color: #08141c;
+  display: grid;
+  place-items: center;
+}
+
+.tp-mini-pet {
+  width: 42px;
+  height: 42px;
+  border-radius: 9999px;
+  background: #161c2c;
+  border: 1px solid #2a3248;
+  display: grid;
+  place-items: center;
+}
+.tp-mini-pet { overflow: hidden; }
+.tp-mini-pet img { width: 42px; height: 42px; object-fit: cover; border-radius: 9999px; }
+
+@keyframes tp-rise {
+  from { opacity: 0; transform: translateY(22px) scale(0.94); }
+  to { opacity: 1; transform: none; }
+}
+.tp-rise { animation: tp-rise 0.7s ease-out both; }
+.tp-rise-1 { animation-delay: 0.12s; }
+.tp-rise-2 { animation-delay: 0.24s; }
+.tp-rise-3 { animation-delay: 0.36s; }
+
+@keyframes tp-rays-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.tp-rays {
+  position: absolute;
+  inset: -34px;
+  border-radius: 9999px;
+  background: repeating-conic-gradient(
+    from 0deg,
+    rgba(139, 92, 246, 0.20) 0deg 7deg,
+    transparent 7deg 24deg
+  );
+  -webkit-mask-image: radial-gradient(circle, transparent 34%, #000 46%, transparent 72%);
+  mask-image: radial-gradient(circle, transparent 34%, #000 46%, transparent 72%);
+  animation: tp-rays-spin 46s linear infinite;
+  pointer-events: none;
+}
+
+@keyframes tp-star-pop {
+  0% { transform: scale(0.4); }
+  60% { transform: scale(1.5); }
+  100% { transform: scale(1); }
+}
+.tp-star-lit { animation: tp-star-pop 0.45s ease-out both; transform-origin: center; transform-box: fill-box; }
+
+@keyframes tp-sparkle {
+  0% { opacity: 0; transform: translateY(6px) scale(0.5); }
+  40% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-26px) scale(1.1); }
+}
+.tp-sparkle {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  pointer-events: none;
+  animation: tp-sparkle 1.8s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-arc-pet, .tp-rise, .tp-rays, .tp-star-lit, .tp-sparkle {
+    animation: none !important;
+  }
+  .tp-sparkle { display: none; }
+}
+
+/* Refinado 2 (91/100): discos da abertura, grade de opções, baú. */
+.tp-disc {
+  width: 92px;
+  height: 92px;
+  margin: 0 auto;
+  border-radius: 9999px;
+  border: 1px solid #2a3248;
+  display: grid;
+  place-items: center;
+  animation: tp-float 3.6s ease-in-out infinite;
+}
+.tp-disc img { width: 78px; height: 78px; object-fit: contain; }
+
+.tp-option-grid {
+  min-height: 104px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 10px;
+  position: relative;
+}
+.tp-option-grid .tp-check { position: absolute; top: 10px; right: 10px; margin: 0; }
+.tp-option-phrase { min-height: 62px; }
+.tp-dim { opacity: 0.45; }
+
+@keyframes tp-chest-pulse {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.035); }
+}
+.tp-chest { animation: tp-chest-pulse 2.2s ease-in-out infinite; }
+.tp-chest:active { transform: scale(0.97); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tp-disc, .tp-chest { animation: none !important; }
+}

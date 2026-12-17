@@ -1,25 +1,29 @@
 /**
  * Baú de boas-vindas (Gabriel, 2026-12-15; regra apertada em
- * 2026-12-16): SÓ para pessoa nova, SOMENTE na primeira entrada depois
- * do cadastro e do teste do pet — 1.000 cristais + moldura pintada do
- * pet, permanente. Conta que já existia nunca vê o baú; fechar sem
- * resgatar resolve e ele não volta nas próximas entradas.
+ * 2026-12-16): SÓ para pessoa nova, depois do cadastro e do teste do
+ * pet — 1.000 cristais + moldura pintada do pet, permanente. Conta que
+ * já existia nunca vê o baú. Recarregar/fechar o app com o baú aberto
+ * sem resgatar NÃO perde a recompensa: ele reaparece na próxima
+ * entrada. Só some após o resgate ou a dispensa de propósito
+ * ("Fechar sem resgatar" confirmado).
  *
- * A marca 'pending' nasce em UM lugar só: a conclusão do cadastro
- * (AuthScreen). Entrar de novo nunca marca pendente — era isso que
- * fazia o baú reaparecer para conta antiga (UID 1 do Gabriel) e o
- * resgate falhar: a RPC exige sessão verificada e a entrada restaurada
- * do aparelho nem sempre tem sessão do Supabase viva.
+ * A marca 'pending' nasce na conclusão do cadastro (AuthScreen).
+ * Quem confirma o e-mail pelo link ou nasce pelo Google não passava
+ * por lá e nunca via o baú (B2): a reconciliação reconhece também
+ * conta local recém-nascida (até 7 dias, mesmo limite do servidor
+ * na 056) sem marca nenhuma. Conta antiga, UID 1 e estado já
+ * resolvido/resgatado nunca reabrem.
  */
 import type { PetId } from './personality';
 import { addCrystals, loadAccessories, ownAccessory, saveAccessories } from './social';
 import { getSupabase } from './supabase';
-import { creditProvenSource } from './walletServer';
+import { creditProvenSource, isWalletServerMode, recordProvenOwnedItem } from './walletServer';
+import { KEYS, store } from './store';
 
 export { WELCOME_CRYSTALS } from './welcomeClaim';
 import {
   WELCOME_CRYSTALS,
-  decideWelcomeChestOpen,
+  decideWelcomeBirthOpen,
   decideWelcomeClaim,
   welcomeChestCanClaim,
   welcomeChestCloseState,
@@ -66,13 +70,34 @@ function readLegacy(uid: string): string | null {
  * isto (AuthScreen) — entrar numa conta existente nunca chama.
  * Não reabre baú visto, resgatado ou resolvido.
  */
-export function markWelcomeChestPending(uid: string): void {
-  if (readState(uid) !== null) return;
+export function markWelcomeChestPending(uid: string): boolean {
+  if (uid === '1') return false; // UID 1 nunca vê baú (regra do Gabriel)
+  if (readState(uid) !== null) return false;
   if (readLegacy(uid) === 'claimed') {
     writeState(uid, 'claimed');
-    return;
+    return false;
   }
-  writeState(uid, 'pending');
+  return writeState(uid, 'pending');
+}
+
+/**
+ * Nascimento confirmado por quem concluiu o cadastro (na hora, link
+ * de e-mail ou Google): marca pendente uma vez só. Conta restaurada
+ * (isNewAccount=false) nunca marca.
+ */
+export function markWelcomeChestPendingForNewAccount(uid: string, isNewAccount: boolean): boolean {
+  if (!isNewAccount) return false;
+  return markWelcomeChestPending(uid);
+}
+
+/** Quando a conta local nasceu neste aparelho (null = não sabe). */
+function accountCreatedAt(uid: string): number | null {
+  const accounts = store.getJson<{ uid?: unknown; createdAt?: unknown }[]>(KEYS.accounts, []);
+  if (!Array.isArray(accounts)) return null;
+  const found = accounts.find((a) => a && String(a.uid) === uid);
+  return typeof found?.createdAt === 'number' && Number.isFinite(found.createdAt)
+    ? found.createdAt
+    : null;
 }
 
 export function welcomeChestPending(uid: string): boolean {
@@ -92,14 +117,21 @@ function dismissOnServer(): void {
 
 /**
  * Decide se o baú abre nesta entrada e já deixa a marca certa:
- * - cadastro novo pendente: abre e marca 'seen' (primeira e única vez;
- *   fechar sem resgatar resolve no fechamento).
+ * - cadastro novo pendente ou visto sem resgatar/dispensar: abre e
+ *   marca 'seen' — 'seen' NÃO resolve; recarregar sem resgatar faz o
+ *   baú reaparecer. Só o resgate ('claimed') ou a dispensa explícita
+ *   ('resolved', em closeWelcomeChest) encerram.
  * - pendente antigo (v1, conta que já existia): resolve em silêncio,
  *   registra a dispensa no servidor sem creditar e NÃO abre, sem erro.
  * - qualquer outro estado: não abre.
  */
 export function reconcileWelcomeChest(uid: string): boolean {
-  const action = decideWelcomeChestOpen(readState(uid), readLegacy(uid));
+  const action = decideWelcomeBirthOpen({
+    uid,
+    state: readState(uid),
+    legacy: readLegacy(uid),
+    accountCreatedAt: accountCreatedAt(uid),
+  });
   if (action === 'show') {
     writeState(uid, 'seen');
     return true;
@@ -135,10 +167,16 @@ function localClaimed(uid: string): boolean {
 /** Credita a recompensa neste aparelho. Só chamar com a marca local
  * já gravada. Com a carteira no servidor (054) os 1.000 entram lá;
  * local só credita no fallback sem a migração/sessão. */
-function creditWelcomeReward(petId: PetId, crystalsLocal = true): void {
+function creditWelcomeReward(uid: string, petId: PetId, crystalsLocal = true): void {
   if (crystalsLocal) addCrystals(WELCOME_CRYSTALS, 'Baú de boas-vindas');
   const frameId = welcomeFrameId(petId);
   ownAccessory('frame', frameId, { permanent: true }); // baú: permanente explícito
+  recordProvenOwnedItem(
+    uid,
+    { kind: 'frame', itemId: frameId, expiresAt: null, permanent: true },
+    'welcome',
+    petId,
+  );
   const s = loadAccessories();
   saveAccessories({ ...s, equipped: { ...s.equipped, frame: frameId } });
 }
@@ -151,7 +189,7 @@ export function claimWelcomeChest(uid: string, petId: PetId): boolean {
   // Grava o resgate ANTES de creditar e confere a gravação: se não
   // salvar, não credita (senão reabrir pagaria de novo).
   if (!writeState(uid, 'claimed-local')) return false;
-  creditWelcomeReward(petId);
+  creditWelcomeReward(uid, petId);
   return true;
 }
 
@@ -172,6 +210,22 @@ function rpcMissing(message: string): boolean {
 /** Erro de sessão/permissão: entrada restaurada do aparelho sem sessão
  * verificada viva. Não é erro para a pessoa: resgata local e registra
  * no servidor na próxima entrada com sessão. */
+let lastClaimOutcome: { uid: string; outcome: WelcomeClaimOutcome; at: number } | null = null;
+
+/**
+ * Último resultado de resgate neste aparelho. A tela do baú lê isto
+ * para não comemorar 'already' como recebido mesmo quando quem monta
+ * a tela só repassa sucesso/fracasso (B9).
+ */
+export function consumeLastWelcomeClaimOutcome(uid?: string): WelcomeClaimOutcome | null {
+  if (!lastClaimOutcome) return null;
+  if (uid && lastClaimOutcome.uid !== uid) return null;
+  if (Date.now() - lastClaimOutcome.at > 60_000) return null;
+  const outcome = lastClaimOutcome.outcome;
+  lastClaimOutcome = null;
+  return outcome;
+}
+
 function sessionMissing(message: string): boolean {
   return /sessão verificada|permission denied|not authenticated|jwt|42501/i.test(message);
 }
@@ -181,12 +235,15 @@ function sessionMissing(message: string): boolean {
  * marca uma vez por conta em qualquer aparelho.
  * - Servidor diz "agora": credita uma vez (carteira do servidor).
  * - Servidor diz "já foi"/dispensado/conta antiga: nada credita de novo.
- * - RPC ainda não existe ou sessão não verificada: resgate local
- *   honesto ('claimed-local'), registrado depois sem pagar de novo.
+ * - RPC ainda não existe ou sessão não verificada E a carteira do
+ *   servidor nunca foi vista: resgate local honesto
+ *   ('claimed-local'), registrado depois sem pagar de novo. Com a
+ *   carteira do servidor conhecida, crédito local seria fantasma
+ *   (some na sincronização): devolve 'failed' para tentar com sessão.
  * - Erro de rede: nada credita e devolve 'failed' para tentar de novo
  *   ainda nesta primeira entrada.
  */
-export async function claimWelcomeChestOnServer(
+async function claimWelcomeChestOnServerOnce(
   uid: string,
   petId: PetId,
 ): Promise<WelcomeClaimOutcome> {
@@ -201,6 +258,7 @@ export async function claimWelcomeChestOnServer(
       const message = error.message ?? '';
       if (rpcMissing(message) || sessionMissing(message)) {
         if (alreadyLocal) return 'already';
+        if (isWalletServerMode(uid)) return 'failed';
         return claimWelcomeChest(uid, petId) ? 'local' : 'failed';
       }
       return 'failed';
@@ -222,11 +280,20 @@ export async function claimWelcomeChestOnServer(
     // 'local' = sem a 054, credita no aparelho. 'failed' = servidor
     // tem a marca do baú e a sync credita depois; nada local para
     // não pagar duas vezes.
-    creditWelcomeReward(petId, credit.status === 'local');
+    creditWelcomeReward(uid, petId, credit.status === 'local');
     return 'claimed';
   } catch {
     return 'failed';
   }
+}
+
+export async function claimWelcomeChestOnServer(
+  uid: string,
+  petId: PetId,
+): Promise<WelcomeClaimOutcome> {
+  const outcome = await claimWelcomeChestOnServerOnce(uid, petId);
+  lastClaimOutcome = { uid, outcome, at: Date.now() };
+  return outcome;
 }
 
 /**

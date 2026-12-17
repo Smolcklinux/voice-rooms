@@ -4,6 +4,11 @@ import './index.css'
 import './molduras-animadas.css'
 import App from './App.tsx'
 import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
+import { installBackStack } from './lib/backStack.ts'
+
+// Pilha única do voltar (backStack.ts): liga já na abertura para
+// recarregar em cima da sentinela/entrada morta não deixar voltar morto.
+installBackStack()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

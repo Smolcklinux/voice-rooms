@@ -152,8 +152,13 @@ class FallouVoiceSdk implements VoiceSdk {
     if (this.destroyed || gen !== this.generation) return;
     await this.seats.start();
     if (this.destroyed || gen !== this.generation) return;
+    // Sala com senha + visitante: PeerJS nunca é fallback (V27) —
+    // nem por cota, nem por falha transitória. Só o token do
+    // servidor (que confere o passe) abre a voz. Dono/UID 1 livres.
+    const passwordLocked =
+      this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1';
     // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
-    if (!quotaExhausted()) {
+    if (!quotaExhausted() || passwordLocked) {
       const result = await this.tryLiveKit(gen);
       if (result === 'connected' || result === 'aborted') return;
       if (result === 'auth-error') return;
@@ -165,6 +170,12 @@ class FallouVoiceSdk implements VoiceSdk {
           ? 'O modo de voz principal não está configurado — usando o modo compatível. Quem estiver no modo principal pode não te ouvir.'
           : 'Não consegui ligar o modo de voz principal — usando o modo compatível por enquanto. Vou tentar voltar sozinho; quem estiver no modo principal pode não te ouvir até lá.',
       );
+      if (passwordLocked) {
+        this.opts.cb.onError(
+          'Não consegui ligar a voz desta sala protegida por senha agora. Confira a internet, saia e entre de novo digitando a senha.',
+        );
+        return;
+      }
       await this.startPeerJs(gen);
       if (result === 'transient') this.scheduleFallbackRetry(gen);
       return;
@@ -215,6 +226,14 @@ class FallouVoiceSdk implements VoiceSdk {
           // ignora
         }
         if (this.destroyed || gen !== this.generation) return 'aborted';
+        if (reason === 'password-required') {
+          // Terminal (V27): sem passe de senha não há voz nem
+          // fallback PeerJS — o portão de senha é o caminho.
+          this.opts.cb.onError(
+            'Esta sala é protegida por senha. Saia e entre de novo digitando a senha de 4 dígitos do dono da sala.',
+          );
+          return 'auth-error';
+        }
         if (reason === 'invalid' || reason === 'unauthorized' || reason === 'blocked') {
           this.opts.cb.onError(
             'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',

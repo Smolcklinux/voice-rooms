@@ -1,0 +1,48 @@
+/* Casa dos Momentos (frente Momentos, 2026-12-16) — CSS próprio,
+   sem tocar em index.css. Estrutura quieta, momento alto: pet,
+   presença e reação têm cor/movimento; navegação e cartão, não. */
+
+.mom-owner-foil {
+  background: linear-gradient(135deg, #f59e0b, #ec4899 45%, #06b6d4 80%, #8b5cf6);
+}
+.mom-owner-strip {
+  background: linear-gradient(90deg, rgba(245,158,11,.22), rgba(236,72,153,.16), rgba(6,182,212,.16));
+  border: 1px solid rgba(245,158,11,.45);
+  color: #fde68a;
+}
+.mom-presence {
+  background: rgba(6,182,212,.13);
+  border: 1px solid rgba(6,182,212,.4);
+}
+.mom-presence-dot {
+  background: #10b981;
+  box-shadow: 0 0 0 3px rgba(16,185,129,.25);
+  animation: mom-pulse 2s ease-in-out infinite;
+}
+@keyframes mom-pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(16,185,129,.35); }
+  50% { box-shadow: 0 0 0 5px rgba(16,185,129,.08); }
+}
+
+/* Reação que voa: pet sobe e some, leve (transform/opacity só). */
+.mom-fly {
+  position: absolute;
+  pointer-events: none;
+  z-index: 30;
+  animation: mom-fly-up 1.15s ease-out forwards;
+  will-change: transform, opacity;
+}
+@keyframes mom-fly-up {
+  0% { transform: translateY(0) scale(.7) rotate(-6deg); opacity: 0; }
+  18% { opacity: 1; }
+  100% { transform: translateY(-120px) scale(1.15) rotate(8deg); opacity: 0; }
+}
+
+.mom-grid-thumb { aspect-ratio: 3 / 4; }
+.mom-no-scrollbar { scrollbar-width: none; }
+.mom-no-scrollbar::-webkit-scrollbar { display: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  .mom-fly { animation: none; opacity: 0; }
+  .mom-presence-dot { animation: none; }
+}

@@ -12,7 +12,7 @@ export const GENDER_OPTIONS: { value: Gender; label: string }[] = [
 ];
 
 export interface Profile {
-  /** UID numérico único da conta: 8 dígitos a partir de 10000000 (1–50 reservados p/ admins). */
+  /** UID numérico único da conta: comum a partir de 100000 (1–50 reservados p/ admins). */
   uid: string;
   name: string;
   avatar: string; // inicial do nome (1 letra), exibida no selo colorido
@@ -194,6 +194,10 @@ export interface GiftEvent {
   /** Total em cristais (preço do catálogo x qty). Quem recebe confere
    * contra o catálogo; divergência = evento descartado (lote 3). */
   total?: number;
+  /** Evento provado do gift_send_server (065). Quem recebe confere
+   * com gift_event_verify antes de cena/PK; ausente = cliente antigo
+   * ou servidor sem a RPC (caminho de hoje). */
+  serverEventId?: string;
 }
 
 export type WireMessage =
@@ -253,6 +257,12 @@ export interface PkState {
    * menor é ignorado, então a autoridade antiga não volta a pontuar). */
   authorityUid?: string;
   authorityEpoch?: number;
+  /** PK nascido no servidor (073): placar/janela/vencedor vêm do
+   * room_pk_score derivado do gifts_log; scoreA/scoreB/contributors/
+   * finished/winner deste estado são só exibição do último placar do
+   * servidor — valor vindo pelo fio nunca é aceito como verdade.
+   * Ausente = PK local antigo (servidor sem a 073). */
+  serverPkId?: string;
 }
 
 /** Cinema sincronizado: posição é a do instante updatedAt (relógio do controlador). */
@@ -272,7 +282,7 @@ export type RoomCustomMessage =
   | { kind: 'room-admins'; uids: string[] }
   | { kind: 'seat-count'; count: number }
   | { kind: 'youtube'; videoId: string; title: string; startedAt: number }
-  | { kind: 'wheel'; names: string[]; winner: string }
+  | { kind: 'wheel'; names: string[]; winner: string; spinId: string }
   | { kind: 'bullet'; text: string; name: string }
   | { kind: 'seat-theme'; theme: string }
   | { kind: 'cinema'; on: boolean }

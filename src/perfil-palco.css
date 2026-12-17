@@ -1,0 +1,144 @@
+/* Perfil Palco do Pet (frente Perfil, aprovado por Gabriel em
+   2026-12-16): palco com o pet oficial grande como marca, foto real
+   preenchendo com a moldura em volta sem cobrir o rosto, hierarquia
+   do servidor em faixa textual contida (o selo único novo ainda vem
+   da frente do selo/Gemini — nenhum escudo genérico novo aqui).
+   Estrutura quieta, momento alto: o palco é o momento; cartões,
+   chips e listas abaixo são calmos. Paleta real do app. */
+
+.perfil-palco {
+  position: relative;
+  overflow: hidden;
+  border-radius: 24px;
+  background:
+    radial-gradient(120% 90% at 78% 0%, rgba(139, 92, 246, 0.34), transparent 55%),
+    radial-gradient(90% 80% at 12% 100%, rgba(6, 182, 212, 0.16), transparent 55%),
+    linear-gradient(160deg, #1a2133 0%, #0b0e14 72%);
+  box-shadow: inset 0 0 0 1px rgba(238, 241, 246, 0.1);
+}
+/* Luz de voz no chão do palco. */
+.perfil-palco::after {
+  content: '';
+  position: absolute;
+  left: 8%;
+  right: 8%;
+  bottom: 10px;
+  height: 26px;
+  border-radius: 999px;
+  background: radial-gradient(50% 100% at 50% 50%, rgba(6, 182, 212, 0.28), transparent 70%);
+  pointer-events: none;
+}
+.perfil-palco-dono {
+  background:
+    radial-gradient(120% 90% at 78% 0%, rgba(124, 58, 237, 0.42), transparent 55%),
+    radial-gradient(90% 80% at 12% 100%, rgba(224, 169, 62, 0.18), transparent 55%),
+    linear-gradient(160deg, #211a33 0%, #0b0e14 72%);
+  box-shadow:
+    inset 0 0 0 1px rgba(224, 169, 62, 0.45),
+    0 0 24px rgba(124, 58, 237, 0.25);
+}
+.perfil-palco-capa {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(18px) brightness(0.5);
+  transform: scale(1.15);
+}
+.perfil-palco-veu {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(11, 14, 20, 0.25), rgba(11, 14, 20, 0.72));
+  pointer-events: none;
+}
+
+/* Faixa do dono contida: violeta → dourado escuro, texto dourado
+   claro. Zero laranja chapado (recusa registrada de Gabriel). */
+.perfil-faixa-dono {
+  background: linear-gradient(90deg, #3b1470 0%, #5b21b6 45%, #4a2f0b 100%);
+  color: #f2d492;
+  box-shadow:
+    inset 0 0 0 1px rgba(224, 169, 62, 0.55),
+    0 6px 18px rgba(0, 0, 0, 0.35);
+}
+.perfil-faixa-super {
+  background: linear-gradient(90deg, #2e1065 0%, #5b21b6 100%);
+  color: #ede9fe;
+  box-shadow: inset 0 0 0 1px rgba(167, 139, 250, 0.5);
+}
+
+.perfil-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 30px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(238, 241, 246, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(238, 241, 246, 0.14);
+  font-size: 12px;
+  font-weight: 600;
+  color: #b8c1d1;
+  white-space: nowrap;
+}
+
+.perfil-cartao {
+  border-radius: 20px;
+  background: #131924;
+  box-shadow: inset 0 0 0 1px rgba(238, 241, 246, 0.09);
+}
+
+.perfil-presenca-ponto {
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+.perfil-presenca-online {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.22);
+}
+.perfil-presenca-sala {
+  background: #06b6d4;
+  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.22);
+}
+.perfil-presenca-dono {
+  background: #e0a93e;
+  box-shadow: 0 0 0 3px rgba(224, 169, 62, 0.25);
+}
+.perfil-presenca-off {
+  background: #64748b;
+}
+
+.perfil-nivel-barra {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(238, 241, 246, 0.1);
+  overflow: hidden;
+}
+.perfil-nivel-preenchimento {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #8b5cf6, #06b6d4);
+  transition: width 0.5s ease;
+}
+
+/* Banido/oculto: tudo cinza, só Voltar (Cartão Quieto). */
+.perfil-banido {
+  filter: grayscale(1);
+  opacity: 0.75;
+}
+
+/* Respiro final de rolagem: família/momentos nunca ficam cortados
+   atrás da navegação inferior. */
+.perfil-rolagem {
+  padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+  scroll-padding-bottom: calc(9rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .perfil-nivel-preenchimento {
+    transition: none;
+  }
+}

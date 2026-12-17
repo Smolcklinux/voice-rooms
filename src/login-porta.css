@@ -1,0 +1,57 @@
+/* Login Porta da Casa (refinado 3 aprovado por Gabriel, 2026-12-16):
+   balão de pensamento do pet anfitrião + porta. Chuva dos 6 pets já
+   vem do RegistrationShell (.pet-rain). Só transform/opacity. */
+.porta-balloon {
+  position: relative;
+  min-height: 44px;
+  border-radius: 20px;
+  padding: 12px 16px;
+  text-align: left;
+  color: #241b3a;
+  background: linear-gradient(160deg, #f1ebff, #ddd0ff);
+  border: 1px solid rgba(139, 92, 246, 0.55);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  animation: porta-balloon-in 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) 0.45s both,
+    porta-balloon-float 1.6s ease-in-out 1.1s 2;
+}
+.porta-balloon::after {
+  content: '';
+  position: absolute;
+  left: 26px;
+  bottom: -16px;
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: #e6dcff;
+  border: 1px solid rgba(139, 92, 246, 0.55);
+  box-shadow: -14px 14px 0 -4px #e6dcff;
+}
+.porta-balloon:focus-visible {
+  outline: 3px solid #06b6d4;
+  outline-offset: 3px;
+}
+.porta-balloon-skipped {
+  animation: none;
+  opacity: 0.92;
+}
+@keyframes porta-balloon-in {
+  0% { transform: translateY(14px) scale(0.8); opacity: 0; }
+  100% { transform: translateY(0) scale(1); opacity: 1; }
+}
+@keyframes porta-balloon-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-5px); }
+}
+.porta-host {
+  animation: porta-host-float 4s ease-in-out infinite;
+}
+@keyframes porta-host-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .porta-balloon,
+  .porta-host {
+    animation: none;
+  }
+}

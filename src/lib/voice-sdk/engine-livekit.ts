@@ -664,7 +664,7 @@ export class LiveKitEngine implements MediaEngine {
         if (!clean) break;
         // Combo rápido não some (lote 3): excedente pago é agregado
         // num evento somado; replay/abuso caem no GiftWireGuard.
-        const decision = this.giftGuard.accept(clean.id, sender.identity);
+        const decision = this.giftGuard.accept(clean.id, sender.identity, Date.now(), clean.serverEventId);
         if (decision.action === 'duplicate' || decision.action === 'drop') break;
         if (decision.action === 'aggregate') {
           this.applyGift(clean, false);

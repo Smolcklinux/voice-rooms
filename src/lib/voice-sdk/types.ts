@@ -161,6 +161,9 @@ export interface VoiceSdkOptions {
   roomDbId?: string;
   /** UID do host da sala (para o motor LiveKit marcar o trono/coroa). */
   hostUid?: string;
+  /** Sala protegida por senha: visitante sem passe nunca cai para
+   * PeerJS (V27) — RoomView passa room.hasPassword aqui. */
+  hasPassword?: boolean;
   profile: Profile;
   isHost: boolean;
   cb: SdkCallbacks;

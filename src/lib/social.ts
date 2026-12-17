@@ -1,6 +1,6 @@
 import { KEYS, store } from './store';
 import { randomUid, type Gender, type Language } from './types';
-import { findAccessory, LEVEL_FRAME_DAYS, petItemsByIds, sanitizeFrameForUid } from './accessories';
+import { bubbleTransitionExpiry, findAccessory, isNeverExpiringBubble, isTimedCategory, LEVEL_TIMED_DAYS, petItemsByIds, sanitizeFrameForUid } from './accessories';
 import * as db from './db';
 import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
@@ -244,6 +244,7 @@ export function isFriend(uid: string): boolean {
 
 /** Segue alguém: registra local na hora e espelha no Supabase quando configurado. */
 export async function followUser(c: Contact, myUid: string): Promise<void> {
+  if (isFollowing(c.uid)) return; // já segue: sem push repetido (S16)
   const clean = recordContact(c) ?? c;
   const s = loadFollows();
   // Seguir de novo apaga a lápide do unfollow anterior.
@@ -685,6 +686,11 @@ export function mergeMomentComments(a: MomentComment[], b: MomentComment[]): Mom
 
 /** Feed: posts da nuvem (quando configurado) + posts locais, mais recentes primeiro. Posts de quem eu bloqueei não aparecem. */
 export async function listMoments(myUid: string, limit = 100): Promise<MomentPost[]> {
+  return (await listMomentsResult(myUid, limit)).posts;
+}
+
+/** Feed + honestidade de rede: cloudOk=false distingue falha de "nenhum momento" (S11). */
+export async function listMomentsResult(myUid: string, limit = 100): Promise<{ posts: MomentPost[]; cloudOk: boolean }> {
   const local = loadMomentsLocal();
   const cloud = await db.listMomentsOnCloud(myUid, limit);
   // Posts removidos pela staff (soft-delete, migração 020) somem do feed
@@ -724,7 +730,7 @@ export async function listMoments(myUid: string, limit = 100): Promise<MomentPos
       ),
     });
   }
-  return [...map.values()].sort((a, b) => b.at - a.at);
+  return { posts: [...map.values()].sort((a, b) => b.at - a.at), cloudOk: cloud !== null || !db.isSupabaseConfigured() };
 }
 
 export async function createMoment(
@@ -732,6 +738,9 @@ export async function createMoment(
   text: string,
   imageUrl?: string,
 ): Promise<MomentPost> {
+  // Momento só-foto com upload falho NÃO vira post vazio (S6): sem texto
+  // de verdade e sem imagem, recusa — a tela avisa e mantém a foto.
+  if (!text.trim() && !imageUrl) throw new Error('momento-vazio');
   const post: MomentPost = {
     id: `local-${randomUid()}`,
     uid: author.uid,
@@ -1250,8 +1259,9 @@ export interface AccessoriesState {
   /** Estúdio do Pet: itens vestidos no pet ao mesmo tempo (um por lugar
    * do corpo). `equipped.pet` guarda o primeiro, por compatibilidade. */
   petEquipped?: string[];
-  /** Validade por item (`categoria:id` -> época em ms). Sem entrada = permanente.
-   * Molduras sempre têm validade, exceto a Fallou Oficial do UID 1. */
+  /** Validade por item (`categoria:id` -> época em ms). Sem entrada =
+   * permanente (exceções: Oficial do UID 1, Constelação do baú, painel
+   * sem prazo, bolha padrão e categorias sem prazo). */
   expires?: Record<string, number>;
 }
 
@@ -1273,9 +1283,9 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
     if (expires[key] > now) continue;
     const [category, id] = key.split(':');
     if (!category || !id) continue;
-    // Moldura e entrada expiradas FICAM na mochila (check-up lote 3):
-    // só desequipa e pode ser renovada com ouro. O resto vencido sai.
-    if (category !== 'frame' && category !== 'entry') {
+    // Moldura, entrada e bolha expiradas FICAM na mochila: só
+    // desequipa e pode ser renovada com ouro. O resto vencido sai.
+    if (!isTimedCategory(category)) {
       const list = owned[category] ?? [];
       if (list.includes(id)) {
         owned[category] = list.filter((x) => x !== id);
@@ -1287,10 +1297,10 @@ export function pruneAccessories(s: AccessoriesState, now = Date.now()): Accesso
     if (equipped[category] === id) {
       delete equipped[category];
       changed = true;
-      // A moldura expirada some também para os outros: a nuvem guarda a
-      // moldura vestida (profiles.equipped_frame), e o App limpa lá na
-      // próxima abertura quando vê esta marca.
-      if (category === 'frame') {
+      // O item expirado some também para os outros: a nuvem guarda
+      // moldura/bolha vestidas (profiles.equipped_*), e o App limpa
+      // lá na próxima abertura quando vê esta marca.
+      if (category === 'frame' || category === 'bubble') {
         try {
           localStorage.setItem('fallou.frames.prunedEquipped.v1', '1');
         } catch {
@@ -1377,7 +1387,7 @@ export function toggleEquip(category: string, id: string): AccessoriesState {
     const item = findAccessory(category, id);
     const uid = loadSessionProfile()?.uid;
     const expired =
-      (category === 'frame' || category === 'entry') &&
+      isTimedCategory(category) &&
       s.expires?.[expiryKey(category, id)] !== undefined &&
       s.expires[expiryKey(category, id)] <= Date.now();
     const canWear =
@@ -1470,10 +1480,39 @@ export function collectLevelItem(category: string, id: string, level: number): b
   if (!item || item.unlock.type !== 'level') return false;
   if (level < item.unlock.level) return false;
   if (isOwned(category, id)) return false;
-  // Moldura de nível tem prazo; o resto coletado é permanente explícito.
-  return category === 'frame'
-    ? ownAccessory(category, id, { expiresAt: Date.now() + LEVEL_FRAME_DAYS * 86_400_000 })
+  // Moldura e bolha de nível têm prazo de 7 dias (renovável com
+  // ouros); o resto coletado é permanente explícito. Quem já tinha
+  // bolha de nível permanente cai na transição de 31 dias, não aqui:
+  // collectLevelItem recusa quem já tem (isOwned acima).
+  return isTimedCategory(category)
+    ? ownAccessory(category, id, { expiresAt: Date.now() + LEVEL_TIMED_DAYS * 86_400_000 })
     : ownAccessory(category, id, { permanent: true });
+}
+
+/** Transição da bolha com prazo (Gabriel, 2026-12-16, Opção B):
+ * bolha de loja/nível que estava permanente neste aparelho (sem
+ * validade) vira 31 dias sem custo a partir de agora — ninguém perde
+ * de repente o que já tinha pago/coletado, e a data aparece na
+ * mochila. A bolha padrão nunca expira. Idempotente: bolha que já
+ * tem validade (inclusive vencida) não é tocada, então não renova
+ * sozinha a cada abertura. No servidor, a mesma transição é a
+ * migração 071 sobre owned_items; posse de loja sem prova no
+ * servidor continua saindo no merge (regra 055), sem virar posse
+ * nova por esta função. Retorna os ids convertidos. */
+export function migrateLegacyBubbleOwnership(now = Date.now()): string[] {
+  const s = loadAccessories();
+  const expires = { ...(s.expires ?? {}) };
+  const converted: string[] = [];
+  for (const id of s.owned['bubble'] ?? []) {
+    const item = findAccessory('bubble', id);
+    if (!item || isNeverExpiringBubble(item)) continue;
+    if (item.unlock.type !== 'shop' && item.unlock.type !== 'level') continue;
+    if (expires[expiryKey('bubble', id)] !== undefined) continue;
+    expires[expiryKey('bubble', id)] = bubbleTransitionExpiry(now);
+    converted.push(id);
+  }
+  if (converted.length) saveAccessories({ ...s, expires });
+  return converted;
 }
 
 /** Migração única: remove TODAS as molduras de todo mundo, exceto a
@@ -1681,7 +1720,7 @@ function deliverDm(uid: string, msg: DmMessage, myUid: string): Promise<boolean>
     });
 }
 
-const DM_UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+const DM_UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{5,})$/;
 
 /** DM só para pessoa de verdade: nada de vazio, auto-DM, UID 0
  * (Fallou Oficial não recebe DM comum por esta porta), UID inválido
@@ -1756,6 +1795,29 @@ export function isPetStickerText(text: string): boolean {
   return /^\[pet-sticker:(astuto|carismatico|apaixonado|energetico|misterioso|ousado)\]$/.test(text.trim());
 }
 
+/** Aplica read_at numa DM minha já guardada e avisa a conversa aberta (S4). */
+export function applyDmReadReceipt(otherUid: string, msgId: string, readAt: number): boolean {
+  const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
+  const msg = (all[otherUid] ?? []).find((m) => m.id === msgId);
+  if (!msg || msg.readAt) return false;
+  msg.readAt = readAt;
+  msg.status = 'sent';
+  store.setJson(KEYS.dmThreads, all);
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid: otherUid } }));
+  }
+  return true;
+}
+
+// db.ts assina UPDATE de read_at e anuncia aqui (sem ciclo de import):
+// o tick azul atualiza com a conversa aberta, sem reabrir (S4).
+if (typeof window !== 'undefined') {
+  window.addEventListener('fallou:dm-read', (e: Event) => {
+    const d = (e as CustomEvent<{ otherUid?: string; id?: string; readAt?: number }>).detail;
+    if (d?.otherUid && d.id && d.readAt) applyDmReadReceipt(d.otherUid, d.id, d.readAt);
+  });
+}
+
 /** DM que chegou da nuvem (Realtime): guarda no espelho local e avisa a tela. */
 export function receiveDm(uid: string, msg: DmMessage): void {
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
@@ -1763,6 +1825,17 @@ export function receiveDm(uid: string, msg: DmMessage): void {
   if (list.some((m) => m.id === msg.id)) return;
   all[uid] = [...list, msg].slice(-200);
   store.setJson(KEYS.dmThreads, all);
+  // DM de desconhecido não some da lista (S15): registra contato na hora
+  // (nome provisório pelo UID) e troca pelo perfil real quando chegar.
+  if (uid !== '0' && !getContact(uid) && !isBlocked(uid)) {
+    recordContact({ uid, name: `UID ${uid}`, color: '#8b5cf6' });
+    void getUserProfile(uid).then((p) => {
+      if (p) {
+        recordCloudContact(p);
+        window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
+      }
+    }).catch(() => undefined);
+  }
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('fallou:dm-updated', { detail: { uid } }));
   }
@@ -1871,7 +1944,12 @@ export async function deleteAllMyDMs(uid: string): Promise<boolean> {
   // continuam visíveis e quem chama pode avisar. Sem nuvem
   // configurada, a exclusão local é a exclusão de verdade.
   const cloudOk = await db.deleteAllDirectMessagesOnCloud(uid);
-  if (!cloudOk) return false;
+  if (!cloudOk) {
+    // Erro visível (S5): anuncia para a tela mostrar toast e manter o
+    // modal — nunca fechar como se tivesse excluído.
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('fallou:dm-delete-failed', { detail: { uid: 'all' } }));
+    return false;
+  }
   // Local: threads de DM zeradas + não lidas de DM zeradas. O canal
   // oficial (thread do UID 0, Fallou Oficial) fica — excluir conversas
   // apaga DMs com pessoas, não os avisos do app.
@@ -1905,7 +1983,10 @@ export async function deleteDmWith(uid: string, otherUid: string): Promise<boole
   // Nuvem primeiro, conferindo o resultado: recusa da nuvem mantém a
   // thread local (nada de fingir que excluiu e a conversa voltar).
   const cloudOk = await db.deleteDirectMessagesOnCloud(uid, otherUid);
-  if (!cloudOk) return false;
+  if (!cloudOk) {
+    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('fallou:dm-delete-failed', { detail: { uid: otherUid } }));
+    return false;
+  }
   // Local: só a thread com esse contato + a não lida dela.
   const all = store.getJson<Record<string, DmMessage[]>>(KEYS.dmThreads, {});
   delete all[otherUid];

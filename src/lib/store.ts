@@ -165,7 +165,7 @@ const SCOPED_KEYS = new Set<string>([
 ]);
 
 const LEGACY_OWNER_KEY = 'fallou.localDataOwner.v1';
-const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{5,})$/;
 
 function sessionUid(): string | null {
   try {

@@ -1,6 +1,7 @@
 import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
 import { isRoomStateSenderAuthorized, type RoomAuthority } from './roomModeration';
+import { appCloudinaryCloudName } from './cloudinary';
 import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type GiftEvent, type PeerMeta, type PkState, type RoomCustomMessage } from './types';
 import { GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, isOfficialName, safeDisplayName } from './giftGuard';
 export { GiftComboAggregator, GiftWireGuard, GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, GIFT_HARD_CAP_PER_WINDOW, GIFT_RATE_WINDOW_MS, GIFT_VISUAL_BUDGET, isOfficialName, safeDisplayName } from './giftGuard';
@@ -30,7 +31,7 @@ export { GiftComboAggregator, GiftWireGuard, GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_M
  * inventado aqui: nenhum servidor novo neste lote.
  */
 
-const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/;
+const UID_RE = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{5,})$/;
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ANIMATED_EMOJI_IDS = new Set([
   '2764', '1f44d', '1f602', '1f62d', '1f621',
@@ -56,30 +57,55 @@ export function safeColor(raw: unknown, fallback = '#8b5cf6'): string {
   return typeof raw === 'string' && COLOR_RE.test(raw.trim()) ? raw.trim() : fallback;
 }
 
-/** Imagem só dos hosts esperados (Cloudinary do app / foto do Google). */
-export function safeImageUrl(raw: unknown): string | undefined {
+/**
+ * URL de mídia só da cloud DO APP (V32): host res.cloudinary.com não
+ * basta — outra cloud com `fetch` para terceiro virava proxy/pixel
+ * de rastreio e `.svg` entrava fora da moderação. Exige caminho
+ * /<cloud-do-app>/(image|video)/upload/..., sem segmento `fetch`,
+ * sem extensão .svg/.svgz, sem credencial nem porta estranha.
+ * Foto do Google: só *.googleusercontent.com, também sem .svg.
+ */
+function safeCloudinaryUrl(raw: unknown, kinds: string[]): string | undefined {
   if (typeof raw !== 'string' || raw.length > 500) return undefined;
   try {
     const u = new URL(raw);
-    if (u.protocol !== 'https:') return undefined;
-    const host = u.hostname.toLowerCase();
-    if (host === 'res.cloudinary.com' || host.endsWith('.googleusercontent.com')) return u.toString();
-    return undefined;
+    if (u.protocol !== 'https:' || u.username || u.password) return undefined;
+    if (u.port && u.port !== '443') return undefined;
+    if (u.hostname.toLowerCase() !== 'res.cloudinary.com') return undefined;
+    const segments = u.pathname.split('/').filter(Boolean).map((x) => {
+      try { return decodeURIComponent(x).toLowerCase(); } catch { return x.toLowerCase(); }
+    });
+    if (segments[0] !== appCloudinaryCloudName().toLowerCase()) return undefined;
+    if (!kinds.includes(segments[1] ?? '') || segments[2] !== 'upload') return undefined;
+    if (segments.some((x) => x === 'fetch' || x.startsWith('fetch:'))) return undefined;
+    const last = segments[segments.length - 1] ?? '';
+    if (/\.svgz?$/.test(last)) return undefined;
+    return u.toString();
   } catch {
     return undefined;
   }
 }
 
-/** Áudio de mensagem de voz: só Cloudinary (onde o app grava). */
-export function safeAudioUrl(raw: unknown): string | undefined {
+export function safeImageUrl(raw: unknown): string | undefined {
+  const cloud = safeCloudinaryUrl(raw, ['image', 'video']);
+  if (cloud) return cloud;
   if (typeof raw !== 'string' || raw.length > 500) return undefined;
   try {
     const u = new URL(raw);
-    if (u.protocol !== 'https:' || u.hostname.toLowerCase() !== 'res.cloudinary.com') return undefined;
+    if (u.protocol !== 'https:' || u.username || u.password) return undefined;
+    if (u.port && u.port !== '443') return undefined;
+    const host = u.hostname.toLowerCase();
+    if (host !== 'googleusercontent.com' && !host.endsWith('.googleusercontent.com')) return undefined;
+    if (/\.svgz?$/i.test(u.pathname)) return undefined;
     return u.toString();
   } catch {
     return undefined;
   }
+}
+
+/** Áudio de mensagem de voz: só a cloud do app (onde o app grava). */
+export function safeAudioUrl(raw: unknown): string | undefined {
+  return safeCloudinaryUrl(raw, ['video']);
 }
 
 function accessoryId(category: string, raw: unknown): string | undefined {
@@ -249,6 +275,15 @@ export function sanitizeGiftEvent(
     at,
     qty,
     total,
+    // Prova do servidor (065) só viaja se for UUID de verdade; a
+    // conferência é do gift_event_verify em quem recebe (voice.ts).
+    serverEventId:
+      typeof e.serverEventId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
+        e.serverEventId,
+      )
+        ? e.serverEventId
+        : undefined,
   };
 }
 
@@ -337,6 +372,13 @@ function sanitizePkState(raw: unknown): PkState | null {
     winner,
     authorityUid: isValidUid(m.authorityUid) ? m.authorityUid : undefined,
     authorityEpoch: boundedInt(m.authorityEpoch, 0, 1000) ?? 0,
+    // PK do servidor (073): só o id viaja como referência; placar e
+    // vencedor são buscados no room_pk_score, nunca aceitos do fio.
+    serverPkId:
+      typeof m.serverPkId === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(m.serverPkId)
+        ? m.serverPkId
+        : undefined,
   };
 }
 
@@ -422,8 +464,12 @@ export function sanitizeCustomMessage(
       // forjado vira "Usuário" — e só vale se estiver na lista da
       // roleta (resultado inventado fora da lista cai).
       const winner = isOfficialName(m.winner) ? 'Usuário' : cleanText(m.winner, 20);
-      return names.length > 0 && winner && names.includes(winner)
-        ? { kind: 'wheel', names, winner }
+      // spinId do servidor (072): sem ele nao ha prova do sorteio e
+      // a roleta nao abre — vencedor escolhido no aparelho nao vale.
+      const spinId = typeof m.spinId === 'string'
+        && /^[0-9a-fA-F-]{36}$/.test(m.spinId) ? m.spinId : null;
+      return names.length > 0 && winner && names.includes(winner) && spinId
+        ? { kind: 'wheel', names, winner, spinId }
         : null;
     }
     case 'bullet': {
