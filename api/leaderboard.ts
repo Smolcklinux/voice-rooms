@@ -1,133 +1,103 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { GIFT_CATALOG } from '../src/lib/gifts';
+import {
+  bearerToken,
+  clientIp,
+  rateLimited,
+  requireActor,
+} from './_server';
 
-// Registro leve de presentes enviados, em memória por instância serverless.
-// O ranking autoritativo da sala vive nos peers (cada cliente soma os
-// eventos de presente recebidos via PeerJS em tempo real); esta rota apenas
-// registra os eventos para telemetria/placar global enquanto a instância
-// estiver quente.
-//
-// Endurecimento (migração 019): antes o chamador mandava qualquer preço
-// e qualquer giftId, então qualquer um inflava o placar global. Agora o
-// giftId precisa existir no catálogo e o preço usado é o do catálogo
-// (o preço mandado pelo chamador é ignorado); o código da sala precisa
-// ter o formato do app e há limite de 30 registros por minuto por IP.
-const GIFT_PRICES = new Map(GIFT_CATALOG.map((g) => [g.id, g.price]));
+// Placar de presentes a partir do banco (Lote 6 — V30).
+// - POST exige sessão e prova de presente gravado: giftLogId de
+//   gifts_log pertencente ao ator (ou presente recente dele).
+//   Nome/preço saem do banco, nunca do corpo. Sem memória forjável.
+// - GET exige sessão e agrega gifts_log das últimas 24h só de
+//   salas públicas sem senha.
+// - Banco indisponível: erro fechado.
 
-const ROOM_CODE_RE = /^[A-Z0-9]{6}$/;
-
-/** Limite de uso por IP (memória da instância, best-effort). */
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const RATE_LIMIT_MAX = 10;
-const rateLimitHits = new Map<string, number[]>();
-
-function cleanName(raw: unknown): string {
-  const clean = String(raw ?? '')
-    .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, ' ')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 20);
-  return clean || 'Alguém';
-}
-
-function rateLimited(ip: string): boolean {
-  const now = Date.now();
-  if (rateLimitHits.size > 5000) {
-    for (const [key, times] of rateLimitHits) {
-      if (times.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) rateLimitHits.delete(key);
-    }
-    while (rateLimitHits.size > 5000) {
-      const oldest = rateLimitHits.keys().next().value as string | undefined;
-      if (!oldest) break;
-      rateLimitHits.delete(oldest);
-    }
-  }
-  const hits = (rateLimitHits.get(ip) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (hits.length >= RATE_LIMIT_MAX) {
-    rateLimitHits.set(ip, hits);
-    return true;
-  }
-  hits.push(now);
-  rateLimitHits.set(ip, hits);
-  return false;
-}
-
-function clientIp(req: VercelRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  const first = Array.isArray(forwarded) ? forwarded[0] : (forwarded ?? '').split(',')[0];
-  return (first ?? '').trim() || req.socket?.remoteAddress || 'unknown';
-}
-interface GiftRecord {
-  roomCode: string;
-  giftId: string;
-  fromName: string;
-  toName: string;
-  price: number;
-  at: number;
-}
-
-const records: GiftRecord[] = [];
-
-export default function handler(req: VercelRequest, res: VercelResponse) {
-  // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).
+export default async function handler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  if (req.method === 'OPTIONS') { res.status(204).end(); return; }
+  if (rateLimited(`leaderboard-ip:${clientIp(req)}`, 60, 60_000)) {
+    res.status(429).json({ error: 'muitas tentativas, tente de novo em um minuto' });
+    return;
+  }
+  // Token só no corpo (POST) ou Authorization: Bearer — nunca em
+  // query string (vaza em log/histórico, B7).
+  const accessToken =
+    (req.body as { accessToken?: unknown } | null)?.accessToken ??
+    bearerToken(req);
+  const auth = await requireActor(accessToken);
+  if (!auth.ok) {
+    res.status(auth.status).json({ ok: false, code: auth.code, error: auth.error });
+    return;
+  }
+  const { actor, admin } = auth;
 
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
+  if (req.method === 'POST') {
+    const body = (req.body ?? {}) as { giftLogId?: unknown };
+    let query = admin.from('gifts_log')
+      .select('id,from_uid,to_uid,gift_id,amount,created_at')
+      .eq('from_uid', actor.uid)
+      .gt('created_at', new Date(Date.now() - 10 * 60_000).toISOString())
+      .order('created_at', { ascending: false }).limit(1);
+    if (typeof body.giftLogId === 'string') {
+      query = query.eq('id', body.giftLogId);
+    }
+    const { data, error } = await query;
+    if (error || !Array.isArray(data) || data.length === 0) {
+      res.status(403).json({
+        ok: false, code: 'gift_unproven',
+        error: 'Presente sem prova no servidor.',
+      });
+      return;
+    }
+    res.status(201).json({ ok: true, giftLogId: data[0].id });
     return;
   }
 
   if (req.method === 'GET') {
-    // Placar em memória expira em 24h (não acumula forja antiga).
-    const cutoff = Date.now() - 24 * 60 * 60 * 1000;
-    while (records.length > 0 && records[0].at < cutoff) records.shift();
-    const totals = new Map<string, { toName: string; total: number; count: number }>();
-    for (const r of records) {
-      const cur = totals.get(r.toName) ?? { toName: r.toName, total: 0, count: 0 };
-      cur.total += r.price;
+    const since = new Date(Date.now() - 24 * 3600_000).toISOString();
+    const { data: publicRooms, error: roomsError } = await admin
+      .from('rooms').select('id')
+      .eq('is_public', true).eq('has_password', false);
+    if (roomsError || !Array.isArray(publicRooms)) {
+      res.status(503).json({ ok: false, code: 'lookup_failed', error: 'Não consegui montar o placar agora.' });
+      return;
+    }
+    const roomIds = publicRooms.map((r) => (r as { id: string }).id);
+    if (roomIds.length === 0) {
+      res.status(200).json({ leaderboard: [], totalGifts: 0 });
+      return;
+    }
+    const { data: gifts, error } = await admin.from('gifts_log')
+      .select('to_uid,amount')
+      .in('room_id', roomIds).gt('created_at', since).limit(5000);
+    if (error || !Array.isArray(gifts)) {
+      res.status(503).json({ ok: false, code: 'lookup_failed', error: 'Não consegui montar o placar agora.' });
+      return;
+    }
+    const totals = new Map<number, { total: number; count: number }>();
+    for (const g of gifts as { to_uid: number; amount: number }[]) {
+      const cur = totals.get(g.to_uid) ?? { total: 0, count: 0 };
+      cur.total += g.amount;
       cur.count += 1;
-      totals.set(r.toName, cur);
+      totals.set(g.to_uid, cur);
     }
-    res.status(200).json({
-      leaderboard: [...totals.values()].sort((a, b) => b.total - a.total).slice(0, 20),
-      totalGifts: records.length,
-    });
-    return;
-  }
-
-  if (req.method === 'POST') {
-    const body = (req.body ?? {}) as Partial<GiftRecord>;
-    if (!body.roomCode || !body.giftId || !body.toName) {
-      res.status(400).json({ error: 'roomCode, giftId e toName são obrigatórios' });
-      return;
+    const top = [...totals.entries()]
+      .sort((a, b) => b[1].total - a[1].total).slice(0, 20);
+    const leaderboard = [];
+    for (const [uid, agg] of top) {
+      const { data: profile } = await admin.from('profiles')
+        .select('display_name').eq('uid', uid).maybeSingle();
+      leaderboard.push({
+        uid,
+        toName: (profile as { display_name?: string } | null)?.display_name ?? 'Alguém',
+        total: agg.total,
+        count: agg.count,
+      });
     }
-    const roomCode = String(body.roomCode).toUpperCase();
-    if (!ROOM_CODE_RE.test(roomCode)) {
-      res.status(400).json({ error: 'roomCode inválido' });
-      return;
-    }
-    // Só presentes do catálogo; o preço é o do catálogo, nunca o do chamador.
-    const price = GIFT_PRICES.get(String(body.giftId));
-    if (price === undefined) {
-      res.status(400).json({ error: 'giftId inválido' });
-      return;
-    }
-    if (rateLimited(clientIp(req))) {
-      res.status(429).json({ error: 'muitas tentativas, tente de novo em um minuto' });
-      return;
-    }
-    records.push({
-      roomCode,
-      giftId: String(body.giftId),
-      fromName: cleanName(body.fromName),
-      toName: cleanName(body.toName),
-      price,
-      at: Date.now(),
-    });
-    if (records.length > 500) records.splice(0, records.length - 500);
-    res.status(201).json({ ok: true });
+    res.status(200).json({ leaderboard, totalGifts: gifts.length });
     return;
   }
 

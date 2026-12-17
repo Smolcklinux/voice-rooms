@@ -1,37 +1,35 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import webpush from 'web-push';
-import { createClient } from '@supabase/supabase-js';
+import { clientIp, rateLimited, requireActor } from './_server';
 
-// Push endurecido (teste de invasão 2026-12-12): o chamador não escolhe
-// título/texto/URL livres nem as chaves da inscrição. Ele manda o UID do
-// destinatário (ou, cliente antigo, o endpoint) e um evento estruturado; o
-// servidor busca as inscrições no banco, usa as chaves gravadas, monta o
-// texto por modelos fechados, só aceita URL interna e falha fechado sem
-// Supabase. Pedidos antigos (title/body) só passam se casarem com os
-// textos que o app realmente gerava.
-//
-// Migração 048: push_subscriptions não é mais legível com a anon key —
-// o cliente não lê inscrição de terceiro. A leitura aqui usa
-// SUPABASE_SERVICE_ROLE_KEY (só servidor, nunca VITE_*); sem ela, cai
-// para a anon key e o push para de entregar depois da 048 (documentado
-// no cabeçalho da migração).
+// Push autenticado (Lote 6 — V21; validador lote4 S21 e lote5 #23).
+// - accessToken obrigatório; ator/nome saem do perfil da sessão.
+//   Sem caminho legado por endpoint, sem título/corpo livres.
+// - targetUid obrigatório, diferente do ator, cadastro completo.
+// - Bloqueio conferido no servidor: se o destinatário bloqueou o
+//   remetente, nada é enviado (resposta silenciosa ok/sent:0).
+//   UID 1 é imune: bloqueio nunca barra push do UID 1.
+// - Evento só nasce de fato gravado recente: follow existente, DM
+//   recente ator→alvo, presente recente em gifts_log, convite de
+//   sala pendente/recente, ou presença recente do alvo na sala do
+//   ator (entrada). Nome da sala/presente derivados do banco; sala
+//   privada/com senha não vira anúncio clicável com código.
+// - Mesmo fato NÃO repete (B7): o fato é reclamado em
+//   push_deliveries (migração 066) antes de enviar; chamada
+//   repetida dentro da janela de prova devolve duplicate/sent:0.
+// - VAPID_SUBJECT é variável OBRIGATÓRIA (mailto:/https: real do
+//   responsável): sem ela, erro honesto de não configurado —
+//   nenhum e-mail de suporte inventado no código.
+// - Sem chave de servidor: falha fechado (nunca anon).
 
 let vapidReady = false;
-const PUSH_HOSTS = new Set(['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com']);
-const ALLOWED_TAGS = new Set(['fallou-follow', 'fallou-gift', 'fallou-invite', 'fallou-message']);
-// Todos os 27 presentes do catálogo atual (src/lib/gifts.ts). Nome fora
-// da lista continua recusado: push não aceita texto livre do chamador.
-// Ao lançar presente novo, adicionar o nome aqui junto.
-const GIFT_NAMES = new Set([
-  'Rosa', 'Coração', 'Balão de Coração', 'Buquê Apaixonado', 'Pet DJ da Festa',
-  'Estrela do Pet', 'Bolo do Pet', 'Diamante', 'Estrela Cadente', 'Foguete',
-  'Flor de Cristal', 'Super Foguete', 'Pipoca de Ouro', 'Troféu de Ouro',
-  'Alianças do Pet', 'Aviãozinho de Ouro', 'Castelo Fallou', 'Coroa Real',
-  'Trevo de Cristal', 'Estrela da Sorte', 'Baú Soberano', 'Iate do Pet',
-  'Limousine Neon', 'Helicóptero de Ouro', 'Ilha do Pet', 'Trono do Soberano',
-  'Planeta Fallou',
+const PUSH_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
 ]);
-type PushType = 'follow' | 'gift' | 'invite' | 'message';
+
+type PushType = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry';
 
 function isKnownPushEndpoint(endpoint: string): boolean {
   try {
@@ -44,271 +42,226 @@ function isKnownPushEndpoint(endpoint: string): boolean {
   }
 }
 
-const RATE_LIMIT_WINDOW_MS = 60_000;
-const rateLimitHits = new Map<string, number[]>();
-function rateLimited(key: string, max: number): boolean {
-  const now = Date.now();
-  if (rateLimitHits.size > 5000) {
-    for (const [k, times] of rateLimitHits) {
-      if (times.every((t) => now - t >= RATE_LIMIT_WINDOW_MS)) rateLimitHits.delete(k);
-    }
-    while (rateLimitHits.size > 5000) {
-      const oldest = rateLimitHits.keys().next().value as string | undefined;
-      if (!oldest) break;
-      rateLimitHits.delete(oldest);
-    }
-  }
-  const hits = (rateLimitHits.get(key) ?? []).filter((t) => now - t < RATE_LIMIT_WINDOW_MS);
-  if (hits.length >= max) {
-    rateLimitHits.set(key, hits);
-    return true;
-  }
-  hits.push(now);
-  rateLimitHits.set(key, hits);
-  return false;
-}
-
-function clientIp(req: VercelRequest): string {
-  const forwarded = req.headers['x-forwarded-for'];
-  const first = Array.isArray(forwarded) ? forwarded[0] : (forwarded ?? '').split(',')[0];
-  return (first ?? '').trim() || req.socket?.remoteAddress || 'unknown';
-}
-
 function setupVapid(): boolean {
   if (vapidReady) return true;
   const pub = process.env.VAPID_PUBLIC_KEY;
   const priv = process.env.VAPID_PRIVATE_KEY;
-  if (!pub || !priv) return false;
-  webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? 'mailto:suporte@fallou.chat', pub, priv);
+  const subject = process.env.VAPID_SUBJECT?.trim();
+  // Sem VAPID_SUBJECT válido não há push: o contato do responsável
+  // é pendência do Gabriel, nunca um e-mail inventado aqui (B7).
+  if (!pub || !priv || !subject ||
+      !(/^(mailto:|https:\/\/)/.test(subject))) return false;
+  webpush.setVapidDetails(subject, pub, priv);
   vapidReady = true;
   return true;
 }
 
-function cleanLabel(raw: unknown, max: number, fallback: string): string {
-  if (typeof raw !== 'string') return fallback;
-  const clean = raw
-    .replace(/[\x00-\x1F\x7F\u202A-\u202E\u2066-\u2069]/g, ' ')
-    .replace(/https?:\/\/\S+/gi, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, max);
-  return clean || fallback;
-}
-
-interface PushEvent {
-  actorName?: unknown;
-  roomName?: unknown;
-  roomCode?: unknown;
-  giftName?: unknown;
-  count?: unknown;
-  variant?: unknown;
-}
-
 interface PushBody {
-  subscription?: { endpoint?: string };
-  endpoint?: string;
-  /** Destinatário (cliente novo): servidor busca as inscrições dele. */
+  accessToken?: unknown;
   targetUid?: unknown;
-  event?: PushEvent;
-  title?: string;
-  body?: string;
-  tag?: string;
-  url?: string;
-}
-
-function buildNotification(type: PushType, event: PushEvent): { title: string; body: string; url: string } | null {
-  const actor = cleanLabel(event.actorName, 20, 'Alguém');
-  const room = cleanLabel(event.roomName, 40, 'uma sala');
-  switch (type) {
-    case 'follow':
-      return { title: 'Novo seguidor', body: `${actor} começou a seguir você.`, url: '/' };
-    case 'message':
-      return { title: `Mensagem de ${actor}`, body: 'Você recebeu uma nova mensagem.', url: '/' };
-    case 'gift': {
-      const giftName = typeof event.giftName === 'string' ? event.giftName : '';
-      if (!GIFT_NAMES.has(giftName)) return null;
-      const countRaw = Number(event.count ?? 1);
-      const count = Number.isInteger(countRaw) && countRaw >= 1 && countRaw <= 1000 ? countRaw : 1;
-      return {
-        title: 'Presente recebido',
-        body: `${actor} te enviou ${count > 1 ? `${count}× ${giftName}` : giftName} na sala ${room}.`,
-        url: '/',
-      };
-    }
-    case 'invite': {
-      if (event.variant === 'entered') {
-        return { title: 'Alguém entrou na sua sala', body: `${actor} entrou na sala ${room}.`, url: '/' };
-      }
-      const code = typeof event.roomCode === 'string' ? event.roomCode.trim().toUpperCase() : '';
-      return {
-        title: 'Convite para sala',
-        body: `${actor} te convidou para a sala ${room}.`,
-        url: /^[A-Z0-9]{6}$/.test(code) ? `/?sala=${code}` : '/',
-      };
-    }
-  }
-}
-
-function legacyEvent(type: PushType, title: string, body: string): PushEvent | null {
-  const t = title.slice(0, 80);
-  const b = body.slice(0, 200);
-  if (type === 'follow' && t === 'Novo seguidor') {
-    const m = b.match(/^(.{1,20}) começou a seguir você\.$/);
-    return m ? { actorName: m[1] } : null;
-  }
-  if (type === 'message') {
-    const m = t.match(/^Mensagem de (.{1,20})$/);
-    return m ? { actorName: m[1] } : null;
-  }
-  if (type === 'gift' && t === 'Presente recebido') {
-    const m = b.match(/^(.{1,20}) te enviou (?:(\d{1,4})× )?(.+) na sala (.{1,40})\.$/);
-    return m ? { actorName: m[1], count: m[2] ? Number(m[2]) : 1, giftName: m[3], roomName: m[4] } : null;
-  }
-  if (type === 'invite' && t === 'Convite para sala') {
-    const m = b.match(/^(.{1,20}) te convidou para a sala (.{1,40})\.$/);
-    return m ? { actorName: m[1], roomName: m[2], variant: 'invited' } : null;
-  }
-  if (type === 'invite' && t === 'Alguém entrou na sua sala') {
-    const m = b.match(/^(.{1,20}) entrou na sala (.{1,40})\.$/);
-    return m ? { actorName: m[1], roomName: m[2], variant: 'entered' } : null;
-  }
-  return null;
+  type?: unknown;
+  roomCode?: unknown;
+  giftLogId?: unknown;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
-  // Sem CORS aberto: o app chama same-origin (auditoria 2026-12-13).
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
-  if (req.method === 'OPTIONS') {
-    res.status(204).end();
-    return;
-  }
+  if (req.method === 'OPTIONS') { res.status(204).end(); return; }
   if (req.method !== 'POST') {
     res.status(405).json({ error: 'Método não permitido' });
     return;
   }
-
-  const payload = (req.body ?? {}) as PushBody;
-  const endpoint =
-    typeof payload.endpoint === 'string'
-      ? payload.endpoint
-      : typeof payload.subscription?.endpoint === 'string'
-        ? payload.subscription.endpoint
-        : '';
-  const targetUidRaw =
-    typeof payload.targetUid === 'string' || typeof payload.targetUid === 'number'
-      ? String(payload.targetUid).trim()
-      : '';
-  const targetUid = /^(?:[1-9]|[1-4]\d|50|[1-9]\d{7})$/.test(targetUidRaw)
-    ? Number(targetUidRaw)
-    : null;
-  const tag = String(payload.tag ?? '').slice(0, 40);
-  if (targetUid === null && (!endpoint || endpoint.length > 1000 || !isKnownPushEndpoint(endpoint))) {
-    res.status(400).json({ ok: false, error: 'endpoint de push desconhecido' });
+  if (!setupVapid()) {
+    res.status(503).json({ ok: false, code: 'push_not_configured', error: 'Push não configurado no servidor (VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY e VAPID_SUBJECT são obrigatórias).' });
     return;
   }
-  if (!ALLOWED_TAGS.has(tag)) {
-    res.status(400).json({ ok: false, error: 'tag inválida' });
+  const body = (req.body ?? {}) as PushBody;
+  const type = typeof body.type === 'string' ? (body.type as PushType) : null;
+  const targetUid = Number(body.targetUid);
+  if (!type || !['follow', 'gift', 'invite', 'message', 'room-entry'].includes(type) ||
+      !Number.isInteger(targetUid) || targetUid <= 0) {
+    res.status(400).json({ ok: false, code: 'push_invalid', error: 'Pedido de push inválido.' });
     return;
   }
-  const type = tag.replace('fallou-', '') as PushType;
-
-  let event: PushEvent | null = payload.event && typeof payload.event === 'object' ? payload.event : null;
-  if (!event) {
-    event = legacyEvent(type, String(payload.title ?? ''), String(payload.body ?? ''));
-    if (event && type === 'invite' && typeof payload.url === 'string') {
-      const m = payload.url.match(/^\/?\?sala=([A-Za-z0-9]{6})$/);
-      if (m) event.roomCode = m[1];
+  if (rateLimited(`push-ip:${clientIp(req)}`, 60, 60_000)) {
+    res.status(429).json({ ok: false, code: 'rate_limited', error: 'Muitos pushes em pouco tempo.' });
+    return;
+  }
+  const auth = await requireActor(body.accessToken);
+  if (!auth.ok) {
+    res.status(auth.status).json({ ok: false, code: auth.code, error: auth.error });
+    return;
+  }
+  const { actor, admin } = auth;
+  if (targetUid === actor.uid) {
+    res.status(200).json({ ok: true, sent: 0 });
+    return;
+  }
+  if (rateLimited(`push-actor:${actor.uid}`, 30, 60_000) ||
+      rateLimited(`push-pair:${actor.uid}:${targetUid}`, 10, 60_000)) {
+    res.status(429).json({ ok: false, code: 'rate_limited', error: 'Muitos pushes em pouco tempo.' });
+    return;
+  }
+  const { data: target } = await admin.from('profiles')
+    .select('uid,display_name,registration_complete,banned_at,banned_until')
+    .eq('uid', targetUid).maybeSingle();
+  if (!target || !(target as { registration_complete?: boolean }).registration_complete) {
+    res.status(200).json({ ok: true, sent: 0 });
+    return;
+  }
+  // Bloqueio no servidor (S21/#23): quem bloqueou o remetente não
+  // recebe push dele. UID 1 imune.
+  if (actor.uid !== 1) {
+    const { data: block } = await admin.from('blocked_users')
+      .select('blocker_uid').eq('blocker_uid', targetUid)
+      .eq('blocked_uid', actor.uid).limit(1);
+    if (Array.isArray(block) && block.length > 0) {
+      res.status(200).json({ ok: true, sent: 0 });
+      return;
     }
   }
-  const notification = event ? buildNotification(type, event) : null;
-  if (!notification) {
-    res.status(400).json({ ok: false, error: 'evento de push inválido' });
-    return;
-  }
-  if (!setupVapid()) {
-    res.status(200).json({ ok: false, reason: 'push não configurado no servidor' });
-    return;
-  }
-  if (
-    rateLimited(`ip:${clientIp(req)}`, 30) ||
-    (endpoint && rateLimited(`endpoint:${endpoint}`, 5)) ||
-    (targetUid !== null && rateLimited(`target:${targetUid}`, 10))
-  ) {
-    res.status(429).json({ ok: false, reason: 'muitas tentativas, tente de novo em um minuto' });
-    return;
-  }
 
-  const sbUrl = process.env.VITE_SUPABASE_URL;
-  const sbKey =
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    process.env.SUPABASE_SECRET_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY;
-  if (!sbUrl || !sbKey) {
-    res.status(200).json({ ok: false, reason: 'push não configurado no servidor' });
-    return;
-  }
+  const actorName = (actor.display_name ?? 'Alguém').slice(0, 20);
+  const since = new Date(Date.now() - 10 * 60_000).toISOString();
+  let title = 'Fallou';
+  let text = '';
+  let url = '/';
+  let proven = false;
+  let factKey: string | null = null;
 
-  interface StoredSub {
-    endpoint?: unknown;
-    p256dh?: unknown;
-    auth?: unknown;
-    types?: Record<string, boolean> | null;
-  }
-  let stored: StoredSub[];
-  try {
-    const sb = createClient(sbUrl, sbKey, { auth: { persistSession: false } });
-    const query = sb.from('push_subscriptions').select('endpoint,p256dh,auth,types');
-    const { data, error } =
-      targetUid !== null
-        ? await query.eq('uid', targetUid).limit(10)
-        : await query.eq('endpoint', endpoint).limit(1);
-    if (error) throw error;
-    stored = (data ?? []) as StoredSub[];
-  } catch {
-    res.status(200).json({ ok: false, reason: 'não consegui confirmar a inscrição' });
-    return;
-  }
-  const usable = stored.filter(
-    (sub) =>
-      typeof sub.endpoint === 'string' &&
-      sub.endpoint.length <= 1000 &&
-      isKnownPushEndpoint(sub.endpoint) &&
-      typeof sub.p256dh === 'string' &&
-      typeof sub.auth === 'string' &&
-      !(sub.types && sub.types[type] === false),
-  );
-  if (usable.length === 0) {
-    // Sem inscrição, inscrição desconhecida ou tipo desligado: para o
-    // chamador é o mesmo silêncio (não vira oráculo de quem tem push).
-    res.status(200).json({ ok: false, reason: 'sem inscrição ativa' });
-    return;
-  }
-
-  let sent = 0;
-  let expired = 0;
-  await Promise.all(
-    usable.map(async (sub) => {
-      try {
-        await webpush.sendNotification(
-          {
-            endpoint: sub.endpoint as string,
-            keys: { p256dh: sub.p256dh as string, auth: sub.auth as string },
-          },
-          JSON.stringify({ ...notification, tag }),
-        );
-        sent += 1;
-      } catch (err) {
-        const statusCode = (err as { statusCode?: number })?.statusCode;
-        if (statusCode === 404 || statusCode === 410) expired += 1;
+  if (type === 'follow') {
+    const { data } = await admin.from('follows').select('id')
+      .eq('follower_uid', actor.uid).eq('following_uid', targetUid)
+      .gt('created_at', since)
+      .order('created_at', { ascending: false }).limit(1);
+    proven = Array.isArray(data) && data.length > 0;
+    if (proven) factKey = `follow:${(data as { id: string }[])[0].id}`;
+    title = 'Novo seguidor';
+    text = `${actorName} começou a te seguir.`;
+    url = `/?perfil=${actor.uid}`;
+  } else if (type === 'message') {
+    const { data } = await admin.from('direct_messages').select('id')
+      .eq('from_uid', actor.uid).eq('to_uid', targetUid)
+      .gt('created_at', since)
+      .order('created_at', { ascending: false }).limit(1);
+    proven = Array.isArray(data) && data.length > 0;
+    if (proven) factKey = `message:${(data as { id: string }[])[0].id}`;
+    title = actorName;
+    text = 'Te mandou uma mensagem.';
+    url = `/?dm=${actor.uid}`;
+  } else if (type === 'gift') {
+    let query = admin.from('gifts_log')
+      .select('id,gift_id,room_id,created_at')
+      .eq('from_uid', actor.uid).eq('to_uid', targetUid)
+      .gt('created_at', since).order('created_at', { ascending: false })
+      .limit(1);
+    if (typeof body.giftLogId === 'string') {
+      query = query.eq('id', body.giftLogId);
+    }
+    const { data } = await query;
+    proven = Array.isArray(data) && data.length > 0;
+    if (proven) factKey = `gift:${(data as { id: string }[])[0].id}`;
+    title = 'Presente recebido';
+    text = `${actorName} te mandou um presente.`;
+    url = '/';
+  } else if (type === 'invite') {
+    const { data } = await admin.from('room_invites')
+      .select('id,room_code,room_name')
+      .eq('from_uid', actor.uid).eq('to_uid', targetUid)
+      .eq('status', 'pending').gt('created_at', since)
+      .order('created_at', { ascending: false }).limit(1);
+    proven = Array.isArray(data) && data.length > 0;
+    if (proven) factKey = `invite:${(data as { id: string }[])[0].id}`;
+    const roomName = proven
+      ? String((data as { room_name?: unknown }[])[0].room_name ?? 'uma sala').slice(0, 40)
+      : 'uma sala';
+    title = 'Convite para sala';
+    text = `${actorName} te convidou para ${roomName}.`;
+    url = '/';
+  } else if (type === 'room-entry') {
+    // Alvo entrou numa sala minha (presença recente) — ou eu entrei
+    // na sala do alvo e aviso o dono. Fato: room_members recente.
+    const { data: myRoom } = await admin.from('rooms')
+      .select('id,code,title,is_public,has_password')
+      .eq('owner_uid', actor.uid).maybeSingle();
+    if (myRoom) {
+      const { data } = await admin.from('room_members')
+        .select('id,uid,joined_at')
+        .eq('room_id', (myRoom as { id: string }).id)
+        .eq('uid', targetUid)
+        .gt('last_seen_at', since).limit(1);
+      proven = Array.isArray(data) && data.length > 0;
+      if (proven) {
+        // Fato = esta ENTRADA (joined_at renova na reentrada após
+        // ausência, 063): presença contínua não gera push novo.
+        const m = (data as { id: string; joined_at?: string }[])[0];
+        factKey = `room-entry:${m.id}:${m.joined_at ?? ''}`;
       }
-    }),
-  );
-  if (sent > 0) {
-    res.status(200).json({ ok: true, sent });
-  } else if (expired === usable.length) {
-    res.status(200).json({ ok: false, reason: 'inscrição expirada' });
-  } else {
-    res.status(200).json({ ok: false, reason: 'falha ao enviar' });
+      title = 'Alguém entrou na sua sala';
+      text = `${(target as { display_name?: string }).display_name ?? 'Alguém'} entrou na sua sala.`;
+      url = '/';
+    }
   }
+  if (!proven || !factKey) {
+    res.status(403).json({ ok: false, code: 'event_unproven', error: 'Evento de push sem prova no servidor.' });
+    return;
+  }
+
+  // Dedupe por fato (B7): reclama antes de enviar. Conflito de
+  // chave = este fato já virou push; não repete.
+  const { error: claimError } = await admin.from('push_deliveries')
+    .insert({
+      fact_key: factKey,
+      actor_uid: actor.uid,
+      target_uid: targetUid,
+      push_type: type,
+    });
+  if (claimError) {
+    if ((claimError as { code?: string }).code === '23505') {
+      res.status(200).json({ ok: true, sent: 0, duplicate: true });
+      return;
+    }
+    res.status(503).json({ ok: false, code: 'push_dedupe_failed', error: 'Não consegui conferir o envio agora.' });
+    return;
+  }
+
+  const { data: subs, error: subsError } = await admin
+    .from('push_subscriptions')
+    .select('endpoint,p256dh,auth,types')
+    .eq('uid', targetUid);
+  if (subsError || !Array.isArray(subs) || subs.length === 0) {
+    // Nada entregue: libera a reclamação para tentativa futura
+    // legítima (ex.: alvo assina o push depois).
+    await admin.from('push_deliveries').delete()
+      .eq('fact_key', factKey);
+    res.status(200).json({ ok: true, sent: 0 });
+    return;
+  }
+  const payload = JSON.stringify({
+    title, body: text, url, tag: `fallou-${type}`,
+  });
+  let sent = 0;
+  for (const sub of subs as {
+    endpoint: string; p256dh: string; auth: string;
+    types?: Record<string, boolean> | null;
+  }[]) {
+    if (!isKnownPushEndpoint(sub.endpoint)) continue;
+    const prefKey = type === 'room-entry' ? 'invite' : type;
+    if (sub.types && sub.types[prefKey] === false) continue;
+    try {
+      await webpush.sendNotification(
+        { endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } },
+        payload,
+      );
+      sent += 1;
+    } catch {
+      // Inscrição morta/expirada: segue para as outras.
+    }
+  }
+  if (sent === 0) {
+    await admin.from('push_deliveries').delete()
+      .eq('fact_key', factKey);
+  }
+  res.status(200).json({ ok: true, sent });
 }

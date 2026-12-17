@@ -1,17 +1,19 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { beginDmCallStageGuard, endDmCallStageGuard } from './lib/dmCallBlock';
 import type { Profile, RoomInfo } from './lib/types';
 import {
-  clearSession,
   getLegacyGuestName,
   loadGoogleSessionProfile,
   loadSessionProfile,
   refreshGoogleProfilePhoto,
-  signOutFromCloud,
   syncSessionProfileToCloud,
   needsForcedRelogin,
   needsTermsAcceptance,
   recordTermsAcceptance,
   accountCreatedAt,
+  clearIntentionalLogout,
+  hasIntentionalLogout,
+  logoutEverywhere,
 } from './lib/auth';
 import { KEYS, store } from './lib/store';
 import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
@@ -20,7 +22,7 @@ import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
 import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, getPeerIdOnCloud, photoRemovalAcknowledged, setMyPeerId, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
-import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
+import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordCallNote, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import type { CallTarget, MediaConnection } from './lib/call';
@@ -37,8 +39,9 @@ import { formatVoiceDuration } from './components/VoicePlayer';
 const CallOverlay = lazy(() => import('./components/CallOverlay'));
 import RoomInviteModal from './components/RoomInviteModal';
 import RoomPasswordGate from './components/RoomPasswordGate';
-import { needsRoomPassword } from './lib/roomPassword';
+import { canOpenRoomFromBalloon, needsRoomPassword } from './lib/roomPassword';
 import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
+import GlobalAnnouncementBubble from './components/GlobalAnnouncementBubble';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import type { CallUiState } from './components/CallOverlay';
 import { refreshRemarksFromCloud } from './lib/remarks';
@@ -74,6 +77,7 @@ import { syncWalletFromServer } from './lib/walletServer';
 // esse peso (otimização do bundle, fatia B).
 const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
+import { BACK_PRIORITY, useBackClose } from './lib/useBackClose';
 import { AvatarBadge, Icon } from './components/icons';
 import type { TabId } from './components/BottomNav';
 // Planeta é a primeira aba de quem já entrou, mas quem está no
@@ -189,6 +193,8 @@ export default function App() {
   useEffect(() => {
     if (!profile) return;
     migrateOldEntryEffects();
+    // Bolha permanente antiga vira 31 dias sem custo (transição 071).
+    migrateLegacyBubbleOwnership();
     if (migrateFramesWipe(profile.uid)) {
       const acc = loadAccessories();
       void syncEquippedLook(profile.uid, acc.equipped['frame'], acc.equipped['bubble']);
@@ -443,6 +449,15 @@ export default function App() {
     const timer = window.setTimeout(() => {
       if (alive) setCheckingGoogle(false);
     }, 7000);
+    // Logout intencional (lote 1): sessão antiga não reloga sozinha.
+    // Só a volta de um login Google novo (code/access_token na URL)
+    // restaura — e limpa a marca.
+    const oauthReturn = /[?&#](code|access_token)=/.test(window.location.href);
+    if (hasIntentionalLogout() && !oauthReturn) {
+      setCheckingGoogle(false);
+      return;
+    }
+    if (oauthReturn) clearIntentionalLogout();
     void loadGoogleSessionProfile().then((p) => {
       if (!alive) return;
       window.clearTimeout(timer);
@@ -458,10 +473,11 @@ export default function App() {
   }, []);
 
   // Baú de boas-vindas (regra do Gabriel, 2026-12-16): SÓ pessoa nova,
-  // SOMENTE na primeira entrada depois do cadastro. Entrar numa conta
-  // que já existia nunca marca pendente nem abre baú; pendente antigo
-  // é resolvido em silêncio. Resgate só-local registra no servidor
-  // em silêncio, sem abrir baú.
+  // depois do cadastro. Recarregar com o baú aberto sem resgatar não
+  // perde a recompensa: ele reaparece até resgatar ou dispensar de
+  // propósito. Entrar numa conta que já existia nunca marca pendente
+  // nem abre baú; pendente antigo é resolvido em silêncio. Resgate
+  // só-local registra no servidor em silêncio, sem abrir baú.
   useEffect(() => {
     if (!profile?.petId) return;
     if (reconcileWelcomeChest(profile.uid)) setWelcomeChestOpen(true);
@@ -528,6 +544,13 @@ export default function App() {
     void syncProfile(next);
   }, []);
 
+  // Foto do cadastro que falhou depois de entrar (B16 lote 5): aviso
+  // visível dentro do app, igual para AuthScreen e CompleteProfile.
+  const notifyLatePhotoError = useCallback(() => {
+    setJoinNotice('Sua foto de perfil não subiu. Você pode trocar a foto na aba Eu.');
+    window.setTimeout(() => setJoinNotice(''), 5000);
+  }, []);
+
   // Link de convite (/?sala=CÓDIGO): abre a sala direto ao abrir o app.
   // Antes o parâmetro era ignorado e o convidado caía no lobby — o código
   // "dava erro" na prática porque nada acontecia.
@@ -544,7 +567,8 @@ export default function App() {
     code = code.trim().toUpperCase();
     if (!code) return;
     try {
-      window.history.replaceState(null, '', window.location.pathname);
+      // Preserva o state: ele carrega o marcador da pilha do voltar.
+      window.history.replaceState(window.history.state, '', window.location.pathname);
     } catch {
       // segue mesmo assim
     }
@@ -595,8 +619,7 @@ export default function App() {
       // Relogin forçado único: quem não vinculou a conta sai uma vez e
       // entra de novo (o login vincula). UID 1/vinculado nunca sai.
       if (await needsForcedRelogin(next ?? profile)) {
-        clearSession();
-        void signOutFromCloud();
+        logoutEverywhere();
         setProfile(null);
         setView({ kind: 'lobby' });
         setTab('planeta');
@@ -801,8 +824,9 @@ export default function App() {
   };
 
   const logout = () => {
-    clearSession();
-    void signOutFromCloud();
+    // Sair de verdade (V16): apaga sessão local e chaves sb-* de forma
+    // síncrona e marca logout intencional — nada reloga sozinho.
+    logoutEverywhere();
     setProfile(null);
     setView({ kind: 'lobby' });
     setTab('planeta');
@@ -811,6 +835,34 @@ export default function App() {
   /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono,
    * e quando estou banido (checagem na hora, além do vigia de 1 min). */
   const joinRoom = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
+    // Lista velha/fallback sem cadeado não furam a senha (lote 1):
+    // antes de entrar como visitante, confere a sala fresca no
+    // servidor (hasPassword/isPrivate/dono atuais). Vale para Festa,
+    // Planeta/matchmaking, código, convite, link e balão — todos
+    // passam por aqui. Dono e UID 1 entram direto, sem espera.
+    if (!passwordOk && profile && profile.uid !== '1' && room.hostUid !== profile.uid) {
+      void fetchRoomByCode(room.code).then((fresh) => {
+        if (!fresh) {
+          // Sem confirmação, a tela da sala NÃO abre (fail-closed),
+          // mesmo que a lista velha diga "pública": ela pode ter
+          // ganhado senha/ficado privada depois da lista, e abrir com
+          // o objeto velho expunha chat/tela sem passe. Erro honesto
+          // e a pessoa toca de novo para tentar outra vez.
+          setJoinNotice('Não consegui conferir esta sala agora. Tente de novo.');
+          window.setTimeout(() => setJoinNotice(''), 4000);
+          return;
+        }
+        joinRoomGate(fresh, fresh.hostUid === profile.uid, passwordOk);
+      }).catch(() => {
+        setJoinNotice('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
+        window.setTimeout(() => setJoinNotice(''), 4000);
+      });
+      return;
+    }
+    joinRoomGate(room, isHost, passwordOk);
+  };
+
+  const joinRoomGate = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
     // Senha da sala (4 dígitos do dono): vale para qualquer usuário
     // comum, por qualquer caminho (Festa, Planeta, código, convite,
     // balão, perfil) — todos passam por aqui. Dono e UID 1 entram
@@ -934,8 +986,10 @@ export default function App() {
         window.setTimeout(() => setJoinNotice(''), 3000);
         return;
       }
-      if (room.isPrivate && !room.hasPassword && room.hostUid !== profile?.uid && !isAppOwner(profile?.uid)) {
-        setJoinNotice('Essa sala é privada.');
+      // Balão nunca abre sala privada/com senha de outra pessoa —
+      // nem oferece a tela de senha (lote 1). Dono/UID 1 diretos.
+      if (!canOpenRoomFromBalloon(room, profile?.uid)) {
+        setJoinNotice('Essa sala não está aberta para entrada pelo balão.');
         window.setTimeout(() => setJoinNotice(''), 3000);
         return;
       }
@@ -1028,6 +1082,7 @@ export default function App() {
 
   type CallEndReason = 'ended' | 'declined' | 'no-answer' | 'offline' | 'missed' | 'ringing-expired' | 'mic-denied';
   const endCall = (reason: CallEndReason, target?: CallTarget) => {
+    void endDmCallStageGuard();
     const cur = callUiRef.current;
     if (cur.status === 'idle') return;
     const me = profileRef.current;
@@ -1177,11 +1232,17 @@ export default function App() {
       fromName?: string;
       fromColor?: string;
       fromAvatarUrl?: string;
+      callRefused?: unknown;
     };
+    // B9: chamada já recusada pelo call.ts (forja com meu UID ou
+    // anti-spam de toque) chega aqui com a flag no metadata e a
+    // conexão fechada — ignora por completo, sem tela de ringing,
+    // sem ringtone e sem registro de perdida.
+    if (meta.callRefused === true) return;
     // Identidade vem do peerId real da conexão
     // (fallou-call-<uid>-<aleatório>), não do metadata alegado — sem
     // isso qualquer um ligava como UID 1.
-    const peerUid = String(call.peer ?? '').match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{7})(?:-[A-Za-z0-9]{8,32})?$/)?.[1] ?? '';
+    const peerUid = String(call.peer ?? '').match(/^fallou-call-([1-9]|[1-4]\d|50|[1-9]\d{5,})(?:-[A-Za-z0-9]{8,32})?$/)?.[1] ?? '';
     const fromUid = isValidUid(peerUid) && meta.fromUid === peerUid ? peerUid : '';
     const meUid = profileRef.current?.uid;
     const dndOn = meUid ? localStorage.getItem(`fallou.dnd:${meUid}`) === '1' : false;
@@ -1242,6 +1303,7 @@ export default function App() {
 
   const acceptingCallRef = useRef(false);
   const acceptCall = async () => {
+    void beginDmCallStageGuard();
     const conn = callConnRef.current;
     if (!conn || callUiRef.current.status !== 'ringing' || acceptingCallRef.current) return;
     acceptingCallRef.current = true;
@@ -1334,6 +1396,54 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
 
+  /* ---------------- voltar do celular (pilha única, backStack.ts) ----------------
+   * Raiz é o Planeta: voltar nele sai do app; outra aba volta ao Planeta.
+   * Sala, senha, convite, baú e celebração são camadas acima da aba.
+   * Chamada tocando/chamando: voltar recusa/cancela; em chamada, veta —
+   * ninguém cai da ligação por um voltar sem querer (desligar é o botão). */
+  const inAppProper =
+    !!profile && !banInfo && !isProfileIncomplete(profile) && !!profile.petId &&
+    !needsTermsAcceptance(profile.uid);
+  useBackClose(inAppProper && tab !== 'planeta', () => setTab('planeta'), BACK_PRIORITY.tab, 'aba');
+  useBackClose(
+    inAppProper && view.kind === 'room',
+    () => setView({ kind: 'lobby' }),
+    BACK_PRIORITY.room,
+    'sala',
+  );
+  useBackClose(!!passwordRoom, () => setPasswordRoom(null), BACK_PRIORITY.modal, 'senha-da-sala');
+  useBackClose(
+    !!currentRoomInvite && view.kind === 'lobby',
+    declineRoomInvite,
+    BACK_PRIORITY.modal,
+    'convite-de-sala',
+  );
+  useBackClose(
+    welcomeChestOpen && !!profile?.petId,
+    () => {
+      if (profile) closeWelcomeChest(profile.uid);
+      setWelcomeChestOpen(false);
+    },
+    BACK_PRIORITY.modal,
+    'bau-boas-vindas',
+  );
+  useBackClose(
+    callUi.status !== 'idle',
+    () => {
+      if (callUi.status === 'ringing') endCall('declined');
+      else if (callUi.status === 'calling') endCall('ended');
+      else return false;
+    },
+    BACK_PRIORITY.call,
+    'chamada',
+  );
+  useBackClose(
+    !profile && !!inviteCode && !inviteDismissed,
+    () => setInviteDismissed(true),
+    BACK_PRIORITY.screen,
+    'convite-landing',
+  );
+
   // Sem sessão: tela de acesso (login/cadastro).
   if (!profile) {
     if (checkingGoogle) {
@@ -1360,6 +1470,7 @@ export default function App() {
         <AuthScreen
           legacyName={legacyName}
           onLatePhoto={applyLatePhoto}
+          onLatePhotoError={notifyLatePhotoError}
           onAuth={(p) => {
             setProfile(p);
             setView({ kind: 'lobby' });
@@ -1393,6 +1504,8 @@ export default function App() {
             setTermsTick((t) => t + 1);
           }}
           onLatePhoto={applyLatePhoto}
+          onLatePhotoError={notifyLatePhotoError}
+          onLogout={logout}
           onComplete={(next) => {
             updateProfile(next);
             void syncProfile(next);
@@ -1404,10 +1517,13 @@ export default function App() {
 
   // Teste de personalidade obrigatório: quem ainda não tem pet faz agora
   // (conta antiga inclusive, uma única vez — depois o pet fica salvo).
+  // B7 (lote 5): gate tem saída — "Voltar" na primeira pergunta sai e
+  // troca de conta, em vez de prender quem entrou com a conta errada.
   if (!profile.petId) {
     return (
       <Suspense fallback={<BootFallback text="Carregando..." />}>
         <PersonalityTest
+          onBack={logout}
           onDone={(petId) => {
             store.setString(KEYS.myPet, petId);
             const next = { ...profile, petId };
@@ -1463,6 +1579,8 @@ export default function App() {
           />
         </Suspense>
           <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+      <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
+          <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
       {passwordRoom && (
         <RoomPasswordGate
           room={passwordRoom.room}
@@ -1474,17 +1592,6 @@ export default function App() {
           }}
         />
       )}
-        {passwordRoom && (
-          <RoomPasswordGate
-            room={passwordRoom.room}
-            onCancel={() => setPasswordRoom(null)}
-            onUnlocked={() => {
-              const target = passwordRoom;
-              setPasswordRoom(null);
-              joinRoom(target.room, target.isHost, true);
-            }}
-          />
-        )}
         {welcomeChestOpen && profile.petId && (
           <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
             <WelcomeChest
@@ -1571,7 +1678,7 @@ export default function App() {
       )}
       {tab === 'momento' && (
         <Suspense fallback={<TabFallback />}>
-          <Momento profile={profile} />
+          <Momento profile={profile} onJoinRoom={(room) => joinRoom(room, room.hostUid === profile.uid)} />
         </Suspense>
       )}
       {tab === 'mensagem' && (
@@ -1656,6 +1763,21 @@ export default function App() {
         </Suspense>
       )}
       <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
+      {/* Portão de senha NO LOBBY (bloqueante lote 1): tocar em sala
+          com senha na Festa/Planeta/código/convite/link abre a tela
+          de senha aqui — antes ela só existia dentro da sala e o
+          toque não fazia nada. */}
+      {passwordRoom && (
+        <RoomPasswordGate
+          room={passwordRoom.room}
+          onCancel={() => setPasswordRoom(null)}
+          onUnlocked={() => {
+            const target = passwordRoom;
+            setPasswordRoom(null);
+            joinRoom(target.room, target.isHost, true);
+          }}
+        />
+      )}
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (
         <RoomInviteModal
