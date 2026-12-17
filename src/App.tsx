@@ -1506,9 +1506,15 @@ export default function App() {
           onLatePhoto={applyLatePhoto}
           onLatePhotoError={notifyLatePhotoError}
           onLogout={logout}
-          onComplete={(next) => {
+          onComplete={async (next) => {
+            // Nuvem confirma ANTES de entrar: cadastro recusado
+            // (UID 1 ocupado/aposentado, sessão não verificada)
+            // fica na tela de completar com o erro específico e os
+            // dados preservados, nunca entra fingindo sucesso.
+            const synced = await syncProfile(next);
+            if (!synced.ok) return synced.error;
             updateProfile(next);
-            void syncProfile(next);
+            return null;
           }}
         />
       </Suspense>
