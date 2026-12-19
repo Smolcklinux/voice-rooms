@@ -1,27 +1,28 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback } from 'react';
+import { toastStore } from './toast';
+import type { ToastOptions } from './toast';
+
+export type { ToastKind, ToastOptions, ToastAction } from './toast';
+export { toast } from './toast';
+
+export type ShowToast = (msg: string, opts?: ToastOptions) => string;
 
 /**
- * Toast temporário (mensagem que some sozinha) — substitui as cópias do
- * padrão `setToast(msg); setTimeout(() => setToast(''), 2600)` espalhadas
- * pelos painéis. Diferenças para o padrão antigo:
- * - toast novo cancela o timer do anterior (antes, o timer velho apagava
- *   o toast novo antes da hora);
- * - desmontar a tela cancela o timer (nada de setState após o unmount).
+ * Shim compatível do toast profissional (2026-12-19).
+ *
+ * A assinatura antiga `[string, showToast]` continua valendo para as
+ * centenas de chamadas existentes, mas quem desenha é o viewport global
+ * único (ToastViewport, montado no main.tsx): a string devolvida é
+ * sempre vazia, então os renders locais antigos (`{toast && ...}`) que
+ * ainda não foram removidos simplesmente não desenham mais nada — sem
+ * duplicar com o global. O `durationMs` legado é aceito e ignorado: a
+ * duração agora é por tipo/tamanho do texto (ver lib/toast.ts).
+ *
+ * Chamadas novas podem classificar: `showToast(msg, { kind: 'error' })`
+ * ou usar `toast.success/error/warning/info/pending` de lib/toast.
+ * Legado sem kind é `info` — tipo nunca é inferido do texto.
  */
-export function useToast(durationMs = 2600): [string, (msg: string) => void] {
-  const [toast, setToast] = useState('');
-  const timerRef = useRef<number | undefined>(undefined);
-
-  const showToast = useCallback(
-    (msg: string) => {
-      setToast(msg);
-      window.clearTimeout(timerRef.current);
-      timerRef.current = window.setTimeout(() => setToast(''), durationMs);
-    },
-    [durationMs],
-  );
-
-  useEffect(() => () => window.clearTimeout(timerRef.current), []);
-
-  return [toast, showToast];
+export function useToast(_legacyDurationMs?: number): [string, ShowToast] {
+  const showToast = useCallback<ShowToast>((msg, opts) => toastStore.show(msg, opts), []);
+  return ['', showToast];
 }

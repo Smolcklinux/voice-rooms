@@ -15,7 +15,7 @@ const rollback = read('supabase/migrations/077_feedback_marketing_whatsapp_rollb
 /* Caixa no Eu: categoria, envio real, sucesso só após confirmação */
 assert.match(eu, /FEEDBACK_CATEGORIES\.map/, 'Eu: pergunta/feedback/sugestão tocáveis');
 assert.match(eu, /submitFeedback\(\{/, 'Eu: envia pela RPC');
-assert.match(eu, /if \(!result\.ok\) \{[\s\S]*?showToast\(result\.error\)/, 'Eu: falha visível');
+assert.match(eu, /if \(!result\.ok\) \{[\s\S]*?showToast\(result\.error, \{ kind: 'error' \}\)/, 'Eu: falha visível');
 assert.ok(
   eu.indexOf('const result = await submitFeedback') <
     eu.indexOf("showToast('Enviado para a equipe."),

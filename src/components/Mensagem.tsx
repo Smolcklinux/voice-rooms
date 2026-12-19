@@ -239,13 +239,13 @@ export default function Mensagem({
   // atualizar as listas (antes elas só recarregavam ao trocar de aba).
   const [followTick, setFollowTick] = useState(0);
   const online = useOnline();
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
   const family = loadFamily();
   // Exclusão que a nuvem recusou (S5): o social anuncia, a tela
   // avisa — nunca fechar modal/conversa como se tivesse excluído.
   useEffect(() => {
     const onFailed = () =>
-      showToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+      showToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.', { kind: 'error' });
     window.addEventListener('fallou:dm-delete-failed', onFailed);
     return () => window.removeEventListener('fallou:dm-delete-failed', onFailed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -555,11 +555,6 @@ export default function Mensagem({
         </div>
       </header>
 
-      {toast && (
-        <p role="status" className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl bg-inkdeep/95 px-4 py-3 text-center text-sm font-medium text-paper shadow-xl ring-1 ring-red-400/50">
-          {toast}
-        </p>
-      )}
       {showDeleteConfirm && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setShowDeleteConfirm(false)}>
           <div
@@ -946,10 +941,10 @@ function ThreadView({
   useBackClose(showGift, () => setShowGift(false), BACK_PRIORITY.sheet, 'presente-privado');
   useBackClose(showDeleteOneConfirm, () => setShowDeleteOneConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversa');
   const [deletingOne, setDeletingOne] = useState(false);
-  const [deleteToast, showDeleteToast] = useToast();
+  const [, showDeleteToast] = useToast();
   useEffect(() => {
     const onFailed = () =>
-      showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.');
+      showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.', { kind: 'error' });
     window.addEventListener('fallou:dm-delete-failed', onFailed);
     return () => window.removeEventListener('fallou:dm-delete-failed', onFailed);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1741,11 +1736,6 @@ function ThreadView({
             </button>
           </div>
         </div>
-      )}
-      {deleteToast && (
-        <p role="status" className="fixed inset-x-4 bottom-24 z-[60] mx-auto max-w-md rounded-2xl bg-inkdeep/95 px-4 py-3 text-center text-sm font-medium text-paper shadow-xl ring-1 ring-red-400/50">
-          {deleteToast}
-        </p>
       )}
       {showDeleteOneConfirm && thread.kind === 'dm' && thread.contact && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60" onClick={() => setShowDeleteOneConfirm(false)}>

@@ -588,7 +588,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
   const [confirmItem, setConfirmItem] = useState<AccessoryItem | null>(null);
   const [buying, setBuying] = useState(false);
   const [buyError, setBuyError] = useState('');
-  const [toast, showToast] = useToast(3000);
+  const [, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
   const buyingRef = useRef(false);
@@ -649,7 +649,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
         ? `Ouros insuficientes: você tem ${wallet.gold.toLocaleString('pt-BR')} e custa ${price.toLocaleString('pt-BR')}. Nada foi cobrado. Ganhe ouros nas tarefas e metas da sala.`
         : `Cristais insuficientes: você tem ${wallet.crystals.toLocaleString('pt-BR')} e custa ${price.toLocaleString('pt-BR')}. Nada foi cobrado. Recarregue na carteira (aba Eu > Carteira).`;
       setBuyError(msg);
-      showToast(msg);
+      showToast(msg, { kind: 'warning' });
       return;
     }
     const label = `${alreadyOwned ? 'Renovação' : 'Loja'}: ${item.name}`;
@@ -667,19 +667,19 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
         if (boughtServer.status === 'insufficient') {
           const msg = petGold ? 'Ouros insuficientes — ganhe ouros nas tarefas e metas da sala. Nada foi cobrado.' : 'Cristais insuficientes — recarregue na carteira (aba Eu > Carteira). Nada foi cobrado.';
           setBuyError(msg);
-          showToast(msg);
+          showToast(msg, { kind: 'warning' });
           return;
         }
         if (boughtServer.status === 'failed') {
           setBuyError(`${boughtServer.message} Nada foi cobrado.`);
-          showToast(boughtServer.message);
+          showToast(boughtServer.message, { kind: 'error' });
           return;
         }
         if (boughtServer.status === 'server') {
           serverExpiry = boughtServer.proof.expiresAt;
         } else if (petGold) {
           if (!spendGold(price, label)) {
-            showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.');
+            showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.', { kind: 'warning' });
             return;
           }
         } else {
@@ -687,25 +687,25 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
             profile.uid, price, label, `shop:${tab}:${item.id}:${days}:${price}`,
           );
           if (spent.status === 'insufficient') {
-            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
             return;
           }
           if (spent.status === 'failed') {
-            showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.');
+            showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.', { kind: 'error' });
             return;
           }
           if (spent.status === 'local' && !spendCrystals(price, label)) {
-            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+            showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
             return;
           }
         }
       } else if (petGold) {
         if (!spendGold(price, label)) {
-          showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.');
+          showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.', { kind: 'warning' });
           return;
         }
       } else if (!spendCrystals(price, label)) {
-        showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).');
+        showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
         return;
       }
     } finally {
@@ -747,6 +747,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
         : equipAfter
           ? `${item.name} comprado e já equipado.`
           : `${item.name} comprado — está na sua mochila.`,
+      { kind: 'success' },
     );
     setParty(
       celebration(
@@ -766,9 +767,9 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
         const cleaned = toggleEquip(tab, item.id);
         syncLook(cleaned);
         setEquipped(cleaned.equipped);
-        showToast(`${item.name} expirou e foi removido. Renove na loja ou na mochila para vestir de novo.`);
+        showToast(`${item.name} expirou e foi removido. Renove na loja ou na mochila para vestir de novo.`, { kind: 'warning' });
       } else {
-        showToast(`${item.name} expirou. Renove na loja ou na mochila para vestir de novo.`);
+        showToast(`${item.name} expirou. Renove na loja ou na mochila para vestir de novo.`, { kind: 'warning' });
       }
       return;
     }
@@ -778,7 +779,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
     const wearing = tab === 'pet'
       ? (next.petEquipped ?? []).includes(item.id)
       : next.equipped[tab] === item.id;
-    showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`);
+    showToast(wearing ? `${item.name} vestido.` : `${item.name} removido.`, { kind: 'success' });
     if (wearing) {
       setGlowId(item.id);
       window.setTimeout(() => setGlowId(''), 1000);
@@ -800,7 +801,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
           <span className="text-[11px] font-semibold text-faint">Ouros</span>
         </span>
         <button
-          onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.')}
+          onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.', { kind: 'info' })}
           className="ml-auto min-h-11 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white active:scale-95"
         >
           + Recarregar
@@ -1103,11 +1104,6 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
           </div>
         );
       })()}
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
       <Celebration data={party} onDone={() => setParty(null)} />
     </PanelShell>
   );

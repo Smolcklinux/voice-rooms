@@ -24,6 +24,7 @@ import {
   serverDateKey,
 } from '../lib/economy';
 import { getSupabase } from '../lib/supabase';
+import type { ToastOptions } from '../lib/useToast';
 
 interface LeaderboardEntry {
   name: string;
@@ -42,7 +43,7 @@ interface RoomInfoPanelProps {
   onClose: () => void;
   onEdit: () => void;
   onGoldChange: (n: number) => void;
-  onToast: (msg: string) => void;
+  onToast: (msg: string, opts?: ToastOptions) => void;
 }
 
 /**
@@ -143,7 +144,7 @@ export default function RoomInfoPanel({
         date: localDateKey(),
       });
       if (server.status === 'failed') {
-        onToast(server.message);
+        onToast(server.message, { kind: 'error' });
         return;
       }
       if (server.status === 'server') {
@@ -151,11 +152,11 @@ export default function RoomInfoPanel({
         // 'unproven' (065): servidor não conseguiu provar a
         // conclusão — nada creditado e repetir agora não muda.
         if ((proof.status as string) === 'unproven') {
-          onToast('O servidor ainda não conseguiu confirmar os presentes de hoje nesta sala — nada foi creditado. Tente mais tarde.');
+          onToast('O servidor ainda não conseguiu confirmar os presentes de hoje nesta sala — nada foi creditado. Tente mais tarde.', { kind: 'warning' });
           return;
         }
         if (proof.status === 'capped') {
-          onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.');
+          onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.', { kind: 'warning' });
           return;
         }
         claimDailyReward(room.code);
@@ -167,6 +168,7 @@ export default function RoomInfoPanel({
             : proof.credited < DAILY_REWARD_GOLD
               ? `+${proof.credited} ouros pela tarefa diária da sala (teto diário cortou ${DAILY_REWARD_GOLD - proof.credited}).`
               : `+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`,
+          { kind: proof.status === 'already' ? 'warning' : 'success' },
         );
         return;
       }
@@ -175,7 +177,7 @@ export default function RoomInfoPanel({
     // direto, que furava o teto de 300 ouros/dia).
     const reward = cappedGoldReward(DAILY_REWARD_GOLD);
     if (reward <= 0) {
-      onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.');
+      onToast('Teto de 300 ouros de hoje já atingido — a recompensa fica para amanhã.', { kind: 'warning' });
       return;
     }
     const credited = addGold(reward, 'Meta diária da sala');
@@ -186,6 +188,7 @@ export default function RoomInfoPanel({
       credited < DAILY_REWARD_GOLD
         ? `+${credited} ouros pela tarefa diária da sala (teto diário cortou ${DAILY_REWARD_GOLD - credited}).`
         : `+${DAILY_REWARD_GOLD} ouros pela tarefa diária da sala!`,
+      { kind: 'success' },
     );
     } finally {
       setClaiming(false);
@@ -228,7 +231,7 @@ export default function RoomInfoPanel({
             onClick={() => {
               const next = toggleFavorite(room.code);
               setFav(next);
-              onToast(next ? 'Sala adicionada aos favoritos' : 'Sala removida dos favoritos');
+              onToast(next ? 'Sala adicionada aos favoritos' : 'Sala removida dos favoritos', { kind: 'success' });
             }}
             className="rounded-2xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.98]"
           >

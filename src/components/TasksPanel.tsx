@@ -135,7 +135,7 @@ export default function TasksPanel({
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'tarefas');
   const [progress, setProgress] = useState<DayProgress>(() => loadDayProgress());
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
   const claimingRef = useRef<Set<string>>(new Set());
 
@@ -149,7 +149,7 @@ export default function TasksPanel({
     const done = value >= t.goal;
     if (!done || fresh.claimed[t.id]) {
       setProgress(fresh);
-      if (!done) showToast('Tarefa ainda não concluída — complete a meta de hoje para resgatar.');
+      if (!done) showToast('Tarefa ainda não concluída — complete a meta de hoje para resgatar.', { kind: 'warning' });
       return;
     }
     claimingRef.current.add(t.id);
@@ -163,7 +163,7 @@ export default function TasksPanel({
     let xpNote = '';
     if (t.xp > 0) {
       const xpClaim = await claimXpOnServer(profile.uid, t.id);
-      if (xpClaim.status === 'failed') { showToast(xpClaim.message); return; }
+      if (xpClaim.status === 'failed') { showToast(xpClaim.message, { kind: 'error' }); return; }
       if (xpClaim.status === 'server') {
         xpGranted = xpClaim.granted;
         if (xpGranted === 0) {
@@ -185,18 +185,18 @@ export default function TasksPanel({
         goal: t.goal,
         date: fresh.date,
       });
-      if (server.status === 'failed') { showToast(server.message); return; }
+      if (server.status === 'failed') { showToast(server.message, { kind: 'error' }); return; }
       if (server.status === 'server') {
         if (server.proof.status === 'capped') {
           // Teto de 300 cheio (072): tarefa NAO e consumida por 0 —
           // fica resgatavel amanha, sem marcar nada hoje.
-          showToast('Teto de 300 ouros de hoje já atingido — a tarefa fica guardada para amanhã, sem perder o resgate.');
+          showToast('Teto de 300 ouros de hoje já atingido — a tarefa fica guardada para amanhã, sem perder o resgate.', { kind: 'warning' });
           return;
         }
         serverGold = server.proof.credited;
       }
     }
-    if (!claimTask(t.id)) { showToast('Ainda não dá para resgatar: confira o progresso da tarefa.'); return; }
+    if (!claimTask(t.id)) { showToast('Ainda não dá para resgatar: confira o progresso da tarefa.', { kind: 'warning' }); return; }
     let next = loadDayProgress();
     const goldReward = serverGold ?? cappedGoldReward(goldWanted);
     if (serverGold === null && goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
@@ -239,7 +239,7 @@ export default function TasksPanel({
       goldWanted > goldReward
         ? ` (ouro cortado pelo teto diário de 300 — entrou ${goldReward} de ${goldWanted})`
         : '';
-    showToast(`${parts.length > 0 ? parts.join(' e ') : 'Tarefa resgatada'}${capNote}${xpNote}${cycleCrystalNote ? ` ${cycleCrystalNote}` : ''}`);
+    showToast(`${parts.length > 0 ? parts.join(' e ') : 'Tarefa resgatada'}${capNote}${xpNote}${cycleCrystalNote ? ` ${cycleCrystalNote}` : ''}`, { kind: 'success' });
     const cycleDone = !fresh.rewardsGranted && next.rewardsGranted;
     // Subiu de nível: o App já celebra (estrela) — não empilha outra.
     if (leveledUpTo) return;
@@ -389,11 +389,6 @@ export default function TasksPanel({
         {BONUS.map(renderTask)}
       </main>
 
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
       <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );

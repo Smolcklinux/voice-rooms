@@ -134,7 +134,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   useBackClose(showCreate, () => setShowCreate(false), BACK_PRIORITY.sheet, 'criar-sala');
   useBackClose(showProfile, () => setShowProfile(false), BACK_PRIORITY.sheet, 'perfil-festa');
   useBackClose(!!showMyRoom, () => setShowMyRoom(null), BACK_PRIORITY.sheet, 'ja-tem-sala');
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
 
   const [roomName, setRoomName] = useState('');
   const [roomTopic, setRoomTopic] = useState(ROOM_THEMES[0].topic);
@@ -178,15 +178,23 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // silenciosa depois (sem empilhar requisições no celular fraco).
   const loadInFlightRef = useRef(false);
   const loadPendingRef = useRef(false);
+  // Toast profissional: a ação "Tentar de novo" precisa saber se a
+  // recarga deu certo (false mantém o toast aberto). Quem pede durante
+  // uma carga em andamento espera a cadeia inteira — carga atual mais a
+  // recarga pendente silenciosa — e recebe o resultado da última.
+  const loadPromiseRef = useRef<Promise<boolean> | null>(null);
+  const loadRef = useRef<((silent?: boolean) => Promise<boolean>) | null>(null);
 
-  const load = async (silent = false): Promise<void> => {
+  const load = async (silent = false): Promise<boolean> => {
     if (loadInFlightRef.current) {
       loadPendingRef.current = true;
       if (!silent) setLoading(true);
-      return;
+      return loadPromiseRef.current ?? false;
     }
     loadInFlightRef.current = true;
     if (!silent) setLoading(true);
+    let ok = true;
+    const run = (async (): Promise<boolean> => {
     try {
     const [all, mine, totals] = await Promise.all([
       fetchRooms(),
@@ -205,22 +213,41 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       if (repaired) {
         setMyRoomOnline(repaired);
         setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
-        showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`);
+        showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`, { kind: 'success' });
       }
     }
     if (totals) setGiftTotals(totals);
     } catch {
+      ok = false;
       // Falha de rede não vira "nenhuma sala": avisa e mantém a lista.
-      if (!silent) showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.');
+      // Recarregar as salas é idempotente, então o erro oferece
+      // "Tentar de novo"; se falhar de novo, o handler devolve false e
+      // o toast fica aberto (o dedupe reanuncia: foi toque direto).
+      if (!silent) {
+        showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.', {
+          kind: 'error',
+          reannounceOnDedupe: true,
+          action: {
+            label: 'Tentar de novo',
+            onAction: () => loadRef.current?.() ?? false,
+          },
+        });
+      }
     } finally {
       loadInFlightRef.current = false;
+      loadPromiseRef.current = null;
       if (loadPendingRef.current) {
         loadPendingRef.current = false;
-        await load(true);
+        ok = await load(true);
       }
       if (!silent) setLoading(false);
     }
+    return ok;
+    })();
+    loadPromiseRef.current = run;
+    return run;
   };
+  useEffect(() => { loadRef.current = load; });
 
   useEffect(() => {
     void load();
@@ -237,7 +264,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
         if (repaired) {
           setMyRoomOnline(repaired);
           setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
-          showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`);
+          showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`, { kind: 'success' });
         }
       }
       openCreate();
@@ -317,7 +344,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     try {
       ({ room: reset, cloudSaved } = await resetRoom(room, profile.uid));
     } catch {
-      showToast('Não consegui resetar a sala agora. Confira a internet e tente de novo.');
+      showToast('Não consegui resetar a sala agora. Confira a internet e tente de novo.', { kind: 'error' });
       return;
     }
     // A sala continua sendo sua, com o mesmo ID e a mesma privacidade —
@@ -330,6 +357,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       cloudSaved
         ? `Configurações resetadas. O ID ${reset.code} e a privacidade (${reset.isPrivate ? 'privada' : 'pública'}) foram mantidos.`
         : 'Reset salvo só neste aparelho — a nuvem não respondeu. Confira a internet e tente de novo.',
+      { kind: cloudSaved ? 'success' : 'warning' },
     );
   };
 
@@ -340,7 +368,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       return;
     }
     if (roomPin && !isValidRoomPin(roomPin)) {
-      showToast('A senha da sala precisa ter 4 dígitos numéricos.');
+      showToast('A senha da sala precisa ter 4 dígitos numéricos.', { kind: 'warning' });
       return;
     }
     const name = roomName.trim() || `${profile.name} — Sala de ${roomTopic}`;
@@ -365,13 +393,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       created = await registerRoom(room, profile);
     } catch {
       setCreating(false);
-      showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.');
+      showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.', { kind: 'error' });
       return;
     }
     // Senha pedida mas não aplicada (sala só local ou já existente):
     // avisa em vez de ignorar o PIN em silêncio (lote 5).
     if (roomPin && (!created.cloudSaved || created.existing)) {
-      showToast('A senha não foi ativada agora. Defina a senha em Editar sala quando a sala estiver na nuvem.');
+      showToast('A senha não foi ativada agora. Defina a senha em Editar sala quando a sala estiver na nuvem.', { kind: 'warning' });
       setRoomPin('');
     }
     // Senha de 4 dígitos: hash só no servidor. Sem a migração 057,
@@ -384,9 +412,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
         // cópia local da sala aparecia sem senha até recarregar da nuvem.
         setRooms((cur) => cur.map((r) => (r.code === created.room.code ? { ...r, hasPassword: true } : r)));
       } else if (pinResult.status === 'missing') {
-        showToast('Sala criada, mas a senha só ativa após a atualização do servidor. Por enquanto ela está sem senha.');
+        showToast('Sala criada, mas a senha só ativa após a atualização do servidor. Por enquanto ela está sem senha.', { kind: 'warning' });
       } else {
-        showToast('Sala criada, mas não consegui ativar a senha agora. Defina em Editar sala.');
+        showToast('Sala criada, mas não consegui ativar a senha agora. Defina em Editar sala.', { kind: 'warning' });
       }
       setRoomPin('');
     }
@@ -399,13 +427,13 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     if (!created.cloudSaved) {
       // A sala existe só neste aparelho — antes o app fingia que estava
       // tudo certo e o código não funcionava em nenhum outro aparelho.
-      showToast('Sala criada só neste aparelho — a nuvem não respondeu. Verifique a internet; ao reabrir o app ela tenta salvar de novo.');
+      showToast('Sala criada só neste aparelho — a nuvem não respondeu. Verifique a internet; ao reabrir o app ela tenta salvar de novo.', { kind: 'warning' });
       onJoin(created.room, true);
       return;
     }
     if (created.existing) {
       setShowMyRoom(created.room);
-      showToast('Você já tem uma sala — entre nela ou resete as configurações.');
+      showToast('Você já tem uma sala — entre nela ou resete as configurações.', { kind: 'info' });
       return;
     }
     onJoin(created.room, true);
@@ -1162,14 +1190,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               onClick={() => {
                 const name = nameDraft.trim();
                 if (name.length < 2) {
-                  showToast('O nome precisa de ao menos 2 letras.');
+                  showToast('O nome precisa de ao menos 2 letras.', { kind: 'warning' });
                   return;
                 }
                 const next = { ...profile, name, avatar: avatarInitial(name) };
                 onProfileChange(next);
                 setShowProfile(false);
                 void syncProfile(next);
-                showToast('Perfil salvo');
+                showToast('Perfil salvo', { kind: 'success' });
               }}
               className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >
@@ -1227,12 +1255,6 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               </button>
             </div>
           </div>
-        </div>
-      )}
-
-      {toast && (
-        <div className="pointer-events-none fixed bottom-6 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
-          {toast}
         </div>
       )}
     </div>

@@ -28,7 +28,7 @@ export default function AvatarPicker({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
   const previewUrlRef = useRef('');
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
@@ -52,7 +52,7 @@ export default function AvatarPicker({
         return;
       }
       setPhotoUrl(avatarImageUrl(result.url));
-      showToast('Foto enviada. Toque em Salvar avatar para aplicar.');
+      showToast('Foto enviada. Toque em Salvar avatar para aplicar.', { kind: 'success' });
     } finally {
       setUploading(false);
     }
@@ -158,11 +158,6 @@ export default function AvatarPicker({
         </button>
       </div>
 
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

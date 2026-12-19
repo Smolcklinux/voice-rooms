@@ -6,6 +6,7 @@ import { ACCESSORY_CATEGORIES, LEVEL_FRAME_DAYS } from '../lib/accessories';
 import { levelFromXp } from '../lib/level';
 import { Icon } from './icons';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
+import { useToast } from '../lib/useToast';
 
 interface Milestone {
   level: number;
@@ -38,7 +39,7 @@ const MILESTONES: Milestone[] = [
 export default function WealthLevel({ profile, onClose }: { profile: Profile; onClose: () => void }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'nivel-riqueza');
   const [wallet] = useState(() => loadWallet());
-  const [toast, setToast] = useState('');
+  const [, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [, setTick] = useState(0);
   const info = levelFromXp(wallet.totalGiftSpent);
@@ -142,12 +143,12 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
                   onClick={() => {
                     if (collectLevelItem(item.category, item.id, xpLevel)) {
                       setTick((t) => t + 1);
-                      setToast(
+                      showToast(
                         item.category === 'frame' || item.category === 'bubble'
                           ? `${item.name} coletada — vale ${LEVEL_FRAME_DAYS} dias. Veja na mochila.`
                           : `${item.name} coletado — veja na mochila.`,
+                        { kind: 'success' },
                       );
-                      window.setTimeout(() => setToast(''), 3000);
                       setParty(celebration('star', 'Item coletado!', item.name));
                     }
                   }}
@@ -163,11 +164,6 @@ export default function WealthLevel({ profile, onClose }: { profile: Profile; on
       </main>
 
       <Celebration data={party} onDone={() => setParty(null)} />
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

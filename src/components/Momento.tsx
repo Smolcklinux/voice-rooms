@@ -1,7 +1,7 @@
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import '../momentos-casa.css';
-import { useToast } from '../lib/useToast';
+import { useToast, type ShowToast } from '../lib/useToast';
 import type { Profile, RoomInfo } from '../lib/types';
 import { randomUid } from '../lib/types';
 import type { Contact, MomentPost } from '../lib/social';
@@ -343,7 +343,7 @@ function MomentReportSheet({
   post: MomentPost;
   me: Profile;
   onClose: () => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowToast;
   onHide: (postId: string) => void;
   onBlock: (post: MomentPost) => void;
 }) {
@@ -440,7 +440,7 @@ function MomentReportSheet({
               className="mt-3 w-full resize-none rounded-2xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
             />
             <div className="mt-3 grid grid-cols-2 gap-2">
-              <button onClick={() => { onHide(post.id); onClose(); onNotice('Momento ocultado neste aparelho.'); }} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+              <button onClick={() => { onHide(post.id); onClose(); onNotice('Momento ocultado neste aparelho.', { kind: 'info' }); }} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
                 Só ocultar
               </button>
               <button onClick={() => { onBlock(post); onClose(); }} className="min-h-[44px] rounded-full bg-red-500/20 px-3 text-sm font-semibold text-red-200 ring-1 ring-red-400/40 active:scale-95">
@@ -545,7 +545,7 @@ export interface MomentCardActions {
   onReact: (post: MomentPost, pet: ReactionPet) => void;
   onOpenUser?: (c: Contact) => void;
   onDeleted?: (postId: string) => void;
-  onNotice?: (msg: string) => void;
+  onNotice?: ShowToast;
   onJoinRoom?: (room: RoomInfo) => void;
   onReport?: (post: MomentPost) => void;
   onHide?: (postId: string) => void;
@@ -612,7 +612,7 @@ export function MomentCard({
       setComment(text);
     }
     if (!cloudSaved) {
-      actions.onNotice?.('Comentário salvo só neste aparelho — a nuvem não confirmou. Confira a internet.');
+      actions.onNotice?.('Comentário salvo só neste aparelho — a nuvem não confirmou. Confira a internet.', { kind: 'warning' });
     }
   };
 
@@ -621,7 +621,8 @@ export function MomentCard({
     actions.onDeleted?.(post.id);
     actions.onNotice?.(cloudDeleted
       ? 'Momento apagado.'
-      : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.');
+      : 'Momento apagado neste aparelho. A nuvem ainda não confirmou a exclusão para todo mundo.',
+    { kind: cloudDeleted ? 'success' : 'warning' });
   };
 
   const deleteComment = async (commentId: string) => {
@@ -629,7 +630,7 @@ export function MomentCard({
     if (!target) return;
     setComments((cur) => cur.filter((c) => c.id !== commentId));
     const { cloudDeleted } = await deleteOwnMomentComment(post.id, target, me.uid).catch(() => ({ cloudDeleted: false }));
-    if (!cloudDeleted) actions.onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.');
+    if (!cloudDeleted) actions.onNotice?.('Comentário apagado neste aparelho. A nuvem ainda não confirmou a exclusão.', { kind: 'warning' });
   };
 
   return (
@@ -688,7 +689,7 @@ export function MomentCard({
                 </button>
               )}
               {!isMine && actions.onHide && (
-                <button onClick={() => { setMenuOpen(false); actions.onHide?.(post.id); actions.onNotice?.('Momento ocultado neste aparelho.'); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10">
+                <button onClick={() => { setMenuOpen(false); actions.onHide?.(post.id); actions.onNotice?.('Momento ocultado neste aparelho.', { kind: 'info' }); }} className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10">
                   <Icon name="eyeOff" size={16} /> Ocultar este momento
                 </button>
               )}
@@ -866,7 +867,7 @@ function FollowButton({
   uid, name, color, avatarUrl, me, onNotice,
 }: {
   uid: string; name: string; color: string; avatarUrl?: string; me: Profile;
-  onNotice?: (msg: string) => void;
+  onNotice?: ShowToast;
 }) {
   const [following, setFollowing] = useState(() => isFollowing(uid));
   const [busy, setBusy] = useState(false);
@@ -880,10 +881,10 @@ function FollowButton({
       } else {
         await followUser({ uid, name, color, avatarUrl }, me.uid);
         setFollowing(true);
-        onNotice?.(`Você agora segue ${name}.`);
+        onNotice?.(`Você agora segue ${name}.`, { kind: 'success' });
       }
     } catch {
-      onNotice?.('Não consegui atualizar quem você segue. Confira a internet e tente de novo.');
+      onNotice?.('Não consegui atualizar quem você segue. Confira a internet e tente de novo.', { kind: 'error' });
     } finally {
       setBusy(false);
     }
@@ -1061,7 +1062,7 @@ function StoryViewer({
   reactions: Record<string, ReactionState>; flyPet?: ReactionPet | null;
   onClose: () => void; onSeen: (id: string) => void; onDeleted: (id: string) => void;
   onRetry?: (post: MomentPost) => void;
-  onNotice: (m: string) => void; onJoinRoom?: (room: RoomInfo) => void;
+  onNotice: ShowToast; onJoinRoom?: (room: RoomInfo) => void;
   onReact: (post: MomentPost, pet: ReactionPet) => void;
   onReport: (post: MomentPost) => void; onHide: (postId: string) => void;
 }) {
@@ -1131,7 +1132,8 @@ function StoryViewer({
     setReply('');
     onNotice(msg && (msg as { failed?: boolean }).failed
       ? 'Não consegui enviar a resposta agora. Confira a internet e tente de novo.'
-      : `Resposta enviada para ${displayName(group.uid, group.name)}.`);
+      : `Resposta enviada para ${displayName(group.uid, group.name)}.`,
+    { kind: msg && (msg as { failed?: boolean }).failed ? 'error' : 'success' });
   };
   const itemReactions = reactions[item.id];
   // Story é só foto também na exibição: mídia fora do gate de foto
@@ -1188,7 +1190,7 @@ function StoryViewer({
                     className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-red-200 active:bg-paper/10"
                     onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
                       onDeleted(item.id);
-                      onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou.');
+                      onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou.', { kind: cloudDeleted ? 'success' : 'warning' });
                       onClose();
                     })}
                   >
@@ -1197,7 +1199,7 @@ function StoryViewer({
                 )}
                 {!mine && (
                   <button className="flex min-h-[44px] w-full items-center gap-2 px-4 text-left text-sm font-medium text-paper active:bg-paper/10"
-                    onClick={() => { onHide(item.id); onNotice('Story ocultado neste aparelho.'); onClose(); }}>
+                    onClick={() => { onHide(item.id); onNotice('Story ocultado neste aparelho.', { kind: 'info' }); onClose(); }}>
                     <Icon name="eyeOff" size={16} /> Ocultar este story
                   </button>
                 )}
@@ -1226,7 +1228,7 @@ function StoryViewer({
               <button
                 onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
                   onDeleted(item.id);
-                  onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.');
+                  onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.', { kind: cloudDeleted ? 'success' : 'warning' });
                   onClose();
                 })}
                 data-testid={`story-apagar-pendente-${item.id}`}
@@ -1314,7 +1316,7 @@ function PeopleRows({ people, me, presence, onlineUids, followers, followingUids
   followers: Map<string, number>; followingUids: Set<string>;
   onOpenUser: (c: Contact) => void;
   onJoinRoom?: (room: RoomInfo) => void;
-  onNotice: (msg: string) => void;
+  onNotice: ShowToast;
 }) {
   const weekAgo = Date.now() - 7 * 86400000;
   return (
@@ -1454,7 +1456,9 @@ export default function Momento({
   const [pinnedId, setPinnedId] = useState<string | null>(() => readJson<string | null>(PIN_LOCAL_KEY, null));
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set(readJson<string[]>(HIDDEN_LOCAL_KEY, [])));
   const [fly, setFly] = useState<{ postId: string; pet: ReactionPet } | null>(null);
-  const [toast, showToast] = useToast();
+  // Toast profissional: quem desenha é o viewport global único
+  // (main.tsx); aqui só dispara classificado, sem render local.
+  const [, showToast] = useToast();
   const cloudConfigured = isCloudinaryConfigured();
 
   // Compositor único: um gesto só (mídia/texto + destino + Publicar).
@@ -1586,7 +1590,7 @@ export default function Momento({
         uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl,
       }).then((r) => {
         if (r.sent > 0 || r.adopted > 0) {
-          showToast('Momentos guardados neste aparelho foram confirmados na nuvem.');
+          showToast('Momentos guardados neste aparelho foram confirmados na nuvem.', { kind: 'success' });
         }
         refresh();
       }).catch(() => undefined);
@@ -1621,7 +1625,7 @@ export default function Momento({
             if (row.post_id && myPostIdsRef.current.has(row.post_id) && String(row.uid) !== profile.uid
               && MOMENT_REACTIONS.some((r) => r.pet === row.reaction)) {
               setFly({ postId: row.post_id, pet: row.reaction as ReactionPet });
-              showToast('Alguém reagiu ao seu momento.');
+              showToast('Alguém reagiu ao seu momento.', { kind: 'info' });
             }
             scheduleRefresh();
           })
@@ -1660,7 +1664,7 @@ export default function Momento({
     if (!synced) {
       showToast(getSupabase()
         ? 'Reação guardada só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).'
-        : 'Reação guardada neste aparelho (modo local, sem nuvem).');
+        : 'Reação guardada neste aparelho (modo local, sem nuvem).', { kind: 'warning' });
     }
   }, [reactions, profile.uid, showToast]);
 
@@ -1677,7 +1681,7 @@ export default function Momento({
 
   const blockAuthor = useCallback(async (post: MomentPost) => {
     if (canonicalUid(post.uid) === 1) {
-      showToast('O dono do Fallou não pode ser bloqueado.');
+      showToast('O dono do Fallou não pode ser bloqueado.', { kind: 'warning' });
       return;
     }
     try {
@@ -1688,9 +1692,9 @@ export default function Momento({
       setPosts((cur) => cur.filter((p) => p.uid !== post.uid));
       setStories((cur) => cur.filter((p) => p.uid !== post.uid));
       setDetail(null);
-      showToast(`${displayName(post.uid, post.authorName)} bloqueado. Não aparece mais nos seus Momentos.`);
+      showToast(`${displayName(post.uid, post.authorName)} bloqueado. Não aparece mais nos seus Momentos.`, { kind: 'success' });
     } catch {
-      showToast('Não consegui bloquear agora. Confira a internet e tente de novo.');
+      showToast('Não consegui bloquear agora. Confira a internet e tente de novo.', { kind: 'error' });
     }
   }, [profile.uid, showToast]);
 
@@ -1708,7 +1712,8 @@ export default function Momento({
     }
     showToast(synced
       ? (next ? 'Comunicado fixado no topo dos Momentos.' : 'Comunicado desfixado.')
-      : 'Fixado só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).');
+      : 'Fixado só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).',
+    { kind: synced ? 'success' : 'warning' });
   }, [pinnedId, showToast]);
 
   /* ---------- publicar: um gesto só ---------- */
@@ -1736,7 +1741,7 @@ export default function Momento({
     const body = destino === 'hoje' ? '' : text.trim();
     if (publishing) return;
     if (destino === 'hoje' && (!file || fileKind !== 'image')) {
-      showToast('Story é só foto. Escolha uma foto para publicar só hoje.');
+      showToast('Story é só foto. Escolha uma foto para publicar só hoje.', { kind: 'warning' });
       return;
     }
     if (destino === 'diario' && !body && !file) return;
@@ -1749,7 +1754,7 @@ export default function Momento({
         : await uploadImageDetailed(file);
       if (!result.ok) {
         setPublishing(false);
-        showToast(`${uploadFailureMessage(result.reason, result.detail)} Nada foi publicado — sua foto continua aqui, tente de novo.`);
+        showToast(`${uploadFailureMessage(result.reason, result.detail)} Nada foi publicado — sua foto continua aqui, tente de novo.`, { kind: 'error' });
         return;
       }
       mediaUrl = fileKind === 'image' ? momentImageUrl(result.url) : result.url;
@@ -1766,7 +1771,8 @@ export default function Momento({
           setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
           showToast(post.cloudSaved
             ? 'Publicado só hoje — some em 24h.'
-            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Story'));
+            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Story'),
+          { kind: post.cloudSaved ? 'success' : 'warning' });
         }
       } else {
         // Diário (foto, vídeo, voz ou texto) por um caminho só: post
@@ -1781,7 +1787,8 @@ export default function Momento({
           setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
           showToast(post.cloudSaved
             ? 'Guardado no diário.'
-            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Momento'));
+            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Momento'),
+          { kind: post.cloudSaved ? 'success' : 'warning' });
         }
       }
       setText('');
@@ -1789,7 +1796,7 @@ export default function Momento({
       setComposing(false);
       setTab('turma');
     } catch {
-      showToast('Não consegui publicar agora. Confira a internet e tente de novo — seu conteúdo continua aqui.');
+      showToast('Não consegui publicar agora. Confira a internet e tente de novo — seu conteúdo continua aqui.', { kind: 'error' });
     } finally {
       setPublishing(false);
     }
@@ -1910,13 +1917,13 @@ export default function Momento({
       { onlyId: post.id },
     ).catch(() => null);
     if (r && (r.sent > 0 || r.adopted > 0)) {
-      showToast(post.kind === 'story' ? 'Story confirmado na nuvem.' : 'Momento confirmado na nuvem.');
+      showToast(post.kind === 'story' ? 'Story confirmado na nuvem.' : 'Momento confirmado na nuvem.', { kind: 'success' });
       setOpenStory(null);
     } else {
       showToast(momentCloudFailureMessage(
         r?.lastKind ?? post.cloudErrorKind ?? 'unknown',
         post.kind === 'story' ? 'Story' : 'Momento',
-      ));
+      ), { kind: 'error', reannounceOnDedupe: true });
     }
     refresh();
   }, [profile.uid, profile.name, profile.color, profile.avatarUrl, refresh, showToast]);
@@ -2041,7 +2048,7 @@ export default function Momento({
             <button
               onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
                 setStories((cur) => cur.filter((x) => x.id !== item.id));
-                showToast(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.');
+                showToast(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.', { kind: cloudDeleted ? 'success' : 'warning' });
               })}
               data-testid={`story-apagar-pendente-${item.id}`}
               className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-red-500 px-3.5 text-xs font-semibold text-white active:scale-95"
@@ -2139,14 +2146,14 @@ export default function Momento({
               {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="camera" size={17} /> Câmera
                 <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; } setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.', { kind: 'warning' }); return; } setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
               </label>}
               {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="image" size={17} /> Galeria
                 <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden"
                   onChange={(e) => {
                     const f = e.target.files?.[0] ?? null;
-                    if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.'); return; }
+                    if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.', { kind: 'warning' }); return; }
                     setPickedFile(f, f?.type.startsWith('video/') ? 'video' : f?.type.startsWith('audio/') ? 'audio' : 'image');
                   }} />
               </label>}
@@ -2267,11 +2274,6 @@ export default function Momento({
           onHide={hidePost}
           onBlock={(post) => void blockAuthor(post)}
         />
-      )}
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-[90] w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-2.5 text-center text-sm font-semibold text-ink shadow-xl" role="status">
-          {toast}
-        </div>
       )}
       {selected && (
         <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => refresh()} />

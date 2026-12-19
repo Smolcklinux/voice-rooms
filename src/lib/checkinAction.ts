@@ -4,6 +4,7 @@ import { claimGoldOnServer } from './walletServer';
 
 export interface CheckinActionResult {
   toast: string;
+  toastKind: 'success' | 'error' | 'warning' | 'info';
   /** Celebração de recompensa, quando o check-in creditou. */
   party: { title: string; subtitle: string } | null;
   credited: number;
@@ -24,24 +25,26 @@ export async function performCheckin(uid: string): Promise<CheckinActionResult> 
     date: localDateKey(),
   });
   if (server.status === 'failed') {
-    return { toast: server.message, party: null, credited: 0, fromServer: false };
+    return { toast: server.message, toastKind: 'error', party: null, credited: 0, fromServer: false };
   }
   if (server.status === 'server') {
     const { proof } = server;
     if (proof.status === 'unproven') {
       return {
         toast: 'O servidor ainda não conseguiu confirmar o check-in — nada foi creditado. Tente mais tarde.',
+        toastKind: 'warning',
         party: null,
         credited: 0,
         fromServer: true,
       };
     }
     if (proof.status === 'already') {
-      return { toast: 'Check-in de hoje já feito.', party: null, credited: 0, fromServer: true };
+      return { toast: 'Check-in de hoje já feito.', toastKind: 'info', party: null, credited: 0, fromServer: true };
     }
     if (proof.status === 'capped') {
       return {
         toast: 'Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.',
+        toastKind: 'warning',
         party: null,
         credited: 0,
         fromServer: true,
@@ -52,6 +55,7 @@ export async function performCheckin(uid: string): Promise<CheckinActionResult> 
       toast: cut
         ? `Check-in feito: +${proof.credited} ouros (o teto diário cortou ${proof.requested - proof.credited})`
         : `Check-in feito: +${proof.credited} ouros`,
+      toastKind: 'success',
       party: {
         title: `+${proof.credited} ouros`,
         subtitle: `Check-in do dia ${proof.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,
@@ -63,11 +67,12 @@ export async function performCheckin(uid: string): Promise<CheckinActionResult> 
   // Sem servidor de ouro: fluxo local, dentro do teto de 300/dia.
   const claim = claimCheckinCapped();
   if (claim.status === 'already') {
-    return { toast: 'Check-in de hoje já feito.', party: null, credited: 0, fromServer: false };
+    return { toast: 'Check-in de hoje já feito.', toastKind: 'info', party: null, credited: 0, fromServer: false };
   }
   if (claim.status === 'capped') {
     return {
       toast: 'Teto de 300 ouros de hoje já atingido — o check-in fica guardado para amanhã, sem perder a sequência.',
+      toastKind: 'warning',
       party: null,
       credited: 0,
       fromServer: false,
@@ -79,6 +84,7 @@ export async function performCheckin(uid: string): Promise<CheckinActionResult> 
     toast: cut
       ? `Check-in feito: +${claim.gold} ouros (o teto diário cortou ${claim.requested - claim.gold})`
       : `Check-in feito: +${claim.gold} ouros`,
+    toastKind: 'success',
     party: {
       title: `+${claim.gold} ouros`,
       subtitle: `Check-in do dia ${claim.streak} da sequência.${cut ? ' O teto diário de 300 ouros cortou parte do prêmio.' : ''}`,

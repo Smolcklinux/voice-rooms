@@ -186,6 +186,28 @@ export function recordCloudContact(c: Contact): Contact | null {
 }
 
 /**
+ * Apaga do cache local contatos fantasma: UID comum que a nuvem
+ * confirmou não existir em profiles (ex.: PUDIM UID100001 gravado
+ * por alocação local antiga; o dono real é o UID 1). Sem a purga,
+ * o fantasma voltava por Mensagem/Festa/busca mesmo fora do
+ * Planeta. Só UID comum (>=100000): staff 1–50 nunca é purgado por
+ * esta conferência. Histórico de DM/follows não é tocado.
+ */
+export function purgeGhostContacts(uids: string[]): void {
+  const ghosts = uids.filter((uid) => Number(uid) >= 100000);
+  if (ghosts.length === 0) return;
+  const all = allContacts();
+  let changed = false;
+  for (const uid of ghosts) {
+    if (all[uid]) {
+      delete all[uid];
+      changed = true;
+    }
+  }
+  if (changed) store.setJson(KEYS.contacts, all);
+}
+
+/**
  * Apaga a foto de um usuário de TODOS os caches locais deste aparelho
  * (contatos, seguindo/seguidores, bloqueados). Chamado pelo
  * painel /pn logo depois de remover: sem isto, a foto continuava na
@@ -470,7 +492,7 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
   }
   const lower = q.toLowerCase();
   const numeric = /^\d+$/.test(q);
-  return listKnownContacts()
+  const local = listKnownContacts()
     .map((c) =>
       c.uid !== '1' && c.name.trim().toLowerCase() === 'fallou oficial'
         ? { ...c, name: 'Usuário' }
@@ -482,10 +504,32 @@ export async function searchUsers(query: string, myUid: string): Promise<Contact
       if (numeric) return c.uid === q || c.uid.startsWith(q);
       return c.name.toLowerCase().includes(lower);
     });
+  // Fantasma local também não volta pela busca: se a nuvem
+  // responde a conferência, só fica quem tem linha em profiles.
+  // Offline/sem resposta, a busca local segue como antes.
+  if (local.length > 0) {
+    const verified = await db.getProfilesOnCloud(local.map((c) => c.uid));
+    if (verified) {
+      purgeGhostContacts(local.filter((c) => !verified.has(c.uid)).map((c) => c.uid));
+      // Staff 1–50 isenta: RLS esconde staff incompleta, não é fantasma.
+      return local.filter(
+        (c) => verified.has(c.uid) || (Number(c.uid) >= 1 && Number(c.uid) <= 50),
+      );
+    }
+  }
+  return local;
 }
 
-/** Perfil de um usuário pelo UID (nuvem quando configurado, contato local se não). */
-export async function getUserProfile(uid: string): Promise<Contact | null> {
+/**
+ * Perfil pelo UID com veredito anti-fantasma: `ghost: true` só
+ * quando a nuvem respondeu e o UID não tem linha em profiles
+ * (contato local inventado neste aparelho). Offline/sem resposta
+ * nunca é ghost — quem chama não confunde falha de rede com
+ * pessoa inexistente.
+ */
+export async function getUserProfileChecked(
+  uid: string,
+): Promise<{ contact: Contact | null; ghost: boolean }> {
   // Próprio perfil sempre abre; o de outra pessoa só depois do
   // cadastro completo (nome/gênero/18+/pet/termos).
   const allowIncomplete = loadSessionProfile()?.uid === uid;
@@ -497,9 +541,29 @@ export async function getUserProfile(uid: string): Promise<Contact | null> {
   }
   if (cloud) {
     recordCloudContact(cloud);
-    return cloud;
+    return { contact: cloud, ghost: false };
   }
-  return getContact(uid);
+  // Fantasma local (2026-12-19): contato deste aparelho com UID sem
+  // linha na nuvem (ex.: PUDIM UID100001; o dono real é o UID 1) não
+  // abre perfil como se fosse pessoa. Só barra com a nuvem
+  // respondendo que o UID não existe; offline/sem resposta, o
+  // contato local continua abrindo como antes. O próprio perfil
+  // nunca é barrado por esta conferência.
+  // Staff 1–50 nunca é fantasma aqui: a RLS pós-087 esconde staff
+  // incompleta do usuário comum; ausência visível não prova nada.
+  if (loadSessionProfile()?.uid !== uid && Number(uid) >= 100000) {
+    const verified = await db.getProfilesOnCloud([uid]);
+    if (verified && !verified.has(uid)) {
+      purgeGhostContacts([uid]);
+      return { contact: null, ghost: true };
+    }
+  }
+  return { contact: getContact(uid), ghost: false };
+}
+
+/** Perfil de um usuário pelo UID (nuvem quando configurado, contato local se não). */
+export async function getUserProfile(uid: string): Promise<Contact | null> {
+  return (await getUserProfileChecked(uid)).contact;
 }
 
 /* ---------------- momentos ---------------- */

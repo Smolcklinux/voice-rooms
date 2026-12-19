@@ -41,7 +41,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   const [filter, setFilter] = useState<Filter>('todas');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [actingId, setActingId] = useState<string | null>(null);
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
 
   useEffect(() => {
     void listReportsFromCloud().then((cloud) => {
@@ -67,24 +67,24 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
 
   const dismiss = async (r: Report) => {
     if (!(await resolveAdminPanelAccess(me.uid))) {
-      showToast('Seu acesso ao painel foi retirado.');
+      showToast('Seu acesso ao painel foi retirado.', { kind: 'error' });
       return;
     }
     setActingId(r.id);
     await setReportStatus(r.id, 'dispensada', me.uid);
     setActingId(null);
     refreshLocal();
-    showToast('Denúncia dispensada');
+    showToast('Denúncia dispensada', { kind: 'success' });
   };
 
   const blockTarget = async (r: Report) => {
     // Denúncia contra o UID 1 não gera ação contra ele (imunidade).
     if (isAppOwner(r.targetUid)) {
-      showToast('O dono do app não pode ser bloqueado.');
+      showToast('O dono do app não pode ser bloqueado.', { kind: 'warning' });
       return;
     }
     if (!(await resolveAdminPanelAccess(me.uid))) {
-      showToast('Seu acesso ao painel foi retirado.');
+      showToast('Seu acesso ao painel foi retirado.', { kind: 'error' });
       return;
     }
     setActingId(r.id);
@@ -93,7 +93,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     setActingId(null);
     setConfirmBlockId(null);
     refreshLocal();
-    showToast(`${r.targetName} foi bloqueado`);
+    showToast(`${r.targetName} foi bloqueado`, { kind: 'success' });
   };
 
   const pendingCount = reports.filter((r) => r.status === 'pendente').length;
@@ -286,11 +286,6 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
         )}
       </main>
 
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

@@ -24,8 +24,8 @@ assert.match(fly, /fixed z-\[60\]/, 'voo continua abaixo da cena grande z-70');
 assert.match(overlay, /fixed inset-0 z-\[65\]/, 'entrada em vídeo z-65');
 assert.match(overlay, /fixed inset-0 z-\[70\] bg-black/, 'presente grande z-70');
 assert.match(shop, /fixed inset-0 z-\[66\]/, 'loja z-66: acima da entrada, abaixo do presente grande');
-assert.match(room, /z-\[66\] max-w-\[calc\(100vw-2rem\)\]/, 'toast z-66 com largura máxima');
-assert.match(room, /pointer-events-none fixed bottom-24 left-1\/2 z-\[66\]/, 'toast não bloqueia toque');
+assert.doesNotMatch(room, /\{toast && \(/, 'sala sem toast local duplicado');
+assert.match(read('src/components/toast.css'), /z-index: 84/, 'toast global z-84, segurado durante vídeo limpo');
 assert.match(balloon, /z-\[90\]/, 'balão continua o único sobre o presente grande');
 // combo continua só sem vídeo e fora da cena grande
 assert.match(room, /floatCombo && !bigGift/, 'combo flutuante some na cena grande');

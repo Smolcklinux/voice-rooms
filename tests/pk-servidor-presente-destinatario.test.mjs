@@ -55,7 +55,7 @@ assert.match(pkServer, /room_pk_score/, 'cliente lê placar do servidor');
 assert.match(pkServer, /room_pk_finish/, 'cliente encerra no servidor');
 assert.match(pkServer, /isRpcMissingError\(error\)[\s\S]*?status: 'legacy'/, 'legacy só com RPC ausente');
 assert.match(room, /startPkOnServer\(/, 'startPk usa o servidor');
-assert.match(room, /started\.status === 'failed'\) \{ showToast\(started\.message\); return; \}/, 'recusa do servidor não cai para PK local');
+assert.match(room, /started\.status === 'failed'\) \{ showToast\(started\.message, \{ kind: 'error' \}\); return; \}/, 'recusa do servidor não cai para PK local');
 assert.match(room, /pkStateFromServerTruth\(started\.pk/, 'estado do servidor nasce da resposta (serverPkId/capitães/janela dela)');
 assert.match(room, /placar\/contribuidores\/fim\/vencedor\s*\n\s*\/\/ do fio são descartados/, 'pk-state forjado não muda placar');
 assert.match(room, /srv\.roomCode !== room\.code/, 'resposta de outra sala não entra');

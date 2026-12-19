@@ -68,7 +68,7 @@ assert.match(row, /setShowGames\(true\)/, 'Ludo rolando abre a partida direto');
 
 // --- toggleCinema: mesma regra de sempre, uma função só ---
 assert.match(room, /const toggleCinema = \(\) => \{/, 'toggleCinema existe');
-assert.match(room, /if \(!isRoomAdmin\) \{ showToast\('Só o dono ou admin da sala liga o Modo Cinema'\); return; \}/, 'só dono/admin liga o Cinema');
+assert.match(room, /if \(!isRoomAdmin\) \{ showToast\('Só o dono ou admin da sala liga o Modo Cinema', \{ kind: 'warning' \}\); return; \}/, 'só dono/admin liga o Cinema');
 assert.match(room, /setShowYoutube\(true\);/, 'ligar abre a folha do link do YouTube');
 const toggleUses = room.match(/toggleCinema/g) ?? [];
 assert.ok(toggleUses.length >= 3, 'fileira e Centro de Diversão usam a mesma função');

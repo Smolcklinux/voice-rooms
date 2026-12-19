@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Profile, RoomInfo } from '../lib/types';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
+import { useToast } from '../lib/useToast';
 import { GENDER_OPTIONS } from '../lib/types';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import {
@@ -16,13 +17,16 @@ import {
   deleteOwnMoment,
   followUser,
   getFollowCounts,
-  getUserProfile,
+  getUserProfileChecked,
   isBlocked,
   isFollower,
   isFollowing,
   isFriend,
   listMomentsResult,
   loadAccessories,
+  loadMomentsLocal,
+  momentCloudFailureMessage,
+  retryPendingMoments,
   loadFamily,
   loadFollows,
   loadReceivedGifts,
@@ -33,6 +37,7 @@ import {
   unblockUser,
   unfollowUser,
 } from '../lib/social';
+import { isPendingDuplicatedInCloud } from '../lib/momentSync';
 import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
@@ -153,6 +158,10 @@ export default function UserProfile({
 }) {
   const [person, setPerson] = useState<Contact>(contact);
   const [personLoaded, setPersonLoaded] = useState(false);
+  // Fantasma local confirmado pela nuvem (UID sem linha em
+  // profiles): a tela vira "não encontrado", nunca exibe a pessoa
+  // inventada deste aparelho como se existisse.
+  const [ghostProfile, setGhostProfile] = useState(false);
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
   const [follower, setFollower] = useState(() => isFollower(contact.uid));
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
@@ -196,7 +205,10 @@ export default function UserProfile({
   const [banned, setBanned] = useState<boolean>(
     () => Boolean((contact as Contact & { banned?: boolean }).banned) && !isAppOwner(contact.uid),
   );
-  const [toast, setToast] = useState('');
+  // Toast profissional global (2026-12-19): sem pílula/timer locais;
+  // cada chamada classifica o tipo pelo contexto (success/error/
+  // warning/info). Erro honesto e textos preservados.
+  const [, showToast] = useToast();
   // Voltar: fecha modal interno primeiro; sem modal, volta do perfil.
   useBackClose(true, onBack, BACK_PRIORITY.screen, 'perfil');
   useBackClose(editingName, () => setEditingName(false), BACK_PRIORITY.modal, 'editar-nome');
@@ -209,7 +221,6 @@ export default function UserProfile({
   );
   const fileRef = useRef<HTMLInputElement | null>(null);
   const editRef = useRef<HTMLDivElement | null>(null);
-  const toastTimer = useRef<number | undefined>(undefined);
   const isMe = contact.uid === me.uid;
   const tier = tierForUid(person.uid);
   // B17 (lote 5): edição local feita nesta abertura não é sobrescrita
@@ -230,12 +241,6 @@ export default function UserProfile({
   const effectiveLastSeen =
     presence.lastSeenAt ?? (person as Contact & { lastSeenAt?: number }).lastSeenAt ?? null;
   const presenceOnline = isOnline(effectiveLastSeen, presence.now);
-
-  const showToast = useCallback((msg: string) => {
-    setToast(msg);
-    window.clearTimeout(toastTimer.current);
-    toastTimer.current = window.setTimeout(() => setToast(''), 3600);
-  }, []);
 
   const loadGifts = useCallback(async () => {
     setGiftsState('loading');
@@ -307,14 +312,18 @@ export default function UserProfile({
   }, [contact.uid, isMe]);
 
   const refreshSocial = useCallback(async () => {
-    const [p, c] = await Promise.all([
-      getUserProfile(contact.uid).catch(() => null),
+    const [checked, c] = await Promise.all([
+      getUserProfileChecked(contact.uid).catch(() => null),
       // Contagens de seguidores/seguindo só no próprio perfil: no
       // alheio elas não aparecem, então nem são buscadas.
       isMe
         ? getFollowCounts(contact.uid, meRef.current.uid).catch(() => null)
         : Promise.resolve(null),
     ]);
+    // Veredito refeito a cada refresh: se a conta passar a existir
+    // com a tela aberta, o perfil volta sem precisar reabrir.
+    if (checked) setGhostProfile(checked.ghost && !isMe);
+    const p = checked?.contact ?? null;
     if (p && !dirtyRef.current) {
       setPerson(p);
       const cloudBanned = Boolean((p as Contact & { banned?: boolean }).banned);
@@ -352,7 +361,22 @@ export default function UserProfile({
     void (async () => {
       const mine = await listVisibleMomentsByUserOnCloud(contact.uid).catch(() => null);
       if (!alive) return;
-      if (mine) { setMoments(mine); setLoaded(true); return; }
+      if (mine) {
+        // Meu pendente só-local aparece no meu perfil com selo/retry,
+        // mesmo com a consulta da nuvem funcionando (ele ainda não está lá).
+        const pendingMine = contact.uid === me.uid
+          ? loadMomentsLocal().filter((m) => m.uid === me.uid && m.kind !== 'story'
+              && (m.cloudSaved === false || (m.cloudSaved === undefined && m.id.startsWith('local-'))) && !m.hidden
+              // Já pousou na nuvem (UUID/candidato único): a cópia da
+              // nuvem representa o post; pendente não duplica no perfil.
+              && !isPendingDuplicatedInCloud(m, mine))
+          : [];
+        const merged = new Map<string, MomentPost>();
+        for (const m of [...pendingMine, ...mine]) merged.set(m.id, m);
+        setMoments([...merged.values()].sort((a, b) => b.at - a.at));
+        setLoaded(true);
+        return;
+      }
       const result = await listMomentsResult(me.uid).catch(() => null);
       if (!alive) return;
       if (!result) {
@@ -432,11 +456,11 @@ export default function UserProfile({
     onProfileChange?.(next);
     void syncProfileFields(next).then((synced) => {
       if (synced.ok) {
-        if (successToast) showToast(successToast);
+        if (successToast) showToast(successToast, { kind: 'success' });
       } else {
-        showToast(`Salvo neste aparelho, mas ainda não vale para todo mundo: ${synced.error}`);
+        showToast(`Salvo neste aparelho, mas ainda não vale para todo mundo: ${synced.error}`, { kind: 'warning' });
       }
-    }).catch(() => showToast('Salvo neste aparelho, mas ainda não vale para todo mundo. Tente de novo.'));
+    }).catch(() => showToast('Salvo neste aparelho, mas ainda não vale para todo mundo. Tente de novo.', { kind: 'warning' }));
   };
 
   const toggleFollow = async () => {
@@ -447,16 +471,16 @@ export default function UserProfile({
         await unfollowUser(person.uid, me.uid);
         setFollowing(false);
         setCounts((c) => (c ? { ...c, followers: Math.max(0, c.followers - 1) } : c));
-        showToast(`Você deixou de seguir ${person.name}.`);
+        showToast(`Você deixou de seguir ${person.name}.`, { kind: 'info' });
       } else {
         await followUser(person, me.uid);
         setFollowing(true);
         setCounts((c) => (c ? { ...c, followers: c.followers + 1 } : c));
-        showToast(follower ? `Agora vocês são amigos, ${person.name} e você.` : `Você está seguindo ${person.name}.`);
+        showToast(follower ? `Agora vocês são amigos, ${person.name} e você.` : `Você está seguindo ${person.name}.`, { kind: 'success' });
       }
       onFollowChange();
     } catch {
-      showToast('Não consegui atualizar agora. Confira a internet e tente de novo.');
+      showToast('Não consegui atualizar agora. Confira a internet e tente de novo.', { kind: 'error' });
     } finally {
       setFollowBusy(false);
     }
@@ -467,9 +491,9 @@ export default function UserProfile({
       await unblockUser(person.uid, me.uid);
       setBlocked(false);
       onBlockChange?.(person.uid);
-      showToast(`${person.name} desbloqueado.`);
+      showToast(`${person.name} desbloqueado.`, { kind: 'success' });
     } catch {
-      showToast('Não consegui desbloquear agora. Confira a internet e tente de novo.');
+      showToast('Não consegui desbloquear agora. Confira a internet e tente de novo.', { kind: 'error' });
     }
   };
 
@@ -484,7 +508,7 @@ export default function UserProfile({
     } catch (e) {
       if (e instanceof DOMException && e.name === 'AbortError') return;
       const ok = await copyText(text);
-      showToast(ok ? 'Perfil copiado para compartilhar.' : 'Não consegui compartilhar agora. Tente de novo.');
+      showToast(ok ? 'Perfil copiado para compartilhar.' : 'Não consegui compartilhar agora. Tente de novo.', { kind: ok ? 'success' : 'error' });
     }
   };
 
@@ -508,7 +532,7 @@ export default function UserProfile({
         void copyText(room.code).then((ok) =>
           showToast(ok
             ? `Código da sala copiado (${room.code}). Entre pela aba Salas com esse código.`
-            : `Entre pela aba Salas com o código ${room.code}.`),
+            : `Entre pela aba Salas com o código ${room.code}.`, { kind: 'info' }),
         );
       }
     }, 350);
@@ -591,11 +615,12 @@ export default function UserProfile({
       sent.status === 'server'
         ? `${count > 1 ? `${count}× ` : ''}${gift.name} enviado para ${person.name}!`
         : `${gift.name} enviado neste aparelho. Sem nuvem agora, ${person.name} não recebe em outro aparelho.`,
+      { kind: sent.status === 'server' ? 'success' : 'warning' },
     );
     if (luckyPaid > 0) {
-      window.setTimeout(() => showToast(`Surpresa! Retorno Lucky de +${luckyPaid.toLocaleString('pt-BR')} cristais!`), 1200);
+      window.setTimeout(() => showToast(`Surpresa! Retorno Lucky de +${luckyPaid.toLocaleString('pt-BR')} cristais!`, { kind: 'success' }), 1200);
     } else if (luckyPending > 0) {
-      window.setTimeout(() => showToast('Retorno Lucky guardado para amanhã pelo teto diário.'), 1200);
+      window.setTimeout(() => showToast('Retorno Lucky guardado para amanhã pelo teto diário.', { kind: 'info' }), 1200);
     }
     return { ok: true };
   };
@@ -605,7 +630,7 @@ export default function UserProfile({
       const next = await toggleMomentLike(m, me.uid);
       setMoments((cur) => cur.map((x) => (x.id === m.id ? next : x)));
     } catch {
-      showToast('Não consegui curtir agora. Tente de novo.');
+      showToast('Não consegui curtir agora. Tente de novo.', { kind: 'error' });
     }
   };
 
@@ -617,17 +642,37 @@ export default function UserProfile({
       cloudDeleted
         ? 'Momento apagado.'
         : 'Momento apagado neste aparelho. A exclusão ainda não foi confirmada para todo mundo.',
+      { kind: cloudDeleted ? 'success' : 'warning' },
     );
+  };
+
+  const retryMoment = async (m: MomentPost): Promise<boolean> => {
+    const r = await retryPendingMoments(
+      { uid: me.uid, name: me.name, color: me.color, avatarUrl: me.avatarUrl },
+      { onlyId: m.id },
+    ).catch(() => null);
+    if (r && (r.sent > 0 || r.adopted > 0)) {
+      setMoments((cur) => cur.map((x) => (x.id === m.id ? { ...x, cloudSaved: true } : x)));
+      showToast('Momento confirmado na nuvem.', { kind: 'success' });
+      return true;
+    } else {
+      showToast(momentCloudFailureMessage(r?.lastKind ?? m.cloudErrorKind ?? 'unknown', 'Momento'), {
+        kind: 'error',
+        action: { label: 'Tentar de novo', onAction: () => retryMoment(m) },
+        reannounceOnDedupe: true,
+      });
+      return false;
+    }
   };
 
   const confirmName = () => {
     const name = nameDraft.trim();
     if (name.length < 2) {
-      showToast('O nome precisa de ao menos 2 letras.');
+      showToast('O nome precisa de ao menos 2 letras.', { kind: 'warning' });
       return;
     }
     if (name.length > 20) {
-      showToast('O nome tem no máximo 20 letras.');
+      showToast('O nome tem no máximo 20 letras.', { kind: 'warning' });
       return;
     }
     saveMyProfile({ ...me, name }, 'Nome atualizado');
@@ -643,7 +688,7 @@ export default function UserProfile({
     if (!file || !isMe || uploadingCover) return;
     if (covers.length >= 3) {
       setCoverError('No máximo 3 fotos de capa. Remova uma para trocar.');
-      showToast('No máximo 3 fotos de capa.');
+      showToast('No máximo 3 fotos de capa.', { kind: 'warning' });
       return;
     }
     // Prévia na hora, no palco e na miniatura, antes de qualquer
@@ -664,20 +709,20 @@ export default function UserProfile({
       if (!result.ok) {
         const message = uploadFailureMessage(result.reason, result.detail);
         setCoverError(`${message} Toque em Adicionar para tentar de novo.`);
-        showToast(message);
+        showToast(message, { kind: 'error' });
         return;
       }
       const safeCover = safeImageUrl(result.url);
       if (!safeCover) {
         const message = 'Não consegui validar a foto de capa enviada. Tente outra foto.';
         setCoverError(message);
-        showToast(message);
+        showToast(message, { kind: 'error' });
         return;
       }
       const current = coversRef.current;
       if (current.length >= 3) {
         setCoverError('No máximo 3 fotos de capa. Remova uma para trocar.');
-        showToast('No máximo 3 fotos de capa.');
+        showToast('No máximo 3 fotos de capa.', { kind: 'warning' });
         return;
       }
       const next = [...current, safeCover];
@@ -686,7 +731,7 @@ export default function UserProfile({
     } catch {
       const message = 'Não consegui trocar a foto de capa agora. Toque em Adicionar para tentar de novo.';
       setCoverError(message);
-      showToast(message);
+      showToast(message, { kind: 'error' });
     } finally {
       // Aconteça o que acontecer, o botão sai do "Enviando...".
       setUploadingCover(false);
@@ -824,6 +869,44 @@ export default function UserProfile({
 
   const staffTag = profileTagFor(person.uid, person.uid === '1' ? person.displayTag : null);
   const canPickTag = isMe && person.uid === '1';
+
+  /* ---------- fantasma local: UID sem conta na nuvem ---------- */
+  if (ghostProfile && !isMe) {
+    return (
+      <div className="perfil-rolagem fixed inset-0 z-[60] overflow-y-auto bg-ink" data-testid="userprofile-ghost">
+        <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
+          <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
+            <button
+              onClick={onBack}
+              className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+              aria-label="Voltar"
+              data-testid="userprofile-back"
+            >
+              <Icon name="chevronLeft" size={20} />
+            </button>
+            <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Perfil</h1>
+          </div>
+        </header>
+        <main className="mx-auto max-w-3xl px-4 pt-10 text-center">
+          <p className="mt-5 text-xl font-bold text-paper">Perfil não encontrado</p>
+          <p className="mt-1 text-sm text-faint/80">
+            UID: <span className="font-bold text-paper">{contact.uid}</span>
+          </p>
+          <div className="perfil-cartao mx-auto mt-6 max-w-sm p-4 text-left">
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">
+              Não encontramos uma conta ativa com este ID no Fallou. Era um registro antigo guardado só neste aparelho.
+            </p>
+          </div>
+          <button
+            onClick={onBack}
+            className="mx-auto mt-6 flex min-h-[48px] w-full max-w-sm items-center justify-center rounded-xl bg-paper/10 px-4 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+          >
+            Voltar
+          </button>
+        </main>
+      </div>
+    );
+  }
 
   /* ---------- banido/oculto: todo cinza, só Voltar ---------- */
   if (banned && !isMe) {
@@ -1441,6 +1524,19 @@ export default function UserProfile({
                     </button>
                   </div>
                 )}
+                {isMe && m.uid === me.uid && (m.cloudSaved === false || (m.cloudSaved === undefined && m.id.startsWith('local-'))) && (
+                  <div className="mt-2 flex flex-wrap items-center gap-2 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-hotrose/40" role="status">
+                    <span className="text-xs font-bold text-paper">Só neste aparelho</span>
+                    <span className="min-w-0 flex-1 text-xs leading-relaxed text-faint">A nuvem ainda não confirmou este momento.</span>
+                    <button
+                      onClick={() => void retryMoment(m)}
+                      data-testid={`perfil-momento-tentar-enviar-${m.id}`}
+                      className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-xs font-semibold text-paper active:scale-95"
+                    >
+                      <Icon name="refresh" size={14} /> Tentar enviar
+                    </button>
+                  </div>
+                )}
                 {m.text && (
                   <p className="mt-2 whitespace-pre-wrap break-words [overflow-wrap:anywhere] text-sm leading-relaxed text-paper">{m.text}</p>
                 )}
@@ -1863,15 +1959,6 @@ export default function UserProfile({
         </div>
       )}
 
-      {toast && (
-        <div
-          role="status"
-          className="fixed bottom-24 left-1/2 z-[90] w-max max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-2.5 text-center text-sm font-semibold text-ink shadow-xl"
-        >
-          {toast}
-        </div>
-      )}
-
       {/* Menu do perfil: apelido, bloquear, denunciar, compartilhar,
           copiar UID — nunca contra o UID 1 (nem abre para ele). */}
       {showMenu && !isMe && (
@@ -1913,12 +2000,12 @@ export default function UserProfile({
               avatarUrl: shownPhoto(person.avatarUrl),
             }]}
             selectedIds={[person.uid]}
-            onToggleTarget={() => showToast(`${person.name} é quem vai receber o presente.`)}
+            onToggleTarget={() => showToast(`${person.name} é quem vai receber o presente.`, { kind: 'info' })}
             onSelectAllTargets={() => undefined}
             onSend={(giftId, qty, fromBag) => sendGiftFromProfile(giftId, qty, fromBag)}
             onRecharge={() => {
               // Carteira só na aba Eu (Gabriel, 2026-12-17).
-              showToast('Recarregue na aba Eu, em Minha carteira.');
+              showToast('Recarregue na aba Eu, em Minha carteira.', { kind: 'info' });
             }}
             onClose={() => setShowGiftShop(false)}
           />
@@ -1957,7 +2044,7 @@ export default function UserProfile({
           onPickExisting={(url) => {
             const safeAvatar = safeImageUrl(url);
             if (!safeAvatar) {
-              showToast('Não consegui validar essa foto. Escolha outra.');
+              showToast('Não consegui validar essa foto. Escolha outra.', { kind: 'error' });
               return;
             }
             saveMyProfile({ ...me, avatarUrl: safeAvatar }, 'Foto de perfil atualizada');

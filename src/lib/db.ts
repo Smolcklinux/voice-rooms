@@ -5186,12 +5186,19 @@ export async function getProfilesOnCloud(uids: string[]): Promise<Map<string, Cl
   const ids = [...new Set(uids.map(Number).filter(Number.isFinite))];
   if (ids.length === 0) return new Map();
   try {
-    const { data, error } = await sb
-      .from('profiles')
-      .select('uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
-      .in('uid', ids);
-    if (error || !data) return null;
-    return new Map((data as DbProfileRow[]).map((r) => [String(r.uid), toCloudContact(r)]));
+    // Em lotes: lista grande de conhecidos não pode truncar no
+    // PostgREST e virar "ausência" falsa de gente real (a
+    // conferência anti-fantasma do Planeta usa este mapa).
+    const out = new Map<string, CloudContact>();
+    for (let i = 0; i < ids.length; i += 500) {
+      const { data, error } = await sb
+        .from('profiles')
+        .select('uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
+        .in('uid', ids.slice(i, i + 500));
+      if (error || !data) return null;
+      for (const r of data as DbProfileRow[]) out.set(String(r.uid), toCloudContact(r));
+    }
+    return out;
   } catch {
     return null;
   }

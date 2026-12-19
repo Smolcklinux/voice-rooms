@@ -63,6 +63,7 @@ import { syncWalletFromServer } from './lib/walletServer';
 const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
 import { BACK_PRIORITY, useBackClose } from './lib/useBackClose';
+import { toast } from './lib/toast';
 import { AvatarBadge, Icon } from './components/icons';
 import type { TabId } from './components/BottomNav';
 // Planeta é a primeira aba de quem já entrou, mas quem está no
@@ -202,7 +203,14 @@ export default function App() {
   const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
   /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
   const [festaAutoCreate, setFestaAutoCreate] = useState(false);
-  const [joinNotice, setJoinNotice] = useState('');
+  // Toast profissional global (2026-12-19): os avisos passageiros de
+  // entrada (antigo joinNotice) vão para o toast global — fila,
+  // dedupe, duração por tipo e anúncio acessível num viewport só,
+  // sem timer local apagando o aviso seguinte. Canais especializados
+  // NÃO migram (toast genérico seria regressão): DM nova (avatar,
+  // prévia e Abrir), recibo do Fallou Oficial (grantToast), balões
+  // de presente grande/anúncio global, tela de banido, senha,
+  // convite, termos/cadastro e atualização (AppUpdateWatcher).
   /** Sala com senha aguardando os 4 dígitos (janela própria). */
   const [passwordRoom, setPasswordRoom] = useState<{ room: RoomInfo; isHost: boolean } | null>(null);
   /** Fatia 5 — convites de sala recebidos (mais recente primeiro). */
@@ -536,8 +544,7 @@ export default function App() {
   // Foto do cadastro que falhou depois de entrar (B16 lote 5): aviso
   // visível dentro do app, igual para AuthScreen e CompleteProfile.
   const notifyLatePhotoError = useCallback(() => {
-    setJoinNotice('Sua foto de perfil não subiu. Você pode trocar a foto na aba Eu.');
-    window.setTimeout(() => setJoinNotice(''), 5000);
+    toast.warning('Sua foto de perfil não subiu. Você pode trocar a foto na aba Eu.');
   }, []);
 
   // Link de convite (/?sala=CÓDIGO): abre a sala direto ao abrir o app.
@@ -563,8 +570,7 @@ export default function App() {
     }
     void fetchRoomByCode(code).then((room) => {
       if (!room) {
-        setJoinNotice('Sala do convite não encontrada. Confira o código e tente de novo.');
-        window.setTimeout(() => setJoinNotice(''), 3000);
+        toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
       }
       joinRoom(room, room.hostUid === profile.uid);
@@ -837,14 +843,12 @@ export default function App() {
           // ganhado senha/ficado privada depois da lista, e abrir com
           // o objeto velho expunha chat/tela sem passe. Erro honesto
           // e a pessoa toca de novo para tentar outra vez.
-          setJoinNotice('Não consegui conferir esta sala agora. Tente de novo.');
-          window.setTimeout(() => setJoinNotice(''), 4000);
+          toast.error('Não consegui conferir esta sala agora. Tente de novo.');
           return;
         }
         joinRoomGate(fresh, fresh.hostUid === profile.uid, passwordOk);
       }).catch(() => {
-        setJoinNotice('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
-        window.setTimeout(() => setJoinNotice(''), 4000);
+        toast.error('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
       });
       return;
     }
@@ -857,10 +861,9 @@ export default function App() {
     // UID 1 entra para fiscalizar.
     if (!isAppOwner(profile?.uid) && room.roomBannedUntil &&
         (room.roomBannedUntil === 'infinity' || Date.parse(room.roomBannedUntil) > Date.now())) {
-      setJoinNotice(room.roomBanReason
+      toast.warning(room.roomBanReason
         ? `Esta sala está suspensa: ${room.roomBanReason}`
         : 'Esta sala está suspensa pela moderação.');
-      window.setTimeout(() => setJoinNotice(''), 4000);
       return;
     }
     // Senha da sala (4 dígitos do dono): vale para qualquer usuário
@@ -874,8 +877,7 @@ export default function App() {
     if (profile && profile.uid !== '1') {
       void getBanStatusResult(profile.uid).then((status) => {
         if (!status.known) {
-          setJoinNotice('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
-          window.setTimeout(() => setJoinNotice(''), 4000);
+          toast.error('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
           return;
         }
         if (status.ban) {
@@ -884,8 +886,7 @@ export default function App() {
         }
         joinRoomChecked(room, isHost);
       }).catch(() => {
-        setJoinNotice('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
-        window.setTimeout(() => setJoinNotice(''), 4000);
+        toast.error('Não consegui conferir sua conta agora. Confira a internet e tente de novo.');
       });
       return;
     }
@@ -907,15 +908,13 @@ export default function App() {
         const listAt = Number(localStorage.getItem(`fallou.roomBlacklistAt.${room.code}`));
         const listFresh = listAt > 0 && Date.now() - listAt < 30 * 60_000;
         if (listFresh && Array.isArray(list) && isBlacklisted(list, profile.uid)) {
-          setJoinNotice('Você está banido desta sala.');
-          window.setTimeout(() => setJoinNotice(''), 3000);
+          toast.warning('Você está banido desta sala.');
           return;
         }
         const kickUntil = Number(localStorage.getItem(`fallou.kickCooldown.${room.code}`));
         if (kickUntil > Date.now()) {
           const min = Math.max(1, Math.ceil((kickUntil - Date.now()) / 60000));
-          setJoinNotice(`Você foi expulso desta sala há pouco. Aguarde ${min} min para voltar.`);
-          window.setTimeout(() => setJoinNotice(''), 3000);
+          toast.warning(`Você foi expulso desta sala há pouco. Aguarde ${min} min para voltar.`);
           return;
         }
       } catch { /* ignora */ }
@@ -928,15 +927,13 @@ export default function App() {
     }
     // Eu bloqueei o dono: a sala nem deveria aparecer, mas a checagem aqui cobre qualquer caminho.
     if (isBlocked(room.hostUid)) {
-      setJoinNotice('Você bloqueou o dono desta sala.');
-      window.setTimeout(() => setJoinNotice(''), 3000);
+      toast.warning('Você bloqueou o dono desta sala.');
       return;
     }
     // O dono me bloqueou (checado na nuvem quando configurada): não entra.
     void isBlockedByCloud(room.hostUid, profile?.uid ?? '').then((blocked) => {
       if (blocked) {
-        setJoinNotice('O dono desta sala bloqueou você.');
-        window.setTimeout(() => setJoinNotice(''), 3000);
+        toast.warning('O dono desta sala bloqueou você.');
         return;
       }
       // Convite de sala (item 10): quem entra avisa o dono, que pode ter
@@ -950,8 +947,7 @@ export default function App() {
       }
       setView({ kind: 'room', room, isHost });
     }).catch(() => {
-      setJoinNotice('Não consegui entrar agora. Confira a internet e tente de novo.');
-      window.setTimeout(() => setJoinNotice(''), 4000);
+      toast.error('Não consegui entrar agora. Confira a internet e tente de novo.');
     });
   };
 
@@ -964,14 +960,12 @@ export default function App() {
     void respondRoomInvite(inv.id, true);
     void fetchRoomByCode(inv.roomCode).then((room) => {
       if (!room) {
-        setJoinNotice('Sala do convite não encontrada. Confira o código e tente de novo.');
-        window.setTimeout(() => setJoinNotice(''), 3000);
+        toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
       }
       joinRoom(room, room.hostUid === profile?.uid);
     }).catch(() => {
-      setJoinNotice('Não consegui abrir a sala do convite. Tente de novo.');
-      window.setTimeout(() => setJoinNotice(''), 4000);
+      toast.error('Não consegui abrir a sala do convite. Tente de novo.');
     });
   };
   /**
@@ -981,27 +975,23 @@ export default function App() {
    */
   const openAnnouncedRoom = (roomCode: string) => {
     if (view.kind === 'room' && view.room.code === roomCode) {
-      setJoinNotice('Você já está nesta sala.');
-      window.setTimeout(() => setJoinNotice(''), 3000);
+      toast.info('Você já está nesta sala.');
       return;
     }
     void fetchRoomByCode(roomCode).then((room) => {
       if (!room) {
-        setJoinNotice('Sala do presente não encontrada.');
-        window.setTimeout(() => setJoinNotice(''), 3000);
+        toast.error('Sala do presente não encontrada.');
         return;
       }
       // Balão nunca abre sala privada/com senha de outra pessoa —
       // nem oferece a tela de senha (lote 1). Dono/UID 1 diretos.
       if (!canOpenRoomFromBalloon(room, profile?.uid)) {
-        setJoinNotice('Essa sala não está aberta para entrada pelo balão.');
-        window.setTimeout(() => setJoinNotice(''), 3000);
+        toast.warning('Essa sala não está aberta para entrada pelo balão.');
         return;
       }
       joinRoom(room, room.hostUid === profile?.uid);
     }).catch(() => {
-      setJoinNotice('Não consegui abrir essa sala agora. Tente de novo.');
-      window.setTimeout(() => setJoinNotice(''), 4000);
+      toast.error('Não consegui abrir essa sala agora. Tente de novo.');
     });
   };
 
@@ -1229,22 +1219,12 @@ export default function App() {
             <Celebration data={levelParty} onDone={() => setLevelParty(null)} />
           </Suspense>
         )}
-        {joinNotice && (
-          <div className="pointer-events-none fixed bottom-24 left-1/2 z-[65] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
-            {joinNotice}
-          </div>
-        )}
       </>
     );
   }
 
   return (
     <div className="min-h-full">
-      {joinNotice && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[75] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
-          {joinNotice}
-        </div>
-      )}
       {/* Ordem no topo: DM z-[62] primeiro; grant z-[61] desce para
           baixo dela quando as duas aparecem juntas (sem se cobrirem). */}
       {grantToast && (

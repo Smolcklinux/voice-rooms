@@ -137,7 +137,7 @@ export default function EuTab({
   onGoMomento,
   onCreateRoom,
 }: EuTabProps) {
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
   const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
   const [myRoomLoaded, setMyRoomLoaded] = useState(false);
   const [roomOccupants, setRoomOccupants] = useState<RoomOccupant[] | null>(null);
@@ -304,7 +304,7 @@ export default function EuTab({
     setCheckinBusy(true);
     try {
       const result = await performCheckin(profile.uid);
-      showToast(result.toast);
+      showToast(result.toast, { kind: result.toastKind });
       if (result.party) setParty(celebration('gold', result.party.title, result.party.subtitle));
       setRefreshTick((t) => t + 1);
     } finally {
@@ -319,7 +319,7 @@ export default function EuTab({
     if (feedbackBusy) return;
     const text = feedbackText.trim();
     if (text.length < 3) {
-      showToast('Escreva sua dúvida ou sugestão.');
+      showToast('Escreva sua dúvida ou sugestão.', { kind: 'warning' });
       return;
     }
     feedbackKeyRef.current ??=
@@ -334,7 +334,7 @@ export default function EuTab({
         idempotencyKey: feedbackKeyRef.current,
       });
       if (!result.ok) {
-        showToast(result.error);
+        showToast(result.error, { kind: 'error' });
         return;
       }
       const next = [
@@ -345,7 +345,7 @@ export default function EuTab({
       store.setJson(KEYS.feedback, next);
       setFeedbackText('');
       feedbackKeyRef.current = null;
-      showToast('Enviado para a equipe. Obrigado por ajudar o Fallou.');
+      showToast('Enviado para a equipe. Obrigado por ajudar o Fallou.', { kind: 'success' });
     } finally {
       setFeedbackBusy(false);
     }
@@ -358,9 +358,9 @@ export default function EuTab({
   const copyText = async (text: string, msg: string) => {
     try {
       await navigator.clipboard.writeText(text);
-      showToast(msg);
+      showToast(msg, { kind: 'success' });
     } catch {
-      showToast('Não consegui copiar.');
+      showToast('Não consegui copiar.', { kind: 'error' });
     }
   };
 
@@ -412,7 +412,7 @@ export default function EuTab({
       icon: 'zap',
       onClick: () => {
         if (onGoMomento) onGoMomento();
-        else showToast('Abra a aba Momento para publicar.');
+        else showToast('Abra a aba Momento para publicar.', { kind: 'info' });
       },
     },
   ];
@@ -600,7 +600,7 @@ export default function EuTab({
             <button
               onClick={() => {
                 if (onCreateRoom) onCreateRoom();
-                else showToast('Crie sua sala na aba Festa.');
+                else showToast('Crie sua sala na aba Festa.', { kind: 'info' });
               }}
               data-testid="eu-create-room-card"
               className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
@@ -783,11 +783,6 @@ export default function EuTab({
 
       <Celebration data={party} onDone={() => setParty(null)} />
 
-      {toast && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[85] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
 
       {showEditRoom && myRoom && (
         <RoomEdit
@@ -796,7 +791,7 @@ export default function EuTab({
           onClose={() => setShowEditRoom(false)}
           onSaved={(r) => {
             setMyRoom(r);
-            showToast('Sala atualizada');
+            showToast('Sala atualizada', { kind: 'success' });
           }}
         />
       )}
@@ -828,7 +823,7 @@ export default function EuTab({
                 const next = !dnd;
                 try { localStorage.setItem(`fallou.dnd:${profile.uid}`, next ? '1' : '0'); } catch { /* estado ainda mostra a escolha */ }
                 setDnd(next);
-                showToast(next ? 'Não perturbe ativado.' : 'Não perturbe desativado.');
+                showToast(next ? 'Não perturbe ativado.' : 'Não perturbe desativado.', { kind: 'success' });
               }}
               aria-pressed={dnd}
               className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
@@ -859,15 +854,15 @@ export default function EuTab({
                   .then((r) => {
                     if (r.ok) {
                       onProfileChange({ ...profileRef.current, hideAge: next.hideAge });
-                      showToast(next.hideAge ? 'Idade oculta para outros usuários.' : 'Idade visível para outros usuários.');
+                      showToast(next.hideAge ? 'Idade oculta para outros usuários.' : 'Idade visível para outros usuários.', { kind: 'success' });
                     } else {
                       onProfileChange({ ...profileRef.current, hideAge: previousHideAge });
-                      showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.');
+                      showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.', { kind: 'error' });
                     }
                   })
                   .catch(() => {
                     onProfileChange({ ...profileRef.current, hideAge: previousHideAge });
-                    showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.');
+                    showToast('Não consegui salvar na nuvem — a idade continua como estava. Confira a internet e tente de novo.', { kind: 'error' });
                   })
                   .finally(() => setHideAgeSaving(false));
               }}

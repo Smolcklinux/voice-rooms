@@ -5,6 +5,7 @@ import './molduras-animadas.css'
 import './eu-mensagens.css'
 import App from './App.tsx'
 import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
+import ToastViewport from './components/ToastViewport.tsx'
 import { installBackStack } from './lib/backStack.ts'
 
 // Pilha única do voltar (backStack.ts): liga já na abertura para
@@ -14,6 +15,8 @@ installBackStack()
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <App />
+    {/* Toast profissional: viewport global único, fora do App. */}
+    <ToastViewport />
     <AppUpdateWatcher />
   </StrictMode>,
 )

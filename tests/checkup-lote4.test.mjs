@@ -31,10 +31,12 @@ assert.match(eu, /max-h-\[88dvh\] w-full max-w-lg overflow-y-auto overscroll-con
 assert.match(planet, /max-h-\[85dvh\][^"]*overflow-y-auto overscroll-contain/, 'Planeta: filtros em dvh');
 
 /* 48 — toast acima das folhas, sem cobrir presente grande (z-[70]) */
-assert.match(festa, /z-\[60\][^"]*animate-pop-in/, 'Festa: toast acima dos modais z-50');
-assert.match(eu, /z-\[85\][^"]*animate-pop-in/, 'Eu: toast acima das folhas z-70/80');
-assert.match(app, /z-\[65\] max-w-\[calc\(100vw-2rem\)\][^"]*animate-pop-in/,
-  'App na sala: aviso abaixo do vídeo de presente grande z-[70]');
+assert.doesNotMatch(festa, /\{toast && \(/, 'Festa: sem render local; toast global z-84 acima dos modais');
+// Toast profissional (2026-12-19): Eu não desenha toast local; quem
+// desenha é o viewport global único z-84 (toast.css), acima das folhas.
+assert.doesNotMatch(eu, /\{toast && \(/, 'Eu: sem render local de toast');
+assert.match(read('src/components/toast.css'), /z-index: 84/, 'toast global z-84 acima das folhas');
+assert.doesNotMatch(app, /z-\[65\] max-w-\[calc\(100vw-2rem\)\][^"]*animate-pop-in/, 'App: aviso passageiro no toast global, sem pílula local');
 
 /* 49 — Planeta: rAF pausa oculto/fora da tela, sem willChange permanente */
 assert.doesNotMatch(planet, /requestAnimationFrame/, 'Planeta sem globo: nenhum rAF contínuo');

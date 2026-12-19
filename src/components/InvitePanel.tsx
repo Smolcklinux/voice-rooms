@@ -1,6 +1,7 @@
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useState } from 'react';
 import { useToast } from '../lib/useToast';
+import type { ToastKind } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   INVITE_CHESTS,
@@ -120,7 +121,7 @@ export default function InvitePanel({
   onClose: () => void;
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'convide-e-ganhe');
-  const [toast, showToast] = useToast(4200);
+  const [, showToast] = useToast();
   const [progress, setProgress] = useState<InviteProgress | null>(null);
   const [opening, setOpening] = useState(0);
   const [justOpened, setJustOpened] = useState(0);
@@ -128,9 +129,9 @@ export default function InvitePanel({
   // sempre deixam uma mensagem visível até a próxima ação.
   const [feedback, setFeedback] = useState('');
   const [party, setParty] = useState<CelebrationData | null>(null);
-  const say = (msg: string) => {
+  const say = (msg: string, kind: ToastKind = 'info') => {
     setFeedback(msg);
-    showToast(msg);
+    showToast(msg, { kind });
   };
 
   useEffect(() => {
@@ -140,11 +141,11 @@ export default function InvitePanel({
       setProgress(p);
       if (p.recoveredChest) {
         const chest = INVITE_CHESTS.find((c) => c.n === p.recoveredChest);
-        say(`Baú ${p.recoveredChest} recuperado: ${chest?.rewardLabel ?? 'recompensa'} entrou na sua conta.`);
+        say(`Baú ${p.recoveredChest} recuperado: ${chest?.rewardLabel ?? 'recompensa'} entrou na sua conta.`, 'success');
         setParty(celebration('crystal', 'Baú recuperado!', chest?.rewardLabel));
       }
     }).catch(() => {
-      if (alive) say('Não consegui carregar seu link agora. Feche e abra de novo para tentar.');
+      if (alive) say('Não consegui carregar seu link agora. Feche e abra de novo para tentar.', 'error');
     });
     return () => {
       alive = false;
@@ -158,20 +159,20 @@ export default function InvitePanel({
 
   const copyLink = async () => {
     if (!link) {
-      say('Seu link ainda não carregou. Feche e abra de novo para tentar.');
+      say('Seu link ainda não carregou. Feche e abra de novo para tentar.', 'warning');
       return;
     }
     try {
       await navigator.clipboard.writeText(link);
-      say('Link de convite copiado. Cole onde quiser e mande para os amigos.');
+      say('Link de convite copiado. Cole onde quiser e mande para os amigos.', 'success');
     } catch {
-      say('Não consegui copiar automaticamente. Segure o link acima para copiar.');
+      say('Não consegui copiar automaticamente. Segure o link acima para copiar.', 'warning');
     }
   };
 
   const shareLink = async () => {
     if (!link) {
-      say('Seu link ainda não carregou. Feche e abra de novo para tentar.');
+      say('Seu link ainda não carregou. Feche e abra de novo para tentar.', 'warning');
       return;
     }
     // Sem o link dentro do texto: o campo url já leva o link (senão ele
@@ -183,7 +184,7 @@ export default function InvitePanel({
     }
     try {
       await navigator.share({ title: 'Convite Fallou', text, url: link });
-      say('Convite compartilhado. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.');
+      say('Convite compartilhado. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.', 'success');
     } catch (err) {
       // Cancelar a folha de compartilhar não é erro nem copia nada.
       if ((err as { name?: string })?.name !== 'AbortError') await copyLink();
@@ -199,7 +200,7 @@ export default function InvitePanel({
     }));
     setOpening(0);
     if (!result.ok) {
-      say(result.error);
+      say(result.error, 'error');
       return;
     }
     setJustOpened(n);
@@ -212,7 +213,7 @@ export default function InvitePanel({
           }
         : p,
     );
-    say(`Baú ${n} aberto: ${result.chest.rewardLabel}. Já entrou na sua conta neste aparelho.`);
+    say(`Baú ${n} aberto: ${result.chest.rewardLabel}. Já entrou na sua conta neste aparelho.`, 'success');
     setParty(celebration(result.chest.crystals ? 'crystal' : 'star', `Baú ${n} aberto!`, result.chest.rewardLabel));
     window.setTimeout(() => setJustOpened(0), 2600);
   };
@@ -383,11 +384,6 @@ export default function InvitePanel({
           </p>
         )}
       </main>
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
       <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );

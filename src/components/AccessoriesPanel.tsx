@@ -83,7 +83,7 @@ export default function AccessoriesPanel({
   const [tab, setTab] = useState('frame');
   const [state, setState] = useState<AccessoriesState>(() => loadAccessories());
   const [showFaq, setShowFaq] = useState(false);
-  const [toast, showToast] = useToast();
+  const [, showToast] = useToast();
   const [syncError, setSyncError] = useState('');
   const [gold, setGold] = useState(() => loadWallet().gold);
   const [nowMs] = useState(() => Date.now());
@@ -198,7 +198,7 @@ export default function AccessoriesPanel({
       window.setTimeout(() => setGlowId(''), 1000);
       const kindLabel = KIND_LABEL[category] ?? 'Item';
       setRenewTarget(null);
-      showToast(`${kindLabel} renovada: ${item.name} por +${days} ${days === 1 ? 'dia' : 'dias'} com ${price.toLocaleString('pt-BR')} ouros, válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`);
+      showToast(`${kindLabel} renovada: ${item.name} por +${days} ${days === 1 ? 'dia' : 'dias'} com ${price.toLocaleString('pt-BR')} ouros, válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`, { kind: 'success' });
       setParty(celebration('gold', `${kindLabel} renovada!`, `${item.name} válida até ${new Date(newExpiry).toLocaleDateString('pt-BR')}.`));
     } finally {
       renewingRef.current = false;
@@ -214,7 +214,7 @@ export default function AccessoriesPanel({
         setState((cur) => ({ ...cur, equipped: cleaned.equipped }));
         syncLook(cleaned);
       }
-      showToast(`${item.name} venceu em ${new Date(expAt).toLocaleDateString('pt-BR')}. Renove com ouros para vestir de novo.`);
+      showToast(`${item.name} venceu em ${new Date(expAt).toLocaleDateString('pt-BR')}. Renove com ouros para vestir de novo.`, { kind: 'warning' });
       return;
     }
     const next = toggleEquip(category, item.id);
@@ -230,6 +230,7 @@ export default function AccessoriesPanel({
           ? `${item.name} equipada. Já aparece para todo mundo.`
           : `${item.name} equipado.`
         : `${item.name} retirado.`,
+      { kind: 'success' },
     );
     if (wearing) {
       setGlowId(item.id);
@@ -597,11 +598,6 @@ export default function AccessoriesPanel({
         </div>
       )}
 
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 w-[calc(100%-2rem)] max-w-md -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-3 text-center text-sm font-semibold text-ink shadow-xl" role="status">
-          {toast}
-        </div>
-      )}
       <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );

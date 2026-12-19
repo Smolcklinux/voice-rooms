@@ -50,8 +50,10 @@ assert.equal(eco.crystalsSpentTodayCount(), 0);
 
 // Convide: toast renderizado (não descartado) + diário recuperável.
 const invitePanel = read('src/components/InvitePanel.tsx');
-assert.doesNotMatch(invitePanel, /const \[, showToast\]/, 'toast não é descartado');
-assert.match(invitePanel, /\{toast && \(/, 'toast é renderizado');
+// Toast profissional (2026-12-19): o toast é o global (viewport único);
+// o painel só dispara, sem render local duplicado.
+assert.match(invitePanel, /showToast\(msg, \{ kind \}\)/, 'toast classificado disparado para o viewport global');
+assert.doesNotMatch(invitePanel, /\{toast && \(/, 'sem render local duplicado');
 assert.match(invitePanel, /role="status"/, 'feedback fixo visível');
 assert.match(invitePanel, /trocando de celular/, 'aviso de troca de aparelho');
 const invite = read('src/lib/invite.ts');

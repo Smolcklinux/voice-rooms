@@ -1,14 +1,14 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
-import { useToast } from '../lib/useToast';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
-import { listOnlineUsers, listRecentProfiles } from '../lib/db';
+import { getProfilesOnCloud, listOnlineUsers, listRecentProfiles } from '../lib/db';
 import {
   followUser,
   listKnownContacts,
   loadBlockedUids,
   loadFollows,
+  purgeGhostContacts,
   recordCloudContact,
   refreshBlockedFromCloud,
   refreshFollowsFromCloud,
@@ -159,12 +159,21 @@ export function planetBase(tab: PlanetTab, online: Contact[], recent: Contact[])
  * linha/termos na nuvem sumia de tudo). Conhecido local não vira
  * online, não ressuscita bloqueado/foto removida e cadastro sem pet
  * não entra como pessoa completa.
+ *
+ * Fantasma local (2026-12-19): contato gravado neste aparelho com
+ * UID que não existe na nuvem (ex.: PUDIM UID100001 ao lado do
+ * PUDIM UID 1 real; a sequência nem tinha emitido 100001) não pode
+ * aparecer como pessoa. Quando a nuvem respondeu a conferência dos
+ * UIDs locais (`cloudConfirmedUids`), extra local fora desse
+ * conjunto fica fora. Sem resposta da nuvem (offline), o conjunto
+ * vem null e o conhecido local continua aparecendo como antes.
  */
 export function mergePlanetRecent(
   cloud: Contact[],
   known: Contact[],
   myUid: string,
   blocked: Set<string>,
+  cloudConfirmedUids?: ReadonlySet<string> | null,
 ): Contact[] {
   const seen = new Set<string>();
   const out: Contact[] = [];
@@ -181,6 +190,11 @@ export function mergePlanetRecent(
       c.uid !== myUid &&
       !blocked.has(c.uid) &&
       !seen.has(c.uid) &&
+      // UID comum local sem linha confirmada na nuvem é fantasma
+      // deste aparelho, não pessoa do Fallou: fora da lista.
+      // Staff 1–50 é isenta: a RLS pós-087 esconde staff incompleta
+      // do usuário comum, e ausência visível não é inexistência.
+      (!cloudConfirmedUids || staff || cloudConfirmedUids.has(c.uid)) &&
       !c.banned &&
       c.name.trim().length >= 2 &&
       !/^UID \d+$/.test(c.name.trim()) &&
@@ -303,7 +317,6 @@ export default function Planet({
   const [profileSyncing, setProfileSyncing] = useState(false);
   const retryProfileSyncRef = useRef<(() => void) | null>(null);
   const noticeRef = useRef<HTMLDivElement | null>(null);
-  const [toast] = useToast();
   const [blockedTick, setBlockedTick] = useState(0);
   const blockedUids = useMemo(() => loadBlockedUids(), [blockedTick]);
 
@@ -354,15 +367,33 @@ export default function Planet({
       const cloudRecent = await listRecentProfiles();
       if (!alive) return;
       if (cloudOnline && cloudRecent) setLoadError(false);
-      if (cloudRecent) {
-        const mine = cloudRecent.filter((c) => c.uid !== profile.uid);
-        for (const c of mine) recordCloudContact(c);
+      const mine = cloudRecent
+        ? cloudRecent.filter((c) => c.uid !== profile.uid)
+        : [];
+      for (const c of mine) recordCloudContact(c);
+      // Conferência anti-fantasma: conhecido local que a lista da
+      // nuvem não devolveu só entra se o UID dele existir de verdade
+      // em profiles. Sem resposta (offline), mantém o comportamento
+      // antigo e o conhecido local aparece.
+      const known = listKnownContacts();
+      const cloudUids = new Set(mine.map((c) => c.uid));
+      const candidateUids = known
+        .filter((c) => c.uid !== profile.uid && !cloudUids.has(c.uid))
+        .map((c) => c.uid);
+      let cloudConfirmedUids: ReadonlySet<string> | null = null;
+      if (candidateUids.length > 0) {
+        const verified = await getProfilesOnCloud(candidateUids);
+        if (!alive) return;
+        if (verified) {
+          cloudConfirmedUids = new Set(verified.keys());
+          // Fantasma confirmado sai do cache de vez: não volta por
+          // Mensagem/Festa/busca neste aparelho.
+          purgeGhostContacts(candidateUids.filter((uid) => !verified.has(uid)));
+        }
+      }
+      if (cloudRecent || !silent) {
         setRecent(
-          mergePlanetRecent(mine, listKnownContacts(), profile.uid, loadBlockedUids()),
-        );
-      } else if (!silent) {
-        setRecent(
-          mergePlanetRecent([], listKnownContacts(), profile.uid, loadBlockedUids()),
+          mergePlanetRecent(mine, known, profile.uid, loadBlockedUids(), cloudConfirmedUids),
         );
       }
      } catch {
@@ -1568,11 +1599,6 @@ export default function Planet({
         </Suspense>
       )}
 
-      {toast && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[60] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
     </div>
   );
 }

@@ -58,7 +58,7 @@ export default function WalletPanel({
   const [tab, setTab] = useState<Currency>('crystals');
   const [wallet, setWallet] = useState<WalletState>(() => loadWallet());
   const [method, setMethod] = useState('PIX');
-  const [toast, showToast] = useToast(3000);
+  const [, showToast] = useToast();
   const [ledger, setLedger] = useState(() => loadLedger());
   const [checkin, setCheckin] = useState(() => checkinStatus());
   const [lucky, setLucky] = useState(() => luckyProgress(profile.uid, 'lucky-clover', 10));
@@ -97,12 +97,13 @@ export default function WalletPanel({
           takeGoldTransitionNotice(profile.uid);
           showToast(
             `Ouro agora guardado no servidor: saldo ajustado de ${notice.from.toLocaleString('pt-BR')} para ${notice.to.toLocaleString('pt-BR')} ouros (ouro só do aparelho, sem prova, não migra).`,
+            { kind: 'warning' },
           );
         }
         const credit = await creditProvenSource(profile.uid, 'lucky');
         if (!alive) return;
         if (credit.status === 'server' && credit.credited > 0) {
-          showToast(`Retorno Lucky guardado: +${credit.credited.toLocaleString('pt-BR')} cristais`);
+          showToast(`Retorno Lucky guardado: +${credit.credited.toLocaleString('pt-BR')} cristais`, { kind: 'success' });
           setParty(celebration('crystal', `+${credit.credited.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
         }
         const statement = await fetchServerStatement(profile.uid);
@@ -119,7 +120,7 @@ export default function WalletPanel({
       // sincronização boa (A4). Só o fallback sem servidor paga local.
       if (sync.status === 'failed' || isWalletServerMode(profile.uid)) {
         if (luckyProgress(profile.uid, 'lucky-clover', 10).pending > 0) {
-          showToast('Sem conexão para confirmar o retorno Lucky guardado — nada foi creditado agora, ele continua guardado.');
+          showToast('Sem conexão para confirmar o retorno Lucky guardado — nada foi creditado agora, ele continua guardado.', { kind: 'warning' });
         }
         setWallet(loadWallet());
         return;
@@ -130,7 +131,7 @@ export default function WalletPanel({
         setWallet(loadWallet());
         setLedger(loadLedger());
         setLucky(luckyProgress(profile.uid, 'lucky-clover', 10));
-        showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`);
+        showToast(`Retorno Lucky de ontem: +${paid.toLocaleString('pt-BR')} cristais`, { kind: 'success' });
         setParty(celebration('crystal', `+${paid.toLocaleString('pt-BR')} cristais`, 'Retorno fixo Lucky que estava guardado para hoje.'));
       }
     })();
@@ -181,6 +182,7 @@ export default function WalletPanel({
       if (credit.status === 'failed') {
         showToast(
           'Não consegui confirmar a recarga — ela pode ter creditado. Confira seu saldo e toque de novo no mesmo pacote: repetir não credita duas vezes.',
+          { kind: 'error' },
         );
         return;
       }
@@ -194,6 +196,7 @@ export default function WalletPanel({
           first && credited > pack
             ? `Recarga gratuita de teste: +${credited.toLocaleString('pt-BR')} cristais (inclui bônus de primeira recarga)`
             : `Recarga gratuita de teste: +${credited.toLocaleString('pt-BR')} cristais`,
+          { kind: 'success' },
         );
         setParty(celebration('crystal', `+${credited.toLocaleString('pt-BR')} cristais`, 'Recarga gratuita da fase de teste — nenhum pagamento real foi feito.'));
         return;
@@ -212,6 +215,7 @@ export default function WalletPanel({
         first
           ? `Recarga gratuita de teste: +${pack + bonus} cristais (inclui bônus de primeira recarga)`
           : `Recarga gratuita de teste: +${pack} cristais`,
+        { kind: 'success' },
       );
       setParty(celebration('crystal', `+${(pack + bonus).toLocaleString('pt-BR')} cristais`, 'Recarga gratuita da fase de teste — nenhum pagamento real foi feito.'));
     } finally {
@@ -227,7 +231,7 @@ export default function WalletPanel({
       setWallet(loadWallet());
       setLedger(loadLedger());
       setCheckin(checkinStatus());
-      showToast(result.toast);
+      showToast(result.toast, { kind: result.toastKind });
       if (result.party) setParty(celebration('gold', result.party.title, result.party.subtitle));
       if (result.fromServer) await refreshStatement();
     } finally {
@@ -239,7 +243,7 @@ export default function WalletPanel({
     if (busyRef.current) return;
     // Ouro no teto: não debita cristal para creditar 0/parcial (A13).
     if (loadWallet().gold + EXCHANGE_GOLD > MAX_WALLET_BALANCE) {
-      showToast('Seu ouro está no limite da carteira — a troca não foi feita e nenhum cristal foi debitado.');
+      showToast('Seu ouro está no limite da carteira — a troca não foi feita e nenhum cristal foi debitado.', { kind: 'warning' });
       return;
     }
     busyRef.current = true;
@@ -252,20 +256,20 @@ export default function WalletPanel({
       if (!exchanged.duplicate) markExchanged(EXCHANGE_CRYSTALS);
       setWallet(loadWallet());
       await refreshStatement();
-      showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
+      showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`, { kind: 'success' });
       setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
       return;
     }
     if (exchanged.status === 'insufficient') {
-      showToast('Cristais insuficientes para trocar');
+      showToast('Cristais insuficientes para trocar', { kind: 'warning' });
       return;
     }
     if (exchanged.status === 'failed') {
-      showToast(exchanged.message);
+      showToast(exchanged.message, { kind: 'error' });
       return;
     }
     if (exchangeRemainingCrystals() < EXCHANGE_CRYSTALS) {
-      showToast('Limite de troca de hoje atingido');
+      showToast('Limite de troca de hoje atingido', { kind: 'warning' });
       return;
     }
     // Débito no servidor (054) com chave por troca do dia: repetir
@@ -278,15 +282,15 @@ export default function WalletPanel({
       `exchange:${new Date().toDateString()}:${exchangeCount}`,
     );
     if (spent.status === 'insufficient') {
-      showToast('Cristais insuficientes para trocar');
+      showToast('Cristais insuficientes para trocar', { kind: 'warning' });
       return;
     }
     if (spent.status === 'failed') {
-      showToast('Não consegui confirmar a troca agora — tente de novo.');
+      showToast('Não consegui confirmar a troca agora — tente de novo.', { kind: 'error' });
       return;
     }
     if (spent.status === 'local' && !spendCrystals(EXCHANGE_CRYSTALS, 'Troca de cristais por ouros')) {
-      showToast('Cristais insuficientes para trocar');
+      showToast('Cristais insuficientes para trocar', { kind: 'warning' });
       return;
     }
     if (spent.status === 'server') setServerMode(true);
@@ -294,7 +298,7 @@ export default function WalletPanel({
     addGold(EXCHANGE_GOLD, 'Troca de cristais');
     setWallet(loadWallet());
     await refreshStatement();
-    showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`);
+    showToast(`Trocou ${EXCHANGE_CRYSTALS} cristais por ${EXCHANGE_GOLD} ouros`, { kind: 'success' });
     setParty(celebration('gold', `+${EXCHANGE_GOLD} ouros`, `Troca de ${EXCHANGE_CRYSTALS} cristais.`));
     } finally {
       busyRef.current = false;
@@ -528,11 +532,6 @@ export default function WalletPanel({
         </section>
       </main>
 
-      {toast && (
-        <div className="fixed bottom-24 left-1/2 z-50 -translate-x-1/2 animate-pop-in rounded-full bg-paper px-4 py-2 text-sm font-semibold text-ink shadow-xl">
-          {toast}
-        </div>
-      )}
       <Celebration data={party} onDone={() => setParty(null)} />
     </div>
   );

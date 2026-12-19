@@ -153,6 +153,9 @@ export default function GiftOverlay({ gift, onClose }: { gift: BigGift; onClose:
   return (
     <div
       className="fixed inset-0 z-[70] bg-black"
+      // Sinal para o toast global segurar/pausar durante o vídeo em tela
+      // cheia limpa (nada na frente) — ver ToastViewport.
+      data-fallou-fullscreen-gift={def?.video ? 'true' : undefined}
       onClick={handleTap}
       role="button"
       aria-label="Fechar animação do presente"

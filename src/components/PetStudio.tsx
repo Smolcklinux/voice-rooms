@@ -80,7 +80,7 @@ export default function PetStudio({
   // senão aparecem vestidos E voando ao mesmo tempo (duplicados).
   const [reflying, setReflying] = useState<string[]>([]);
   const [equippedBadge, setEquippedBadge] = useState(0);
-  const [toast, showToast] = useToast(3000);
+  const [, showToast] = useToast();
   // Item não possuído tocado, aguardando confirmação de compra:
   // nenhum ouro sai antes de a pessoa confirmar com o preço na tela.
   const [pendingBuy, setPendingBuy] = useState<AccessoryItem | null>(null);
@@ -345,7 +345,7 @@ export default function PetStudio({
     if (draft.includes(item.id)) {
       flyItemBack(item, el);
       toggleDraft(item);
-      showToast(`${item.name} retirado do pet.`);
+      showToast(`${item.name} retirado do pet.`, { kind: 'success' });
       return;
     }
     if (!owned.includes(item.id) && !isOwned('pet', item.id)) {
@@ -354,7 +354,7 @@ export default function PetStudio({
       // antes de gastar. Cancelar ou fechar não gasta nada.
       const price = item.unlock.type === 'shop' ? item.unlock.price : 0;
       if (price > 0 && gold < price) {
-        showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+        showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`, { kind: 'warning' });
         return;
       }
       if (price > 0) {
@@ -381,24 +381,24 @@ export default function PetStudio({
       profile.uid, 'pet', item.id, null, `Loja do pet: ${item.name}`,
     );
     if (server.status === 'insufficient') {
-      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`, { kind: 'warning' });
       setGold(loadWallet().gold);
       return;
     }
     if (server.status === 'failed') {
-      showToast(server.message);
+      showToast(server.message, { kind: 'error' });
       setGold(loadWallet().gold);
       return;
     }
     if (server.status === 'local' && !spendGold(price, `Loja do pet: ${item.name}`)) {
-      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`);
+      showToast(`Ouros insuficientes para ${item.name} (${price}). Ganhe ouros nas tarefas e metas da sala.`, { kind: 'warning' });
       setGold(loadWallet().gold);
       return;
     }
     ownAccessory('pet', item.id, { permanent: true });
     setOwned(loadAccessories().owned['pet'] ?? []);
     setGold(loadWallet().gold);
-    showToast(`${item.name} comprado por ${price} ouros.`);
+    showToast(`${item.name} comprado por ${price} ouros.`, { kind: 'success' });
     equipItem(item, el);
   };
 
@@ -413,7 +413,7 @@ export default function PetStudio({
     // voando (ele só entra no draft ao pousar) — a pessoa via o item
     // vestido no Estúdio, mas ele não ia para o app.
     if (pendingRef.current.size > 0 || reflying.length > 0) {
-      showToast('Espera o item pousar no pet para salvar.');
+      showToast('Espera o item pousar no pet para salvar.', { kind: 'warning' });
       return;
     }
     savePetEquipped(draft);
@@ -427,7 +427,7 @@ export default function PetStudio({
     void syncPetLook(profile.uid, draft, displayPet, displayPet);
     landBurst(50, 42);
     setCelebrating((n) => n + 1);
-    showToast(`${shownPet.name} salvo e equipado. Ele já aparece assim no app inteiro.`);
+    showToast(`${shownPet.name} salvo e equipado. Ele já aparece assim no app inteiro.`, { kind: 'success' });
   };
 
   return (
@@ -696,11 +696,6 @@ export default function PetStudio({
             </button>
           </div>
         </div>
-      )}
-      {toast && (
-        <p className="fixed inset-x-4 bottom-6 z-[60] mx-auto max-w-md rounded-2xl bg-panel px-4 py-3 text-center text-sm font-medium text-paper shadow-2xl ring-1 ring-brand/40">
-          {toast}
-        </p>
       )}
     </div>
   );

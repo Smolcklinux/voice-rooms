@@ -22,7 +22,7 @@ assert.match(planet, /Popular também mostra gente real recente/);
 assert.doesNotMatch(planet, /if \(tab === 'popular'\) return online;/);
 // Conhecidos reais entram mesmo se a nuvem devolver lista vazia.
 assert.match(planet, /export function mergePlanetRecent/);
-assert.match(planet, /mergePlanetRecent\(mine, listKnownContacts\(\)/);
+assert.match(planet, /mergePlanetRecent\(mine, known, profile\.uid, loadBlockedUids\(\), cloudConfirmedUids\)/);
 assert.match(planet, /!blocked\.has\(c\.uid\)/);
 // Próprio perfil sincroniza ao abrir o Planeta, erro visível + retry.
 assert.match(planet, /syncSessionProfileToCloud\(profile, \{ force \}\)/);

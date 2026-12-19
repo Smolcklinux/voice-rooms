@@ -1330,7 +1330,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         window.setTimeout(() => setEmojiFloats((cur) => cur.slice(1)), 2900);
       },
       onStageDenied: () => {
-        showToast('O palco está cheio no momento. Tente de novo mais tarde.');
+        showToast('O palco está cheio no momento. Tente de novo mais tarde.', { kind: 'warning' });
       },
       onCustom: (msg, senderUid) => {
         // Autorização por remetente real (auditoria 2026-12-13): antes
@@ -1453,7 +1453,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             ludoRef.current = done;
             setLudo(done);
             maybeRecordLudoFinished(done, profile.uid, { record: recordLudoGame });
-            showToast(done.log);
+            showToast(done.log, { kind: 'info' });
           } else {
             maybeRecordLudoFinished(cur, profile.uid, { record: recordLudoGame });
             setLudo(null);
@@ -1467,8 +1467,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const wasMuted = mutedRef.current.includes(msg.uid);
           setMutedUids((cur) => applyRoomMute(cur, msg.uid, msg.muted));
           if (msg.uid === profile.uid && !isAppOwner(profile.uid) && wasMuted !== msg.muted) {
-            if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
-            else showToast('Você foi desmutado, pode falar');
+            if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala', { kind: 'warning' }); }
+            else showToast('Você foi desmutado, pode falar', { kind: 'success' });
           }
         } else if (msg.kind === 'room-mutes') {
           stateKnownRef.current.muted = true;
@@ -1477,8 +1477,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setMutedUids(next);
           const nowMuted = next.includes(profile.uid);
           if (!isAppOwner(profile.uid) && wasMuted !== nowMuted) {
-            if (nowMuted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala'); }
-            else showToast('Você foi desmutado, pode falar');
+            if (nowMuted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala', { kind: 'warning' }); }
+            else showToast('Você foi desmutado, pode falar', { kind: 'success' });
           }
         } else if (msg.kind === 'locked-seats') {
           stateKnownRef.current.locked = true;
@@ -1486,7 +1486,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         } else if (msg.kind === 'stage-mode') {
           stateKnownRef.current.stageMode = true;
           if (inviteOnlyRef.current !== msg.inviteOnly && senderUid !== profile.uid) {
-            showToast(msg.inviteOnly ? 'Agora só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir');
+            showToast(msg.inviteOnly ? 'Agora só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'info' });
           }
           setInviteOnly(msg.inviteOnly);
           engineRef.current?.setInviteOnly(msg.inviteOnly);
@@ -1501,7 +1501,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
           } catch { /* ignora */ }
           if (isBlacklisted(next, profile.uid) && !isHostRef.current) {
-            showToast('Você foi banido desta sala');
+            showToast('Você foi banido desta sala', { kind: 'error' });
             onLeave();
           }
         } else if (msg.kind === 'room-unban') {
@@ -1519,11 +1519,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           // (cadeira 0), UID 1 e quem está acima da cadeira 4 ficam
           // no palco e continuam audíveis pelo HiddenPeerAudio —
           // antes eram descidos ou ficavam sem tile/sem áudio.
-          if (cinemaModeRef.current !== msg.on) showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado');
+          if (cinemaModeRef.current !== msg.on) showToast(msg.on ? 'Modo Cinema ligado' : 'Modo Cinema desligado', { kind: 'info' });
         } else if (msg.kind === 'youtube') {
           // Compatibilidade com cliente antigo: vira estado de cinema.
           setCinema({ videoId: msg.videoId, title: msg.title, playing: true, positionSec: 0, updatedAt: msg.startedAt, queue: [], controllerUid: senderUid });
-          showToast('Vídeo/música tocando na sala');
+          showToast('Vídeo/música tocando na sala', { kind: 'info' });
         } else if (msg.kind === 'cinema-state') {
           // Controlador é quem mandou (V35): estado declarando
           // controllerUid de outra pessoa não entra.
@@ -1568,7 +1568,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   pkLastStateAtRef.current = Date.now();
                   const adopted = pkRef.current;
                   if (adopted && !adopted.finished && prevPk?.serverPkId !== adopted.serverPkId) {
-                    showToast(`PK: ${adopted.teamA.name} x ${adopted.teamB.name} — presentes para os capitães valem pontos!`);
+                    showToast(`PK: ${adopted.teamA.name} x ${adopted.teamB.name} — presentes para os capitães valem pontos!`, { kind: 'info' });
                   }
                 });
               }
@@ -1585,7 +1585,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               pkRef.current = incoming;
               setPk(incoming);
               if (!incoming.finished && prevPk?.id !== incoming.id) {
-                showToast(`PK: ${incoming.teamA.name} x ${incoming.teamB.name} — presentes para os capitães valem pontos!`);
+                showToast(`PK: ${incoming.teamA.name} x ${incoming.teamB.name} — presentes para os capitães valem pontos!`, { kind: 'info' });
               }
               if (incoming.finished && !(prevPk?.id === incoming.id && prevPk.finished)) {
                 setPkResultDismissed(null);
@@ -1619,7 +1619,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const expiresAt = msg.expiresAt ?? Date.now() + LUCKY_BAG_TTL_MS;
           luckyBagOwnerRef.current = { id: msg.id, fromUid: msg.fromUid, total: msg.total, parts: msg.parts, shares: msg.shares, expiresAt };
           setLuckyBag({ id: msg.id, fromName: msg.fromName, fromUid: msg.fromUid, total: msg.total, parts: msg.parts, grabbed: msg.fromUid === profile.uid, expiresAt });
-          showToast(`${msg.fromName} mandou um saco da sorte de ${msg.total} ouros!`);
+          showToast(`${msg.fromName} mandou um saco da sorte de ${msg.total} ouros!`, { kind: 'info' });
         } else if (msg.kind === 'lucky-grab') {
           if (msg.uid === profile.uid) return;
           const owner = luckyBagOwnerRef.current;
@@ -1679,14 +1679,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const claim = claimLuckyBagCredit(profile.uid, msg.bagId, msg.amount);
           luckyResultReceivedRef.current.add(msg.bagId);
           if (claim.credited <= 0) {
-            if (claim.capped) showToast('Teto diário de 300 ouros já atingido hoje — a parte fica para outra pessoa.');
+            if (claim.capped) showToast('Teto diário de 300 ouros já atingido hoje — a parte fica para outra pessoa.', { kind: 'warning' });
             return;
           }
           onGoldChange(loadWallet().gold + claim.credited);
           recordLedger('gold', claim.credited, 'Saco da sorte da sala');
           showToast(claim.capped
             ? `Você pegou ${claim.credited} ouros do saco da sorte (teto diário aplicado).`
-            : `Você pegou ${claim.credited} ouros do saco da sorte!`);
+            : `Você pegou ${claim.credited} ouros do saco da sorte!`, { kind: 'success' });
           setLuckyBag((cur) => (cur && cur.id === msg.bagId ? null : cur));
         } else if (msg.kind === 'lucky-return') {
           // Surpresa para a sala inteira: quem ganhou retorno no Lucky
@@ -1866,7 +1866,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
       },
       onNotice: (msg) => {
-        showToast(msg);
+        showToast(msg, { kind: 'warning' });
       },
       },
     });
@@ -1974,9 +1974,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     peersRef.current = peers;
   });
 
-  // Item 78: timer do toast antigo não apaga o novo (useToast cancela o
-  // anterior); o aviso em si já não bloqueia toque e tem largura máxima.
-  const [toast, showToast] = useToast();
+  // Toast profissional: quem desenha é o viewport global único
+  // (ToastViewport no main.tsx); aqui só classificamos o kind de cada
+  // chamada pelo contexto real — sem render local duplicado.
+  const [, showToast] = useToast();
 
   // Item 54: ação de cadeira só comemora depois do resultado — espera com
   // teto, falha vira aviso visível, nunca sucesso prometido antes.
@@ -1987,10 +1988,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   ): Promise<boolean> => {
     try {
       const ok = action ? await withTimeout(action, 12000) : false;
-      showToast(ok ? successMsg : failMsg);
+      showToast(ok ? successMsg : failMsg, { kind: ok ? 'success' : 'error' });
       return ok;
     } catch {
-      showToast(failMsg);
+      showToast(failMsg, { kind: 'error' });
       return false;
     }
   };
@@ -2050,7 +2051,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             pkAuthorityRef.current = assumed.id;
             pkRef.current = assumed;
             setPk(assumed);
-            showToast('Quem comandava o PK saiu — você assumiu o placar.');
+            showToast('Quem comandava o PK saiu — você assumiu o placar.', { kind: 'info' });
             engineRef.current?.sendCustom({ kind: 'pk-state', state: assumed });
           } else if (decision === 'finish-local' && !cur.serverPkId) {
             const done = finishPk(cur);
@@ -2087,7 +2088,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setCinema(next);
           engineRef.current?.sendCustom({ kind: 'cinema', on: true });
           engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
-          if (cine.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+          if (cine.queue.length > 0) showToast('Próximo vídeo da fila do Cinema', { kind: 'info' });
           return;
         }
         const fresh: CinemaState = {
@@ -2139,7 +2140,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const successor = ludoSuccessor(cur, presentUidsNow(), moderatorUidsNow());
       if (successor === profile.uid) {
         ludoAuthorityAbsentSinceRef.current = null;
-        showToast('Quem comandava o Ludo saiu — você assumiu a partida.');
+        showToast('Quem comandava o Ludo saiu — você assumiu a partida.', { kind: 'info' });
         broadcastLudo(assumeLudo(cur, profile.uid));
       }
     }, 4000);
@@ -2163,7 +2164,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           markLuckyBagRefunded(bag.id);
           onGoldChange(loadWallet().gold);
           if (res.refunded > 0 && !res.duplicate) {
-            showToast(`Saco da sorte expirado: ${res.refunded} ouros voltaram para você.`);
+            showToast(`Saco da sorte expirado: ${res.refunded} ouros voltaram para você.`, { kind: 'success' });
           }
         } else if (res.status === 'local') {
           const refunds = claimExpiredLuckyBagRefunds(profile.uid);
@@ -2171,7 +2172,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             const totalRefund = refunds.reduce((sum, r) => sum + r.amount, 0);
             onGoldChange(loadWallet().gold + totalRefund);
             recordLedger('gold', totalRefund, 'Reembolso do saco da sorte');
-            showToast(`Saco da sorte expirado: ${totalRefund} ouros voltaram para você.`);
+            showToast(`Saco da sorte expirado: ${totalRefund} ouros voltaram para você.`, { kind: 'success' });
           }
           return;
         }
@@ -2192,7 +2193,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           if (amount > 0) {
             onGoldChange(loadWallet().gold + amount);
             recordLedger('gold', amount, 'Reembolso do saco da sorte');
-            showToast(`Saco da sorte expirou: ${amount} ouros não pegos voltaram para você.`);
+            showToast(`Saco da sorte expirou: ${amount} ouros não pegos voltaram para você.`, { kind: 'success' });
           }
         }
       }
@@ -2223,7 +2224,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   const toggleSeatLock = (seat: number) => {
     if (!isRoomAdmin) {
-      showToast('Só o dono ou admin da sala pode trancar cadeiras.');
+      showToast('Só o dono ou admin da sala pode trancar cadeiras.', { kind: 'warning' });
       return;
     }
     const locked = lockedSeats.includes(seat);
@@ -2237,11 +2238,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         if (!canModerateUid(occupant.meta.uid)) {
           showToast(targetProtected(occupant.meta.uid)
             ? 'Esta cadeira está ocupada por quem você não pode descer.'
-            : 'Você não pode descer esta pessoa.');
+            : 'Você não pode descer esta pessoa.', { kind: 'warning' });
           return;
         }
         engineRef.current?.removeFromStage(occupant.meta.peerId);
-        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`);
+        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`, { kind: 'success' });
         void db.roomSeatLockSet(room.code, seat, true);
         engineRef.current?.lockSeat(seat, true);
         engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
@@ -2256,7 +2257,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       kind: 'locked-seats',
       seats: locked ? lockedSeats.filter((s) => s !== seat) : [...new Set([...lockedSeats, seat])],
     });
-    showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`);
+    showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`, { kind: 'success' });
   };
 
   // Estado da SALA chega a quem entra depois (lote 2): só-convidados,
@@ -2371,7 +2372,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       targets.length > 0
         ? `Todos no palco foram mutados (${targets.length}). Só o dono ou admin desmuta.`
         : 'Ninguém no palco para mutar';
-    showToast(skippedProtected ? `${base} Quem é protegido não foi mutado.` : base);
+    showToast(skippedProtected ? `${base} Quem é protegido não foi mutado.` : base, { kind: targets.length > 0 && !skippedProtected ? 'success' : 'warning' });
     // Espelho persistido (063): cada mute grava no servidor em
     // segundo plano; pré-063 vale só fio/local, sem erro.
     for (const p of targets) {
@@ -2391,7 +2392,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   ) => {
     void result.then((r) => {
       if (r === 'refused') {
-        showToast(`${what} valeu nesta sala agora, mas não foi salvo no servidor. Tente de novo.`);
+        showToast(`${what} valeu nesta sala agora, mas não foi salvo no servidor. Tente de novo.`, { kind: 'warning' });
       }
     });
   };
@@ -2402,7 +2403,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // UID 1 já pode tudo (não vira admin nomeado) e o dono não é
     // admin da própria sala — o servidor (063) barra os dois também.
     if (isAppOwner(uid) || uid === profile.uid) {
-      showToast(isAppOwner(uid) ? OWNER_IMMUNITY_NOTICE : 'Você já é o dono desta sala.');
+      showToast(isAppOwner(uid) ? OWNER_IMMUNITY_NOTICE : 'Você já é o dono desta sala.', { kind: 'warning' });
       return;
     }
     const makingAdmin = !roomAdmins.includes(uid);
@@ -2413,7 +2414,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // Persiste (063): admin nomeado continua admin quando o dono
     // sai/reentra ou troca de aparelho. Pré-063, só fio/local.
     persistModeration(db.roomAdminSet(room.code, uid, makingAdmin), 'A mudança de admin');
-    showToast(makingAdmin ? `${name} agora é admin da sala` : `${name} não é mais admin da sala`);
+    showToast(makingAdmin ? `${name} agora é admin da sala` : `${name} não é mais admin da sala`, { kind: 'success' });
   };
 
   /** Lista negra da sala: expulsa agora e bloqueia a volta pelo tempo escolhido. */
@@ -2436,7 +2437,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // aparelho nem sem o dono presente, e vencido o prazo o
     // servidor libera sozinho. Pré-063, só fio/local.
     persistModeration(db.roomBlacklistSet(room.code, uid, true, hours), 'O banimento');
-    showToast(`${name} foi banido desta sala por ${hours}h`);
+    showToast(`${name} foi banido desta sala por ${hours}h`, { kind: 'success' });
   };
 
   /** Desbanir propaga para os outros aparelhos na hora. */
@@ -2452,7 +2453,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendCustom({ kind: 'room-unban', uid });
     engineRef.current?.sendCustom({ kind: 'room-blacklist', list: next });
     persistModeration(db.roomBlacklistSet(room.code, uid, false), 'O desbanimento');
-    showToast(`${name} foi desbanido desta sala`);
+    showToast(`${name} foi desbanido desta sala`, { kind: 'success' });
   };
 
   /**
@@ -2466,9 +2467,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const sendLuckyBag = async (total: number, parts: number) => {
     if (!Number.isInteger(total) || total < 1 || total > LUCKY_BAG_MAX_TOTAL) return;
     if (!Number.isInteger(parts) || parts < 1 || parts > 10 || parts > total) return;
-    if (luckyRef.current) { showToast('Já há um saco da sorte seu ativo nesta sala.'); return; }
+    if (luckyRef.current) { showToast('Já há um saco da sorte seu ativo nesta sala.', { kind: 'warning' }); return; }
     const freshGold = loadWallet().gold;
-    if (freshGold < total) { showToast('Ouros insuficientes para o saco da sorte'); return; }
+    if (freshGold < total) { showToast('Ouros insuficientes para o saco da sorte', { kind: 'warning' }); return; }
     // Débito e saco no servidor (055): quem pega credita pela RPC,
     // saco forjado sem débito não vale. Sem a 055, fluxo local.
     const server = await luckyBagSendOnServer(
@@ -2476,11 +2477,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       () => splitLuckyBagShares(total, parts),
     );
     if (server.status === 'insufficient') {
-      showToast('Ouros insuficientes para o saco da sorte');
+      showToast('Ouros insuficientes para o saco da sorte', { kind: 'warning' });
       return;
     }
     if (server.status === 'failed') {
-      showToast(server.message);
+      showToast(server.message, { kind: 'error' });
       return;
     }
     let id: string;
@@ -2508,7 +2509,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     savePendingLuckyBag({ id, uid: profile.uid, roomCode: room.code, total, shares: shares ?? [], claimedShares: [], expiresAt, refunded: false });
     engineRef.current?.sendCustom({ kind: 'lucky-bag', id, fromUid: profile.uid, fromName: profile.name, total, parts, shares, expiresAt });
     setShowLucky(false);
-    showToast(`Saco da sorte de ${total} ouros na sala por ${Math.round(LUCKY_BAG_TTL_MS / 1000)}s — o que ninguém pegar volta para você.`);
+    showToast(`Saco da sorte de ${total} ouros na sala por ${Math.round(LUCKY_BAG_TTL_MS / 1000)}s — o que ninguém pegar volta para você.`, { kind: 'success' });
   };
 
   /** Pegar o saco: com a 055 a parte e o crédito vêm do servidor. */
@@ -2524,15 +2525,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (server.credited > 0) {
         showToast(server.capped
           ? `Você pegou ${server.credited} ouros do saco da sorte (teto diário aplicado).`
-          : `Você pegou ${server.credited} ouros do saco da sorte!`);
+          : `Você pegou ${server.credited} ouros do saco da sorte!`, { kind: 'success' });
       } else {
-        showToast('Teto diário de 300 ouros já atingido hoje.');
+        showToast('Teto diário de 300 ouros já atingido hoje.', { kind: 'warning' });
       }
       setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
       return;
     }
     if (server.status === 'failed') {
-      showToast(server.message);
+      showToast(server.message, { kind: 'error' });
       if (/expirou|todas as partes|sem prova/i.test(server.message)) {
         setLuckyBag((cur) => (cur && cur.id === bag.id ? null : cur));
       } else {
@@ -2555,13 +2556,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setCinemaMode(false);
     broadcastCinema(null);
     engineRef.current?.sendCustom({ kind: 'cinema', on: false });
-    showToast('Modo Cinema desligado');
+    showToast('Modo Cinema desligado', { kind: 'success' });
   };
   /** Liga/desliga o Cinema: so dono/admin (regra de sempre). Ligar
    *  abre a folha do link do YouTube; o telao e as 4 cadeiras sao
    *  os de sempre, ninguem desce do palco (B4). */
   const toggleCinema = () => {
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema', { kind: 'warning' }); return; }
     if (cinemaMode) { closeCinema(); return; }
     setCinemaMode(true);
     engineRef.current?.sendCustom({ kind: 'cinema', on: true });
@@ -2581,7 +2582,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (cinemaTakeover(cur)) {
       const base = info.duration > 0 && info.videoId === cur.videoId ? { ...cur, positionSec: info.duration } : cur;
       broadcastCinema(cinemaAfterEnd(base, Date.now(), profile.uid));
-      if (cur.queue.length > 0) showToast('Próximo vídeo da fila do Cinema');
+      if (cur.queue.length > 0) showToast('Próximo vídeo da fila do Cinema', { kind: 'info' });
       return;
     }
     // Controlador presente: ele avança para todos, eu só aguardo.
@@ -2606,7 +2607,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const cinemaPlayerError = () => {
     const cur = cinemaRef.current;
     if (!cur || !cinemaTakeover(cur)) {
-      showToast('Este vídeo não pode ser exibido no Cinema. Tente outro link.');
+      showToast('Este vídeo não pode ser exibido no Cinema. Tente outro link.', { kind: 'error' });
       return;
     }
     const key = `${cur.videoId}:${cur.updatedAt}`;
@@ -2617,13 +2618,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       cur.queue.length > 0
         ? 'Este vídeo não pode ser exibido no Cinema. Pulando para o próximo da fila.'
         : 'Este vídeo não pode ser exibido no Cinema. Tente outro link.',
+      { kind: 'error' },
     );
   };
   const startYoutube = () => {
     const videoId = parseYoutubeId(ytLink);
     if (!videoId) { setYtError('Link inválido. Cole o link do vídeo do YouTube (watch, youtu.be, shorts ou live).'); return; }
     setYtError('');
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala controla o Cinema'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala controla o Cinema', { kind: 'warning' }); return; }
     broadcastCinema({
       videoId,
       title: 'Vídeo da sala',
@@ -2668,13 +2670,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       queue: rest,
       controllerUid: profile.uid,
     });
-    showToast('Próximo vídeo da fila do Cinema');
+    showToast('Próximo vídeo da fila do Cinema', { kind: 'success' });
   };
   const addToCinemaQueue = () => {
     const videoId = parseYoutubeId(ytQueueLink);
     if (!videoId) { setYtError('Link da fila inválido. Cole o link do vídeo do YouTube.'); return; }
     setYtError('');
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala monta a fila'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala monta a fila', { kind: 'warning' }); return; }
     const cur = cinemaRef.current;
     if (!cur) {
       // Sem vídeo tocando, o link da fila entra tocando na hora.
@@ -2687,14 +2689,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
     broadcastCinema({ ...cur, queue: [...cur.queue, { videoId, title: `Vídeo ${cur.queue.length + 1} da fila` }].slice(0, 20), controllerUid: profile.uid, positionSec: expectedCinemaPosition(cur, Date.now()), updatedAt: Date.now() });
     setYtQueueLink('');
-    showToast('Vídeo adicionado à fila do Cinema');
+    showToast('Vídeo adicionado à fila do Cinema', { kind: 'success' });
   };
 
   /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
   /** Baú do tesouro: +50 ouros, 1x por dia nesta sala, dentro do teto anti-farm. */
   const claimTreasure = async () => {
-    if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.'); return; }
-    if (heat < 100) { showToast(`Baú abre com 100 de calor — agora está em ${heat}.`); return; }
+    if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.', { kind: 'warning' }); return; }
+    if (heat < 100) { showToast(`Baú abre com 100 de calor — agora está em ${heat}.`, { kind: 'warning' }); return; }
     // Baú do tesouro no servidor (055): +50 uma vez por sala/dia,
     // dentro do teto de 300. Sem a 055, fluxo local abaixo.
     const server = await claimGoldOnServer(profile.uid, 'treasure', room.code, 'Baú do tesouro da sala', {
@@ -2705,17 +2707,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       present: true,
       date: localDateKey(),
     });
-    if (server.status === 'failed') { showToast(server.message); return; }
+    if (server.status === 'failed') { showToast(server.message, { kind: 'error' }); return; }
     if (server.status === 'server') {
       const { proof } = server;
       // 'unproven' (065): servidor não provou a conclusão — nada
       // creditado, baú continua fechado, repetir agora não muda.
       if ((proof.status as string) === 'unproven') {
-        showToast('O servidor ainda não conseguiu confirmar o calor da sala — nada foi creditado. Tente mais tarde.');
+        showToast('O servidor ainda não conseguiu confirmar o calor da sala — nada foi creditado. Tente mais tarde.', { kind: 'warning' });
         return;
       }
       if (proof.status === 'capped') {
-        showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.');
+        showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.', { kind: 'warning' });
         return;
       }
       markTreasureClaimed(profile.uid, room.code);
@@ -2723,23 +2725,23 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       onGoldChange(loadWallet().gold);
       showToast(proof.status === 'already'
         ? 'Baú já aberto hoje nesta sala.'
-        : `Baú do tesouro aberto: +${proof.credited} ouros!`);
+        : `Baú do tesouro aberto: +${proof.credited} ouros!`, { kind: proof.status === 'already' ? 'warning' : 'success' });
       return;
     }
     const reward = cappedGoldReward(50);
-    if (reward <= 0) { showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.'); return; }
+    if (reward <= 0) { showToast('Teto de ouros de hoje atingido — o baú fica para amanhã.', { kind: 'warning' }); return; }
     markTreasureClaimed(profile.uid, room.code);
     setTreasureClaimed(true);
     onGoldChange(goldRef.current + reward);
     recordLedger('gold', reward, 'Baú do tesouro da sala');
-    showToast(`Baú do tesouro aberto: +${reward} ouros!`);
+    showToast(`Baú do tesouro aberto: +${reward} ouros!`, { kind: 'success' });
   };
 
   const spinWheel = async () => {
-    if (stage.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco'); return; }
+    if (stage.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco', { kind: 'warning' }); return; }
     // Sorteio no servidor (072): vencedor nunca e escolhido aqui.
     const spin = await spinWheelOnServer(room.code);
-    if (spin.status === 'failed') { showToast(spin.message); return; }
+    if (spin.status === 'failed') { showToast(spin.message, { kind: 'error' }); return; }
     engineRef.current?.sendCustom({
       kind: 'wheel', names: spin.names, winner: spin.winner, spinId: spin.spinId,
     });
@@ -2756,17 +2758,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (!text || trumpetSending) return;
     const cooldown = megaphoneCooldownRemainingMs(profile.uid);
     if (cooldown > 0) {
-      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(cooldown / 60000)} min. Nada foi debitado.`);
+      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(cooldown / 60000)} min. Nada foi debitado.`, { kind: 'warning' });
       return;
     }
-    if (loadWallet().gold < MEGAPHONE_COST_GOLD) { showToast('Megafone custa 500 ouros'); return; }
+    if (loadWallet().gold < MEGAPHONE_COST_GOLD) { showToast('Megafone custa 500 ouros', { kind: 'warning' }); return; }
     // Reserva no servidor (055): cooldown e saldo conferidos lá, sem
     // debitar ainda — débito só com entrega confirmada (confirm).
     const begin = await megaphoneBeginOnServer(profile.uid);
-    if (begin.status === 'insufficient') { showToast('Megafone custa 500 ouros'); return; }
-    if (begin.status === 'failed') { showToast(begin.message); return; }
+    if (begin.status === 'insufficient') { showToast('Megafone custa 500 ouros', { kind: 'warning' }); return; }
+    if (begin.status === 'failed') { showToast(begin.message, { kind: 'error' }); return; }
     if (begin.status === 'server' && begin.cooldownSeconds > 0) {
-      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(begin.cooldownSeconds / 60)} min. Nada foi debitado.`);
+      showToast(`Megafone em espera anti-spam: tente de novo em ${Math.ceil(begin.cooldownSeconds / 60)} min. Nada foi debitado.`, { kind: 'warning' });
       return;
     }
     const serverMegaphone = begin.status === 'server';
@@ -2789,7 +2791,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             markMegaphoneSent(profile.uid);
             setShowTrumpet(false);
             setTrumpetText('');
-            showToast('O megafone foi debitado, mas não chegou a ninguém agora — confira o extrato.');
+            showToast('O megafone foi debitado, mas não chegou a ninguém agora — confira o extrato.', { kind: 'error' });
             return;
           }
           onGoldChange(loadWallet().gold);
@@ -2798,6 +2800,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setTrumpetText('');
           showToast(
             `Megafone enviado para ${delivered.sent} pessoas (${MEGAPHONE_COST_GOLD} ouros)`,
+            { kind: 'success' },
           );
           return;
         }
@@ -2805,7 +2808,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           markMegaphoneSent(profile.uid);
           setShowTrumpet(false);
           setTrumpetText('');
-          showToast(delivered.message);
+          showToast(delivered.message, { kind: 'error' });
           return;
         }
       }
@@ -2815,7 +2818,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       const targets = (all ?? []).filter((c) => c.uid !== profile.uid && !c.banned);
       if (targets.length === 0) {
         if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
-        showToast('Megafone não chegou a ninguém agora — nada foi debitado.');
+        showToast('Megafone não chegou a ninguém agora — nada foi debitado.', { kind: 'error' });
         return;
       }
       let sent = 0;
@@ -2837,7 +2840,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       }
       if (sent === 0) {
         if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
-        showToast('Megafone não chegou a ninguém agora — nada foi debitado. Confira sua internet e tente de novo.');
+        showToast('Megafone não chegou a ninguém agora — nada foi debitado. Confira sua internet e tente de novo.', { kind: 'error' });
         return;
       }
       let debit = MEGAPHONE_COST_GOLD;
@@ -2847,7 +2850,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           markMegaphoneSent(profile.uid);
           setShowTrumpet(false);
           setTrumpetText('');
-          showToast(confirmed.message);
+          showToast(confirmed.message, { kind: 'error' });
           return;
         }
         onGoldChange(confirmed.gold);
@@ -2864,10 +2867,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         attempted < targets.length
           ? `Megafone enviado para ${sent} pessoas (${debit} ouros). O resto não recebeu desta vez.`
           : `Megafone enviado para ${sent} pessoas (${debit} ouros)`,
+        { kind: attempted < targets.length ? 'warning' : 'success' },
       );
     } catch {
       if (serverMegaphone) await megaphoneCancelOnServer(profile.uid);
-      showToast('Não consegui enviar o megafone agora — nada foi debitado. Confira sua internet e tente de novo.');
+      showToast('Não consegui enviar o megafone agora — nada foi debitado. Confira sua internet e tente de novo.', { kind: 'error' });
     } finally {
       setTrumpetSending(false);
     }
@@ -2882,12 +2886,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (following) {
         const ok = await withTimeout(unfollowRoom(room.code, room.dbId, profile.uid), 12000);
         if (!ok) {
-          showToast('Não consegui deixar de seguir agora. Confira sua internet e tente de novo.');
+          showToast('Não consegui deixar de seguir agora. Confira sua internet e tente de novo.', { kind: 'error' });
           return;
         }
         setMembers((cur) => cur.filter((c) => c.uid !== profile.uid));
         setFollowing(false);
-        showToast('Você deixou de seguir esta sala');
+        showToast('Você deixou de seguir esta sala', { kind: 'success' });
         return;
       }
       const me: Contact = {
@@ -2899,24 +2903,24 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       };
       const ok = await withTimeout(followRoom(room.code, room.dbId, me), 12000);
       if (!ok) {
-        showToast('Não consegui seguir esta sala agora. Confira sua internet e tente de novo.');
+        showToast('Não consegui seguir esta sala agora. Confira sua internet e tente de novo.', { kind: 'error' });
         return;
       }
       setMembers((cur) => (cur.some((c) => c.uid === me.uid) ? cur : [...cur, me]));
       setFollowing(true);
-      showToast('Você agora é membro desta sala');
+      showToast('Você agora é membro desta sala', { kind: 'success' });
     } catch {
-      showToast('Não consegui atualizar agora. Confira sua internet e tente de novo.');
+      showToast('Não consegui atualizar agora. Confira sua internet e tente de novo.', { kind: 'error' });
     } finally {
       setFollowBusy(false);
     }
   };
 
   const startPk = async () => {
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala inicia o PK'); return; }
+    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala inicia o PK', { kind: 'warning' }); return; }
     const a = peers.find((x) => x.meta.uid === pkTeamA);
     const b = peers.find((x) => x.meta.uid === pkTeamB);
-    if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco'); return; }
+    if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco', { kind: 'warning' }); return; }
     const punishment = (pkCustomPunish.trim() || pkPunish).slice(0, 80);
     // PK nasce no servidor (073): janela/capitães/placar são dele.
     // Recusa do servidor é erro visível, nunca PK local por baixo;
@@ -2928,7 +2932,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       durationMin: pkDuration,
       punishment,
     });
-    if (started.status === 'failed') { showToast(started.message); return; }
+    if (started.status === 'failed') { showToast(started.message, { kind: 'error' }); return; }
     // Capitães/janela/placar do estado exibido são os da resposta
     // do servidor (room_pk_start devolve a linha do room_pk_score),
     // não os da escolha local divergente.
@@ -2936,7 +2940,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       ? pkStateFromServerTruth(started.pk, { roomCode: room.code, nameForUid: pkCaptainName })
       : null;
     if (started.status === 'server' && !serverState) {
-      showToast('O servidor respondeu um PK de outra sala — tente de novo.');
+      showToast('O servidor respondeu um PK de outra sala — tente de novo.', { kind: 'error' });
       return;
     }
     const state: PkState = serverState ?? createPkState({
@@ -2955,7 +2959,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setPkResultDismissed(null);
     engineRef.current?.sendCustom({ kind: 'pk-state', state });
     setShowPk(false);
-    showToast(`PK iniciado: ${a.meta.name} x ${b.meta.name} — ${pkDuration} min!`);
+    showToast(`PK iniciado: ${a.meta.name} x ${b.meta.name} — ${pkDuration} min!`, { kind: 'success' });
   };
   const endPkNow = () => {
     const cur = pkRef.current;
@@ -2969,7 +2973,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       // sem resposta, erro visível — fim local forjado não entra.
       void finishPkOnServer(cur.serverPkId).then((srv) => {
         if (!srv) {
-          showToast('Não consegui encerrar o PK no servidor — confira a internet e tente de novo.');
+          showToast('Não consegui encerrar o PK no servidor — confira a internet e tente de novo.', { kind: 'error' });
           return;
         }
         pkAuthorityRef.current = cur.id;
@@ -3177,7 +3181,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           if (!isAppOwner(profile.uid) && !wasMuted && next.includes(profile.uid)) {
             setMicOn(false);
             engineRef.current?.setMic(false);
-            showToast('Você foi mutado pelo dono ou admin da sala');
+            showToast('Você foi mutado pelo dono ou admin da sala', { kind: 'warning' });
           }
         }
         if (mod.blacklist.length > 0) {
@@ -3189,7 +3193,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
           } catch { /* ignora */ }
           if (isBlacklisted(next, profile.uid) && !isHostRef.current && !isAppOwner(profile.uid)) {
-            showToast('Você foi banido desta sala');
+            showToast('Você foi banido desta sala', { kind: 'error' });
             onLeave();
           }
         }
@@ -3293,6 +3297,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         name
           ? `${name} saiu da sala e continua na seleção do presente — confira quem vai receber antes de enviar.`
           : 'Alguém selecionado para o presente saiu da sala — confira quem vai receber antes de enviar.',
+        { kind: 'warning' },
       );
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -3353,7 +3358,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   const toggleMic = () => {
     if (!micOn && mutedUids.includes(profile.uid) && !isAppOwner(profile.uid)) {
-      showToast('Você foi mutado. Só o dono ou admin da sala pode te desmutar.');
+      showToast('Você foi mutado. Só o dono ou admin da sala pode te desmutar.', { kind: 'warning' });
       return;
     }
     const next = !micOn;
@@ -3366,7 +3371,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // que é preciso subir numa cadeira para falar.
   const handleMicButton = () => {
     if (onStage) toggleMic();
-    else showToast('Suba no palco para falar — toque numa cadeira vazia.');
+    else showToast('Suba no palco para falar — toque numa cadeira vazia.', { kind: 'warning' });
   };
 
   const sendChat = () => {
@@ -3382,7 +3387,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       // para o campo (se ele estiver livre) e o erro aparece na tela.
       const restore = () => {
         setChatText((cur) => (cur.trim() ? cur : text));
-        showToast('Sua mensagem não foi enviada. O texto voltou para o campo — confira a internet e tente de novo.');
+        showToast('Sua mensagem não foi enviada. O texto voltou para o campo — confira a internet e tente de novo.', { kind: 'error' });
       };
       void withTimeout(
         db.sendMessage(room.dbId, profile.uid, profile.name, text.slice(0, 200), undefined, {
@@ -3445,7 +3450,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           names.length > 0
             ? `${names.join(', ')} saiu da sala — nada foi debitado. Confira quem vai receber e tente de novo.`
             : 'Alguém selecionado saiu da sala — nada foi debitado. Confira quem vai receber e tente de novo.';
-        showToast(message);
+        showToast(message, { kind: 'warning' });
         return { ok: false, message };
       }
     }
@@ -3457,7 +3462,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ? [targetPeer]
           : [];
     if (recipients.length === 0) {
-      showToast('Ninguém mais na sala para receber');
+      showToast('Ninguém mais na sala para receber', { kind: 'warning' });
       return false;
     }
     // Trava do exclusivo AQUI, no envio — não só na galeria. A aba
@@ -3470,7 +3475,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       !fromBag &&
       isGiftLocked(gift, levelFromXp(loadWallet().totalGiftSpent).level)
     ) {
-      showToast(`Presente exclusivo: libera na Aristocracia nível ${giftLockLevel(gift)}. Envie presentes para subir de nível e desbloquear.`);
+      showToast(`Presente exclusivo: libera na Aristocracia nível ${giftLockLevel(gift)}. Envie presentes para subir de nível e desbloquear.`, { kind: 'warning' });
       return false;
     }
     // Valida TODOS os destinatários antes de registrar qualquer um no
@@ -3482,14 +3487,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       return Number.isInteger(n) && ((n >= 1 && n <= 50) || n >= 100000);
     };
     if (!validUid(profile.uid) || recipients.some((r) => !validUid(r.meta.uid))) {
-      showToast('Um dos destinatários está com ID inválido — nada foi enviado nem debitado.');
+      showToast('Um dos destinatários está com ID inválido — nada foi enviado nem debitado.', { kind: 'error' });
       return false;
     }
     const total = fromBag ? 0 : gift.price * count * recipients.length;
     if (fromBag) {
       const have = loadGiftBag(profile.uid).find((b) => b.giftId === gift.id)?.qty ?? 0;
       if (have < recipients.length) {
-        showToast('Esse presente não está mais na sua mochila');
+        showToast('Esse presente não está mais na sua mochila', { kind: 'warning' });
         return false;
       }
     }
@@ -3525,12 +3530,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             uncertainReleaseRef.current = uncertain.fingerprint;
             const message =
               'Um presente anterior não foi confirmado e pode ter debitado. Confira seu saldo/extrato; se já conferiu, toque em enviar de novo para liberar novos presentes.';
-            showToast(message);
+            showToast(message, { kind: 'warning' });
             return { ok: false, uncertain: true, message };
           }
           clearUncertainGiftAttempt(profile.uid, uncertain.fingerprint);
           uncertainReleaseRef.current = null;
-          showToast('Tentativa anterior liberada — confira o extrato se o presente antigo debitou.');
+          showToast('Tentativa anterior liberada — confira o extrato se o presente antigo debitou.', { kind: 'warning' });
         }
       }
       const sent = await sendGiftOnServer(profile.uid, {
@@ -3541,12 +3546,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         expectedTotal: total,
       });
       if (sent.status === 'insufficient') {
-        showToast('Cristais insuficientes — recarregue para mandar esse presente');
+        showToast('Cristais insuficientes — recarregue para mandar esse presente', { kind: 'warning' });
         if (!comboTap) setShowRecharge(true);
         return false;
       }
       if (sent.status === 'failed') {
-        showToast(sent.message);
+        showToast(sent.message, { kind: 'error' });
         // Repassa uncertain/message à loja (GiftSendOutcome): falha
         // incerta nunca vira "nada foi debitado" na tela (A10).
         return { ok: false, uncertain: sent.uncertain === true, message: sent.message };
@@ -3559,7 +3564,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // (compra na loja, crédito de convite/painel) e era ela que o
     // toque rápido reusava para mandar sem saldo.
     if (!serverProof && loadWallet().crystals < total) {
-      showToast('Cristais insuficientes — recarregue para mandar esse presente');
+      showToast('Cristais insuficientes — recarregue para mandar esse presente', { kind: 'warning' });
       if (!comboTap) setShowRecharge(true);
       return false;
     }
@@ -3577,7 +3582,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ),
         ]);
         if (err) {
-          showToast('Não consegui registrar o presente agora — nada foi debitado. Confira sua internet e tente de novo.');
+          showToast('Não consegui registrar o presente agora — nada foi debitado. Confira sua internet e tente de novo.', { kind: 'error' });
           return false;
         }
       }
@@ -3588,7 +3593,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // registro no banco continua antes do débito, como antes.
     const balanceNow = loadWallet().crystals;
     if (!serverProof && balanceNow < total) {
-      showToast('Cristais insuficientes — recarregue para mandar esse presente');
+      showToast('Cristais insuficientes — recarregue para mandar esse presente', { kind: 'warning' });
       if (!comboTap) setShowRecharge(true);
       return false;
     }
@@ -3744,6 +3749,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           : count > 1
             ? `${count}× ${gift.name} enviado para ${recipients[0].meta.name}!`
             : `${gift.name} enviado para ${recipients[0].meta.name}!${comboHint}`,
+        { kind: 'success' },
       );
     }
     if (luckyMilestone > 0) {
@@ -3751,6 +3757,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         luckyPaid > 0
           ? `Surpresa! Retorno Lucky de +${luckyPaid.toLocaleString('pt-BR')} cristais!`
           : 'Retorno Lucky guardado para amanhã pelo teto diário.',
+        { kind: luckyPaid > 0 ? 'success' : 'warning' },
       );
     }
     return true;
@@ -3820,6 +3827,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (credit.status === 'failed') {
         showToast(
           'Não consegui confirmar a recarga — ela pode ter creditado. Confira seu saldo e toque de novo no mesmo pacote: repetir não credita duas vezes.',
+          { kind: 'warning' },
         );
         return;
       }
@@ -3833,6 +3841,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           first && credit.credited > amount
             ? `Recarga gratuita de teste: +${credit.credited.toLocaleString('pt-BR')} cristais (inclui bônus de primeira recarga)`
             : `Recarga gratuita de teste: +${credit.credited.toLocaleString('pt-BR')} cristais`,
+          { kind: 'success' },
         );
         return;
       }
@@ -3848,6 +3857,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         first
           ? `Recarga gratuita de teste: +${amount + bonus} cristais (inclui bônus de primeira recarga)`
           : `Recarga gratuita de teste: +${amount} cristais`,
+        { kind: 'success' },
       );
     } finally {
       rechargeBusyRef.current = false;
@@ -3905,7 +3915,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showGames,
     () => {
       if (cancelLudoWaiting()) {
-        showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+        showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
       }
       setShowGames(false);
     },
@@ -4966,7 +4976,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             // gente em silêncio nem conta combo de envio que falhou.
             if (currentIds.length < fc.recipientUids.length) {
               setFloatCombo(null);
-              showToast('Alguém do combo saiu da sala — combo encerrado, nada foi debitado.');
+              showToast('Alguém do combo saiu da sala — combo encerrado, nada foi debitado.', { kind: 'warning' });
               return;
             }
             void sendGift(fc.giftId, fc.qty, fc.fromBag, currentIds, true).then((outcome) => {
@@ -5013,14 +5023,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onClose={() => setSeatSheet(null)}
           onGoUp={(seat) => {
             if (lockedSeats.includes(seat) && !isRoomAdmin && !isAppOwner(profile.uid)) {
-              showToast('Esta cadeira está trancada pelo dono ou admin da sala.');
+              showToast('Esta cadeira está trancada pelo dono ou admin da sala.', { kind: 'warning' });
               return;
             }
             // Cadeira que acabou de ser ocupada (caça-bugs B8): erro
             // visível na hora, nunca folha fechando em silêncio.
             const occupant = stage.find((x) => x.meta.seat === seat && x.meta.peerId !== snap?.selfId);
             if (occupant) {
-              showToast(`Esta cadeira acabou de ser ocupada por ${occupant.meta.name}. Escolha outra cadeira livre.`);
+              showToast(`Esta cadeira acabou de ser ocupada por ${occupant.meta.name}. Escolha outra cadeira livre.`, { kind: 'warning' });
               return;
             }
             if (seatClaimUiRef.current) return;
@@ -5029,12 +5039,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             // pessoa já sentada (Gabriel, 2026-12-17). O SDK avisa só
             // falha real final (microfone, tranca, convite).
             void (engineRef.current?.takeSeat(seat) ?? Promise.resolve())
-              .catch(() => showToast('Não consegui subir no palco agora. Tente de novo.'))
+              .catch(() => showToast('Não consegui subir no palco agora. Tente de novo.', { kind: 'error' }))
               .finally(() => { seatClaimUiRef.current = false; });
           }}
           onInvite={(peer, seat) => {
             if (seat === 0 && !isHost && !isAppOwner(profile.uid)) {
-              showToast('A cadeira do dono só o dono da sala pode oferecer.');
+              showToast('A cadeira do dono só o dono da sala pode oferecer.', { kind: 'warning' });
               return;
             }
             void seatAction(
@@ -5056,7 +5066,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onMute={(peerId) => {
             const target = peers.find((x) => x.meta.peerId === peerId);
             if (target && !canModerateUid(target.meta.uid)) {
-              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser mutado pelo dono do app.');
+              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser mutado pelo dono do app.', { kind: 'warning' });
               return;
             }
             if (target) {
@@ -5073,7 +5083,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 db.roomMuteSet(room.code, target.meta.uid, muted),
                 muted ? 'O silêncio' : 'O desmute',
               );
-              showToast(muted ? 'Participante mutado' : 'Participante desmutado');
+              showToast(muted ? 'Participante mutado' : 'Participante desmutado', { kind: 'success' });
             }
           }}
           onMuteSelf={toggleMic}
@@ -5090,14 +5100,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             }
             const target = peers.find((x) => x.meta.peerId === peerId);
             if (target && !canModerateUid(target.meta.uid)) {
-              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser descido pelo dono do app.');
+              showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser descido pelo dono do app.', { kind: 'warning' });
               return;
             }
             if (engineRef.current) {
               engineRef.current.removeFromStage(peerId);
-              showToast('Desceu do palco');
+              showToast('Desceu do palco', { kind: 'success' });
             } else {
-              showToast('Não consegui descer do palco agora. Tente de novo.');
+              showToast('Não consegui descer do palco agora. Tente de novo.', { kind: 'error' });
             }
           }}
           onOpenProfile={(peer) => {
@@ -5251,7 +5261,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onJoinRoom={(r, h) => {
             setShowDm(false);
             if (onJoinRoom) onJoinRoom(r, h);
-            else showToast('Saia desta sala para entrar em outra.');
+            else showToast('Saia desta sala para entrar em outra.', { kind: 'warning' });
           }}
           onClose={() => setShowDm(false)}
         />
@@ -5311,7 +5321,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <button
               onClick={() => {
                 if (!roomFx.giftSound) {
-                  showToast('Ligue o "Som dos presentes" para ouvir o exemplo');
+                  showToast('Ligue o "Som dos presentes" para ouvir o exemplo', { kind: 'warning' });
                   return;
                 }
                 playGiftSound('crown');
@@ -5324,7 +5334,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <button
               onClick={() => {
                 if (!roomFx.entrySound) {
-                  showToast('Ligue o "Som do efeito de entrada" para ouvir o exemplo');
+                  showToast('Ligue o "Som do efeito de entrada" para ouvir o exemplo', { kind: 'warning' });
                   return;
                 }
                 const equipped = loadAccessories().equipped['entry'];
@@ -5471,7 +5481,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </button>
             {isHost && (
               <button
-                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); void db.roomSettingsSet(room.code, { stageInviteOnly: next }); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir'); }}
+                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); void db.roomSettingsSet(room.code, { stageInviteOnly: next }); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'success' }); }}
                 className="mt-2 flex w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <span>
@@ -5491,7 +5501,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     const need = n === 12 ? 3 : n === 15 ? 5 : 1;
                     const locked = roomLevel < need;
                     return (
-                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
+                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`, { kind: 'success' }); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
                     );
                   })}
                 </div>
@@ -5966,12 +5976,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         />
       )}
 
-      {toast && (
-        <div className="pointer-events-none fixed bottom-24 left-1/2 z-[66] max-w-[calc(100vw-2rem)] -translate-x-1/2 animate-pop-in rounded-2xl bg-paper px-4 py-2 text-center text-sm font-semibold text-ink shadow-xl" role="status">
-          {toast}
-        </div>
-      )}
-
       {/* painel de informações da sala */}
       {showInfo && (
         <RoomInfoPanel
@@ -6085,10 +6089,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               waiting={ludoWaiting}
               turnLeft={ludoTurnLeft}
               onCancelWaiting={() => {
-                if (cancelLudoWaiting()) showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+                if (cancelLudoWaiting()) showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
               }}
               onStart={() => {
-                if (!isHost) { showToast('Só o dono da sala inicia o Ludo.'); return; }
+                if (!isHost) { showToast('Só o dono da sala inicia o Ludo.', { kind: 'warning' }); return; }
                 startLudo();
               }}
               onRoll={() => {
@@ -6103,7 +6107,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 // Item 46: fechar durante a contagem de 10s cancela a
                 // partida — os bots não completam a mesa depois.
                 if (cancelLudoWaiting()) {
-                  showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.');
+                  showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
                   setShowGames(false);
                   return;
                 }
@@ -6114,7 +6118,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   // fechar de novo limpa o jogo.
                   const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
                   broadcastLudo(done);
-                  showToast(done.log);
+                  showToast(done.log, { kind: 'info' });
                   return;
                 }
                 if (cur && (isHost || ludoAuthorityMine(cur))) {

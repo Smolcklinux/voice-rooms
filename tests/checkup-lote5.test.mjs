@@ -95,8 +95,9 @@ assert.doesNotMatch(room, /saldo fica salvo neste aparelho|recarga simulada\)|O 
 assert.doesNotMatch(room, /String\(e\)/, 'sala: erro de conexão sem texto bruto');
 
 /* 78 — toast não bloqueia, tem largura máxima e timer não apaga o novo */
-assert.match(room, /pointer-events-none fixed bottom-24 left-1\/2 z-\[66\] max-w-\[calc\(100vw-2rem\)\]/, 'toast: sem bloquear toque, com largura máxima');
-assert.match(room, /const \[toast, showToast\] = useToast\(\);/, 'toast: hook que cancela o timer anterior');
+assert.doesNotMatch(room, /\{toast && \(/, 'sala: sem render local de toast');
+assert.match(room, /const \[, showToast\] = useToast\(\);/, 'sala: dispara no viewport global');
+assert.match(read('src/components/toast.css'), /z-index: 84/, 'toast global z-84');
 assert.doesNotMatch(room, /window\.setTimeout\(\(\) => setToast\(''\), 2600\)/, 'toast: sem timer solto apagando aviso novo');
 
 console.log('checkup-lote5: ok');
