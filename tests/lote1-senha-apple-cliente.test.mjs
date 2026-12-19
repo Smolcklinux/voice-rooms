@@ -20,7 +20,7 @@ try {
   const entry = join(root, 'lote1-entry.tmp.ts');
   writeFileSync(entry, `
 export { needsRoomPassword, canOpenRoomFromBalloon, isRoomAnnounceable } from './src/lib/roomPassword.ts';
-export { safeImageUrl, safeAudioUrl } from './src/lib/wireGuard.ts';
+export { safeImageUrl, safeAudioUrl, safeVideoUrl } from './src/lib/wireGuard.ts';
 export { stripGifMetadata, hasVideoSignatureBytes, MAX_STORY_VIDEO_SECONDS } from './src/lib/cloudinary.ts';
 export { sanitizeGiftAnnouncement } from './src/lib/giftAnnounce.ts';
 `);
@@ -68,7 +68,12 @@ assert.ok(okAnn && okAnn.roomPublic === true, 'sala pública sem senha anuncia')
 const cloud = 'https://res.cloudinary.com/dz6aer3tp';
 assert.ok(m.safeImageUrl(`${cloud}/image/upload/v1/fallou/foto.jpg`));
 assert.ok(m.safeImageUrl(`${cloud}/image/upload/w_200,h_200,c_fill/v1/fallou/foto.jpg`));
-assert.ok(m.safeImageUrl(`${cloud}/video/upload/v1/fallou/story.mp4`));
+// Foto estrita (087): video/upload não é foto; vídeo tem gate próprio.
+assert.equal(m.safeImageUrl(`${cloud}/video/upload/v1/fallou/story.mp4`), undefined);
+assert.equal(m.safeImageUrl(`${cloud}/image/upload/v1/fallou/clip.mp4`), undefined);
+assert.ok(m.safeVideoUrl(`${cloud}/video/upload/v1/fallou/story.mp4`));
+assert.equal(m.safeVideoUrl(`${cloud}/image/upload/v1/fallou/foto.jpg`), undefined);
+assert.equal(m.safeVideoUrl(`${cloud}/video/upload/v1/fallou/voz.mp3`), undefined);
 assert.equal(m.safeImageUrl('https://res.cloudinary.com/outracloud/image/upload/v1/foto.jpg'), undefined);
 assert.equal(m.safeImageUrl(`${cloud}/image/fetch/https://exemplo.com/foto.jpg`), undefined);
 assert.equal(m.safeImageUrl(`${cloud}/image/upload/v1/fallou/foto.svg`), undefined);
@@ -77,6 +82,7 @@ assert.ok(m.safeImageUrl('https://lh3.googleusercontent.com/a/foto=s96-c'));
 assert.equal(m.safeImageUrl('https://lh3.googleusercontent.com/a/foto.svg'), undefined);
 assert.equal(m.safeImageUrl('https://exemplo.com/foto.jpg'), undefined);
 assert.ok(m.safeAudioUrl(`${cloud}/video/upload/v1/fallou/audio.webm`));
+assert.equal(m.safeAudioUrl(`${cloud}/video/upload/v1/fallou/clip.mp4`), undefined);
 assert.equal(m.safeAudioUrl(`${cloud}/image/upload/v1/fallou/foto.jpg`), undefined);
 
 // GIF: metadado (comentário/XMP) sai, animação (GCE+imagem) fica.

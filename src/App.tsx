@@ -18,7 +18,7 @@ import { KEYS, store } from './lib/store';
 import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
-import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatus, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatusResult, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
 import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
@@ -285,8 +285,13 @@ export default function App() {
       try {
         do {
           queued = false;
-          const ban = profile.uid === '1' ? null : await getBanStatus(profile.uid);
+          const status = profile.uid === '1'
+            ? { known: true as const, ban: null }
+            : await getBanStatusResult(profile.uid);
           if (!alive) return;
+          // Desconhecido não levanta tela de banido nem resgata entrega.
+          if (!status.known) continue;
+          const ban = status.ban;
           setBanInfo(ban);
           if (ban) continue;
           // Remoção de foto pela staff: na conferência completa (abertura,
@@ -867,9 +872,14 @@ export default function App() {
       return;
     }
     if (profile && profile.uid !== '1') {
-      void getBanStatus(profile.uid).then((ban) => {
-        if (ban) {
-          setBanInfo(ban);
+      void getBanStatusResult(profile.uid).then((status) => {
+        if (!status.known) {
+          setJoinNotice('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
+          window.setTimeout(() => setJoinNotice(''), 4000);
+          return;
+        }
+        if (status.ban) {
+          setBanInfo(status.ban);
           return;
         }
         joinRoomChecked(room, isHost);

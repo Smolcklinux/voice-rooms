@@ -6,6 +6,23 @@ import { loadSessionProfile } from './auth';
 import { notifyUser } from './push';
 import { isAppOwner } from './staff';
 import { MAX_WALLET_BALANCE, crystalsSpentTodayCount, recordLedger } from './economy';
+import {
+  isInvalidPendingStory,
+  isMomentClientId,
+  isOtherAccountPending,
+  isPendingDuplicatedInCloud,
+  isPendingMoment,
+  isPermanentMomentFailureKind,
+  isValidPendingMomentDelete,
+  newMomentClientId,
+  pendingMomentDeleteKey,
+  upsertPendingMomentDelete,
+  type MomentCloudFailureKind,
+  type PendingMomentDelete,
+} from './momentSync';
+import { safeAudioUrl, safeImageUrl, safeMomentMediaUrl, safeStoryPhotoUrl, safeVideoUrl } from './wireGuard';
+
+export { momentCloudFailureMessage, type MomentCloudFailureKind } from './momentSync';
 
 /**
  * Camada social local do Fallou Chat Voice (Parte 3).
@@ -508,8 +525,13 @@ export interface MomentPost {
   likedByMe: boolean;
   views: number;
   comments: MomentComment[];
-  /** A nuvem confirmou a publicação (false = só neste aparelho). */
+  /** A nuvem confirmou a publicação (false = só neste aparelho).
+   * Persistido: pendente sobrevive ao reload com selo e retry. */
   cloudSaved?: boolean;
+  /** UUID da intenção de publicar (PK do insert): retry idempotente. */
+  clientId?: string;
+  /** Última causa classificada da recusa (toast honesto, sem bruto). */
+  cloudErrorKind?: MomentCloudFailureKind;
   /** Removido pela staff (soft-delete, migração 020): some do feed. */
   hidden?: boolean;
   /** 'story' = some em 24h (migração 059); ausente = Momento normal. */
@@ -522,13 +544,59 @@ export interface MomentPost {
   hiddenBy?: string;
 }
 
+/** Mídia do espelho local despacha pelo tipo DECLARADO (ponte
+ * 087): image = foto estrita, video = vídeo, audio = voz, text =
+ * sem mídia, story = só foto. Nenhum fallback entre gates —
+ * video+jpg, audio+jpg/mp4, image+mp4 e text+foto não
+ * ressuscitam na leitura, no retry nem no retrato do delete.
+ * Legado sem mediaType infere pelo gate que a URL passa (webm
+ * ambíguo é vídeo, como na leitura da nuvem) para o pendente
+ * válido antigo não perder a mídia; sem gate válido, sem mídia. */
+function sanitizeStoredMoment(p: MomentPost): MomentPost {
+  if (!p || typeof p !== 'object') return p;
+  let mediaType = p.mediaType;
+  let imageUrl: string | undefined;
+  if (p.kind === 'story') {
+    // Story declarado de outro tipo não vira foto; legado sem
+    // tipo com foto válida é o story de foto de sempre.
+    if (mediaType === 'image' || mediaType === undefined) {
+      imageUrl = safeStoryPhotoUrl(p.imageUrl);
+      if (imageUrl) mediaType = 'image';
+    }
+  } else if (mediaType !== undefined) {
+    imageUrl = safeMomentMediaUrl(p.imageUrl, mediaType);
+  } else if (p.imageUrl) {
+    const videoUrl = safeVideoUrl(p.imageUrl);
+    const audioUrl = safeAudioUrl(p.imageUrl);
+    const photoUrl = safeStoryPhotoUrl(p.imageUrl);
+    if (audioUrl && !videoUrl) {
+      mediaType = 'audio';
+      imageUrl = audioUrl;
+    } else if (videoUrl) {
+      mediaType = 'video';
+      imageUrl = videoUrl;
+    } else if (photoUrl) {
+      mediaType = 'image';
+      imageUrl = photoUrl;
+    } else {
+      // Mídia legada que nenhum gate aceita não fica pendurada
+      // num tipo inventado: o que sobra é o texto, se houver.
+      mediaType = 'text';
+    }
+  }
+  return { ...p, mediaType, imageUrl, authorAvatarUrl: safeImageUrl(p.authorAvatarUrl) };
+}
+
 export function loadMomentsLocal(): MomentPost[] {
   const list = store.getJson<MomentPost[]>(KEYS.moments, []);
-  return Array.isArray(list) ? list : [];
+  return Array.isArray(list) ? list.map(sanitizeStoredMoment) : [];
 }
 
 function saveMomentsLocal(list: MomentPost[]): void {
-  store.setJson(KEYS.moments, list);
+  // O espelho nunca grava mídia incoerente com o tipo, mesmo se
+  // quem chamou montou o post a partir de um retrato velho da
+  // tela: gravar já persiste a versão despachada pelo tipo.
+  store.setJson(KEYS.moments, list.map(sanitizeStoredMoment));
 }
 
 function likedIds(): Record<string, boolean> {
@@ -569,6 +637,159 @@ function addMomentTombstone(kind: 'posts' | 'comments', id: string): void {
   }
 }
 
+/**
+ * Deletes que a nuvem ainda não confirmou, escopados por UID
+ * (`fallou.moments.pendingDeletes.v1.<uid>`): delete durante o
+ * envio, sem sessão provada, sem rede ou legado ambíguo entra aqui
+ * e é retentado ao voltar/vincular/reconciliar (retryPendingMoments
+ * drena a fila antes dos envios). Sem isto o resultado do delete em
+ * voo era ignorado e a cópia que pousou ficava para todo mundo.
+ * A RPC delete_own_moment prova a sessão do autor no servidor:
+ * fila de outra conta neste aparelho nunca apaga post alheio, e a
+ * lápide impede o post de ressuscitar neste aparelho enquanto isso.
+ */
+const pendingDeletesKey = (uid: string) => `fallou.moments.pendingDeletes.v1.${uid}`;
+
+function loadPendingMomentDeletes(uid: string): PendingMomentDelete[] {
+  const raw = store.getJson<unknown[]>(pendingDeletesKey(uid), []);
+  return (Array.isArray(raw) ? raw : []).filter(
+    (e): e is PendingMomentDelete => isValidPendingMomentDelete(e, uid),
+  );
+}
+
+function savePendingMomentDeletes(uid: string, list: PendingMomentDelete[]): void {
+  store.setJson(pendingDeletesKey(uid), list.slice(-200));
+}
+
+function queuePendingMomentDelete(entry: PendingMomentDelete): void {
+  savePendingMomentDeletes(
+    entry.uid,
+    upsertPendingMomentDelete(loadPendingMomentDeletes(entry.uid), entry),
+  );
+}
+
+function pendingDeleteEntryFor(post: MomentPost, cloudId?: string): PendingMomentDelete {
+  const clean = sanitizeStoredMoment(post);
+  return {
+    uid: post.uid,
+    localId: post.id,
+    cloudId: cloudId ?? (isMomentClientId(post.clientId)
+      ? post.clientId
+      : isMomentClientId(post.id) ? post.id : undefined),
+    kind: post.kind === 'story' ? 'story' : 'moment',
+    imageUrl: clean.imageUrl,
+    text: post.text,
+    at: post.at,
+    queuedAt: Date.now(),
+  };
+}
+
+/**
+ * Tenta confirmar UM delete pendente na nuvem. True só com prova:
+ * RPC do autor confirmou, ou legado sem UUID conferido pelo match
+ * único e apagado, ou match conferido e a cópia não existe. Erro,
+ * ambiguidade (2+ cópias idênticas — apagar as duas poderia apagar
+ * post legítimo), sem sessão desta conta ou sem nuvem = false e a
+ * entrada continua na fila para a próxima volta/vínculo.
+ */
+async function confirmPendingMomentDelete(entry: PendingMomentDelete): Promise<boolean> {
+  if (loadSessionProfile()?.uid !== entry.uid) return false;
+  if (!db.isSupabaseConfigured()) return false;
+  if (entry.cloudId) return db.deleteOwnMomentOnCloud(entry.cloudId);
+  // Legado sem nada conferível (mídia inválida sem texto/UUID): não
+  // há como provar que a cópia não existe — não confirma no escuro.
+  if (!entry.imageUrl && !(entry.text ?? '').trim()) return false;
+  const match = await db.findMomentOnCloudMatch(entry.uid, {
+    kind: entry.kind,
+    imageUrl: entry.imageUrl,
+    text: entry.text,
+    at: entry.at,
+  });
+  if (loadSessionProfile()?.uid !== entry.uid) return false;
+  if (match.status === 'found') {
+    // Lapida também o id da cópia: ela não ressuscita neste aparelho
+    // nem se o delete da RPC ainda não confirmar.
+    addMomentTombstone('posts', match.id);
+    const deleted = await db.deleteOwnMomentOnCloud(match.id);
+    if (!deleted) {
+      // Troca o retrato legado pelo UUID achado, sem duplicar fila.
+      savePendingMomentDeletes(
+        entry.uid,
+        loadPendingMomentDeletes(entry.uid).filter(
+          (e) => pendingMomentDeleteKey(e) !== pendingMomentDeleteKey(entry),
+        ),
+      );
+      queuePendingMomentDelete({ ...entry, cloudId: match.id, queuedAt: Date.now() });
+    }
+    return deleted;
+  }
+  // not-found conferido (count exato, sem truncar): a cópia não
+  // existe para todo mundo. ambiguous/error: não confirma.
+  return match.status === 'not-found';
+}
+
+/** Drena a fila de deletes pendentes DESTA conta (sessão conferida
+ * antes de cada um; troca de conta/logout para na hora). */
+export async function retryPendingMomentDeletes(uid: string): Promise<number> {
+  if (loadSessionProfile()?.uid !== uid) return 0;
+  let confirmed = 0;
+  for (const entry of loadPendingMomentDeletes(uid)) {
+    if (loadSessionProfile()?.uid !== uid) break;
+    if (await confirmPendingMomentDelete(entry).catch(() => false)) {
+      confirmed += 1;
+      savePendingMomentDeletes(
+        uid,
+        loadPendingMomentDeletes(uid).filter(
+          (e) => pendingMomentDeleteKey(e) !== pendingMomentDeleteKey(entry),
+        ),
+      );
+    }
+  }
+  return confirmed;
+}
+
+/**
+ * Apagado durante o envio/retry: a cópia pode ter pousado mesmo com
+ * resposta perdida. Enfileira o delete pelo UUID e tenta confirmar
+ * já; se a nuvem não confirmar (sessão/rede), fica pendente
+ * escopado por UID para voltar/vincular/reconciliar — o resultado
+ * nunca mais é ignorado.
+ */
+async function queueAndConfirmInFlightDelete(
+  post: MomentPost,
+  cloudId?: string,
+): Promise<void> {
+  const entry = pendingDeleteEntryFor(post, cloudId);
+  queuePendingMomentDelete(entry);
+  if (await confirmPendingMomentDelete(entry).catch(() => false)) {
+    savePendingMomentDeletes(
+      entry.uid,
+      loadPendingMomentDeletes(entry.uid).filter(
+        (e) => pendingMomentDeleteKey(e) !== pendingMomentDeleteKey(entry),
+      ),
+    );
+  }
+}
+
+/**
+ * O envio inicial pousou, mas o mundo mudou durante o voo: apagado
+ * (lápide do id local ou do UUID) ou sessão trocada/logout. Quem
+ * chama confere isto ANTES de gravar/exibir sucesso — apagado apaga a
+ * cópia da nuvem pelo UUID; conta trocada não vê sucesso alheio.
+ */
+function momentSendSuperseded(
+  post: MomentPost,
+  authorUid: string,
+): 'deleted' | 'session-changed' | null {
+  const tomb = loadMomentTombstones().posts;
+  if (tomb.includes(post.id)
+      || (isMomentClientId(post.clientId) && tomb.includes(post.clientId))) {
+    return 'deleted';
+  }
+  if (loadSessionProfile()?.uid !== authorUid) return 'session-changed';
+  return null;
+}
+
 /** Junta comentários da nuvem com os locais, sem duplicar: primeiro pelo
  * id, depois por conteúdo (mesmo autor + mesmo texto + horário próximo —
  * o comentário que eu acabei de enviar existe local com id aleatório e na
@@ -605,21 +826,34 @@ export async function listMomentsResult(myUid: string, limit = 100): Promise<{ p
   const blocked = loadBlockedUids();
   const map = new Map<string, MomentPost>();
   const usable = (p: MomentPost) =>
-    p.kind !== 'story' && !blocked.has(p.uid) && !p.hidden && !hiddenIds.has(p.id) && !deletedPosts.has(p.id);
+    p.kind !== 'story' && !blocked.has(p.uid) && !p.hidden && !hiddenIds.has(p.id) && !deletedPosts.has(p.id)
+    // Pendente só-local de outra conta neste aparelho não vaza no feed.
+    && !isOtherAccountPending(p, myUid);
   const stripDeletedComments = (list: MomentComment[]) =>
     list.filter((c) => !deletedComments.has(c.id));
+  // Leitura da nuvem passa pelo mesmo dispatch do espelho:
+  // mídia incoerente com o mediaType não exibe nem dedupa como
+  // se fosse a cópia válida do pendente.
+  const cloudClean = (cloud ?? []).map(sanitizeStoredMoment);
+  // Pendente meu que já pousou na nuvem (UUID = PK, ou legado único)
+  // não aparece duplicado ao lado da cópia até o retry reconciliar.
+  const cloudForDedupe = cloudClean.filter((c) => usable(c));
+  const duplicatedPending = (p: MomentPost) =>
+    p.uid === myUid
+    && (p.cloudSaved === false || (p.cloudSaved === undefined && p.id.startsWith('local-')))
+    && isPendingDuplicatedInCloud(p, cloudForDedupe);
   // Local primeiro (base), nuvem por cima: curtidas e "curti" são os da
   // nuvem — descurtir em outro aparelho reflete aqui, sem mapa local
   // velho ressuscitando a curtida.
   for (const p of local) {
-    if (!usable(p)) continue;
+    if (!usable(p) || duplicatedPending(p)) continue;
     map.set(p.id, {
       ...p,
       likedByMe: liked[p.id] ?? p.likedByMe ?? false,
       comments: stripDeletedComments(p.comments ?? []),
     });
   }
-  for (const p of cloud ?? []) {
+  for (const p of cloudClean) {
     if (!usable(p)) continue;
     const prev = map.get(p.id);
     map.set(p.id, {
@@ -635,38 +869,84 @@ export async function listMomentsResult(myUid: string, limit = 100): Promise<{ p
 }
 
 export async function createMoment(
-  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  author: { uid: string; name: string; color: string; avatarUrl?: string; petId?: string; frameId?: string },
   text: string,
   imageUrl?: string,
+  opts?: { mediaType?: 'image' | 'video' | 'audio' | 'text' },
 ): Promise<MomentPost> {
+  const mediaType = opts?.mediaType ?? (imageUrl ? 'image' : 'text');
+  // Dispatch pelo tipo declarado ANTES de nascer o pendente
+  // (ponte 087): image = foto estrita, video = vídeo, audio =
+  // voz, text = sem mídia — sem fallback entre gates. Vídeo,
+  // voz ou texto com mídia incoerente recusa sem persistir
+  // nada; foto inválida com texto vira Momento de texto, sem
+  // a URL, como antes.
+  const safeUrl = safeMomentMediaUrl(imageUrl, mediaType);
+  if (imageUrl && !safeUrl && mediaType !== 'image') throw new Error('midia-invalida');
   // Momento só-foto com upload falho NÃO vira post vazio (S6): sem texto
   // de verdade e sem imagem, recusa — a tela avisa e mantém a foto.
-  if (!text.trim() && !imageUrl) throw new Error('momento-vazio');
+  if (!text.trim() && !safeUrl) throw new Error('momento-vazio');
   const post: MomentPost = {
     id: `local-${randomUid()}`,
+    clientId: newMomentClientId(),
     uid: author.uid,
     authorName: author.name,
     authorColor: author.color,
-    authorAvatarUrl: author.avatarUrl,
+    authorAvatarUrl: safeImageUrl(author.avatarUrl),
+    authorPetId: author.petId,
+    authorFrameId: author.frameId,
     text: text.trim().slice(0, 500),
-    imageUrl,
+    imageUrl: safeUrl,
     at: Date.now(),
     likes: 0,
     likedByMe: false,
     views: 0,
     comments: [],
+    kind: 'moment',
+    mediaType: safeUrl ? mediaType : 'text',
+    // Pendente nasce persistido: se a nuvem recusar (ou o app fechar
+    // no meio), ele volta do reload com selo e "Tentar enviar".
+    cloudSaved: false,
   };
   saveMomentsLocal([post, ...loadMomentsLocal()]);
-  const cloudId = await db.createMomentOnCloud(author, post.text, imageUrl);
-  // Honestidade: sem id da nuvem, o post existe SÓ neste aparelho e a
-  // tela avisa — nunca diz "publicado" para a comunidade sem confirmação.
-  post.cloudSaved = Boolean(cloudId);
-  if (cloudId) {
-    // Troca o id local pelo id da nuvem para curtidas/comentários baterem.
+  const result = await db.createMomentOnCloud(author, post.text, safeUrl, {
+    clientId: post.clientId,
+    mediaType: post.mediaType,
+  });
+  const superseded = momentSendSuperseded(post, author.uid);
+  if (superseded === 'deleted') {
+    // Apagado durante o envio: a cópia que pousou sai da nuvem pelo
+    // UUID (ou fica delete pendente confirmado depois) e nada
+    // ressuscita neste aparelho nem como sucesso na tela. Mesmo com
+    // resposta perdida (result não-ok), o UUID pode ter pousado.
+    await queueAndConfirmInFlightDelete(post, result.ok ? result.id : post.clientId);
+    saveMomentsLocal(loadMomentsLocal().filter((p) => p.id !== post.id));
+    post.hidden = true;
+    post.cloudSaved = false;
+    return post;
+  }
+  if (result.ok) {
     saveMomentsLocal(
-      loadMomentsLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId, cloudSaved: true } : p)),
+      loadMomentsLocal().map((p) => (p.id === post.id
+        ? { ...p, id: result.id, cloudSaved: true, cloudErrorKind: undefined }
+        : p)),
     );
-    post.id = cloudId;
+    post.id = result.id;
+    if (superseded === 'session-changed') {
+      // Pousou na conta do autor (guardado confirmado para ele não
+      // duplicar), mas a conta agora na tela não vê sucesso alheio.
+      post.cloudSaved = false;
+      post.cloudErrorKind = 'rls-session';
+    } else {
+      post.cloudSaved = true;
+    }
+  } else {
+    post.cloudErrorKind = result.kind;
+    saveMomentsLocal(
+      loadMomentsLocal().map((p) => (p.id === post.id
+        ? { ...p, cloudSaved: false, cloudErrorKind: result.kind }
+        : p)),
+    );
   }
   return post;
 }
@@ -711,9 +991,27 @@ export async function deleteOwnMoment(
 ): Promise<{ cloudDeleted: boolean }> {
   if (post.uid !== myUid) return { cloudDeleted: false };
   addMomentTombstone('posts', post.id);
+  // Lapida também o UUID da intenção: retry em voo não ressuscita, e a
+  // cópia que pousou na nuvem sem resposta é apagada pelo mesmo id.
+  if (isMomentClientId(post.clientId)) addMomentTombstone('posts', post.clientId);
   saveMomentsLocal(loadMomentsLocal().filter((p) => p.id !== post.id));
-  if (post.id.startsWith('local-')) return { cloudDeleted: true };
-  const cloudDeleted = await db.deleteOwnMomentOnCloud(post.id);
+  // SEMPRE confere a nuvem antes de dizer que apagou para todo
+  // mundo: com UUID, pela RPC idempotente do autor; legado sem UUID,
+  // pelo match único conferido (findMomentOnCloudMatch) antes do
+  // delete — nunca cloudDeleted true no escuro. Sem confirmação
+  // (sessão não provada, rede, ambiguidade), o delete fica pendente
+  // escopado por UID e retenta ao voltar/vincular/reconciliar.
+  const entry = pendingDeleteEntryFor(post);
+  queuePendingMomentDelete(entry);
+  const cloudDeleted = await confirmPendingMomentDelete(entry).catch(() => false);
+  if (cloudDeleted) {
+    savePendingMomentDeletes(
+      myUid,
+      loadPendingMomentDeletes(myUid).filter(
+        (e) => pendingMomentDeleteKey(e) !== pendingMomentDeleteKey(entry),
+      ),
+    );
+  }
   return { cloudDeleted };
 }
 
@@ -769,7 +1067,9 @@ export async function addMomentComment(
 export function ensureMomentLocal(post: MomentPost): void {
   const list = loadMomentsLocal();
   if (list.some((p) => p.id === post.id)) return;
-  saveMomentsLocal([post, ...list]);
+  // Nunca persiste cru: URL fora da allowlist (e story não-foto)
+  // sai na sanitização, igual ao espelho lido do storage.
+  saveMomentsLocal([sanitizeStoredMoment(post), ...list]);
 }
 
 
@@ -779,17 +1079,90 @@ const STORIES_KEY = 'fallou.social.stories.v1';
 const STORY_SEEN_KEY = 'fallou.social.stories.seen.v1';
 export const STORY_TTL_MS = 24 * 60 * 60 * 1000;
 
-export function loadStoriesLocal(): MomentPost[] {
-  const list = store.getJson<MomentPost[]>(STORIES_KEY, []);
+/**
+ * Fila pendente de stories escopada por UID: a chave global antiga
+ * misturava contas no mesmo aparelho (story só-local de uma conta
+ * aparecia na outra). Confirmados seguem na chave global (espelho);
+ * pendente meu mora em `...pending.v2.<uid>`; legado global é lido
+ * com filtro (pendente de outra conta não aparece nem é reenviado) e
+ * o meu migra para a chave própria na primeira gravação.
+ */
+const storiesPendingKey = (uid: string) => `fallou.social.stories.pending.v2.${uid}`;
+const isPendingStoryShape = (p: MomentPost) =>
+  p.cloudSaved === false || (p.cloudSaved === undefined && p.id.startsWith('local-'));
+const aliveStory = (p: MomentPost, now: number) =>
+  Boolean(p) && p.kind === 'story' && p.mediaType === 'image'
+  && Boolean(safeStoryPhotoUrl(p.imageUrl))
+  && (p.expiresAt ?? p.at + STORY_TTL_MS) > now;
+/** Pendente meu com mídia que não é foto válida: não é story vivo
+ * (não exibe a mídia, não reenvia), mas aparece marcado
+ * invalid-media, sem imageUrl, para a tela mostrar o banner com
+ * "Apagar pendente" — antes o aliveStory o escondia e o banner
+ * ficava inalcançável. */
+const invalidPendingStory = (p: MomentPost, myUid: string, now: number) =>
+  isInvalidPendingStory(p, myUid, now, (url) => Boolean(safeStoryPhotoUrl(url)));
+const markInvalidPendingStory = (p: MomentPost): MomentPost => ({
+  ...p, imageUrl: undefined, cloudSaved: false, cloudErrorKind: 'invalid-media',
+});
+
+export function loadStoriesLocal(myUid?: string): MomentPost[] {
   const now = Date.now();
-  return (Array.isArray(list) ? list : []).filter(
-    (p) => p && p.kind === 'story' && p.mediaType === 'image' && Boolean(p.imageUrl)
-      && (p.expiresAt ?? p.at + STORY_TTL_MS) > now,
-  );
+  const global = store.getJson<MomentPost[]>(STORIES_KEY, []);
+  const out = new Map<string, MomentPost>();
+  for (const raw of Array.isArray(global) ? global : []) {
+    // URL fora da allowlist não exibe nem reenvia como story. Se é
+    // pendente MEU inválido, ele volta só marcado invalid-media e
+    // sem mídia, para o banner/Apagar pendente ser alcançável;
+    // pendente inválido de outra conta continua invisível aqui.
+    const p = sanitizeStoredMoment(raw);
+    if (aliveStory(p, now)) {
+      if (myUid && isOtherAccountPending(p, myUid)) continue;
+      out.set(p.id, p);
+    } else if (myUid && invalidPendingStory(p, myUid, now)) {
+      out.set(p.id, markInvalidPendingStory(p));
+    }
+  }
+  if (myUid) {
+    const pending = store.getJson<MomentPost[]>(storiesPendingKey(myUid), []);
+    for (const raw of Array.isArray(pending) ? pending : []) {
+      const p = sanitizeStoredMoment(raw);
+      if (p.uid !== myUid) continue;
+      if (aliveStory(p, now)) out.set(p.id, p);
+      else if (invalidPendingStory(p, myUid, now)) out.set(p.id, markInvalidPendingStory(p));
+    }
+  }
+  return [...out.values()];
 }
-function saveStoriesLocal(list: MomentPost[]): void {
+
+function saveStoriesLocal(list: MomentPost[], myUid?: string): void {
   const now = Date.now();
-  store.setJson(STORIES_KEY, list.filter((p) => (p.expiresAt ?? p.at + STORY_TTL_MS) > now).slice(0, 200));
+  // Story vivo + pendente inválido (de qualquer dono, para preservar
+  // a fila alheia): gravar um story novo nunca apaga em silêncio o
+  // pendente inválido que espera o "Apagar pendente" do dono.
+  const keepable = list
+    .map(sanitizeStoredMoment)
+    .filter((p) => aliveStory(p, now) || invalidPendingStory(p, p.uid, now))
+    .map((p) => (aliveStory(p, now) ? p : markInvalidPendingStory(p)));
+  if (!myUid) {
+    store.setJson(STORIES_KEY, keepable.slice(0, 200));
+    return;
+  }
+  const pendingMine = keepable.filter((p) => p.uid === myUid && isPendingStoryShape(p));
+  const rest = keepable.filter((p) => !(p.uid === myUid && isPendingStoryShape(p))
+    && !isOtherAccountPending(p, myUid));
+  // Pendente legado de outra conta fica preservado na chave global
+  // (vivo ou inválido, já sanitizado/marcado): gravar a minha fila
+  // nunca apaga a fila de quem voltar depois.
+  const globalCurrent = store.getJson<MomentPost[]>(STORIES_KEY, []);
+  const preserved = (Array.isArray(globalCurrent) ? globalCurrent : [])
+    .map(sanitizeStoredMoment)
+    .filter((p) => isOtherAccountPending(p, myUid)
+      && (aliveStory(p, now) || invalidPendingStory(p, p.uid, now)))
+    .map((p) => (aliveStory(p, now) ? p : markInvalidPendingStory(p)));
+  const merged = new Map<string, MomentPost>();
+  for (const p of [...rest, ...preserved]) merged.set(p.id, p);
+  store.setJson(STORIES_KEY, [...merged.values()].slice(0, 200));
+  store.setJson(storiesPendingKey(myUid), pendingMine.slice(0, 200));
 }
 export function loadSeenStoryIds(): Set<string> {
   const list = store.getJson<string[]>(STORY_SEEN_KEY, []);
@@ -801,9 +1174,12 @@ export function markStorySeenLocal(id: string): void {
   store.setJson(STORY_SEEN_KEY, [...seen].slice(-500));
 }
 
-/** Stories vivos: nuvem (059) + locais, sem bloqueados/ocultos/expirados. */
+/** Stories vivos: nuvem (059) + locais, sem bloqueados/ocultos/
+ * expirados — mais o meu pendente inválido marcado invalid-media
+ * e sem mídia, só para o banner/Apagar pendente (nunca como story
+ * normal: groupStories exige foto e o exclui do anel/viewer). */
 export async function listStories(myUid: string): Promise<MomentPost[]> {
-  const local = loadStoriesLocal();
+  const local = loadStoriesLocal(myUid);
   const cloud = await db.listStoriesOnCloud(myUid).catch(() => null);
   const hiddenIds = new Set(await db.listHiddenMomentIdsOnCloud().catch(() => []));
   const blocked = loadBlockedUids();
@@ -811,10 +1187,18 @@ export async function listStories(myUid: string): Promise<MomentPost[]> {
   const now = Date.now();
   const map = new Map<string, MomentPost>();
   for (const p of [...local, ...(cloud ?? [])]) {
-    if (p.mediaType !== 'image' || !p.imageUrl) continue;
+    const invalidMine = invalidPendingStory(p, myUid, now);
+    if (!invalidMine && (p.mediaType !== 'image' || !safeStoryPhotoUrl(p.imageUrl))) continue;
     if (blocked.has(p.uid) || p.hidden || hiddenIds.has(p.id) || tomb.has(p.id)) continue;
+    if (isOtherAccountPending(p, myUid)) continue;
+    // Pendente meu já pousado não duplica ao lado da cópia da nuvem.
+    if (p.uid === myUid
+        && (p.cloudSaved === false || (p.cloudSaved === undefined && p.id.startsWith('local-')))
+        && isPendingDuplicatedInCloud(p, cloud ?? [], now)) continue;
     if ((p.expiresAt ?? p.at + STORY_TTL_MS) <= now) continue;
-    map.set(p.id, cloud?.some((c) => c.id === p.id) ? { ...p, cloudSaved: true } : p);
+    map.set(p.id, invalidMine
+      ? markInvalidPendingStory(p)
+      : cloud?.some((c) => c.id === p.id) ? { ...p, cloudSaved: true } : p);
   }
   return [...map.values()].sort((a, b) => b.at - a.at);
 }
@@ -825,22 +1209,59 @@ export async function createStory(
   mediaUrl: string | undefined,
   mediaType: 'image',
 ): Promise<MomentPost> {
-  if (mediaType !== 'image' || !mediaUrl) throw new Error('Story é só foto.');
+  // Só foto de verdade e só URL da allowlist, antes de persistir o
+  // pendente: vídeo/áudio/gif/svg disfarçado (image/upload/clip.mp4,
+  // voz.mp3, f_svg, l_fetch:, foto.svg/extra) nem nasce na fila.
+  const safeUrl = safeStoryPhotoUrl(mediaUrl);
+  if (mediaType !== 'image' || !safeUrl) {
+    throw new Error('Story é só foto.');
+  }
   const now = Date.now();
   const post: MomentPost = {
-    id: `local-${randomUid()}`, uid: author.uid, authorName: author.name,
-    authorColor: author.color, authorAvatarUrl: author.avatarUrl,
-    text: '', imageUrl: mediaUrl, at: now,
+    id: `local-${randomUid()}`, clientId: newMomentClientId(),
+    uid: author.uid, authorName: author.name,
+    authorColor: author.color, authorAvatarUrl: safeImageUrl(author.avatarUrl),
+    text: '', imageUrl: safeUrl, at: now,
     likes: 0, likedByMe: false, views: 0, comments: [],
     kind: 'story', mediaType, expiresAt: now + STORY_TTL_MS,
     authorPetId: author.petId, authorFrameId: author.frameId,
+    cloudSaved: false,
   };
-  saveStoriesLocal([post, ...loadStoriesLocal()]);
-  const cloudId = await db.createStoryOnCloud(author, post.text, mediaUrl, mediaType).catch(() => null);
-  post.cloudSaved = Boolean(cloudId);
-  if (cloudId) {
-    saveStoriesLocal(loadStoriesLocal().map((p) => (p.id === post.id ? { ...p, id: cloudId, cloudSaved: true } : p)));
-    post.id = cloudId;
+  saveStoriesLocal([post, ...loadStoriesLocal(author.uid)], author.uid);
+  const result = await db.createStoryOnCloud(author, post.text, safeUrl, mediaType, {
+    clientId: post.clientId,
+    expiresAt: post.expiresAt,
+  });
+  const superseded = momentSendSuperseded(post, author.uid);
+  if (superseded === 'deleted') {
+    await queueAndConfirmInFlightDelete(post, result.ok ? result.id : post.clientId);
+    saveStoriesLocal(loadStoriesLocal(author.uid).filter((p) => p.id !== post.id), author.uid);
+    post.hidden = true;
+    post.cloudSaved = false;
+    return post;
+  }
+  if (result.ok) {
+    saveStoriesLocal(
+      loadStoriesLocal(author.uid).map((p) => (p.id === post.id
+        ? { ...p, id: result.id, cloudSaved: true, cloudErrorKind: undefined }
+        : p)),
+      author.uid,
+    );
+    post.id = result.id;
+    if (superseded === 'session-changed') {
+      post.cloudSaved = false;
+      post.cloudErrorKind = 'rls-session';
+    } else {
+      post.cloudSaved = true;
+    }
+  } else {
+    post.cloudErrorKind = result.kind;
+    saveStoriesLocal(
+      loadStoriesLocal(author.uid).map((p) => (p.id === post.id
+        ? { ...p, cloudSaved: false, cloudErrorKind: result.kind }
+        : p)),
+      author.uid,
+    );
   }
   return post;
 }
@@ -848,9 +1269,231 @@ export async function createStory(
 export async function deleteOwnStory(post: MomentPost, myUid: string): Promise<{ cloudDeleted: boolean }> {
   if (post.uid !== myUid) return { cloudDeleted: false };
   addMomentTombstone('posts', post.id);
-  saveStoriesLocal(loadStoriesLocal().filter((p) => p.id !== post.id));
-  if (post.id.startsWith('local-')) return { cloudDeleted: true };
-  return { cloudDeleted: await db.deleteOwnMomentOnCloud(post.id) };
+  if (isMomentClientId(post.clientId)) addMomentTombstone('posts', post.clientId);
+  saveStoriesLocal(loadStoriesLocal(myUid).filter((p) => p.id !== post.id), myUid);
+  // Mesma regra do Momento: SEMPRE confere a nuvem (UUID pela RPC,
+  // legado pelo match único) antes de cloudDeleted true; sem
+  // confirmação, delete pendente escopado por UID retenta depois.
+  const entry = pendingDeleteEntryFor(post);
+  queuePendingMomentDelete(entry);
+  const cloudDeleted = await confirmPendingMomentDelete(entry).catch(() => false);
+  if (cloudDeleted) {
+    savePendingMomentDeletes(
+      myUid,
+      loadPendingMomentDeletes(myUid).filter(
+        (e) => pendingMomentDeleteKey(e) !== pendingMomentDeleteKey(entry),
+      ),
+    );
+  }
+  return { cloudDeleted };
+}
+
+/* ---------------- fila pendente: retry/reconciliação ---------------- */
+
+export interface PendingRetryResult {
+  sent: number;
+  adopted: number;
+  failed: number;
+  lastKind?: MomentCloudFailureKind;
+}
+
+const pendingRetryInFlight = new Map<string, Promise<PendingRetryResult>>();
+
+function updateStoredMoment(postId: string, patch: Partial<MomentPost>): void {
+  saveMomentsLocal(loadMomentsLocal().map((p) => (p.id === postId ? { ...p, ...patch } : p)));
+}
+function updateStoredStory(postId: string, uid: string, patch: Partial<MomentPost>): void {
+  saveStoriesLocal(
+    loadStoriesLocal(uid).map((p) => (p.id === postId ? { ...p, ...patch } : p)),
+    uid,
+  );
+}
+
+/**
+ * Reenvia os MEUS Momentos/stories pendentes (abrir Momentos, sync de
+ * perfil confirmado e botão "Tentar enviar" passam por aqui).
+ *
+ * - Lock ÚNICO por conta: automático, manual (onlyId) e todos nunca
+ *   rodam em paralelo na mesma conta. Manual durante uma rodada
+ *   espera ela acabar e roda a sua (o post dele pode ter nascido
+ *   depois do retrato da rodada em voo).
+ * - Só próprios, não lapidados, não ocultos, story foto viva; logout
+ *   ou troca de conta para a fila (sessão conferida antes de cada
+ *   envio, entre o match legado e o insert, e depois que pousa).
+ * - Com UUID: insert pela PK, conflito adota. Legado sem UUID:
+ *   confere candidato único (UID+tipo+texto+imagem+janela) na nuvem
+ *   antes de reenviar; sem conseguir conferir, não reenvia no escuro.
+ * - Falha permanente não trava a cabeça da fila: pula para o próximo
+ *   e, na ordenação, quem já falhou permanente vai depois dos novos.
+ * - Apagado durante o envio: a lápide manda — a cópia que pousou é
+ *   apagada na nuvem e nada volta para a lista.
+ * - Foto removida: o avatar passa pela trava do db.ts em todo envio.
+ */
+export function retryPendingMoments(
+  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  opts?: { onlyId?: string },
+): Promise<PendingRetryResult> {
+  const running = pendingRetryInFlight.get(author.uid);
+  if (running) {
+    return opts?.onlyId
+      ? running.then(() => retryPendingMoments(author, opts))
+      : running;
+  }
+  const run = retryPendingMomentsInner(author, opts).finally(() => {
+    pendingRetryInFlight.delete(author.uid);
+  });
+  pendingRetryInFlight.set(author.uid, run);
+  return run;
+}
+
+async function retryPendingMomentsInner(
+  author: { uid: string; name: string; color: string; avatarUrl?: string },
+  opts?: { onlyId?: string },
+): Promise<PendingRetryResult> {
+  const result: PendingRetryResult = { sent: 0, adopted: 0, failed: 0 };
+  if (!db.isSupabaseConfigured()) return { ...result, lastKind: 'not-configured' };
+  // Deletes pendentes primeiro (voltar/vincular/reconciliar passa
+  // por aqui): cópia apagada em voo sai da nuvem antes de qualquer
+  // reenvio, e a lápide segue impedindo ressurreição neste aparelho.
+  if (loadSessionProfile()?.uid === author.uid) {
+    await retryPendingMomentDeletes(author.uid).catch(() => 0);
+  }
+  const hiddenIds = new Set(await db.listHiddenMomentIdsOnCloud().catch(() => []));
+  const tomb = new Set(loadMomentTombstones().posts);
+  const now = Date.now();
+  const pending = [
+    ...loadMomentsLocal().filter((p) => p.kind !== 'story'),
+    ...loadStoriesLocal(author.uid),
+  ]
+    .filter((p) => isPendingMoment(p, author.uid, { now, tombstones: tomb, hiddenIds }))
+    .filter((p) => !opts?.onlyId || p.id === opts.onlyId)
+    // Quem já falhou permanente vai depois dos novos: 20 pendentes
+    // velhos recusados pelo servidor não escondem o post novo da fila.
+    .sort((a, b) => {
+      const pa = a.cloudErrorKind && isPermanentMomentFailureKind(a.cloudErrorKind) ? 1 : 0;
+      const pb = b.cloudErrorKind && isPermanentMomentFailureKind(b.cloudErrorKind) ? 1 : 0;
+      return pa - pb || a.at - b.at;
+    })
+    .slice(0, 20);
+
+  for (const post of pending) {
+    // Logout (sem sessão) ou troca de conta: a fila desta conta para.
+    if (loadSessionProfile()?.uid !== author.uid) {
+      result.lastKind = result.lastKind ?? 'rls-session';
+      break;
+    }
+    if (loadMomentTombstones().posts.includes(post.id)) continue;
+    const isStory = post.kind === 'story';
+    const update = (patch: Partial<MomentPost>) =>
+      (isStory ? updateStoredStory(post.id, author.uid, patch) : updateStoredMoment(post.id, patch));
+
+    // Pendente que o dispatch do espelho esvaziou (mídia
+    // incoerente com o tipo e nenhum texto) não ressuscita como
+    // Momento de texto vazio na nuvem: fica marcado
+    // invalid-media, com "Apagar pendente" alcançável. Com
+    // texto, quem decide é o gate do tipo no envio abaixo
+    // (text só-texto sobe; image/video/audio sem mídia válida
+    // volta invalid-media do db, sem trocar de tipo em silêncio).
+    if (!isStory && !post.text.trim() && !post.imageUrl) {
+      update({ cloudSaved: false, cloudErrorKind: 'invalid-media' });
+      result.failed += 1;
+      result.lastKind = 'invalid-media';
+      continue;
+    }
+
+    let clientId = isMomentClientId(post.clientId) ? post.clientId : undefined;
+    if (!clientId) {
+      const match = await db.findMomentOnCloudMatch(author.uid, {
+        kind: isStory ? 'story' : 'moment',
+        imageUrl: post.imageUrl,
+        text: post.text,
+        at: post.at,
+        mediaType: post.mediaType,
+      });
+      // Sessão/lápide reconferidas depois do match, antes de adotar
+      // ou inserir: logout/troca/apagar no meio não adota nem envia.
+      const superseded = momentSendSuperseded(post, author.uid);
+      if (superseded === 'session-changed') {
+        result.lastKind = result.lastKind ?? 'rls-session';
+        break;
+      }
+      if (superseded === 'deleted') {
+        await queueAndConfirmInFlightDelete(post);
+        continue;
+      }
+      if (match.status === 'found') {
+        update({ id: match.id, cloudSaved: true, cloudErrorKind: undefined });
+        result.adopted += 1;
+        continue;
+      }
+      if (match.status === 'error') {
+        update({ cloudSaved: false, cloudErrorKind: match.kind });
+        result.failed += 1;
+        result.lastKind = match.kind;
+        if (!isPermanentMomentFailureKind(match.kind)) break;
+        continue;
+      }
+      // not-found ou ambiguous (2+ cópias idênticas): insere com
+      // UUID novo, sem adotar nem apagar cópia que pode ser legítima.
+      clientId = newMomentClientId();
+      update({ clientId, cloudSaved: false });
+    }
+
+    // Avatar original do post (a trava de foto removida do db.ts
+    // continua valendo: removida não volta pelo retry).
+    const postAuthor = { ...author, avatarUrl: post.authorAvatarUrl };
+    const sent = isStory
+      ? await db.createStoryOnCloud(postAuthor, '', post.imageUrl, 'image', {
+          clientId,
+          expiresAt: post.expiresAt ?? post.at + STORY_TTL_MS,
+        })
+      : await db.createMomentOnCloud(postAuthor, post.text, post.imageUrl, {
+          clientId,
+          mediaType: post.mediaType ?? (post.imageUrl ? 'image' : 'text'),
+        });
+
+    if (sent.ok) {
+      if (loadMomentTombstones().posts.includes(post.id)
+          || loadMomentTombstones().posts.includes(clientId)) {
+        // Apagado enquanto enviava: não ressuscita neste aparelho e a
+        // cópia da nuvem é removida pelo mesmo caminho do autor — ou
+        // fica delete pendente se a nuvem não confirmar agora.
+        await queueAndConfirmInFlightDelete(post, sent.id);
+        continue;
+      }
+      if (loadSessionProfile()?.uid !== author.uid) {
+        // Pousou, mas a sessão trocou/saiu durante o voo: não conta
+        // nem exibe sucesso na conta errada. O pendente fica para o
+        // autor reconciliar pelo UUID (conflito de PK adota) ao voltar.
+        result.lastKind = result.lastKind ?? 'rls-session';
+        break;
+      }
+      update({ id: sent.id, cloudSaved: true, cloudErrorKind: undefined });
+      if (sent.adopted) result.adopted += 1;
+      else result.sent += 1;
+    } else if (sent.kind === 'hidden') {
+      // Removido pela staff: some da fila e da tela, nunca reenvia.
+      update({ hidden: true, cloudSaved: false, cloudErrorKind: 'hidden' });
+      result.failed += 1;
+      result.lastKind = 'hidden';
+    } else {
+      // Apagado/trocou durante o voo: não grava falha por cima da
+      // lápide nem continua a fila da conta que saiu.
+      const superseded = momentSendSuperseded(post, author.uid);
+      if (superseded === 'deleted') {
+        await queueAndConfirmInFlightDelete(post, clientId);
+        continue;
+      }
+      update({ cloudSaved: false, cloudErrorKind: sent.kind });
+      result.failed += 1;
+      result.lastKind = sent.kind;
+      if (superseded === 'session-changed') break;
+      // Permanente pula para o próximo; rede/sessão param a rodada
+      // (todos falhariam igual e o pendente fica guardado).
+      if (!isPermanentMomentFailureKind(sent.kind)) break;
+    }
+  }
+  return result;
 }
 
 export function bumpMomentViews(postId: string): void {

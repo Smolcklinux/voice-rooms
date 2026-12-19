@@ -227,10 +227,14 @@ export async function deleteAccount(uid: string): Promise<DeleteAccountResult> {
     };
   }
 
-  const { error } = await sb.rpc('delete_my_account', { p_uid: Number(uid) });
+  const { data, error } = await sb.rpc('delete_my_account', { p_uid: Number(uid) });
   if (error) {
     const msg = `${error.code ?? ''} ${error.message ?? ''}`;
-    if (msg.includes('42501') || msg.includes('Sessão verificada')) {
+    if (
+      msg.includes('42501') ||
+      /permission denied/i.test(msg) ||
+      msg.includes('Sessão verificada')
+    ) {
       return {
         ok: false,
         error:
@@ -257,6 +261,18 @@ export async function deleteAccount(uid: string): Promise<DeleteAccountResult> {
     return {
       ok: false,
       error: 'Não consegui excluir a conta agora. Sua conta NÃO foi excluída. Confira a conexão e tente de novo.',
+    };
+  }
+
+  // Sucesso só com data===true (ponte 087 v4: delete_my_account
+  // preservada, execute só de authenticated). Resposta vazia,
+  // false ou de outro formato NÃO prova exclusão: nada é apagado
+  // localmente e a conta continua logada.
+  if (data !== true) {
+    return {
+      ok: false,
+      error:
+        'O servidor não confirmou a exclusão da conta. Sua conta NÃO foi excluída. Tente de novo mais tarde ou fale com o suporte.',
     };
   }
 

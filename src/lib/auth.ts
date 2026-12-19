@@ -19,6 +19,7 @@ import {
   RESERVED_OWNER_MESSAGE,
   decideRegistrationUid,
   isOwnerEmail,
+  normalizeGender,
   registrationMissingFields,
 } from './registrationDecision';
 import { isValidCountry } from './countries';
@@ -26,6 +27,9 @@ import { getSupabase } from './supabase';
 import { LEGAL_VERSION } from './legalVersion';
 import { syncProfileFields, syncTermsAcceptance } from './db';
 import { ageFromBirthDate } from './personality';
+import { sanitizeMomentCloudCode } from './momentSync';
+import { safeImageUrl } from './wireGuard';
+import { isRpcMissingError } from './serverRpc';
 
 /**
  * Autenticação LOCAL de demonstração — não há servidor de contas.
@@ -40,7 +44,9 @@ import { ageFromBirthDate } from './personality';
  * (linkLegacyAppleAccount); Apple só volta com OAuth real.
  *
  * Com o Supabase configurado (ver src/lib/db.ts), o UID passa a ser alocado
- * no servidor (rpc next_user_uid) e o perfil é espelhado na tabela profiles
+ * no servidor pelo register_profile (ponte 087: next_user_uid vira
+ * interno do servidor, sem execute do cliente) e o perfil é
+ * espelhado na tabela profiles
  * — a conta em si continua local; só o UID e o perfil viajam para a nuvem.
  */
 
@@ -112,6 +118,15 @@ export function isReservedAdminEmail(email: string): boolean {
  * continuava cortada mesmo com o avatar exibindo a foto inteira). Sem o `-c`
  * e com tamanho maior (`=s512`), a foto vem inteira, sem corte.
  */
+/** Completude do cadastro com foto de verdade: avatar que não
+ * passa no gate de foto estrita (vídeo/voz/gif/svg/terceiro) não
+ * conta como foto, igual ao servidor da ponte 087. */
+const registrationHelpers = {
+  ageFromBirthDate,
+  isValidCountry,
+  isValidPhotoUrl: (url: string | null | undefined) => Boolean(safeImageUrl(url)),
+};
+
 export function normalizeGooglePhotoUrl(url: string): string {
   const u = url.trim();
   if (!u || !u.includes('googleusercontent.com')) return u;
@@ -268,6 +283,25 @@ function classifyAuthError(message: string): AuthErrorCode {
   return 'network';
 }
 
+
+/** Log de falha de sessão só com causa classificada + código
+ * sanitizado: a mensagem bruta do Auth pode carregar e-mail, URL ou
+ * detalhe interno e nunca vai para o console. */
+function authFailureLog(context: string, error: unknown): string {
+  const e = (error ?? {}) as { code?: unknown; status?: unknown; message?: unknown };
+  const msg = typeof e.message === 'string' ? e.message.toLowerCase() : '';
+  const cause = /fetch|network|timeout|offline|load failed/.test(msg)
+    ? 'network'
+    : /expired|invalid.*session|session.*missing|refresh token|jwt/.test(msg)
+      ? 'sessao-invalida'
+      : /rate limit|too many/.test(msg)
+        ? 'rate-limited'
+        : 'unknown';
+  const code = sanitizeMomentCloudCode(e.code)
+    ?? (typeof e.status === 'number' ? sanitizeMomentCloudCode(String(e.status)) : undefined);
+  return `[Fallou] ${context}: causa=${cause}${code ? ` codigo=${code}` : ''}`;
+}
+
 const AUTH_MESSAGES: Record<AuthErrorCode, string> = {
   'reserved-admin-email': RESERVED_OWNER_MESSAGE,
   'email-already-registered':
@@ -302,7 +336,15 @@ export async function linkAuthIdDetailed(uid: string): Promise<VerifiedSessionRe
   const sb = getSupabase();
   if (!sb) return { ok: false, code: 'not-configured', message: AUTH_MESSAGES['not-configured'] };
   try {
-    const { error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
+    const { data, error } = await sb.rpc('link_my_auth_id', { p_uid: Number(uid) });
+    // link_my_auth_id devolve BOOLEAN (produção/ponte 087): false
+    // SEM erro não é vínculo — sucesso só com data === true
+    // confirmado. Tratar false como sucesso marcava linkProven,
+    // limpava o aviso e disparava a fila de Momentos pendentes
+    // sem autor provado pela sessão.
+    if (!error && data !== true) {
+      return { ok: false, code: 'link-failed', message: 'O servidor não confirmou o vínculo desta sessão à conta. Você continua usando o app normalmente; toque em tentar sincronizar de novo e, se continuar, avise o suporte.' };
+    }
     if (error) {
       const msg = error.message ?? '';
       // Confirm email desligado no teste (082): conta comum nova do
@@ -314,10 +356,26 @@ export async function linkAuthIdDetailed(uid: string): Promise<VerifiedSessionRe
       if (/não confere com o perfil/i.test(msg)) {
         return { ok: false, code: 'link-failed', message: 'O e-mail desta sessão não confere com o e-mail cadastrado na conta, então não vinculei. Entre com o e-mail da conta para vincular; você continua usando o app normalmente.' };
       }
+      // Sessão presa em perfil de equipe (ponte 087): só o painel
+      // diagnostica — sair/entrar de novo não solta o vínculo.
+      if (/sessão vinculada a perfil de equipe|sessao vinculada a perfil de equipe/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Esta sessão está vinculada a perfil de equipe, então não vinculei de novo. Você continua usando o app normalmente; o vínculo precisa de diagnóstico do painel — avise o suporte, sair e entrar de novo não resolve.' };
+      }
+      // Rollback da 087: vínculo indisponível no servidor, não
+      // sessão inválida — esperar o servidor voltar, sem loop.
+      if (/vínculo de sessão temporariamente indisponível|vinculo de sessao temporariamente indisponivel|ponte 087 revertida/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Vínculo de sessão temporariamente indisponível no servidor (ponte 087 revertida). Você continua usando o app normalmente; nenhum dado foi apagado e o vínculo entra quando o servidor voltar — sair e entrar de novo não resolve agora.' };
+      }
       // auth_id único preso em outro perfil (duplicate key da 019):
       // a 082 solta duplicado do mesmo e-mail; outro e-mail é trava.
       if (/já vinculada a outro perfil|profiles_auth_id|duplicate key/i.test(msg)) {
         return { ok: false, code: 'link-failed', message: 'Esta sessão já está vinculada a outro perfil, então não vinculei de novo. Você continua usando o app normalmente; avise o suporte se este perfil é o seu.' };
+      }
+      if (/vínculo de sessão não gravou|vinculo de sessao nao gravou/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'O servidor não confirmou a gravação do vínculo desta sessão. Você continua usando o app normalmente; toque em tentar sincronizar de novo.' };
+      }
+      if (/sessão verificada necessária|sessao verificada necessaria|sessão sem e-mail|sessao sem e-mail/i.test(msg)) {
+        return { ok: false, code: 'link-failed', message: 'Falta a sessão verificada para vincular esta conta. Entre de novo com o e-mail da conta; você continua usando o app normalmente.' };
       }
       if (/perfil não encontrado/i.test(msg)) {
         return { ok: false, code: 'link-failed', message: 'Seu perfil ainda não chegou à nuvem, então a sessão não vinculou agora. Toque em tentar sincronizar de novo.' };
@@ -442,7 +500,7 @@ export async function currentAuthEmail(): Promise<string | null> {
   if (!sb) return null;
   try {
     const { data, error } = await sb.auth.getSession();
-    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
+    if (error) console.warn(authFailureLog('sessão Auth não confirmada', error));
     return data.session?.user?.email?.trim().toLowerCase() || null;
   } catch {
     return null;
@@ -486,7 +544,7 @@ export async function restoreEmailAccountFromCloud(
     email: norm,
     provider: 'email',
     avatarUrl: photoRemoved ? undefined : (cloud.avatarUrl ?? existing?.profile.avatarUrl),
-    gender: cloud.gender ?? existing?.profile.gender,
+    gender: normalizeGender(cloud.gender ?? existing?.profile.gender),
     age: cloud.age ?? ageFromBirthDate(cloud.birthDate) ?? existing?.profile.age,
     birthDate: cloud.birthDate ?? existing?.profile.birthDate,
     country: cloud.country ?? existing?.profile.country,
@@ -825,10 +883,7 @@ async function createEmailAccountOnce(
     // em outro aparelho): restaura o mesmo UID em vez de criar outro.
     const restored = await restoreEmailAccountFromCloud(normEmail, password || undefined);
     if (restored) {
-      const missing = registrationMissingFields(restored.profile, {
-        ageFromBirthDate,
-        isValidCountry,
-      });
+      const missing = registrationMissingFields(restored.profile, registrationHelpers);
       if (missing.length === 0 && restored.profile.petId) return restored;
       // Perfil incompleto na nuvem: completa com os dados do cadastro,
       // no mesmo UID. Gênero já escolhido nunca é trocado aqui.
@@ -842,7 +897,7 @@ async function createEmailAccountOnce(
           uid: restored.uid,
           provider: 'email',
           email: normEmail,
-          gender: restored.profile.gender ?? profile.gender,
+          gender: normalizeGender(restored.profile.gender ?? profile.gender),
         },
       };
       saveAccounts(listAccounts().map((a) => (a.uid === next.uid ? next : a)));
@@ -874,7 +929,7 @@ async function createEmailAccountOnce(
           uid: localExisting.uid,
           provider: 'email',
           email: normEmail,
-          gender: localExisting.profile.gender ?? profile.gender,
+          gender: normalizeGender(localExisting.profile.gender ?? profile.gender),
           isAdmin: localExisting.profile.isAdmin,
         },
       };
@@ -900,7 +955,7 @@ async function createEmailAccountOnce(
         uid: localExisting.uid,
         provider: 'email',
         email: normEmail,
-        gender: localExisting.profile.gender ?? profile.gender,
+        gender: normalizeGender(localExisting.profile.gender ?? profile.gender),
         isAdmin: localExisting.profile.isAdmin,
       },
     };
@@ -964,8 +1019,23 @@ export async function createSocialAccount(
       'O login com Apple não está disponível. Entre com Google ou e-mail.',
     );
   }
-  // Login social local: sem OAuth real, o provedor é apenas registrado no perfil.
+  // Login social: com nuvem configurada, o UID nasce no servidor
+  // (register_profile da ponte 087, pela sessão). Sem UID do
+  // servidor não inventa UID local divergente — seria duplicidade
+  // entre aparelhos e o ensureProfile recusaria depois.
   const onlineUid = await allocateUidOnline(false, '');
+  if (getSupabase() && !onlineUid) {
+    throw new AuthFlowError(
+      'network',
+      'Não consegui reservar seu ID no servidor agora. Confira a conexão, entre de novo com a sua conta e toque em concluir outra vez — sua conta não foi duplicada e os dados do cadastro continuam aqui.',
+    );
+  }
+  if (onlineUid === '1') {
+    throw new AuthFlowError(
+      'link-failed',
+      'O servidor tentou entregar o ID 1 (dono do app) para uma conta comum. O cadastro foi interrompido por segurança; tente de novo e avise o suporte se continuar.',
+    );
+  }
   const uid = onlineUid ?? allocateUid(false);
   const account: LocalAccount = {
     uid,
@@ -1171,7 +1241,7 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     interests: account.profile.interests,
     language: account.profile.language,
     vibe: account.profile.vibe,
-    gender: account.profile.gender,
+    gender: normalizeGender(account.profile.gender),
     isAdmin: account.profile.isAdmin,
     // Cadastro completo sobe igual nos dois fluxos (e-mail e Google):
     // pet, bio, país, nascimento, idade e capa não ficam só no aparelho.
@@ -1203,6 +1273,12 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
     }
     return account;
   }
+  // Sucesso confirmado limpa o aviso antigo também na conta guardada:
+  // aviso de sync só some quando a nuvem confirmou de verdade.
+  if (account.authWarning) {
+    account.authWarning = undefined;
+    saveAccounts(listAccounts().map((a) => (a.uid === account.uid ? { ...a, authWarning: undefined } : a)));
+  }
   if (!ensured.uidChanged) return account;
   moveScopedUserData(account.uid, ensured.uidChanged);
   const used = new Set<string>(store.getJson<string[]>(KEYS.usedUids, []));
@@ -1223,28 +1299,51 @@ async function syncAccountToCloud(input: LocalAccount): Promise<LocalAccount> {
   return next;
 }
 
+export interface ProfileSyncDetailedResult {
+  status: 'success' | 'failed' | 'throttled' | 'skipped' | 'uid-changed';
+  /** Perfil corrigido quando o UID mudou no servidor. */
+  profile: Profile | null;
+  message?: string;
+}
+
+/** Aviso de sync/vínculo guardado só sai com sucesso confirmado —
+ * throttle, remontagem e caixa postal consumida não apagam nada. */
+function clearConfirmedSyncNotice(): void {
+  try {
+    const notice = localStorage.getItem('fallou.reloginNotice') ?? '';
+    if (/sincronizar seu perfil|perfil ainda não chegou|vincular|vinculada|vínculo|sessão aberta neste aparelho/i.test(notice)) {
+      localStorage.removeItem('fallou.reloginNotice');
+    }
+  } catch { /* ignora */ }
+}
+
 /**
  * Sincroniza o perfil da sessão com o Supabase (contas criadas antes de o
- * Supabase existir, ou offline). Devolve o perfil corrigido quando o UID
- * mudou, ou null quando nada mudou / sem Supabase / sem rede.
+ * Supabase existir, ou offline), com resultado discriminado: sucesso
+ * confirmado, falha com causa, throttle (nem rodou) e cadastro
+ * incompleto são coisas diferentes — a tela nunca trata "não rodou"
+ * como "deu certo" nem apaga o aviso por isso.
  */
-async function syncSessionProfileToCloudInner(profile: Profile): Promise<Profile | null> {
+async function syncSessionProfileToCloudInner(
+  profile: Profile,
+): Promise<ProfileSyncDetailedResult> {
   const account = listAccounts().find((a) => a.uid === profile.uid);
-  if (!account) return null;
+  if (!account) return { status: 'skipped', profile: null };
   // Cadastro incompleto (Google ainda no Complete seu cadastro/teste)
   // não cria linha na nuvem: nada de aparecer como UID cru para os
   // outros. A linha nasce ao salvar o cadastro completo. UID 1 sem
   // isenção (2026-12-17): dono resetado completa o cadastro antes de
   // a linha nascer, igual a qualquer conta.
   if (
-    registrationMissingFields(profile, { ageFromBirthDate, isValidCountry }).length > 0
+    registrationMissingFields(profile, registrationHelpers).length > 0
   ) {
-    return null;
+    return { status: 'skipped', profile: null };
   }
   const next = await syncAccountToCloud(account);
-  if (next.authWarning) {
+  let failure = next.authWarning ?? '';
+  if (failure) {
     try {
-      localStorage.setItem('fallou.reloginNotice', next.authWarning);
+      localStorage.setItem('fallou.reloginNotice', failure);
     } catch { /* ignora */ }
   }
   // Fase 2 Fatia A: quem já estava logado (sessão Google/Auth ativa)
@@ -1252,14 +1351,30 @@ async function syncSessionProfileToCloudInner(profile: Profile): Promise<Profile
   // vincula se o e-mail da sessão confere com o da conta — a função
   // do banco confere de novo (migração 028).
   const sb = getSupabase();
+  // Prova de vínculo desta rodada: só o link_my_auth_id (082) OK com
+  // sessão Auth do mesmo e-mail conta. Sem sessão Auth, e-mail de
+  // outra conta ou link recusado, o perfil pode ter subido, mas o
+  // aviso NÃO limpa e a fila de Momentos NÃO dispara — o insert de
+  // Momentos exige autor provado pela sessão (ponte 085) e o
+  // pendente fica guardado até relogar/vincular.
+  let linkProven = false;
   if (sb && next.email) {
     try {
-      const { data, error } = await sb.auth.getSession();
-    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
+      let { data, error } = await sb.auth.getSession();
+      if (error) console.warn(authFailureLog('sessão Auth não confirmada', error));
+      // Sessão vencida/ausente no aparelho ganha UMA tentativa de
+      // refresh antes de concluir que não há vínculo: sair e
+      // entrar não era caminho confiável (conta local persiste).
+      if (!data.session || (data.session.expires_at ?? 0) * 1000 <= Date.now() + 30_000) {
+        const refreshed = await sb.auth.refreshSession().catch(() => null);
+        if (refreshed?.data.session) data = refreshed.data;
+      }
       const sessionEmail = (data.session?.user?.email ?? '').trim().toLowerCase();
       if (sessionEmail && sessionEmail === next.email.trim().toLowerCase()) {
         const linked = await linkAuthIdDetailed(next.uid);
+        linkProven = linked.ok;
         if (!linked.ok && linked.message) {
+          failure = failure || linked.message;
           try {
             localStorage.setItem('fallou.reloginNotice', linked.message);
           } catch { /* ignora */ }
@@ -1270,39 +1385,63 @@ async function syncSessionProfileToCloudInner(profile: Profile): Promise<Profile
       ) {
         // Conta Google/dono com sessão de OUTRO e-mail aberta no
         // aparelho: antes o vínculo simplesmente não tentava e o
-        // aviso antigo voltava sem explicação. Conta de e-mail comum
-        // não avisa — sessão Google do dono aberta no mesmo navegador
-        // da equipe de teste é normal e não é erro dela.
+        // aviso antigo voltava sem explicação.
+        const message =
+          'A sessão aberta neste aparelho é de outro e-mail, então não vinculei à sua conta. Entre com o Google da sua conta para vincular; você continua usando o app normalmente.';
+        failure = failure || message;
         try {
-          localStorage.setItem(
-            'fallou.reloginNotice',
-            'A sessão aberta neste aparelho é de outro e-mail, então não vinculei à sua conta. Entre com o Google da sua conta para vincular; você continua usando o app normalmente.',
-          );
+          localStorage.setItem('fallou.reloginNotice', message);
         } catch { /* ignora */ }
       }
     } catch {
       // vínculo tenta de novo na próxima abertura
     }
   }
-  return next.uid !== profile.uid ? next.profile : null;
+  if (sb && !linkProven && !failure) {
+    // Sem sessão Auth provando o vínculo (conta antiga não vinculada,
+    // sessão de outro e-mail ou sem e-mail na conta): aviso honesto,
+    // sem limpar o aviso anterior e sem disparar a fila no escuro.
+    failure = 'Seu perfil chegou à nuvem, mas esta sessão ainda não provou o vínculo da conta, então Momentos e stories pendentes continuam guardados neste aparelho. Entre de novo na sua conta para vincular e enviar.';
+    try {
+      localStorage.setItem('fallou.reloginNotice', failure);
+    } catch { /* ignora */ }
+  }
+  const changedProfile = next.uid !== profile.uid ? next.profile : null;
+  if (failure) return { status: 'failed', profile: changedProfile, message: failure };
+  if (!getSupabase()) return { status: 'skipped', profile: changedProfile };
+  clearConfirmedSyncNotice();
+  // Perfil confirmado E vínculo provado destravam a fila de
+  // Momentos/stories pendentes (import dinâmico: social importa auth).
+  void import('./social')
+    .then(({ retryPendingMoments }) => retryPendingMoments({
+      uid: next.uid,
+      name: next.profile.name,
+      color: next.profile.color,
+      avatarUrl: next.profile.avatarUrl,
+    }))
+    .catch(() => undefined);
+  return changedProfile
+    ? { status: 'uid-changed', profile: changedProfile }
+    : { status: 'success', profile: null };
 }
 
-const sessionSyncInFlight = new Map<string, Promise<Profile | null>>();
+const sessionSyncInFlight = new Map<string, Promise<ProfileSyncDetailedResult>>();
 const sessionSyncLastAt = new Map<string, number>();
 
 /**
  * Boot e Planeta pedem o mesmo sync: uma escrita só por vez e no
  * máximo 1x a cada 30s por conta (retry manual força). Sem isto,
  * abrir o app disparava dois INSERT/UPDATE iguais em paralelo.
+ * Throttle devolve 'throttled' — quem mostra aviso mantém o aviso.
  */
-export function syncSessionProfileToCloud(
+export function syncSessionProfileToCloudDetailed(
   profile: Profile,
   opts?: { force?: boolean },
-): Promise<Profile | null> {
+): Promise<ProfileSyncDetailedResult> {
   const running = sessionSyncInFlight.get(profile.uid);
   if (running) return running;
   if (!opts?.force && Date.now() - (sessionSyncLastAt.get(profile.uid) ?? 0) < 30000) {
-    return Promise.resolve(null);
+    return Promise.resolve({ status: 'throttled', profile: null });
   }
   const run = syncSessionProfileToCloudInner(profile).finally(() => {
     sessionSyncInFlight.delete(profile.uid);
@@ -1310,6 +1449,13 @@ export function syncSessionProfileToCloud(
   });
   sessionSyncInFlight.set(profile.uid, run);
   return run;
+}
+
+export function syncSessionProfileToCloud(
+  profile: Profile,
+  opts?: { force?: boolean },
+): Promise<Profile | null> {
+  return syncSessionProfileToCloudDetailed(profile, opts).then((r) => r.profile);
 }
 
 /**
@@ -1336,13 +1482,33 @@ export async function needsForcedRelogin(profile: Profile): Promise<boolean> {
   const sb = getSupabase();
   if (!sb) return false;
   try {
-    const { data, error } = await sb
-      .from('profiles')
-      .select('auth_id')
-      .eq('uid', Number(profile.uid))
-      .maybeSingle();
-    if (error || !data) return false;
-    if (data.auth_id) return false;
+    // Ponte 087: auth_id sai do grant do cliente. Quem diz se a
+    // conta já vinculou é my_cloud_profile().auth_linked (perfil
+    // da própria sessão); leitura direta de auth_id só no
+    // servidor pré-087 comprovado (RPC ausente ou resposta antiga
+    // sem o campo auth_linked).
+    let linked: boolean | null = null;
+    const rpc = await sb.rpc('my_cloud_profile');
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+        | { uid?: unknown; auth_linked?: unknown }
+        | null
+        | undefined;
+      if (!row || Number(row.uid) !== Number(profile.uid)) return false;
+      if ('auth_linked' in row) linked = row.auth_linked === true;
+    } else if (!isRpcMissingError(rpc.error)) {
+      return false;
+    }
+    if (linked === null) {
+      const { data, error } = await sb
+        .from('profiles')
+        .select('auth_id')
+        .eq('uid', Number(profile.uid))
+        .maybeSingle();
+      if (error || !data) return false;
+      linked = Boolean(data.auth_id);
+    }
+    if (linked) return false;
     localStorage.setItem(flag, new Date().toISOString());
     localStorage.setItem(
       'fallou.reloginNotice',
@@ -1393,7 +1559,7 @@ export function updateAccountProfile(uid: string, profile: Profile): void {
         email: current.profile.email ?? current.email,
         provider: current.provider,
         isAdmin: current.profile.isAdmin,
-        gender: current.profile.gender ?? profile.gender,
+        gender: normalizeGender(current.profile.gender ?? profile.gender),
       },
     };
     saveAccounts(accounts);
@@ -1445,8 +1611,9 @@ export async function signInWithGoogle(): Promise<
  *
  * - Nome e foto vêm do user_metadata do Google (a foto vai para avatarUrl).
  * - O UID continua numérico (comum a partir de 100000): reutiliza o UID do perfil que já
- *   existir na nuvem para este e-mail; se for conta nova, aloca via rpc
- *   next_user_uid() (admin 1–50; Gabriel = 1) e espelha o perfil na tabela
+ *   existir na nuvem para este e-mail; se for conta nova, aloca pelo
+ *   register_profile do servidor (admin 1–50; Gabriel = 1; ponte 087
+ *   fecha o next_user_uid direto ao cliente) e espelha o perfil na tabela
  *   profiles, corrigindo colisão de UID como nas contas de e-mail.
  * - Sem sessão ou sem Supabase, devolve null e o app segue o fluxo normal.
  */
@@ -1469,7 +1636,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
   if (!sb) return null;
   try {
     const { data, error } = await sb.auth.getSession();
-    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
+    if (error) console.warn(authFailureLog('sessão Auth não confirmada', error));
     const user = data.session?.user;
     if (!user) return null;
     // Só sessão Google de verdade entra por aqui. Sessão de e-mail
@@ -1485,7 +1652,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     // Nome de usuário é o digitado no cadastro (tela Complete seu
     // cadastro), nunca o nome da conta Google. Foto do Google só como
     // reserva, se o usuário não selecionar uma foto própria.
-    let avatarUrl = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
+    let avatarUrl = safeImageUrl(normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()));
     const isGabriel = email === ADMIN_EMAIL;
 
     // Conta local Google com este e-mail (do fluxo antigo ou de login anterior).
@@ -1551,7 +1718,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           avatar: avatarInitial(name || 'U'),
           color: cloud?.color ?? color,
           email,
-          gender: account.profile.gender ?? cloud?.gender,
+          gender: normalizeGender(account.profile.gender ?? cloud?.gender),
           age: account.profile.age ?? cloud?.age ?? ageFromBirthDate(cloud?.birthDate) ?? undefined,
           birthDate: account.profile.birthDate ?? cloud?.birthDate,
           country: account.profile.country ?? cloud?.country,
@@ -1596,7 +1763,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           email,
           provider: 'google',
           avatarUrl: photoRemoved ? undefined : (cloud?.avatarUrl ?? avatarUrl),
-          gender: cloud?.gender,
+          gender: normalizeGender(cloud?.gender),
           age: cloud?.age ?? ageFromBirthDate(cloud?.birthDate) ?? undefined,
           birthDate: cloud?.birthDate,
           country: cloud?.country,
@@ -1621,10 +1788,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
     // país/foto como qualquer conta, já como UID 1 — antes ele
     // pulava o cadastro e entrava com nome vazio.
     const incomplete =
-      registrationMissingFields(account.profile, {
-        ageFromBirthDate,
-        isValidCountry,
-      }).length > 0;
+      registrationMissingFields(account.profile, registrationHelpers).length > 0;
     if (incomplete) {
       setSession(account.uid);
       setLastMethod('google');
@@ -1636,7 +1800,15 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
         localStorage.setItem('fallou.reloginNotice', synced.authWarning);
       } catch { /* ignora */ }
     }
-    await linkAuthId(synced.uid);
+    // Resultado do vínculo nunca descartado: falha aqui era a
+    // conta "logada com Google" que o token de voz recusava
+    // depois sem explicação. O aviso mostra a causa real.
+    const linked = await linkAuthIdDetailed(synced.uid);
+    if (!linked.ok && linked.message) {
+      try {
+        localStorage.setItem('fallou.reloginNotice', linked.message);
+      } catch { /* ignora */ }
+    }
     setSession(synced.uid);
     setLastMethod('google');
     return synced.profile;
@@ -1681,7 +1853,7 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
     }
     let photo: string | undefined;
     const { data, error } = await sb.auth.getSession();
-    if (error) console.warn('[Fallou] sessão Auth não confirmada:', error.message);
+    if (error) console.warn(authFailureLog('sessão Auth não confirmada', error));
     const user = data.session?.user;
     // Sessão de outra pessoa aberta no aparelho não empresta foto nem
     // perfil para esta conta: só a sessão do mesmo e-mail vale.
@@ -1690,13 +1862,13 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
     }
     if (user) {
       const meta = (user.user_metadata ?? {}) as Record<string, unknown>;
-      photo = normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()) || undefined;
+      photo = safeImageUrl(normalizeGooglePhotoUrl(String(meta.avatar_url ?? meta.picture ?? '').trim()));
     }
     if (!photo) {
       // Sem foto no Google: adota a foto que já estiver na nuvem (também
       // normalizada — ela pode ser a URL antiga do Google, com o corte).
       const cloud = await getProfileByEmail(account.email);
-      photo = cloud?.avatarUrl ? normalizeGooglePhotoUrl(cloud.avatarUrl) : undefined;
+      photo = cloud?.avatarUrl ? safeImageUrl(normalizeGooglePhotoUrl(cloud.avatarUrl)) : undefined;
     }
     if (!photo || photo === account.profile.avatarUrl) return null;
     // Foto personalizada (ex.: enviada pelo AvatarPicker para o
@@ -1737,9 +1909,9 @@ export async function signOutFromCloud(): Promise<void> {
   if (!sb) return;
   try {
     const { error } = await sb.auth.signOut();
-    if (error) console.warn('[Fallou] signOut da nuvem falhou:', error.message);
+    if (error) console.warn(authFailureLog('signOut da nuvem falhou', error));
   } catch (e) {
-    console.warn('[Fallou] signOut da nuvem falhou:', e instanceof Error ? e.message : e);
+    console.warn(authFailureLog('signOut da nuvem falhou', e));
   } finally {
     clearSupabaseTokenKeysIfUnchanged(before);
   }

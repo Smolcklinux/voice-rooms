@@ -45,8 +45,10 @@ assert.match(db, /removalActive && !removalApplied && carriesPhoto/,
   'syncProfileFields barra foto de aparelho que não aplicou a remoção');
 assert.match(db, /Sua foto foi removida pela moderação\. Feche e abra o app/,
   'erro visível ao salvar com a foto removida');
-assert.match(db, /avatar_url: photoWriteBlocked \? null : safeAvatarUrl/,
-  'insert do sync não grava foto com a lápide ativa (e fora dela só URL validada)');
+assert.match(db, /avatarUrl: photoWriteBlocked \? undefined : \(safeAvatarUrl \?\? undefined\)/,
+  'criação via ensureProfile/register não manda foto com a lápide ativa');
+assert.match(db, /\.\.\.\(photoWriteBlocked \? \{\} : \{ avatar_url: safeAvatarUrl \}\)/,
+  'update do sync omite avatar_url com a lápide ativa (e fora dela só URL validada)');
 
 // Google/restauração: ack não readota foto automática nem local antiga
 assert.doesNotMatch(auth, /photoRemovalAcknowledged/,

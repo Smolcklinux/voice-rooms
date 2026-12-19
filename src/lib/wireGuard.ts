@@ -2,6 +2,7 @@ import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
 import { isRoomStateSenderAuthorized, type RoomAuthority } from './roomModeration';
 import { appCloudinaryCloudName } from './cloudinary';
+import { decodeUrlForMediaGate, hasDangerousMediaTransform, isAudioUrlString, isStoryPhotoUrlString, isVideoUrlString } from './momentSync';
 import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type GiftEvent, type PeerMeta, type PkState, type RoomCustomMessage } from './types';
 import { GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, isOfficialName, safeDisplayName } from './giftGuard';
 export { GiftComboAggregator, GiftWireGuard, GIFT_EVENT_MAX_AGE_MS, GIFT_EVENT_MAX_TOTAL, GIFT_HARD_CAP_PER_WINDOW, GIFT_RATE_WINDOW_MS, GIFT_VISUAL_BUDGET, isOfficialName, safeDisplayName } from './giftGuard';
@@ -61,51 +62,143 @@ export function safeColor(raw: unknown, fallback = '#8b5cf6'): string {
  * URL de mídia só da cloud DO APP (V32): host res.cloudinary.com não
  * basta — outra cloud com `fetch` para terceiro virava proxy/pixel
  * de rastreio e `.svg` entrava fora da moderação. Exige caminho
- * /<cloud-do-app>/(image|video)/upload/..., sem segmento `fetch`,
- * sem extensão .svg/.svgz, sem credencial nem porta estranha.
- * Foto do Google: só *.googleusercontent.com, também sem .svg.
+ * /<cloud-do-app>/(image|video)/upload/<mídia>, sem segmento
+ * `fetch`, sem extensão .svg/.svgz em nenhum segmento
+ * (`foto.svg/extra` também cai), sem transformação
+ * `f_svg`/`l_fetch:`/`fetch:` (SVG convertido e proxy de mídia de
+ * terceiro), sem credencial, porta estranha, espaço/controle/
+ * barra invertida nem encoding residual escondendo separador
+ * (espelho do `falou_media_url_ok` da ponte 087). Esquema que não
+ * é https (`data:`/`javascript:`/`blob:`...) nunca passa: o
+ * parser + o protocolo conferido recusam. Foto do Google: só
+ * *.googleusercontent.com, com as mesmas recusas. Quem decide o
+ * TIPO é o gate de cada uso abaixo — foto, vídeo e áudio têm
+ * gate próprio e nenhum empresta o do outro.
  */
+function hasResidualMediaEncoding(pathname: string): boolean {
+  // Depois de decodificar até estabilizar, ainda sobrar %XX de
+  // separador/letra é encoding empilhado tentando esconder
+  // extensão/transformação do gate (mesma lista do SQL 087).
+  return /%(?:25|2c|2f|3a|5f|3b|3[0-9]|4[1-9a-f]|5[0-9a]|6[1-9a-f]|7[0-9a])/i
+    .test(decodeUrlForMediaGate(pathname));
+}
+
+function isCleanMediaUrlString(raw: unknown): raw is string {
+  return typeof raw === 'string'
+    && raw.length > 0
+    && raw.length <= 500
+    && !/[\s\\\u0000-\u001F\u007F]/.test(raw);
+}
+
 function safeCloudinaryUrl(raw: unknown, kinds: string[]): string | undefined {
-  if (typeof raw !== 'string' || raw.length > 500) return undefined;
+  if (!isCleanMediaUrlString(raw)) return undefined;
   try {
     const u = new URL(raw);
     if (u.protocol !== 'https:' || u.username || u.password) return undefined;
     if (u.port && u.port !== '443') return undefined;
     if (u.hostname.toLowerCase() !== 'res.cloudinary.com') return undefined;
-    const segments = u.pathname.split('/').filter(Boolean).map((x) => {
-      try { return decodeURIComponent(x).toLowerCase(); } catch { return x.toLowerCase(); }
-    });
+    if (hasResidualMediaEncoding(u.pathname)) return undefined;
+    // Decode repetido por segmento: double encoding não esconde
+    // fetch/svg (`%252ffetch%252f`, `foto%252esvg`, `foto.svg;.jpg`).
+    const segments = u.pathname.split('/').filter(Boolean).map(
+      (x) => decodeUrlForMediaGate(x).toLowerCase(),
+    );
     if (segments[0] !== appCloudinaryCloudName().toLowerCase()) return undefined;
     if (!kinds.includes(segments[1] ?? '') || segments[2] !== 'upload') return undefined;
-    if (segments.some((x) => x === 'fetch' || x.startsWith('fetch:'))) return undefined;
-    const last = segments[segments.length - 1] ?? '';
-    if (/\.svgz?$/.test(last)) return undefined;
+    // Upload sem mídia depois (`.../image/upload/`) não é mídia.
+    if (segments.length < 4) return undefined;
+    if (segments.some((x) => /(?:^|\/)fetch(?:[/:;?#]|$)/.test(x))) return undefined;
+    if (segments.some((x) => /\.svgz?(?:[;?&]|$)/.test(x))) return undefined;
+    if (hasDangerousMediaTransform(u.pathname)) return undefined;
     return u.toString();
   } catch {
     return undefined;
   }
 }
 
+/**
+ * FOTO estrita (avatar, capa, snapshot do Momento, story e
+ * Momento `image`): só Cloudinary `image/upload` da cloud do app
+ * ou foto do Google, e só foto de verdade
+ * (`isStoryPhotoUrlString`): `video/upload` em qualquer forma,
+ * `image/upload/clip.mp4`, `.mov`/`.webm` de vídeo, voz `.mp3`,
+ * gif/svg, conversão `f_<não-foto>` (`f_mp4`/`f_gif`/`f_svg`),
+ * `fetch`/`l_fetch:`, `data:`/`javascript:` e double encoding
+ * não nascem, não persistem e não exibem como foto. Foto
+ * legítima continua: `image/upload/w_800,c_limit/.../foto.jpg`
+ * (com `f_auto`) e Google `.../a/foto=s512` passam.
+ */
 export function safeImageUrl(raw: unknown): string | undefined {
-  const cloud = safeCloudinaryUrl(raw, ['image', 'video']);
-  if (cloud) return cloud;
-  if (typeof raw !== 'string' || raw.length > 500) return undefined;
+  const cloud = safeCloudinaryUrl(raw, ['image']);
+  if (cloud) return isStoryPhotoUrlString(cloud) ? cloud : undefined;
+  if (!isCleanMediaUrlString(raw)) return undefined;
   try {
     const u = new URL(raw);
     if (u.protocol !== 'https:' || u.username || u.password) return undefined;
     if (u.port && u.port !== '443') return undefined;
     const host = u.hostname.toLowerCase();
     if (host !== 'googleusercontent.com' && !host.endsWith('.googleusercontent.com')) return undefined;
-    if (/\.svgz?$/i.test(u.pathname)) return undefined;
-    return u.toString();
+    if (u.pathname.length < 2) return undefined;
+    if (hasResidualMediaEncoding(u.pathname)) return undefined;
+    const safe = u.toString();
+    return isStoryPhotoUrlString(safe) ? safe : undefined;
   } catch {
     return undefined;
   }
 }
 
-/** Áudio de mensagem de voz: só a cloud do app (onde o app grava). */
+/**
+ * Foto de story: o mesmo gate de foto estrita acima — story,
+ * avatar e capa compartilham a regra (espelho do
+ * `falou_safe_image_url`/`falou_story_photo_ok` da ponte 087).
+ */
+export function safeStoryPhotoUrl(raw: unknown): string | undefined {
+  return safeImageUrl(raw);
+}
+
+/**
+ * Vídeo de Momento: só Cloudinary `video/upload` da cloud do app
+ * com extensão de vídeo ou conversão `f_<vídeo>`
+ * (`isVideoUrlString`, espelho do `falou_video_url_ok`).
+ * Foto `image/upload`/`.jpg` e voz `.mp3`/`f_mp3` disfarçadas de
+ * `media_type='video'` não passam; `webm` ambíguo vale aqui
+ * porque o tipo declarado é vídeo.
+ */
+export function safeVideoUrl(raw: unknown): string | undefined {
+  const safe = safeCloudinaryUrl(raw, ['video']);
+  return safe && isVideoUrlString(safe) ? safe : undefined;
+}
+
+/**
+ * Áudio de voz (Momento `audio` e mensagem de voz): só
+ * Cloudinary `video/upload` da cloud do app com extensão de
+ * áudio ou conversão `f_<áudio>` (`isAudioUrlString`, espelho do
+ * `falou_audio_url_ok`). Sem fallback para foto nem para mp4:
+ * `.mp4`/`.mov`/`f_mp4` e `.jpg` não passam como áudio; `webm`
+ * ambíguo vale aqui porque o tipo declarado é áudio.
+ */
 export function safeAudioUrl(raw: unknown): string | undefined {
-  return safeCloudinaryUrl(raw, ['video']);
+  const safe = safeCloudinaryUrl(raw, ['video']);
+  return safe && isAudioUrlString(safe) ? safe : undefined;
+}
+
+/**
+ * Dispatch único da mídia do Momento pelo tipo DECLARADO
+ * (espelho do `falou_moment_media_ok` da ponte 087): image =
+ * foto estrita, video = vídeo, audio = voz, text = sem mídia.
+ * Criação, espelho local e leitura usam este helper — nenhum
+ * caminho empresta o gate de outro tipo nem faz fallback.
+ */
+export function safeMomentMediaUrl(
+  raw: unknown,
+  mediaType: 'image' | 'video' | 'audio' | 'text' | undefined,
+): string | undefined {
+  switch (mediaType) {
+    case 'image': return safeStoryPhotoUrl(raw);
+    case 'video': return safeVideoUrl(raw);
+    case 'audio': return safeAudioUrl(raw);
+    default: return undefined;
+  }
 }
 
 function accessoryId(category: string, raw: unknown): string | undefined {

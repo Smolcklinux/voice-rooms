@@ -19,12 +19,12 @@ assert.match(social, /fallou:dm-delete-failed/, 'falha de exclusão anunciada');
 assert.strictEqual((social.match(/dm-delete-failed/g) || []).length, 2, 'todas + uma conversa');
 
 // S6 momento vazio recusado na camada dona
-assert.match(social, /if \(!text\.trim\(\) && !imageUrl\) throw new Error\('momento-vazio'\)/);
+assert.match(social, /if \(!text\.trim\(\) && !safeUrl\) throw new Error\('momento-vazio'\)/);
 // simulação: só-foto com upload falho = texto vazio + sem imagem -> recusa
 assert.strictEqual(!''.trim() && !undefined, true);
 
 // S7 filtro kind antes do limite + S8 momentos do perfil por uid
-assert.match(db, /\.or\('kind\.is\.null,kind\.neq\.story'\)[\s\S]{0,200}\.limit\(/, 'filtro antes do limite');
+assert.match(db, /\.or\('kind\.is\.null,kind\.eq\.momento,kind\.eq\.moment'\)[\s\S]{0,200}\.limit\(/, 'filtro dual momento/moment antes do limite (ponte 087)');
 assert.match(db, /listVisibleMomentsByUserOnCloud/);
 assert.match(userProfile, /listVisibleMomentsByUserOnCloud\(contact\.uid\)/);
 const rows = [...Array(100)].map(() => ({ kind: 'story' })).concat([...Array(5)].map(() => ({ kind: 'moment' })));
@@ -74,10 +74,48 @@ assert.match(push, /10 \* 60_000/, 'entrou na sala 1x/10min');
 assert.doesNotMatch(notif, /disabled=\{!prefs\.enabled \|\| busy\}/, 'chave por tipo responde');
 assert.match(notif, /o teste não ativa nada sozinho/);
 
-// B4 ocultar idade verificado; B6 idade do RPC vence congelada
+// B4 ocultar idade verificado; B6 idade pronta, nunca age crua
+// (ponte 087): profiles_public.age_years (hide_age na view e
+// reconferido) primeiro, profile_public_age de reserva e
+// my_cloud_profile.age só no próprio perfil da sessão. A coluna
+// age crua saiu do grant e do PROFILE_COLUMNS — ler row.age de
+// terceiro aqui seria permission denied / vazamento, não reserva.
 assert.match(db, /a nuvem não confirmou a privacidade da idade/);
 assert.match(db, /select\('hide_age'\)/, 'lê de volta hide_age');
-assert.match(db, /profile_public_age[\s\S]{0,300}else if \(typeof row\.age/, 'RPC primeiro, age reserva');
+const getProfileSlice = db.slice(
+  db.indexOf('export async function getProfileOnCloud'),
+  db.indexOf('export async function getProfilesOnCloud'),
+);
+assert.ok(getProfileSlice.length > 0, 'getProfileOnCloud presente');
+assert.match(getProfileSlice, /publicAgeYears\(\[Number\(uid\)\]\)/,
+  'idade pública vem de profiles_public.age_years');
+assert.match(db, /\.from\('profiles_public'\)\s*\.select\('uid,age_years,hide_age'\)/,
+  'view pública entrega age_years, não age/birth_date crus');
+assert.match(db, /if \(row\.hide_age === true\) continue;/,
+  'hide_age reconferido mesmo com a view zerando');
+assert.match(getProfileSlice,
+  /ageRpc = await sb\.rpc\('profile_public_age', \{ p_uid: Number\(uid\) \}\)/,
+  'profile_public_age é a reserva, depois da view');
+assert.ok(
+  getProfileSlice.indexOf('publicAgeYears') <
+    getProfileSlice.indexOf('profile_public_age') &&
+  getProfileSlice.indexOf('profile_public_age') <
+    getProfileSlice.indexOf('myCloudProfileDetail'),
+  'ordem da idade: age_years -> profile_public_age -> próprio');
+assert.match(getProfileSlice,
+  /sessionActorUid\(\) === String\(uid\)[\s\S]*?mine\.value\.age/,
+  'my_cloud_profile.age só quando é o próprio perfil');
+assert.doesNotMatch(getProfileSlice, /typeof row\.age\b/,
+  'sem reserva em age crua de terceiro (contrato 087)');
+for (const cols of db.matchAll(/const PROFILE_COLUMNS(?:_PRE087|_LEGACY)? =\s*'([^']*)';/g)) {
+  assert.doesNotMatch(cols[1], /(^|,)age(,|$)/,
+    'PROFILE_COLUMNS sem age crua');
+  assert.doesNotMatch(
+    cols[1],
+    /panel_revoked_by|panel_revoked_reason|ban_reason|banned_by|ban_protocol|photo_removed_by/,
+    'PROFILE_COLUMNS sem panel/ban/photo by/reason',
+  );
+}
 
 // B5 foto removida não volta + país com bandeirinha + presença honesta
 assert.match(profile, /markPhotoRemovedLocally/);

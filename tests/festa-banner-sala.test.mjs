@@ -27,6 +27,7 @@ test('upload assinado manda purpose e format', () => {
 
 test('createRoom persiste cover_url no insert', () => {
   const db = readFileSync('src/lib/db.ts','utf8');
-  const insert = db.slice(db.indexOf('.insert({'), db.indexOf('.insert({')+600);
+  const start = db.indexOf('export async function createRoom');
+  const insert = db.slice(start, start + 4000);
   assert.match(insert, /cover_url: safeRoomCoverUrl\(room\.coverUrl\)/);
 });

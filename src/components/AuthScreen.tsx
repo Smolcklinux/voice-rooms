@@ -27,6 +27,7 @@ import {
   updatePasswordAfterRecovery,
 } from '../lib/auth';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
+import { safeImageUrl } from '../lib/wireGuard';
 import type { LegalDoc } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
 import { Icon } from './icons';
@@ -1114,6 +1115,9 @@ export default function AuthScreen({
   );
 
   if (showVolta && remembered) {
+    // Foto lembrada vem do espelho local: só exibe se passar no gate
+    // estrito de foto; senão cai no fallback de inicial já existente.
+    const rememberedAvatarUrl = safeImageUrl(remembered.profile.avatarUrl);
     return (
       <RegistrationShell onKeyDown={submitOnEnter(() => void continueWithEmail())}>
         {portaHeader}
@@ -1123,8 +1127,8 @@ export default function AuthScreen({
           </p>
         )}
         <div className="mt-5 flex items-center gap-3 rounded-[24px] bg-ink px-4 py-3 ring-1 ring-paper/10">
-          {remembered.profile.avatarUrl ? (
-            <img src={remembered.profile.avatarUrl} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
+          {rememberedAvatarUrl ? (
+            <img src={rememberedAvatarUrl} alt="" className="h-12 w-12 shrink-0 rounded-full object-cover" />
           ) : (
             <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full text-lg font-bold text-paper" style={{ background: remembered.profile.color }}>
               {avatarInitial(remembered.profile.name)}

@@ -21,6 +21,8 @@ import {
   loadFollows,
   loadSeenStoryIds,
   markStorySeenLocal,
+  momentCloudFailureMessage,
+  retryPendingMoments,
   sendDm,
   unfollowUser,
 } from '../lib/social';
@@ -44,6 +46,7 @@ import {
   PLANET_ONLINE_WINDOW_MS,
 } from '../lib/db';
 import { getSupabase, uniqueChannelTopic } from '../lib/supabase';
+import { safeAudioUrl, safeMomentMediaUrl, safeStoryPhotoUrl, safeVideoUrl } from '../lib/wireGuard';
 import { PETS } from '../lib/personality';
 import { canonicalUid } from '../lib/staff';
 import { submitReport, type ReportReason } from '../lib/reports';
@@ -462,22 +465,38 @@ function MomentReportSheet({
 /* ---------------- mídia do cartão ---------------- */
 
 function inferMediaType(post: MomentPost): 'image' | 'video' | 'audio' | 'text' {
-  if (post.mediaType && post.mediaType !== 'text') return post.mediaType;
-  const url = (post.imageUrl ?? '').toLowerCase();
-  if (!url) return 'text';
-  if (/\.(mp3|m4a|ogg|opus|wav)(\?|$)/.test(url)) return 'audio';
-  if (/\.(mp4|mov|webm)(\?|$)/.test(url) || url.includes('/video/upload/')) return 'video';
-  return 'image';
+  // Tipo declarado manda, inclusive text (texto com mídia
+  // pendurada não exibe a mídia) e tipo que não existe vira
+  // texto sem mídia. Só o legado sem mediaType infere, e pelo
+  // gate que a URL passa — não pela extensão crua (webm
+  // ambíguo é vídeo, como na leitura da nuvem/espelho).
+  if (post.mediaType) {
+    return ['image', 'video', 'audio', 'text'].includes(post.mediaType)
+      ? post.mediaType
+      : 'text';
+  }
+  if (!post.imageUrl) return 'text';
+  const videoUrl = safeVideoUrl(post.imageUrl);
+  const audioUrl = safeAudioUrl(post.imageUrl);
+  if (audioUrl && !videoUrl) return 'audio';
+  if (videoUrl) return 'video';
+  if (safeStoryPhotoUrl(post.imageUrl)) return 'image';
+  return 'text';
 }
 
-/** Miniatura leve p/ grade: nunca baixa o vídeo inteiro. */
+/** Miniatura leve p/ grade: nunca baixa o vídeo inteiro. A URL
+ * passa pelo gate do tipo declarado antes de virar miniatura:
+ * foto é foto estrita e capa de vídeo só nasce de vídeo válido. */
 function thumbUrl(post: MomentPost): string | undefined {
-  if (!post.imageUrl) return undefined;
   const kind = inferMediaType(post);
-  if (kind === 'image') return cloudinaryTransform(post.imageUrl, 'w_400,h_520,c_fill,q_auto,f_auto');
+  const media = safeMomentMediaUrl(post.imageUrl, kind);
+  if (!media) return undefined;
+  if (kind === 'image') {
+    return cloudinaryTransform(media, 'w_400,h_520,c_fill,q_auto,f_auto');
+  }
   if (kind === 'video') {
     // Capa do vídeo pelo Cloudinary (quadro inicial como imagem).
-    const jpg = post.imageUrl.replace(/\.(mp4|mov|webm)(\?.*)?$/i, '.jpg');
+    const jpg = media.replace(/\.(mp4|mov|webm)(\?.*)?$/i, '.jpg');
     return cloudinaryTransform(jpg, 'so_0,w_400,h_520,c_fill,q_auto,f_auto');
   }
   return undefined;
@@ -485,19 +504,23 @@ function thumbUrl(post: MomentPost): string | undefined {
 
 function PostMedia({ post, dense = false }: { post: MomentPost; dense?: boolean }) {
   const kind = inferMediaType(post);
-  if (!post.imageUrl || kind === 'text') return null;
+  // Dispatch pelo tipo também na exibição: audio+mp4/jpg não
+  // toca, video+jpg não vira foto, image+mp4 não vira vídeo e
+  // text não tem mídia — sem fallback entre gates.
+  const media = safeMomentMediaUrl(post.imageUrl, kind);
+  if (!media) return null;
   if (kind === 'audio') {
     return (
       <div className="mt-2.5 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
         <Pet size={40} petId={post.authorPetId} />
-        <VoicePlayer url={post.imageUrl} />
+        <VoicePlayer url={media} />
       </div>
     );
   }
   if (kind === 'video') {
     return (
       <video
-        src={post.imageUrl}
+        src={media}
         poster={thumbUrl(post)}
         controls
         playsInline
@@ -508,7 +531,7 @@ function PostMedia({ post, dense = false }: { post: MomentPost; dense?: boolean 
   }
   return (
     <img
-      src={cloudinaryTransform(post.imageUrl, 'w_800,c_limit,q_auto,f_auto')}
+      src={cloudinaryTransform(media, 'w_800,c_limit,q_auto,f_auto')}
       alt=""
       loading="lazy"
       className={`mom-card-photo mt-2.5 w-full rounded-2xl object-cover ring-1 ring-paper/10 ${dense ? 'max-h-56' : ''}`}
@@ -527,6 +550,7 @@ export interface MomentCardActions {
   onReport?: (post: MomentPost) => void;
   onHide?: (postId: string) => void;
   onPin?: (post: MomentPost) => void;
+  onRetry?: (post: MomentPost) => void;
 }
 
 export function MomentCard({
@@ -682,6 +706,34 @@ export function MomentCard({
           )}
         </div>
       </div>
+
+      {isMine && (post.cloudSaved === false || (post.cloudSaved === undefined && post.id.startsWith('local-'))) && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-hotrose/40" role="status">
+          <span className="text-xs font-bold text-paper">Só neste aparelho</span>
+          <span className="min-w-0 flex-1 text-xs leading-relaxed text-faint">
+            {post.cloudErrorKind === 'invalid-media'
+              ? 'Esta mídia não pode ser enviada e tentar de novo não resolve. Apague este pendente e publique um novo momento com outra foto, vídeo ou voz.'
+              : 'A nuvem ainda não confirmou este momento. Ele fica guardado aqui, sem duplicar.'}
+          </span>
+          {post.cloudErrorKind === 'invalid-media' ? (
+            <button
+              onClick={() => setConfirmDelete(true)}
+              data-testid={`momento-apagar-pendente-${post.id}`}
+              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-red-500 px-3.5 text-xs font-semibold text-white active:scale-95"
+            >
+              <Icon name="trash" size={14} /> Apagar pendente
+            </button>
+          ) : actions.onRetry && (
+            <button
+              onClick={() => actions.onRetry?.(post)}
+              data-testid={`momento-tentar-enviar-${post.id}`}
+              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-xs font-semibold text-paper active:scale-95"
+            >
+              <Icon name="refresh" size={14} /> Tentar enviar
+            </button>
+          )}
+        </div>
+      )}
 
       <OwnerStrip uid={post.uid} />
       {presence && post.uid !== me.uid && (
@@ -883,8 +935,10 @@ function groupStories(
 ): StoryGroup[] {
   const map = new Map<string, StoryGroup>();
   for (const st of [...stories].sort((a, b) => a.at - b.at)) {
-    // Story do Fallou é só foto: vídeo, áudio e texto antigos não voltam.
+    // Story do Fallou é só foto: vídeo, áudio e texto antigos
+    // não voltam, nem story image com mídia que não é foto.
     if (st.mediaType !== 'image' || !st.imageUrl) continue;
+    if (!safeStoryPhotoUrl(st.imageUrl)) continue;
     const g = map.get(st.uid) ?? {
       uid: st.uid, name: st.authorName, color: st.authorColor,
       avatarUrl: st.authorAvatarUrl, petId: st.authorPetId, frameId: st.authorFrameId,
@@ -1001,11 +1055,12 @@ function StoriesRow({ profile, groups, presence, onlineUids, followingUids, foll
 }
 
 function StoryViewer({
-  group, profile, presence, reactions, flyPet, onClose, onSeen, onDeleted, onNotice, onJoinRoom, onReact, onReport, onHide,
+  group, profile, presence, reactions, flyPet, onClose, onSeen, onDeleted, onNotice, onJoinRoom, onReact, onReport, onHide, onRetry,
 }: {
   group: StoryGroup; profile: Profile; presence?: AuthorPresence;
   reactions: Record<string, ReactionState>; flyPet?: ReactionPet | null;
   onClose: () => void; onSeen: (id: string) => void; onDeleted: (id: string) => void;
+  onRetry?: (post: MomentPost) => void;
   onNotice: (m: string) => void; onJoinRoom?: (room: RoomInfo) => void;
   onReact: (post: MomentPost, pet: ReactionPet) => void;
   onReport: (post: MomentPost) => void; onHide: (postId: string) => void;
@@ -1079,6 +1134,11 @@ function StoryViewer({
       : `Resposta enviada para ${displayName(group.uid, group.name)}.`);
   };
   const itemReactions = reactions[item.id];
+  // Story é só foto também na exibição: mídia fora do gate de foto
+  // estrita não renderiza no viewer.
+  const storyPhoto = item.mediaType === 'image'
+    ? safeStoryPhotoUrl(item.imageUrl)
+    : undefined;
 
   return (
     <div className="fixed inset-0 z-[70] flex flex-col bg-black" role="dialog" aria-label={`Story de ${group.name}`}>
@@ -1087,8 +1147,8 @@ function StoryViewer({
         style={{ background: `linear-gradient(160deg, ${petColor(group.petId)}55, #0b0e14 55%)` }}
       >
         {isOwner && <span className="mom-owner-foil pointer-events-none absolute inset-0 z-[6] opacity-70 [mask:linear-gradient(#000_0_0)_content-box,linear-gradient(#000_0_0)] [mask-composite:exclude] p-[3px]" aria-hidden="true" />}
-        {item.mediaType === 'image' && item.imageUrl && (
-          <img src={cloudinaryTransform(item.imageUrl, 'w_800,c_limit,q_auto,f_auto')} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        {storyPhoto && (
+          <img src={cloudinaryTransform(storyPhoto, 'w_800,c_limit,q_auto,f_auto')} alt="" className="absolute inset-0 h-full w-full object-cover" />
         )}
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" aria-hidden="true" />
         <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/75 to-transparent" aria-hidden="true" />
@@ -1154,6 +1214,37 @@ function StoryViewer({
             <Icon name="close" size={18} />
           </button>
         </div>
+        {mine && (item.cloudSaved === false || (item.cloudSaved === undefined && item.id.startsWith('local-'))) && (
+          <div className="relative z-10 mx-3 flex flex-wrap items-center gap-2 rounded-2xl bg-black/55 px-3 py-2 ring-1 ring-hotrose/50" role="status">
+            <span className="text-xs font-bold text-paper">Só neste aparelho</span>
+            <span className="min-w-0 flex-1 text-xs leading-relaxed text-paper/80">
+              {item.cloudErrorKind === 'invalid-media'
+                ? 'Story é só foto: esta mídia não foi enviada e tentar de novo não resolve. Apague este pendente e publique uma foto nova.'
+                : 'A nuvem ainda não confirmou este story.'}
+            </span>
+            {item.cloudErrorKind === 'invalid-media' ? (
+              <button
+                onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
+                  onDeleted(item.id);
+                  onNotice(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.');
+                  onClose();
+                })}
+                data-testid={`story-apagar-pendente-${item.id}`}
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-red-500 px-3.5 text-xs font-semibold text-white active:scale-95"
+              >
+                <Icon name="trash" size={14} /> Apagar pendente
+              </button>
+            ) : onRetry && (
+              <button
+                onClick={() => onRetry(item)}
+                data-testid={`story-tentar-enviar-${item.id}`}
+                className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-brand px-3.5 text-xs font-semibold text-paper active:scale-95"
+              >
+                <Icon name="refresh" size={14} /> Tentar enviar
+              </button>
+            )}
+          </div>
+        )}
         {isOwner && (
           <p className="mom-owner-strip relative z-10 mx-3 flex items-center justify-center gap-1.5 rounded-full px-3 py-1.5 text-[13px] font-black tracking-wide" data-testid="momento-dono-placa">
             <Icon name="crown" size={15} /> DONO DO FALLOU · UID 1
@@ -1428,6 +1519,9 @@ export default function Momento({
             post.authorPetId = c.petId ?? post.authorPetId;
             post.authorFrameId = c.frameId ?? post.authorFrameId;
             if (c.avatarUrl) post.authorAvatarUrl = c.avatarUrl;
+            // Foto removida pela staff não ressuscita pelo snapshot
+            // do post nem pelo espelho local (ponte 087).
+            else if (c.photoRemovedAt) post.authorAvatarUrl = undefined;
           }
         }
       }
@@ -1481,8 +1575,22 @@ export default function Momento({
     refreshTimer.current = window.setTimeout(refresh, 600);
   }, [refresh]);
 
+  const pendingRetryDoneRef = useRef<string>('');
   useEffect(() => {
     refresh();
+    // Abrir Momentos reconcilia a fila pendente uma vez (manual e
+    // sync de perfil também passam pela mesma fila idempotente).
+    if (pendingRetryDoneRef.current !== profile.uid) {
+      pendingRetryDoneRef.current = profile.uid;
+      void retryPendingMoments({
+        uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl,
+      }).then((r) => {
+        if (r.sent > 0 || r.adopted > 0) {
+          showToast('Momentos guardados neste aparelho foram confirmados na nuvem.');
+        }
+        refresh();
+      }).catch(() => undefined);
+    }
     const poll = window.setInterval(() => { if (!document.hidden) refresh(); }, 20000);
     const onVisible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', onVisible);
@@ -1490,12 +1598,24 @@ export default function Momento({
     // normal confirma. Sem a publicação no servidor, o polling cobre.
     const sb = getSupabase();
     let channel: ReturnType<NonNullable<typeof sb>['channel']> | null = null;
+    let reactionsChannel: ReturnType<NonNullable<typeof sb>['channel']> | null = null;
     if (sb) {
       try {
         channel = sb
           .channel(uniqueChannelTopic(`fallou-momentos-${profile.uid}`))
           .on('postgres_changes', { event: '*', schema: 'public', table: 'moments_posts' }, scheduleRefresh)
           .on('postgres_changes', { event: '*', schema: 'public', table: 'moment_comments' }, scheduleRefresh)
+          .subscribe();
+      } catch {
+        channel = null;
+      }
+      // Reações em canal SEPARADO (ponte 087): se moment_reactions
+      // ainda não existe neste servidor, o erro dela não derruba o
+      // canal dos posts/comentários — o feed segue em tempo real e
+      // as reações ficam no polling/local honesto.
+      try {
+        reactionsChannel = sb
+          .channel(uniqueChannelTopic(`fallou-momento-reacoes-${profile.uid}`))
           .on('postgres_changes', { event: '*', schema: 'public', table: 'moment_reactions' }, (payload) => {
             const row = (payload.new ?? payload.old ?? {}) as { post_id?: string; reaction?: string; uid?: number };
             if (row.post_id && myPostIdsRef.current.has(row.post_id) && String(row.uid) !== profile.uid
@@ -1507,7 +1627,7 @@ export default function Momento({
           })
           .subscribe();
       } catch {
-        channel = null;
+        reactionsChannel = null;
       }
     }
     return () => {
@@ -1515,6 +1635,7 @@ export default function Momento({
       document.removeEventListener('visibilitychange', onVisible);
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       if (sb && channel) void sb.removeChannel(channel);
+      if (sb && reactionsChannel) void sb.removeChannel(reactionsChannel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refresh]);
@@ -1640,59 +1761,28 @@ export default function Momento({
           { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
           body, mediaUrl, 'image',
         );
-        setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
-        showToast(post.cloudSaved
-          ? 'Publicado só hoje — some em 24h.'
-          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
-      } else if (mediaType === 'video' || mediaType === 'audio') {
-        // Diário com vídeo/voz: media_type no servidor (067). Sem a
-        // migração, cai para o caminho antigo (URL no post) e a tela
-        // infere pelo formato — continua entre aparelhos, sem fingir.
-        let post: MomentPost | null = null;
-        const sb = getSupabase();
-        if (sb && mediaUrl) {
-          try {
-            const { data, error } = await sb.from('moments_posts').insert({
-              uid: Number(profile.uid), display_name: profile.name,
-              avatar_color: profile.color, avatar_url: profile.avatarUrl ?? null,
-              body: body || ' ', image_url: mediaUrl, kind: 'moment', media_type: mediaType,
-            }).select('id').single();
-            if (!error && data) {
-              post = {
-                id: (data as { id: string }).id, uid: profile.uid, authorName: profile.name,
-                authorColor: profile.color, authorAvatarUrl: profile.avatarUrl,
-                authorPetId: profile.petId, authorFrameId: profile.frameId,
-                text: body, imageUrl: mediaUrl, at: Date.now(), likes: 0, likedByMe: false,
-                views: 0, comments: [], kind: 'moment', mediaType, cloudSaved: true,
-              };
-            }
-          } catch { post = null; }
+        // Apagado durante o envio volta hidden: não ressuscita na tela.
+        if (!post.hidden) {
+          setStories((cur) => [post, ...cur.filter((x) => x.id !== post.id)]);
+          showToast(post.cloudSaved
+            ? 'Publicado só hoje — some em 24h.'
+            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Story'));
         }
-        if (!post) {
-          post = await createMoment(
-            { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
-            body || ' ', mediaUrl,
-          );
-          post.mediaType = mediaType;
-          post.authorPetId = profile.petId;
-          post.authorFrameId = profile.frameId;
-        }
-        setPosts((cur) => [post as MomentPost, ...cur.filter((p) => p.id !== (post as MomentPost).id)]);
-        showToast(post.cloudSaved
-          ? 'Guardado no diário.'
-          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
       } else {
+        // Diário (foto, vídeo, voz ou texto) por um caminho só: post
+        // local pendente persistido + insert idempotente com a trava
+        // de foto removida. Vídeo/voz não inserem mais direto na tela
+        // engolindo o erro nem furando a trava do avatar.
         const post = await createMoment(
-          { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
-          body || ' ', mediaUrl,
+          { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl, petId: profile.petId, frameId: profile.frameId },
+          body || ' ', mediaUrl, { mediaType },
         );
-        post.mediaType = mediaType;
-        post.authorPetId = profile.petId;
-        post.authorFrameId = profile.frameId;
-        setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
-        showToast(post.cloudSaved
-          ? 'Guardado no diário.'
-          : 'Salvo só neste aparelho — a nuvem não confirmou. Confira a internet e publique de novo.');
+        if (!post.hidden) {
+          setPosts((cur) => [post, ...cur.filter((p) => p.id !== post.id)]);
+          showToast(post.cloudSaved
+            ? 'Guardado no diário.'
+            : momentCloudFailureMessage(post.cloudErrorKind ?? 'unknown', 'Momento'));
+        }
       }
       setText('');
       setPickedFile(null, null);
@@ -1766,6 +1856,16 @@ export default function Momento({
     [stories, seenStories, profile.uid, hiddenIds, storyFollowers, storyOnlineUids, presence, reactions],
   );
 
+  // Meu story pendente com mídia inválida vem de listStories marcado
+  // invalid-media e SEM imageUrl: ele não entra no anel/viewer
+  // (groupStories exige foto) e aparece só neste banner, com
+  // Apagar pendente — nunca exibido como story normal.
+  const invalidPendingStories = stories.filter(
+    (s) => s.uid === profile.uid && s.kind === 'story'
+      && s.cloudErrorKind === 'invalid-media' && !s.imageUrl
+      && s.cloudSaved === false && !hiddenIds.has(s.id),
+  );
+
   const turmaToday = useMemo(() => {
     const start = new Date(); start.setHours(0, 0, 0, 0);
     return visiblePosts.filter((p) => turmaUids.has(p.uid) && p.uid !== profile.uid && p.at >= start.getTime()).length;
@@ -1804,6 +1904,23 @@ export default function Momento({
       .slice(0, 8);
   }, [peopleToMeet]);
 
+  const retryPost = useCallback(async (post: MomentPost) => {
+    const r = await retryPendingMoments(
+      { uid: profile.uid, name: profile.name, color: profile.color, avatarUrl: profile.avatarUrl },
+      { onlyId: post.id },
+    ).catch(() => null);
+    if (r && (r.sent > 0 || r.adopted > 0)) {
+      showToast(post.kind === 'story' ? 'Story confirmado na nuvem.' : 'Momento confirmado na nuvem.');
+      setOpenStory(null);
+    } else {
+      showToast(momentCloudFailureMessage(
+        r?.lastKind ?? post.cloudErrorKind ?? 'unknown',
+        post.kind === 'story' ? 'Story' : 'Momento',
+      ));
+    }
+    refresh();
+  }, [profile.uid, profile.name, profile.color, profile.avatarUrl, refresh, showToast]);
+
   const actions: MomentCardActions = {
     onReact: (post, pet) => void react(post, pet),
     onOpenUser: setSelected,
@@ -1816,6 +1933,7 @@ export default function Momento({
     onReport: setReportPost,
     onHide: hidePost,
     onPin: (post) => void pinPost(post),
+    onRetry: (post) => void retryPost(post),
   };
 
   const renderCard = (p: MomentPost) => (
@@ -1908,6 +2026,30 @@ export default function Momento({
           onOpen={setOpenStory}
           onAdd={() => openComposer('hoje')}
         />
+
+        {invalidPendingStories.map((item) => (
+          <div
+            key={item.id}
+            className="flex flex-wrap items-center gap-2 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-hotrose/40"
+            role="status"
+            data-testid={`story-pendente-invalido-${item.id}`}
+          >
+            <span className="text-xs font-bold text-paper">Só neste aparelho</span>
+            <span className="min-w-0 flex-1 text-xs leading-relaxed text-faint">
+              Story é só foto: esta mídia não foi enviada e tentar de novo não resolve. Apague este pendente e publique uma foto nova.
+            </span>
+            <button
+              onClick={() => void deleteOwnStory(item, profile.uid).then(({ cloudDeleted }) => {
+                setStories((cur) => cur.filter((x) => x.id !== item.id));
+                showToast(cloudDeleted ? 'Story apagado.' : 'Story apagado neste aparelho. A nuvem ainda não confirmou; a exclusão fica pendente e retenta ao voltar.');
+              })}
+              data-testid={`story-apagar-pendente-${item.id}`}
+              className="flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full bg-red-500 px-3.5 text-xs font-semibold text-white active:scale-95"
+            >
+              <Icon name="trash" size={14} /> Apagar pendente
+            </button>
+          </div>
+        ))}
 
         {!hostDismissed && !loading && (
           <section className="mom-hostline flex items-center gap-2 rounded-full py-1 pl-2.5 pr-1" data-testid="momento-anfitriao" aria-label="Seu pet anfitrião">
@@ -2113,6 +2255,7 @@ export default function Momento({
           onReact={(post, pet) => void react(post, pet)}
           onReport={setReportPost}
           onHide={hidePost}
+          onRetry={(post) => void retryPost(post)}
         />
       )}
       {reportPost && (

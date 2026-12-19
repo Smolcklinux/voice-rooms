@@ -10,18 +10,36 @@ const admin = read('src/lib/admin.ts');
 const watch = read('src/lib/realtimeWatch.ts');
 const migration = read('supabase/migrations/050_realtime_cristais_banimento.sql');
 const rollback = read('supabase/migrations/050_realtime_cristais_banimento_rollback.sql');
+const ponte087 = read('supabase/migrations/087_reconcilia_perfil_momentos_producao.sql');
 
-/* 8) Cristais/banimento chegam sozinhos, sem recarregar. */
-// Realtime nas duas tabelas, filtrado pelo meu UID, payload mínimo.
+/* 8) Cristais chegam sozinhos; ban/foto por polling seguro (087). */
+// Realtime SÓ em admin_grants, filtrado pelo meu UID, payload
+// mínimo. profiles saiu da publication na ponte 087: assinar a
+// tabela entregaria a linha com ban/panel by/reason e room_code,
+// furando os grants de coluna — o cliente não assina profiles e
+// banimento/foto chegam pelo polling de 15 s + RPCs seguras
+// (my_ban_status/panel_profile_details/my_cloud_profile).
 assert.match(watch, /table: 'admin_grants'/);
 assert.match(watch, /filter: `to_uid=eq\.\$\{numericUid\}`/);
-assert.match(watch, /table: 'profiles'/);
-assert.match(watch, /filter: `uid=eq\.\$\{numericUid\}`/);
+assert.doesNotMatch(watch, /table: 'profiles'/,
+  'cliente não assina profiles no Realtime (ponte 087)');
+const watchCode = watch.slice(watch.indexOf('export function subscribePanelEvents'));
+assert.doesNotMatch(watchCode, /ban_reason|banned_by|ban_protocol|panel_revoked/,
+  'payload do Realtime sem colunas de banimento/painel');
+assert.match(watchCode,
+  /select: \['id', 'to_uid', 'kind', 'amount', 'item_id', 'created_at'\]/,
+  'payload mínimo de admin_grants, nada de profiles');
 assert.match(watch, /uniqueChannelTopic/);
+assert.match(ponte087, /'profiles', 'story_views', 'moment_likes',[\s\S]*?alter publication supabase_realtime drop table public\.%I/,
+  '087 tira profiles da publication supabase_realtime');
+assert.doesNotMatch(ponte087, /add table public\.(profiles|story_views|moment_likes)/,
+  '087 nunca devolve profiles à publication');
+assert.match(ponte087, /profiles continua no Realtime após a 087/,
+  'pós-condição da 087 aborta se profiles voltar ao Realtime');
 // Payload nunca credita: o App reconfere pela leitura normal.
 assert.match(app, /subscribePanelEvents\(profile\.uid/);
 assert.match(app, /redeemPendingGrants\(profile\.uid\)/);
-assert.match(app, /getBanStatus\(profile\.uid\)/);
+assert.match(app, /getBanStatusResult\(profile\.uid\)/);
 // Polling curto de reserva (15 s), não mais 60 s.
 assert.match(app, /\}, 15_000\);/);
 assert.doesNotMatch(app, /kick em até ~1 minuto/);
@@ -30,7 +48,9 @@ assert.match(app, /received\.crystals > 0/);
 assert.match(app, /makeCelebration\(\s*'crystal'/);
 assert.match(admin, /crystals \+= credited/); // só o que entrou de verdade (teto da carteira)
 assert.match(admin, /return \{ labels: received, crystals \}/);
-// Migração preparada (publication) + rollback, sem replica identity full.
+// 050 histórica (publication) + rollback, sem replica identity
+// full; a parte profiles dela é superada pela 087 acima, e
+// admin_grants continua na publication.
 assert.match(migration, /alter publication supabase_realtime add table public\.profiles/);
 assert.match(migration, /alter publication supabase_realtime add table public\.admin_grants/);
 assert.doesNotMatch(migration, /replica identity full;/);

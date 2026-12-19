@@ -83,7 +83,19 @@ assert.ok(!/fields\.avatar_url = input\.avatarUrl/.test(db), 'ensureProfile sem 
 assert.ok(!/extraFields\.cover_photos = (input|profile)\.coverPhotos/.test(db), 'capas sem escrita crua');
 assert.ok(!/avatar_url: photoWriteBlocked \? null : \(profile\.avatarUrl/.test(db), 'sync sem avatar cru');
 assert.ok(!/saved !== \(profile\.avatarUrl/.test(db), 'conferência contra valor seguro');
-assert.ok(!/image_url: (imageUrl|mediaUrl) \?\?/.test(db), 'momento/story sem mídia crua');
+assert.ok(!/image_url: imageUrl/.test(db), 'momento/story sem mídia crua');
+// mediaUrl do payload só existe depois do dispatch único por tipo
+// em safeMomentMediaUrl (wireGuard): image=foto estrita,
+// video=vídeo, audio=voz, text/default=sem mídia (undefined) —
+// sem fallback entre gates. db.ts importa e grava só o retorno
+// desse dispatch, nunca o imageUrl cru.
+const wireGuard = read('src/lib/wireGuard.ts');
+assert.match(wireGuard, /export function safeMomentMediaUrl\(\s*raw: unknown,\s*mediaType: 'image' \| 'video' \| 'audio' \| 'text' \| undefined,\s*\): string \| undefined \{\s*switch \(mediaType\) \{\s*case 'image': return safeStoryPhotoUrl\(raw\);\s*case 'video': return safeVideoUrl\(raw\);\s*case 'audio': return safeAudioUrl\(raw\);\s*default: return undefined;\s*\}\s*\}/,
+  'dispatch safeMomentMediaUrl: image=foto, video=vídeo, audio=voz, text/default=sem mídia');
+assert.match(db, /import \{[^}]*\bsafeMomentMediaUrl\b[^}]*\} from '\.\/wireGuard';/,
+  'db.ts importa safeMomentMediaUrl do wireGuard');
+assert.match(db, /const mediaUrl = safeMomentMediaUrl\(imageUrl, mediaType\);[\s\S]{0,1500}?image_url: mediaUrl \?\? null,\s*media_url: mediaUrl \?\? null,/,
+  'payload do Momento nasce do dispatch por tipo');
 assert.ok(!/\(author\.avatarUrl \?\? null\)/.test(db), 'autor sem avatar cru');
 assert.ok(!/\(visitorAvatarUrl \?\? null\)/.test(db), 'visita sem avatar cru');
 assert.match(db, /body: '', image_url: storyImageUrl/, 'story só foto com URL segura');

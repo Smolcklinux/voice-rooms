@@ -127,7 +127,7 @@ assert.doesNotMatch(profile, /if \(p\.uid === '1'\) return false/, 'UID 1 comple
 assert.match(profile, /registrationMissingFields/, 'completude única via registrationDecision');
 const decision = read('src/lib/registrationDecision.ts');
 assert.match(decision, /isValidCountry\(p\.country\)/, 'país válido na completude única');
-assert.match(decision, /if \(!p\.avatarUrl\) missing\.push\('foto'\)/, 'foto obrigatória na completude única');
+assert.match(decision, /if \(!p\.avatarUrl \|\| \(helpers\.isValidPhotoUrl && !helpers\.isValidPhotoUrl\(p\.avatarUrl\)\)\) \{\s*missing\.push\('foto'\);/, 'foto obrigatória e estrita na completude única');
 assert.match(decision, /ageFromBirthDate\(p\.birthDate/, 'nascimento 18+ na completude única');
 assert.match(m061, /register_profile/, 'RPC da 061 existe local (não aplicada por esta frente)');
 

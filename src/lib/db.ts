@@ -9,9 +9,15 @@ import {
 import { AVATAR_COLORS, ROOM_THEMES, avatarInitial } from './types';
 import { GIFT_CATALOG } from './gifts';
 import { findAccessory, petItemsByIds, sanitizeFrameForUid } from './accessories';
-import { cleanText, isValidUid, safeAudioUrl, safeColor, safeDisplayName, safeImageUrl } from './wireGuard';
+import { cleanText, isValidUid, safeAudioUrl, safeColor, safeDisplayName, safeImageUrl, safeMomentMediaUrl, safeStoryPhotoUrl, safeVideoUrl } from './wireGuard';
 import { findWallpaperPreset, wallpaperPresetId, wallpaperPresetValue } from './wallpapers';
 import { levelFromXp } from './level';
+import {
+  isNumericRoomCode,
+  panelRpcErrorMessage,
+  roomPanelDecision,
+  type RoomPanelAction,
+} from './roomPanelRules';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
@@ -19,6 +25,7 @@ import { COUNTRIES, ageFromBirthDate } from './personality';
 import {
   callServerRpc,
   isRpcKnownMissing,
+  isRpcKnownPresent,
   isRpcMissingError,
   isUnverifiedSessionError,
   markRpcMissing,
@@ -28,7 +35,20 @@ import {
   classifyRegistrationSyncError,
   decideServerUidChange,
   isOwnerEmail,
+  normalizeGender,
 } from './registrationDecision';
+import {
+  MOMENT_ADOPTION_WINDOW_MS,
+  classifyMomentCloudError,
+  countAdoptableCloudMoments,
+  findAdoptableCloudMoment,
+  isMomentClientId,
+  momentCloudFailureLog,
+  type MomentCloudFailure,
+  type MomentCloudResult,
+} from './momentSync';
+
+export type { MomentCloudFailureKind, MomentCloudResult } from './momentSync';
 
 /**
  * Operações no Supabase (plano gratuito).
@@ -46,11 +66,14 @@ import {
 export { isSupabaseConfigured };
 
 /**
- * V32 — URL de imagem que entra/sai da nuvem só da cloud do app ou do
- * Google (`safeImageUrl`, amarrado em wireGuard). Leitura filtra o que
- * já está gravado (cliente modificado gravou pixel/svg de terceiro);
- * escrita nunca grava URL crua, para o rastreio não nascer no banco.
- * Foto legítima do Google (*.googleusercontent.com) continua valendo.
+ * V32/087 — foto que entra/sai da nuvem só da cloud do app ou do
+ * Google e só foto de verdade (`safeImageUrl` estrito, amarrado em
+ * wireGuard): avatar/capa/snapshot não aceitam vídeo/voz/gif/svg.
+ * Leitura filtra o que já está gravado (cliente modificado gravou
+ * pixel/svg/vídeo de terceiro); escrita nunca grava URL crua, para
+ * o rastreio não nascer no banco. Foto legítima do Google
+ * (*.googleusercontent.com) continua valendo. Vídeo/voz de Momento
+ * têm gate próprio (`safeVideoUrl`/`safeAudioUrl`).
  */
 function safeCoverPhotos(raw: unknown): string[] {
   return Array.isArray(raw)
@@ -76,12 +99,13 @@ export const OFFICIAL_UID = '0';
 /**
  * Erro do Supabase nunca some em silêncio (item 32): caminho central
  * que não tem como devolver o erro para a tela pelo menos registra.
- * Só a mensagem do erro — nenhum dado do usuário no log.
+ * Só causa classificada + código sanitizado, como Momentos/Auth —
+ * a mensagem crua pode carregar e-mail, token, SQL ou corpo da
+ * requisição e nunca vai para o console.
  */
 function logDbError(context: string, error: unknown): void {
   if (!error) return;
-  const msg = (error as { message?: string })?.message ?? String(error);
-  console.warn(`[Fallou] ${context}:`, msg);
+  console.warn(momentCloudFailureLog(context, classifyMomentCloudError(error)));
 }
 
 /** UID da sessão local neste aparelho (ator das ações do painel/DM oficial). */
@@ -135,6 +159,14 @@ function rpcMissing(error: unknown): boolean {
   return isRpcMissingError(error);
 }
 
+/** Assinatura RPC divergente no PostgREST (PGRST202): só isto
+ * libera tentar a MESMA função com o nome de parâmetro legado
+ * (p_moment_id). Recusa de regra, rede ou outro código nunca cai
+ * para outra forma — fail-closed. */
+function rpcSignatureMissing(error: unknown): boolean {
+  return (error as { code?: string } | null)?.code === 'PGRST202';
+}
+
 /**
  * Erro do painel para a pessoa (check-up 2026-12-16, item 73): nunca
  * texto técnico/migração/error.message bruto. Só passa a mensagem de
@@ -147,7 +179,7 @@ function friendlyPanelError(msg: string, fallback: string): string {
   const technical =
     /supabase|migraç|postgres|postgrest|schema|relation|does not exist|permission denied|violates|duplicate key|syntax|column|table|function|rpc|sql|jwt|auth/i;
   const knownRule =
-    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens|autoenvio|imune|denúncia|aviso|vínculo|reparo|conflito|perfil sem e-mail|mesmo e-mail|outro perfil|login confirmado/i;
+    /sessão verificada|só o uid|uid 1|não pode|sem permissão|hierarquia|já está|já foi|ocupado|inválid|motivo|painel.*retirad|não encontrad|não é adm|diamantes|moldura oficial|banid|suspens|autoenvio|imune|denúncia|aviso|vínculo|reparo|conflito|perfil sem e-mail|mesmo e-mail|outro perfil|login confirmado|não banem|não mexem no ban|só o painel|não tem sala|sala do dono/i;
   return clean && clean.length <= 240 && !technical.test(clean) && knownRule.test(clean)
     ? clean
     : fallback;
@@ -162,6 +194,216 @@ function columnMissing(error: unknown): boolean {
     e?.code === '42703' ||
     /could not find the .* column|column .* does not exist|schema cache/i.test(e?.message ?? '')
   );
+}
+
+
+/* ---------------- detalhe sensível do perfil: ponte 087 ----------------
+ * Pós-087, motivo/quem de banimento, painel e remoção de foto, mais
+ * room_code/auth_id/age crua, NÃO são colunas legíveis de profiles
+ * pelo cliente. As vias são:
+ * - próprio: my_cloud_profile() estendido (photo_removed_by,
+ *   ban_reason, banned_by, ban_protocol, panel_revoked_by,
+ *   panel_revoked_reason, room_code, auth_linked, age);
+ * - terceiro (staff): panel_profile_details(p_uids) com os mesmos
+ *   campos de detalhe por uid;
+ * - idade pública: profiles_public.age_years (hide_age respeitado
+ *   na view e conferido de novo aqui) ou profile_public_age.
+ * Leitura direta dessas colunas só no servidor pré-087 COMPROVADO
+ * (RPC ausente PGRST202/42883 ou resposta antiga sem o campo) —
+ * permission denied NUNCA libera o fallback direto em loop. */
+interface MyCloudProfileDetail {
+  uid?: unknown;
+  room_code?: unknown;
+  auth_linked?: unknown;
+  age?: unknown;
+  photo_removed_by?: unknown;
+  ban_reason?: unknown;
+  banned_by?: unknown;
+  ban_protocol?: unknown;
+  panel_revoked_by?: unknown;
+  panel_revoked_reason?: unknown;
+  [key: string]: unknown;
+}
+
+type DetailLookup<T> =
+  | { status: 'ok'; value: T }
+  | { status: 'missing' }
+  | { status: 'refused' };
+
+async function myCloudProfileDetail(): Promise<DetailLookup<MyCloudProfileDetail | null>> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'refused' };
+  try {
+    const rpc = await sb.rpc('my_cloud_profile');
+    if (!rpc.error) {
+      markRpcPresent('my_cloud_profile');
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+        | MyCloudProfileDetail
+        | null
+        | undefined;
+      return { status: 'ok', value: row ?? null };
+    }
+    if (rpcMissing(rpc.error)) {
+      markRpcMissing('my_cloud_profile');
+      return { status: 'missing' };
+    }
+    markRpcPresent('my_cloud_profile');
+    logDbError('perfil próprio não conferido', rpc.error);
+    return { status: 'refused' };
+  } catch (e) {
+    logDbError('perfil próprio não conferido', e);
+    return { status: 'refused' };
+  }
+}
+
+interface PanelProfileDetail {
+  uid: number;
+  panel_revoked_by?: number | null;
+  panel_revoked_reason?: string | null;
+  ban_reason?: string | null;
+  banned_by?: number | null;
+  ban_protocol?: string | null;
+  photo_removed_by?: number | null;
+}
+
+async function panelProfileDetails(
+  uids: number[],
+): Promise<DetailLookup<Map<number, PanelProfileDetail>>> {
+  const map = new Map<number, PanelProfileDetail>();
+  const sb = getSupabase();
+  const ids = [...new Set(uids.filter((u) => Number.isInteger(u) && u > 0))];
+  if (!sb || ids.length === 0) return { status: 'refused' };
+  if (isRpcKnownMissing('panel_profile_details')) return { status: 'missing' };
+  try {
+    const rpc = await sb.rpc('panel_profile_details', { p_uids: ids });
+    if (!rpc.error) {
+      markRpcPresent('panel_profile_details');
+      const rows = Array.isArray(rpc.data) ? rpc.data : [];
+      for (const raw of rows as PanelProfileDetail[]) {
+        if (raw && Number.isInteger(Number(raw.uid))) {
+          map.set(Number(raw.uid), raw);
+        }
+      }
+      return { status: 'ok', value: map };
+    }
+    if (rpcMissing(rpc.error)) {
+      markRpcMissing('panel_profile_details');
+      return { status: 'missing' };
+    }
+    // Recusa (não-staff/sessão) é resposta do servidor presente:
+    // detalhe fica vazio, sem cair para select direto fechado.
+    markRpcPresent('panel_profile_details');
+    return { status: 'refused' };
+  } catch {
+    return { status: 'refused' };
+  }
+}
+
+/** Idade pública pronta (anos) por UID, sem age/birth_date crus:
+ * profiles_public.age_years já zera com hide_age; conferimos
+ * hide_age de novo e nunca expomos idade de quem ocultou. View
+ * ausente (pré-087) devolve mapa vazio — idade some, lista segue. */
+async function publicAgeYears(
+  uids: number[],
+): Promise<Map<number, number>> {
+  const map = new Map<number, number>();
+  const sb = getSupabase();
+  const ids = [...new Set(uids.filter((u) => Number.isInteger(u) && u > 0))];
+  if (!sb || ids.length === 0) return map;
+  try {
+    const { data, error } = await sb
+      .from('profiles_public')
+      .select('uid,age_years,hide_age')
+      .in('uid', ids);
+    if (error || !data) return map;
+    for (const row of data as {
+      uid: number;
+      age_years?: number | null;
+      hide_age?: boolean | null;
+    }[]) {
+      if (row.hide_age === true) continue;
+      if (typeof row.age_years === 'number'
+          && row.age_years >= 18 && row.age_years <= 100) {
+        map.set(Number(row.uid), row.age_years);
+      }
+    }
+  } catch {
+    // idade pública é best-effort; o resto do perfil segue
+  }
+  return map;
+}
+
+/* ---------------- colunas de perfil: ponte 087 ----------------
+ * Produção real (dump 2026-12-18): presença em `last_seen_at`, sem
+ * `registration_complete` e gender capitalizado. Ponte 087:
+ * `registration_complete` presente e `last_seen_at` continua a
+ * coluna de presença (alias last_seen sincronizado no servidor).
+ * Servidor da premissa antiga: só `last_seen`. Ordem real primeiro:
+ * last_seen_at direto (+registration_complete pós-087; sem ela
+ * pré-087) e, SÓ em erro de coluna ausente, as variantes de alias
+ * last_seen_at:last_seen — lista de perfis nunca quebra inteira
+ * por uma coluna da ponte ainda não aplicada. A variante que
+ * funcionou fica em cache nesta sessão. */
+interface ProfileColumnsVariant {
+  columns: string;
+  lastSeenColumn: 'last_seen' | 'last_seen_at';
+}
+
+let profileColumnsVariantIndex = 0;
+
+function profileColumnsVariants(): ProfileColumnsVariant[] {
+  return [
+    { columns: PROFILE_COLUMNS, lastSeenColumn: 'last_seen_at' },
+    { columns: PROFILE_COLUMNS_REAL_PRE087, lastSeenColumn: 'last_seen_at' },
+    { columns: PROFILE_COLUMNS_PRE087, lastSeenColumn: 'last_seen' },
+    { columns: PROFILE_COLUMNS_LEGACY, lastSeenColumn: 'last_seen' },
+  ];
+}
+
+async function runProfileQuery<T>(
+  build: (variant: ProfileColumnsVariant) => PromiseLike<{
+    data: unknown;
+    error: unknown;
+  }>,
+): Promise<{ data: T | null; error: unknown }> {
+  const variants = profileColumnsVariants();
+  const order = [
+    profileColumnsVariantIndex,
+    ...variants.keys(),
+  ].filter((v, i, a) => a.indexOf(v) === i);
+  let last: { data: T | null; error: unknown } = { data: null, error: null };
+  for (const idx of order) {
+    last = (await build(variants[idx])) as { data: T | null; error: unknown };
+    if (!last.error) {
+      profileColumnsVariantIndex = idx;
+      return last;
+    }
+    if (!columnMissing(last.error)) return last;
+  }
+  return last;
+}
+
+/** Presença (last_seen × last_seen_at) com o mesmo fallback de
+ * coluna: select devolve sempre `last_seen_at` (alias na variante
+ * nova), update grava na coluna que o servidor tem. */
+async function selectPresenceRows(
+  sb: NonNullable<ReturnType<typeof getSupabase>>,
+  columns: string,
+  uids: number[],
+): Promise<{ data: DbProfileRow[] | null; error: unknown }> {
+  // Real primeiro: last_seen_at direto. Alias last_seen só em
+  // coluna ausente comprovada (servidor da premissa antiga).
+  const first = await sb.from('profiles').select(columns).in('uid', uids);
+  if (!first.error || !columnMissing(first.error)) {
+    return { data: first.data as DbProfileRow[] | null, error: first.error };
+  }
+  const aliased = columns.replace('last_seen_at', 'last_seen_at:last_seen');
+  const legacy = await sb.from('profiles').select(aliased).in('uid', uids);
+  return { data: legacy.data as DbProfileRow[] | null, error: legacy.error };
+}
+
+function profileLastSeenAt(row: DbProfileRow): string | null | undefined {
+  return row.last_seen_at ?? row.last_seen;
 }
 
 /**
@@ -230,14 +472,18 @@ export function acknowledgePhotoRemoval(uid: string, removedAt: number): void {
   store.setJson(KEYS.photoRemovalAck, acks);
 }
 
-/** Marca de remoção de foto ativa na nuvem (null = sem remoção/sem migração). */
+/** Marca de remoção de foto ativa na nuvem (null = sem remoção/sem migração).
+ * Base segura (avatar/capa/photo_removed_at, dentro do grant 087);
+ * quem removeu (photo_removed_by) vem de my_cloud_profile quando é
+ * o próprio, de panel_profile_details quando é staff olhando
+ * terceiro, e só cai para select direto no pré-087 comprovado. */
 export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalStatus | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('avatar_url,cover_photos,photo_removed_at,photo_removed_by')
+      .select('avatar_url,cover_photos,photo_removed_at')
       .eq('uid', Number(uid))
       .maybeSingle();
     if (error || !data) return null;
@@ -245,12 +491,51 @@ export async function getPhotoRemovalStatus(uid: string): Promise<PhotoRemovalSt
       avatar_url: string | null;
       cover_photos: string[] | null;
       photo_removed_at: string | null;
-      photo_removed_by: number | null;
     };
     if (!row.photo_removed_at) return null;
+    let removedBy: string | undefined;
+    if (sessionActorUid() === String(uid)) {
+      const mine = await myCloudProfileDetail();
+      if (mine.status === 'ok' && mine.value
+          && Number(mine.value.uid) === Number(uid)
+          && 'photo_removed_by' in mine.value) {
+        removedBy = mine.value.photo_removed_by != null
+          ? String(mine.value.photo_removed_by)
+          : undefined;
+      } else if (mine.status === 'missing'
+          || (mine.status === 'ok' && mine.value
+            && Number(mine.value.uid) === Number(uid))) {
+        // Pré-087 comprovado (RPC ausente ou resposta sem o campo).
+        const detail = await sb
+          .from('profiles')
+          .select('photo_removed_by')
+          .eq('uid', Number(uid))
+          .maybeSingle();
+        const d = detail.data as { photo_removed_by: number | null } | null;
+        if (!detail.error && d?.photo_removed_by != null) {
+          removedBy = String(d.photo_removed_by);
+        }
+      }
+    } else {
+      const details = await panelProfileDetails([Number(uid)]);
+      if (details.status === 'ok') {
+        const d = details.value.get(Number(uid));
+        removedBy = d?.photo_removed_by != null ? String(d.photo_removed_by) : undefined;
+      } else if (details.status === 'missing') {
+        const detail = await sb
+          .from('profiles')
+          .select('photo_removed_by')
+          .eq('uid', Number(uid))
+          .maybeSingle();
+        const d = detail.data as { photo_removed_by: number | null } | null;
+        if (!detail.error && d?.photo_removed_by != null) {
+          removedBy = String(d.photo_removed_by);
+        }
+      }
+    }
     return {
       removedAt: Date.parse(row.photo_removed_at) || 0,
-      removedBy: row.photo_removed_by != null ? String(row.photo_removed_by) : undefined,
+      removedBy,
       avatarUrl: safeImageUrl(row.avatar_url),
       coverPhotos: safeCoverPhotos(row.cover_photos),
     };
@@ -388,8 +673,15 @@ interface DbProfileRow {
   pet_id?: string | null;
   /** País do cadastro (people_search, migração 066). */
   country?: string | null;
-  /** Última vez com o app aberto (heartbeat) — migração 018. */
+  /** Última vez com o app aberto (heartbeat) — migração 018.
+   * Produção real chama a coluna de `last_seen_at`; o alias
+   * `last_seen` da premissa antiga cai aqui e o campo cru fica
+   * como reserva quando a linha vem de RPC/consulta antiga. */
   last_seen_at?: string | null;
+  last_seen?: string | null;
+  /** Cadastro completo no servidor (ponte 087/061). Ausente no
+   * servidor anterior: aí vale a completude derivada no cliente. */
+  registration_complete?: boolean | null;
   /** Banimento/suspensão — migração 020. */
   banned_at?: string | null;
   banned_until?: string | null;
@@ -597,14 +889,16 @@ async function hostNamesAndCounts(
     const profileUids = [...new Set([...ownerUids, ...members.map((m) => m.uid)])];
     const lastSeen = new Map<number, number>();
     if (profileUids.length > 0) {
-      const { data, error } = await sb
-        .from('profiles')
-        .select('uid,display_name,last_seen_at')
-        .in('uid', profileUids);
+      const { data, error } = await selectPresenceRows(
+        sb,
+        'uid,display_name,last_seen_at',
+        profileUids,
+      );
       if (error) logDbError('nomes/presença dos donos não carregaram', error);
-      for (const p of (data ?? []) as DbProfileRow[]) {
+      for (const p of data ?? []) {
         names.set(p.uid, p.display_name);
-        const at = p.last_seen_at ? Date.parse(p.last_seen_at) : NaN;
+        const seen = profileLastSeenAt(p);
+        const at = seen ? Date.parse(seen) : NaN;
         if (Number.isFinite(at)) lastSeen.set(p.uid, at);
       }
     }
@@ -759,16 +1053,18 @@ export async function listRoomOccupants(roomId: string, limit = 24): Promise<Roo
     if (error || !data) return null;
     const members = data as { uid: number; display_name?: string | null; is_speaker?: boolean | null; seat?: number | null; joined_at?: string | null }[];
     if (members.length === 0) return [];
-    const { data: profiles } = await sb
-      .from('profiles')
-      .select('uid,display_name,avatar_color,avatar_url,last_seen_at')
-      .in('uid', members.map((m) => m.uid));
+    const { data: profiles } = await selectPresenceRows(
+      sb,
+      'uid,display_name,avatar_color,avatar_url,last_seen_at',
+      members.map((m) => m.uid),
+    );
     const byUid = new Map<number, DbProfileRow>();
-    for (const row of (profiles ?? []) as DbProfileRow[]) byUid.set(row.uid, row);
+    for (const row of profiles ?? []) byUid.set(row.uid, row);
     const now = Date.now();
     return members
       .filter((m) => {
-        const lastSeen = byUid.get(m.uid)?.last_seen_at;
+        const row = byUid.get(m.uid);
+        const lastSeen = row ? profileLastSeenAt(row) : undefined;
         return isFreshRoomPresence(m.joined_at, lastSeen ? Date.parse(lastSeen) : null, now);
       })
       .slice(0, Math.max(1, Math.min(100, limit)))
@@ -854,6 +1150,99 @@ export async function getRoomByCode(code: string): Promise<RoomInfo | null> {
   return result.status === 'found' ? result.room : null;
 }
 
+
+/** ID permanente da sala do próprio usuário (ponte 087): leitura
+ * por my_cloud_profile().room_code — room_code saiu do grant de
+ * select de profiles. Select direto só no pré-087 comprovado
+ * (RPC ausente ou resposta antiga sem o campo room_code).
+ * Null = não conferiu (recusa/rede): quem chama NÃO inventa
+ * código novo por cima do permanente sem saber. */
+async function readMyRoomCode(
+  uid: string,
+): Promise<{ room_code: string | null } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  const mine = await myCloudProfileDetail();
+  if (mine.status === 'ok' && mine.value
+      && Number(mine.value.uid) === Number(uid)
+      && 'room_code' in mine.value) {
+    return {
+      room_code: typeof mine.value.room_code === 'string' && mine.value.room_code
+        ? mine.value.room_code
+        : null,
+    };
+  }
+  if (mine.status === 'refused') return null;
+  if (mine.status === 'ok' && mine.value
+      && Number(mine.value.uid) !== Number(uid)) return null;
+  // Pré-087 comprovado: leitura direta antiga.
+  const { data, error } = await sb
+    .from('profiles')
+    .select('room_code')
+    .eq('uid', Number(uid))
+    .maybeSingle();
+  if (error) {
+    if (!columnMissing(error)) logDbError('ID permanente da sala não conferido', error);
+    return columnMissing(error) ? { room_code: null } : null;
+  }
+  const prof = data as { room_code?: string | null } | null;
+  return { room_code: prof?.room_code ? String(prof.room_code) : null };
+}
+
+/** Vincula o código numérico como ID permanente da minha sala.
+ * Pós-087 é bind_my_room_code(p_room_code) -> text (código final
+ * vinculado; se já havia um permanente, ele manda e volta aqui
+ * para o cliente adotar). Update direto em profiles.room_code só
+ * no pré-087 comprovado (RPC ausente); recusa/permission denied
+ * nunca mascara com escrita direta. Null = não vinculou. */
+async function bindMyRoomCode(
+  uid: string,
+  code: string,
+): Promise<{ bound: string } | { taken: true } | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  if (!isRpcKnownMissing('bind_my_room_code')) {
+    try {
+      const rpc = await sb.rpc('bind_my_room_code', { p_room_code: code });
+      if (!rpc.error) {
+        markRpcPresent('bind_my_room_code');
+        const bound = typeof rpc.data === 'string' && rpc.data
+          ? rpc.data
+          : code;
+        return { bound };
+      }
+      if (!rpcMissing(rpc.error)) {
+        markRpcPresent('bind_my_room_code');
+        // Código já vinculado a outro perfil/sala: colisão de
+        // verdade — quem chama sorteia outro e vincula de novo,
+        // sem criar sala com código alheio.
+        if (/já vinculado a outro perfil|já pertence à sala de outra pessoa/i.test(rpc.error.message ?? '')) {
+          return { taken: true };
+        }
+        logDbError('ID permanente da sala não vinculado', rpc.error);
+        return null;
+      }
+      markRpcMissing('bind_my_room_code');
+    } catch (e) {
+      logDbError('ID permanente da sala não vinculado', e);
+      return null;
+    }
+  }
+  // Pré-087 comprovado (bind_my_room_code ausente).
+  const { error } = await sb
+    .from('profiles')
+    .update({ room_code: code })
+    .eq('uid', Number(uid));
+  if (error) {
+    if (/duplicate|unique|23505/i.test(`${error.message ?? ''} ${error.code ?? ''}`)) {
+      return { taken: true };
+    }
+    if (!columnMissing(error)) logDbError('ID permanente da sala não vinculado', error);
+    return null;
+  }
+  return { bound: code };
+}
+
 /**
  * Cria a sala. Se o usuário já tiver uma, devolve a existente
  * (o UNIQUE(owner_uid) do banco também garante isso).
@@ -867,28 +1256,50 @@ export async function createRoom(
   try {
     const existing = await getMyRoom(profile.uid);
     if (existing) return { room: existing, existing: true };
-    // ID da sala é permanente do usuário: recriar usa o mesmo código.
+    // F7: código antigo com letras NUNCA volta como código
+    // atual nem é regravado em profiles.room_code — ele vira
+    // legacy_code da sala nova e o código atual nasce numérico.
+    let legacyCode: string | null =
+      room.legacyCode && !isNumericRoomCode(room.legacyCode)
+        ? String(room.legacyCode).toUpperCase()
+        : null;
+    if (!isNumericRoomCode(room.code)) {
+      legacyCode = legacyCode ?? String(room.code).toUpperCase();
+      const { randomRoomCode } = await import('./types');
+      room = { ...room, code: randomRoomCode() };
+    }
     try {
-      const { data: prof, error: profError } = await sb.from('profiles').select('room_code').eq('uid', Number(profile.uid)).maybeSingle();
-      if (profError && !columnMissing(profError)) {
-        logDbError('ID permanente da sala não conferido', profError);
-      } else if (prof?.room_code) {
+      const prof = await readMyRoomCode(profile.uid);
+      if (prof?.room_code && isNumericRoomCode(String(prof.room_code))) {
         room = { ...room, code: String(prof.room_code) };
-      } else if (!profError) {
-        const { error: bindError } = await sb.from('profiles').update({ room_code: room.code }).eq('uid', Number(profile.uid));
-        if (bindError && !columnMissing(bindError)) {
-          logDbError('ID permanente da sala não vinculado', bindError);
+      } else if (prof) {
+        if (prof.room_code) {
+          legacyCode = legacyCode ?? String(prof.room_code).toUpperCase();
+        }
+        // Colisão de código (já vinculado a outro perfil/sala):
+        // sorteia outro e vincula de novo — a sala nunca nasce
+        // com código permanente de outra pessoa.
+        for (let bindAttempt = 0; bindAttempt < 8; bindAttempt += 1) {
+          const bound = await bindMyRoomCode(profile.uid, room.code);
+          if (bound && 'bound' in bound && isNumericRoomCode(bound.bound)) {
+            room = { ...room, code: bound.bound };
+            break;
+          }
+          if (!bound || !('taken' in bound)) break;
+          const { randomRoomCode } = await import('./types');
+          room = { ...room, code: randomRoomCode() };
         }
       }
+      // prof null = não conferiu (recusa/rede): segue com o código
+      // local sem regravar por cima do permanente no escuro; o
+      // insert da sala e a colisão abaixo continuam valendo.
     } catch (e) {
       logDbError('ID permanente da sala não conferido', e);
     }
     let data: DbRoomRow | null = null;
     let error: { message?: string; code?: string } | null = null;
     for (let attempt = 0; attempt < 8; attempt++) {
-      const ins = await sb
-      .from('rooms')
-      .insert({
+      const payload: Record<string, unknown> = {
         owner_uid: Number(profile.uid),
         code: room.code,
         title: room.name,
@@ -897,9 +1308,16 @@ export async function createRoom(
         vibe: room.vibe ?? 'Descontraída',
         is_public: !room.isPrivate,
         cover_url: safeRoomCoverUrl(room.coverUrl) ?? null,
-      })
-      .select('*')
-      .single();
+      };
+      if (legacyCode) payload.legacy_code = legacyCode;
+      let ins = await sb.from('rooms').insert(payload).select('*').single();
+      if (ins.error && legacyCode && columnMissing(ins.error)) {
+        // Servidor pré-086 sem legacy_code: sala nasce numérica
+        // mesmo assim; o código antigo só existia local/perfil.
+        legacyCode = null;
+        delete payload.legacy_code;
+        ins = await sb.from('rooms').insert(payload).select('*').single();
+      }
       data = (ins.data as DbRoomRow | null) ?? null;
       error = ins.error;
       if (data) break;
@@ -908,8 +1326,10 @@ export async function createRoom(
       if (!/duplicate|unique|23505/i.test(msg + String(error?.code ?? ''))) break;
       const { randomRoomCode } = await import('./types');
       room = { ...room, code: randomRoomCode() };
-      await sb.from('profiles').update({ room_code: room.code })
-        .eq('uid', Number(profile.uid));
+      const bound = await bindMyRoomCode(profile.uid, room.code);
+      if (bound && 'bound' in bound && isNumericRoomCode(bound.bound)) {
+        room = { ...room, code: bound.bound };
+      }
     }
     if (error || !data) {
       // Corrida: outra aba criou a sala no meio do caminho.
@@ -2057,7 +2477,11 @@ export async function nextUid(): Promise<string | null> {
   try {
     const { data, error } = await sb.rpc('next_user_uid');
     if (error || data === null || data === undefined) return null;
-    return String(data);
+    // Sequência comum só entrega >=100000: staff/faixa morta/UID 1
+    // vindos da sequência são recusados, nunca adotados.
+    const allocated = Number(data);
+    if (!Number.isInteger(allocated) || allocated < 100000) return null;
+    return String(allocated);
   } catch {
     return null;
   }
@@ -2066,22 +2490,38 @@ export async function nextUid(): Promise<string | null> {
 /**
  * Aloca um UID no servidor. Admins usam 1–50 (Gabriel = 1, se livre ou já dele);
  * usuários comuns usam a sequência a partir de 100000. Null = sem Supabase/falha.
+ *
+ * Ponte 087: alocação é pelo register_profile (sem p_requested_uid o
+ * servidor aloca da sequência 100000 ou devolve o UID já vinculado ao
+ * e-mail confirmado da sessão; dono verificado volta como 1). A
+ * sequência direta (next_user_uid) só é reserva do servidor pré-087,
+ * quando register_profile comprovadamente não existe — com a RPC
+ * presente, sessão divergente/ausente NÃO queima UID pela sequência
+ * nem inventa UID local: devolve null e quem chama mostra o erro.
  */
 export async function allocateUidOnline(isAdmin: boolean, email: string): Promise<string | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    // Lote 6 (061/062): UID nasce no register_profile (rascunho sem
-    // acesso social até completar; dono verificado volta como 1;
-    // conta antiga do mesmo e-mail mantém o UID). next_user_uid é
-    // revogado na 062 — sem esta rota o cadastro novo morria na
-    // alocação. Sem a RPC (servidor de hoje), caminho atual abaixo.
-    if (
-      email?.trim() &&
-      !isRpcKnownMissing('register_profile') &&
-      (await sessionMatchesEmail(sb, email))
-    ) {
-      const rpc = await sb.rpc('register_profile', {});
+    const wantedEmail = email?.trim().toLowerCase() ?? '';
+    // E-mail efetivo da alocação: o informado, ou o da sessão quando
+    // o chamador não informou (login social). Sessão de OUTRA conta
+    // nunca aloca para o e-mail informado.
+    const sessionEmail = await verifiedSessionEmail();
+    const effectiveEmail = wantedEmail || sessionEmail || '';
+    const sessionProves = Boolean(
+      effectiveEmail && sessionEmail && sessionEmail === effectiveEmail,
+    );
+    if (sessionProves && !isRpcKnownMissing('register_profile')) {
+      let rpc = await sb.rpc('register_profile', {});
+      // Corrida transitória/idempotente (ponte 087): "Cadastro
+      // concorrente" e "Conta já cadastrada nesta sessão" ganham
+      // UM retry — o segundo cai no caminho existente do servidor.
+      // Sem loop: persistindo, devolve null honesto abaixo.
+      if (rpc.error && /cadastro concorrente|conta já cadastrada nesta sessão/i.test(rpc.error.message ?? '')) {
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+        rpc = await sb.rpc('register_profile', {});
+      }
       if (!rpc.error) {
         markRpcPresent('register_profile');
         const rpcRow = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
@@ -2090,11 +2530,14 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
           | undefined;
         const rpcUid = Number(rpcRow?.uid);
         if (!Number.isInteger(rpcUid) || rpcUid <= 0) return null;
+        // UID alocado válido: dono 1, staff 2–50 ou comum >=100000.
+        // Faixa morta 51–99999 nunca é adotada.
+        if (!(rpcUid >= 1 && rpcUid <= 50) && rpcUid < 100000) return null;
         // Fronteira do UID 1 (2026-12-17): dono verificado só aceita
         // o 1 (UID 1 aposentado no reset não rebaixa o dono para
         // comum em silêncio) e comum nunca recebe o 1.
         const verdict = decideServerUidChange({
-          email,
+          email: effectiveEmail,
           requestedUid: isAdmin ? '1' : String(rpcUid),
           serverUid: String(rpcUid),
         });
@@ -2108,7 +2551,7 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
         markRpcMissing('register_profile');
       } else {
         // Servidor novo recusou/rede: não inventa UID local nem cai
-        // para a sequência antiga (revogada na 062).
+        // para a sequência antiga (revogada na 062/087).
         markRpcPresent('register_profile');
         logDbError('alocação de UID recusada pelo servidor', rpc.error);
         return null;
@@ -2124,8 +2567,37 @@ export async function allocateUidOnline(isAdmin: boolean, email: string): Promis
       // sessão verificada do dono); se estiver ocupada por outro
       // e-mail, ensureProfile recusa com erro específico em vez de
       // inventar outro UID. Sem buscar e-mail de ninguém.
-      void email;
       return '1';
+    }
+    // Sem sessão que prove o e-mail: se register_profile já é
+    // conhecido neste servidor, alocar pela sequência furaria a
+    // ponte — null honesto. Sem saber ainda, a sonda sem sessão é
+    // segura (a RPC recusa sem criar nada) e só a ausência
+    // comprovada libera a sequência pré-087.
+    if (isRpcKnownPresent('register_profile')) return null;
+    if (!sessionEmail && !isRpcKnownMissing('register_profile')) {
+      const probe = await sb.rpc('register_profile', {});
+      if (!probe.error) {
+        // Sem sessão a RPC não deveria criar; se criou/devolveu,
+        // trata como presente e não usa UID sem prova de e-mail.
+        markRpcPresent('register_profile');
+        return null;
+      }
+      if (rpcMissing(probe.error)) {
+        markRpcMissing('register_profile');
+      } else {
+        markRpcPresent('register_profile');
+        logDbError('alocação de UID sem sessão verificada recusada', probe.error);
+        return null;
+      }
+    }
+    if (sessionEmail && wantedEmail && sessionEmail !== wantedEmail
+        && !isRpcKnownMissing('register_profile')) {
+      // Sessão divergente e register ainda não sondado: não dá para
+      // sondar sem alocar para a conta da sessão. Pré-087 conhecido
+      // cai na sequência abaixo; desconhecido falha honesto em vez
+      // de queimar UID que o ensureProfile recusaria depois.
+      return null;
     }
     return await nextUid();
   } catch {
@@ -2212,50 +2684,11 @@ export async function ensureProfile(
           'A conta do dono só grava como ID 1. Este aparelho tentou gravar como usuário comum; saia e entre com o botão Google para recriar/completar como UID 1.',
       };
     }
-    // Colisão de UID sem ler o e-mail gravado (migração 048 fecha a
-    // coluna email): a RPC responde só sim/não. Antes da 048 (RPC
-    // inexistente), cai para a leitura antiga. Erro desconhecido na
-    // conferência = não escreve por cima de um perfil que pode ser de
-    // outra pessoa.
-    if (input.email) {
-      const collision = await sb.rpc('profile_uid_collision', {
-        p_uid: uidNum,
-        p_email: input.email.trim().toLowerCase(),
-      });
-      if (!collision.error && collision.data === true) {
-        if (uidNum === 1) {
-          return {
-            error:
-              'O ID 1 já existe no servidor ligado a outro e-mail. Nada foi apagado nem criado como usuário comum; avise o suporte para liberar o ID 1 do dono.',
-          };
-        }
-        const fresh = await nextUid();
-        if (fresh === '1') return { error: 'O servidor tentou entregar o ID 1 para uma conta comum. Cadastro interrompido por segurança.' };
-        return { uidChanged: fresh };
-      }
-      if (collision.error && rpcMissing(collision.error)) {
-        const { data, error } = await sb
-          .from('profiles')
-          .select('email')
-          .eq('uid', uidNum)
-          .maybeSingle();
-        if (error) return null;
-        const stored = (data as { email: string | null } | null)?.email;
-        if (stored && stored.trim().toLowerCase() !== input.email.trim().toLowerCase()) {
-          if (uidNum === 1) {
-            return {
-              error:
-                'O ID 1 já existe no servidor ligado a outro e-mail. Nada foi apagado nem criado como usuário comum; avise o suporte para liberar o ID 1 do dono.',
-            };
-          }
-          const fresh = await nextUid();
-          if (fresh === '1') return { error: 'O servidor tentou entregar o ID 1 para uma conta comum. Cadastro interrompido por segurança.' };
-          return { uidChanged: fresh };
-        }
-      } else if (collision.error) {
-        return null;
-      }
-    }
+    // Colisão de UID NÃO é decidida aqui antes da ponte: com
+    // register_profile presente (087), quem decide o UID pedido
+    // (honra, aloca outro ou recusa ocupado) é o servidor, com a
+    // sessão provando o e-mail. A conferência de colisão antiga só
+    // roda no fallback direto pré-087, mais abaixo.
     // photo_removed_at (migração 020) pode ainda não existir: sem a coluna,
     // cai para a consulta antiga (só existência da linha).
     let row: {
@@ -2327,38 +2760,36 @@ export async function ensureProfile(
       // URL presente mas inválida (terceiro/svg): não grava o rastreio
       // e não apaga uma foto boa que já esteja na nuvem.
     }
-    // Lote 6 (061): cadastro/vínculo por register_profile — UID,
-    // e-mail, auth_id e created_at são do servidor (dono verificado
-    // volta como UID 1; conta antiga vincula pelo e-mail confirmado
-    // mantendo o UID). Só chama com a sessão do PRÓPRIO e-mail: sem
-    // sessão (confirmação pendente, conta local antiga) ou sem a RPC
-    // (servidor de hoje), cai no insert/update atual — transição
-    // aditiva 061→062, registrada no relatório. Recusa de regra
-    // (gênero/nascimento imutável, nome reservado, e-mail vinculado a
-    // outra sessão) NÃO cai para escrita direta: furaria a trava.
-    // Parâmetro fora da whitelist do servidor vira null (mantém o que
-    // já está na nuvem) em vez de derrubar a sincronização inteira.
+    // Ponte 087: cadastro/vínculo por register_profile com os 13
+    // parâmetros atuais + p_requested_uid (o UID que este aparelho
+    // já tem/alocou). UID, e-mail, auth_id e created_at são do
+    // servidor: dono verificado volta como UID 1, conta antiga
+    // vincula pelo e-mail confirmado mantendo o UID, UID pedido
+    // livre é honrado e UID ocupado é recusado/alocado pelo
+    // servidor — nunca insert direto por cima.
+    // A RPC é tentada sempre que há e-mail, mesmo sem sessão neste
+    // aparelho: é ela que prova se existe neste servidor. Ausente
+    // comprovada (pré-087) cai no insert/update direto de hoje;
+    // presente recusando (sessão, e-mail divergente, check, schema,
+    // UID ocupado) devolve o erro real classificado e NUNCA cai
+    // para insert direto — furaria a policy segura da ponte.
+    // Parâmetro fora da whitelist do servidor vira null (mantém o
+    // que já está na nuvem) em vez de derrubar a sincronização.
     let mainViaRpc = false;
-    if (
-      !isRpcKnownMissing('register_profile') &&
-      input.email?.trim() &&
-      (await sessionMatchesEmail(sb, input.email))
-    ) {
+    const sentToRegister = new Set<string>();
+    const normalizedGender = normalizeGender(input.gender);
+    if (!isRpcKnownMissing('register_profile') && input.email?.trim()) {
       const rpcName = input.name?.trim();
-      const rpc = await sb.rpc('register_profile', {
+      const rpcParams = {
         p_display_name:
           rpcName && rpcName.length >= 2 ? rpcName.slice(0, 20) : null,
         p_birth_date:
           input.birthDate && /^\d{4}-\d{2}-\d{2}$/.test(input.birthDate)
             ? input.birthDate
             : null,
-        p_gender:
-          input.gender &&
-          ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'].includes(
-            input.gender,
-          )
-            ? input.gender
-            : null,
+        // Gender sempre lowercase na escrita (produção anterior
+        // gravou capitalizado; a leitura normaliza).
+        p_gender: normalizedGender ?? null,
         p_country:
           input.country && COUNTRIES.includes(input.country)
             ? input.country
@@ -2389,7 +2820,24 @@ export async function ensureProfile(
             : null,
         p_avatar_color: input.avatarColor?.trim() || null,
         p_hide_age: input.hideAge ?? null,
-      });
+        p_requested_uid: uidNum,
+      };
+      if (rpcParams.p_gender) sentToRegister.add('gender');
+      if (rpcParams.p_bio !== null) sentToRegister.add('bio');
+      if (rpcParams.p_pet_id) sentToRegister.add('petId');
+      if (rpcParams.p_birth_date) sentToRegister.add('birthDate');
+      if (rpcParams.p_country) sentToRegister.add('country');
+      if (rpcParams.p_hide_age !== null) sentToRegister.add('hideAge');
+      let rpc = await sb.rpc('register_profile', rpcParams);
+      // Corrida transitória/idempotente (ponte 087): "Cadastro
+      // concorrente" é retry, não pendente permanente; "Conta já
+      // cadastrada nesta sessão" cai no caminho existente no
+      // retry. UM retry só, sem loop — persistindo, a mensagem
+      // específica classificada abaixo vai para a tela.
+      if (rpc.error && /cadastro concorrente|conta já cadastrada nesta sessão/i.test(rpc.error.message ?? '')) {
+        await new Promise((resolve) => { setTimeout(resolve, 500); });
+        rpc = await sb.rpc('register_profile', rpcParams);
+      }
       if (!rpc.error) {
         markRpcPresent('register_profile');
         const rpcRow = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
@@ -2398,11 +2846,14 @@ export async function ensureProfile(
           | undefined;
         const rpcUid = Number(rpcRow?.uid);
         if (!Number.isInteger(rpcUid) || rpcUid <= 0) return null;
+        if (!(rpcUid >= 1 && rpcUid <= 50) && rpcUid < 100000) {
+          return { error: 'O servidor devolveu um ID inválido para a conta. Cadastro interrompido por segurança; nenhum dado foi apagado.' };
+        }
         // Servidor alocou/vinculou outro UID (ex.: conta antiga do
-        // mesmo e-mail): quem chama corrige a conta local e o próximo
-        // sync completa os campos secundários. Cruzar a fronteira do
-        // UID 1 (dono rebaixado por UID 1 aposentado, ou comum
-        // promovido a 1) nunca é adotado em silêncio.
+        // mesmo e-mail, ou UID pedido ocupado): quem chama corrige
+        // a conta local e o próximo sync completa os secundários.
+        // Cruzar a fronteira do UID 1 (dono rebaixado por UID 1
+        // aposentado, ou comum promovido a 1) nunca é adotado.
         const verdict = decideServerUidChange({
           email: input.email,
           requestedUid: String(uidNum),
@@ -2412,20 +2863,86 @@ export async function ensureProfile(
         if (rpcUid !== uidNum) return { uidChanged: String(rpcUid) };
         mainViaRpc = true;
       } else if (rpcMissing(rpc.error)) {
+        // Assinatura antiga (13 parâmetros, sem p_requested_uid)
+        // também responde PGRST202, mas o hint nomeia a função que
+        // existe: register presente com schema velho NÃO libera
+        // insert direto, é erro de schema classificado.
+        const hint = `${(rpc.error as { hint?: string }).hint ?? ''} ${(rpc.error as { details?: string }).details ?? ''}`;
+        if (/register_profile/.test(hint)) {
+          markRpcPresent('register_profile');
+          logDbError('ensureProfile: register_profile recusado', rpc.error);
+          return {
+            error:
+              classifyRegistrationSyncError(rpc.error.message, rpc.error.code) ??
+              'O servidor ainda não recebeu a atualização do cadastro (ponte 087). Seu cadastro ficou guardado neste aparelho; tente concluir de novo depois da atualização — não crie outra conta.',
+          };
+        }
         markRpcMissing('register_profile');
-      } else if (!isUnverifiedSessionError(rpc.error)) {
+      } else if (/failed to fetch|network|timeout|timed out|abort|offline|load failed/i.test(rpc.error.message ?? '')) {
+        // Rede no meio: não prova presença nem ausência e a
+        // requisição pode ter pousado — nada de insert direto
+        // duplicando; o próximo sync confere pelo mesmo UID.
+        logDbError('ensureProfile: register_profile sem resposta', rpc.error);
+        return null;
+      } else {
         markRpcPresent('register_profile');
-        console.error(
-          'ensureProfile: register_profile recusado',
-          rpc.error.message,
-        );
-        // Recusa de regra com mensagem específica para a tela
-        // (aposentado, vinculado, nome reservado...), não null mudo.
+        logDbError('ensureProfile: register_profile recusado', rpc.error);
+        // Erro real classificado (schema/check/sessão/e-mail
+        // divergente/UID ocupado), nunca null mudo nem "sem conexão".
         return {
           error:
-            classifyRegistrationSyncError(rpc.error.message) ??
+            classifyRegistrationSyncError(rpc.error.message, rpc.error.code) ??
             'O servidor recusou concluir o cadastro agora. Confira os dados e tente de novo; nenhum dado foi apagado.',
         };
+      }
+    }
+    if (!mainViaRpc && !input.email?.trim() && !isRpcKnownMissing('register_profile')) {
+      // Sem e-mail não há como provar a conta para a ponte nem
+      // sondar a RPC: insert/update direto (email/is_admin/xp/
+      // level, fora dos grants 087) só no pré-087 COMPROVADO
+      // (register_profile ausente conhecido). Presente ou ainda
+      // não sondado: erro específico, pendente preservado.
+      return {
+        error:
+          'Sua sessão ainda não está verificada/vinculada para concluir o cadastro. Entre de novo com a sua conta e tente outra vez; nenhum dado foi apagado.',
+      };
+    }
+    if (!mainViaRpc && input.email?.trim()) {
+      // Fallback direto só com a colisão canônica confirmada sem
+      // colisão; sem a 087 no servidor, nada de insert direto.
+      // Colisão só na forma canônica (p_uid, p_email) da 087, na
+      // mesma sessão da ponte: a legada (p_uid) é oráculo de UID
+      // alheio e o select direto de e-mail é a brecha — nenhum dos
+      // dois é fallback. PGRST202 = servidor ainda sem a 087:
+      // cadastro guardado neste aparelho, erro específico.
+      const collision = await sb.rpc('profile_uid_collision', {
+        p_uid: uidNum,
+        p_email: input.email.trim().toLowerCase(),
+      });
+      if (collision.error && rpcSignatureMissing(collision.error)) {
+        return {
+          error:
+            'O servidor ainda não recebeu a atualização do cadastro (ponte 087). Seu cadastro ficou guardado neste aparelho; tente concluir de novo depois da atualização — não crie outra conta.',
+        };
+      }
+      let collides = !collision.error && collision.data === true;
+      if (collision.error) {
+        const specific = classifyRegistrationSyncError(
+          collision.error.message,
+          collision.error.code,
+        );
+        return specific ? { error: specific } : null;
+      }
+      if (collides) {
+        if (uidNum === 1) {
+          return {
+            error:
+              'O ID 1 já existe no servidor ligado a outro e-mail. Nada foi apagado nem criado como usuário comum; avise o suporte para liberar o ID 1 do dono.',
+          };
+        }
+        const fresh = await nextUid();
+        if (!fresh || Number(fresh) < 100000) return { error: 'O servidor tentou entregar um ID inválido para uma conta comum. Cadastro interrompido por segurança.' };
+        return { uidChanged: fresh };
       }
     }
     if (mainViaRpc) {
@@ -2440,8 +2957,10 @@ export async function ensureProfile(
         // Erro ou 0 linhas (RLS barrou sem erro): falha de verdade,
         // nunca { uidChanged: null } fingindo que sincronizou.
         if (error || !data || data.length === 0) {
-          if (error) console.error('ensureProfile: update do perfil recusado', error.message);
-          const specific = error ? classifyRegistrationSyncError(error.message) : null;
+          if (error) logDbError('ensureProfile: update do perfil recusado', error);
+          const specific = error
+            ? classifyRegistrationSyncError(error.message, error.code)
+            : 'Sua sessão ainda não está verificada/vinculada para concluir o cadastro. Entre de novo com a sua conta e tente outra vez; nenhum dado foi apagado.';
           return specific ? { error: specific } : null;
         }
       }
@@ -2450,13 +2969,14 @@ export async function ensureProfile(
         .from('profiles')
         .insert({
           uid: uidNum,
-          // coins fora do insert: coluna fechada ao cliente (048 tirou
-          // do SELECT; PostgREST responde schema cache) e o DEFAULT
-          // 1000 do schema já nasce certo. Ouro de verdade é servidor.
+          // coins fora do insert: produção anterior nem tem a coluna
+          // e o cliente nunca manda coins (schema cache/ouro do
+          // servidor). Gender já nasce lowercase na mesma gravação.
           xp: 0,
           level: 1,
           // Linha nova de staff já nasce admin pela faixa do UID.
           is_admin: uidNum >= 1 && uidNum <= 50,
+          ...(normalizedGender ? { gender: normalizedGender } : {}),
           ...fields,
         })
         .select('uid');
@@ -2464,8 +2984,10 @@ export async function ensureProfile(
       // migração 038) não some mais em silêncio nem finge sucesso:
       // recusa de regra conhecida vira erro específico para a tela.
       if (error || !data || data.length === 0) {
-        if (error) console.error('ensureProfile: insert do perfil recusado', error.message);
-        const specific = error ? classifyRegistrationSyncError(error.message) : null;
+        if (error) logDbError('ensureProfile: insert do perfil recusado', error);
+        const specific = error
+          ? classifyRegistrationSyncError(error.message, error.code)
+          : 'Sua sessão ainda não está verificada/vinculada para concluir o cadastro. Entre de novo com a sua conta e tente outra vez; nenhum dado foi apagado.';
         return specific ? { error: specific } : null;
       }
     }
@@ -2474,18 +2996,23 @@ export async function ensureProfile(
     // falha de verdade e o retorno final vira null (o perfil local
     // continua valendo e o próximo sync tenta de novo).
     let secondaryFailed = false;
+    let secondaryError: string | null = null;
     const noteSecondary = (label: string, error: unknown, data?: unknown[] | null) => {
       if (error && columnMissing(error)) return;
       if (!error && data && data.length > 0) return;
       if (error) {
-        console.error(`ensureProfile: update de ${label} recusado`, (error as { message?: string }).message);
+        logDbError(`ensureProfile: update de ${label} recusado`, error);
+        const e = error as { message?: string; code?: string };
+        secondaryError ??= classifyRegistrationSyncError(e.message, e.code);
       }
       secondaryFailed = true;
     };
-    // Gênero em chamada separada (coluna gender, migração 003_block.sql).
-    if (input.gender) {
+    // Gênero em chamada separada, sempre lowercase. Via register ele
+    // já foi gravado pela RPC: repetir direto pode bater na trava
+    // de imutabilidade do trigger, então só o fallback direto grava.
+    if (normalizedGender && !sentToRegister.has('gender')) {
       try {
-        const { data, error } = await sb.from('profiles').update({ gender: input.gender }).eq('uid', uidNum).select('uid');
+        const { data, error } = await sb.from('profiles').update({ gender: normalizedGender }).eq('uid', uidNum).select('uid');
         noteSecondary('gênero', error, data);
       } catch {
         secondaryFailed = true;
@@ -2516,7 +3043,7 @@ export async function ensureProfile(
           extraFields.cover_photos = safeCovers;
         }
       }
-      if (input.bio !== undefined) extraFields.bio = input.bio;
+      if (input.bio !== undefined && !sentToRegister.has('bio')) extraFields.bio = input.bio;
       if (input.tags !== undefined) extraFields.tags = input.tags;
       if (Object.keys(extraFields).length > 0) {
         const { data, error } = await sb.from('profiles').update(extraFields).eq('uid', uidNum).select('uid');
@@ -2529,10 +3056,10 @@ export async function ensureProfile(
     // chamador trouxe o dado: undefined não apaga a nuvem.
     try {
       const reg: Record<string, unknown> = {};
-      if (input.petId !== undefined) reg.pet_id = input.petId;
-      if (input.birthDate !== undefined) reg.birth_date = input.birthDate;
-      if (input.country !== undefined) reg.country = input.country;
-      if (input.hideAge !== undefined) reg.hide_age = input.hideAge;
+      if (input.petId !== undefined && !sentToRegister.has('petId')) reg.pet_id = input.petId;
+      if (input.birthDate !== undefined && !sentToRegister.has('birthDate')) reg.birth_date = input.birthDate;
+      if (input.country !== undefined && !sentToRegister.has('country')) reg.country = input.country;
+      if (input.hideAge !== undefined && !sentToRegister.has('hideAge')) reg.hide_age = input.hideAge;
       if (Object.keys(reg).length > 0) {
         const { data, error } = await sb.from('profiles').update(reg).eq('uid', uidNum).select('uid');
         noteSecondary('pet/nascimento/país', error, data);
@@ -2568,6 +3095,7 @@ export async function ensureProfile(
         secondaryFailed = true;
       }
     }
+    if (secondaryError) return { error: secondaryError };
     return secondaryFailed ? null : { uidChanged: null };
   } catch {
     return null;
@@ -2702,7 +3230,7 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       color: str(row.avatar_color),
       avatarUrl: safeImageUrl(row.avatar_url as string | null),
       provider: str(row.provider),
-      gender: VALID_GENDERS.includes((row.gender ?? '') as Gender) ? (row.gender as Gender) : undefined,
+      gender: cloudGender(row.gender as string | null | undefined),
       age: typeof row.age === 'number' ? row.age : undefined,
       birthDate: str(row.birth_date),
       country: str(row.country),
@@ -2741,12 +3269,17 @@ export async function listAllUids(): Promise<string[]> {
   }
 }
 
-''/** Sincroniza XP/nível do perfil (chamado quando mudam no app).
+/** Sincroniza XP/nível do perfil (chamado quando mudam no app).
  * Ouro NÃO sobe daqui: saldo de ouro é do servidor (054/055) e a
  * coluna legada `coins` está fechada ao cliente — mandar coins no
  * update/insert derruba a chamada com erro de schema cache do
  * PostgREST (conta Trem, 2026-12-17). O parâmetro gold fica só para
- * validação/compatibilidade da chamada. */
+ * validação/compatibilidade da chamada.
+ * Ponte 087: xp/level saem do grant de update de profiles; quem
+ * grava é sync_my_xp(p_xp) -> (uid, xp, level), do próprio dono
+ * da sessão. Update direto só no pré-087 comprovado (RPC
+ * ausente); permission denied/recusa nunca é mascarado com
+ * escrita direta nem vira sucesso fingido. */
 export async function syncGoldXp(
   uid: string,
   gold: number,
@@ -2768,7 +3301,54 @@ export async function syncGoldXp(
     console.warn('[Fallou] syncGoldXp recusado: ouro/XP inválido');
     return false;
   }
+  // sync_my_xp grava o XP da SESSÃO: declarar outro UID não pode
+  // colar o XP dele na conta aberta neste aparelho.
+  const actor = sessionActorUid();
+  if (actor && actor !== String(uid)) {
+    logDbError('ouro/XP não sincronizados', 'uid divergente da sessão');
+    return false;
+  }
   try {
+    if (!isRpcKnownMissing('sync_my_xp')) {
+      // sync_my_xp é monotônico com salto máximo por chamada:
+      // adota o XP que ficou gravado e, se o local ainda estiver
+      // acima, sincroniza de novo (teto de voltas por chamada; o
+      // próximo sync continua de onde parou, sem perder XP).
+      let stored = -1;
+      for (let attempt = 0; attempt < 25; attempt += 1) {
+        const rpc = await sb.rpc('sync_my_xp', { p_xp: xp });
+        if (rpc.error) {
+          if (!rpcMissing(rpc.error)) {
+            markRpcPresent('sync_my_xp');
+            logDbError('ouro/XP não sincronizados', rpc.error);
+            return false;
+          }
+          markRpcMissing('sync_my_xp');
+          break;
+        }
+        markRpcPresent('sync_my_xp');
+        const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as
+          | { uid?: unknown; xp?: unknown; level?: unknown }
+          | null
+          | undefined;
+        // Confirmação do servidor: linha do próprio UID com o XP
+        // gravado. Resposta vazia/divergente não é sucesso.
+        if (!row || Number(row.uid) !== Number(uid)
+            || typeof row.xp !== 'number' || !Number.isFinite(row.xp)) {
+          logDbError('ouro/XP não sincronizados', 'sync_my_xp sem confirmação');
+          return false;
+        }
+        if (row.xp >= xp) return true;
+        if (row.xp <= stored) break;
+        stored = row.xp;
+      }
+      if (isRpcKnownPresent('sync_my_xp')) {
+        // Progresso parcial confirmado; falta XP local acima do
+        // salto permitido — próximo sync continua, sem fingir.
+        return false;
+      }
+    }
+    // Pré-087 comprovado (sync_my_xp ausente): update direto antigo.
     const { error } = await sb
       .from('profiles')
       // coins fora do update: coluna fechada ao cliente (schema cache
@@ -2886,9 +3466,11 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     // valor seguro que foi realmente gravado.
     const safeAvatarUrl = safeImageUrl(profile.avatarUrl) ?? null;
     const safeCovers = profile.coverPhotos !== undefined ? safeCoverPhotos(profile.coverPhotos) : undefined;
-    // Linha ainda inexistente (Google que só agora completou o cadastro:
-    // a linha não é criada antes, para não aparecer incompleto para os
-    // outros): cria agora, com e-mail/provedor do próprio perfil.
+    // Linha ainda inexistente (Google que só agora completou o
+    // cadastro): quem cria é o ensureProfile — register_profile da
+    // ponte 087 com p_requested_uid quando a RPC existe, insert
+    // direto só no servidor pré-087 comprovado. Salvar perfil nunca
+    // faz insert direto próprio furando a ponte.
     try {
       const { data: existing, error: existingError } = await sb
         .from('profiles')
@@ -2897,32 +3479,58 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
         .maybeSingle();
       if (existingError) {
         logDbError('existência do perfil não conferida', existingError);
-        return { ok: false, error: existingError.message };
+        return {
+          ok: false,
+          error:
+            classifyRegistrationSyncError(existingError.message, existingError.code) ??
+            'Não consegui conferir seu perfil na nuvem agora. Confira a conexão e tente salvar de novo.',
+        };
       }
       if (!existing) {
-        const { error: insertError } = await sb.from('profiles').insert({
-          uid: Number(profile.uid),
-          // coins fora do insert: coluna fechada ao cliente (048 tirou
-          // do SELECT; PostgREST responde schema cache) e o DEFAULT
-          // 1000 do schema já nasce certo. Ouro de verdade é servidor.
-          xp: profile.xp ?? 0,
-          level: 1,
-          email: profile.email?.trim().toLowerCase() || null,
+        const ensured = await ensureProfile({
+          uid: profile.uid,
+          email: profile.email ?? '',
           provider: profile.provider,
-          display_name: profile.name,
-          avatar_color: profile.color,
-          avatar_url: photoWriteBlocked ? null : safeAvatarUrl,
-          is_admin: profile.isAdmin ?? false,
+          name: profile.name,
+          avatarColor: profile.color,
+          avatarUrl: photoWriteBlocked ? undefined : (safeAvatarUrl ?? undefined),
+          ageRange: profile.ageRange,
+          age: profile.age ?? ageFromBirthDate(profile.birthDate) ?? undefined,
+          interests: profile.interests,
+          language: profile.language,
+          vibe: profile.vibe,
+          gender: normalizeGender(profile.gender),
+          isAdmin: profile.isAdmin,
+          coverPhotos: photoWriteBlocked ? undefined : profile.coverPhotos,
+          bio: profile.bio,
+          tags: profile.tags,
+          petId: profile.petId,
+          birthDate: profile.birthDate,
+          country: profile.country,
+          hideAge: profile.hideAge,
+          frameId: profile.frameId,
+          bubbleId: profile.bubbleId,
         });
-        if (insertError) {
+        if (!ensured) {
           return {
             ok: false,
-            error:
-              classifyRegistrationSyncError(insertError.message) ?? insertError.message,
+            error: 'Não consegui criar seu perfil na nuvem agora. Confira a conexão e tente salvar de novo; nenhum dado foi apagado.',
+          };
+        }
+        if ('error' in ensured) return { ok: false, error: ensured.error };
+        if (ensured.uidChanged && ensured.uidChanged !== profile.uid) {
+          return {
+            ok: false,
+            error: 'Seu ID foi corrigido no servidor. Feche e abra o app para continuar com o ID certo.',
           };
         }
       }
-    } catch { /* segue para os updates abaixo */ }
+    } catch {
+      return {
+        ok: false,
+        error: 'Não consegui conferir seu perfil na nuvem agora. Confira a conexão e tente salvar de novo.',
+      };
+    }
     // Núcleo (nome/cor/FOTO) em update próprio, ANTES dos campos
     // opcionais: antes tudo ia num update só e qualquer coluna
     // opcional recusada derrubava junto a foto nova. avatar_url é
@@ -2939,7 +3547,9 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     if (coreError) {
       return {
         ok: false,
-        error: classifyRegistrationSyncError(coreError.message) ?? coreError.message,
+        error:
+          classifyRegistrationSyncError(coreError.message, coreError.code) ??
+          'Não consegui salvar seu perfil na nuvem agora. Confira a conexão e tente de novo.',
       };
     }
     // Confirma lendo de volta: update barrado pela RLS (conta vinculada
@@ -2989,19 +3599,21 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       removalActive &&
       removalApplied &&
       (safeAvatarUrl || (safeCovers && safeCovers.length > 0))
+      // photo_removed_at/by fora do grant de update pós-087: quem
+      // limpa a lápide ao ver foto nova é o banco (051/087).
+      // Update direto só no pré-087 comprovado.
+      && isRpcKnownMissing('register_profile')
     ) {
-      // Foto nova depois da remoção: tenta limpar a lápide. Antes da
-      // migração 051 a trava de colunas da staff recusa este update
-      // (fica a lápide, mas a foto nova na nuvem já desativa a trava);
-      // com a 051, o próprio banco limpa ao ver foto diferente.
       await optional('limpeza da remoção de foto', {
         photo_removed_at: null,
         photo_removed_by: null,
       });
     }
-    // Gênero separado e best-effort (coluna pode ainda não existir — vai na migração 003_block.sql).
-    if (profile.gender) {
-      await optional('gênero', { gender: profile.gender });
+    // Gênero separado e best-effort, sempre lowercase na escrita
+    // (leitura aceita o capitalizado da produção anterior).
+    const normalizedGender = normalizeGender(profile.gender);
+    if (normalizedGender) {
+      await optional('gênero', { gender: normalizedGender });
     }
     // Idade separada e best-effort (coluna age, migração 008).
     // Sem age local, deriva da data de nascimento: sem idade na nuvem
@@ -3011,8 +3623,11 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
       await optional('idade', { age: syncAge });
     }
     // TAG escolhida separada e best-effort (coluna display_tag, migração 016).
-    // Sem a coluna, a TAG escolhida só vale neste aparelho até a migração.
-    if (profile.displayTag !== undefined) {
+    // display_tag é legível pós-087 mas fora do grant de update e
+    // sem RPC própria: escrita direta só no pré-087 comprovado;
+    // pós-087 a TAG escolhida vale neste aparelho (sem permission
+    // denied em loop a cada salvar).
+    if (profile.displayTag !== undefined && isRpcKnownMissing('register_profile')) {
       await optional('TAG', { display_tag: profile.displayTag ?? null });
     }
     // Capa/assinatura/tags separadas e best-effort (migração 010).
@@ -3248,18 +3863,43 @@ export interface CloudContact {
 
 const VALID_GENDERS: Gender[] = ['masculino', 'feminino', 'outro', 'prefiro-nao-dizer'];
 
+/** Gender da nuvem no formato do cliente: produção anterior gravou
+ * capitalizado ('Masculino'); escrita nova é sempre lowercase. */
+function cloudGender(value: string | null | undefined): Gender | undefined {
+  const gender = normalizeGender(value);
+  return gender && VALID_GENDERS.includes(gender) ? gender : undefined;
+}
+
 // Sem email e sem birth_date: o cliente não busca dado sensível de
 // terceiros. provider basta para saber se a conta tem e-mail.
+// Ponte 087: contatos/Planeta só pedem colunas do grant seguro —
+// nada de age crua, photo_removed_by, ban/panel by/reason,
+// room_code ou auth_id. panel_revoked_at (seguro) fica; quem/motivo
+// vêm de my_cloud_profile (próprio) ou panel_profile_details
+// (staff), nunca desta lista pública.
+// Ponte 087: presença real é `last_seen_at` (dump 2026-12-18),
+// lida direto, e registration_complete diz no servidor quem
+// completou o cadastro. Ordem real primeiro: canônica
+// (last_seen_at + registration_complete), real pré-087
+// (last_seen_at sem registration_complete) e só depois as
+// variantes de alias last_seen da premissa antiga —
+// runProfileQuery só cai de variante em erro de coluna ausente.
 const PROFILE_COLUMNS =
-  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,banned_at,banned_until,photo_removed_at,panel_revoked_at,panel_revoked_by,panel_revoked_reason';
+  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,registration_complete,banned_at,banned_until,photo_removed_at,panel_revoked_at';
+const PROFILE_COLUMNS_REAL_PRE087 =
+  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at,banned_at,banned_until,photo_removed_at,panel_revoked_at';
+const PROFILE_COLUMNS_PRE087 =
+  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at:last_seen,registration_complete,banned_at,banned_until,photo_removed_at,panel_revoked_at';
+const PROFILE_COLUMNS_LEGACY =
+  'uid,provider,display_name,avatar_color,avatar_url,xp,gender,language,interests,vibe,created_at,cover_photos,bio,tags,is_admin,equipped_frame,equipped_bubble,display_tag,last_seen_at:last_seen,banned_at,banned_until,photo_removed_at,panel_revoked_at';
 
 function toCloudContact(row: DbProfileRow): CloudContact {
-  const gender = VALID_GENDERS.includes((row.gender ?? '') as Gender)
-    ? (row.gender as Gender)
-    : undefined;
+  const gender = cloudGender(row.gender);
+  const lastSeen = profileLastSeenAt(row);
+  const contactName = safeDisplayName(row.display_name, String(row.uid), 20);
   return {
     uid: String(row.uid),
-    name: safeDisplayName(row.display_name, String(row.uid), 20),
+    name: contactName,
     color: safeColor(row.avatar_color, AVATAR_COLORS[Math.abs(row.uid) % AVATAR_COLORS.length]),
     avatarUrl: safeImageUrl(row.avatar_url),
     hasEmail: row.provider === 'email' || row.provider === 'google' ? true : undefined,
@@ -3284,7 +3924,15 @@ function toCloudContact(row: DbProfileRow): CloudContact {
     frameId: sanitizeFrameForUid(row.uid, row.equipped_frame, { petId: row.pet_id ?? undefined }),
     bubbleId: row.equipped_bubble && findAccessory('bubble', row.equipped_bubble) ? row.equipped_bubble : undefined,
     displayTag: row.uid === 1 ? (row.display_tag ?? undefined) : undefined,
-    lastSeenAt: row.last_seen_at ? Date.parse(row.last_seen_at) || undefined : undefined,
+    // registration_complete do servidor manda quando existe; sem a
+    // coluna (pré-087) fica undefined e a completude derivada vale.
+    profileComplete:
+      row.uid >= 1 && row.uid <= 50
+        ? contactName.trim().length >= 2 && contactName !== `UID ${row.uid}`
+        : typeof row.registration_complete === 'boolean'
+          ? row.registration_complete
+          : undefined,
+    lastSeenAt: lastSeen ? Date.parse(lastSeen) || undefined : undefined,
     panelRevokedAt: row.panel_revoked_at
       ? Date.parse(row.panel_revoked_at) || undefined
       : undefined,
@@ -3338,30 +3986,33 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
   try {
     const ids = [...new Set(contacts.map((c) => Number(c.uid)).filter(Number.isFinite))];
     if (ids.length === 0) return contacts;
-    // Pet + visual vestido do Estúdio (migração 040). Se as colunas novas
-    // ainda não existirem, cai para a consulta antiga (só pet_id).
-    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; age?: number | null; hide_age?: boolean | null; terms_accepted_at?: string | null };
+    // Pet + visual vestido do Estúdio (migração 040) + selo Fallou
+    // Star (042): só colunas do grant seguro 087. Idade NÃO vem
+    // daqui (age crua fora do grant): vem de profiles_public.
+    // age_years abaixo, com hide_age respeitado. Variante menor só
+    // em erro de coluna ausente — permission denied não entra em
+    // loop de variantes.
+    type PetRow = { uid: number; pet_id?: string | null; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; hide_age?: boolean | null; terms_accepted_at?: string | null };
     let rows: PetRow[] | null = null;
-    // Selo Fallou Star (042) junto: quem ganhou o último baú mostra a
-    // medalha para os outros, não só na própria aba Eu.
-    const withStar = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display,fallou_star_until,age,hide_age,terms_accepted_at').in('uid', ids);
-    if (!withStar.error && withStar.data) rows = withStar.data as PetRow[];
-    else {
-      const full = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura,pet_display').in('uid', ids);
-      if (!full.error && full.data) rows = full.data as PetRow[];
-      else {
-        const mid = await sb.from('profiles').select('uid,pet_id,pet_equipped,pet_aura').in('uid', ids);
-        if (!mid.error && mid.data) rows = mid.data as PetRow[];
-        else {
-          const basic = await sb.from('profiles').select('uid,pet_id').in('uid', ids);
-          if (!basic.error && basic.data) rows = basic.data as PetRow[];
-          else if (basic.error && !columnMissing(basic.error)) {
-            logDbError('pet/estrela dos contatos não carregaram', basic.error);
-          }
-        }
+    const variants = [
+      'uid,pet_id,pet_equipped,pet_aura,pet_display,fallou_star_until,hide_age,terms_accepted_at',
+      'uid,pet_id,pet_equipped,pet_aura,pet_display',
+      'uid,pet_id,pet_equipped,pet_aura',
+      'uid,pet_id',
+    ];
+    for (const columns of variants) {
+      const res = await sb.from('profiles').select(columns).in('uid', ids);
+      if (!res.error && res.data) {
+        rows = res.data as unknown as PetRow[];
+        break;
+      }
+      if (res.error && !columnMissing(res.error)) {
+        logDbError('pet/estrela dos contatos não carregaram', res.error);
+        break;
       }
     }
     if (!rows) return contacts;
+    const ages = await publicAgeYears(ids);
     for (const row of rows) {
       const c = contacts.find((x) => Number(x.uid) === row.uid);
       if (!c) continue;
@@ -3371,12 +4022,19 @@ async function attachPetIds(contacts: CloudContact[]): Promise<CloudContact[]> {
       if (row.pet_display && VALID_PET_DISPLAY_IDS.has(row.pet_display)) c.petDisplayId = row.pet_display;
       const starUntil = row.fallou_star_until ? Date.parse(row.fallou_star_until) || 0 : 0;
       if (starUntil > Date.now()) c.starUntil = starUntil;
-      // Completude do cadastro (sem birth_date de terceiros: a coluna
-      // age basta; idade só é exposta se a pessoa não ocultou).
+      // Idade pronta da view pública, só se a pessoa não ocultou
+      // (hide_age da linha segura E da view conferidos).
       c.hideAge = row.hide_age === true;
-      if (typeof row.age === 'number' && !c.hideAge) c.age = row.age;
+      const ageYears = ages.get(row.uid);
+      if (!c.hideAge && typeof ageYears === 'number') c.age = ageYears;
+      else if (c.hideAge) c.age = undefined;
       c.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
-      c.profileComplete = isCompleteCloudProfile(c, typeof row.age === 'number' ? row.age : undefined);
+      // registration_complete (087) é a autoridade para usuário
+      // comum; staff 1–50 nunca some por campo antigo faltando.
+      const staffUid = Number(c.uid) >= 1 && Number(c.uid) <= 50;
+      c.profileComplete = staffUid || c.profileComplete === undefined
+        ? isCompleteCloudProfile(c, typeof ageYears === 'number' ? ageYears : undefined)
+        : c.profileComplete;
     }
   } catch (e) {
     logDbError('pet/estrela dos contatos não carregaram', e);
@@ -3397,10 +4055,23 @@ export async function touchPresenceOnCloud(uid: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) return;
   try {
-    const { error } = await sb
-      .from('profiles')
-      .update({ last_seen_at: new Date().toISOString() })
-      .eq('uid', Number(uid));
+    const now = new Date().toISOString();
+    // Produção real/087: a coluna é last_seen_at, gravada
+    // primeiro. Servidor da premissa antiga: last_seen. Só cai de
+    // coluna em erro de coluna ausente; recusa de policy/sessão é
+    // registrada, não disfarçada de sucesso.
+    const legacyFirst = profileColumnsVariantIndex >= 2;
+    const first = legacyFirst
+      ? await sb.from('profiles').update({ last_seen: now }).eq('uid', Number(uid))
+      : await sb.from('profiles').update({ last_seen_at: now }).eq('uid', Number(uid));
+    if (!first.error) return;
+    if (!columnMissing(first.error)) {
+      logDbError('presença não atualizada', first.error);
+      return;
+    }
+    const { error } = legacyFirst
+      ? await sb.from('profiles').update({ last_seen_at: now }).eq('uid', Number(uid))
+      : await sb.from('profiles').update({ last_seen: now }).eq('uid', Number(uid));
     if (error && !columnMissing(error)) logDbError('presença não atualizada', error);
   } catch (e) {
     logDbError('presença não atualizada', e);
@@ -3418,12 +4089,13 @@ export async function getPresenceOnCloud(uids: number[]): Promise<Map<number, nu
   const sb = getSupabase();
   if (!sb || uids.length === 0) return map;
   try {
-    const { data, error } = await sb.from('profiles').select('uid,last_seen_at').in('uid', uids);
+    const { data, error } = await selectPresenceRows(sb, 'uid,last_seen_at', uids);
     if (error) logDbError('presença não carregou', error);
     const now = Date.now();
-    for (const r of (data ?? []) as { uid: number; last_seen_at: string | null }[]) {
-      if (r.last_seen_at) {
-        const at = Date.parse(r.last_seen_at);
+    for (const r of data ?? []) {
+      const seen = profileLastSeenAt(r);
+      if (seen) {
+        const at = Date.parse(seen);
         // Futuro além do relógio tolerado não entra como "online agora".
         if (at && at - now <= 60_000) map.set(r.uid, Math.min(at, now));
       }
@@ -3446,7 +4118,9 @@ async function contactsByUids(uids: number[]): Promise<Map<number, CloudContact>
   const sb = getSupabase();
   if (!sb || uids.length === 0) return map;
   try {
-    const { data, error } = await sb.from('profiles').select(PROFILE_COLUMNS).in('uid', uids);
+    const { data, error } = await runProfileQuery<DbProfileRow[]>((variant) =>
+      sb.from('profiles').select(variant.columns).in('uid', uids),
+    );
     if (error) logDbError('contatos não carregaram', error);
     const contacts = ((data ?? []) as DbProfileRow[]).map(toCloudContact);
     await attachPetIds(contacts);
@@ -4045,13 +4719,16 @@ export async function searchProfilesOnCloud(
       const rpc = await sb.rpc('people_search', { p_query: q });
       if (!rpc.error && Array.isArray(rpc.data)) {
         markRpcPresent('people_search');
-        return (rpc.data as DbProfileRow[]).map((r) => ({
+        // attachPetIds completa pet/visual e a idade pública
+        // (profiles_public.age_years, hide_age respeitado) sem
+        // pedir age crua de profiles.
+        return attachPetIds((rpc.data as DbProfileRow[]).map((r) => ({
           ...toCloudContact(r),
           petId:
             r.pet_id && VALID_PET_IDS.has(r.pet_id) ? r.pet_id : undefined,
           country: r.country ?? undefined,
           profileComplete: true,
-        }));
+        })));
       }
       if (rpc.error && rpcMissing(rpc.error)) {
         markRpcMissing('people_search');
@@ -4065,14 +4742,16 @@ export async function searchProfilesOnCloud(
       }
     }
     const numeric = /^\d+$/.test(q);
-    let req = sb.from('profiles').select(PROFILE_COLUMNS)
-      .order('created_at', { ascending: false }).limit(50);
-    if (q) {
-      req = numeric
-        ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
-        : req.ilike('display_name', `%${q}%`);
-    }
-    const { data, error } = await req;
+    const { data, error } = await runProfileQuery<DbProfileRow[]>((variant) => {
+      let req = sb.from('profiles').select(variant.columns)
+        .order('created_at', { ascending: false }).limit(50);
+      if (q) {
+        req = numeric
+          ? req.or(`uid.eq.${Number(q)},display_name.ilike.%${q}%`)
+          : req.ilike('display_name', `%${q}%`);
+      }
+      return req;
+    });
     if (error) { logDbError('busca de usuários falhou', error); return null; }
     if (!data) return null;
     const mapped = (data as DbProfileRow[]).map(toCloudContact);
@@ -4179,7 +4858,7 @@ function mapAccountLinkDiagnosis(raw: unknown): AccountLinkDiagnosis | null {
       text(r.explanation) ??
       'Estado de vínculo não conclusivo. Nada foi alterado.',
     createdAt: time(r.created_at),
-    lastSeenAt: time(r.last_seen_at),
+    lastSeenAt: time(r.last_seen_at ?? r.last_seen),
     banned: r.banned === true,
     panelRevoked: r.panel_revoked === true,
     actorUid: typeof r.actor_uid === 'number' ? String(r.actor_uid) : undefined,
@@ -4309,6 +4988,107 @@ export async function repairAccountLink(input: {
   }
 }
 
+export interface UidResetPreview {
+  oldUid: string;
+  newUidCandidate?: string;
+  displayName?: string;
+  eligible: boolean;
+  referenceCount: number;
+  explanation: string;
+}
+export interface UidResetDone {
+  oldUid: string;
+  newUid: string;
+  displayName?: string;
+  referencesMoved: number;
+  explanation: string;
+}
+type UidResetPreviewResult =
+  | { ok: true; preview: UidResetPreview }
+  | { ok: false; error: string; needsGoogle?: boolean };
+type UidResetResult =
+  | { ok: true; reset: UidResetDone }
+  | { ok: false; error: string; needsGoogle?: boolean };
+
+function mapUidReset(raw: unknown): Record<string, unknown> | null {
+  return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+}
+
+/** Prévia do reset de UID antigo: só UID 1, servidor confere dono. */
+export async function previewUidReset(targetUid: string, byUid: string): Promise<UidResetPreviewResult> {
+  if (byUid !== '1') return { ok: false, error: 'Reset de UID é só do UID 1. Nada foi alterado.' };
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada do dono: entre com o Google para resetar o UID.' };
+  }
+  try {
+    const rpc = await sb.rpc('admin_uid_reset_preview', { p_uid: Number(targetUid) });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) return { ok: false, error: 'O reset de UID ainda não está ativo no servidor. Nada foi alterado.' };
+      const msg = rpc.error.message ?? '';
+      return { ok: false, needsGoogle: /sessão verificada|permission denied|dono confirmado/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui prever o reset de UID agora. Nada foi alterado.') };
+    }
+    const r = mapUidReset(rpc.data);
+    if (!r || typeof r.old_uid !== 'number') return { ok: false, error: 'Prévia veio incompleta do servidor. Nada foi alterado.' };
+    return { ok: true, preview: {
+      oldUid: String(r.old_uid),
+      newUidCandidate: typeof r.new_uid_candidate === 'number' ? String(r.new_uid_candidate) : undefined,
+      displayName: typeof r.display_name === 'string' ? r.display_name : undefined,
+      eligible: r.eligible === true,
+      referenceCount: typeof r.reference_count === 'number' ? r.reference_count : 0,
+      explanation: typeof r.explanation === 'string' ? r.explanation : 'Prévia do reset de UID.',
+    } };
+  } catch {
+    return { ok: false, error: 'Não consegui prever o reset de UID (sem rede?). Nada foi alterado.' };
+  }
+}
+
+/**
+ * Reseta UID antigo errado para o próximo 100000+ migrando todas as
+ * referências no servidor, sem deletar a conta. Só UID 1 dono
+ * confirmado, confirmação digitando o UID antigo e motivo.
+ */
+export async function resetOldUid(input: {
+  targetUid: string; byUid: string; reason: string; confirmUid: string;
+}): Promise<UidResetResult> {
+  if (input.byUid !== '1') return { ok: false, error: 'Reset de UID é só do UID 1. Nada foi alterado.' };
+  if (Number(input.targetUid) < 10000000) return { ok: false, error: 'Só UID antigo (10000000 ou mais) pode ser resetado. Nada foi alterado.' };
+  if (input.confirmUid.trim() !== input.targetUid) return { ok: false, error: 'Digite o UID antigo para confirmar o reset. Nada foi alterado.' };
+  if (input.reason.trim().length < 3) return { ok: false, error: 'Escreva o motivo do reset para o Registro. Nada foi alterado.' };
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  if (!(await verifiedSessionEmail())) {
+    return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada do dono: entre com o Google para resetar o UID.' };
+  }
+  try {
+    const rpc = await sb.rpc('admin_reset_old_uid', {
+      p_uid: Number(input.targetUid),
+      p_reason: input.reason.trim().slice(0, 500),
+      p_confirm_uid: Number(input.confirmUid),
+    });
+    if (rpc.error) {
+      if (rpcMissing(rpc.error)) return { ok: false, error: 'O reset de UID ainda não está ativo no servidor. Nada foi alterado.' };
+      const msg = rpc.error.message ?? '';
+      return { ok: false, needsGoogle: /sessão verificada|permission denied|dono confirmado/i.test(msg),
+        error: friendlyPanelError(msg, 'O servidor recusou o reset de UID. Nada foi alterado; confira a prévia.') };
+    }
+    const r = mapUidReset(rpc.data);
+    if (!r || typeof r.old_uid !== 'number' || typeof r.new_uid !== 'number') {
+      return { ok: false, error: 'Reset sem confirmação completa do servidor. Confira a pessoa no painel antes de repetir.' };
+    }
+    return { ok: true, reset: {
+      oldUid: String(r.old_uid), newUid: String(r.new_uid),
+      displayName: typeof r.display_name === 'string' ? r.display_name : undefined,
+      referencesMoved: typeof r.references_moved === 'number' ? r.references_moved : 0,
+      explanation: typeof r.explanation === 'string' ? r.explanation : 'UID resetado sem deletar a conta.',
+    } };
+  } catch {
+    return { ok: false, error: 'Não consegui resetar o UID (sem rede?). Confira a pessoa no painel antes de repetir.' };
+  }
+}
+
 /** Perfil de um usuário pelo UID na nuvem. Null = sem Supabase/falha/sem perfil. */
 export async function getProfileOnCloud(
   uid: string,
@@ -4317,21 +5097,33 @@ export async function getProfileOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('profiles')
-      .select(PROFILE_COLUMNS)
-      .eq('uid', Number(uid))
-      .maybeSingle();
+    const { data, error } = await runProfileQuery<DbProfileRow>((variant) =>
+      sb.from('profiles').select(variant.columns).eq('uid', Number(uid)).maybeSingle(),
+    );
     if (error || !data) return null;
-    const contact = toCloudContact(data as DbProfileRow);
-    // Colunas da migração 036 (pet/idade/país): consulta separada e
-    // best-effort — antes da migração, falha em silêncio e o resto segue.
+    const contact = toCloudContact(data);
+    // Colunas da migração 036 (pet/país): consulta separada e
+    // best-effort, só colunas do grant seguro 087 — SEM age crua.
+    // Variante menor só em erro de coluna ausente; permission
+    // denied não entra em loop de variantes (era 4 selects iguais
+    // falhando pós-087).
     try {
-      let extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,pet_display,fallou_star_until,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,pet_display,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,pet_equipped,pet_aura,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
-      if (extra.error) extra = await sb.from('profiles').select('pet_id,age,country,hide_age,terms_accepted_at').eq('uid', Number(uid)).maybeSingle();
-      const row = extra.data as { pet_id?: string; age?: number | null; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; terms_accepted_at?: string | null } | null;
+      type ExtraRow = { pet_id?: string; country?: string; hide_age?: boolean; pet_equipped?: string[] | null; pet_aura?: string | null; pet_display?: string | null; fallou_star_until?: string | null; terms_accepted_at?: string | null };
+      let row: ExtraRow | null = null;
+      const variants = [
+        'pet_id,country,hide_age,pet_equipped,pet_aura,pet_display,fallou_star_until,terms_accepted_at',
+        'pet_id,country,hide_age,pet_equipped,pet_aura,pet_display,terms_accepted_at',
+        'pet_id,country,hide_age,pet_equipped,pet_aura,terms_accepted_at',
+        'pet_id,country,hide_age,terms_accepted_at',
+      ];
+      for (const columns of variants) {
+        const extra = await sb.from('profiles').select(columns).eq('uid', Number(uid)).maybeSingle();
+        if (!extra.error) {
+          row = extra.data as ExtraRow | null;
+          break;
+        }
+        if (!columnMissing(extra.error)) break;
+      }
       if (row) {
         contact.petId = row.pet_id && VALID_PET_IDS.has(row.pet_id) ? row.pet_id : undefined;
         if (Array.isArray(row.pet_equipped)) contact.petEquipped = petItemsByIds(row.pet_equipped).map((i) => i.id);
@@ -4341,20 +5133,39 @@ export async function getProfileOnCloud(
         if (starUntil > Date.now()) contact.starUntil = starUntil;
         contact.country = row.country ?? undefined;
         contact.hideAge = row.hide_age === true;
-        // Sem birth_date de terceiros: só a idade pronta, e só se a
-        // pessoa não ocultou.
+        // Sem birth_date de terceiros: idade pronta, nunca age
+        // crua de terceiros — view
+        // pública age_years (hide_age já aplicado nela), RPC de
+        // idade existente como reserva, e my_cloud_profile.age só
+        // quando é o próprio perfil da sessão.
+        let ageYears: number | undefined;
         if (!contact.hideAge) {
-          // Idade calculada no banco (birth_date) vence a coluna age
-          // congelada do cadastro (B6); age é só reserva sem RPC.
-          const ageRpc = await sb.rpc('profile_public_age', { p_uid: Number(uid) });
-          if (!ageRpc.error && typeof ageRpc.data === 'number') contact.age = ageRpc.data;
-          else if (typeof row.age === 'number' && row.age >= 0 && row.age <= 120) contact.age = row.age;
+          ageYears = (await publicAgeYears([Number(uid)])).get(Number(uid));
+          if (ageYears === undefined) {
+            const ageRpc = await sb.rpc('profile_public_age', { p_uid: Number(uid) });
+            if (!ageRpc.error && typeof ageRpc.data === 'number'
+                && ageRpc.data >= 18 && ageRpc.data <= 100) {
+              ageYears = ageRpc.data;
+            }
+          }
+          if (ageYears === undefined && sessionActorUid() === String(uid)) {
+            const mine = await myCloudProfileDetail();
+            if (mine.status === 'ok' && mine.value
+                && Number(mine.value.uid) === Number(uid)
+                && typeof mine.value.age === 'number'
+                && mine.value.age >= 18 && mine.value.age <= 100) {
+              ageYears = mine.value.age;
+            }
+          }
+          if (ageYears !== undefined) contact.age = ageYears;
+        } else {
+          contact.age = undefined;
         }
         contact.termsAcceptedAt = row.terms_accepted_at ? Date.parse(row.terms_accepted_at) || undefined : undefined;
-        contact.profileComplete = isCompleteCloudProfile(
-          contact,
-          typeof row.age === 'number' ? row.age : undefined,
-        );
+        const staffUid = Number(contact.uid) >= 1 && Number(contact.uid) <= 50;
+        if (staffUid || contact.profileComplete === undefined) {
+          contact.profileComplete = isCompleteCloudProfile(contact, ageYears);
+        }
       }
     } catch { /* migração 036 ainda não aplicada */ }
     if (!opts?.allowIncomplete && !isPublicCloudProfile(contact)) return null;
@@ -4406,10 +5217,17 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
   try {
     const since = new Date(Date.now() - PLANET_ONLINE_WINDOW_MS).toISOString();
     const [profilesRes, membersRes, roomsRes] = await Promise.all([
-      sb.from('profiles').select(PROFILE_COLUMNS)
-        .gte('last_seen_at', since)
-        .order('last_seen_at', { ascending: false })
-        .limit(100),
+      runProfileQuery<DbProfileRow[]>((variant) =>
+        variant.lastSeenColumn === 'last_seen_at'
+          ? sb.from('profiles').select(variant.columns)
+              .gte('last_seen_at', since)
+              .order('last_seen_at', { ascending: false })
+              .limit(100)
+          : sb.from('profiles').select(variant.columns)
+              .gte('last_seen', since)
+              .order('last_seen', { ascending: false })
+              .limit(100),
+      ),
       sb.from('room_members').select('room_id,uid,joined_at').limit(500),
       sb.from('rooms').select('id,code,title,theme,owner_uid,is_public').eq('is_public', true).limit(100),
     ]);
@@ -4452,12 +5270,12 @@ export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | n
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('profiles')
-      .select(PROFILE_COLUMNS)
-      .order('created_at', { ascending: false })
-      // Busca mais para sobrar Novatos completos depois do filtro.
-      .limit(Math.min(200, limit * 3));
+    const { data, error } = await runProfileQuery<DbProfileRow[]>((variant) =>
+      sb.from('profiles').select(variant.columns)
+        .order('created_at', { ascending: false })
+        // Busca mais para sobrar Novatos completos depois do filtro.
+        .limit(Math.min(200, limit * 3)),
+    );
     if (error || !data) return null;
     const recent = await attachPetIds((data as DbProfileRow[]).map(toCloudContact).filter((c) => !c.banned));
     return recent.filter(isPublicCloudProfile).slice(0, limit);
@@ -4469,20 +5287,128 @@ export async function listRecentProfiles(limit = 50): Promise<CloudContact[] | n
 interface DbMomentRow {
   id: string;
   uid: number;
-  display_name: string;
-  avatar_color: string | null;
-  avatar_url: string | null;
-  body: string;
-  image_url: string | null;
+  /** Snapshot do autor (ponte 087, sincronizado por trigger).
+   * Produção anterior não tem snapshot: autor vem de
+   * moment_authors/perfil, com fallback para o post local. */
+  display_name?: string | null;
+  avatar_color?: string | null;
+  avatar_url?: string | null;
+  /** Texto dual: body (cliente atual) × caption (produção anterior). */
+  body?: string | null;
+  caption?: string | null;
+  /** Mídia dual: image_url (atual) × media_url (anterior). */
+  image_url?: string | null;
+  media_url?: string | null;
   created_at: string;
   /** Soft-delete pela staff — migração 020. */
   hidden_at?: string | null;
-  /** Stories (migração 059): kind/media_type/expires_at. */
+  /** kind dual: 'momento' (produção anterior/087) × 'moment'
+   * (migrações antigas); story é 'story' nos dois. */
   kind?: string | null;
   media_type?: string | null;
   expires_at?: string | null;
   hidden_by?: number | null;
   hidden_reason?: string | null;
+}
+
+/** Select explícito dual da ponte 087 — nunca `*`: coluna nova de
+ * outro lote não vaza para o cliente e a ausência de uma coluna da
+ * ponte cai para a variante anterior em runMomentQuery. */
+// Real primeiro (dump 2026-12-18): body/image_url/snapshot/kind
+// moment, sem media/caption. Canônica dual da 087 depois, sem
+// quebrar o servidor media_url/caption da premissa antiga.
+const MOMENT_COLUMNS_REAL =
+  'id,uid,display_name,avatar_color,avatar_url,body,image_url,kind,media_type,expires_at,hidden_at,hidden_by,hidden_reason,created_at';
+const MOMENT_COLUMNS =
+  'id,uid,display_name,avatar_color,avatar_url,body,caption,image_url,media_url,kind,media_type,expires_at,hidden_at,hidden_by,hidden_reason,created_at';
+const MOMENT_COLUMNS_PRE087 =
+  'id,uid,media_url,caption,kind,media_type,expires_at,hidden_at,created_at';
+const MOMENT_COLUMNS_PRE087_MIN =
+  'id,uid,media_url,caption,kind,expires_at,created_at';
+const MOMENT_COLUMNS_LEGACY =
+  'id,uid,display_name,avatar_color,avatar_url,body,image_url,kind,expires_at,hidden_at,created_at';
+
+interface MomentColumnsVariant {
+  columns: string;
+  hasHidden: boolean;
+  hasKind: boolean;
+  hasExpires: boolean;
+  hasMediaType: boolean;
+  hasMediaUrl: boolean;
+  hasImageUrl: boolean;
+}
+
+let momentColumnsVariantIndex = 0;
+
+function momentColumnsVariants(): MomentColumnsVariant[] {
+  return [
+    { columns: MOMENT_COLUMNS_REAL, hasHidden: true, hasKind: true, hasExpires: true, hasMediaType: true, hasMediaUrl: false, hasImageUrl: true },
+    { columns: MOMENT_COLUMNS, hasHidden: true, hasKind: true, hasExpires: true, hasMediaType: true, hasMediaUrl: true, hasImageUrl: true },
+    { columns: MOMENT_COLUMNS_PRE087, hasHidden: true, hasKind: true, hasExpires: true, hasMediaType: true, hasMediaUrl: true, hasImageUrl: false },
+    { columns: MOMENT_COLUMNS_PRE087_MIN, hasHidden: false, hasKind: true, hasExpires: true, hasMediaType: false, hasMediaUrl: true, hasImageUrl: false },
+    { columns: MOMENT_COLUMNS_LEGACY, hasHidden: true, hasKind: true, hasExpires: true, hasMediaType: false, hasMediaUrl: false, hasImageUrl: true },
+  ];
+}
+
+async function runMomentQuery<T>(
+  build: (variant: MomentColumnsVariant) => PromiseLike<{
+    data: unknown;
+    error: unknown;
+    count?: number | null;
+  }>,
+): Promise<{ data: T | null; error: unknown; count?: number | null }> {
+  const variants = momentColumnsVariants();
+  const order = [momentColumnsVariantIndex, ...variants.keys()]
+    .filter((v, i, a) => a.indexOf(v) === i);
+  let last: { data: T | null; error: unknown; count?: number | null } = {
+    data: null,
+    error: null,
+  };
+  for (const idx of order) {
+    last = (await build(variants[idx])) as typeof last;
+    if (!last.error) {
+      momentColumnsVariantIndex = idx;
+      return last;
+    }
+    if (!columnMissing(last.error)) return last;
+  }
+  return last;
+}
+
+function momentRowKind(r: DbMomentRow): 'moment' | 'story' {
+  return r.kind === 'story' ? 'story' : 'moment';
+}
+
+/** Coalesce dual da ponte: body/caption e image_url/media_url,
+ * o que estiver gravado vale (trigger da 087 mantém os dois). */
+function momentRowText(r: DbMomentRow): string {
+  return r.body || r.caption || '';
+}
+
+function momentRowMedia(r: DbMomentRow): string | null {
+  return r.image_url || r.media_url || null;
+}
+
+function momentRowMediaType(
+  r: DbMomentRow,
+): import('./social').MomentPost['mediaType'] {
+  if (['image', 'video', 'audio', 'text'].includes(r.media_type ?? '')) {
+    return r.media_type as import('./social').MomentPost['mediaType'];
+  }
+  // Tipo declarado que não existe não ganha inferência: a
+  // leitura trata como texto e o dispatch descarta a mídia,
+  // em vez de exibir foto/vídeo/voz sob um tipo inventado.
+  if (typeof r.media_type === 'string' && r.media_type.trim()) return 'text';
+  const media = momentRowMedia(r);
+  if (!media) return 'text';
+  // Legado sem media_type: infere pelo gate que a URL passa
+  // (extensão ou conversão f_<tipo>). `webm` passa nos dois e
+  // continua vídeo, como antes; sem gate de vídeo/voz é foto.
+  const asVideo = Boolean(safeVideoUrl(media));
+  const asAudio = Boolean(safeAudioUrl(media));
+  if (asAudio && !asVideo) return 'audio';
+  if (asVideo) return 'video';
+  return 'image';
 }
 
 function toMomentPost(
@@ -4491,28 +5417,188 @@ function toMomentPost(
   comments: import('./social').MomentComment[],
   likedByMe = false,
 ): import('./social').MomentPost {
+  const kind = momentRowKind(r);
+  const mediaType = momentRowMediaType(r);
+  // Story de outro tipo não exibe a foto que veio junto: a
+  // mídia dele nem entra no gate de foto abaixo.
+  const media = kind === 'story' && mediaType !== 'image'
+    ? null
+    : momentRowMedia(r);
   return {
     id: r.id,
     uid: String(r.uid),
-    authorName: safeDisplayName(r.display_name, String(r.uid), 20),
+    authorName: safeDisplayName(r.display_name ?? '', String(r.uid), 20),
     authorColor: safeColor(r.avatar_color),
+    // Snapshot do autor é foto estrita: avatar de vídeo não exibe.
     authorAvatarUrl: safeImageUrl(r.avatar_url),
-    text: cleanText(r.body, 500),
-    imageUrl: safeImageUrl(r.image_url),
+    text: cleanText(momentRowText(r), 500),
+    // Story é só foto (tipo image, inclusive legado inferido) e
+    // Momento segue o tipo declarado: a leitura aplica o mesmo
+    // dispatch da escrita, sem allowlist geral que deixava
+    // vídeo passar como foto (e vice-versa) nem story de outro
+    // tipo exibindo a foto que veio junto.
+    imageUrl: kind === 'story'
+      ? safeStoryPhotoUrl(media)
+      : safeMomentMediaUrl(media, mediaType),
     at: Date.parse(r.created_at) || Date.now(),
     likes,
     likedByMe,
     views: 0,
     comments,
     hidden: Boolean(r.hidden_at),
-    kind: r.kind === 'story' ? 'story' : 'moment',
-    mediaType: (['image', 'video', 'audio', 'text'].includes(r.media_type ?? '')
-      ? r.media_type
-      : safeImageUrl(r.image_url) ? 'image' : 'text') as import('./social').MomentPost['mediaType'],
-    expiresAt: r.expires_at ? Date.parse(r.expires_at) || undefined : undefined,
+    kind,
+    mediaType,
+    expiresAt: r.expires_at
+      ? Date.parse(r.expires_at) || undefined
+      : kind === 'story'
+        ? (Date.parse(r.created_at) || Date.now()) + 24 * 60 * 60 * 1000
+        : undefined,
     hiddenAt: r.hidden_at ? Date.parse(r.hidden_at) || undefined : undefined,
     hiddenBy: r.hidden_by != null ? String(r.hidden_by) : undefined,
   };
+}
+
+/* ---------------- autor do Momento (ponte 087) ----------------
+ * Ordem: RPC moment_authors(p_post_ids) mapeada por post_id
+ * (autor mínimo mesmo com profiles fechado pelas policies
+ * seguras) → snapshot da linha → post local (quem mescla é o
+ * social/Momento). Perfil público direto só no pré-087 com
+ * ausência da RPC comprovada. Foto removida pela staff nunca
+ * ressuscita pelo snapshot: autor confirmado sem avatar limpa
+ * a foto do post. */
+interface MomentAuthorInfo {
+  uid: number;
+  name?: string;
+  color?: string;
+  avatarUrl?: string;
+  photoRemoved: boolean;
+}
+
+function parseMomentAuthorRow(raw: unknown): MomentAuthorInfo | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const uid = Number(r.uid ?? r.author_uid);
+  if (!Number.isInteger(uid) || uid <= 0) return null;
+  const text = (...keys: string[]) => {
+    for (const k of keys) {
+      if (typeof r[k] === 'string' && (r[k] as string).trim()) return r[k] as string;
+    }
+    return undefined;
+  };
+  const avatarUrl = safeImageUrl(text('avatar_url', 'author_avatar_url'));
+  return {
+    uid,
+    name: text('display_name', 'name', 'author_name'),
+    color: text('avatar_color', 'color', 'author_color'),
+    avatarUrl,
+    // Autor confirmado sem avatar (foto removida pela staff ou
+    // sem foto): snapshot antigo do post não ressuscita a foto.
+    photoRemoved: Boolean(
+      r.photo_removed_at || r.photo_removed === true
+      || r.avatar_removed === true || !avatarUrl,
+    ),
+  };
+}
+
+async function momentAuthors(
+  postIds: string[],
+): Promise<Map<string, MomentAuthorInfo>> {
+  const map = new Map<string, MomentAuthorInfo>();
+  const sb = getSupabase();
+  // Contrato 087: moment_authors(p_post_ids uuid[]) ->
+  // (post_id, uid, display_name, avatar_color, avatar_url).
+  // Só UUID de post da nuvem entra; id local/legado fica no
+  // snapshot/post local de quem mescla.
+  const ids = [...new Set(postIds.filter((id) => isMomentClientId(id)))];
+  if (!sb || ids.length === 0) return map;
+  let rpcMissingProven = isRpcKnownMissing('moment_authors');
+  if (!rpcMissingProven) {
+    try {
+      const rpc = await sb.rpc('moment_authors', { p_post_ids: ids });
+      if (!rpc.error) {
+        markRpcPresent('moment_authors');
+        const rows = Array.isArray(rpc.data) ? rpc.data : [];
+        for (const raw of rows as Record<string, unknown>[]) {
+          const author = parseMomentAuthorRow(raw);
+          const postId = typeof raw?.post_id === 'string' ? raw.post_id : null;
+          if (author && postId) map.set(postId, author);
+        }
+        // RPC presente manda; post sem linha fica no snapshot/local.
+        return map;
+      }
+      if (rpcMissing(rpc.error)) {
+        markRpcMissing('moment_authors');
+        rpcMissingProven = true;
+      } else {
+        // Recusa/rede com a RPC presente NÃO cai para leitura
+        // direta de profiles: snapshot da linha continua valendo.
+        markRpcPresent('moment_authors');
+        logDbError('autores dos Momentos não carregaram', rpc.error);
+        return map;
+      }
+    } catch (e) {
+      logDbError('autores dos Momentos não carregaram', e);
+      return map;
+    }
+  }
+  // Fallback só com ausência COMPROVADA (pré-087): perfil público
+  // mínimo dos autores, resolvido pelos posts pedidos. Colunas
+  // dentro do grant seguro; variante menor só em coluna ausente.
+  if (!rpcMissingProven) return map;
+  try {
+    const { data: posts, error: postsError } = await sb
+      .from('moments_posts')
+      .select('id,uid')
+      .in('id', ids);
+    if (postsError || !posts) return map;
+    const postRows = posts as { id: string; uid: number }[];
+    const authorUids = [...new Set(postRows.map((r) => Number(r.uid)).filter((u) => Number.isInteger(u) && u > 0))];
+    if (authorUids.length === 0) return map;
+    const selects = [
+      'uid,display_name,avatar_color,avatar_url,photo_removed_at',
+      'uid,display_name,avatar_color,avatar_url',
+      'uid,display_name,avatar_url',
+    ];
+    const byUid = new Map<number, MomentAuthorInfo>();
+    for (const columns of selects) {
+      const { data, error } = await sb.from('profiles').select(columns).in('uid', authorUids);
+      if (!error && data) {
+        for (const row of data as unknown as Record<string, unknown>[]) {
+          const author = parseMomentAuthorRow(row);
+          if (author) byUid.set(author.uid, author);
+        }
+        break;
+      }
+      if (error && !columnMissing(error)) {
+        logDbError('autores dos Momentos não carregaram', error);
+        break;
+      }
+    }
+    for (const post of postRows) {
+      const author = byUid.get(Number(post.uid));
+      if (author) map.set(post.id, author);
+    }
+  } catch (e) {
+    logDbError('autores dos Momentos não carregaram', e);
+  }
+  return map;
+}
+
+async function enrichMomentAuthors<T extends import('./social').MomentPost>(
+  posts: T[],
+): Promise<T[]> {
+  if (posts.length === 0) return posts;
+  const authors = await momentAuthors(posts.map((p) => p.id));
+  for (const post of posts) {
+    const author = authors.get(post.id);
+    // Autor de outro UID não cola neste post (resposta trocada).
+    if (!author || String(author.uid) !== String(post.uid)) continue;
+    if (author.name) post.authorName = safeDisplayName(author.name, post.uid, 20);
+    if (author.color) post.authorColor = safeColor(author.color, post.authorColor);
+    if (author.avatarUrl) post.authorAvatarUrl = author.avatarUrl;
+    else if (author.photoRemoved) post.authorAvatarUrl = undefined;
+  }
+  return posts;
 }
 
 /** Linha da tabela moment_comments (migração 017). */
@@ -4533,29 +5619,21 @@ export async function listMomentsOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    // Posts removidos pela staff (soft-delete, migração 020) fora do feed.
-    // Sem a coluna hidden_at (migração ainda não aplicada), a consulta
-    // falha e repete sem o filtro — o feed nunca quebra por isso.
-    // Filtro ANTES do limite (S7): stories recentes não engolem o feed.
-    // kind null (posts pré-059) continua sendo Momento.
-    let { data, error } = await sb
-      .from('moments_posts')
-      .select('*')
-      .is('hidden_at', null)
-      .or('kind.is.null,kind.neq.story')
-      .order('created_at', { ascending: false })
-      .limit(Math.min(200, Math.max(1, limit)));
-    if (error) {
-      const retry = await sb
-        .from('moments_posts')
-        .select('*')
+    // Select explícito (ponte 087) com fallback de variante só em
+    // coluna ausente: real primeiro body/image_url/snapshot/kind
+    // moment, dual canônico e media_url/caption depois. Filtro
+    // aceita momento/moment/null e exclui story antes do limite,
+    // para stories recentes não engolirem o feed.
+    const { data, error } = await runMomentQuery<DbMomentRow[]>((variant) => {
+      let req = sb.from('moments_posts').select(variant.columns);
+      if (variant.hasHidden) req = req.is('hidden_at', null);
+      if (variant.hasKind) req = req.or('kind.is.null,kind.eq.momento,kind.eq.moment');
+      return req
         .order('created_at', { ascending: false })
         .limit(Math.min(200, Math.max(1, limit)));
-      data = retry.data;
-      error = retry.error;
-    }
+    });
     if (error || !data) return null;
-    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.kind !== 'story');
+    const rows = data.filter((r) => !r.hidden_at && momentRowKind(r) !== 'story');
     const likeCounts = new Map<string, number>();
     const likedByMeIds = new Set<string>();
     if (rows.length > 0) {
@@ -4572,18 +5650,23 @@ export async function listMomentsOnCloud(
     // Comentários da nuvem (migração 017): sem a tabela, o feed volta
     // com comentários vazios e o app segue com os locais (best-effort).
     const commentsByPost = await listMomentCommentsMap(rows.map((r) => r.id));
-    return rows.map((r) =>
+    const posts = rows.map((r) =>
       toMomentPost(r, likeCounts.get(r.id) ?? 0, commentsByPost.get(r.id) ?? [], likedByMeIds.has(r.id)),
     );
+    return enrichMomentAuthors(posts);
   } catch {
     return null;
   }
 }
 
 /**
- * IDs dos posts removidos pela staff (soft-delete, migração 020). O feed
- * usa para esconder também o espelho local do post removido. Sem a
- * coluna/migração, devolve lista vazia e o feed segue como antes.
+ * IDs dos posts ocultos na nuvem (soft-delete, migração 020/087). O
+ * feed usa para esconder também o espelho local do post oculto. A
+ * lista NÃO diz quem ocultou (hidden_by), então ela não promete
+ * restore ao autor: moderação de staff só a staff restaura (painel,
+ * via canSetMomentHidden com hidden_by conferido), e nenhum botão
+ * de restaurar nasce desta lista. Sem a coluna/migração, devolve
+ * lista vazia e o feed segue como antes.
  */
 export async function listHiddenMomentIdsOnCloud(): Promise<string[]> {
   const sb = getSupabase();
@@ -4612,11 +5695,17 @@ export async function listVisibleMomentsByUserOnCloud(uid: string, limit = 100):
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb.from('moments_posts').select('*')
-      .eq('uid', Number(uid)).is('hidden_at', null).or('kind.is.null,kind.neq.story')
-      .order('created_at', { ascending: false }).limit(Math.min(200, Math.max(1, limit)));
+    const { data, error } = await runMomentQuery<DbMomentRow[]>((variant) => {
+      let req = sb.from('moments_posts').select(variant.columns).eq('uid', Number(uid));
+      if (variant.hasHidden) req = req.is('hidden_at', null);
+      if (variant.hasKind) req = req.or('kind.is.null,kind.eq.momento,kind.eq.moment');
+      return req.order('created_at', { ascending: false }).limit(Math.min(200, Math.max(1, limit)));
+    });
     if (error || !data) return null;
-    return (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.kind !== 'story').map((r) => toMomentPost(r, 0, []));
+    const posts = data
+      .filter((r) => !r.hidden_at && momentRowKind(r) !== 'story')
+      .map((r) => toMomentPost(r, 0, []));
+    return enrichMomentAuthors(posts);
   } catch { return null; }
 }
 
@@ -4626,14 +5715,14 @@ export async function listMomentsByUserOnCloud(
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('moments_posts')
-      .select('*')
-      .eq('uid', Number(uid))
-      .order('created_at', { ascending: false })
-      .limit(100);
+    const { data, error } = await runMomentQuery<DbMomentRow[]>((variant) =>
+      sb.from('moments_posts').select(variant.columns)
+        .eq('uid', Number(uid))
+        .order('created_at', { ascending: false })
+        .limit(100),
+    );
     if (error || !data) return null;
-    return (data as DbMomentRow[]).map((r) => toMomentPost(r, 0, []));
+    return enrichMomentAuthors(data.map((r) => toMomentPost(r, 0, [])));
   } catch {
     return null;
   }
@@ -4641,41 +5730,111 @@ export async function listMomentsByUserOnCloud(
 
 /**
  * Quem pode ocultar/restaurar um Momento (conferido NA FUNÇÃO, não só
- * na UI do painel — check-up 30):
- * - o AUTOR sempre pode ocultar/restaurar o próprio Momento (inclusive
- *   o UID 1 no dele);
+ * na UI do painel — check-up 30; ponte 087):
+ * - o AUTOR oculta o próprio Momento e restaura só o que ELE mesmo
+ *   ocultou (hidden_by nulo ou dele) — moderação de staff/terceiro
+ *   o autor NÃO desfaz, e hidden_by desconhecido não promete
+ *   restore ao autor (botão fantasma que o servidor recusaria);
  * - Momento do UID 1 nunca é ocultado/restaurado por outra pessoa,
  *   nem por staff 2/3;
  * - staff limitada (UID 4–50) só mexe em Momento de usuário comum
- *   (autor fora de 1–50) — foto/Momento é o limite dela;
- * - painel completo (UID 1–3) mexe nos demais, como a UI do /pn já
- *   decidia (alvo ≠ UID 1 e ≠ si mesmo pelo painel; si mesmo entra
- *   pelo caminho de autor acima).
+ *   (autor fora de 1–50) e não restaura ocultação de UID 1–3;
+ * - painel completo (UID 1–3) restaura moderação alheia na
+ *   hierarquia, inclusive o próprio post ocultado por outro 1–3.
  * Autor desconhecido/ator inválido/sem acesso confirmado = recusa.
+ * Staff com hidden_by desconhecido (pré-087) ainda tenta pela
+ * hierarquia e a recusa do servidor é honesta, sem loop; autor
+ * comum nessa situação não ganha promessa de restore.
  * Isto é a trava do cliente honesto: a RPC admin_set_moment_hidden
- * (migração 025) confere a sessão verificada no servidor e hoje só
- * aceita staff 1–50 — autor comum e o próprio UID 1 ainda dependem de
- * a RPC passar a aceitar o autor da sessão para a escrita valer.
+ * confere a sessão verificada e a mesma hierarquia no servidor.
  */
-async function canSetMomentHidden(postId: string, byUid: string): Promise<boolean> {
+async function canSetMomentHidden(
+  postId: string,
+  byUid: string,
+  hidden: boolean,
+): Promise<boolean> {
   const actor = canonicalUid(byUid);
   if (actor === null) return false;
   const sb = getSupabase();
   if (!sb || !postId || postId.startsWith('local-')) return false;
   try {
-    const { data, error } = await sb
+    // hidden_by decide o restore do autor: sem saber quem ocultou,
+    // não prometer. Coluna ausente (pré-087) degrada para
+    // uid/hidden_at e depois só uid, marcando o desconhecido.
+    type HiddenRow = {
+      uid: number;
+      hidden_at?: string | null;
+      hidden_by?: number | null;
+    };
+    let row: HiddenRow | null = null;
+    let hiddenByKnown = true;
+    let hiddenAtKnown = true;
+    const full = await sb
       .from('moments_posts')
-      .select('uid')
+      .select('uid,hidden_at,hidden_by')
       .eq('id', postId)
       .maybeSingle();
-    if (error || !data) return false;
-    const author = canonicalUid((data as { uid: number }).uid);
+    if (!full.error) {
+      row = full.data as HiddenRow | null;
+    } else if (columnMissing(full.error)) {
+      hiddenByKnown = false;
+      const mid = await sb
+        .from('moments_posts')
+        .select('uid,hidden_at')
+        .eq('id', postId)
+        .maybeSingle();
+      if (!mid.error) {
+        row = mid.data as HiddenRow | null;
+      } else if (columnMissing(mid.error)) {
+        hiddenAtKnown = false;
+        const min = await sb
+          .from('moments_posts')
+          .select('uid')
+          .eq('id', postId)
+          .maybeSingle();
+        if (min.error) return false;
+        row = min.data as HiddenRow | null;
+      } else {
+        return false;
+      }
+    } else {
+      return false;
+    }
+    if (!row) return false;
+    const author = canonicalUid(row.uid);
     if (author === null) return false;
-    if (actor === author) return true;
-    if (author === 1) return false;
+    if (author === 1) return actor === 1;
+    const hiddenBy = hiddenByKnown && row.hidden_by != null
+      ? canonicalUid(row.hidden_by)
+      : null;
+    // Ocultar: autor sempre (idempotente, preserva a moderação no
+    // servidor); terceiro só staff na hierarquia.
+    if (hidden && actor === author) return true;
+    // Restaurar o que o próprio autor ocultou (ou ninguém): autor
+    // pode; terceiro cai para a hierarquia de staff abaixo.
+    if (
+      !hidden && actor === author && hiddenByKnown
+      && (row.hidden_by == null || hiddenBy === author)
+    ) {
+      return true;
+    }
+    // Restaurar post que nem está oculto: idempotente para o autor.
+    if (!hidden && actor === author && hiddenAtKnown && !row.hidden_at) {
+      return true;
+    }
+    // Demais casos (moderação alheia, hidden_by desconhecido ou
+    // terceiro): só staff na hierarquia — autor comum não restaura
+    // moderação de staff nem com hidden_by desconhecido.
     const access = await resolveAdminPanelAccess(String(actor));
     if (!access) return false;
-    if (access === 'limited') return author > 50;
+    if (access === 'limited') {
+      if (author <= 50) return false;
+      // Ocultação de UID 1–3 só UID 1–3 desfaz.
+      if (!hidden && hiddenBy !== null && hiddenBy >= 1 && hiddenBy <= 3) {
+        return false;
+      }
+      return true;
+    }
     return true;
   } catch {
     return false;
@@ -4688,18 +5847,33 @@ async function setMomentHiddenOnCloud(
   hidden: boolean,
   reason?: string,
 ): Promise<boolean> {
-  if (!(await canSetMomentHidden(postId, byUid))) return false;
+  if (!(await canSetMomentHidden(postId, byUid, hidden))) return false;
   const sb = getSupabase();
   if (!sb) return false;
   try {
+    // Hide/restore só por RPC (ponte 087): tenta a canônica
+    // p_post_id e, SÓ em PGRST202 (assinatura divergente no
+    // PostgREST), a MESMA função com o parâmetro legado
+    // p_moment_id do servidor real pré-087. Recusa de regra nunca
+    // cai para outro nome nem para update direto na tabela
+    // (furaria a sessão verificada/hierarquia).
     const rpc = await sb.rpc('admin_set_moment_hidden', {
       p_post_id: postId,
       p_hidden: hidden,
       p_reason: hidden ? (reason?.slice(0, 300) ?? null) : null,
     });
     if (!rpc.error) return rpc.data === true;
-    // Fail-closed (auditoria 2026-12-13): sem a RPC, NÃO escreve direto
-    // na tabela — o caminho antigo furava a sessão verificada da staff.
+    if (!rpcSignatureMissing(rpc.error)) {
+      logDbError('ocultar/restaurar Momento recusado', rpc.error);
+      return false;
+    }
+    const legacy = await sb.rpc('admin_set_moment_hidden', {
+      p_moment_id: postId,
+      p_hidden: hidden,
+      p_reason: hidden ? (reason?.slice(0, 300) ?? null) : null,
+    });
+    if (!legacy.error) return legacy.data === true;
+    logDbError('ocultar/restaurar Momento recusado', legacy.error);
     return false;
   } catch {
     return false;
@@ -4722,7 +5896,9 @@ export async function hideMomentOnCloud(
   return setMomentHiddenOnCloud(postId, byUid, true, reason);
 }
 
-/** Restaura um Momento ocultado (mesma conferência de autor/hierarquia). */
+/** Restaura um Momento ocultado: autor só o que ele mesmo ocultou
+ * (hidden_by nulo/dele); moderação de staff/terceiro ou hidden_by
+ * desconhecido só staff na hierarquia (canSetMomentHidden). */
 export async function restoreMomentOnCloud(postId: string, byUid: string): Promise<boolean> {
   return setMomentHiddenOnCloud(postId, byUid, false);
 }
@@ -4738,7 +5914,7 @@ async function listMomentCommentsMap(
   try {
     const { data, error } = await sb
       .from('moment_comments')
-      .select('*')
+      .select('id,post_id,uid,display_name,body,created_at')
       .in('post_id', postIds)
       .order('created_at', { ascending: true })
       .limit(1000);
@@ -4782,7 +5958,7 @@ export async function addMomentCommentOnCloud(
         display_name: displayName,
         body: body.slice(0, 200),
       })
-      .select('*')
+      .select('id,post_id,uid,display_name,body,created_at')
       .single();
     if (error || !data) return null;
     const r = data as DbMomentCommentRow;
@@ -4798,59 +5974,328 @@ export async function addMomentCommentOnCloud(
   }
 }
 
-/** Cria o post na nuvem e devolve o id. Null = sem Supabase/falha. */
+/**
+ * Insert idempotente em moments_posts (Momento e story), real
+ * primeiro na ponte 087: body/image_url/snapshot/kind 'moment'
+ * (produção real, sem media/caption), dual canônico depois e
+ * media_url/caption/kind 'momento' só para a premissa antiga
+ * (story continua 'story' com expires_at do prazo da intenção).
+ *
+ * O UUID da intenção (clientId, persistido no post local) vai como
+ * PK: retry depois de resposta perdida bate no conflito de PK e
+ * ADOTA a linha existente se ela for do mesmo UID — nunca duplica.
+ * Linha oculta pela staff não ressuscita; PK de outro UID não é
+ * adotada.
+ *
+ * Servidor sem uma das colunas: a recusa é de coluna
+ * (PGRST204/42703, nada gravado) e o MESMO insert cai uma vez
+ * para o próximo formato — sem loop: real → dual → legado, cada
+ * um uma vez, e só em erro de coluna/check de kind. Recusa de
+ * regra/sessão/mídia/check de prazo não tenta outro formato:
+ * volta classificada permanente (server-rule/invalid-media) e o
+ * pendente fica guardado com "Tentar enviar" manual.
+ */
+function momentInsertCandidates(
+  payload: Record<string, unknown>,
+): Record<string, unknown>[] {
+  const pick = (keys: string[], src: Record<string, unknown>) => {
+    const out: Record<string, unknown> = {};
+    for (const k of keys) if (k in src) out[k] = src[k];
+    return out;
+  };
+  const legacy = pick(
+    ['id', 'uid', 'media_url', 'caption', 'kind', 'media_type', 'expires_at'],
+    payload,
+  );
+  const legacyMin = { ...legacy };
+  delete legacyMin.media_type;
+  const modern = pick(
+    ['id', 'uid', 'display_name', 'avatar_color', 'avatar_url', 'body',
+     'image_url', 'kind', 'media_type', 'expires_at'],
+    payload,
+  );
+  // Servidor das migrações antigas só aceita kind 'moment'.
+  if (modern.kind === 'momento') modern.kind = 'moment';
+  const modernMin = { ...modern };
+  delete modernMin.media_type;
+  const hasMedia = Boolean(payload.media_url || payload.image_url);
+  const hasText = Boolean(
+    (typeof payload.body === 'string' && payload.body.trim()) ||
+    (typeof payload.caption === 'string' && payload.caption.trim()),
+  );
+  const usable = (c: Record<string, unknown>) => {
+    if (payload.kind === 'story') {
+      // Story sem kind/prazo/mídia viraria Momento eterno: nunca.
+      return c.kind === 'story' && Boolean(c.expires_at)
+        && Boolean(c.media_url || c.image_url);
+    }
+    if (hasMedia && !c.media_url && !c.image_url) return false;
+    if (hasText && !c.body && !c.caption) return false;
+    return true;
+  };
+  const seen = new Set<string>();
+  return [modern, payload, legacy, legacyMin, modernMin].filter((c) => {
+    if (!usable(c)) return false;
+    const key = JSON.stringify(c);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+async function insertMomentRow(
+  context: string,
+  authorUid: string,
+  row: Record<string, unknown>,
+  clientId?: string,
+): Promise<MomentCloudResult> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, kind: 'not-configured' };
+  const payload = isMomentClientId(clientId) ? { id: clientId, ...row } : row;
+  try {
+    const candidates = momentInsertCandidates(payload);
+    let lastError: unknown = null;
+    for (let i = 0; i < candidates.length; i += 1) {
+      const { data, error } = await sb
+        .from('moments_posts')
+        .insert(candidates[i])
+        .select('id')
+        .single();
+      if (!error && data) return { ok: true, id: (data as { id: string }).id };
+      lastError = error;
+      if (error?.code === '23505' && isMomentClientId(clientId)) {
+        let lookup = await sb
+          .from('moments_posts')
+          .select('id,uid,hidden_at')
+          .eq('id', clientId)
+          .maybeSingle();
+        if (lookup.error && columnMissing(lookup.error)) {
+          lookup = await sb
+            .from('moments_posts')
+            .select('id,uid')
+            .eq('id', clientId)
+            .maybeSingle() as typeof lookup;
+        }
+        if (!lookup.error && lookup.data) {
+          const found = lookup.data as { id: string; uid: number; hidden_at?: string | null };
+          if (String(found.uid) !== authorUid) {
+            const failure: MomentCloudFailure = { kind: 'server-rule', code: '23505' };
+            console.warn(momentCloudFailureLog(context, failure));
+            return { ok: false, ...failure };
+          }
+          if (found.hidden_at) return { ok: false, kind: 'hidden', code: '23505' };
+          return { ok: true, id: found.id, adopted: true };
+        }
+        const failure = classifyMomentCloudError(lookup.error ?? error);
+        console.warn(momentCloudFailureLog(context, failure));
+        return { ok: false, ...failure };
+      }
+      // Só schema (coluna ausente) ou check de kind momento×moment
+      // tenta o próximo formato, uma vez cada. Qualquer outra
+      // recusa é a resposta final classificada.
+      const kindCheck = error?.code === '23514'
+        && /kind|momento|moment/.test((error.message ?? '').toLowerCase())
+        && (candidates[i].kind === 'momento'
+          || candidates[i].kind === 'moment');
+      if (!columnMissing(error) && !kindCheck) break;
+      if (i === candidates.length - 1) break;
+    }
+    const failure = classifyMomentCloudError(lastError);
+    console.warn(momentCloudFailureLog(context, failure));
+    return { ok: false, ...failure };
+  } catch (e) {
+    const failure = classifyMomentCloudError(e);
+    console.warn(momentCloudFailureLog(context, failure));
+    return { ok: false, ...failure };
+  }
+}
+
+/** Avatar do post com a trava da foto removida (051) herdada em todo
+ * caminho — inclusive vídeo/voz, que antes inseria direto na tela. */
+async function momentAvatarUrl(author: { uid: string; avatarUrl?: string }): Promise<string | null> {
+  return author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
+    ? null
+    : (safeImageUrl(author.avatarUrl) ?? null);
+}
+
+/**
+ * Cria o Momento na nuvem (foto, vídeo, voz ou texto) e devolve o
+ * resultado discriminado — nunca null engolindo a causa. Insert
+ * real primeiro (body/image_url/snapshot/kind 'moment'), dual
+ * canônico e media_url/caption como candidatos seguintes.
+ */
 export async function createMomentOnCloud(
   author: { uid: string; name: string; color: string; avatarUrl?: string },
   text: string,
   imageUrl?: string,
-): Promise<string | null> {
+  opts?: { clientId?: string; mediaType?: 'image' | 'video' | 'audio' | 'text' },
+): Promise<MomentCloudResult> {
+  const mediaType = opts?.mediaType ?? (imageUrl ? 'image' : 'text');
+  // Gate LOCAL por tipo declarado, antes de qualquer servidor
+  // (espelho do guard da ponte 087): image = foto estrita,
+  // video = vídeo de verdade, audio = voz sem fallback para
+  // foto/mp4, text = sem mídia. Mídia ausente/incoerente é
+  // invalid-media permanente: não chama a nuvem, não duplica
+  // pendente e o retry local repete a mesma recusa sem rede.
+  const mediaUrl = safeMomentMediaUrl(imageUrl, mediaType);
+  const hasMedia = imageUrl != null
+    && !(typeof imageUrl === 'string' && !imageUrl.trim());
+  if (mediaType !== 'image' && mediaType !== 'video'
+      && mediaType !== 'audio' && mediaType !== 'text') {
+    return { ok: false, kind: 'invalid-media' };
+  }
+  if (mediaType === 'text' ? hasMedia : !mediaUrl) {
+    return { ok: false, kind: 'invalid-media' };
+  }
+  if (!getSupabase()) return { ok: false, kind: 'not-configured' };
+  return insertMomentRow('momento recusado pela nuvem', author.uid, {
+    uid: Number(author.uid),
+    display_name: author.name,
+    avatar_color: author.color,
+    avatar_url: await momentAvatarUrl(author),
+    body: text,
+    caption: text,
+    image_url: mediaUrl ?? null,
+    media_url: mediaUrl ?? null,
+    kind: 'momento',
+    media_type: mediaType,
+  }, opts?.clientId);
+}
+
+/**
+ * Adoção do pendente legado (sem UUID): procura a cópia que já subiu
+ * por UID + tipo + texto + imagem, com candidato ÚNICO criado dentro
+ * da janela da intenção (`at` local ± MOMENT_ADOPTION_WINDOW_MS, já
+ * filtrado na consulta). O match é no coalesce dual
+ * (media_url/image_url, caption/body, kind momento/moment), então
+ * cópia gravada por cliente antigo ou novo casa igual. Unicidade de
+ * verdade: a consulta pede o count exato e busca até 1000 linhas da
+ * janela — se truncar, volta 'error' (não deu para provar que é
+ * único), nunca adota no escuro com duplicata escondida além do
+ * limit. 'ambiguous' = 2+ candidatos idênticos: quem reenvia insere
+ * novo (política antiga), quem apaga NÃO diz que apagou (apagar os
+ * dois poderia apagar post legítimo). 'error' = não deu para
+ * conferir — quem chama NÃO reenvia nem diz que apagou, para não
+ * duplicar nem fingir exclusão.
+ */
+export async function findMomentOnCloudMatch(
+  uid: string,
+  pending: {
+    kind?: 'moment' | 'story';
+    imageUrl?: string;
+    text?: string;
+    at: number;
+    mediaType?: 'image' | 'video' | 'audio' | 'text';
+  },
+): Promise<
+  | { status: 'found'; id: string }
+  | { status: 'not-found' }
+  | { status: 'ambiguous' }
+  | ({ status: 'error' } & MomentCloudFailure)
+> {
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb) return { status: 'error', kind: 'not-configured' };
+  const kind: 'moment' | 'story' = pending.kind === 'story' ? 'story' : 'moment';
+  // Pendente legado de vídeo/voz também casa com a cópia: com tipo
+  // declarado o gate é o dele; sem tipo (chamador antigo), vale o
+  // gate que a URL passar — a string comparada é a mesma, então
+  // `webm` ambíguo não muda o match. Story continua só foto.
+  const imageUrl = kind === 'story'
+    ? safeStoryPhotoUrl(pending.imageUrl)
+    : pending.mediaType
+      ? safeMomentMediaUrl(pending.imageUrl, pending.mediaType)
+      : (safeStoryPhotoUrl(pending.imageUrl)
+        ?? safeVideoUrl(pending.imageUrl)
+        ?? safeAudioUrl(pending.imageUrl));
   try {
-    // Idem visitantes: post novo de aparelho com a foto removida ainda
-    // local não ressuscita o retrato nos Momentos.
-    const avatarUrl =
-      author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
-        ? null
-        : (safeImageUrl(author.avatarUrl) ?? null);
-    const { data, error } = await sb
-      .from('moments_posts')
-      .insert({
-        uid: Number(author.uid),
-        display_name: author.name,
-        avatar_color: author.color,
-        avatar_url: avatarUrl,
-        body: text,
-        image_url: safeImageUrl(imageUrl) ?? null,
-      })
-      .select('id')
-      .single();
-    if (error || !data) return null;
-    return (data as { id: string }).id;
-  } catch {
-    return null;
+    const { data, error, count } = await runMomentQuery<DbMomentRow[]>((variant) => {
+      let req = sb
+        .from('moments_posts')
+        .select(variant.columns, { count: 'exact' })
+        .eq('uid', Number(uid));
+      if (variant.hasHidden) req = req.is('hidden_at', null);
+      return req
+        .gte('created_at', new Date(pending.at - MOMENT_ADOPTION_WINDOW_MS).toISOString())
+        .lte('created_at', new Date(pending.at + MOMENT_ADOPTION_WINDOW_MS).toISOString())
+        .order('created_at', { ascending: false })
+        .limit(1000);
+    });
+    if (!error && data && typeof count === 'number' && count > data.length) {
+      // Janela truncada: pode existir duplicata além do que voltou.
+      // Sem provar unicidade, não adota, não reenvia e não apaga.
+      const failure: MomentCloudFailure = { kind: 'unknown' };
+      console.warn(momentCloudFailureLog('conferência de momento pendente truncada', failure));
+      return { status: 'error', ...failure };
+    }
+    if (error || !data) {
+      const failure = classifyMomentCloudError(error);
+      console.warn(momentCloudFailureLog('conferência de momento pendente falhou', failure));
+      return { status: 'error', ...failure };
+    }
+    const rows = data.map((r) => ({
+      id: r.id,
+      uid: String(r.uid),
+      kind: momentRowKind(r),
+      // Mesmo dispatch da leitura: story de outro tipo não casa
+      // como foto e Momento incoerente não casa como válido.
+      imageUrl: momentRowKind(r) === 'story'
+        ? (momentRowMediaType(r) === 'image'
+          ? safeStoryPhotoUrl(momentRowMedia(r))
+          : undefined)
+        : safeMomentMediaUrl(momentRowMedia(r), momentRowMediaType(r)),
+      text: momentRowText(r),
+      hidden: Boolean(r.hidden_at),
+      expiresAt: r.expires_at ? Date.parse(r.expires_at) || undefined : undefined,
+      at: Date.parse(r.created_at) || undefined,
+    }));
+    const pendingLike = { id: 'local-legado', uid, kind, imageUrl, text: pending.text, at: pending.at };
+    const candidates = countAdoptableCloudMoments(pendingLike, rows);
+    if (candidates > 1) return { status: 'ambiguous' };
+    const found = findAdoptableCloudMoment(pendingLike, rows);
+    return found ? { status: 'found', id: found.id } : { status: 'not-found' };
+  } catch (e) {
+    const failure = classifyMomentCloudError(e);
+    console.warn(momentCloudFailureLog('conferência de momento pendente falhou', failure));
+    return { status: 'error', ...failure };
   }
 }
 
-
-/** Stories vivos na nuvem (migração 059). Null = sem Supabase/059/falha. */
+/** Stories vivos na nuvem. Null = sem Supabase/falha. Leitura dual:
+ * media_url (anterior/087) ou image_url (atual), caption/body
+ * vazios, prazo da intenção em expires_at. */
 export async function listStoriesOnCloud(myUid?: string): Promise<import('./social').MomentPost[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    const { data, error } = await sb
-      .from('moments_posts')
-      .select('*')
-      .eq('kind', 'story')
-      .eq('media_type', 'image')
-      .not('image_url', 'is', null)
-      .is('hidden_at', null)
-      .gt('expires_at', new Date().toISOString())
-      .order('created_at', { ascending: false })
-      .limit(200);
+    const nowIso = new Date().toISOString();
+    const { data, error } = await runMomentQuery<DbMomentRow[]>((variant) => {
+      let req = sb.from('moments_posts').select(variant.columns).eq('kind', 'story');
+      if (variant.hasMediaType) req = req.eq('media_type', 'image');
+      if (variant.hasMediaUrl && variant.hasImageUrl) {
+        req = req.or('media_url.not.is.null,image_url.not.is.null');
+      } else if (variant.hasMediaUrl) {
+        req = req.not('media_url', 'is', null);
+      } else {
+        req = req.not('image_url', 'is', null);
+      }
+      if (variant.hasHidden) req = req.is('hidden_at', null);
+      if (variant.hasExpires) req = req.gt('expires_at', nowIso);
+      return req.order('created_at', { ascending: false }).limit(200);
+    });
     if (error || !data) return null;
-    const rows = (data as DbMomentRow[]).filter((r) => !r.hidden_at && r.media_type === 'image' && Boolean(r.image_url));
-    const posts = rows.map((r) => toMomentPost(r, 0, [], false));
+    const now = Date.now();
+    const rows = data.filter((r) => {
+      if (r.hidden_at || momentRowKind(r) !== 'story') return false;
+      // Story é só foto também no tipo: linha story/video com
+      // jpg junto não entra como story de foto.
+      if (momentRowMediaType(r) !== 'image') return false;
+      if (!safeStoryPhotoUrl(momentRowMedia(r))) return false;
+      const expires = r.expires_at
+        ? Date.parse(r.expires_at)
+        : (Date.parse(r.created_at) || 0) + 24 * 60 * 60 * 1000;
+      return expires > now;
+    });
+    const posts = await enrichMomentAuthors(rows.map((r) => toMomentPost(r, 0, [], false)));
     // Visualizações dos MEUS stories (quem viu) — best-effort.
     if (myUid) {
       const mine = posts.filter((p) => p.uid === myUid).map((p) => p.id);
@@ -4873,32 +6318,28 @@ export async function createStoryOnCloud(
   _text: string,
   mediaUrl: string | undefined,
   mediaType: 'image',
-): Promise<string | null> {
-  const sb = getSupabase();
-  const storyImageUrl = safeImageUrl(mediaUrl);
-  if (!sb || mediaType !== 'image' || !storyImageUrl
-      || /\/video\//i.test(storyImageUrl) || /\.gif(?:$|[?#])/i.test(storyImageUrl)) return null;
-  try {
-    const avatarUrl =
-      author.avatarUrl && isPhotoRemovalActive(await getPhotoRemovalStatus(author.uid))
-        ? null
-        : (safeImageUrl(author.avatarUrl) ?? null);
-    const { data, error } = await sb
-      .from('moments_posts')
-      .insert({
-        uid: Number(author.uid), display_name: author.name,
-        avatar_color: author.color, avatar_url: avatarUrl,
-        body: '', image_url: storyImageUrl,
-        kind: 'story', media_type: mediaType,
-        expires_at: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-      })
-      .select('id')
-      .single();
-    if (error || !data) return null;
-    return (data as { id: string }).id;
-  } catch {
-    return null;
+  opts?: { clientId?: string; expiresAt?: number },
+): Promise<MomentCloudResult> {
+  const storyImageUrl = safeStoryPhotoUrl(mediaUrl);
+  // Story é só foto também na escrita: vídeo/áudio/gif/svg (inclusive
+  // disfarçado em image/upload/clip.mp4, f_svg ou l_fetch:) nem
+  // tenta subir — mesmo gate do trigger 085/067/078.
+  if (mediaType !== 'image' || !storyImageUrl) {
+    return { ok: false, kind: 'invalid-media' };
   }
+  if (!getSupabase()) return { ok: false, kind: 'not-configured' };
+  return insertMomentRow('story recusado pela nuvem', author.uid, {
+    uid: Number(author.uid), display_name: author.name,
+    avatar_color: author.color, avatar_url: await momentAvatarUrl(author),
+    body: '', image_url: storyImageUrl,
+    caption: '', media_url: storyImageUrl,
+    kind: 'story', media_type: mediaType,
+    // O prazo nasce na intenção local e o trigger da ponte o
+    // preserva: retry não estende as 24h, expirado é recusado e o
+    // teto é now()+24h. Antes da ponte, o trigger antigo reiniciava
+    // now()+24h no insert.
+    expires_at: new Date(opts?.expiresAt ?? Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+  }, opts?.clientId);
 }
 
 /** Marca que vi um story (quem viu, migração 059). Best-effort. */
@@ -4961,8 +6402,22 @@ export async function deleteOwnMomentOnCloud(postId: string): Promise<boolean> {
   const sb = getSupabase();
   if (!sb || !UUID_RE.test(postId)) return false;
   try {
+    // Delete só por RPC (ponte 087): tenta a canônica p_post_id
+    // e, SÓ em PGRST202, a MESMA função com o parâmetro legado
+    // p_moment_id do servidor real pré-087. Sem RPC, false honesto
+    // e o delete pendente retenta — nunca DELETE direto.
     const rpc = await sb.rpc('delete_own_moment', { p_post_id: postId });
-    return !rpc.error && rpc.data === true;
+    if (!rpc.error) return rpc.data === true;
+    if (!rpcSignatureMissing(rpc.error)) {
+      logDbError('apagar Momento recusado', rpc.error);
+      return false;
+    }
+    const legacy = await sb.rpc('delete_own_moment', {
+      p_moment_id: postId,
+    });
+    if (!legacy.error) return legacy.data === true;
+    logDbError('apagar Momento recusado', legacy.error);
+    return false;
   } catch {
     return false;
   }
@@ -5204,7 +6659,11 @@ export interface AdminPanelState {
   reason?: string;
 }
 
-/** Estado do painel de um ADM na nuvem. UID 1: sempre ativo e confirmado. */
+/** Estado do painel de um ADM na nuvem. UID 1: sempre ativo e confirmado.
+ * Base segura panel_revoked_at; quem/motivo (panel_revoked_by/
+ * reason, fora do grant 087) vêm de my_cloud_profile quando é o
+ * próprio, de panel_profile_details quando staff olha terceiro, e
+ * só caem para select direto no pré-087 comprovado. */
 export async function getAdminPanelState(uid: string): Promise<AdminPanelState> {
   const clean = String(uid);
   if (isAppOwner(clean)) return { uid: clean, known: true, revoked: false };
@@ -5214,22 +6673,65 @@ export async function getAdminPanelState(uid: string): Promise<AdminPanelState> 
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('panel_revoked_at,panel_revoked_by,panel_revoked_reason')
+      .select('panel_revoked_at')
       .eq('uid', Number(clean))
       .maybeSingle();
     if (error || !data) return { uid: clean, known: false, revoked: false };
-    const row = data as {
-      panel_revoked_at: string | null;
-      panel_revoked_by: number | null;
-      panel_revoked_reason: string | null;
-    };
+    const row = data as { panel_revoked_at: string | null };
+    let revokedBy: string | undefined;
+    let reason: string | undefined;
+    if (row.panel_revoked_at) {
+      let detailMissingProven = false;
+      if (sessionActorUid() === clean) {
+        const mine = await myCloudProfileDetail();
+        if (mine.status === 'ok' && mine.value
+            && Number(mine.value.uid) === Number(clean)
+            && 'panel_revoked_by' in mine.value) {
+          revokedBy = mine.value.panel_revoked_by != null
+            ? String(mine.value.panel_revoked_by)
+            : undefined;
+          reason = typeof mine.value.panel_revoked_reason === 'string'
+            ? mine.value.panel_revoked_reason
+            : undefined;
+        } else if (mine.status === 'missing'
+            || (mine.status === 'ok' && mine.value
+              && Number(mine.value.uid) === Number(clean))) {
+          detailMissingProven = true;
+        }
+      } else {
+        const details = await panelProfileDetails([Number(clean)]);
+        if (details.status === 'ok') {
+          const d = details.value.get(Number(clean));
+          revokedBy = d?.panel_revoked_by != null ? String(d.panel_revoked_by) : undefined;
+          reason = d?.panel_revoked_reason ?? undefined;
+        } else if (details.status === 'missing') {
+          detailMissingProven = true;
+        }
+      }
+      if (detailMissingProven) {
+        // Pré-087 comprovado: leitura direta antiga do detalhe.
+        const detail = await sb
+          .from('profiles')
+          .select('panel_revoked_by,panel_revoked_reason')
+          .eq('uid', Number(clean))
+          .maybeSingle();
+        const d = detail.data as {
+          panel_revoked_by: number | null;
+          panel_revoked_reason: string | null;
+        } | null;
+        if (!detail.error && d) {
+          revokedBy = d.panel_revoked_by != null ? String(d.panel_revoked_by) : undefined;
+          reason = d.panel_revoked_reason ?? undefined;
+        }
+      }
+    }
     return {
       uid: clean,
       known: true,
       revoked: Boolean(row.panel_revoked_at),
       revokedAt: row.panel_revoked_at ? Date.parse(row.panel_revoked_at) || undefined : undefined,
-      revokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
-      reason: row.panel_revoked_reason ?? undefined,
+      revokedBy,
+      reason,
     };
   } catch {
     return { uid: clean, known: false, revoked: false };
@@ -5249,6 +6751,9 @@ export async function resolveAdminPanelAccess(
   if (!base) return null;
   const state = await getAdminPanelState(uid);
   if (!state.known || state.revoked) return null;
+  // Staff banida não abre painel (servidor já recusava as ações).
+  const ban = await getBanStatusResult(uid);
+  if (!ban.known || ban.ban) return null;
   return base;
 }
 
@@ -5351,44 +6856,136 @@ export interface BanInfo {
   protocol?: string;
 }
 
+export type BanStatusResult =
+  | { known: true; ban: BanInfo | null }
+  | { known: false };
+
 /**
- * Estado de ban do usuário (colunas banned_* em profiles, migração 020).
- * Null = não banido, sem Supabase ou sem a migração — sem as colunas a
- * consulta falha e o app segue normal (ninguém é expulso por engano).
+ * Estado de ban com conhecido/desconhecido separados: erro de rede ou
+ * de coluna NÃO é "não banido" — quem chama mantém a tela de banido
+ * que já tinha e não resgata entrega do painel no escuro.
+ * Leitura base só banned_at/banned_until (grant seguro 087);
+ * motivo/quem/protocolo vêm de my_ban_status() (só o próprio) ou
+ * panel_profile_details (staff olhando terceiro). Leitura direta
+ * dessas colunas só no pré-087 comprovado. Perfil de outra pessoa
+ * sem staff mostra banido sem motivo.
  */
-export async function getBanStatus(uid: string): Promise<BanInfo | null> {
-  if (isAppOwner(uid)) return null; // o dono do app nunca está banido
+export async function getBanStatusResult(uid: string): Promise<BanStatusResult> {
+  if (isAppOwner(uid)) return { known: true, ban: null };
   const sb = getSupabase();
-  if (!sb) return null;
+  if (!sb) return { known: false };
   try {
     const { data, error } = await sb
       .from('profiles')
-      .select('banned_at,banned_until,ban_reason,banned_by,ban_protocol')
+      .select('banned_at,banned_until')
       .eq('uid', Number(uid))
       .maybeSingle();
-    if (error || !data) return null;
-    const row = data as {
-      banned_at: string | null;
-      banned_until: string | null;
-      ban_reason: string | null;
-      banned_by: number | null;
-      ban_protocol: string | null;
-    };
-    if (!row.banned_at) return null;
+    if (error || !data) return { known: false };
+    const row = data as { banned_at: string | null; banned_until: string | null };
+    if (!row.banned_at) return { known: true, ban: null };
     const bannedUntil = row.banned_until ? Date.parse(row.banned_until) || null : null;
     // Suspensão vencida libera sozinha: ninguém precisa desbanir na mão.
-    if (bannedUntil != null && bannedUntil <= Date.now()) return null;
+    if (bannedUntil != null && bannedUntil <= Date.now()) return { known: true, ban: null };
+    let reason = '';
+    let bannedBy: string | undefined;
+    let protocol: string | undefined;
+    // Motivo/quem/protocolo fora do grant 087: próprio via
+    // my_ban_status(); terceiro via panel_profile_details (o
+    // servidor só entrega para staff — sem staff, banido sem
+    // motivo). Select direto só no pré-087 comprovado (RPC de
+    // detalhe ausente), nunca após permission denied.
+    let detailMissingProven = false;
+    if (sessionActorUid() === String(uid)) {
+      if (isRpcKnownMissing('my_ban_status')) {
+        detailMissingProven = true;
+      } else {
+        const mine = await sb.rpc('my_ban_status');
+        if (!mine.error) {
+          markRpcPresent('my_ban_status');
+          const mineRow = (Array.isArray(mine.data) ? mine.data[0] : mine.data) as {
+            ban_reason?: string | null;
+            banned_by?: number | null;
+            ban_protocol?: string | null;
+          } | null;
+          if (mineRow) {
+            reason = mineRow.ban_reason ?? '';
+            bannedBy = mineRow.banned_by != null ? String(mineRow.banned_by) : undefined;
+            protocol = mineRow.ban_protocol ?? undefined;
+          }
+        } else if (rpcMissing(mine.error)) {
+          markRpcMissing('my_ban_status');
+          detailMissingProven = true;
+        } else {
+          markRpcPresent('my_ban_status');
+          logDbError('motivo do banimento não conferido', mine.error);
+        }
+      }
+      if (!reason && !protocol) {
+        // my_ban_status só enxerga perfil vinculado; conta ainda
+        // não vinculada com e-mail confirmado lê o próprio detalhe
+        // de my_cloud_profile (mesma sessão, sem select direto).
+        const mine = await myCloudProfileDetail();
+        if (mine.status === 'ok' && mine.value
+            && Number(mine.value.uid) === Number(uid)) {
+          reason = typeof mine.value.ban_reason === 'string'
+            ? mine.value.ban_reason
+            : reason;
+          bannedBy = mine.value.banned_by != null
+            ? String(mine.value.banned_by)
+            : bannedBy;
+          protocol = typeof mine.value.ban_protocol === 'string'
+            ? mine.value.ban_protocol
+            : protocol;
+        }
+      }
+    } else {
+      const details = await panelProfileDetails([Number(uid)]);
+      if (details.status === 'ok') {
+        const d = details.value.get(Number(uid));
+        reason = d?.ban_reason ?? '';
+        bannedBy = d?.banned_by != null ? String(d.banned_by) : undefined;
+        protocol = d?.ban_protocol ?? undefined;
+      } else if (details.status === 'missing') {
+        detailMissingProven = true;
+      }
+      // refused = não-staff/sem sessão: terceiro sem motivo.
+    }
+    if (detailMissingProven) {
+      const detail = await sb
+        .from('profiles')
+        .select('ban_reason,banned_by,ban_protocol')
+        .eq('uid', Number(uid))
+        .maybeSingle();
+      const d = detail.data as {
+        ban_reason: string | null;
+        banned_by: number | null;
+        ban_protocol: string | null;
+      } | null;
+      if (!detail.error && d) {
+        reason = d.ban_reason ?? '';
+        bannedBy = d.banned_by != null ? String(d.banned_by) : undefined;
+        protocol = d.ban_protocol ?? undefined;
+      }
+    }
     return {
-      uid: String(uid),
-      bannedAt: Date.parse(row.banned_at) || Date.now(),
-      bannedUntil,
-      reason: row.ban_reason ?? '',
-      bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
-      protocol: row.ban_protocol ?? undefined,
+      known: true,
+      ban: {
+        uid: String(uid),
+        bannedAt: Date.parse(row.banned_at) || Date.now(),
+        bannedUntil,
+        reason,
+        bannedBy,
+        protocol,
+      },
     };
   } catch {
-    return null;
+    return { known: false };
   }
+}
+
+export async function getBanStatus(uid: string): Promise<BanInfo | null> {
+  const result = await getBanStatusResult(uid);
+  return result.known ? result.ban : null;
 }
 
 export type BanResult =
@@ -5541,13 +7138,43 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
+    // Motivo/protocolo não são leitura pública (062/087): a lista
+    // do painel vem da RPC de staff existente. Sem ela, base
+    // segura + panel_profile_details (abaixo).
+    const rpc = await sb.rpc('admin_list_banned_users');
+    if (!rpc.error && Array.isArray(rpc.data)) {
+      const nowRpc = Date.now();
+      return (rpc.data as {
+        uid: number; display_name: string; avatar_color: string | null;
+        avatar_url: string | null; banned_at: string;
+        banned_until: string | null; ban_reason: string | null;
+        banned_by: number | null; ban_protocol: string | null;
+      }[])
+        .filter((row) => !isAppOwner(row.uid))
+        .map((row) => ({
+          uid: String(row.uid),
+          name: safeDisplayName(row.display_name, String(row.uid), 20),
+          color: row.avatar_color ?? '#8b5cf6',
+          avatarUrl: safeImageUrl(row.avatar_url),
+          bannedAt: Date.parse(row.banned_at) || 0,
+          bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
+          reason: row.ban_reason ?? '',
+          bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
+          protocol: row.ban_protocol ?? undefined,
+        }))
+        .filter((u) => u.bannedUntil == null || u.bannedUntil > nowRpc);
+    }
+    if (!rpcMissing(rpc.error)) return null;
+    // Sem a RPC de staff: base segura + panel_profile_details.
+    // Select direto de ban_reason/banned_by/ban_protocol só se as
+    // DUAS RPCs estiverem comprovadamente ausentes (pré-087).
     // Expirados fora ANTES do limite (item 83): filtrar depois do
     // limit(100) escondia banido ativo atrás de suspensões vencidas.
     const nowIso = new Date().toISOString();
     const { data, error } = await sb
       .from('profiles')
       .select(
-        'uid,display_name,avatar_color,avatar_url,banned_at,banned_until,ban_reason,banned_by,ban_protocol',
+        'uid,display_name,avatar_color,avatar_url,banned_at,banned_until',
       )
       .not('banned_at', 'is', null)
       .neq('uid', 1)
@@ -5562,24 +7189,42 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
       avatar_url: string | null;
       banned_at: string;
       banned_until: string | null;
-      ban_reason: string | null;
-      banned_by: number | null;
-      ban_protocol: string | null;
     }
+    const baseRows = (data as BannedRow[]).filter((row) => !isAppOwner(row.uid));
+    const details = await panelProfileDetails(baseRows.map((r) => r.uid));
+    const detailByUid = new Map<number, PanelProfileDetail>();
+    if (details.status === 'ok') {
+      for (const [k, v] of details.value) detailByUid.set(k, v);
+    } else if (details.status === 'missing' && baseRows.length > 0) {
+      // Pré-087 comprovado (admin_list_banned_users E
+      // panel_profile_details ausentes): detalhe direto antigo.
+      const direct = await sb
+        .from('profiles')
+        .select('uid,ban_reason,banned_by,ban_protocol')
+        .in('uid', baseRows.map((r) => r.uid));
+      if (!direct.error && direct.data) {
+        for (const d of direct.data as PanelProfileDetail[]) {
+          detailByUid.set(Number(d.uid), d);
+        }
+      }
+    }
+    // refused = sem detalhe de staff: lista base sem motivo.
     const now = Date.now();
-    return (data as BannedRow[])
-      .filter((row) => !isAppOwner(row.uid))
-      .map((row) => ({
-        uid: String(row.uid),
-        name: safeDisplayName(row.display_name, String(row.uid), 20),
-        color: row.avatar_color ?? '#8b5cf6',
-        avatarUrl: safeImageUrl(row.avatar_url),
-        bannedAt: Date.parse(row.banned_at) || 0,
-        bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
-        reason: row.ban_reason ?? '',
-        bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
-        protocol: row.ban_protocol ?? undefined,
-      }))
+    return baseRows
+      .map((row) => {
+        const d = detailByUid.get(Number(row.uid));
+        return {
+          uid: String(row.uid),
+          name: safeDisplayName(row.display_name, String(row.uid), 20),
+          color: row.avatar_color ?? '#8b5cf6',
+          avatarUrl: safeImageUrl(row.avatar_url),
+          bannedAt: Date.parse(row.banned_at) || 0,
+          bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
+          reason: d?.ban_reason ?? '',
+          bannedBy: d?.banned_by != null ? String(d.banned_by) : undefined,
+          protocol: d?.ban_protocol ?? undefined,
+        };
+      })
       .filter((u) => u.bannedUntil == null || u.bannedUntil > now);
   } catch {
     return null;
@@ -6149,7 +7794,10 @@ export interface AdminSlot {
   panelStateKnown: boolean;
 }
 
-/** Quem ocupa hoje os IDs administrativos 1–50 (para o painel mostrar os livres). */
+/** Quem ocupa hoje os IDs administrativos 1–50 (para o painel mostrar os livres).
+ * Base segura (panel_revoked_at dentro do grant 087) +
+ * panel_profile_details para quem/motivo; select direto de
+ * panel_revoked_by/reason só no pré-087 comprovado. */
 export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
@@ -6160,8 +7808,6 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
       avatar_color: string | null;
       avatar_url: string | null;
       panel_revoked_at?: string | null;
-      panel_revoked_by?: number | null;
-      panel_revoked_reason?: string | null;
     }
     let known = true;
     let data: SlotRow[] | null = null;
@@ -6169,12 +7815,12 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
     ({ data, error } = await sb
       .from('profiles')
       .select(
-        'uid,display_name,avatar_color,avatar_url,panel_revoked_at,panel_revoked_by,panel_revoked_reason',
+        'uid,display_name,avatar_color,avatar_url,panel_revoked_at',
       )
       .gte('uid', 1)
       .lte('uid', 50)
       .order('uid', { ascending: true }));
-    if (error) {
+    if (error && columnMissing(error)) {
       // Migração 024 ainda não aplicada: lista sem o estado do painel.
       known = false;
       const retry = await sb
@@ -6187,18 +7833,42 @@ export async function listAdminSlotsOnCloud(): Promise<AdminSlot[] | null> {
       error = retry.error;
     }
     if (error || !data) return null;
-    return (data as SlotRow[]).map((row) => ({
-      uid: String(row.uid),
-      name: safeDisplayName(row.display_name, String(row.uid), 20),
-      color: row.avatar_color ?? '#8b5cf6',
-      avatarUrl: safeImageUrl(row.avatar_url),
-      panelRevokedAt: row.panel_revoked_at
-        ? Date.parse(row.panel_revoked_at) || undefined
-        : undefined,
-      panelRevokedBy: row.panel_revoked_by != null ? String(row.panel_revoked_by) : undefined,
-      panelRevokedReason: row.panel_revoked_reason ? cleanText(row.panel_revoked_reason, 200) : undefined,
-      panelStateKnown: known,
-    }));
+    const rows = data as SlotRow[];
+    const detailByUid = new Map<number, PanelProfileDetail>();
+    if (known && rows.length > 0) {
+      const details = await panelProfileDetails(rows.map((r) => r.uid));
+      if (details.status === 'ok') {
+        for (const [k, v] of details.value) detailByUid.set(k, v);
+      } else if (details.status === 'missing') {
+        // Pré-087 comprovado: detalhe direto antigo.
+        const direct = await sb
+          .from('profiles')
+          .select('uid,panel_revoked_by,panel_revoked_reason')
+          .gte('uid', 1)
+          .lte('uid', 50);
+        if (!direct.error && direct.data) {
+          for (const d of direct.data as PanelProfileDetail[]) {
+            detailByUid.set(Number(d.uid), d);
+          }
+        }
+      }
+      // refused = sem detalhe de staff: slots sem quem/motivo.
+    }
+    return rows.map((row) => {
+      const d = detailByUid.get(Number(row.uid));
+      return {
+        uid: String(row.uid),
+        name: safeDisplayName(row.display_name, String(row.uid), 20),
+        color: row.avatar_color ?? '#8b5cf6',
+        avatarUrl: safeImageUrl(row.avatar_url),
+        panelRevokedAt: row.panel_revoked_at
+          ? Date.parse(row.panel_revoked_at) || undefined
+          : undefined,
+        panelRevokedBy: d?.panel_revoked_by != null ? String(d.panel_revoked_by) : undefined,
+        panelRevokedReason: d?.panel_revoked_reason ? cleanText(d.panel_revoked_reason, 200) : undefined,
+        panelStateKnown: known,
+      };
+    });
   } catch {
     return null;
   }
@@ -6493,49 +8163,306 @@ async function fullPanelActor(declared?: string): Promise<string | null> {
   return (await resolveAdminPanelAccess(actor)) === 'full' ? actor : null;
 }
 
-/** Painel: gerar novo ID (código) da sala do usuário. Só UID 1–3. */
+/* -------- sala do usuário no painel (ponte 086 / 074) -------- */
+
+export interface RoomPanelCapabilities {
+  /** Implementação numérica existe (086/066/074): reset seguro. */
+  numericIdReady: boolean | null;
+  /** banned_* existe: banir/desbanir sala existem (074). */
+  roomBanReady: boolean | null;
+}
+
+/**
+ * O que o servidor já sabe fazer, conferido pela existência das
+ * colunas (consulta vazia não prova nada; erro de coluna prova
+ * ausência). Sem a ponte 086 o reset geraria letras pelo RPC
+ * antigo (033) — o painel desabilita com explicação em vez de
+ * liberar botão que quebra o ID. Null = não conferiu (rede).
+ */
+export async function getRoomPanelCapabilities(): Promise<RoomPanelCapabilities> {
+  const sb = getSupabase();
+  if (!sb) return { numericIdReady: null, roomBanReady: null };
+  const probeColumn = async (column: string): Promise<boolean | null> => {
+    try {
+      const { error } = await sb.from('rooms').select(column).limit(1);
+      if (!error) return true;
+      return columnMissing(error) ? false : null;
+    } catch {
+      return null;
+    }
+  };
+  // F3: legacy_code NÃO prova reset numérico (a 063 cria a
+  // coluna sem trocar o gerador de letras). A prova é a
+  // implementação falou_admin_new_room_code_impl existir:
+  // sonda com UID 0 — se executável, ela recusa antes de tocar
+  // em qualquer sala; se revogada, "permission denied" prova
+  // que existe; função ausente = servidor antigo gerando letras.
+  const probeNumericImpl = async (): Promise<boolean | null> => {
+    try {
+      const { error } = await sb.rpc('falou_admin_new_room_code_impl', {
+        p_owner_uid: 0,
+        p_allow_uid1: false,
+      });
+      if (!error) return true;
+      if (rpcMissing(error)) return false;
+      const e = error as { code?: string; message?: string };
+      if (
+        e.code === '42501' ||
+        /permission denied|sessão verificada|uid alvo inválido/i.test(
+          e.message ?? '',
+        )
+      ) {
+        return true;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  };
+  const [numericIdReady, roomBanReady] = await Promise.all([
+    probeNumericImpl(),
+    probeColumn('banned_until'),
+  ]);
+  return { numericIdReady, roomBanReady };
+}
+
+export interface AdminTargetRoomState {
+  known: boolean;
+  exists: boolean;
+  code?: string;
+  legacyCode?: string;
+  isPublic?: boolean;
+  hasPassword?: boolean;
+  /** true banida agora; false não banida; null desconhecido. */
+  banned: boolean | null;
+  bannedUntil?: string | null;
+  banReason?: string | null;
+  /** Por que o estado não é conhecido, quando known=false. */
+  unknownReason?: string;
+}
+
+/**
+ * Código/estado da sala do alvo para o painel mostrar a verdade
+ * antes de agir. Leitura recusada (sala privada pós-064, rede)
+ * volta known=false com o motivo — nunca inventa "sem sala"
+ * nem "não banida" para habilitar botão no escuro.
+ */
+export async function getAdminTargetRoomState(
+  ownerUid: string,
+): Promise<AdminTargetRoomState> {
+  const unknown = (unknownReason: string): AdminTargetRoomState => ({
+    known: false, exists: false, banned: null, unknownReason,
+  });
+  const sb = getSupabase();
+  if (!sb) return unknown('Sem conexão com a nuvem neste aparelho.');
+  if (!isValidUid(ownerUid)) return unknown('UID alvo inválido.');
+  try {
+    // RPC do painel primeiro: sala privada não é legível direto
+    // e o estado não pode ser inventado. Servidor sem a RPC
+    // (pré-086) cai para a leitura direta abaixo.
+    const rpc = await sb.rpc('admin_room_state', {
+      p_owner_uid: Number(ownerUid),
+    });
+    if (!rpc.error && rpc.data && typeof rpc.data === 'object') {
+      const r = rpc.data as Record<string, unknown>;
+      if (r.exists !== true) {
+        return { known: true, exists: false, banned: false };
+      }
+      return {
+        known: true,
+        exists: true,
+        code: cleanText(String(r.code ?? ''), 6).toUpperCase(),
+        legacyCode: r.legacy_code
+          ? cleanText(String(r.legacy_code), 6).toUpperCase()
+          : undefined,
+        isPublic: r.is_public === true,
+        hasPassword:
+          typeof r.has_password === 'boolean' ? r.has_password : undefined,
+        banned: typeof r.banned === 'boolean' ? r.banned : null,
+        bannedUntil:
+          typeof r.banned_until === 'string' ? r.banned_until : null,
+        banReason: r.ban_reason
+          ? cleanText(String(r.ban_reason), 160) : null,
+      };
+    }
+    if (rpc.error && !rpcMissing(rpc.error)) {
+      return unknown(
+        panelRpcErrorMessage(
+          (rpc.error as { message?: string }).message ?? '',
+          'Não consegui ler a sala deste usuário no servidor agora.',
+        ),
+      );
+    }
+    let res = await sb.from('rooms')
+      .select('code,legacy_code,is_public,has_password,banned_until,ban_reason')
+      .eq('owner_uid', Number(ownerUid))
+      .maybeSingle();
+    if (res.error && columnMissing(res.error)) {
+      // Servidor pré-074/086: lê o que existe; banimento fica
+      // desconhecido (e indisponível pela capacidade acima).
+      res = (await sb.from('rooms')
+        .select('code,is_public,has_password')
+        .eq('owner_uid', Number(ownerUid))
+        .maybeSingle()) as typeof res;
+    }
+    if (res.error) {
+      return unknown('Não consegui ler a sala deste usuário no servidor agora.');
+    }
+    if (!res.data) {
+      return { known: true, exists: false, banned: false };
+    }
+    const row = res.data as DbRoomRow;
+    // F5: undefined = coluna ausente (pré-074), nunca 'não suspensa'.
+    const bannedUntil = row.banned_until;
+    return {
+      known: true,
+      exists: true,
+      code: cleanText(row.code, 6).toUpperCase(),
+      legacyCode: row.legacy_code
+        ? cleanText(row.legacy_code, 6).toUpperCase() : undefined,
+      isPublic: row.is_public,
+      hasPassword: row.has_password === true,
+      banned: bannedUntil === undefined
+        ? null
+        : Boolean(
+            bannedUntil &&
+            (bannedUntil === 'infinity' ||
+              Date.parse(bannedUntil) > Date.now()),
+          ),
+      bannedUntil,
+      banReason: row.ban_reason ? cleanText(row.ban_reason, 160) : null,
+    };
+  } catch {
+    return unknown('Não consegui ler a sala deste usuário agora (sem rede?).');
+  }
+}
+
+/** Guarda cliente da matriz da sala (servidor confere de novo). */
+async function roomPanelGuard(
+  action: RoomPanelAction,
+  ownerUid: string,
+  actorUid: string | undefined,
+  opts: {
+    targetRoomBanned?: boolean | null;
+    targetRoomExists?: boolean | null;
+  } = {},
+): Promise<{ actor: string } | { error: string }> {
+  if (!isValidUid(ownerUid)) {
+    return { error: 'UID alvo inválido. Nada foi feito.' };
+  }
+  const actor = await fullPanelActor(actorUid);
+  if (!actor) {
+    return {
+      error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.',
+    };
+  }
+  const caps = await getRoomPanelCapabilities();
+  const decision = roomPanelDecision(action, {
+    meUid: actor,
+    targetUid: ownerUid,
+    numericIdReady: caps.numericIdReady,
+    roomBanReady: caps.roomBanReady,
+    targetRoomBanned: opts.targetRoomBanned ?? null,
+    targetRoomExists: opts.targetRoomExists ?? null,
+  });
+  if (!decision.allowed) return { error: decision.reason };
+  return { actor };
+}
+
+/** Cache local da própria sala acompanha o reset na hora. */
+function updateOwnRoomCache(code: string): void {
+  try {
+    const previous = store.getString(KEYS.myRoom);
+    store.setString(KEYS.myRoom, code);
+    const local = store.getJson<RoomInfo[]>(KEYS.localRooms, []);
+    if (Array.isArray(local) && previous && previous !== code) {
+      store.setJson(
+        KEYS.localRooms,
+        local.map((r) =>
+          r.code === previous
+            ? { ...r, code, legacyCode: r.legacyCode ?? previous }
+            : r,
+        ),
+      );
+    }
+  } catch { /* cache é espelho; a nuvem já conferiu */ }
+}
+
+/**
+ * Painel: resetar o ID da sala para só números (ponte 086).
+ * Matriz: alvo UID 1 só o próprio UID 1 dono confirmado; alvo
+ * 2/3 só UID 1; comum UID 1–3. Sala inexistente do UID 1 é
+ * recriada privada pelo servidor. Retorno com letras = servidor
+ * antigo: acusa, nunca comemora como ID numérico.
+ */
 export async function adminNewRoomCode(
   ownerUid: string,
   actorUid?: string,
 ): Promise<{ ok: boolean; code?: string; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  if (!isValidUid(ownerUid) || ownerUid === '1') {
-    return { ok: false, error: 'A sala do UID 1 nunca é alterada pelo painel. Nada foi feito.' };
-  }
-  if (!(await fullPanelActor(actorUid))) {
-    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
-  }
+  const state = await getAdminTargetRoomState(ownerUid);
+  const guard = await roomPanelGuard('reset-id', ownerUid, actorUid, {
+    targetRoomExists: state.known ? state.exists : null,
+  });
+  if ('error' in guard) return { ok: false, error: guard.error };
   try {
     const { data, error } = await sb.rpc('admin_new_room_code', { p_owner_uid: Number(ownerUid) });
-    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.') };
-    return { ok: true, code: String(data) };
+    if (error) {
+      return {
+        ok: false,
+        error: panelRpcErrorMessage(
+          (error as { message?: string }).message ?? '',
+          'Não consegui resetar o ID da sala. Nada foi feito; tente de novo.',
+        ),
+      };
+    }
+    const code = String(data ?? '');
+    if (!isNumericRoomCode(code)) {
+      return {
+        ok: false,
+        error: 'O servidor respondeu um código com letras: ele ainda está na versão antiga (sem a ponte 086). Confira a sala antes de compartilhar qualquer código.',
+      };
+    }
+    if (guard.actor === ownerUid) updateOwnRoomCache(code);
+    return { ok: true, code };
   } catch (e) {
     logDbError('gerar ID da sala falhou', e);
-    return { ok: false, error: 'Não consegui gerar o ID da sala. Nada foi feito; tente de novo.' };
+    return { ok: false, error: 'Não consegui resetar o ID da sala. Nada foi feito; tente de novo.' };
   }
 }
 
-/** Painel: deletar a sala do usuário. Só UID 1–3; sala do UID 1 nunca. */
+/**
+ * Painel: apagar a sala do usuário (ponte 086). Alvo UID 1
+ * ninguém; alvo 2/3 só UID 1; comum UID 1–3. Apagar apaga: o
+ * ID não fica vinculado à conta.
+ */
 export async function adminDeleteRoom(
   ownerUid: string,
   actorUid?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  if (!isValidUid(ownerUid) || ownerUid === '1') {
-    return { ok: false, error: 'A sala do UID 1 nunca é resetada pelo painel. Nada foi feito.' };
-  }
-  if (!(await fullPanelActor(actorUid))) {
-    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
-  }
+  const state = await getAdminTargetRoomState(ownerUid);
+  const guard = await roomPanelGuard('delete-room', ownerUid, actorUid, {
+    targetRoomExists: state.known ? state.exists : null,
+  });
+  if ('error' in guard) return { ok: false, error: guard.error };
   try {
     const { error } = await sb.rpc('admin_delete_room', { p_owner_uid: Number(ownerUid) });
-    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui resetar a sala. Nada foi feito; tente de novo.') };
+    if (error) {
+      return {
+        ok: false,
+        error: panelRpcErrorMessage(
+          (error as { message?: string }).message ?? '',
+          'Não consegui apagar a sala. Nada foi feito; tente de novo.',
+        ),
+      };
+    }
     return { ok: true };
   } catch (e) {
-    logDbError('resetar sala pelo painel falhou', e);
-    return { ok: false, error: 'Não consegui resetar a sala. Nada foi feito; tente de novo.' };
+    logDbError('apagar sala pelo painel falhou', e);
+    return { ok: false, error: 'Não consegui apagar a sala. Nada foi feito; tente de novo.' };
   }
 }
 
@@ -6545,36 +8472,60 @@ export async function adminBanRoom(
 ): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  if (!isValidUid(ownerUid) || ownerUid === '1') {
-    return { ok: false, error: 'A sala do UID 1 nunca é banida. Nada foi feito.' };
-  }
-  if (!(await fullPanelActor(actorUid))) {
-    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
-  }
+  const state = await getAdminTargetRoomState(ownerUid);
+  const guard = await roomPanelGuard('ban-room', ownerUid, actorUid, {
+    targetRoomBanned: state.known && state.exists ? state.banned : null,
+    targetRoomExists: state.known ? state.exists : null,
+  });
+  if ('error' in guard) return { ok: false, error: guard.error };
   try {
     const { error } = await sb.rpc('admin_ban_room', {
       p_owner_uid: Number(ownerUid),
       p_days: days ?? null,
       p_reason: reason?.trim() || null,
     });
-    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui banir a sala. A migração 074 já foi aplicada? Nada foi feito.') };
+    if (error) {
+      return {
+        ok: false,
+        error: panelRpcErrorMessage(
+          (error as { message?: string }).message ?? '',
+          'Não consegui banir a sala. Nada foi feito.',
+        ),
+      };
+    }
     return { ok: true };
   } catch {
     return { ok: false, error: 'Não consegui banir a sala. Nada foi feito; tente de novo.' };
   }
 }
 
+/**
+ * Painel: desbanir a sala (074). Alvo UID 1 nunca (a sala dele
+ * nunca é banida); alvo 2/3 só UID 1; só com sala sabidamente
+ * banida — pré-074 é indisponível explicado, nunca fantasma.
+ */
 export async function adminUnbanRoom(
   ownerUid: string, actorUid?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
-  if (!(await fullPanelActor(actorUid))) {
-    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
-  }
+  const state = await getAdminTargetRoomState(ownerUid);
+  const guard = await roomPanelGuard('unban-room', ownerUid, actorUid, {
+    targetRoomBanned: state.known && state.exists ? state.banned : null,
+    targetRoomExists: state.known ? state.exists : null,
+  });
+  if ('error' in guard) return { ok: false, error: guard.error };
   try {
     const { error } = await sb.rpc('admin_unban_room', { p_owner_uid: Number(ownerUid) });
-    if (error) return { ok: false, error: friendlyPanelError((error as { message?: string }).message ?? '', 'Não consegui desbanir a sala. Nada foi feito.') };
+    if (error) {
+      return {
+        ok: false,
+        error: panelRpcErrorMessage(
+          (error as { message?: string }).message ?? '',
+          'Não consegui desbanir a sala. Nada foi feito.',
+        ),
+      };
+    }
     return { ok: true };
   } catch {
     return { ok: false, error: 'Não consegui desbanir a sala. Nada foi feito; tente de novo.' };
