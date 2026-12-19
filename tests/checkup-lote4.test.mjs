@@ -43,9 +43,9 @@ assert.doesNotMatch(planet, /requestAnimationFrame/, 'Planeta sem globo: nenhum 
 assert.doesNotMatch(planet, /willChange/, 'Planeta: sem willChange permanente nas bolhas');
 
 /* 49 — Festa: trava de carga + Em Alta por calor */
-assert.match(festa, /loadInFlightRef/, 'Festa: trava de carga concorrente');
-assert.match(festa, /loadPendingRef\.current = true/, 'Festa: pedido durante carga vira uma recarga');
+assert.match(festa, /requestGenerationRef/, 'Festa: trava de carga concorrente por geração');
+assert.match(festa, /abortRef\.current\?\.abort\(\)/, 'Festa: pedido novo aborta a carga anterior');
 assert.match(festa, /\['calor', 'Em Alta'\]/, 'Em Alta é ordenação por calor, sem categoria duplicada');
-assert.match(festa, /sortFilter === 'calor'[\s\S]{0,400}heatScore/, 'calor: participantes primeiro, heatScore desempata');
+assert.match(read('src/lib/roomListPerf.ts'), /'calor'[\s\S]{0,400}roomHeatScore/, 'calor: participantes primeiro, heatScore desempata');
 
 console.log('checkup-lote4: OK');

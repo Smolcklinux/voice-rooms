@@ -478,7 +478,7 @@ export default function App() {
   // só-local registra no servidor em silêncio, sem abrir baú.
   useEffect(() => {
     if (!profile?.petId) return;
-    if (reconcileWelcomeChest(profile.uid)) setWelcomeChestOpen(true);
+    if (reconcileWelcomeChest(profile.uid, profile.petId as PetId, profile.frameId)) setWelcomeChestOpen(true);
     void registerLocalWelcomeClaim(profile.uid, profile.petId as PetId);
   }, [profile?.uid, profile?.petId]);
 

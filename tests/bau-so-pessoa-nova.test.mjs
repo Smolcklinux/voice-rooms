@@ -56,7 +56,7 @@ assert.match(welcome, /sessionMissing\(message\)/, 'sem sessão verificada resga
 // Pendente nasce SÓ no cadastro: App não marca mais por data de criação.
 assert.doesNotMatch(app, /markWelcomeChestPending/, 'App não marca baú pendente ao entrar');
 assert.doesNotMatch(app, /2026-12-15T21:40/, 'sem marca por corte de reset');
-assert.match(app, /reconcileWelcomeChest\(profile\.uid\)/, 'App reconcilia sem abrir para antiga');
+assert.match(app, /reconcileWelcomeChest\(profile\.uid, profile\.petId as PetId, profile\.frameId\)/, 'App reconcilia com prova da moldura');
 assert.match(app, /closeWelcomeChest\(profile\.uid\)/, 'fechar resolve o baú');
 assert.equal(
   (auth.match(/markWelcomeChestPending\(account\.uid\)/g) ?? []).length,
@@ -78,3 +78,17 @@ assert.doesNotMatch(
 assert.match(rollback, /drop table if exists public\.welcome_dismissals/);
 
 console.log('bau-so-pessoa-nova: OK');
+
+// Lago 2026-12-18/19: resgate só-local antes do perfil na nuvem;
+// perfil nasceu depois e o baú reapareceu bloqueante. Moldura
+// Constelação possuída/vestida é prova: adota resgate, não abre,
+// registra no servidor em silêncio sem duplicar crédito.
+const claim = read('../src/lib/welcomeClaim.ts');
+assert.match(claim, /welcomeFrameOwned && input\.state !== 'claimed'\) return 'adopt-frame-claimed'/);
+assert.match(welcome, /accessories\.owned\.frame/, 'posse local da moldura conta');
+assert.match(welcome, /equippedFrameId === frameId/, 'moldura vestida da nuvem conta');
+assert.match(welcome, /writeState\(uid, 'claimed-local'\)/, 'registro silencioso, sem abrir');
+assert.match(read('../src/lib/auth.ts'), /existing\?\.createdAt \?\? cloud\.createdAt/, 'restauração não é nascimento');
+console.log('bau-lago-frame: OK');
+
+assert.match(read('../src/lib/store.ts'), /WELCOME_KEYS/, 'marca do baú migra com o UID');

@@ -1,7 +1,10 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
-import { fetchRoomByCode, fetchRooms } from '../lib/roomsApi';
+import { fetchRoomByCode } from '../lib/roomsApi';
+import { fetchRoomPage } from '../lib/roomListApi';
+import { readRoomListCache, writeRoomListCache } from '../lib/roomListPerf';
+import { RoomCardSkeleton } from './RoomCardSkeleton';
 import { getProfilesOnCloud, listOnlineUsers, listRecentProfiles } from '../lib/db';
 import {
   followUser,
@@ -284,7 +287,13 @@ export default function Planet({
   onGoFesta,
   onGoGames,
 }: PlanetProps) {
-  const [rooms, setRooms] = useState<RoomInfo[]>([]);
+  const initialRoomCache = readRoomListCache(profile.uid, {
+    mode: 'popularidade',
+    sort: 'popular',
+    search: '',
+    viewerUid: profile.uid,
+  });
+  const [rooms, setRooms] = useState<RoomInfo[]>(() => initialRoomCache?.rooms ?? []);
   const [online, setOnline] = useState<Contact[]>([]);
   const [recent, setRecent] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -345,13 +354,28 @@ export default function Planet({
           if (alive && next) setFollows(next);
         });
       }
-      const allRooms = await fetchRooms();
+      // Salas em página pequena + presença/recentes em paralelo:
+      // nada de esperar a lista inteira para começar a mostrar gente.
+      const roomQuery = {
+        mode: 'popularidade' as const,
+        sort: 'popular' as const,
+        search: '',
+        limit: 24,
+        viewerUid: profile.uid,
+        blockedUids: loadBlockedUids(),
+      };
+      const [roomPage, cloudOnline, cloudRecent] = await Promise.all([
+        fetchRoomPage(roomQuery).catch(() => null),
+        listOnlineUsers(),
+        listRecentProfiles(),
+      ]);
       if (!alive) return;
-      setRooms(allRooms);
-
+      if (roomPage) {
+        setRooms(roomPage.rooms);
+        writeRoomListCache(profile.uid, roomQuery, roomPage);
+      }
       // Quem está online: só a nuvem sabe (presença recente no app). Sem nuvem, ninguém é inventado como online — dono de
       // sala local não conta online para sempre.
-      const cloudOnline = await listOnlineUsers();
       if (!alive) return;
       if (!cloudOnline && !silent) setLoadError(true);
       if (cloudOnline) {
@@ -364,8 +388,6 @@ export default function Planet({
 
       // Novatos: contas mais recentes da nuvem; sem ela, os contatos
       // conhecidos neste aparelho.
-      const cloudRecent = await listRecentProfiles();
-      if (!alive) return;
       if (cloudOnline && cloudRecent) setLoadError(false);
       const mine = cloudRecent
         ? cloudRecent.filter((c) => c.uid !== profile.uid)
@@ -1219,10 +1241,12 @@ export default function Planet({
 
         {/* Abaixo da dobra (final 88): salas do Popular, públicas
             com gente agora, mais movimentadas primeiro. */}
-        {!loading && (popularRooms.length > 0 || tab === 'popular') && (
+        {(popularRooms.length > 0 || tab === 'popular') && (
           <section className="mt-5" aria-label="Salas movimentadas agora" data-testid="planet-popular-rooms">
             <h2 className="text-base font-bold text-paper">Salas do Popular</h2>
-            {popularRooms.length === 0 ? (
+            {loading && rooms.length === 0 ? (
+              <RoomCardSkeleton cards={3} variant="compact" />
+            ) : popularRooms.length === 0 ? (
               <div className="tab-card mt-2 rounded-3xl p-4 text-center ring-1 ring-paper/10">
                 <p className="font-medium text-paper">Nenhuma sala movimentada agora</p>
                 <p className="mt-1 text-sm text-faint/70">
@@ -1253,6 +1277,7 @@ export default function Planet({
                         name={room.name}
                         color={room.color}
                         className="h-12 w-12 shrink-0 rounded-2xl text-lg"
+                        thumbWidth={192}
                       />
                       <div className="min-w-0 flex-1">
                         <p className="flex items-center gap-1.5 truncate font-semibold text-paper">

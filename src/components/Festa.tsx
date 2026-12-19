@@ -1,11 +1,23 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useToast } from '../lib/useToast';
 import { safeColor } from '../lib/wireGuard';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
-import { fetchMyRoom, fetchRoomByCode, fetchRooms, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
-import { isSupabaseConfigured, roomGiftTotals, setRoomPassword, subscribeRooms } from '../lib/db';
+import { fetchMyRoom, fetchRoomByCode, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
+import { isSupabaseConfigured, setRoomPassword } from '../lib/db';
+import { fetchRoomPage, subscribeRoomListChanges } from '../lib/roomListApi';
+import {
+  ROOM_PAGE_SIZE,
+  ROOM_SEARCH_DEBOUNCE_MS,
+  mergeRoomPages,
+  readRoomListCache,
+  roomCoverThumbUrl,
+  roomHeatScore,
+  roomListCacheKey,
+  writeRoomListCache,
+  type RoomListQuery,
+} from '../lib/roomListPerf';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { listKnownContacts, loadAccessories, loadBlockedUids } from '../lib/social';
 import '../festa.css';
@@ -13,9 +25,9 @@ import { filterGameCinemaRooms, isRoomSuspended, roomGameCinemaKind } from '../l
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
-import { SkeletonGrid } from './Ux';
 import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
+import { RoomCardSkeleton } from './RoomCardSkeleton';
 import { coverImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 
 type PartyCategory = 'todas' | 'musica' | 'bate-papo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
@@ -41,7 +53,7 @@ function topicIcon(topic: string): IconName {
  * da interface; a fórmula é explicada no rodapé da lista.
  */
 function heatScore(room: RoomInfo, giftTotal: number): number {
-  return giftTotal + (room.participants ?? 0) * 25;
+  return roomHeatScore(room, giftTotal);
 }
 
 /** Busca sem sensibilidade a acento/caixa: "musica" acha "Música". */
@@ -97,6 +109,115 @@ function SeatRow({ room, hideOccupants }: { room: RoomInfo; hideOccupants: boole
   );
 }
 
+function countryCode(lang?: Language): string {
+  return lang === 'en' ? 'US' : lang === 'es' ? 'ES' : 'BR';
+}
+
+interface RoomCardProps {
+  room: RoomInfo;
+  profileUid: string;
+  known: string | null;
+  heat: string;
+  testId?: string;
+  onJoin: (room: RoomInfo, isHost: boolean) => void;
+}
+
+const RoomCard = memo(function RoomCard({ room, profileUid, known, heat, testId, onJoin }: RoomCardProps) {
+  const kind = roomGameCinemaKind(room);
+  const locked = Boolean(room.isPrivate || room.hasPassword);
+  const hideOccupants = Boolean(room.hasPassword) && room.hostUid !== profileUid;
+  const thumb = roomCoverThumbUrl(room.coverUrl, 192);
+  return (
+    <button
+      data-testid={testId}
+      onClick={() => onJoin(room, room.hostUid === profileUid)}
+      className="tab-card festa-room-card flex w-full items-stretch gap-3 overflow-hidden rounded-3xl p-3 text-left transition active:scale-[0.98]"
+    >
+      <span
+        className="festa88-card-cover flex h-[76px] w-[76px] items-center justify-center rounded-2xl"
+        style={{ background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)` }}
+      >
+        {thumb ? (
+          <img
+            src={thumb}
+            alt=""
+            width={76}
+            height={76}
+            className="absolute inset-0 h-full w-full object-cover"
+            loading="lazy"
+            decoding="async"
+          />
+        ) : (
+          <span className="text-3xl font-bold text-white/90">
+            {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+          </span>
+        )}
+        <span className="absolute left-1.5 top-1.5 rounded-full bg-inkdeep/70 px-1.5 py-0.5 text-[10px] font-semibold text-paper">
+          {countryCode(room.language)}
+        </span>
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex flex-wrap items-center gap-1.5">
+          {kind ? (
+            <span className="flex items-center gap-1.5 rounded-full bg-neonemerald/15 px-2 py-0.5 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/30">
+              <span className="festa88-live-dot" aria-hidden="true" />
+              <Icon name={kind.key === 'cinema' ? 'film' : 'dice'} size={11} />
+              {kind.label}
+            </span>
+          ) : (
+            <span
+              className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
+              style={{ background: safeColor(room.color) }}
+            >
+              <Icon name={topicIcon(room.topic)} size={11} />
+              {room.topic}
+            </span>
+          )}
+          {locked && (
+            <span className="flex items-center gap-1 text-[11px] font-semibold text-solargoldsoft">
+              <Icon name="lock" size={11} />
+              com senha
+            </span>
+          )}
+          <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-solargoldsoft">
+            <Icon name="flame" size={11} />
+            {heat}
+          </span>
+        </span>
+        <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
+        <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-faint/60">
+          <span className="flex items-center gap-1">
+            Host: {room.hostName}
+            <AdminBadges uid={room.hostUid ?? ''} size={14} />
+            {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
+          </span>
+          <span>· ID {room.code}</span>
+          <span>
+            ·{' '}
+            {(room.participants ?? 0) > 0
+              ? `${(room.participants ?? 0).toLocaleString('pt-BR')} na sala`
+              : 'Ninguém agora'}
+          </span>
+        </span>
+        {hideOccupants ? (
+          <span className="mt-1.5 block text-[11px] font-medium text-solargoldsoft">
+            Ocupantes ocultos até entrar com a senha
+          </span>
+        ) : known ? (
+          <span className="mt-1.5 block truncate text-[11px] font-medium text-voicecyan">{known}</span>
+        ) : null}
+        <span className="mt-2 flex items-center justify-between gap-2">
+          <SeatRow room={room} hideOccupants={hideOccupants} />
+          <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3.5 py-2 text-xs font-semibold text-white">
+            {kind?.key === 'pk' ? 'Assistir' : 'Entrar'}
+            <Icon name="arrowRight" size={13} />
+          </span>
+        </span>
+      </span>
+    </button>
+  );
+});
+
 interface FestaProps {
   profile: Profile;
   onProfileChange: (p: Profile) => void;
@@ -111,9 +232,22 @@ interface FestaProps {
 }
 
 export default function Festa({ profile, onProfileChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
-  const [rooms, setRooms] = useState<RoomInfo[]>([]);
-  const [loading, setLoading] = useState(true);
+  const initialCache = readRoomListCache(profile.uid, {
+    mode: initialTab ?? 'popularidade',
+    sort: 'calor',
+    search: '',
+    viewerUid: profile.uid,
+  });
+  const [rooms, setRooms] = useState<RoomInfo[]>(() => initialCache?.rooms ?? []);
+  const [loading, setLoading] = useState(() => !initialCache);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState(false);
+  const [pageError, setPageError] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(() => initialCache?.nextCursor ?? null);
+  const [hasMore, setHasMore] = useState(() => initialCache?.hasMore ?? false);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState<PartyCategory>('todas');
   const [filterInterest, setFilterInterest] = useState('Todas');
   const searchRef = useRef<HTMLInputElement>(null);
@@ -124,8 +258,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // desempata), riqueza (presentes recebidos), popular (ouvintes) ou
   // novatos (mais recentes). Dado real: participants + giftTotals.
   const [sortFilter, setSortFilter] = useState<'calor' | 'riqueza' | 'popular' | 'novatos'>('calor');
-  const [hasLoaded, setHasLoaded] = useState(false);
-  const [giftTotals, setGiftTotals] = useState<Map<string, { total: number; count: number }>>(new Map());
+  const [hasLoaded, setHasLoaded] = useState(() => Boolean(initialCache));
+  const [giftTotals, setGiftTotals] = useState<Map<string, { total: number; count: number }>>(() => initialCache?.giftTotals ?? new Map());
+  const blockedUids = useMemo(() => loadBlockedUids(), []);
+  const roomQuery = useMemo<RoomListQuery>(() => ({
+    mode: partyTab,
+    sort: sortFilter,
+    topic: partyTab === 'popularidade' && filterInterest !== 'Todas' ? filterInterest : undefined,
+    search: debouncedSearch,
+    limit: ROOM_PAGE_SIZE,
+    viewerUid: profile.uid,
+    blockedUids,
+  }), [partyTab, sortFilter, filterInterest, debouncedSearch, profile.uid, blockedUids]);
+  const roomQueryKey = roomListCacheKey(profile.uid, roomQuery);
   const [code, setCode] = useState('');
   const [joinError, setJoinError] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -170,88 +315,169 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   };
   // Sala própria vista pelo banco (null = nenhuma; undefined = modo local).
   const [myRoomOnline, setMyRoomOnline] = useState<RoomInfo | null | undefined>(undefined);
-  // Reparo da sala só-local: uma tentativa por abertura da aba (o polling
-  // de 5 s não pode ficar tentando gravar na nuvem sem parar).
+  // Reparo da sala só-local: uma tentativa por abertura da aba.
   const repairTriedRef = useRef(false);
-  // Trava de carga: realtime, polling e botão podem pedir ao mesmo tempo;
-  // só uma carga roda por vez e pedidos durante ela viram UMA recarga
-  // silenciosa depois (sem empilhar requisições no celular fraco).
-  const loadInFlightRef = useRef(false);
-  const loadPendingRef = useRef(false);
-  // Toast profissional: a ação "Tentar de novo" precisa saber se a
-  // recarga deu certo (false mantém o toast aberto). Quem pede durante
-  // uma carga em andamento espera a cadeia inteira — carga atual mais a
-  // recarga pendente silenciosa — e recebe o resultado da última.
-  const loadPromiseRef = useRef<Promise<boolean> | null>(null);
-  const loadRef = useRef<((silent?: boolean) => Promise<boolean>) | null>(null);
+  const requestGenerationRef = useRef(0);
+  const abortRef = useRef<AbortController | null>(null);
+  const loadedQueryKeyRef = useRef<string | null>(initialCache ? roomQueryKey : null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const roomsCountRef = useRef(rooms.length);
+  useEffect(() => { roomsCountRef.current = rooms.length; }, [rooms.length]);
 
-  const load = async (silent = false): Promise<boolean> => {
-    if (loadInFlightRef.current) {
-      loadPendingRef.current = true;
-      if (!silent) setLoading(true);
-      return loadPromiseRef.current ?? false;
-    }
-    loadInFlightRef.current = true;
-    if (!silent) setLoading(true);
-    let ok = true;
-    const run = (async (): Promise<boolean> => {
+  const loadFirstPage = useCallback(
+    async (options: { force?: boolean; manual?: boolean; silent?: boolean } = {}): Promise<boolean> => {
+      const generation = ++requestGenerationRef.current;
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      const sameQuery = loadedQueryKeyRef.current === roomQueryKey;
+      setLoadingMore(false);
+      if (roomsCountRef.current === 0 && !options.silent) setLoading(true);
+      else setRefreshing(true);
+      setPageError(false);
+      try {
+        const page = await fetchRoomPage(
+          { ...roomQuery, cursor: null },
+          { force: options.force, refreshTotals: options.manual, signal: controller.signal },
+        );
+        if (generation !== requestGenerationRef.current) return true;
+        setRooms((current) =>
+          sameQuery && current.length > 0
+            ? mergeRoomPages(current, page.rooms, true, page.hasMore)
+            : page.rooms,
+        );
+        setGiftTotals((current) => new Map([...current, ...page.giftTotals]));
+        // Se a pessoa já rolou páginas, cursor/hasMore continuam os da
+        // última página; reconciliar a primeira não volta a lista.
+        if (!sameQuery || roomsCountRef.current <= ROOM_PAGE_SIZE) {
+          setNextCursor(page.nextCursor);
+          setHasMore(page.hasMore);
+        }
+        setHasLoaded(true);
+        setLoadError(false);
+        loadedQueryKeyRef.current = roomQueryKey;
+        writeRoomListCache(profile.uid, roomQuery, page);
+        return true;
+      } catch (error) {
+        // Substituída/abortada por outra carga: não é falha desta.
+        if (generation !== requestGenerationRef.current) return true;
+        if ((error as { name?: string })?.name === 'AbortError') return true;
+        // Erro não vira vazio: sem lista mostra tentar de novo; com
+        // cache/lista mantém as salas e avisa de forma discreta.
+        if (roomsCountRef.current === 0) setLoadError(true);
+        else setPageError(true);
+        if (options.manual) {
+          showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.', {
+            kind: 'error',
+            // Repetição aqui é sempre toque direto (botão ou ação do toast).
+            reannounceOnDedupe: true,
+            action: {
+              label: 'Tentar de novo',
+              // Recarregar as salas é idempotente; false mantém o toast
+              // aberto se falhar de novo (sem fechar um erro renovado).
+              onAction: () => loadFirstPageRef.current({ force: true, manual: true }),
+            },
+          });
+        }
+        return false;
+      } finally {
+        if (generation === requestGenerationRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
+      }
+    },
+    [profile.uid, roomQuery, roomQueryKey, showToast],
+  );
+  const loadFirstPageRef = useRef(loadFirstPage);
+  useEffect(() => { loadFirstPageRef.current = loadFirstPage; }, [loadFirstPage]);
+
+  const load = useCallback(async (): Promise<void> => {
+    await loadFirstPage({ force: true, manual: true });
+  }, [loadFirstPage]);
+
+  const loadMore = useCallback(async (): Promise<void> => {
+    if (!hasMore || !nextCursor || loadingMore || loading) return;
+    const generation = requestGenerationRef.current;
+    setLoadingMore(true);
+    setPageError(false);
     try {
-    const [all, mine, totals] = await Promise.all([
-      fetchRooms(),
-      isSupabaseConfigured() ? fetchMyRoom(profile.uid) : Promise.resolve(undefined),
-      isSupabaseConfigured() ? roomGiftTotals() : Promise.resolve(null),
-    ]);
-    setRooms(all);
-    setHasLoaded(true);
-    if (mine !== undefined) setMyRoomOnline(mine);
-    // Sala criada só neste aparelho (nuvem falhou na criação): tenta gravar
-    // na nuvem com o mesmo código antes que o usuário perceba que o código
-    // não funciona em outro aparelho.
-    if ((mine === null || (mine && !mine.dbId)) && isSupabaseConfigured() && !repairTriedRef.current) {
-      repairTriedRef.current = true;
-      const repaired = await repairMyRoom(profile.uid);
-      if (repaired) {
-        setMyRoomOnline(repaired);
-        setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
-        showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`, { kind: 'success' });
-      }
-    }
-    if (totals) setGiftTotals(totals);
+      const page = await fetchRoomPage({ ...roomQuery, cursor: nextCursor });
+      if (generation !== requestGenerationRef.current) return;
+      setRooms((current) => mergeRoomPages(current, page.rooms));
+      setGiftTotals((current) => new Map([...current, ...page.giftTotals]));
+      setNextCursor(page.nextCursor);
+      setHasMore(page.hasMore);
     } catch {
-      ok = false;
-      // Falha de rede não vira "nenhuma sala": avisa e mantém a lista.
-      // Recarregar as salas é idempotente, então o erro oferece
-      // "Tentar de novo"; se falhar de novo, o handler devolve false e
-      // o toast fica aberto (o dedupe reanuncia: foi toque direto).
-      if (!silent) {
-        showToast('Não consegui carregar as salas agora. Confira a internet e tente de novo.', {
-          kind: 'error',
-          reannounceOnDedupe: true,
-          action: {
-            label: 'Tentar de novo',
-            onAction: () => loadRef.current?.() ?? false,
-          },
-        });
-      }
+      if (generation === requestGenerationRef.current) setPageError(true);
     } finally {
-      loadInFlightRef.current = false;
-      loadPromiseRef.current = null;
-      if (loadPendingRef.current) {
-        loadPendingRef.current = false;
-        ok = await load(true);
-      }
-      if (!silent) setLoading(false);
+      if (generation === requestGenerationRef.current) setLoadingMore(false);
     }
-    return ok;
-    })();
-    loadPromiseRef.current = run;
-    return run;
-  };
-  useEffect(() => { loadRef.current = load; });
+  }, [hasMore, nextCursor, loadingMore, loading, roomQuery]);
+  const loadMoreRef = useRef(loadMore);
+  useEffect(() => { loadMoreRef.current = loadMore; }, [loadMore]);
 
+  // Busca: digitar não dispara consulta por tecla. A resposta antiga
+  // é abortada/descartada por geração quando a consulta muda.
   useEffect(() => {
-    void load();
-  }, []);
+    const timer = window.setTimeout(() => setDebouncedSearch(search.trim()), ROOM_SEARCH_DEBOUNCE_MS);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Troca de aba/ordenação/categoria/busca: cache daquela consulta
+  // aparece na hora; sem cache, skeleton fiel. A rede reconcilia em
+  // segundo plano sem apagar salas já visíveis.
+  useEffect(() => {
+    const cached = readRoomListCache(profile.uid, roomQuery);
+    if (cached) {
+      setRooms(cached.rooms);
+      setGiftTotals(cached.giftTotals);
+      setNextCursor(cached.nextCursor);
+      setHasMore(cached.hasMore);
+      setHasLoaded(true);
+      setLoading(false);
+      loadedQueryKeyRef.current = roomQueryKey;
+    } else if (loadedQueryKeyRef.current !== roomQueryKey) {
+      setNextCursor(null);
+      setHasMore(false);
+      setHasLoaded(false);
+      setLoadingMore(false);
+      if (roomsCountRef.current === 0) setLoading(true); else setRefreshing(true);
+    }
+    setLoadError(false);
+    void loadFirstPageRef.current({ silent: Boolean(cached) });
+    // roomQuery muda junto com roomQueryKey; a chave é o gatilho.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomQueryKey]);
+
+  // Minha sala é consulta separada e rara: não entra em realtime nem
+  // em cada página da lista.
+  useEffect(() => {
+    let alive = true;
+    void (async () => {
+      const mine = isSupabaseConfigured() ? await fetchMyRoom(profile.uid) : undefined;
+      if (!alive || mine === undefined) return;
+      setMyRoomOnline(mine);
+      if (
+        (mine === null || (mine && !mine.dbId)) &&
+        isSupabaseConfigured() &&
+        !repairTriedRef.current
+      ) {
+        repairTriedRef.current = true;
+        const repaired = await repairMyRoom(profile.uid);
+        if (!alive || !repaired) return;
+        setMyRoomOnline(repaired);
+        showToast(
+          `Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`,
+          { kind: 'success' },
+        );
+      }
+    })().catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.uid]);
 
   // "Minha sala" (aba Eu) abre o formulário de criar sala aqui. Antes de
   // abrir, tenta recuperar uma sala só-local na nuvem — sem isso, o
@@ -263,7 +489,6 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
         const repaired = await repairMyRoom(profile.uid);
         if (repaired) {
           setMyRoomOnline(repaired);
-          setRooms((cur) => [repaired, ...cur.filter((r) => r.code !== repaired.code)]);
           showToast(`Sua sala "${repaired.name}" voltou para a nuvem — o código ${repaired.code} agora funciona em qualquer aparelho.`, { kind: 'success' });
         }
       }
@@ -276,28 +501,29 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autoCreate]);
 
-  // Lista ao vivo: Realtime do Supabase; se não confirmar em 3 s, polling leve
-  // a cada 5 s só enquanto o lobby estiver aberto. Sem Supabase, nada muda.
+  // Lista ao vivo econômica: realtime agrupa eventos por 2,5 s e só
+  // reconcilia a primeira página; aba oculta não busca. Sem realtime,
+  // polling visível de 20 s; com realtime, conferência rara de 60 s
+  // para presença que expirou sem evento.
   useEffect(() => {
     if (!isSupabaseConfigured()) return;
     let pollId: number | undefined;
-    // Segurança: mesmo com Realtime, confere a cada 30 s (presença velha
-    // expira sem gerar evento) e ao voltar para a aba.
+    let realtimeOk = false;
     const safetyPoll = window.setInterval(() => {
-      if (!document.hidden) void load(true);
-    }, 30000);
-    const onVisible = () => {
-      if (!document.hidden) void load(true);
-    };
-    document.addEventListener('visibilitychange', onVisible);
+      if (!document.hidden) void loadFirstPageRef.current({ silent: true });
+    }, 60000);
     const fallbackTimer = window.setTimeout(() => {
+      if (realtimeOk) return;
       pollId = window.setInterval(() => {
-        if (!document.hidden) void load(true);
-      }, 5000);
+        if (!document.hidden) void loadFirstPageRef.current({ silent: true });
+      }, 20000);
     }, 3000);
-    const unsubscribe = subscribeRooms(
-      () => void load(true),
+    const unsubscribe = subscribeRoomListChanges(
+      () => {
+        if (!document.hidden) void loadFirstPageRef.current({ silent: true });
+      },
       (ok) => {
+        realtimeOk = ok;
         if (ok) {
           window.clearTimeout(fallbackTimer);
           if (pollId !== undefined) window.clearInterval(pollId);
@@ -307,13 +533,28 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     return () => {
       window.clearTimeout(fallbackTimer);
       window.clearInterval(safetyPoll);
-      document.removeEventListener('visibilitychange', onVisible);
       if (pollId !== undefined) window.clearInterval(pollId);
       unsubscribe();
+      abortRef.current?.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Carregar mais ao rolar, sem desenhar a lista inteira. O botão no
+  // rodapé continua existindo para quem usa leitor de tela/teclado.
+  useEffect(() => {
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || !hasMore || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting) && !document.hidden) {
+          void loadMoreRef.current();
+        }
+      },
+      { rootMargin: '600px 0px' },
+    );
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, nextCursor, partyTab]);
 
   /** Sala que este usuário já criou (limite de 1 sala por usuário). */
   const myRoom = (): RoomInfo | null => {
@@ -460,49 +701,29 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   const level = levelFromXp(profile.xp ?? 0);
 
-  const blockedUids = loadBlockedUids();
-  // Base visível (busca aplicada): Popularidade soma a categoria;
-  // Jogos filtra só jogo/Cinema rolando, sem herdar categoria velha.
-  const visibleRooms = rooms
-    // Salas de quem eu bloqueei não aparecem; sala privada só aparece
-    // para o dono (as locais de outra conta neste aparelho ficam fora);
-    // sala suspensa pela moderação (074) não aparece em nenhuma aba
-    // da Festa — nem Popularidade, nem Jogos, nem destaque/busca.
-    // Entrar pelo código continua passando pelo portão do App, que
-    // avisa o motivo (e deixa o UID 1 fiscalizar).
-    .filter((r) => !isRoomSuspended(r) && !blockedUids.has(r.hostUid ?? '') && (!r.isPrivate || r.hostUid === profile.uid))
-    .filter((r) => {
-      const q = foldSearchText(search);
-      return (
-        !q ||
-        foldSearchText(r.name).includes(q) ||
-        foldSearchText(r.topic).includes(q) ||
-        foldSearchText(r.hostName).includes(q) ||
-        foldSearchText(r.code).includes(q)
-      );
-    });
-  const filtered = visibleRooms
-    .filter((r) => filterInterest === 'Todas' || r.topic === filterInterest)
-    .sort((a, b) => {
-      if (sortFilter === 'novatos') return b.createdAt - a.createdAt;
-      if (sortFilter === 'calor') {
-        const pa = a.participants ?? 0;
-        const pb = b.participants ?? 0;
-        if (pb !== pa) return pb - pa;
-        const ha = heatScore(a, (a.dbId ? giftTotals.get(a.dbId)?.total : 0) ?? 0);
-        const hb = heatScore(b, (b.dbId ? giftTotals.get(b.dbId)?.total : 0) ?? 0);
-        return hb - ha || b.createdAt - a.createdAt;
-      }
-      if (sortFilter === 'riqueza') {
-        const ta = (a.dbId ? giftTotals.get(a.dbId)?.total : 0) ?? 0;
-        const tb = (b.dbId ? giftTotals.get(b.dbId)?.total : 0) ?? 0;
-        return tb - ta || (b.participants ?? 0) - (a.participants ?? 0);
-      }
-      return (b.participants ?? 0) - (a.participants ?? 0) || b.createdAt - a.createdAt;
-    });
-
-  const countryCode = (lang?: Language): string =>
-    lang === 'en' ? 'US' : lang === 'es' ? 'ES' : 'BR';
+  // A página já vem filtrada/ordenada pela consulta (RPC v2 ou
+  // fallback local). Aqui só a trava final de privacidade/moderação,
+  // sem reordenar nem varrer busca a cada tecla.
+  const pagedVisibleRooms = rooms.filter(
+    (r) =>
+      !isRoomSuspended(r) &&
+      !blockedUids.has(r.hostUid ?? '') &&
+      (!r.isPrivate || r.hostUid === profile.uid),
+  );
+  // Minha sala (inclusive privada) aparece só se casar com a consulta
+  // atual — nunca polui busca/categoria/Jogos que não combinam.
+  const mineMatchesQuery = (() => {
+    const mine = myRoomOnline;
+    if (!mine || isRoomSuspended(mine) || pagedVisibleRooms.some((r) => r.code === mine.code)) return null;
+    if (partyTab === 'jogos' && filterGameCinemaRooms([mine]).length === 0) return null;
+    const topic = PARTY_CATEGORIES.find((c) => c.topic === filterInterest || c.label === filterInterest)?.topic;
+    if (partyTab !== 'jogos' && topic && mine.topic !== topic) return null;
+    const q = foldSearchText(debouncedSearch);
+    if (q && ![mine.name, mine.topic, mine.hostName, mine.code].some((v) => foldSearchText(v).includes(q))) return null;
+    return mine;
+  })();
+  const visibleRooms = mineMatchesQuery ? [mineMatchesQuery, ...pagedVisibleRooms] : pagedVisibleRooms;
+  const filtered = visibleRooms;
 
   const filterChip = (active: boolean) =>
     `fallou-chip shrink-0 whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-medium ring-1 active:scale-95 ${
@@ -513,7 +734,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
 
   // Fallou 2026: a sala mais quente vira destaque oficial no topo.
   const featured =
-    !search && filterInterest === 'Todas' && filtered.length > 1 && (filtered[0].participants ?? 0) > 0
+    !debouncedSearch && filterInterest === 'Todas' && filtered.length > 1 && (filtered[0].participants ?? 0) > 0
       ? filtered[0]
       : null;
   const gridRooms = featured ? filtered.slice(1) : filtered;
@@ -550,102 +771,39 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     if (names.length === 2) return `Você conhece ${names[0]} e ${names[1]}`;
     return `Você conhece ${names[0]}, ${names[1]} e mais ${names.length - 2}`;
   };
-  const updatedLabel = loading
+  const roomHeatLabel = (room: RoomInfo): string =>
+    formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0));
+  const updatedLabel = refreshing
     ? 'atualizando…'
     : hasLoaded
       ? 'atualizado agora'
       : 'toque em Atualizar lista';
-
-  // Cartão de sala do final 88 (lista e Jogos usam o mesmo cartão).
-  const roomCard = (room: RoomInfo, onClick: () => void, testId?: string) => {
-    const kind = roomGameCinemaKind(room);
-    const locked = Boolean(room.isPrivate || room.hasPassword);
-    const hideOccupants = Boolean(room.hasPassword) && room.hostUid !== profile.uid;
-    const known = hideOccupants ? null : knownLine(room);
-    const heat = formatHeat(heatScore(room, (room.dbId ? giftTotals.get(room.dbId)?.total : 0) ?? 0));
-    return (
-      <button
-        key={room.code}
-        data-testid={testId}
-        onClick={onClick}
-        className="tab-card flex w-full items-stretch gap-3 overflow-hidden rounded-3xl p-3 text-left transition active:scale-[0.98]"
-      >
-        <span
-          className="festa88-card-cover flex h-[76px] w-[76px] items-center justify-center rounded-2xl"
-          style={{ background: `linear-gradient(135deg, ${safeColor(room.cover ?? room.color)}, #141a24)` }}
+  const listFooter = (
+    <>
+      <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-1" />
+      {loadingMore && <RoomCardSkeleton cards={2} />}
+      {pageError && rooms.length > 0 && (
+        <div className="mt-3 rounded-2xl bg-panel px-4 py-3 text-center ring-1 ring-paper/10" role="alert">
+          <p className="text-sm font-medium text-paper">Não consegui atualizar a lista agora.</p>
+          <button
+            onClick={() => void (hasMore ? loadMore() : load())}
+            className="mt-2 min-h-11 rounded-full bg-brand px-4 py-2.5 text-sm font-semibold text-paper active:scale-95"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      )}
+      {hasMore && !loadingMore && (
+        <button
+          data-testid="festa-load-more-rooms"
+          onClick={() => void loadMore()}
+          className="mt-3 min-h-11 w-full rounded-2xl bg-panel py-3 text-sm font-medium text-mist ring-1 ring-paper/10 active:scale-[0.98]"
         >
-          {room.coverUrl && room.coverUrl.startsWith('http') ? (
-            <img src={room.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover" loading="lazy" />
-          ) : (
-            <span className="text-3xl font-bold text-white/90">
-              {(room.name.trim().charAt(0) || 'F').toUpperCase()}
-            </span>
-          )}
-          <span className="absolute left-1.5 top-1.5 rounded-full bg-inkdeep/70 px-1.5 py-0.5 text-[10px] font-semibold text-paper">
-            {countryCode(room.language)}
-          </span>
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="flex flex-wrap items-center gap-1.5">
-            {kind ? (
-              <span className="flex items-center gap-1.5 rounded-full bg-neonemerald/15 px-2 py-0.5 text-[11px] font-semibold text-neonemerald ring-1 ring-neonemerald/30">
-                <span className="festa88-live-dot" aria-hidden="true" />
-                <Icon name={kind.key === 'cinema' ? 'film' : 'dice'} size={11} />
-                {kind.label}
-              </span>
-            ) : (
-              <span
-                className="flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-semibold text-white"
-                style={{ background: safeColor(room.color) }}
-              >
-                <Icon name={topicIcon(room.topic)} size={11} />
-                {room.topic}
-              </span>
-            )}
-            {locked && (
-              <span className="flex items-center gap-1 text-[11px] font-semibold text-solargoldsoft">
-                <Icon name="lock" size={11} />
-                com senha
-              </span>
-            )}
-            <span className="flex items-center gap-1 rounded-full bg-solargold/15 px-2 py-0.5 text-[11px] font-semibold text-solargoldsoft">
-              <Icon name="flame" size={11} />
-              {heat}
-            </span>
-          </span>
-          <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
-          <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-faint/60">
-            <span className="flex items-center gap-1">
-              Host: {room.hostName}
-              <AdminBadges uid={room.hostUid ?? ''} size={14} />
-              {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
-            </span>
-            <span>· ID {room.code}</span>
-            <span>
-              ·{' '}
-              {(room.participants ?? 0) > 0
-                ? `${(room.participants ?? 0).toLocaleString('pt-BR')} na sala`
-                : 'Ninguém agora'}
-            </span>
-          </span>
-          {hideOccupants ? (
-            <span className="mt-1.5 block text-[11px] font-medium text-solargoldsoft">
-              Ocupantes ocultos até entrar com a senha
-            </span>
-          ) : known ? (
-            <span className="mt-1.5 block truncate text-[11px] font-medium text-voicecyan">{known}</span>
-          ) : null}
-          <span className="mt-2 flex items-center justify-between gap-2">
-            <SeatRow room={room} hideOccupants={hideOccupants} />
-            <span className="flex shrink-0 items-center gap-1 rounded-full bg-brand px-3.5 py-2 text-xs font-semibold text-white">
-              {kind?.key === 'pk' ? 'Assistir' : 'Entrar'}
-              <Icon name="arrowRight" size={13} />
-            </span>
-          </span>
-        </span>
-      </button>
-    );
-  };
+          Carregar mais salas
+        </button>
+      )}
+    </>
+  );
 
   return (
     <div className="tab-shell min-h-full pb-28">
@@ -686,8 +844,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <button
             data-testid="btn-refresh-rooms"
             onClick={() => void load()}
-            aria-busy={loading}
-            className={`rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95 ${loading ? 'festa88-refreshing' : ''}`}
+            aria-busy={loading || refreshing}
+            className={`rounded-full bg-paper/10 px-4 py-2.5 text-sm font-medium ring-1 ring-paper/15 active:scale-95 ${loading || refreshing ? 'festa88-refreshing' : ''}`}
           >
             <Icon name="refresh" size={16} />
             Atualizar lista
@@ -819,7 +977,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               <h2 className="text-base font-semibold text-mist">Jogos e Cinema</h2>
               {!loading && (
                 <span className="shrink-0 text-xs text-faint/60">
-                  {gameRooms.length === 1 ? '1 sala agora' : `${gameRooms.length} salas agora`}
+                  {hasMore ? `${gameRooms.length} salas carregadas` : gameRooms.length === 1 ? '1 sala agora' : `${gameRooms.length} salas agora`}
                 </span>
               )}
             </div>
@@ -827,15 +985,24 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               Só salas com Ludo, PK ou Cinema confirmado rolando agora.
               Toque para entrar na sala.
             </p>
-            {loading ? (
-              <SkeletonGrid cards={4} />
+            {loading && rooms.length === 0 ? (
+              <RoomCardSkeleton cards={4} />
+            ) : loadError && rooms.length === 0 ? (
+              <div className="mt-4 py-6 text-center" role="alert">
+                <div className="mx-auto flex justify-center"><Pet size={88} /></div>
+                <p className="mt-3 font-semibold text-paper">Não consegui carregar as salas agora</p>
+                <p className="mt-1 text-sm text-faint/60">Confira a internet e tente de novo.</p>
+                <button onClick={() => void load()} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">
+                  Tentar de novo
+                </button>
+              </div>
             ) : gameRooms.length === 0 ? (
               <div className="mt-4 py-6 text-center">
                 <div className="mx-auto flex justify-center">
                   <Pet size={88} />
                 </div>
                 <p className="mt-3 font-semibold text-paper">
-                  {search ? 'Nenhuma sala de jogo ou Cinema nesta busca' : 'Nenhum jogo ou Cinema rolando agora'}
+                  {debouncedSearch ? 'Nenhuma sala de jogo ou Cinema nesta busca' : 'Nenhum jogo ou Cinema rolando agora'}
                 </p>
                 <p className="mt-1 text-sm text-faint/60">
                   Quando uma sala abrir Ludo, PK ou o modo Cinema, ela aparece aqui
@@ -859,11 +1026,22 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 </div>
               </div>
             ) : (
-              <div className="ux-stagger mt-3 flex flex-col gap-3">
-                {gameRooms.map((room) =>
-                  roomCard(room, () => onJoin(room, room.hostUid === profile.uid), `festa-jogos-sala-${room.code}`),
-                )}
-              </div>
+              <>
+                <div className="mt-3 flex flex-col gap-3">
+                  {gameRooms.map((room) => (
+                    <RoomCard
+                      key={room.code}
+                      room={room}
+                      profileUid={profile.uid}
+                      known={knownLine(room)}
+                      heat={roomHeatLabel(room)}
+                      testId={`festa-jogos-sala-${room.code}`}
+                      onJoin={onJoin}
+                    />
+                  ))}
+                </div>
+                {listFooter}
+              </>
             )}
           </>
         ) : (
@@ -894,18 +1072,27 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 {updatedLabel}
               </span>
             </div>
-            {loading ? (
-              <SkeletonGrid cards={4} />
+            {loading && rooms.length === 0 ? (
+              <RoomCardSkeleton cards={4} />
+            ) : loadError && rooms.length === 0 ? (
+              <div className="mt-4 py-6 text-center" role="alert">
+                <div className="mx-auto flex justify-center"><Pet size={88} /></div>
+                <p className="mt-3 font-semibold text-paper">Não consegui carregar as salas agora</p>
+                <p className="mt-1 text-sm text-faint/60">Confira a internet e tente de novo.</p>
+                <button onClick={() => void load()} className="mt-4 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">
+                  Tentar de novo
+                </button>
+              </div>
             ) : filtered.length === 0 ? (
               <div className="mt-4 py-6 text-center">
                 <div className="mx-auto flex justify-center">
                   <Pet size={88} />
                 </div>
                 <p className="mt-3 font-semibold text-paper">
-                  {search ? 'Nenhuma sala encontrada' : 'Nenhuma sala por aqui ainda'}
+                  {debouncedSearch ? 'Nenhuma sala encontrada' : 'Nenhuma sala por aqui ainda'}
                 </p>
                 <p className="mt-1 text-sm text-faint/60">
-                  {search
+                  {debouncedSearch
                     ? 'Confira a busca ou entre direto com o ID numérico da sala.'
                     : rooms.length > 0
                       ? 'Nenhuma sala nesta categoria agora. Veja outra categoria ou crie a sua.'
@@ -921,7 +1108,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   >
                     {featured.coverUrl && featured.coverUrl.startsWith('http') && (
                       <>
-                        <img src={featured.coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" />
+                        <img src={roomCoverThumbUrl(featured.coverUrl, 800)} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" decoding="async" />
                         <span className="absolute inset-0 bg-gradient-to-t from-inkdeep/90 via-inkdeep/40 to-transparent" aria-hidden="true" />
                       </>
                     )}
@@ -996,11 +1183,19 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                     </span>
                   </button>
                 )}
-                <div className="ux-stagger mt-3 flex flex-col gap-3">
-                  {gridRooms.map((room) =>
-                    roomCard(room, () => onJoin(room, room.hostUid === profile.uid)),
-                  )}
+                <div className="mt-3 flex flex-col gap-3">
+                  {gridRooms.map((room) => (
+                    <RoomCard
+                      key={room.code}
+                      room={room}
+                      profileUid={profile.uid}
+                      known={knownLine(room)}
+                      heat={roomHeatLabel(room)}
+                      onJoin={onJoin}
+                    />
+                  ))}
                 </div>
+                {listFooter}
               </>
             )}
           </>
@@ -1257,6 +1452,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           </div>
         </div>
       )}
+
     </div>
   );
 }

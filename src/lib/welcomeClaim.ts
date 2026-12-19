@@ -80,10 +80,15 @@ export function decideWelcomeBirthOpen(input: {
   uid: string;
   state: WelcomeChestState;
   legacy: string | null;
+  /** Moldura Constelação do pet já possuída/vestida: prova de resgate
+   * anterior (ex.: resgate só-local antes do perfil nascer na nuvem,
+   * Lago 2026-12-18/19). Não reabre baú bloqueante. */
+  welcomeFrameOwned?: boolean;
   /** Quando a conta local nasceu neste aparelho (ms), se souber. */
   accountCreatedAt: number | null;
   now?: number;
-}): 'show' | 'dismiss-legacy' | 'adopt-legacy-claimed' | 'hide' {
+}): 'show' | 'dismiss-legacy' | 'adopt-legacy-claimed' | 'adopt-frame-claimed' | 'hide' {
+  if (input.welcomeFrameOwned && input.state !== 'claimed') return 'adopt-frame-claimed';
   const base = decideWelcomeChestOpen(input.state, input.legacy);
   if (base !== 'hide' || input.state !== null || input.legacy !== null) return base;
   if (input.uid === '1') return 'hide';

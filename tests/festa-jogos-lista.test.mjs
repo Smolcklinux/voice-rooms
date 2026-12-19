@@ -83,7 +83,7 @@ test('Festa Jogos é lista rolável de salas, nunca tela de Ludo solo', () => {
   assert.match(festa, /Jogos e Cinema</);
   assert.match(festa, /filterGameCinemaRooms\(visibleRooms\)/);
   assert.match(festa, /`festa-jogos-sala-\$\{room\.code\}`/);
-  assert.match(festa, /roomCard\(room, \(\) => onJoin\(room, room\.hostUid === profile\.uid\)/);
+  assert.match(festa, /<RoomCard[\s\S]*?onJoin=\{onJoin\}/, 'Jogos usa o cartão memoizado da lista');
   assert.match(festa, /Nenhum jogo ou Cinema rolando agora/);
   assert.doesNotMatch(festa, /tema Jogos\/Filmes|Sala de Jogos|Sala de Cinema/, 'tema fora da aba Jogos');
   // Final 88: Em Alta/Riqueza/Popular/Jogos numa fileira só; chip
@@ -111,7 +111,8 @@ test('sala suspensa (074) some da Festa; prazo vencido volta', () => {
   assert.deepEqual(filterGameCinemaRooms(rooms, now).map((r) => r.code), ['222222', '333333']);
   // Popularidade/busca/destaque passam por visibleRooms, que filtra.
   const festa = readFileSync('src/components/Festa.tsx', 'utf8');
-  assert.match(festa, /\.filter\(\(r\) => !isRoomSuspended\(r\) &&/, 'visibleRooms fora com suspensa');
+  assert.match(festa, /!isRoomSuspended\(r\) &&/, 'visibleRooms fora com suspensa');
+  assert.match(festa, /isRoomSuspended\(mine\)/, 'minha sala suspensa também não é injetada');
 });
 
 test('sala reporta atividade e a 079 só deixa dono/admin reportar', () => {

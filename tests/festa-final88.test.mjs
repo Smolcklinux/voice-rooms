@@ -25,12 +25,12 @@ test('sala com senha não revela ocupantes', () => {
   assert.match(festa, /festa88-seat-hidden/);
   assert.match(festa, /!x\.room\.hasPassword \|\| x\.room\.hostUid === profile\.uid/,
     'conhecido em sala com senha alheia fora do trilho');
-  assert.match(festa, /const known = hideOccupants \? null : knownLine\(room\)/);
+  assert.match(festa, /hideOccupants \? \([\s\S]*Ocupantes ocultos[\s\S]*\) : known \?/);
 });
 
 test('busca, código numérico e filtros/Jogos funcionam', () => {
   assert.match(festa, /placeholder="Buscar sala, tema, host ou ID\.\.\."/);
-  assert.match(festa, /foldSearchText\(r\.hostName\)/);
+  assert.match(readFileSync('src/lib/roomListPerf.ts', 'utf8'), /foldRoomSearch\(room\.hostName\)/);
   assert.match(festa, /inputMode="numeric"/);
   assert.match(festa, /Ir para a sala/);
   assert.match(festa, /e\.key === 'Enter'/);

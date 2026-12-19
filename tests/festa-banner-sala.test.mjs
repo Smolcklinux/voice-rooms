@@ -12,7 +12,7 @@ test('criar sala tem banner com upload room e erro visível', () => {
   assert.match(festa, /uploadingCover \? 'Enviando banner/);
 });
 test('cartão da Festa mostra capa e filtros numa fileira', () => {
-  assert.match(festa, /room\.coverUrl\.startsWith\('http'\)/);
+  assert.match(festa, /roomCoverThumbUrl\(room\.coverUrl, 192\)/, 'capa do cartão é miniatura segura');
   assert.match(festa, /filtros numa fileira só/);
   assert.doesNotMatch(festa, /categorias Fallou 2026/);
 });

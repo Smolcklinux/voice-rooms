@@ -573,7 +573,9 @@ export async function restoreEmailAccountFromCloud(
     passwordHash,
     salt,
     provider: 'email',
-    createdAt: existing?.createdAt ?? Date.now(),
+    // Restauração não é nascimento: sem data local, usa a da nuvem
+    // (senão a heurística do baú trata conta restaurada como nova).
+    createdAt: existing?.createdAt ?? cloud.createdAt ?? Date.now(),
     termsAcceptedAt: cloud.termsAcceptedAt ?? existing?.termsAcceptedAt,
     termsVersion: cloud.termsVersion ?? existing?.termsVersion,
     profile,

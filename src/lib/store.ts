@@ -198,9 +198,12 @@ function resolveKey(key: string): string {
 }
 
 /** Apaga os dados locais de uma conta (exclusão de conta). */
+const WELCOME_KEYS = ['fallou.welcomeChest.v2.', 'fallou.welcomeChest.v1.'];
+
 export function removeScopedUserData(uid: string): void {
   try {
     for (const key of SCOPED_KEYS) localStorage.removeItem(`${key}:${uid}`);
+    for (const prefix of WELCOME_KEYS) localStorage.removeItem(`${prefix}${uid}`);
   } catch {
     // ignora
   }
@@ -216,6 +219,15 @@ export function moveScopedUserData(oldUid: string, newUid: string): void {
       const raw = localStorage.getItem(from);
       if (raw !== null && localStorage.getItem(to) === null) localStorage.setItem(to, raw);
       localStorage.removeItem(from);
+    }
+    // Marca do baú de boas-vindas migra junto (Lago 2026-12-19:
+    // resgate só-local ficou órfão no UID antigo e o baú reapareceu).
+    for (const prefix of WELCOME_KEYS) {
+      const raw = localStorage.getItem(`${prefix}${oldUid}`);
+      if (raw !== null && localStorage.getItem(`${prefix}${newUid}`) === null) {
+        localStorage.setItem(`${prefix}${newUid}`, raw);
+      }
+      localStorage.removeItem(`${prefix}${oldUid}`);
     }
     if (localStorage.getItem(LEGACY_OWNER_KEY) === oldUid) {
       localStorage.setItem(LEGACY_OWNER_KEY, newUid);

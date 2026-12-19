@@ -20,15 +20,16 @@ assert.match(db, /table: 'room_members' \}, \(\) => onChange\(\)\)/, 'contagem a
 assert.doesNotMatch(festa, /participants \?\? 1/, 'sala vazia não mostra 1 ouvindo');
 assert.match(festa, /Ninguém agora/, 'sala sem gente não aparece ao vivo');
 assert.match(festa, /\(filtered\[0\]\.participants \?\? 0\) > 0/, 'destaque só com gente');
-assert.match(festa, /30000/, 'Festa confere contagem com tela aberta');
+assert.match(festa, /subscribeRoomListChanges/, 'Festa confere contagem com tela aberta');
+assert.match(festa, /60000/, 'Festa tem conferência rara de presença');
 // reset mantém ID e privacidade, texto certo
 assert.doesNotMatch(db, /welcome_message: null, is_public: true/, 'reset não torna sala pública');
 assert.match(roomsApi, /export async function resetRoom/);
 assert.match(festa, /Configurações resetadas\. O ID/, 'toast do reset explica ID mantido');
 assert.doesNotMatch(festa, /Sala excluída/, 'reset não finge exclusão');
 // busca host/código sem acento + categoria Jogos
-assert.match(festa, /foldSearchText\(r\.hostName\)/);
-assert.match(festa, /foldSearchText\(r\.code\)/);
+assert.match(readFileSync('src/lib/roomListPerf.ts', 'utf8'), /foldRoomSearch\(room\.hostName\)/);
+assert.match(readFileSync('src/lib/roomListPerf.ts', 'utf8'), /foldRoomSearch\(room\.code\)/);
 assert.match(festa, /normalize\('NFD'\)/, 'busca sem sensibilidade a acento');
 assert.doesNotMatch(festa, /key: 'jogos'/, 'Jogos é aba, sem categoria duplicada');
 

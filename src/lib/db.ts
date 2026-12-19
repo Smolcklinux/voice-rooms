@@ -3170,6 +3170,7 @@ export interface OwnCloudProfile {
   xp?: number;
   termsAcceptedAt?: number;
   termsVersion?: string;
+  createdAt?: number;
 }
 
 export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile | null> {
@@ -3247,6 +3248,7 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       xp: typeof row.xp === 'number' ? row.xp : undefined,
       termsAcceptedAt: row.terms_accepted_at ? Date.parse(row.terms_accepted_at as string) || undefined : undefined,
       termsVersion: str(row.terms_version),
+      createdAt: row.created_at ? Date.parse(row.created_at as string) || undefined : undefined,
     };
   } catch {
     return null;

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { CSSProperties } from 'react';
 import { wallpaperPresetId, wallpaperStyle } from '../lib/wallpapers';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
+import { roomCoverThumbUrl } from '../lib/roomListPerf';
 
 /**
  * Capa da sala sem nunca mostrar imagem quebrada.
@@ -26,12 +27,14 @@ export function RoomCover({
   color,
   className = '',
   style,
+  thumbWidth,
 }: {
   coverUrl?: string | null;
   name: string;
   color: string;
   className?: string;
   style?: CSSProperties;
+  thumbWidth?: number;
 }) {
   // Guarda QUAL url falhou (não só "falhou"): se a capa mudar, a nova tenta de novo.
   const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
@@ -45,7 +48,7 @@ export function RoomCover({
     <div className={`relative overflow-hidden ${className}`} style={{ ...fallbackBg, ...style }}>
       {isUrl && (
         <img
-          src={safeImageUrl(coverUrl)}
+          src={thumbWidth ? roomCoverThumbUrl(safeImageUrl(coverUrl), thumbWidth) : safeImageUrl(coverUrl)}
           alt=""
           loading="lazy"
           decoding="async"

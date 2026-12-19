@@ -125,12 +125,20 @@ function dismissOnServer(): void {
  *   registra a dispensa no servidor sem creditar e NÃO abre, sem erro.
  * - qualquer outro estado: não abre.
  */
-export function reconcileWelcomeChest(uid: string): boolean {
+export function reconcileWelcomeChest(uid: string, petId?: PetId, equippedFrameId?: string): boolean {
+  const frameId = petId ? welcomeFrameId(petId) : null;
+  const accessories = loadAccessories();
+  const welcomeFrameOwned = !!frameId && (
+    equippedFrameId === frameId ||
+    accessories.equipped.frame === frameId ||
+    (accessories.owned.frame ?? []).includes(frameId)
+  );
   const action = decideWelcomeBirthOpen({
     uid,
     state: readState(uid),
     legacy: readLegacy(uid),
     accountCreatedAt: accountCreatedAt(uid),
+    welcomeFrameOwned,
   });
   if (action === 'show') {
     writeState(uid, 'seen');
@@ -141,6 +149,11 @@ export function reconcileWelcomeChest(uid: string): boolean {
     dismissOnServer();
   } else if (action === 'adopt-legacy-claimed') {
     writeState(uid, 'claimed');
+  } else if (action === 'adopt-frame-claimed') {
+    // Resgate anterior provado pela moldura: marca local para o
+    // registro silencioso no servidor (registerLocalWelcomeClaim),
+    // que credita a fonte provada uma vez só, sem abrir o baú.
+    if (readState(uid) !== 'claimed') writeState(uid, 'claimed-local');
   }
   return false;
 }
