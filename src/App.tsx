@@ -201,23 +201,35 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
   const [view, setView] = useState<View>({ kind: 'lobby' });
-  const [tab, setTab] = useState<TabId>('planeta');
   /* Histórico de abas (Gabriel, 2026-12-19): voltar refaz o caminho
      Planeta -> Festa -> Mensagens -> Eu ao contrário, sem fechar o
      navegador. A pilha de camadas (backStack) segue dona do histórico
      do navegador; aqui só decidimos qual aba o voltar mostra.
      Abas visitadas ficam montadas escondidas (keep-alive): trocar de
-     aba não remonta tela pesada nem perde rolagem/estado. */
+     aba não remonta tela pesada nem perde rolagem/estado.
+     A cadeia mora no sessionStorage: recarregar ou o reload de
+     versão nova no meio do caminho restaura aba e cadeia, em vez de
+     colapsar para [planeta, eu] e o voltar pular Mensagens/Festa. */
   const [tabHistory] = useState(() => {
-    appBackStack().setActiveScope('planeta');
-    return new TabHistory();
+    const history = new TabHistory('planeta', {
+      read: () => {
+        try { return window.sessionStorage.getItem('fallou.tabHistory.v1'); } catch { return null; }
+      },
+      write: (value) => window.sessionStorage.setItem('fallou.tabHistory.v1', value),
+      clear: () => window.sessionStorage.removeItem('fallou.tabHistory.v1'),
+    });
+    appBackStack().setActiveScope(history.current);
+    return history;
   });
-  const [canTabBack, setCanTabBack] = useState(false);
-  const tabRef = useRef<TabId>('planeta');
+  const [tab, setTab] = useState<TabId>(() => tabHistory.current);
+  const [canTabBack, setCanTabBack] = useState(() => tabHistory.canGoBack);
+  const tabRef = useRef<TabId>(tabHistory.current);
   const viewRef = useRef<View>({ kind: 'lobby' });
   useEffect(() => { viewRef.current = view; }, [view]);
   const tabScrollRef = useRef<Partial<Record<TabId, number>>>({});
-  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(['planeta']);
+  // Só a aba atual monta no boot (perf): o voltar adiciona a anterior
+  // ao keep-alive quando desce o degrau.
+  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(() => [tabHistory.current]);
   const [tabAnimDir, setTabAnimDir] = useState<TabDirection>('none');
   const navigateTab = useCallback((t: TabId) => {
     // Dentro da sala, scrollY é da sala: salvar por cima apagava a
@@ -540,7 +552,9 @@ export default function App() {
     void loadGoogleSessionProfile().then((p) => {
       if (!alive) return;
       window.clearTimeout(timer);
-      if (p) setProfile(p);
+      // Login Google restaurado é entrada nova: não herda cadeia/aba
+      // de outra conta que tenha usado esta aba do navegador.
+      if (p) { resetTabs(); setProfile(p); }
       setCheckingGoogle(false);
     });
     return () => {

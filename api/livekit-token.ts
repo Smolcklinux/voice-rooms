@@ -197,25 +197,49 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(429).json({ ok: false, code: 'rate_limited', reason: 'Muitas tentativas, tente de novo em um minuto.' });
     return;
   }
-  let { data: roomData, error: roomError } = await admin.from('rooms')
-    .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code')
-    .eq('code', roomCode).maybeSingle();
-  if (roomError) {
-    // Banco ainda sem a 074: lê sem banned_until/legacy.
-    const fb = await admin.from('rooms')
-      .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only')
-      .eq('code', roomCode).maybeSingle();
-    roomData = fb.data as typeof roomData; roomError = fb.error;
-  }
-  if (!roomData && !roomError) {
-    const legacy = await admin.from('rooms')
-      .select('id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code')
-      .eq('legacy_code', roomCode).maybeSingle();
-    if (!legacy.error && legacy.data) {
-      roomData = legacy.data as typeof roomData;
+  // Colunas por era do banco: seat_count/stage_invite_only só
+  // existem na 063 e banned_until na 074 — a produção pós-ponte
+  // 087 NÃO rodou a cadeia 061–079, então o fallback antigo (que
+  // mantinha seat_count) errava igual à primeira leitura e TODA
+  // sala virava room_not_found, que o cliente mostrava como
+  // "sessão expirou" mesmo após relogin (sala Admin/Lago,
+  // 2026-12-19). Degraus do mais novo ao pré-063: coluna ausente
+  // cai no padrão do código (seat_count ?? 15 em checkEntry;
+  // has_password ausente = recurso de senha inexistente no banco,
+  // sem grants para conferir). Nenhum degrau afrouxa sessão,
+  // vínculo, senha com passe, bloqueio ou UID 1.
+  const ROOM_SELECTS = [
+    'id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code',
+    'id,owner_uid,is_public,has_password,banned_until,code',
+    'id,owner_uid,is_public,has_password,code',
+    'id,owner_uid,is_public,code',
+  ];
+  const fetchRoom = async (column: 'code' | 'legacy_code') => {
+    let lastError: unknown = null;
+    for (const cols of ROOM_SELECTS) {
+      const r = await admin.from('rooms').select(cols)
+        .eq(column, roomCode).maybeSingle();
+      if (!r.error) return { data: r.data as RoomRow | null, error: null };
+      lastError = r.error;
     }
+    return { data: null, error: lastError };
+  };
+  let roomLookup = await fetchRoom('code');
+  if (!roomLookup.data && !roomLookup.error) {
+    // Código antigo (legacy_code, 086): mesma escada de colunas.
+    // Sem a coluna, a leitura erra e vale o "não encontrada" da
+    // leitura por code, que já respondeu vazia sem erro.
+    const legacy = await fetchRoom('legacy_code');
+    if (legacy.data) roomLookup = legacy;
   }
-  if (roomError || !roomData) {
+  if (roomLookup.error) {
+    // Erro de banco NÃO é sala inexistente: 503 terminal com
+    // código próprio, sem cair para PeerJS nem culpar a sessão.
+    fail(res, 503, 'lookup_failed', 'Não consegui conferir a sala agora.');
+    return;
+  }
+  const roomData = roomLookup.data;
+  if (!roomData) {
     fail(res, 404, 'room_not_found', 'Sala não encontrada.');
     return;
   }

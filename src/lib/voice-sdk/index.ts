@@ -256,7 +256,30 @@ class FallouVoiceSdk implements VoiceSdk {
           );
           return 'auth-error';
         }
-        if (reason === 'invalid' || reason === 'unauthorized' || reason === 'blocked') {
+        // Cada recusa terminal com o texto dela: antes sala não
+        // encontrada, sala privada/suspensa e bloqueio mostravam
+        // "sessão expirou" e a pessoa relogava em loop sem mudar
+        // nada (sala Admin/Lago pós-087, 2026-12-19). Nenhuma
+        // destas cai para o PeerJS.
+        if (reason === 'invalid') {
+          this.opts.cb.onError(
+            'Não consegui ligar a voz: esta sala não foi encontrada no servidor. Saia e entre de novo pela lista de salas.',
+          );
+          return 'auth-error';
+        }
+        if (reason === 'blocked') {
+          this.opts.cb.onError(
+            'Não consegui ligar a voz: o servidor recusou sua entrada nesta sala (sala privada, suspensa, bloqueio ou falha ao conferir). Tente de novo em instantes.',
+          );
+          return 'auth-error';
+        }
+        if (reason === 'incomplete') {
+          this.opts.cb.onError(
+            'Complete seu cadastro para entrar nas salas de voz.',
+          );
+          return 'auth-error';
+        }
+        if (reason === 'unauthorized') {
           this.opts.cb.onError(
             'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
           );

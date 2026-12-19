@@ -26,6 +26,7 @@ export type TokenFailureReason =
   | 'invalid'
   | 'unauthorized'
   | 'blocked'
+  | 'incomplete'
   | 'password-required'
   | 'network'
   | 'error';
@@ -54,7 +55,15 @@ async function supabaseAccessToken(): Promise<string | undefined> {
   try {
     const sb = getSupabase();
     if (!sb) return undefined;
-    const { data } = await sb.auth.getSession();
+    let { data } = await sb.auth.getSession();
+    // Sessão vencida/ausente ganha UMA tentativa de refresh antes
+    // de mandar token morto (mesmo padrão do vínculo em auth.ts):
+    // sem isso o servidor recusava session_invalid e a tela
+    // mandava relogar sem necessidade.
+    if (!data.session || (data.session.expires_at ?? 0) * 1000 <= Date.now() + 30_000) {
+      const refreshed = await sb.auth.refreshSession().catch(() => null);
+      if (refreshed?.data.session) data = refreshed.data;
+    }
     return data.session?.access_token ?? undefined;
   } catch {
     return undefined;
@@ -116,7 +125,18 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
     if (code === 'password_required') { cache.delete(cacheKey); return { ok: false, reason: 'password-required' }; }
     if (['room_blacklisted','blocked_by_owner','room_banned','private_room','banned'].includes(code)) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
     if (code.startsWith('session_') || code === 'uid_mismatch') return { ok: false, reason: 'unauthorized' };
+    // Vínculo auth_id/e-mail (api/_server requireActor): relogin é
+    // o caminho, então cai no texto de sessão — antes caía em
+    // 'blocked' pelo terminal:true e o texto culpava a sessão do
+    // mesmo jeito, sem distinguir nada.
+    if (code === 'profile_not_linked' || code === 'email_mismatch') return { ok: false, reason: 'unauthorized' };
+    if (code === 'registration_incomplete') { cache.delete(cacheKey); return { ok: false, reason: 'incomplete' }; }
+    // Erro de leitura no servidor: terminal (nunca PeerJS pulando
+    // senha/ban), mas NÃO é sessão expirada nem sala inexistente.
+    if (code === 'lookup_failed') { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
     if (code === 'room_invalid' || code === 'room_not_found') return { ok: false, reason: 'invalid' };
+    if (res.status === 401) return { ok: false, reason: 'unauthorized' };
+    if (res.status === 404) return { ok: false, reason: 'invalid' };
     if (d.terminal === true) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
     if (reason === 'código da sala ou UID inválido') return { ok: false, reason: 'invalid' };
     if (

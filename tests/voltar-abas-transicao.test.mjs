@@ -148,6 +148,45 @@ class FakeHistory {
   assert.equal(history.exited, true, 'na raiz, o próximo voltar sai num toque');
 }
 
+/* -------- cadeia sobrevive a reload/atualização na mesma sessão -------- */
+// Smoke 2026-12-19: Eu voltar caiu direto no Planeta pulando
+// Mensagens/Festa. Com a cadeia só em memória, qualquer reload no
+// meio do caminho (inclusive o de versão nova) colapsava para
+// [planeta, eu]. Persistida na sessão, o voltar desce degrau a degrau.
+{
+  const store = new Map();
+  const storage = {
+    read: () => store.get('k') ?? null,
+    write: (v) => store.set('k', v),
+    clear: () => store.delete('k'),
+  };
+  const before = new TabHistory('planeta', storage);
+  before.visit('festa');
+  before.visit('mensagem');
+  before.visit('eu');
+  // Reload: instância nova, mesmo storage da sessão.
+  const after = new TabHistory('planeta', storage);
+  assert.deepEqual(after.snapshot(), ['planeta', 'festa', 'mensagem', 'eu'], 'cadeia restaurada após reload');
+  assert.equal(after.current, 'eu', 'aba atual restaurada');
+  assert.equal(after.back(), 'mensagem', 'voltar pós-reload: Eu -> Mensagens (não Planeta)');
+  assert.equal(after.back(), 'festa', 'voltar pós-reload: Mensagens -> Festa');
+  assert.equal(after.back(), 'planeta', 'voltar pós-reload: Festa -> Planeta');
+  // Login/logout limpa a cadeia gravada.
+  after.visit('eu');
+  after.reset();
+  const fresh = new TabHistory('planeta', storage);
+  assert.deepEqual(fresh.snapshot(), ['planeta'], 'reset limpa a cadeia da sessão');
+  // Storage corrompido/estranho não derruba nem inventa aba.
+  store.set('k', '["planeta","aba-inventada"]');
+  assert.deepEqual(new TabHistory('planeta', storage).snapshot(), ['planeta'], 'cadeia inválida cai na raiz');
+  store.set('k', 'não-json');
+  assert.deepEqual(new TabHistory('planeta', storage).snapshot(), ['planeta'], 'lixo no storage cai na raiz');
+  store.set('k', '["eu","eu","mensagem"]');
+  assert.deepEqual(new TabHistory('planeta', storage).snapshot(), ['planeta', 'eu', 'mensagem'], 'vizinha repetida colapsa e raiz entra embaixo');
+  store.set('k', '["eu","planeta"]');
+  assert.deepEqual(new TabHistory('planeta', storage).snapshot(), ['planeta'], 'cadeia na raiz não ressuscita passado');
+}
+
 /* ---------------- fiação estática ---------------- */
 
 const read = (path) => readFileSync(path, 'utf8');
@@ -161,6 +200,8 @@ assert.match(app, /navigateTab\('festa'\)/, 'Planeta/Eu para Festa registra');
 assert.match(app, /resetTabs\(\)/, 'login/logout/relogin limpa a cadeia');
 assert.doesNotMatch(app, /setTab\('(planeta|festa|momento|mensagem|eu)'\)(?!;?\s*$)/m, 'sem setTab direto de aba');
 assert.match(app, /tabHistory\.back\(\)/, 'voltar consome a aba anterior');
+assert.match(app, /fallou\.tabHistory\.v1/, 'cadeia persistida na sessão (reload não colapsa)');
+assert.match(app, /useState<TabId>\(\(\) => tabHistory\.current\)/, 'aba restaurada da cadeia após reload');
 assert.match(app, /setTabAnimDir\('back'\)/, 'voltar anima entrando pela esquerda');
 assert.match(app, /return prev === 'planeta' \? undefined : true;/, 'camada da aba persiste entre degraus e fecha na raiz');
 
