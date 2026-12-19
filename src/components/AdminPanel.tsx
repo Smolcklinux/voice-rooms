@@ -16,6 +16,10 @@ import {
   adminBanRoom,
   adminNewRoomCode,
   adminUnbanRoom,
+  getRoomPanelCapabilities,
+  getAdminTargetRoomState,
+  type RoomPanelCapabilities,
+  type AdminTargetRoomState,
   removeUserPhotosOnCloud,
   restoreMomentOnCloud,
   grantWelcomeReward,
@@ -69,6 +73,7 @@ import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges } from './AdminBadge';
 import { safeImageUrl } from '../lib/wireGuard';
 import AdminFeedbackQueue from './AdminFeedbackQueue';
+import { roomPanelDecision } from '../lib/roomPanelRules';
 import '../admin-panel.css';
 
 type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link';
@@ -317,6 +322,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [linkReason, setLinkReason] = useState('Reparo de vínculo pelo painel');
   const [confirmLinkRepair, setConfirmLinkRepair] = useState(false);
   const [linkConfirmUid, setLinkConfirmUid] = useState('');
+  // Sala do usuário: capacidades do servidor (086/074) e estado
+  // real da sala do alvo decidem os botões (matriz roomPanelRules).
+  // Sem isto a tela travava o alvo UID 1 sempre e o dono nunca via
+  // o reset da própria sala (cobrança Gabriel, 2026-12-19).
+  const [roomCaps, setRoomCaps] = useState<RoomPanelCapabilities | null>(null);
+  const [roomState, setRoomState] = useState<AdminTargetRoomState | null>(null);
+  const [roomLoading, setRoomLoading] = useState(false);
   const grantKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const annKeyRef = useRef<{ fingerprint: string; key: string } | null>(null);
   const dirtyRef = useRef(false);
@@ -395,6 +407,39 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       alive = false;
     };
     // só ao entrar na aba / trocar de alvo
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [section, target?.uid, access]);
+
+  const loadRoomPanel = async (uid: string | undefined) => {
+    setRoomLoading(true);
+    try {
+      const [caps, state] = await Promise.all([
+        getRoomPanelCapabilities().catch(() => null),
+        uid ? getAdminTargetRoomState(uid).catch(() => null) : Promise.resolve(null),
+      ]);
+      setRoomCaps(caps);
+      setRoomState(state);
+    } finally {
+      setRoomLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (section !== 'room' || access !== 'full') return;
+    let alive = true;
+    setRoomLoading(true);
+    void Promise.all([
+      getRoomPanelCapabilities().catch(() => null),
+      target ? getAdminTargetRoomState(target.uid).catch(() => null) : Promise.resolve(null),
+    ]).then(([caps, state]) => {
+      if (!alive) return;
+      setRoomCaps(caps);
+      setRoomState(state);
+      setRoomLoading(false);
+    });
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [section, target?.uid, access]);
 
@@ -2837,80 +2882,141 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </div>
         )}
 
-        {section === 'room' && access === 'full' && (
+        {section === 'room' && access === 'full' && (() => {
+          const ctx = {
+            meUid: me.uid,
+            targetUid: target?.uid ?? '',
+            numericIdReady: roomCaps ? roomCaps.numericIdReady : null,
+            roomBanReady: roomCaps ? roomCaps.roomBanReady : null,
+            // Carregando: estado do alvo anterior nao decide botao.
+            targetRoomBanned: !roomLoading && roomState?.known ? roomState.banned : null,
+            targetRoomExists: !roomLoading && roomState?.known ? roomState.exists : null,
+          };
+          const dResetId = roomPanelDecision('reset-id', ctx);
+          const dDelete = roomPanelDecision('delete-room', ctx);
+          const dBan = roomPanelDecision('ban-room', ctx);
+          const dUnban = roomPanelDecision('unban-room', ctx);
+          const reason = (d: { allowed: boolean; reason: string }) =>
+            target && !d.allowed && d.reason ? (
+              <p className="text-xs leading-relaxed text-faint/60">{d.reason}</p>
+            ) : null;
+          return (
           <div className="pn-card pn-section">
             <p className="text-sm leading-relaxed text-faint/80">
               Cada usuário tem somente uma sala, com ID só de números, separado do UID.
               Salas antigas com letras só ganham ID numérico aqui no painel, pelo botão
               Resetar ID — o usuário não troca o próprio ID nas configurações nem ao
-              criar/resetar a sala. Sala, configurações e privacidade são preservadas.
+              criar/resetar a sala. Sala, configurações e privacidade são preservadas;
+              o código antigo continua achando a sala na transição.
+              {me.uid === '1' && ' Na sua própria sala (UID 1), só você reseta o ID.'}
             </p>
+            {me.uid === '1' && target?.uid !== '1' && (
+              <button
+                onClick={() => setTarget({ uid: me.uid, name: me.name, color: me.color, avatarUrl: me.avatarUrl, hasEmail: true })}
+                className="pn-btn-secondary mt-4"
+              >
+                Minha sala (UID 1)
+              </button>
+            )}
+            {target && (
+              <div className="mt-4 rounded-xl border border-paper/10 p-3 text-sm leading-relaxed text-faint/80">
+                {roomLoading && <p>Conferindo a sala de {target.name} no servidor…</p>}
+                {!roomLoading && roomState?.known && roomState.exists && (
+                  <p>
+                    Sala de {target.name} (UID {target.uid}): ID atual{' '}
+                    <strong className="text-paper">{roomState.code}</strong>
+                    {roomState.legacyCode ? ` · código antigo ${roomState.legacyCode}` : ''}
+                    {' · '}{roomState.isPublic ? 'pública' : 'privada'}
+                    {roomState.hasPassword ? ' · com senha' : ''}
+                    {roomState.banned === true ? ' · suspensa' : ''}
+                  </p>
+                )}
+                {!roomLoading && roomState?.known && !roomState.exists && (
+                  <p>{target.name} (UID {target.uid}) não tem sala na nuvem.</p>
+                )}
+                {!roomLoading && roomState && !roomState.known && (
+                  <p>Não confirmei a sala de {target.name}: {roomState.unknownReason ?? 'estado desconhecido.'}</p>
+                )}
+                {!roomLoading && !roomState && (
+                  <p>Não confirmei a sala de {target.name} no servidor agora.</p>
+                )}
+              </div>
+            )}
             <div className="mt-4 flex flex-col gap-2">
               <button
-                disabled={!target || target.uid === '1' || acting}
+                disabled={!dResetId.allowed || acting}
                 onClick={async () => {
-                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
-                  if (!window.confirm(`Resetar a sala de ${target.name} (UID ${target.uid})? A sala e as configurações são apagadas, mas o ID permanente continua vinculado à conta e a sala recriada usa o mesmo ID.`)) return;
-                  if (!claimActing()) return;
-                  try {
-                    const r = await adminDeleteRoom(target.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} resetada. O ID permanente continua vinculado à conta.${await auditNote('room_reset', target.uid)}` : (r.error ?? 'Não consegui resetar a sala. Nada foi feito; tente de novo.'));
-                  } finally {
-                    releaseActing();
-                  }
-                }}
-                className="pn-btn-danger"
-              >
-                Resetar sala do usuário (mantém o ID)
-              </button>
-              <button
-                disabled={!target || target.uid === '1' || acting}
-                onClick={async () => {
-                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
-                  if (!window.confirm(`Resetar o ID da sala de ${target.name} (UID ${target.uid})? Gera um ID novo só com números, separado do UID. Sala, configurações e privacidade ficam iguais; o código antigo continua achando a sala na transição.`)) return;
+                  if (!target || !dResetId.allowed || !(await ensureAccess('full'))) return;
+                  if (!window.confirm(`Resetar o ID da sala de ${target.name} (UID ${target.uid})? Gera um ID novo só com números (6 dígitos), separado do UID. Sala, configurações e privacidade ficam iguais; o código antigo continua achando a sala na transição.`)) return;
                   if (!claimActing()) return;
                   try {
                     const r = await adminNewRoomCode(target.uid);
                     showNotice(r.ok ? `Novo ID da sala de ${target.name}: ${r.code} (só números).${await auditNote('room_id_reset', target.uid)}` : (r.error ?? 'Não consegui resetar o ID da sala. Nada foi feito.'));
+                    if (r.ok) await loadRoomPanel(target.uid);
                   } finally { releaseActing(); }
                 }}
                 className="pn-btn-secondary"
               >
                 Resetar ID da sala (só números)
               </button>
+              {reason(dResetId)}
               <button
-                disabled={!target || target.uid === '1' || acting}
+                disabled={!dDelete.allowed || acting}
                 onClick={async () => {
-                  if (!target || target.uid === '1' || !(await ensureAccess('full'))) return;
+                  if (!target || !dDelete.allowed || !(await ensureAccess('full'))) return;
+                  if (!window.confirm(`Apagar a sala de ${target.name} (UID ${target.uid})? A sala e as configurações são apagadas e o ID atual é aposentado; ao recriar, nasce um ID numérico novo.`)) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminDeleteRoom(target.uid);
+                    showNotice(r.ok ? `Sala de ${target.name} apagada. Ao recriar, nasce um ID numérico novo.${await auditNote('room_reset', target.uid)}` : (r.error ?? 'Não consegui apagar a sala. Nada foi feito; tente de novo.'));
+                    if (r.ok) await loadRoomPanel(target.uid);
+                  } finally {
+                    releaseActing();
+                  }
+                }}
+                className="pn-btn-danger"
+              >
+                Apagar sala do usuário
+              </button>
+              {reason(dDelete)}
+              <button
+                disabled={!dBan.allowed || acting}
+                onClick={async () => {
+                  if (!target || !dBan.allowed || !(await ensureAccess('full'))) return;
                   if (!window.confirm(`Banir SÓ a sala de ${target.name} (UID ${target.uid}) por 7 dias? O usuário continua normal no app; só a sala fica suspensa.`)) return;
                   if (!claimActing()) return;
                   try {
                     const r = await adminBanRoom(target.uid, 7, 'Sala suspensa pela moderação');
                     showNotice(r.ok ? `Sala de ${target.name} banida por 7 dias. O usuário não foi banido.${await auditNote('room_ban', target.uid)}` : (r.error ?? 'Não consegui banir a sala. Nada foi feito.'));
+                    if (r.ok) await loadRoomPanel(target.uid);
                   } finally { releaseActing(); }
                 }}
                 className="pn-btn-danger"
               >
                 Banir só a sala (7 dias)
               </button>
+              {reason(dBan)}
               <button
-                disabled={!target || acting}
+                disabled={!dUnban.allowed || acting}
                 onClick={async () => {
-                  if (!target || !(await ensureAccess('full'))) return;
+                  if (!target || !dUnban.allowed || !(await ensureAccess('full'))) return;
                   if (!claimActing()) return;
                   try {
                     const r = await adminUnbanRoom(target.uid);
                     showNotice(r.ok ? `Sala de ${target.name} desbanida.${await auditNote('room_unban', target.uid)}` : (r.error ?? 'Não consegui desbanir a sala. Nada foi feito.'));
+                    if (r.ok) await loadRoomPanel(target.uid);
                   } finally { releaseActing(); }
                 }}
                 className="pn-btn-secondary"
               >
                 Desbanir a sala
               </button>
+              {reason(dUnban)}
               {!target && <p className="text-xs text-faint/60">Busque e escolha o usuário acima primeiro.</p>}
             </div>
           </div>
-        )}
+          );
+        })()}
 
         {section === 'promote' && access === 'full' && (
           <div className="pn-card pn-section">

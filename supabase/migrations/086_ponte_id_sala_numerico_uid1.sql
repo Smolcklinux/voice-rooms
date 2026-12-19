@@ -105,6 +105,23 @@ begin
      or to_regprocedure('public.falou_confirmed_auth_email()') is null then
     raise exception '086 exige falou_verified_actor_uid/falou_is_verified_owner/falou_confirmed_auth_email (025/038) antes.';
   end if;
+  -- Ordem canonica 087 -> 086: sem o estado da ponte 087, parar.
+  -- Rodar sobre a base pre-087 deixaria ator 2/3 mais fraco.
+  if to_regclass('public.falou_bridge_087_state') is null then
+    raise exception '086 exige a ponte 087 aplicada antes (falou_bridge_087_state ausente). Nada foi feito.';
+  end if;
+  -- Overload legado das RPCs trocadas geraria ambiguidade no
+  -- PostgREST: mais de uma assinatura = parar e investigar.
+  if exists (
+    select 1 from pg_proc pr
+      join pg_namespace n on n.oid = pr.pronamespace
+     where n.nspname = 'public'
+       and pr.proname in ('admin_new_room_code', 'admin_delete_room',
+                          'link_my_auth_id', 'admin_room_state')
+     group by pr.proname having count(*) > 1
+  ) then
+    raise exception 'Overload legado em RPC da sala/vinculo: investigar antes da ponte 086.';
+  end if;
   -- Duplicados antes dos índices únicos: parar e investigar em
   -- vez de a criação do índice falhar sem dizer onde.
   if exists (
@@ -156,16 +173,42 @@ create unique index if not exists rooms_legacy_code_key
 -- não apaga esta proteção ao redefinir a dela. INSERT direto do
 -- dono nasce sem legacy; UPDATE direto restaura o valor antigo
 -- (não forja nem apaga o código antigo pela API).
+-- Anti-squat INSERT+UPDATE via helper security definer; INSERT aceita legacy só igual ao profiles.room_code do dono.
+create or replace function public.falou_room_legacy_taken(p_code text, p_owner bigint)
+returns boolean language sql security definer set search_path = public as $$
+  select exists (select 1 from public.rooms r where r.owner_uid <> p_owner
+    and r.legacy_code is not null
+    and upper(trim(r.legacy_code)) = upper(trim(coalesce(p_code,''))));
+$$;
+revoke all on function public.falou_room_legacy_taken(text,bigint) from public, anon, authenticated;
+
+-- SECURITY DEFINER obrigatorio: trigger invoker chamando helper
+-- revogado e lendo profiles.room_code sem grant quebraria TODO
+-- insert/update direto do cliente com permission denied. Como
+-- secdef muda current_user para o dono, o bypass NAO pode ser
+-- current_user: e session_user de manutencao (SQL Editor) ou a
+-- flag local que so a impl do reset liga (cliente REST nao seta
+-- GUC arbitrario). Escrita direta: anti-squat + legacy restaurado.
 create or replace function public.falou_protect_room_legacy_code()
-returns trigger
-language plpgsql
-as $$
+returns trigger language plpgsql security definer set search_path = public as $$
+declare v_profile_code text;
 begin
-  if current_user in ('postgres', 'service_role') then
-    return NEW;
+  if session_user in ('postgres', 'service_role', 'supabase_admin')
+     or coalesce(current_setting('fallou.room_code_reset', true), '') = 'on'
+  then return NEW; end if;
+  if public.falou_room_legacy_taken(NEW.code, NEW.owner_uid) then
+    raise exception 'Este ID de sala esta aposentado (codigo antigo de outra sala).' using errcode='42501';
   end if;
   if TG_OP = 'INSERT' then
-    NEW.legacy_code := null;
+    select upper(trim(coalesce(room_code,''))) into v_profile_code
+      from public.profiles where uid = NEW.owner_uid;
+    if NEW.legacy_code is null
+       or upper(trim(NEW.legacy_code)) <> v_profile_code
+       or public.falou_room_legacy_taken(NEW.legacy_code, NEW.owner_uid) then
+      NEW.legacy_code := null;
+    else
+      NEW.legacy_code := upper(trim(NEW.legacy_code));
+    end if;
   else
     NEW.legacy_code := OLD.legacy_code;
   end if;
@@ -177,6 +220,8 @@ drop trigger if exists falou_protect_room_legacy_code on public.rooms;
 create trigger falou_protect_room_legacy_code
   before insert or update on public.rooms
   for each row execute function public.falou_protect_room_legacy_code();
+revoke all on function public.falou_protect_room_legacy_code()
+  from public, anon, authenticated;
 
 -- Gerador do ID numérico (6 dígitos, sorteado: sala privada não
 -- vira adivinhável em sequência). Confere rooms.code,
@@ -423,6 +468,11 @@ begin
   end if;
 
   v_code := public.falou_next_room_numeric_id();
+
+  -- Liga o bypass do trigger de legacy so nesta transacao: o
+  -- update/insert abaixo e a unica escrita autorizada de
+  -- code/legacy_code fora de manutencao.
+  perform set_config('fallou.room_code_reset', 'on', true);
 
   if v_room_found then
     -- Mesma linha: id, título, tema, privacidade, senha
@@ -694,7 +744,7 @@ begin
     raise exception 'Sessão verificada necessária.' using errcode = '42501';
   end if;
 
-  select lower(coalesce(u.email, '')), u.created_at
+  select lower(btrim(coalesce(u.email, ''))), u.created_at
     into v_session_email, v_auth_created_at
     from auth.users u
    where u.id = v_auth;
@@ -703,7 +753,7 @@ begin
   end if;
   v_confirmed_email := public.falou_confirmed_auth_email();
 
-  select lower(coalesce(email, '')), auth_id, created_at
+  select lower(btrim(coalesce(email, ''))), auth_id, created_at
     into v_profile_email, v_profile_auth_id, v_profile_created_at
     from public.profiles
    where uid = p_uid
@@ -785,7 +835,7 @@ begin
   -- auth_id único (019): se esta sessão já estiver gravada em
   -- outro perfil duplicado do mesmo e-mail (ou sem e-mail),
   -- solta de lá antes de gravar aqui.
-  select uid, lower(coalesce(email, ''))
+  select uid, lower(btrim(coalesce(email, '')))
     into v_holder_uid, v_holder_email
     from public.profiles
    where auth_id = v_auth and uid <> p_uid
@@ -829,6 +879,36 @@ revoke all on function public.link_my_auth_id(bigint) from anon;
 grant execute on function public.link_my_auth_id(bigint) to authenticated;
 comment on function public.link_my_auth_id(bigint) is
   'Migração 086: relinca profiles.auth_id pelo e-mail confirmado igual (UID 1 do dono força), solta duplicado comum do mesmo e-mail (holder staff 1–50 nunca é solto, mesma proteção da 087), conta comum nova sem confirmação só na regra estreita do teste, e auth_id já igual só é sucesso com o e-mail conferido (sem o retorno cego da 082).';
+
+-- Pos-condicao de dono: create or replace preserva o dono
+-- existente. Se alguma RPC pertencer a outro dono (ex.:
+-- supabase_admin), current_user dentro dela nao e postgres e
+-- os triggers de protecao reverteriam o reset em silencio.
+-- Abortar a transacao inteira com o motivo, nunca aplicar pela
+-- metade deixando Gabriel sem reset sem explicacao.
+do $$
+declare
+  v_bad text;
+begin
+  select string_agg(pr.proname || ' (dono ' || pg_get_userbyid(pr.proowner) || ')', ', ')
+    into v_bad
+    from pg_proc pr
+    join pg_namespace n on n.oid = pr.pronamespace
+   where n.nspname = 'public'
+     and pr.proname in ('admin_new_room_code', 'admin_delete_room',
+                        'admin_room_state', 'link_my_auth_id',
+                        'falou_admin_new_room_code_impl',
+                        'falou_next_room_numeric_id',
+                        'falou_migrate_room_code_state',
+                        'falou_room_code_audit',
+                        'falou_protect_room_legacy_code',
+                        'falou_room_legacy_taken')
+     and (pg_get_userbyid(pr.proowner) <> 'postgres' or not pr.prosecdef);
+  if v_bad is not null then
+    raise exception '086 abortada: funcao com dono diferente de postgres ou sem security definer: %. Nada foi aplicado; conferir dono no dump e reaplicar como postgres.', v_bad;
+  end if;
+end;
+$$;
 
 commit;
 
