@@ -1,5 +1,47 @@
 -- Fallou — migração 087 (PONTE de reconciliação perfil + Momentos
 -- com a produção real; SUPERSEDE a ponte 085)
+-- VERSÃO v7 (arquivo novo fora do checkout publicado; NÃO
+-- publicada, NÃO aplicada): a v6 abortou LIMPA na pré-condição
+-- de inventário de funções — 19 RPCs security definer
+-- executáveis de painel/convite/baú/loja cujo corpo referencia
+-- profiles estavam fora da allowlist (admin_allocate_uid,
+-- admin_clear_ban, admin_create_grant,
+-- admin_grant_welcome_reward, admin_profile_has_email,
+-- admin_remove_user_photos, admin_repair_account_link,
+-- admin_search_users, admin_set_ban, claim_welcome_chest,
+-- claimable_admin_uid, invite_lookup, invite_my_progress,
+-- invite_open_chest, invite_redeem, profile_public_age,
+-- promote_user_to_admin_uid, set_admin_panel_revoked,
+-- shop_renew_gold). Nada foi aplicado; a rota pg_net conferiu
+-- o hash da v6. A v7 é a v6 + SOMENTE: (1) as 19 assinaturas
+-- exatas (identity arguments com nomes de parâmetro do repo —
+-- migrações <=058 e 083; defaults não entram nos identity
+-- arguments) nos inventários pré E pós; (2) trava de destino
+-- de execute das 19, pré E pós, abortando se divergir:
+-- authenticated em todas, public em nenhuma, anon SÓ em
+-- invite_lookup (042: grant anon+authenticated) e
+-- profile_public_age (048: revoke public + grant
+-- anon+authenticated — a premissa "anon só invite_lookup"
+-- NÃO se confirmou no repo; fechar o anon dela seria outra
+-- migração, não esta ponte), security definer e exatamente
+-- uma assinatura por nome (ausência/overload aborta); (3)
+-- trava de CORPO por md5(pg_get_functiondef(oid)) das 19,
+-- pré E pós: valores preenchidos da captura somente leitura
+-- de 2026-12-19 13:42 UTC (116 funções, 45 definições,
+-- revisada: corpos idênticos ao repo normalizados; dono
+-- postgres e secdef nas 19). Divergência de md5 ABORTA.
+-- DIVERGÊNCIA da captura: invite_my_progress,
+-- invite_open_chest e invite_redeem têm execute anon em
+-- produção, contra o repo (042/053: só authenticated); os
+-- corpos exigem sessão verificada, então anon é inerte,
+-- mas a v7 REVOGA anon das três (seção B) e a trava pós
+-- exige anon só em invite_lookup/profile_public_age.
+-- A trava pré aceita anon presente ou já revogado nas três
+-- (reaplicação). Fora isso a 087 não cria nem altera
+-- nenhuma das 19: corpos preservados. Aprovação da v6 NÃO cobre a
+-- v7: antes/depois v7 + aprovação própria antes de publicar/
+-- aplicar. O dump de 2026-12-19 (bloco 02, 57 funções) não
+-- capturou as 19 — a query 6 do dump abaixo passa a incluí-las.
 -- NÃO APLICADA. Reconciliada localmente ao dump somente leitura de
 -- 2026-12-18 18:04–18:14 (lacunas fechadas depois, também somente
 -- leitura). NÃO aplicar a 085 antes nem depois da 087. Não aplicar
@@ -415,7 +457,16 @@
 --   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
 --  where n.nspname='public'
 --    and (p.proname like 'falou\_%'
---      or p.proname in ('register_profile','link_my_auth_id',
+--      or p.proname in ('admin_allocate_uid','admin_clear_ban',
+--        'admin_create_grant','admin_grant_welcome_reward',
+--        'admin_profile_has_email','admin_remove_user_photos',
+--        'admin_repair_account_link','admin_search_users',
+--        'admin_set_ban','claim_welcome_chest',
+--        'claimable_admin_uid','invite_lookup',
+--        'invite_my_progress','invite_open_chest',
+--        'invite_redeem','profile_public_age',
+--        'promote_user_to_admin_uid','set_admin_panel_revoked',
+--        'shop_renew_gold','register_profile','link_my_auth_id',
 --        'next_user_uid','profile_uid_collision',
 --        'profile_by_session_email','my_cloud_profile',
 --        'moment_authors','delete_own_moment',
@@ -994,7 +1045,30 @@ begin
          ('falou_promotion_panel_guard', ''),
          ('falou_session_owner_uid', ''),
          ('falou_session_uid', ''),
-         ('delete_my_account', 'p_uid bigint')
+         ('delete_my_account', 'p_uid bigint'),
+         ('admin_allocate_uid', 'p_old_uid bigint'),
+         ('admin_clear_ban', 'p_target_uid bigint'),
+         ('admin_create_grant',
+          'p_to_uid bigint, p_kind text, p_item_id text, p_amount integer, p_duration_days integer'),
+         ('admin_grant_welcome_reward', 'p_to_uid bigint'),
+         ('admin_profile_has_email', 'p_uid bigint'),
+         ('admin_remove_user_photos', 'p_target_uid bigint'),
+         ('admin_repair_account_link', 'p_uid bigint, p_reason text, p_confirm_uid bigint'),
+         ('admin_search_users', 'p_query text'),
+         ('admin_set_ban',
+          'p_target_uid bigint, p_reason text, p_duration_days integer'),
+         ('claim_welcome_chest', ''),
+         ('claimable_admin_uid', ''),
+         ('invite_lookup', 'p_code text'),
+         ('invite_my_progress', ''),
+         ('invite_open_chest', 'p_chest integer'),
+         ('invite_redeem', 'p_code text'),
+         ('profile_public_age', 'p_uid bigint'),
+         ('promote_user_to_admin_uid', 'p_old_uid bigint, p_new_uid bigint'),
+         ('set_admin_panel_revoked',
+          'p_target_uid bigint, p_revoked boolean, p_reason text'),
+         ('shop_renew_gold',
+          'p_kind text, p_item_id text, p_days integer, p_key text')
        ) as ok(nome, args)
        where ok.nome = p.proname
          and ok.args = pg_get_function_identity_arguments(p.oid))
@@ -1029,6 +1103,124 @@ begin
   if v_bad is not null then
     raise exception
       'Inventário 087: função sobre o escopo fora da allowlist (%): parar, capturar no dump revisado e reconciliar.', v_bad;
+  end if;
+
+  -- Trava 087 v7 (pré): as 19 RPCs painel/convite/baú/loja
+  -- preservadas têm de existir exatamente uma vez, security
+  -- definer, com o destino de execute do repo (<=058/083):
+  -- authenticated em todas, public em nenhuma, anon só em
+  -- invite_lookup (042) e profile_public_age (048) — mais,
+  -- SÓ na pré, anon divergente em invite_my_progress/
+  -- invite_open_chest/invite_redeem (captura 2026-12-19;
+  -- revogado na seção B, trava pós exige fechado) — e corpo
+  -- idêntico ao capturado (md5 de pg_get_functiondef).
+  -- Ausência,
+  -- overload, invoker, execute ou corpo divergente aborta.
+  select string_agg(detalhe, ', ' order by detalhe) into v_bad
+    from (
+      select ok.nome || '(' || ok.args || ') '
+             || case when p.oid is null then 'ausente'
+                     else 'anon='
+                       || has_function_privilege(
+                            'anon', p.oid, 'execute')
+                       || ' authenticated='
+                       || has_function_privilege(
+                            'authenticated', p.oid, 'execute')
+                       || ' public='
+                       || has_function_privilege(
+                            'public', p.oid, 'execute')
+                       || ' secdef=' || p.prosecdef
+                       || ' md5=' || case
+                            when ok.md5 !~ '^[0-9a-f]{32}$'
+                              then 'PENDENTE_CAPTURA'
+                            when md5(pg_get_functiondef(p.oid))
+                                 <> ok.md5
+                              then 'divergente:'
+                                || md5(pg_get_functiondef(p.oid))
+                            else 'ok' end end as detalhe
+        from (values
+         ('admin_allocate_uid', 'p_old_uid bigint', false, '73318cced72a44967053953e0f96cd09'),
+         ('admin_clear_ban', 'p_target_uid bigint', false, '328159fe6a0b15932796a2134273a14a'),
+         ('admin_create_grant',
+          'p_to_uid bigint, p_kind text, p_item_id text, p_amount integer, p_duration_days integer', false, '1311d25c209c73253c608f844a152733'),
+         ('admin_grant_welcome_reward', 'p_to_uid bigint', false, 'fe4c61c9de56bf7e0b6e3396ff79391f'),
+         ('admin_profile_has_email', 'p_uid bigint', false, 'ef5beccb4f3dba691d5db0e0407cb7d6'),
+         ('admin_remove_user_photos', 'p_target_uid bigint', false, '3bb669f046706b6a7efd48b93a048cb6'),
+         ('admin_repair_account_link',
+          'p_uid bigint, p_reason text, p_confirm_uid bigint', false, '3f1cf0003af2649adf6f07156a8d003a'),
+         ('admin_search_users', 'p_query text', false, 'd89ff3a495a9e09309c4333926650b33'),
+         ('admin_set_ban',
+          'p_target_uid bigint, p_reason text, p_duration_days integer', false, '749572068f41ec5d8f20554f9aab7a23'),
+         ('claim_welcome_chest', '', false, '292acb9a27314017361e4ba3def55e85'),
+         ('claimable_admin_uid', '', false, '44dd709758585f8336b3038928514bcb'),
+         ('invite_lookup', 'p_code text', true, '915df94c3a97842ffe7fba541fddda14'),
+         ('invite_my_progress', '', false, 'f80e148198f5d2aea0017e9f605151cd'),
+         ('invite_open_chest', 'p_chest integer', false, '7a6c521ccb514982c7b35af7801e078a'),
+         ('invite_redeem', 'p_code text', false, 'bc47eeb18284ca1c40ff9aabab076cdc'),
+         ('profile_public_age', 'p_uid bigint', true, 'd96cc32bba63f3bafe10e4a706fd37b5'),
+         ('promote_user_to_admin_uid', 'p_old_uid bigint, p_new_uid bigint', false, '7d1c0f80ea7b304947a85baee72d5a09'),
+         ('set_admin_panel_revoked',
+          'p_target_uid bigint, p_revoked boolean, p_reason text', false, '9b8aae79646eec69ba84669fe0f03cdb'),
+         ('shop_renew_gold',
+          'p_kind text, p_item_id text, p_days integer, p_key text', false, 'c7ed4cac4219f224854b1af069605fea')
+        ) as ok(nome, args, anon, md5)
+        left join pg_proc p
+          on p.pronamespace = 'public'::regnamespace
+         and p.proname = ok.nome
+         and pg_get_function_identity_arguments(p.oid) = ok.args
+       where p.oid is null
+          or not p.prosecdef
+          or (has_function_privilege('anon', p.oid, 'execute')
+             is distinct from ok.anon
+             and ok.nome not in ('invite_my_progress',
+               'invite_open_chest', 'invite_redeem'))
+          or not has_function_privilege(
+               'authenticated', p.oid, 'execute')
+          or has_function_privilege('public', p.oid, 'execute')
+          or ok.md5 !~ '^[0-9a-f]{32}$'
+          or md5(pg_get_functiondef(p.oid))
+             is distinct from ok.md5
+      union all
+      select p.proname || '('
+             || pg_get_function_identity_arguments(p.oid)
+             || ') overload'
+        from pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and p.proname in ('admin_allocate_uid', 'admin_clear_ban', 'admin_create_grant', 'admin_grant_welcome_reward', 'admin_profile_has_email', 'admin_remove_user_photos', 'admin_repair_account_link', 'admin_search_users', 'admin_set_ban', 'claim_welcome_chest', 'claimable_admin_uid', 'invite_lookup', 'invite_my_progress', 'invite_open_chest', 'invite_redeem', 'profile_public_age', 'promote_user_to_admin_uid', 'set_admin_panel_revoked', 'shop_renew_gold')
+         and not exists (
+           select 1 from (values
+         ('admin_allocate_uid', 'p_old_uid bigint', false, '73318cced72a44967053953e0f96cd09'),
+         ('admin_clear_ban', 'p_target_uid bigint', false, '328159fe6a0b15932796a2134273a14a'),
+         ('admin_create_grant',
+          'p_to_uid bigint, p_kind text, p_item_id text, p_amount integer, p_duration_days integer', false, '1311d25c209c73253c608f844a152733'),
+         ('admin_grant_welcome_reward', 'p_to_uid bigint', false, 'fe4c61c9de56bf7e0b6e3396ff79391f'),
+         ('admin_profile_has_email', 'p_uid bigint', false, 'ef5beccb4f3dba691d5db0e0407cb7d6'),
+         ('admin_remove_user_photos', 'p_target_uid bigint', false, '3bb669f046706b6a7efd48b93a048cb6'),
+         ('admin_repair_account_link',
+          'p_uid bigint, p_reason text, p_confirm_uid bigint', false, '3f1cf0003af2649adf6f07156a8d003a'),
+         ('admin_search_users', 'p_query text', false, 'd89ff3a495a9e09309c4333926650b33'),
+         ('admin_set_ban',
+          'p_target_uid bigint, p_reason text, p_duration_days integer', false, '749572068f41ec5d8f20554f9aab7a23'),
+         ('claim_welcome_chest', '', false, '292acb9a27314017361e4ba3def55e85'),
+         ('claimable_admin_uid', '', false, '44dd709758585f8336b3038928514bcb'),
+         ('invite_lookup', 'p_code text', true, '915df94c3a97842ffe7fba541fddda14'),
+         ('invite_my_progress', '', false, 'f80e148198f5d2aea0017e9f605151cd'),
+         ('invite_open_chest', 'p_chest integer', false, '7a6c521ccb514982c7b35af7801e078a'),
+         ('invite_redeem', 'p_code text', false, 'bc47eeb18284ca1c40ff9aabab076cdc'),
+         ('profile_public_age', 'p_uid bigint', true, 'd96cc32bba63f3bafe10e4a706fd37b5'),
+         ('promote_user_to_admin_uid', 'p_old_uid bigint, p_new_uid bigint', false, '7d1c0f80ea7b304947a85baee72d5a09'),
+         ('set_admin_panel_revoked',
+          'p_target_uid bigint, p_revoked boolean, p_reason text', false, '9b8aae79646eec69ba84669fe0f03cdb'),
+         ('shop_renew_gold',
+          'p_kind text, p_item_id text, p_days integer, p_key text', false, 'c7ed4cac4219f224854b1af069605fea')
+           ) as ok(nome, args, anon, md5)
+           where ok.nome = p.proname
+             and ok.args
+                 = pg_get_function_identity_arguments(p.oid))
+    ) d;
+  if v_bad is not null then
+    raise exception
+      'Trava 087 v7 (pré): RPC painel/convite/baú/loja fora da assinatura/destino execute esperado (%): parar e reconciliar, nada aplicado.', v_bad;
   end if;
 
   -- Inventário de VIEWS sobre o escopo: só profiles_public (que a
@@ -1695,6 +1887,16 @@ begin
   end if;
 end;
 $$;
+
+-- v7: fechar anon divergente das 3 RPCs de convite (captura
+-- 2026-12-19; repo 042/053 concede só authenticated e os
+-- corpos exigem sessão verificada). Idempotente.
+revoke execute on function public.invite_my_progress()
+  from anon;
+revoke execute on function public.invite_open_chest(integer)
+  from anon;
+revoke execute on function public.invite_redeem(text)
+  from anon;
 
 -- ============ B. Colunas aditivas (nada é apagado/renomeado) ============
 -- Realtime sai CEDO, antes de qualquer escrita/backfill: profiles
@@ -6194,7 +6396,17 @@ begin
        'falou_account_link_state', 'falou_frame_allowed',
        'falou_frame_allowed_self', 'falou_clean_tags',
        'falou_promotion_panel_guard', 'falou_session_owner_uid',
-       'falou_session_uid', 'delete_my_account')
+       'falou_session_uid', 'delete_my_account',
+       'admin_allocate_uid', 'admin_clear_ban',
+       'admin_create_grant', 'admin_grant_welcome_reward',
+       'admin_profile_has_email', 'admin_remove_user_photos',
+       'admin_repair_account_link', 'admin_search_users',
+       'admin_set_ban', 'claim_welcome_chest',
+       'claimable_admin_uid', 'invite_lookup',
+       'invite_my_progress', 'invite_open_chest',
+       'invite_redeem', 'profile_public_age',
+       'promote_user_to_admin_uid', 'set_admin_panel_revoked',
+       'shop_renew_gold')
      and not exists (
        select 1 from pg_trigger t
          join pg_class c on c.oid = t.tgrelid
@@ -6234,6 +6446,119 @@ begin
   if v_bad is not null then
     raise exception
       'Inventário pós-087: view sobre o escopo fora da allowlist sobreviveu (%).', v_bad;
+  end if;
+
+  -- Trava 087 v7 (pós): as 19 RPCs painel/convite/baú/loja
+  -- preservadas têm de existir exatamente uma vez, security
+  -- definer, com o destino de execute do repo (<=058/083):
+  -- authenticated em todas, public em nenhuma, anon só em
+  -- invite_lookup (042) e profile_public_age (048), e corpo
+  -- idêntico ao capturado em 2026-12-19 (md5 de
+  -- pg_get_functiondef). Ausência,
+  -- overload, invoker, execute ou corpo divergente aborta.
+  select string_agg(detalhe, ', ' order by detalhe) into v_bad
+    from (
+      select ok.nome || '(' || ok.args || ') '
+             || case when p.oid is null then 'ausente'
+                     else 'anon='
+                       || has_function_privilege(
+                            'anon', p.oid, 'execute')
+                       || ' authenticated='
+                       || has_function_privilege(
+                            'authenticated', p.oid, 'execute')
+                       || ' public='
+                       || has_function_privilege(
+                            'public', p.oid, 'execute')
+                       || ' secdef=' || p.prosecdef
+                       || ' md5=' || case
+                            when ok.md5 !~ '^[0-9a-f]{32}$'
+                              then 'PENDENTE_CAPTURA'
+                            when md5(pg_get_functiondef(p.oid))
+                                 <> ok.md5
+                              then 'divergente:'
+                                || md5(pg_get_functiondef(p.oid))
+                            else 'ok' end end as detalhe
+        from (values
+         ('admin_allocate_uid', 'p_old_uid bigint', false, '73318cced72a44967053953e0f96cd09'),
+         ('admin_clear_ban', 'p_target_uid bigint', false, '328159fe6a0b15932796a2134273a14a'),
+         ('admin_create_grant',
+          'p_to_uid bigint, p_kind text, p_item_id text, p_amount integer, p_duration_days integer', false, '1311d25c209c73253c608f844a152733'),
+         ('admin_grant_welcome_reward', 'p_to_uid bigint', false, 'fe4c61c9de56bf7e0b6e3396ff79391f'),
+         ('admin_profile_has_email', 'p_uid bigint', false, 'ef5beccb4f3dba691d5db0e0407cb7d6'),
+         ('admin_remove_user_photos', 'p_target_uid bigint', false, '3bb669f046706b6a7efd48b93a048cb6'),
+         ('admin_repair_account_link',
+          'p_uid bigint, p_reason text, p_confirm_uid bigint', false, '3f1cf0003af2649adf6f07156a8d003a'),
+         ('admin_search_users', 'p_query text', false, 'd89ff3a495a9e09309c4333926650b33'),
+         ('admin_set_ban',
+          'p_target_uid bigint, p_reason text, p_duration_days integer', false, '749572068f41ec5d8f20554f9aab7a23'),
+         ('claim_welcome_chest', '', false, '292acb9a27314017361e4ba3def55e85'),
+         ('claimable_admin_uid', '', false, '44dd709758585f8336b3038928514bcb'),
+         ('invite_lookup', 'p_code text', true, '915df94c3a97842ffe7fba541fddda14'),
+         ('invite_my_progress', '', false, 'f80e148198f5d2aea0017e9f605151cd'),
+         ('invite_open_chest', 'p_chest integer', false, '7a6c521ccb514982c7b35af7801e078a'),
+         ('invite_redeem', 'p_code text', false, 'bc47eeb18284ca1c40ff9aabab076cdc'),
+         ('profile_public_age', 'p_uid bigint', true, 'd96cc32bba63f3bafe10e4a706fd37b5'),
+         ('promote_user_to_admin_uid', 'p_old_uid bigint, p_new_uid bigint', false, '7d1c0f80ea7b304947a85baee72d5a09'),
+         ('set_admin_panel_revoked',
+          'p_target_uid bigint, p_revoked boolean, p_reason text', false, '9b8aae79646eec69ba84669fe0f03cdb'),
+         ('shop_renew_gold',
+          'p_kind text, p_item_id text, p_days integer, p_key text', false, 'c7ed4cac4219f224854b1af069605fea')
+        ) as ok(nome, args, anon, md5)
+        left join pg_proc p
+          on p.pronamespace = 'public'::regnamespace
+         and p.proname = ok.nome
+         and pg_get_function_identity_arguments(p.oid) = ok.args
+       where p.oid is null
+          or not p.prosecdef
+          or has_function_privilege('anon', p.oid, 'execute')
+             is distinct from ok.anon
+          or not has_function_privilege(
+               'authenticated', p.oid, 'execute')
+          or has_function_privilege('public', p.oid, 'execute')
+          or ok.md5 !~ '^[0-9a-f]{32}$'
+          or md5(pg_get_functiondef(p.oid))
+             is distinct from ok.md5
+      union all
+      select p.proname || '('
+             || pg_get_function_identity_arguments(p.oid)
+             || ') overload'
+        from pg_proc p
+       where p.pronamespace = 'public'::regnamespace
+         and p.proname in ('admin_allocate_uid', 'admin_clear_ban', 'admin_create_grant', 'admin_grant_welcome_reward', 'admin_profile_has_email', 'admin_remove_user_photos', 'admin_repair_account_link', 'admin_search_users', 'admin_set_ban', 'claim_welcome_chest', 'claimable_admin_uid', 'invite_lookup', 'invite_my_progress', 'invite_open_chest', 'invite_redeem', 'profile_public_age', 'promote_user_to_admin_uid', 'set_admin_panel_revoked', 'shop_renew_gold')
+         and not exists (
+           select 1 from (values
+         ('admin_allocate_uid', 'p_old_uid bigint', false, '73318cced72a44967053953e0f96cd09'),
+         ('admin_clear_ban', 'p_target_uid bigint', false, '328159fe6a0b15932796a2134273a14a'),
+         ('admin_create_grant',
+          'p_to_uid bigint, p_kind text, p_item_id text, p_amount integer, p_duration_days integer', false, '1311d25c209c73253c608f844a152733'),
+         ('admin_grant_welcome_reward', 'p_to_uid bigint', false, 'fe4c61c9de56bf7e0b6e3396ff79391f'),
+         ('admin_profile_has_email', 'p_uid bigint', false, 'ef5beccb4f3dba691d5db0e0407cb7d6'),
+         ('admin_remove_user_photos', 'p_target_uid bigint', false, '3bb669f046706b6a7efd48b93a048cb6'),
+         ('admin_repair_account_link',
+          'p_uid bigint, p_reason text, p_confirm_uid bigint', false, '3f1cf0003af2649adf6f07156a8d003a'),
+         ('admin_search_users', 'p_query text', false, 'd89ff3a495a9e09309c4333926650b33'),
+         ('admin_set_ban',
+          'p_target_uid bigint, p_reason text, p_duration_days integer', false, '749572068f41ec5d8f20554f9aab7a23'),
+         ('claim_welcome_chest', '', false, '292acb9a27314017361e4ba3def55e85'),
+         ('claimable_admin_uid', '', false, '44dd709758585f8336b3038928514bcb'),
+         ('invite_lookup', 'p_code text', true, '915df94c3a97842ffe7fba541fddda14'),
+         ('invite_my_progress', '', false, 'f80e148198f5d2aea0017e9f605151cd'),
+         ('invite_open_chest', 'p_chest integer', false, '7a6c521ccb514982c7b35af7801e078a'),
+         ('invite_redeem', 'p_code text', false, 'bc47eeb18284ca1c40ff9aabab076cdc'),
+         ('profile_public_age', 'p_uid bigint', true, 'd96cc32bba63f3bafe10e4a706fd37b5'),
+         ('promote_user_to_admin_uid', 'p_old_uid bigint, p_new_uid bigint', false, '7d1c0f80ea7b304947a85baee72d5a09'),
+         ('set_admin_panel_revoked',
+          'p_target_uid bigint, p_revoked boolean, p_reason text', false, '9b8aae79646eec69ba84669fe0f03cdb'),
+         ('shop_renew_gold',
+          'p_kind text, p_item_id text, p_days integer, p_key text', false, 'c7ed4cac4219f224854b1af069605fea')
+           ) as ok(nome, args, anon, md5)
+           where ok.nome = p.proname
+             and ok.args
+                 = pg_get_function_identity_arguments(p.oid))
+    ) d;
+  if v_bad is not null then
+    raise exception
+      'Trava 087 v7 (pós): RPC painel/convite/baú/loja fora da assinatura/destino execute esperado (%): parar e reconciliar, nada aplicado.', v_bad;
   end if;
 
   -- Realtime exato no escopo: profiles/story_views/moment_likes
