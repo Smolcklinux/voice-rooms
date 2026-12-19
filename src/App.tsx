@@ -64,6 +64,8 @@ const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
 import { BACK_PRIORITY, useBackClose } from './lib/useBackClose';
 import { toast } from './lib/toast';
+import { appBackStack } from './lib/backStack';
+import { TabHistory, type TabDirection } from './lib/tabHistory';
 import { AvatarBadge, Icon } from './components/icons';
 import type { TabId } from './components/BottomNav';
 // Planeta é a primeira aba de quem já entrou, mas quem está no
@@ -200,6 +202,85 @@ export default function App() {
   }, [profile?.uid]);
   const [view, setView] = useState<View>({ kind: 'lobby' });
   const [tab, setTab] = useState<TabId>('planeta');
+  /* Histórico de abas (Gabriel, 2026-12-19): voltar refaz o caminho
+     Planeta -> Festa -> Mensagens -> Eu ao contrário, sem fechar o
+     navegador. A pilha de camadas (backStack) segue dona do histórico
+     do navegador; aqui só decidimos qual aba o voltar mostra.
+     Abas visitadas ficam montadas escondidas (keep-alive): trocar de
+     aba não remonta tela pesada nem perde rolagem/estado. */
+  const [tabHistory] = useState(() => {
+    appBackStack().setActiveScope('planeta');
+    return new TabHistory();
+  });
+  const [canTabBack, setCanTabBack] = useState(false);
+  const tabRef = useRef<TabId>('planeta');
+  const viewRef = useRef<View>({ kind: 'lobby' });
+  useEffect(() => { viewRef.current = view; }, [view]);
+  const tabScrollRef = useRef<Partial<Record<TabId, number>>>({});
+  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(['planeta']);
+  const [tabAnimDir, setTabAnimDir] = useState<TabDirection>('none');
+  const navigateTab = useCallback((t: TabId) => {
+    // Dentro da sala, scrollY é da sala: salvar por cima apagava a
+    // rolagem do lobby da aba de origem (ex.: DM aberta de dentro
+    // da sala). Só salva rolagem vindo do lobby.
+    if (typeof window !== 'undefined' && viewRef.current.kind === 'lobby') {
+      tabScrollRef.current[tabRef.current] = window.scrollY;
+    }
+    setTabAnimDir(tabHistory.visit(t));
+    setCanTabBack(tabHistory.canGoBack);
+    appBackStack().setActiveScope(t);
+    tabRef.current = t;
+    setVisitedTabs((prev) => (prev.includes(t) ? prev : [...prev, t]));
+    setTab(t);
+  }, [tabHistory]);
+  const resetTabs = useCallback(() => {
+    tabHistory.reset();
+    setCanTabBack(false);
+    appBackStack().setActiveScope('planeta');
+    tabRef.current = 'planeta';
+    tabScrollRef.current = {};
+    setVisitedTabs(['planeta']);
+    setTabAnimDir('none');
+    setTab('planeta');
+  }, [tabHistory]);
+  // Rolagem de cada aba restaurada ao voltar para ela.
+  useEffect(() => {
+    const y = tabScrollRef.current[tab] ?? 0;
+    const raf = requestAnimationFrame(() => window.scrollTo(0, y));
+    return () => cancelAnimationFrame(raf);
+  }, [tab]);
+  /* Sala ocupa a tela toda e desmonta o lobby: sem salvar aqui, sair
+     da sala devolvia a aba de origem no topo. Entrar salva a rolagem
+     da aba atual; sair restaura depois que o lobby remontar (rAF
+     duplo: o primeiro só agenda, o segundo já tem layout). Trocar de
+     sala por dentro da sala não sobrescreve: só salva vindo do lobby. */
+  const enterRoomView = useCallback((room: RoomInfo, isHost: boolean) => {
+    if (typeof window !== 'undefined' && view.kind === 'lobby') {
+      tabScrollRef.current[tabRef.current] = window.scrollY;
+    }
+    setView({ kind: 'room', room, isHost });
+  }, [view.kind]);
+  const leaveRoomView = useCallback(() => {
+    const originTab = tabRef.current;
+    const y = tabScrollRef.current[originTab] ?? 0;
+    setView({ kind: 'lobby' });
+    if (typeof window !== 'undefined' && y > 0) {
+      const restore = () => {
+        // Só restaura se a pessoa continua no lobby da aba de origem
+        // (logout/banimento no meio não rola a tela errada).
+        if (tabRef.current === originTab && viewRef.current.kind === 'lobby') {
+          window.scrollTo(0, y);
+        }
+      };
+      requestAnimationFrame(() => requestAnimationFrame(restore));
+      // Lista remontada ainda curta (cache frio/dado async): o
+      // primeiro scrollTo prende no fim; uma segunda tentativa
+      // curta alcança o ponto quando o conteúdo cresce.
+      window.setTimeout(() => {
+        if (window.scrollY < y - 4) restore();
+      }, 350);
+    }
+  }, []);
   const [festaTab, setFestaTab] = useState<'popularidade' | 'jogos'>('popularidade');
   /** "Minha sala" (aba Eu) abre a Festa já no formulário de criar sala. */
   const [festaAutoCreate, setFestaAutoCreate] = useState(false);
@@ -228,7 +309,7 @@ export default function App() {
       // DENTRO da sala, só trocar a aba não bastava — a sala ocupa a tela
       // toda e a aba Mensagem nunca montava, então a DM não abria.
       setView({ kind: 'lobby' });
-      setTab('mensagem');
+      navigateTab('mensagem');
     });
     return () => setDmRequestHandler(null);
     // só ao entrar/sair da conta
@@ -617,7 +698,7 @@ export default function App() {
         logoutEverywhere();
         setProfile(null);
         setView({ kind: 'lobby' });
-        setTab('planeta');
+        resetTabs();
       }
     });
     // Foto do Google: quem já tinha conta local (criada antes do OAuth
@@ -628,7 +709,7 @@ export default function App() {
         if (next) setProfile(next);
       });
     }
-  }, [profile]);
+  }, [profile, resetTabs]);
 
   // Troca de ID no painel atualiza em tudo, sem reabrir o app: a cada
   // minuto (só com a aba visível) confere a lista de promoções — a
@@ -824,7 +905,7 @@ export default function App() {
     logoutEverywhere();
     setProfile(null);
     setView({ kind: 'lobby' });
-    setTab('planeta');
+    resetTabs();
   };
 
   /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono,
@@ -922,7 +1003,7 @@ export default function App() {
     // Imunidade do UID 1: bloqueio (antigo ou forjado) nunca barra o dono
     // do app de entrar em qualquer sala.
     if (isHost || !room.hostUid || isAppOwner(profile?.uid)) {
-      setView({ kind: 'room', room, isHost });
+      enterRoomView(room, isHost);
       return;
     }
     // Eu bloqueei o dono: a sala nem deveria aparecer, mas a checagem aqui cobre qualquer caminho.
@@ -945,7 +1026,7 @@ export default function App() {
           variant: 'entered',
         });
       }
-      setView({ kind: 'room', room, isHost });
+      enterRoomView(room, isHost);
     }).catch(() => {
       toast.error('Não consegui entrar agora. Confira a internet e tente de novo.');
     });
@@ -1005,10 +1086,9 @@ export default function App() {
   /** Troca de aba pela navegação inferior (Festa sempre abre em Popularidade). */
   const goTab = useCallback((t: TabId) => {
     if (t === 'festa') setFestaTab('popularidade');
-    setTab(t);
+    navigateTab(t);
     setDmUnreadTotal(totalUnread());
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [navigateTab]);
 
   // Vigia de versão nova: dentro de sala, atualização automática espera sair.
   useEffect(() => {
@@ -1016,15 +1096,34 @@ export default function App() {
   }, [view.kind]);
 
   /* ---------------- voltar do celular (pilha única, backStack.ts) ----------------
-   * Raiz é o Planeta: voltar nele sai do app; outra aba volta ao Planeta.
-   * Sala, senha, convite, baú e celebração são camadas acima da aba. */
+   * Voltar refaz o caminho das abas (tabHistory.ts): Eu -> Mensagens ->
+   * Festa -> Planeta; no Planeta (raiz) o próximo voltar sai. Sala,
+   * senha, convite, baú e celebração são camadas acima da aba. */
   const inAppProper =
     !!profile && !banInfo && !isProfileIncomplete(profile) && !!profile.petId &&
     !needsTermsAcceptance(profile.uid);
-  useBackClose(inAppProper && tab !== 'planeta', () => setTab('planeta'), BACK_PRIORITY.tab, 'aba');
+  useBackClose(
+    inAppProper && (canTabBack || tab !== 'planeta'),
+    () => {
+      if (typeof window !== 'undefined') tabScrollRef.current[tabRef.current] = window.scrollY;
+      const prev = tabHistory.back() ?? 'planeta';
+      if (prev === 'planeta') tabHistory.reset();
+      setCanTabBack(tabHistory.canGoBack);
+      appBackStack().setActiveScope(prev);
+      tabRef.current = prev;
+      setTabAnimDir('back');
+      setVisitedTabs((cur) => (cur.includes(prev) ? cur : [...cur, prev]));
+      setTab(prev);
+      // Camada persistente: cada voltar desce um degrau da cadeia;
+      // no Planeta (raiz) a camada fecha e o próximo voltar sai.
+      return prev === 'planeta' ? undefined : true;
+    },
+    BACK_PRIORITY.tab,
+    'aba',
+  );
   useBackClose(
     inAppProper && view.kind === 'room',
-    () => setView({ kind: 'lobby' }),
+    leaveRoomView,
     BACK_PRIORITY.room,
     'sala',
   );
@@ -1081,7 +1180,7 @@ export default function App() {
           onAuth={(p) => {
             setProfile(p);
             setView({ kind: 'lobby' });
-            setTab('planeta');
+            resetTabs();
           }}
         />
       </Suspense>
@@ -1187,7 +1286,7 @@ export default function App() {
             onGoldChange={updateGold}
             onCrystalsChange={updateCrystals}
             onAwardXp={awardXp}
-            onLeave={() => setView({ kind: 'lobby' })}
+            onLeave={leaveRoomView}
             onJoinRoom={joinRoom}
           />
         </Suspense>
@@ -1236,23 +1335,34 @@ export default function App() {
           <span className="block text-sm">{grantToast}</span>
         </button>
       )}
-      {tab === 'planeta' && (
+      {visitedTabs.includes('planeta') && (
+        <div
+          className={`tab-panel ${tab === 'planeta' && tabAnimDir !== 'none' ? `tab-panel-enter-${tabAnimDir}` : ''}`}
+          hidden={tab !== 'planeta'}
+          aria-hidden={tab !== 'planeta'}
+        >
         <Suspense fallback={<TabFallback />}>
           <Planet
             profile={profile}
             onJoin={joinRoom}
             onGoFesta={() => {
               setFestaTab('popularidade');
-              setTab('festa');
+              navigateTab('festa');
             }}
             onGoGames={() => {
               setFestaTab('jogos');
-              setTab('festa');
+              navigateTab('festa');
             }}
           />
         </Suspense>
+        </div>
       )}
-      {tab === 'festa' && (
+      {visitedTabs.includes('festa') && (
+        <div
+          className={`tab-panel ${tab === 'festa' && tabAnimDir !== 'none' ? `tab-panel-enter-${tabAnimDir}` : ''}`}
+          hidden={tab !== 'festa'}
+          aria-hidden={tab !== 'festa'}
+        >
         <Suspense fallback={<TabFallback />}>
         <Festa
           key={festaTab}
@@ -1265,13 +1375,25 @@ export default function App() {
           onLogout={logout}
         />
         </Suspense>
+        </div>
       )}
-      {tab === 'momento' && (
+      {visitedTabs.includes('momento') && (
+        <div
+          className={`tab-panel ${tab === 'momento' && tabAnimDir !== 'none' ? `tab-panel-enter-${tabAnimDir}` : ''}`}
+          hidden={tab !== 'momento'}
+          aria-hidden={tab !== 'momento'}
+        >
         <Suspense fallback={<TabFallback />}>
           <Momento profile={profile} onJoinRoom={(room) => joinRoom(room, room.hostUid === profile.uid)} />
         </Suspense>
+        </div>
       )}
-      {tab === 'mensagem' && (
+      {visitedTabs.includes('mensagem') && (
+        <div
+          className={`tab-panel ${tab === 'mensagem' && tabAnimDir !== 'none' ? `tab-panel-enter-${tabAnimDir}` : ''}`}
+          hidden={tab !== 'mensagem'}
+          aria-hidden={tab !== 'mensagem'}
+        >
         <Suspense fallback={<TabFallback />}>
         <Mensagem
           profile={profile}
@@ -1280,8 +1402,14 @@ export default function App() {
           onDmOpened={() => setPendingDmUid(null)}
         />
         </Suspense>
+        </div>
       )}
-      {tab === 'eu' && (
+      {visitedTabs.includes('eu') && (
+        <div
+          className={`tab-panel ${tab === 'eu' && tabAnimDir !== 'none' ? `tab-panel-enter-${tabAnimDir}` : ''}`}
+          hidden={tab !== 'eu'}
+          aria-hidden={tab !== 'eu'}
+        >
         <Suspense fallback={<TabFallback />}>
         <EuTab
           profile={profile}
@@ -1289,14 +1417,15 @@ export default function App() {
           onAwardXp={awardXp}
           onJoinRoom={joinRoom}
           onLogout={logout}
-          onGoMomento={() => setTab('momento')}
+          onGoMomento={() => navigateTab('momento')}
           onCreateRoom={() => {
             setFestaAutoCreate(true);
             setFestaTab('popularidade');
-            setTab('festa');
+            navigateTab('festa');
           }}
         />
         </Suspense>
+        </div>
       )}
       {dmToast && (
         <div className="toast-slide-down fixed left-1/2 top-3 z-[62] w-[calc(100%-2rem)] max-w-md overflow-hidden rounded-3xl bg-panel2/95 shadow-2xl ring-1 ring-paper/20 backdrop-blur">
@@ -1305,7 +1434,7 @@ export default function App() {
               if (dmToast.fromUid !== OFFICIAL_UID) setPendingDmUid(dmToast.fromUid);
               setDmToast(null);
               setView({ kind: 'lobby' });
-              setTab('mensagem');
+              navigateTab('mensagem');
               setDmUnreadTotal(totalUnread());
             }}
             className="flex w-full items-center gap-3 px-4 py-3 text-left active:scale-[0.99]"

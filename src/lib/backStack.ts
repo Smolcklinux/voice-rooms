@@ -40,7 +40,14 @@
  * o shell pode sair/minimizar. Nenhuma tela precisa mudar para o APK.
  */
 
-/** Handler de uma camada. Retornar false veta o fechamento (a camada fica). */
+/**
+ * Handler de uma camada.
+ * - void: fechou, camada sai da pilha.
+ * - false: veta o fechamento (a camada fica).
+ * - true: consumiu um passo mas a camada continua (ex.: cadeia de
+ *   abas — cada voltar desce um degrau e a camada segue registrada
+ *   até o React desregistrar ao chegar na raiz).
+ */
 export type BackHandler = () => boolean | void;
 
 /**
@@ -65,6 +72,8 @@ interface BackEntry {
   priority: number;
   seq: number;
   label: string;
+  /** Aba ativa quando a camada abriu (keep-alive: aba escondida suspende). */
+  scope: string | null;
 }
 
 /**
@@ -96,6 +105,13 @@ export class BackStack {
   private returningFromForward = false;
   private installed = false;
   private adapter: HistoryAdapter;
+  /** Aba visível agora; camada de outra aba fica suspensa (keep-alive). */
+  private activeScope: string | null = null;
+
+  /** Troca a aba visível: camadas das outras abas não roubam o voltar. */
+  setActiveScope(scope: string | null): void {
+    this.activeScope = scope;
+  }
 
   constructor(adapter: HistoryAdapter) {
     this.adapter = adapter;
@@ -122,6 +138,8 @@ export class BackStack {
       priority,
       seq: ++this.seq,
       label,
+      // A camada da aba em si é global: vale em qualquer aba visível.
+      scope: priority === BACK_PRIORITY.tab ? null : this.activeScope,
     };
     this.entries.push(entry);
     this.ensureSentinel();
@@ -156,16 +174,23 @@ export class BackStack {
     const top = this.top();
     if (!top) return false;
     this.entries = this.entries.filter((e) => e.id !== top.id);
-    if (this.runHandler(top) === false) {
-      // Veto: a camada continua aberta, na mesma posição da pilha.
+    const result = this.runHandler(top);
+    if (result === false || result === true) {
+      // Veto ou passo consumido com camada persistente: fica na pilha.
       this.entries.push(top);
     }
     return true;
   }
 
+  /** Camadas que podem responder ao voltar agora (aba visível ou globais). */
+  private visibleEntries(): BackEntry[] {
+    if (this.activeScope === null) return this.entries;
+    return this.entries.filter((e) => e.scope === null || e.scope === this.activeScope);
+  }
+
   private top(): BackEntry | null {
     let best: BackEntry | null = null;
-    for (const e of this.entries) {
+    for (const e of this.visibleEntries()) {
       if (
         !best ||
         e.priority > best.priority ||
@@ -199,7 +224,7 @@ export class BackStack {
       // Avançar para dentro da sentinela. Com camada aberta, ela volta
       // a ser a entrada atual; sem camada, avançar não reabre nada —
       // retorna silenciosamente para a raiz.
-      if (this.entries.length === 0) {
+      if (this.visibleEntries().length === 0) {
         this.sentinelArmed = false;
         this.returningFromForward = true;
         this.adapter.goBack();
@@ -215,22 +240,23 @@ export class BackStack {
       this.returningFromForward = false;
       // Só engole a travessia se nada abriu no meio-tempo; com camada
       // aberta, ela conta como um voltar normal.
-      if (this.entries.length === 0) return;
+      if (this.visibleEntries().length === 0) return;
     }
-    if (this.entries.length === 0) {
+    if (this.visibleEntries().length === 0) {
       // Raiz: consome esta entrada e sai de verdade num toque só.
       this.adapter.goBack();
       return;
     }
     const top = this.top() as BackEntry;
     this.entries = this.entries.filter((e) => e.id !== top.id);
-    if (this.runHandler(top) === false) {
+    const result = this.runHandler(top);
+    if (result === false || result === true) {
       this.entries.push(top);
     }
     // Ainda há camada aberta: rearma a sentinela para o próximo voltar.
     // Pilha vazia: já estamos na entrada raiz — o próximo voltar sai
     // direto, sem sentinela no caminho.
-    if (this.entries.length > 0) this.ensureSentinel();
+    if (this.visibleEntries().length > 0) this.ensureSentinel();
   }
 }
 

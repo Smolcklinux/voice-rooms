@@ -264,7 +264,7 @@ assert.match(admin, /pn-enviar-passo/, 'passo do Enviar empilha');
 assert.match(admin, /pn-sair-sem-enviar/, 'folha de saída do /pn: voltar cancela');
 
 // App: aba raiz, sala, senha, convite, baú (sem chamada).
-assert.match(app, /tab !== 'planeta'/, 'outra aba volta ao Planeta');
+assert.match(app, /canTabBack \|\| tab !== 'planeta'/, 'voltar refaz a cadeia de abas até o Planeta');
 assert.match(app, /BACK_PRIORITY\.room/, 'sala é camada acima da aba');
 assert.match(app, /'senha-da-sala'/);
 assert.match(app, /'convite-de-sala'/);
