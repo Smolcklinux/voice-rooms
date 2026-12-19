@@ -279,10 +279,14 @@ assert.match(euTab, /openPanelFrom\('pet-studio', 'shop-pet'\)/, 'loja volta par
 assert.match(euTab, /'excluir-conta'/, 'excluir conta: voltar cancela');
 
 // Sala: folhas inline registradas; cinema (modo sincronizado) não empilha.
-for (const label of ['emojis-sala', 'menu-sala', 'gerenciar-sala', 'plateia', 'ludo', 'convite-cadeira']) {
+for (const label of ['emojis-sala', 'gerenciar-sala', 'plateia', 'ludo', 'convite-cadeira']) {
   assert.match(room, new RegExp(`'${label}'`), `sala: ${label} na pilha`);
 }
 assert.doesNotMatch(room, /useBackClose\(cinemaMode/, 'cinema é modo da sala, não camada');
+// Kebab da sala: a folha se registra sozinha com o id menu-sala
+// (useBackClose existente, sem pilha nova).
+assert.match(room, /id="menu-sala"/, 'sala: menu-sala na pilha');
+assert.match(read('src/components/KebabMenu.tsx'), /useBackClose\(true, onClose, BACK_PRIORITY\.sheet, id\)/, 'folha kebab fecha no voltar');
 
 // Folhas/painéis que se registram sozinhos (lojas, mochila, perfil...).
 for (const file of [

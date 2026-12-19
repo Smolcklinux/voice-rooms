@@ -5,7 +5,7 @@
 // volta abrindo a loja; barra debaixo da sala normal durante o
 // combo, sem botão vermelho; Cinema e Ludo na fileira de eventos
 // ligando nas funções que já existem; anel de destaque no visitante
-// recém-chegado. Mantidos: visitantes embaixo, engrenagem, nome da
+// recém-chegado. Mantidos: visitantes embaixo, kebab único, nome da
 // sala → informações, Cinema telão + 4 cadeiras, grade de 3,
 // cadeira com foto cheia e moldura em volta, mute fora da foto.
 // Sem emoji e sem laranja novo.
@@ -71,7 +71,7 @@ assert.match(room, /const toggleCinema = \(\) => \{/, 'toggleCinema existe');
 assert.match(room, /if \(!isRoomAdmin\) \{ showToast\('Só o dono ou admin da sala liga o Modo Cinema', \{ kind: 'warning' \}\); return; \}/, 'só dono/admin liga o Cinema');
 assert.match(room, /setShowYoutube\(true\);/, 'ligar abre a folha do link do YouTube');
 const toggleUses = room.match(/toggleCinema/g) ?? [];
-assert.ok(toggleUses.length >= 3, 'fileira e Centro de Diversão usam a mesma função');
+assert.ok(toggleUses.length >= 3, 'fileira e kebab usam a mesma função');
 
 // --- Anel de chegada no visitante recém-chegado ---
 assert.match(room, /const ARRIVAL_RING_MS = 6000;/, 'anel de chegada dura 6 s');

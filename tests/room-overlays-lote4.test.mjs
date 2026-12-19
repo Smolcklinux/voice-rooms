@@ -37,7 +37,12 @@ assert.match(room, /min-h-11 min-w-\[7rem\] flex-1/, 'nome da sala encolhe e tru
 assert.match(room, /hidden min-\[420px\]:inline/, 'rótulo Seguir some em tela estreita');
 assert.match(room, /min-\[480px\]:flex/, 'nível da sala some em tela estreita');
 assert.match(room, /md:flex/, 'top 1 da hora só em tela maior');
-assert.ok((room.match(/h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper\/10/g) ?? []).length >= 3, 'voltar/menu/diversão com 44px');
+// Kebab único funde menu+diversão: voltar e kebab com 44px no topo,
+// gatilho do kebab também 44px e folha em z-68 (abaixo do presente
+// grande z-70, do combo e do toast z-84).
+assert.ok((room.match(/h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper\/10/g) ?? []).length >= 2, 'voltar/kebab com 44px');
+assert.match(read('src/components/KebabMenu.tsx'), /h-11 w-11/, 'gatilho kebab com 44px');
+assert.match(read('src/components/kebab-menu.css'), /z-index: 68/, 'folha kebab z-68');
 
 // 46 — Ludo não abre sozinho para a plateia; aviso com abrir/dispensar
 // 44px; fechar 44px; contagem de bots cancelável ao fechar/cancelar.

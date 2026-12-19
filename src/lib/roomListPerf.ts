@@ -351,58 +351,162 @@ function safeCachedRooms(rooms: readonly RoomInfo[], uid: string): RoomInfo[] {
   ).slice(0, ROOM_PAGE_SIZE);
 }
 
-export function readRoomListCache(uid: string, query: RoomListQuery): RoomListPage | null {
-  const key = roomListCacheKey(uid, query);
-  const now = Date.now();
-  const memory = memoryCache.get(key);
-  if (memory && now - memory.savedAt <= ROOM_CACHE_TTL_MS) {
-    return { ...memory.page, rooms: safeCachedRooms(memory.page.rooms, uid) };
-  }
-  try {
-    const raw = sessionStorage.getItem(`fallou.rooms.page.${key}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as {
-      savedAt: number;
-      rooms: RoomInfo[];
-      giftTotals: [string, { total: number; count: number }][];
-      nextCursor: string | null;
-      hasMore: boolean;
-      source: RoomListPage['source'];
-      fetchedAt: number;
-    };
-    if (!parsed || now - parsed.savedAt > ROOM_CACHE_TTL_MS || !Array.isArray(parsed.rooms)) return null;
-    const page: RoomListPage = {
-      rooms: safeCachedRooms(parsed.rooms, uid),
+/**
+ * Cache da lista: stale-while-revalidate.
+ *
+ * O TTL é janela de frescor, não prazo de validade da tela: cache
+ * vencido continua aparecendo na hora ao voltar/recarregar (skeleton
+ * é só para carga fria, sem cache nenhum) e a rede reconcilia em
+ * segundo plano. Persistir em localStorage (não sessionStorage) faz
+ * recarregar/reabrir o app também abrir com a lista; só salas
+ * públicas são gravadas no aparelho, busca fica só em memória e
+ * página vazia apaga a entrada em vez de virar "cache" sem salas.
+ */
+export const ROOM_CACHE_MAX_STALE_MS = 24 * 60 * 60 * 1000;
+const ROOM_CACHE_STORAGE_PREFIX = 'fallou.rooms.page.';
+const ROOM_CACHE_MAX_ENTRIES = 12;
+
+export function isRoomListCacheFresh(savedAt: number, now = Date.now()): boolean {
+  return now - savedAt <= ROOM_CACHE_TTL_MS;
+}
+
+/** Limpa só a memória (recarregar de verdade lê do aparelho). */
+export function clearRoomListMemoryCache(): void {
+  memoryCache.clear();
+}
+
+function parseCachedPage(raw: string | null, uid: string, now: number): { page: RoomListPage; savedAt: number } | null {
+  if (!raw) return null;
+  const parsed = JSON.parse(raw) as {
+    savedAt: number;
+    rooms: RoomInfo[];
+    giftTotals: [string, { total: number; count: number }][];
+    nextCursor: string | null;
+    hasMore: boolean;
+    source: RoomListPage['source'];
+    fetchedAt: number;
+  };
+  if (
+    !parsed ||
+    !Number.isFinite(parsed.savedAt) ||
+    now - parsed.savedAt > ROOM_CACHE_MAX_STALE_MS ||
+    !Array.isArray(parsed.rooms)
+  ) return null;
+  const shaped = parsed.rooms.filter(
+    (room) =>
+      room &&
+      typeof room.code === 'string' && room.code &&
+      typeof room.name === 'string' && room.name &&
+      typeof room.topic === 'string' &&
+      typeof room.hostName === 'string' &&
+      Number.isFinite(room.createdAt),
+  );
+  if (parsed.rooms.length > 0 && shaped.length === 0) return null;
+  return {
+    savedAt: parsed.savedAt,
+    page: {
+      rooms: safeCachedRooms(shaped, uid),
       giftTotals: new Map(parsed.giftTotals ?? []),
       nextCursor: parsed.nextCursor ?? null,
       hasMore: Boolean(parsed.hasMore),
       source: parsed.source === 'rpc-v2' ? 'rpc-v2' : 'legacy',
       fetchedAt: parsed.fetchedAt || parsed.savedAt,
-    };
-    memoryCache.set(key, { key, page, savedAt: parsed.savedAt });
-    return page;
-  } catch {
+    },
+  };
+}
+
+export function readRoomListCache(uid: string, query: RoomListQuery): RoomListPage | null {
+  const key = roomListCacheKey(uid, query);
+  const now = Date.now();
+  const memory = memoryCache.get(key);
+  if (memory && now - memory.savedAt <= ROOM_CACHE_MAX_STALE_MS) {
+    return { ...memory.page, rooms: safeCachedRooms(memory.page.rooms, uid) };
+  }
+  const readStored = (candidateKey: string) => {
+    // localStorage primeiro; sessionStorage é legado da versão anterior.
+    // Corrompido num cofre não impede tentar o outro.
+    for (const storage of [localStorage, sessionStorage]) {
+      try {
+        const stored = parseCachedPage(storage.getItem(`${ROOM_CACHE_STORAGE_PREFIX}${candidateKey}`), uid, now);
+        if (stored) return stored;
+      } catch { /* tenta o próximo cofre */ }
+    }
     return null;
+  };
+  let stored = readStored(key);
+  if (!stored && query.mode === 'popularidade' && !foldRoomSearch(query.search ?? '')) {
+    // Planeta grava 'popular' e Festa lê 'calor' (e vice-versa): a
+    // primeira entrada numa tela reaproveita as salas já conhecidas
+    // da outra ordenação e reconcilia — sem skeleton à toa.
+    const siblingSort = query.sort === 'calor' ? 'popular' : query.sort === 'popular' ? 'calor' : null;
+    if (siblingSort) {
+      const siblingKey = roomListCacheKey(uid, { ...query, sort: siblingSort });
+      const siblingMemory = memoryCache.get(siblingKey);
+      if (siblingMemory && now - siblingMemory.savedAt <= ROOM_CACHE_MAX_STALE_MS) {
+        return { ...siblingMemory.page, rooms: safeCachedRooms(siblingMemory.page.rooms, uid) };
+      }
+      stored = readStored(siblingKey);
+    }
+  }
+  if (!stored) return null;
+  memoryCache.set(key, { key, page: stored.page, savedAt: stored.savedAt });
+  return stored.page;
+}
+
+function pruneRoomListStorage(): void {
+  try {
+    const entries: { key: string; savedAt: number }[] = [];
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const key = localStorage.key(i);
+      if (!key?.startsWith(ROOM_CACHE_STORAGE_PREFIX)) continue;
+      let savedAt = 0;
+      try { savedAt = Number(JSON.parse(localStorage.getItem(key) ?? '{}').savedAt) || 0; } catch { savedAt = 0; }
+      entries.push({ key, savedAt });
+    }
+    entries.sort((a, b) => b.savedAt - a.savedAt);
+    for (const entry of entries.slice(ROOM_CACHE_MAX_ENTRIES)) localStorage.removeItem(entry.key);
+  } catch {
+    // Cache é atalho, nunca requisito para a lista funcionar.
   }
 }
 
 export function writeRoomListCache(uid: string, query: RoomListQuery, page: RoomListPage): void {
   const key = roomListCacheKey(uid, query);
   const safePage = { ...page, rooms: safeCachedRooms(page.rooms, uid) };
+  if (safePage.rooms.length === 0) {
+    // Página vazia confirmada apaga o cache: sala que sumiu não
+    // ressuscita e "cache vazio" não esconde o skeleton da carga fria.
+    memoryCache.delete(key);
+    try {
+      localStorage.removeItem(`${ROOM_CACHE_STORAGE_PREFIX}${key}`);
+      sessionStorage.removeItem(`${ROOM_CACHE_STORAGE_PREFIX}${key}`);
+    } catch { /* atalho */ }
+    return;
+  }
   memoryCache.set(key, { key, page: safePage, savedAt: Date.now() });
+  // Busca não persiste termo nem resultado no aparelho; voltar dentro
+  // da sessão usa a memória acima.
+  if (foldRoomSearch(query.search ?? '')) return;
   try {
-    sessionStorage.setItem(
-      `fallou.rooms.page.${key}`,
+    const publicRooms = safePage.rooms.filter((room) => !room.isPrivate);
+    if (publicRooms.length === 0) return;
+    const publicIds = new Set(publicRooms.map((room) => room.dbId).filter(Boolean));
+    localStorage.setItem(
+      `${ROOM_CACHE_STORAGE_PREFIX}${key}`,
       JSON.stringify({
         savedAt: Date.now(),
-        rooms: safePage.rooms,
-        giftTotals: [...safePage.giftTotals.entries()],
+        // No aparelho só sala pública (e totais dela): privada própria
+        // e seus presentes ficam só em memória.
+        rooms: publicRooms,
+        giftTotals: [...safePage.giftTotals.entries()].filter(([id]) => publicIds.has(id)),
         nextCursor: safePage.nextCursor,
         hasMore: safePage.hasMore,
         source: safePage.source,
         fetchedAt: safePage.fetchedAt,
       }),
     );
+    try { sessionStorage.removeItem(`${ROOM_CACHE_STORAGE_PREFIX}${key}`); } catch { /* legado */ }
+    pruneRoomListStorage();
   } catch {
     // Cache é atalho, nunca requisito para a lista funcionar.
   }

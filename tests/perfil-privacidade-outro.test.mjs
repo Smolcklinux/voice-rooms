@@ -82,14 +82,14 @@ assert.ok(profile.includes('data-testid="userprofile-follow-btn"'));
 assert.ok(profile.includes('data-testid="userprofile-report-btn"'));
 assert.ok(profile.includes("tier !== 'dono' ? ("));
 assert.ok(profile.includes('CEO · DONO DO FALLOU'), 'UID 1 dono identificado');
-// Engrenagem no topo do perfil alheio.
-assert.ok(profile.includes('<Icon name="settings" size={20} />'));
-assert.ok(profile.includes('deixar de seguir ou denunciar'));
-// Menu da engrenagem: deixar de seguir + denunciar; dono imune.
-assert.ok(menu.includes('data-testid="profilemenu-unfollow-btn"'));
+// Kebab (3 pontinhos) no topo do perfil alheio.
+assert.ok(profile.includes('testId="userprofile-menu-btn"')) // kebab do perfil (2026-12-19);
+assert.ok(profile.includes('deixar de seguir, apelido, compartilhar, copiar UID, denunciar ou bloquear'));
+// Menu do kebab: deixar de seguir + denunciar; dono imune.
+assert.ok(menu.includes("testId: 'profilemenu-unfollow-btn'"));
 assert.ok(menu.includes('Deixar de seguir'));
-assert.ok(menu.includes('data-testid="profilemenu-report-btn"'));
+assert.ok(menu.includes("testId: 'profilemenu-report-btn'"));
 assert.ok(menu.includes("{view === 'report' && !isOwner && ("));
-assert.ok(menu.includes('isOwner ? null : blocked'), 'bloquear some para o UID 1');
+assert.ok(menu.includes('hidden: !security.block'), 'bloquear some para o UID 1');
 
 console.log('perfil-privacidade-outro ok');

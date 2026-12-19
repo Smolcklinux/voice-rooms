@@ -284,3 +284,76 @@ test('capa RPC passa pelo gate e miniatura só quando pedida', () => {
   assert.doesNotMatch(cover, /thumbWidth = 192/);
   assert.match(planet, /thumbWidth=\{192\}/);
 });
+
+test('cache vencido abre lista na hora, recarregar lê do aparelho, vazio apaga', async () => {
+  const {
+    clearRoomListMemoryCache,
+    isRoomListCacheFresh,
+    readRoomListCache,
+    writeRoomListCache,
+    ROOM_CACHE_TTL_MS,
+  } = await import('../src/lib/roomListPerf.ts');
+  const makeStorage = () => {
+    const map = new Map();
+    return {
+      get length() { return map.size; },
+      key: (i) => [...map.keys()][i] ?? null,
+      getItem: (k) => map.get(k) ?? null,
+      setItem: (k, v) => map.set(k, String(v)),
+      removeItem: (k) => map.delete(k),
+      _map: map,
+    };
+  };
+  const local = makeStorage();
+  const session = makeStorage();
+  globalThis.localStorage = local;
+  globalThis.sessionStorage = session;
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const query = { mode: 'popularidade', sort: 'calor', search: '', viewerUid: '100000' };
+    const admin = {
+      code: '123456', name: 'Admin', topic: 'Bate-papo', color: '#8b5cf6',
+      isPrivate: false, hostName: 'PUDIM', hostUid: '1', createdAt: clock, participants: 2,
+    };
+    const minePrivate = { ...admin, code: '654321', name: 'Minha privada', isPrivate: true, hostUid: '100000' };
+    const page = { rooms: [admin, minePrivate], giftTotals: new Map(), nextCursor: null, hasMore: false, source: 'legacy', fetchedAt: clock };
+    writeRoomListCache('100000', query, page);
+
+    // Voltar à Festa (remount, memória viva): lista na hora.
+    assert.deepEqual(readRoomListCache('100000', query).rooms.map((r) => r.code), ['123456', '654321']);
+
+    // Recarregar depois do TTL: memória some, aparelho devolve a sala
+    // pública na hora (stale-while-revalidate), privada não persiste.
+    clock += ROOM_CACHE_TTL_MS + 60_000;
+    assert.equal(isRoomListCacheFresh(clock - ROOM_CACHE_TTL_MS - 60_000, clock), false);
+    clearRoomListMemoryCache();
+    const afterReload = readRoomListCache('100000', query);
+    assert.deepEqual(afterReload.rooms.map((r) => r.code), ['123456'], 'sala Admin do cache, sem skeleton');
+
+    // Planeta (popular) alimenta a primeira Festa (calor) e vice-versa.
+    clearRoomListMemoryCache();
+    assert.deepEqual(
+      readRoomListCache('100000', { ...query, sort: 'popular' }).rooms.map((r) => r.code),
+      ['123456'],
+    );
+
+    // Outra conta não lê o cache desta.
+    assert.equal(readRoomListCache('100001', query), null);
+
+    // Busca não grava termo/resultado no aparelho.
+    writeRoomListCache('100000', { ...query, search: 'admin' }, page);
+    assert.ok(![...local._map.keys()].some((k) => k.includes('admin')));
+
+    // Página vazia confirmada apaga: próxima abertura é carga fria honesta.
+    writeRoomListCache('100000', query, { ...page, rooms: [] });
+    clearRoomListMemoryCache();
+    assert.equal(readRoomListCache('100000', query), null);
+  } finally {
+    Date.now = realNow;
+    delete globalThis.localStorage;
+    delete globalThis.sessionStorage;
+    clearRoomListMemoryCache();
+  }
+});

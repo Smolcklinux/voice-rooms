@@ -64,7 +64,7 @@ export default function BlockedList({ me, onClose }: { me: Profile; onClose: () 
           <div className="py-12 text-center">
             <p className="text-base font-semibold text-paper">Ninguém bloqueado</p>
             <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
-              Para bloquear alguém, abra o perfil da pessoa e toque na engrenagem no canto
+              Para bloquear alguém, abra o perfil da pessoa e toque nos três pontinhos no canto
               superior direito.
             </p>
           </div>

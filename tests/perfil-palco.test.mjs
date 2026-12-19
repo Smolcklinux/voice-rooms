@@ -72,9 +72,10 @@ assert.doesNotMatch(profile, /épico|raro|lendário/i, 'sem épico/raro/lendári
 assert.doesNotMatch(profile, />Vídeo</, 'sem selo Vídeo');
 
 // UID 1 sem moderação em nenhuma camada do perfil/menu
-assert.match(profile, /tier !== 'dono'/, 'denunciar nunca contra o UID 1; engrenagem só deixar de seguir');
-assert.match(menu, /isOwner \? null : blocked/, 'bloquear some para o UID 1');
-assert.match(menu, /!isOwner && \(/, 'denunciar some para o UID 1');
+assert.match(profile, /tier !== 'dono'/, 'denunciar nunca contra o UID 1; kebab só deixar de seguir');
+assert.match(menu, /hidden: !security\.block/, 'bloquear some para o UID 1');
+assert.match(menu, /hidden: !security\.report/, 'denunciar some para o UID 1');
+assert.match(menu, /profileKebabVisibility\(\{ isOwner \}\)/, 'visibilidade de segurança vem do kebab');
 
 // Banido todo cinza, só Voltar
 assert.match(profile, /userprofile-banned/, 'estado banido');

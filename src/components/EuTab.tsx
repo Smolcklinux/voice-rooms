@@ -424,10 +424,12 @@ export default function EuTab({
           <div className="min-w-0 flex-1">
             <h1 className="text-xl font-bold leading-tight text-paper">Eu</h1>
           </div>
+          {/* Engrenagem = configurações (convenção do app); o kebab
+              fica na sala e no perfil. Alvo de 44px. */}
           <button
             onClick={() => setPanel('settings')}
             data-testid="eu-settings-btn"
-            className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
             aria-label="Configurações"
           >
             <Icon name="settings" size={20} />

@@ -232,12 +232,15 @@ interface FestaProps {
 }
 
 export default function Festa({ profile, onProfileChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
-  const initialCache = readRoomListCache(profile.uid, {
+  // Cache com salas (mesmo vencido) abre a lista na hora e reconcilia
+  // em segundo plano; skeleton é só carga fria, sem cache nenhum.
+  const cachedInitial = readRoomListCache(profile.uid, {
     mode: initialTab ?? 'popularidade',
     sort: 'calor',
     search: '',
     viewerUid: profile.uid,
   });
+  const initialCache = cachedInitial && cachedInitial.rooms.length > 0 ? cachedInitial : null;
   const [rooms, setRooms] = useState<RoomInfo[]>(() => initialCache?.rooms ?? []);
   const [loading, setLoading] = useState(() => !initialCache);
   const [refreshing, setRefreshing] = useState(false);
@@ -428,7 +431,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // aparece na hora; sem cache, skeleton fiel. A rede reconcilia em
   // segundo plano sem apagar salas já visíveis.
   useEffect(() => {
-    const cached = readRoomListCache(profile.uid, roomQuery);
+    const cachedPage = readRoomListCache(profile.uid, roomQuery);
+    const cached = cachedPage && cachedPage.rooms.length > 0 ? cachedPage : null;
     if (cached) {
       setRooms(cached.rooms);
       setGiftTotals(cached.giftTotals);

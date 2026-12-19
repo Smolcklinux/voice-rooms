@@ -1,25 +1,31 @@
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { Profile } from '../lib/types';
 import type { Contact } from '../lib/social';
 import { blockUser, isBlocked, unblockUser } from '../lib/social';
 import { getRemark, setRemark } from '../lib/remarks';
+import { profileKebabVisibility } from '../lib/kebabMenu';
 import { Icon } from './icons';
+import { KebabMenu } from './KebabMenu';
 import ReportSheet from './ReportSheet';
 import { isAppOwner } from '../lib/staff';
 
 type View = 'menu' | 'nickname' | 'block-confirm' | 'report';
 
 /**
- * Menu do perfil de outro usuário (Parte 5b) — como nos apps grandes:
- * engrenagem no canto superior direito do perfil abre este bottom sheet.
+ * Menu kebab (3 pontinhos) do perfil de outro usuário — Gabriel,
+ * 2026-12-19. Grupos: Relação, Personalizar, Compartilhar e
+ * Segurança (vermelho, separado, por último).
  *
- * - Definir apelido (só visível para você; aparece no lugar do nome nas
- *   listas, no chat, nas bolhas e no perfil, com o nome original embaixo).
- * - Bloquear / Desbloquear (com confirmação ao bloquear).
- * - Denunciar (fluxo do item 6).
- * - Compartilhar perfil (copia o texto do perfil).
- * - Copiar UID (copia o UID numérico).
+ * - Deixar de seguir (só se segue).
+ * - Definir apelido (só visível para você; aparece no lugar do nome
+ *   nas listas, no chat, nas bolhas e no perfil, com o nome
+ *   original embaixo).
+ * - Compartilhar perfil (navigator.share, com copiar de reserva)
+ *   e copiar UID.
+ * - Denunciar e bloquear/desbloquear (bloquear com confirmação).
+ * - UID 1: denunciar/bloquear nem aparecem, em nenhuma camada.
+ * Fecha tocando fora, no X, com Escape ou voltar do celular.
  */
 
 async function copyText(text: string): Promise<boolean> {
@@ -64,12 +70,28 @@ export default function ProfileMenu({
   onToggleFollow?: () => void;
   initialView?: 'menu' | 'report';
 }) {
-  useBackClose(true, onClose, BACK_PRIORITY.sheet, 'menu-perfil');
   const [view, setView] = useState<View>(initialView);
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
   const [nickname, setNickname] = useState(() => getRemark(contact.uid) ?? '');
   const [savingNick, setSavingNick] = useState(false);
   const [notice, setNotice] = useState('');
+
+  // A folha do kebab registra o próprio voltar; os subfluxos
+  // (apelido/confirmação) registram aqui. Denúncia se registra sozinha.
+  useBackClose(
+    view === 'nickname' || view === 'block-confirm',
+    onClose,
+    BACK_PRIORITY.sheet,
+    'menu-perfil-subfluxo',
+  );
+  useEffect(() => {
+    if (view !== 'nickname' && view !== 'block-confirm') return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [view, onClose]);
 
   const showNotice = (msg: string) => {
     setNotice(msg);
@@ -108,9 +130,9 @@ export default function ProfileMenu({
   };
 
   // Imunidade do UID 1 em nenhuma camada: bloquear/denunciar o dono
-  // nem aparece no menu (antes bloquear aparecia desativado e
-  // denunciar continuava clicável contra ele).
+  // nem aparece no menu.
   const isOwner = isAppOwner(contact.uid);
+  const security = profileKebabVisibility({ isOwner });
 
   const doBlock = async () => {
     if (isOwner) return;
@@ -138,8 +160,17 @@ export default function ProfileMenu({
 
   const shareProfile = async () => {
     const text = `Conheça ${contact.name} no Fallou Chat Voice! UID: ${contact.uid} — https://voice-rooms-nine.vercel.app`;
-    const ok = await copyText(text);
-    showNotice(ok ? 'Perfil copiado' : 'Não consegui copiar — tente de novo');
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: 'Fallou Chat Voice', text });
+        return;
+      }
+      throw new Error('sem share');
+    } catch (e) {
+      if (e instanceof DOMException && e.name === 'AbortError') return;
+      const ok = await copyText(text);
+      showNotice(ok ? 'Perfil copiado' : 'Não consegui copiar — tente de novo');
+    }
   };
 
   const copyUid = async () => {
@@ -148,206 +179,220 @@ export default function ProfileMenu({
   };
 
   const display = getRemark(contact.uid) ?? contact.name;
+  const subtitle = `UID ${contact.uid}${getRemark(contact.uid) ? ` · Nome original: ${contact.name}` : ''}`;
 
   return (
     <>
-      <div className="fixed inset-0 z-[70] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-        <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-          <div className="flex items-center justify-between">
-            <h3 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">{display}</h3>
-            <button
-              onClick={onClose}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-              aria-label="Fechar menu"
-            >
-              <Icon name="close" size={18} />
-            </button>
+      {(view === 'menu' || view === 'report') && (
+        <KebabMenu
+          id="menu-perfil"
+          title={display}
+          subtitle={subtitle}
+          testId="profilemenu-sheet"
+          notice={notice}
+          onClose={onClose}
+          groups={[
+            {
+              id: 'relacao',
+              label: 'Relação',
+              hidden: !(following && onToggleFollow),
+              items: [
+                {
+                  id: 'deixar-de-seguir',
+                  icon: 'close',
+                  label: 'Deixar de seguir',
+                  hint: `Parar de acompanhar ${display}`,
+                  testId: 'profilemenu-unfollow-btn',
+                  onClick: () => onToggleFollow?.(),
+                },
+              ],
+            },
+            {
+              id: 'personalizar',
+              label: 'Personalizar',
+              items: [
+                {
+                  id: 'apelido',
+                  icon: 'edit',
+                  label: 'Definir apelido',
+                  hint: getRemark(contact.uid)
+                    ? `Apelido atual: ${getRemark(contact.uid)}`
+                    : 'Um nome só seu para esta pessoa',
+                  chevron: true,
+                  keepOpen: true,
+                  testId: 'profilemenu-nickname-btn',
+                  onClick: () => setView('nickname'),
+                },
+              ],
+            },
+            {
+              id: 'compartilhar',
+              label: 'Compartilhar',
+              items: [
+                {
+                  id: 'compartilhar-perfil',
+                  icon: 'share',
+                  label: 'Compartilhar perfil',
+                  hint: 'Envia o nome e o UID para quem você escolher',
+                  keepOpen: true,
+                  testId: 'profilemenu-share-btn',
+                  onClick: () => void shareProfile(),
+                },
+                {
+                  id: 'copiar-uid',
+                  icon: 'copy',
+                  label: 'Copiar UID',
+                  hint: `UID ${contact.uid}`,
+                  keepOpen: true,
+                  testId: 'profilemenu-copyuid-btn',
+                  onClick: () => void copyUid(),
+                },
+              ],
+            },
+            {
+              id: 'seguranca',
+              label: 'Segurança',
+              danger: true,
+              hidden: !security.report && !security.block,
+              items: [
+                {
+                  id: 'denunciar',
+                  icon: 'flag',
+                  label: 'Denunciar',
+                  hint: 'Spam, assédio ou conteúdo impróprio',
+                  chevron: true,
+                  keepOpen: true,
+                  hidden: !security.report,
+                  testId: 'profilemenu-report-btn',
+                  onClick: () => setView('report'),
+                },
+                blocked
+                  ? {
+                      id: 'desbloquear',
+                      icon: 'unlock' as const,
+                      label: 'Desbloquear',
+                      hint: 'Voltar a ver os posts e mensagens',
+                      keepOpen: true,
+                      hidden: !security.block,
+                      testId: 'profilemenu-unblock-btn',
+                      onClick: () => void doUnblock(),
+                    }
+                  : {
+                      id: 'bloquear',
+                      icon: 'shield' as const,
+                      label: 'Bloquear',
+                      hint: 'Não ver mais os posts e mensagens dele',
+                      danger: true,
+                      chevron: true,
+                      keepOpen: true,
+                      hidden: !security.block,
+                      testId: 'profilemenu-block-btn',
+                      onClick: () => setView('block-confirm'),
+                    },
+              ],
+            },
+          ]}
+        />
+      )}
+
+      {(view === 'nickname' || view === 'block-confirm') && (
+        <div
+          className="fixed inset-0 z-[68] flex items-end justify-center bg-inkdeep/80 p-4 pb-[calc(16px+env(safe-area-inset-bottom,0px))] sm:items-center"
+          onClick={onClose}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={view === 'nickname' ? `Apelido de ${display}` : `Bloquear ${display}?`}
+            className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl bg-panel2 p-5 ring-1 ring-paper/15"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">{display}</h3>
+              <button
+                onClick={onClose}
+                className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+                aria-label="Fechar menu"
+              >
+                <Icon name="close" size={18} />
+              </button>
+            </div>
+            <p className="mt-0.5 text-xs text-faint/60">{subtitle}</p>
+
+            {view === 'nickname' ? (
+              <div className="mt-4">
+                <label className="text-xs font-medium text-faint/70">
+                  Apelido — só você vê este nome
+                </label>
+                <input
+                  value={nickname}
+                  onChange={(e) => setNickname(e.target.value.slice(0, 20))}
+                  placeholder={`Ex.: ${contact.name.split(' ')[0]}`}
+                  maxLength={20}
+                  data-testid="profilemenu-nickname-input"
+                  className="mt-2 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
+                />
+                <p className="mt-2 text-xs leading-relaxed text-faint/60">
+                  O apelido aparece no lugar do nome nas listas, no chat, nas bolhas e no perfil.
+                </p>
+                <div className="mt-3 flex gap-2">
+                  <button
+                    onClick={() => void saveNickname()}
+                    disabled={savingNick}
+                    data-testid="profilemenu-nickname-save"
+                    className="min-h-11 flex-1 rounded-full bg-brand text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
+                  >
+                    {savingNick ? 'Salvando...' : 'Salvar apelido'}
+                  </button>
+                  <button
+                    onClick={() => setView('menu')}
+                    className="min-h-11 flex-1 rounded-full bg-paper/10 text-sm font-medium text-paper active:scale-95"
+                  >
+                    Voltar
+                  </button>
+                </div>
+                {getRemark(contact.uid) && (
+                  <button
+                    onClick={() => void removeNickname()}
+                    data-testid="profilemenu-nickname-remove"
+                    className="mt-2 min-h-11 w-full rounded-full text-sm font-semibold text-red-300/90 active:scale-95"
+                  >
+                    Remover apelido
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="mt-4">
+                <p className="text-sm font-medium text-paper">Bloquear {display}?</p>
+                <p className="mt-1 text-sm leading-relaxed text-faint/80">
+                  Você não verá mais os posts e mensagens dele, e ele não poderá entrar na sua sala.
+                </p>
+                <div className="mt-4 flex gap-2">
+                  <button
+                    onClick={() => setView('menu')}
+                    className="min-h-11 flex-1 rounded-full bg-paper/10 text-sm font-medium text-paper active:scale-95"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    onClick={() => void doBlock()}
+                    data-testid="profilemenu-block-confirm"
+                    className="min-h-11 flex-1 rounded-full bg-red-500 text-sm font-semibold text-paper active:scale-95"
+                  >
+                    Bloquear
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {notice && (
+              <p className="mt-3 text-center text-sm font-medium text-mist" role="status">
+                {notice}
+              </p>
+            )}
           </div>
-          <p className="mt-0.5 text-xs text-faint/60">
-            UID {contact.uid}
-            {getRemark(contact.uid) ? ` • Nome original: ${contact.name}` : ''}
-          </p>
-
-          {view === 'nickname' ? (
-            <div className="mt-4">
-              <label className="text-xs font-medium text-faint/70">
-                Apelido — só você vê este nome
-              </label>
-              <input
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value.slice(0, 20))}
-                placeholder={`Ex.: ${contact.name.split(' ')[0]}`}
-                maxLength={20}
-                data-testid="profilemenu-nickname-input"
-                className="mt-2 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
-              />
-              <p className="mt-2 text-xs leading-relaxed text-faint/60">
-                O apelido aparece no lugar do nome nas listas, no chat, nas bolhas e no perfil.
-              </p>
-              <div className="mt-3 flex gap-2">
-                <button
-                  onClick={() => void saveNickname()}
-                  disabled={savingNick}
-                  data-testid="profilemenu-nickname-save"
-                  className="flex-1 rounded-full bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
-                >
-                  {savingNick ? 'Salvando...' : 'Salvar apelido'}
-                </button>
-                <button
-                  onClick={() => setView('menu')}
-                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
-                >
-                  Voltar
-                </button>
-              </div>
-              {getRemark(contact.uid) && (
-                <button
-                  onClick={() => void removeNickname()}
-                  data-testid="profilemenu-nickname-remove"
-                  className="mt-2 w-full rounded-full py-2.5 text-sm font-semibold text-red-300/90 active:scale-95"
-                >
-                  Remover apelido
-                </button>
-              )}
-            </div>
-          ) : view === 'block-confirm' ? (
-            <div className="mt-4">
-              <p className="text-sm font-medium text-paper">Bloquear {display}?</p>
-              <p className="mt-1 text-sm leading-relaxed text-faint/80">
-                Você não verá mais os posts e mensagens dele, e ele não poderá entrar na sua sala.
-              </p>
-              <div className="mt-4 flex gap-2">
-                <button
-                  onClick={() => setView('menu')}
-                  className="flex-1 rounded-full bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
-                >
-                  Cancelar
-                </button>
-                <button
-                  onClick={() => void doBlock()}
-                  data-testid="profilemenu-block-confirm"
-                  className="flex-1 rounded-full bg-red-500 py-3 text-sm font-semibold text-paper active:scale-95"
-                >
-                  Bloquear
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="mt-4 space-y-1">
-              {following && onToggleFollow && (
-                <button
-                  onClick={() => { onToggleFollow(); onClose(); }}
-                  data-testid="profilemenu-unfollow-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                    <Icon name="close" size={17} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-paper">Deixar de seguir</span>
-                    <span className="block text-xs text-faint/70">Parar de acompanhar {display}</span>
-                  </span>
-                </button>
-              )}
-              <button
-                onClick={() => setView('nickname')}
-                data-testid="profilemenu-nickname-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                  <Icon name="edit" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-paper">Definir apelido</span>
-                  <span className="block truncate text-xs text-faint/70">
-                    {getRemark(contact.uid)
-                      ? `Apelido atual: ${getRemark(contact.uid)}`
-                      : 'Um nome só seu para esta pessoa'}
-                  </span>
-                </span>
-              </button>
-              {isOwner ? null : blocked ? (
-                <button
-                  onClick={() => void doUnblock()}
-                  data-testid="profilemenu-unblock-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                    <Icon name="unlock" size={17} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-paper">Desbloquear</span>
-                    <span className="block text-xs text-faint/70">Voltar a ver os posts e mensagens</span>
-                  </span>
-                </button>
-              ) : (
-                <button
-                  onClick={() => setView('block-confirm')}
-                  data-testid="profilemenu-block-btn"
-                  className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99] disabled:opacity-50"
-                >
-                  <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-red-300/90">
-                    <Icon name="shield" size={17} />
-                  </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block text-sm font-medium text-red-300">Bloquear</span>
-                    <span className="block text-xs text-faint/70">
-                      Não ver mais os posts e mensagens dele
-                    </span>
-                  </span>
-                </button>
-              )}
-              {!isOwner && (
-              <button
-                onClick={() => setView('report')}
-                data-testid="profilemenu-report-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                  <Icon name="flag" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-paper">Denunciar</span>
-                  <span className="block text-xs text-faint/70">Spam, assédio ou conteúdo impróprio</span>
-                </span>
-              </button>
-              )}
-              <button
-                onClick={() => void shareProfile()}
-                data-testid="profilemenu-share-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                  <Icon name="share" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-paper">Compartilhar perfil</span>
-                  <span className="block text-xs text-faint/70">Copia o nome e o UID para enviar</span>
-                </span>
-              </button>
-              <button
-                onClick={() => void copyUid()}
-                data-testid="profilemenu-copyuid-btn"
-                className="flex w-full items-center gap-3 rounded-xl px-3 py-3.5 text-left min-h-[56px] ring-1 ring-transparent hover:bg-panel active:scale-[0.99]"
-              >
-                <span className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-mist">
-                  <Icon name="copy" size={17} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block text-sm font-medium text-paper">Copiar UID</span>
-                  <span className="block text-xs text-faint/70">UID {contact.uid}</span>
-                </span>
-              </button>
-            </div>
-          )}
-
-          {notice && (
-            <p className="mt-3 text-center text-sm font-medium text-mist" role="status">
-              {notice}
-            </p>
-          )}
         </div>
-      </div>
+      )}
 
       {view === 'report' && !isOwner && (
         <ReportSheet

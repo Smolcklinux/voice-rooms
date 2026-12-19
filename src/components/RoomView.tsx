@@ -105,6 +105,8 @@ import RoomInfoPanel from './RoomInfoPanel';
 import RoomEdit from './RoomEdit';
 import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
+import { KebabButton, KebabMenu } from './KebabMenu';
+import { roomKebabVisibility } from '../lib/kebabMenu';
 import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState } from './RoomLudo';
 import { maybeRecordLudoFinished } from '../lib/ludoTask';
 import { ShopPanel } from './EuPanels';
@@ -113,6 +115,31 @@ import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
 import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
 import { fetchPkScoreOnServer, finishPkOnServer, isPkServerRpcKnownPresent, startPkOnServer, type ServerPk } from '../lib/pkServer';
+
+/** Copiar com reserva: clipboard pode nem existir (WebView antiga,
+ * contexto sem permissão) — espelha o copyText do perfil. Sem as
+ * duas vias, devolve false e quem chamou mostra o ID no aviso. */
+async function copyRoomIdText(text: string): Promise<boolean> {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('sem área de transferência');
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = document.createElement('textarea');
+    try {
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      return document.execCommand('copy');
+    } catch {
+      return false;
+    } finally {
+      ta.remove();
+    }
+  }
+}
 
 interface RoomViewProps {
   room: RoomInfo;
@@ -589,14 +616,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [showGames, setShowGames] = useState(false);
   // Card de jogos da sala (botão Jogos da barra de baixo): lista os jogos.
   const [showGamesCard, setShowGamesCard] = useState(false);
-  // Engrenagem no topo: menu da sala (Convidar / Sala / Efeitos / Sair).
-  const [showGearMenu, setShowGearMenu] = useState(false);
+  // Kebab (3 pontinhos) no topo: menu único da sala — unifica a antiga
+  // engrenagem e o Centro de Diversão (pedido de Gabriel, 2026-12-19).
+  const [showKebabMenu, setShowKebabMenu] = useState(false);
+  // Confirmações nomeando o efeito (mutar todos / banir 24h).
+  const [confirmMuteAll, setConfirmMuteAll] = useState(false);
+  const [confirmBan, setConfirmBan] = useState<{ uid: string; name: string; peerId: string } | null>(null);
+  const [showReportRoom, setShowReportRoom] = useState(false);
   // Faixa de digitar do palco: abre pelo botão de chat da barra de ícones
   // (na plateia o campo já está na barra). Fechar o teclado esconde a faixa.
   const [showChatInput, setShowChatInput] = useState(false);
   const chatBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Centro de Diversão (3 pontinhos no topo): Loja, acessórios, tarefas, jogos.
-  const [showFunCenter, setShowFunCenter] = useState(false);
   const [funPanel, setFunPanel] = useState<'none' | 'shop' | 'accessories' | 'tasks'>('none');
   // Configuração da sala (tema, papel de parede, boas-vindas) — só o dono edita.
   const [showRoomSettings, setShowRoomSettings] = useState(false);
@@ -927,6 +957,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const goldRef = useRef(gold);
   goldRef.current = gold;
   const isRoomAdmin = isHost || roomAdmins.includes(profile.uid) || isAppOwner(profile.uid);
+  // Kebab: configurar é só do dono; moderação, dono/admin/UID 1.
+  const kebabVisibility = roomKebabVisibility({ isHost, isRoomAdmin });
   const roomAuthority = {
     hostUid: room.hostUid ?? (isHost ? profile.uid : undefined),
     adminUids: roomAdmins,
@@ -2346,6 +2378,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     window.setTimeout(() => setPetFloats((cur) => cur.slice(1)), 2900);
     setPetReactions((c) => c + 1);
     setShowEmojiSheet(false);
+  };
+
+  /** Só convidados sobem no palco (dono): mesmo handler no switch
+   *  do kebab e na folha Gerenciar. */
+  const toggleInviteOnly = () => {
+    const next = !inviteOnly;
+    setInviteOnly(next);
+    engineRef.current?.setInviteOnly(next);
+    void db.roomSettingsSet(room.code, { stageInviteOnly: next });
+    engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next });
+    showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'success' });
   };
 
   /**
@@ -3871,13 +3914,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
    * e não empilha: voltar sai da sala. */
   useBackClose(showEmojiSheet, () => setShowEmojiSheet(false), BACK_PRIORITY.sheet, 'emojis-sala');
   useBackClose(showFxSettings, () => setShowFxSettings(false), BACK_PRIORITY.sheet, 'efeitos-sala');
-  useBackClose(showGearMenu, () => setShowGearMenu(false), BACK_PRIORITY.sheet, 'menu-sala');
   useBackClose(showRoomManage, () => setShowRoomManage(false), BACK_PRIORITY.sheet, 'gerenciar-sala');
+  useBackClose(confirmMuteAll, () => setConfirmMuteAll(false), BACK_PRIORITY.modal, 'confirmar-mutar-todos');
+  useBackClose(!!confirmBan, () => setConfirmBan(null), BACK_PRIORITY.modal, 'confirmar-banir');
   useBackClose(showLucky, () => setShowLucky(false), BACK_PRIORITY.sheet, 'saco-da-sorte');
   useBackClose(showYoutube, () => setShowYoutube(false), BACK_PRIORITY.sheet, 'cinema-folha');
   useBackClose(showTrumpet, () => setShowTrumpet(false), BACK_PRIORITY.sheet, 'megafone');
   useBackClose(showBullet, () => setShowBullet(false), BACK_PRIORITY.sheet, 'comentario-voador');
-  useBackClose(showFunCenter, () => setShowFunCenter(false), BACK_PRIORITY.sheet, 'centro-diversao');
   useBackClose(showGamesCard, () => setShowGamesCard(false), BACK_PRIORITY.sheet, 'jogos-sala');
   useBackClose(showPk, () => setShowPk(false), BACK_PRIORITY.sheet, 'pk');
   useBackClose(showAudience, () => setShowAudience(false), BACK_PRIORITY.sheet, 'plateia');
@@ -4038,20 +4081,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <Icon name="gift" size={13} /> Baú
             </button>
           )}
-          <button
-            onClick={() => setShowGearMenu(true)}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
-            aria-label="Menu da sala"
-          >
-            <Icon name="settings" size={18} />
-          </button>
-          <button
-            onClick={() => setShowFunCenter(true)}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
-            aria-label="Centro de Diversão"
-          >
-            <Icon name="dots" size={18} />
-          </button>
+          <KebabButton
+            label="Menu da sala"
+            expanded={showKebabMenu}
+            controlsId="menu-sala"
+            onClick={() => setShowKebabMenu(true)}
+            testId="room-kebab-btn"
+          />
         </div>
       </header>
 
@@ -5087,7 +5123,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             }
           }}
           onMuteSelf={toggleMic}
-          onMuteAll={muteAllOnStage}
+          onMuteAll={() => setConfirmMuteAll(true)}
           onToggleLock={toggleSeatLock}
           onTakeDown={(peerId) => {
             if (peerId === snap?.selfId) {
@@ -5358,109 +5394,177 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
 
-      {/* menu da engrenagem no topo: Convidar / Sala / Efeitos / Sair */}
-      {showGearMenu && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" onClick={() => setShowGearMenu(false)}>
-          <div className="max-h-[92vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-4 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
-                <Icon name="settings" size={20} />
-                Menu da sala
-              </h3>
+      {/* Kebab único da sala (3 pontinhos): funde a antiga engrenagem
+          e o Centro de Diversão num menu só, agrupado (Gabriel,
+          2026-12-19). Nenhuma função dos dois menus some: Sala,
+          Diversão em grade, preferências, configurar (só dono),
+          moderação (dono/admin/UID 1) e Sair vermelho separado.
+          Cinema aparece para comum desativado com o motivo, em vez
+          de sumir ou devolver negação depois do toque. */}
+      {showKebabMenu && (
+        <KebabMenu
+          id="menu-sala"
+          title="Menu da sala"
+          subtitle={`${roomState.name} · ID ${roomState.code}`}
+          testId="room-kebab-sheet"
+          onClose={() => setShowKebabMenu(false)}
+          groups={[
+            {
+              id: 'sala',
+              label: 'Sala',
+              items: [
+                { id: 'info', icon: 'info', label: 'Informações da sala', hint: 'Dono, administradores e membros', chevron: true, testId: 'room-kebab-info', onClick: () => setShowInfo(true) },
+                { id: 'convidar', icon: 'share', label: 'Convidar amigos', hint: 'Chame seus amigos para esta sala', chevron: true, testId: 'room-kebab-invite', onClick: () => setShowInviteFriends(true) },
+                { id: 'quem-esta', icon: 'users', label: 'Quem está na sala', hint: 'Online, membros e administradores', chevron: true, onClick: () => { setAudienceTab('online'); setShowAudience(true); } },
+                { id: 'rank', icon: 'flame', label: 'Rank da sala', hint: `Calor agora: ${heat.toLocaleString('pt-BR')}`, chevron: true, testId: 'room-kebab-rank', onClick: () => setShowRank(true) },
+                { id: 'copiar-id', icon: 'copy', label: 'Copiar ID da sala', hint: `ID ${roomState.code}`, testId: 'room-kebab-copy-id', onClick: () => { void copyRoomIdText(roomState.code).then((ok) => showToast(ok ? 'ID da sala copiado' : `Não consegui copiar. ID da sala: ${roomState.code}`, { kind: ok ? 'success' : 'error' })); } },
+                {
+                  id: 'denunciar',
+                  icon: 'flag',
+                  label: 'Denunciar esta sala',
+                  hint: 'Spam, assédio ou conteúdo impróprio',
+                  chevron: true,
+                  testId: 'room-kebab-report',
+                  // Nunca a própria sala, nunca a sala do UID 1.
+                  hidden: isHost || !(roomState.hostUid ?? hostPeer?.meta.uid) || isAppOwner(roomState.hostUid ?? hostPeer?.meta.uid ?? ''),
+                  onClick: () => setShowReportRoom(true),
+                },
+              ],
+            },
+            {
+              id: 'diversao',
+              label: 'Diversão',
+              render: () => (
+                <div className="grid grid-cols-4 gap-2">
+                  {[
+                    {
+                      id: 'cinema',
+                      icon: 'film' as const,
+                      label: 'Cinema',
+                      sub: cinemaMode
+                        ? isRoomAdmin
+                          ? 'Desligar'
+                          : 'Ligado'
+                        : isRoomAdmin
+                          ? 'YouTube'
+                          : 'Só dono/admin',
+                      disabled: !isRoomAdmin,
+                      testId: 'room-kebab-cinema',
+                      fn: toggleCinema,
+                    },
+                    ...(isRoomAdmin && cinemaMode
+                      ? [{ id: 'cinema-video', icon: 'play' as const, label: 'Vídeo e fila', sub: 'Trocar o filme', disabled: false, testId: 'room-kebab-cinema-video', fn: () => setShowYoutube(true) }]
+                      : []),
+                    { id: 'games', icon: 'dice' as const, label: 'Ludo', sub: 'Sala de games', disabled: false, testId: 'room-kebab-games', fn: () => setShowGamesCard(true) },
+                    { id: 'pk', icon: 'zap' as const, label: 'PK', sub: 'Desafio', disabled: false, testId: 'room-kebab-pk', fn: () => setShowPk(true) },
+                    { id: 'loja', icon: 'store' as const, label: 'Loja', sub: 'Presentes', disabled: false, testId: 'room-kebab-shop', fn: () => setFunPanel('shop') },
+                    { id: 'mochila', icon: 'sparkles' as const, label: 'Mochila', sub: 'Seus itens', disabled: false, testId: 'room-kebab-backpack', fn: () => setFunPanel('accessories') },
+                    { id: 'tarefas', icon: 'calendar' as const, label: 'Tarefas', sub: 'Diárias', disabled: false, testId: 'room-kebab-tasks', fn: () => setFunPanel('tasks') },
+                    { id: 'saco', icon: 'gift' as const, label: 'Saco da sorte', sub: 'Ouros p/ sala', disabled: false, testId: 'room-kebab-lucky', fn: () => setShowLucky(true) },
+                    { id: 'roleta', icon: 'dice' as const, label: 'Roleta', sub: 'Da sorte', disabled: false, testId: 'room-kebab-wheel', fn: () => { void spinWheel(); } },
+                    { id: 'megafone', icon: 'volume' as const, label: 'Megafone', sub: '500 ouros', disabled: false, testId: 'room-kebab-trumpet', fn: () => setShowTrumpet(true) },
+                    { id: 'comentario', icon: 'chat' as const, label: 'Comentário', sub: 'Voador', disabled: false, testId: 'room-kebab-bullet', fn: () => setShowBullet(true) },
+                  ].map((tile) => (
+                    <button
+                      key={tile.id}
+                      type="button"
+                      disabled={tile.disabled}
+                      data-testid={tile.testId}
+                      aria-label={tile.disabled ? `${tile.label} — ${tile.sub}` : tile.label}
+                      onClick={() => { setShowKebabMenu(false); tile.fn(); }}
+                      className="flex min-h-[76px] flex-col items-center justify-center gap-1 rounded-2xl bg-panel px-1 py-2 text-center ring-1 ring-paper/10 active:scale-[0.97] disabled:opacity-50"
+                    >
+                      <Icon name={tile.icon} size={22} className="text-mist" />
+                      <span className="text-[11px] font-semibold leading-tight text-paper">{tile.label}</span>
+                      <span className="text-[10px] leading-tight text-faint/70">{tile.sub}</span>
+                    </button>
+                  ))}
+                </div>
+              ),
+            },
+            {
+              id: 'preferencias',
+              label: 'Minhas preferências',
+              items: [
+                { id: 'efeitos', icon: 'sparkles', label: 'Efeitos e sons', hint: 'Efeito de entrada e som dos presentes — só para você', chevron: true, testId: 'room-kebab-fx', onClick: () => setShowFxSettings(true) },
+              ],
+            },
+            {
+              id: 'configurar',
+              label: 'Configurar sala',
+              hidden: !kebabVisibility.configure,
+              items: [
+                { id: 'editar', icon: 'home', label: 'Editar sala', hint: 'Capa, título, tema, boas-vindas, anúncio e senha', chevron: true, testId: 'room-kebab-edit', onClick: () => setShowRoomSettings(true) },
+                {
+                  id: 'so-convidados',
+                  icon: 'users',
+                  label: 'Só convidados sobem no palco',
+                  hint: inviteOnly ? 'Ligado: dono/admin convida quem sobe' : 'Desligado: qualquer um pode subir',
+                  switchChecked: inviteOnly,
+                  testId: 'room-kebab-invite-only',
+                  onClick: toggleInviteOnly,
+                },
+                { id: 'cadeiras', icon: 'armchair', label: 'Número e tema das cadeiras', hint: `${seatCount} cadeiras agora`, chevron: true, testId: 'room-kebab-seats', onClick: () => setShowRoomManage(true) },
+              ],
+            },
+            {
+              id: 'moderacao',
+              label: 'Moderação',
+              hidden: !kebabVisibility.moderation,
+              items: [
+                { id: 'gerenciar', icon: 'shield', label: 'Gerenciar sala', hint: 'Administradores, lista negra e silenciar todos', chevron: true, testId: 'room-kebab-manage', onClick: () => setShowRoomManage(true) },
+                { id: 'mutar-todos', icon: 'micOff', label: 'Mutar todos no palco', hint: 'Pede confirmação antes de mutar', testId: 'room-kebab-mute-all', onClick: () => setConfirmMuteAll(true) },
+                { id: 'participantes', icon: 'users', label: 'Participantes e lista negra', hint: 'Virar admin, banir 24h e desbanir', chevron: true, testId: 'room-kebab-participants', onClick: () => setShowRoomManage(true) },
+              ],
+            },
+            {
+              id: 'sair',
+              danger: true,
+              items: [
+                { id: 'sair', icon: 'leave', label: 'Sair da sala', hint: 'Voltar para a Festa', danger: true, testId: 'room-kebab-leave', onClick: onLeave },
+              ],
+            },
+          ]}
+        />
+      )}
+
+      {/* Confirmação nomeando o efeito: mutar todos / banir 24h.
+          Antes os dois aconteciam num toque só, sem volta fácil. */}
+      {confirmMuteAll && (
+        <div className="fixed inset-0 z-[68] flex items-end justify-center bg-inkdeep/80 p-4 pb-[calc(16px+env(safe-area-inset-bottom,0px))] sm:items-center" onClick={() => setConfirmMuteAll(false)}>
+          <div role="alertdialog" aria-modal="true" aria-label="Mutar todos no palco?" className="w-full max-w-md rounded-3xl bg-panel2 p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold text-paper">Mutar todos no palco?</h3>
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">
+              Quem está no palco fica sem falar até o dono ou um admin desmutar. Você e quem é protegido não são mutados.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setConfirmMuteAll(false)} className="min-h-11 flex-1 rounded-full bg-paper/10 text-sm font-medium text-paper active:scale-95">Cancelar</button>
               <button
-                onClick={() => setShowGearMenu(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-                aria-label="Fechar"
+                onClick={() => { setConfirmMuteAll(false); muteAllOnStage(); }}
+                data-testid="room-confirm-mute-all"
+                className="min-h-11 flex-1 rounded-full bg-red-500 text-sm font-semibold text-paper active:scale-95"
               >
-                <Icon name="close" size={18} />
+                Mutar todos
               </button>
             </div>
-            <div className="mt-4 space-y-2">
+          </div>
+        </div>
+      )}
+      {confirmBan && (
+        <div className="fixed inset-0 z-[68] flex items-end justify-center bg-inkdeep/80 p-4 pb-[calc(16px+env(safe-area-inset-bottom,0px))] sm:items-center" onClick={() => setConfirmBan(null)}>
+          <div role="alertdialog" aria-modal="true" aria-label={`Banir ${confirmBan.name} por 24 horas?`} className="w-full max-w-md rounded-3xl bg-panel2 p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
+            <h3 className="text-lg font-semibold text-paper">Banir {confirmBan.name} por 24h?</h3>
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">
+              {confirmBan.name} sai da sala agora e não consegue voltar por 24 horas. Dá para desbanir antes na lista negra.
+            </p>
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setConfirmBan(null)} className="min-h-11 flex-1 rounded-full bg-paper/10 text-sm font-medium text-paper active:scale-95">Cancelar</button>
               <button
-                onClick={() => {
-                  setShowGearMenu(false);
-                  setShowInviteFriends(true);
-                }}
-                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                onClick={() => { const target = confirmBan; setConfirmBan(null); banFromRoom(target.uid, target.name, target.peerId, 24); }}
+                data-testid="room-confirm-ban"
+                className="min-h-11 flex-1 rounded-full bg-red-500 text-sm font-semibold text-paper active:scale-95"
               >
-                <Icon name="share" size={18} className="text-mist" />
-                <span>
-                  <span className="block text-sm font-medium text-paper">Convidar</span>
-                  <span className="block text-xs text-faint/70">Chame seus amigos para esta sala.</span>
-                </span>
-              </button>
-              {isHost && (
-                <button
-                  onClick={() => {
-                    setShowGearMenu(false);
-                    setShowRoomSettings(true);
-                  }}
-                  className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
-                >
-                  <Icon name="home" size={18} className="text-mist" />
-                  <span>
-                    <span className="block text-sm font-medium text-paper">Sala</span>
-                    <span className="block text-xs text-faint/70">Tema, papel de parede e mensagem de boas-vindas.</span>
-                  </span>
-                </button>
-              )}
-              <button
-                onClick={() => {
-                  setShowGearMenu(false);
-                  setShowFxSettings(true);
-                }}
-                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="sparkles" size={18} className="text-mist" />
-                <span>
-                  <span className="block text-sm font-medium text-paper">Efeitos da sala</span>
-                  <span className="block text-xs text-faint/70">Efeito de entrada e som dos presentes.</span>
-                </span>
-              </button>
-              {isRoomAdmin && (
-                <button
-                  onClick={() => { setShowGearMenu(false); setShowRoomManage(true); }}
-                  className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
-                >
-                  <Icon name="shield" size={18} className="text-mist" />
-                  <span>
-                    <span className="block text-sm font-medium text-paper">Gerenciar sala</span>
-                    <span className="block text-xs text-faint/70">Administradores, lista negra e silenciar todos.</span>
-                  </span>
-                </button>
-              )}
-              <button
-                onClick={() => { setShowGearMenu(false); setShowLucky(true); }}
-                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="gift" size={18} className="text-mist" />
-                <span>
-                  <span className="block text-sm font-medium text-paper">Saco da sorte</span>
-                  <span className="block text-xs text-faint/70">Mande ouros para a sala pegar.</span>
-                </span>
-              </button>
-              {[
-                { icon: 'dice' as const, label: 'Roleta da sorte', desc: 'Gira entre quem está no palco.', fn: spinWheel },
-                { icon: 'volume' as const, label: 'Megafone', desc: 'Anúncio para todos os usuários • 500 ouros.', fn: () => setShowTrumpet(true) },
-                { icon: 'chat' as const, label: 'Comentário voador', desc: 'Sua frase voa pela tela da sala.', fn: () => setShowBullet(true) },
-              ].map((item) => (
-                <button key={item.label} onClick={() => { setShowGearMenu(false); item.fn(); }} className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
-                  <Icon name={item.icon} size={18} className="text-mist" />
-                  <span>
-                    <span className="block text-sm font-medium text-paper">{item.label}</span>
-                    <span className="block text-xs text-faint/70">{item.desc}</span>
-                  </span>
-                </button>
-              ))}
-              <button
-                onClick={onLeave}
-                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="leave" size={18} className="text-mist" />
-                <span>
-                  <span className="block text-sm font-medium text-paper">Sair</span>
-                  <span className="block text-xs text-faint/70">Sair desta sala.</span>
-                </span>
+                Banir 24h
               </button>
             </div>
           </div>
@@ -5475,14 +5579,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <h3 className="flex items-center gap-2 text-lg font-semibold text-paper"><Icon name="shield" size={20} /> Gerenciar sala</h3>
               <button onClick={() => setShowRoomManage(false)} className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar"><Icon name="close" size={18} /></button>
             </div>
-            <button onClick={muteAllOnStage} className="mt-4 flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
+            <button onClick={() => setConfirmMuteAll(true)} className="mt-4 flex min-h-[52px] w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]">
               <Icon name="micOff" size={18} className="text-mist" />
               <span className="text-sm font-medium text-paper">Mutar todos no palco</span>
             </button>
             {isHost && (
               <button
-                onClick={() => { const next = !inviteOnly; setInviteOnly(next); engineRef.current?.setInviteOnly(next); void db.roomSettingsSet(room.code, { stageInviteOnly: next }); engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next }); showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'success' }); }}
-                className="mt-2 flex w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                onClick={toggleInviteOnly}
+                className="mt-2 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <span>
                   <span className="block text-sm font-medium text-paper">Só convidados sobem no palco</span>
@@ -5501,7 +5605,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     const need = n === 12 ? 3 : n === 15 ? 5 : 1;
                     const locked = roomLevel < need;
                     return (
-                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`, { kind: 'success' }); }} className={`flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
+                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`, { kind: 'success' }); }} className={`min-h-11 flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
                     );
                   })}
                 </div>
@@ -5513,7 +5617,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <p className="mt-5 text-sm font-medium text-paper">Tema das cadeiras</p>
                 <div className="mt-2 flex gap-2">
                   {[['padrao','Padrão'],['ouro','Ouro'],['neon','Neon'],['rosa','Rosa']].map(([id,label]) => (
-                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`min-h-11 flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
                   ))}
                 </div>
               </>
@@ -5528,12 +5632,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <RoomRoleSeal role={roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
                   </span>
                   {isHost && !isAppOwner(x.meta.uid) && (
-                    <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
+                    <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                       {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
                     </button>
                   )}
                   {canModerateUid(x.meta.uid) && (
-                    <button onClick={() => banFromRoom(x.meta.uid, x.meta.name, x.meta.peerId, 24)} className="rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-300 ring-1 ring-red-500/40 active:scale-95">
+                    <button onClick={() => setConfirmBan({ uid: x.meta.uid, name: x.meta.name, peerId: x.meta.peerId })} className="min-h-11 shrink-0 rounded-full bg-red-500/20 px-3 py-1.5 text-xs font-semibold text-red-300 ring-1 ring-red-500/40 active:scale-95">
                       Banir 24h
                     </button>
                   )}
@@ -5547,7 +5651,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <div key={b.uid} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{b.name}</span>
                   <span className="text-xs text-faint/60">até {new Date(b.until).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
                 </div>
               ))}
               {blacklist.filter((b) => b.until > Date.now()).length === 0 && <p className="text-sm text-faint/60">Ninguém banido desta sala.</p>}
@@ -5688,82 +5792,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
 
-      {/* Centro de Diversão (3 pontinhos no topo): só funções que já existem
-          no app — Loja, Minha mochila, Tarefas diárias e Sala de games.
-          Nada de família completa nem recarga de verdade (adiados). */}
-      {showFunCenter && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
-                <Icon name="gamepad" size={20} />
-                Centro de Diversão
-              </h3>
-              <button
-                onClick={() => setShowFunCenter(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-                aria-label="Fechar"
-              >
-                <Icon name="close" size={18} />
-              </button>
-            </div>
-            <div className="mt-4 grid grid-cols-2 gap-2">
-              <button
-                onClick={() => {
-                  setShowFunCenter(false);
-                  toggleCinema();
-                }}
-                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="play" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">{cinemaMode ? 'Sair do Cinema' : 'Modo Cinema'}</span>
-              </button>
-              <button
-                onClick={() => {
-                  setShowFunCenter(false);
-                  setFunPanel('shop');
-                }}
-                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="store" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">Loja</span>
-              </button>
-              <button
-                onClick={() => {
-                  setShowFunCenter(false);
-                  setFunPanel('accessories');
-                }}
-                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="sparkles" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">Minha mochila</span>
-              </button>
-              <button
-                onClick={() => {
-                  setShowFunCenter(false);
-                  setFunPanel('tasks');
-                }}
-                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="calendar" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">Tarefas diárias</span>
-              </button>
-              <button
-                onClick={() => {
-                  setShowFunCenter(false);
-                  setShowGamesCard(true);
-                }}
-                className="flex flex-col items-center gap-2 rounded-xl bg-panel px-4 py-4 ring-1 ring-paper/10 active:scale-[0.99]"
-              >
-                <Icon name="dice" size={24} className="text-mist" />
-                <span className="text-sm font-medium text-paper">Sala de games</span>
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* telas do Centro de Diversão (as mesmas da aba Eu) */}
+      {/* telas abertas pelo kebab da sala (as mesmas da aba Eu) */}
       {funPanel === 'shop' && (
         <ShopPanel profile={profile} onClose={() => setFunPanel('none')} />
       )}
@@ -6338,6 +6367,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             // Bloqueei o host: saio da sala dele.
             if (uid && uid === (room.hostUid ?? hostPeer?.meta.uid)) onLeave();
           }}
+        />
+      )}
+
+      {showReportRoom && (roomState.hostUid ?? hostPeer?.meta.uid) && (
+        <ReportSheet
+          targetUid={(roomState.hostUid ?? hostPeer?.meta.uid) as string}
+          targetName={roomState.name}
+          targetType="room"
+          reporterUid={profile.uid}
+          onClose={() => setShowReportRoom(false)}
         />
       )}
 

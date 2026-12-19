@@ -58,6 +58,7 @@ import { AdminBadges, SealBadge } from './AdminBadge';
 import { FallouStarBadge } from './InvitePanel';
 import { CountryFlag } from './CountryFlag';
 import ProfileMenu from './ProfileMenu';
+import { KebabButton, KebabMenu } from './KebabMenu';
 import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
 import Pet, { PET_AURAS } from './Pet';
@@ -167,6 +168,7 @@ export default function UserProfile({
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
   const [followBusy, setFollowBusy] = useState(false);
   const [showMenu, setShowMenu] = useState<false | 'menu' | 'report'>(false);
+  const [showOwnMenu, setShowOwnMenu] = useState(false);
   const [remarkTick, setRemarkTick] = useState(0);
   const [counts, setCounts] = useState<{ following: number; followers: number } | null>(null);
   const [countsError, setCountsError] = useState(false);
@@ -972,27 +974,34 @@ export default function UserProfile({
             <Icon name="chevronLeft" size={20} />
           </button>
           <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Perfil</h1>
-          {isMe && (
-          <button
-            onClick={() => void shareProfile()}
-            data-testid="userprofile-share-btn"
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-            aria-label="Compartilhar perfil"
-          >
-            <Icon name="share" size={19} />
-          </button>
-          )}
-          {/* Menu só de outra pessoa e nunca contra o UID 1: no dono
-              não existe denunciar/bloquear em nenhuma camada. */}
-          {!isMe && (
-            <button
+          {/* Kebab (3 pontinhos) nos dois perfis. No próprio ele
+              substitui o compartilhar do topo (duplicado com o botão
+              nomeado); no alheio abre relação/apelido/compartilhar/
+              segurança — nunca denunciar/bloquear o UID 1. */}
+          {isMe ? (
+            <KebabButton
+              label="Opções do meu perfil: editar, compartilhar ou copiar UID"
+              expanded={showOwnMenu}
+              controlsId="menu-perfil-proprio"
+              onClick={() => setShowOwnMenu(true)}
+              testId="userprofile-own-menu-btn"
+            />
+          ) : (
+            <KebabButton
+              label={
+                tier === 'dono'
+                  ? following
+                    ? 'Opções do perfil do dono: deixar de seguir, apelido, compartilhar ou copiar UID'
+                    : 'Opções do perfil do dono: apelido, compartilhar ou copiar UID'
+                  : following
+                    ? 'Opções do perfil: deixar de seguir, apelido, compartilhar, copiar UID, denunciar ou bloquear'
+                    : 'Opções do perfil: apelido, compartilhar, copiar UID, denunciar ou bloquear'
+              }
+              expanded={showMenu !== false}
+              controlsId="menu-perfil"
               onClick={() => setShowMenu('menu')}
-              data-testid="userprofile-menu-btn"
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-              aria-label={tier === 'dono' ? 'Configurações do perfil: deixar de seguir' : 'Configurações do perfil: deixar de seguir ou denunciar'}
-            >
-              <Icon name="settings" size={20} />
-            </button>
+              testId="userprofile-menu-btn"
+            />
           )}
         </div>
       </header>
@@ -1961,6 +1970,56 @@ export default function UserProfile({
 
       {/* Menu do perfil: apelido, bloquear, denunciar, compartilhar,
           copiar UID — nunca contra o UID 1 (nem abre para ele). */}
+      {/* Kebab do próprio perfil: editar, compartilhar e copiar o
+          UID. Configurações/sair/excluir continuam na engrenagem da
+          aba Eu — nenhum callback deles chega ao UserProfile hoje,
+          então nada disso entra aqui como botão fantasma. */}
+      {showOwnMenu && isMe && (
+        <KebabMenu
+          id="menu-perfil-proprio"
+          title={person.name}
+          subtitle={`UID ${person.uid}`}
+          testId="userprofile-own-sheet"
+          onClose={() => setShowOwnMenu(false)}
+          groups={[
+            {
+              id: 'meu-perfil',
+              label: 'Meu perfil',
+              items: [
+                {
+                  id: 'editar-perfil',
+                  icon: 'edit',
+                  label: 'Editar perfil',
+                  hint: 'Nome, bio, foto e capa',
+                  testId: 'userprofile-own-edit',
+                  onClick: () =>
+                    editRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }),
+                },
+                {
+                  id: 'compartilhar-perfil',
+                  icon: 'share',
+                  label: 'Compartilhar perfil',
+                  hint: 'Envia o nome e o UID para quem você escolher',
+                  testId: 'userprofile-share-btn',
+                  onClick: () => void shareProfile(),
+                },
+                {
+                  id: 'copiar-meu-uid',
+                  icon: 'copy',
+                  label: 'Copiar meu UID',
+                  hint: `UID ${person.uid}`,
+                  testId: 'userprofile-own-copy-uid',
+                  onClick: () =>
+                    void copyText(person.uid).then((ok) =>
+                      showToast(ok ? 'UID copiado' : 'Não consegui copiar — tente de novo', { kind: ok ? 'success' : 'error' }),
+                    ),
+                },
+              ],
+            },
+          ]}
+        />
+      )}
+
       {showMenu && !isMe && (
         <ProfileMenu
           contact={person}
