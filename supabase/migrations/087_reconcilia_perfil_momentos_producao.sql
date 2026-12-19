@@ -1,5 +1,17 @@
 -- Fallou — migração 087 (PONTE de reconciliação perfil + Momentos
 -- com a produção real; SUPERSEDE a ponte 085)
+-- VERSÃO v8 (NÃO publicada, NÃO aplicada): a v7 abortou LIMPA
+-- na pré-condição de Realtime — column pr.prexcept does not
+-- exist: pg_publication_rel.prexcept só existe no PG19 e a
+-- produção (Supabase) é anterior. Hash da v7 conferiu, nada
+-- aplicado. A v8 é a v7 + SOMENTE remover o termo
+-- "or pr.prexcept" das duas travas de Realtime (pré e pós),
+-- mantendo prqual/prattrs (PG15+): em PG<19 não existe
+-- publicação FOR ALL TABLES EXCEPT, logo não há tabela
+-- excluída a detectar e a semântica fica idêntica. Auditoria
+-- de dependências de versão no arquivo inteiro feita na v8.
+-- Aprovação da v7 NÃO cobre a v8: antes/depois v8 + aprovação
+-- própria antes de publicar/aplicar.
 -- VERSÃO v7 (arquivo novo fora do checkout publicado; NÃO
 -- publicada, NÃO aplicada): a v6 abortou LIMPA na pré-condição
 -- de inventário de funções — 19 RPCs security definer
@@ -1351,11 +1363,10 @@ begin
      and c.relname in ('profiles', 'moments_posts',
                        'moment_comments', 'moment_likes',
                        'story_views')
-     and (pr.prqual is not null or pr.prattrs is not null
-          or pr.prexcept);
+     and (pr.prqual is not null or pr.prattrs is not null);
   if v_bad is not null then
     raise exception
-      'Realtime divergente da 087: filtro/colunas/except no escopo (%).', v_bad;
+      'Realtime divergente da 087: filtro/colunas no escopo (%).', v_bad;
   end if;
   select string_agg(c.relname || '=' || c.relreplident::text, ', ')
     into v_bad
@@ -6606,11 +6617,10 @@ begin
      and c.relname in ('profiles', 'moments_posts',
                        'moment_comments', 'moment_likes',
                        'story_views')
-     and (pr.prqual is not null or pr.prattrs is not null
-          or pr.prexcept);
+     and (pr.prqual is not null or pr.prattrs is not null);
   if v_bad is not null then
     raise exception
-      'Realtime com filtro/colunas/except no escopo após a 087: %', v_bad;
+      'Realtime com filtro/colunas no escopo após a 087: %', v_bad;
   end if;
   select string_agg(c.relname || '=' || c.relreplident::text, ', ')
     into v_bad
