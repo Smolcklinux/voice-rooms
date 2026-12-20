@@ -77,7 +77,8 @@ export default function AccessoriesPanel({
 }: {
   profile: Profile;
   onClose: () => void;
-  onOpenShop?: () => void;
+  /** Abre a loja já na aba da categoria (comprar é na loja). */
+  onOpenShop?: (tab?: string) => void;
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'acessorios-mochila');
   const [tab, setTab] = useState('frame');
@@ -516,10 +517,10 @@ export default function AccessoriesPanel({
                       ? 'Sua moldura do pet, do baú de boas-vindas, aparece aqui quando você resgatar o baú.'
                       : 'Nada aqui ainda — seu pet está esperando um visual novo.'}
                   </p>
-                  {onOpenShop && (
+                  {onOpenShop && cat?.items.some((i) => i.unlock.type === 'shop') && (
                     <button
                       type="button"
-                      onClick={onOpenShop}
+                      onClick={() => onOpenShop(category)}
                       className="mt-3 min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-white active:scale-95"
                     >
                       Ir para a Loja
@@ -591,9 +592,20 @@ export default function AccessoriesPanel({
             >
               Agora não
             </button>
-            <p className="mt-2 text-center text-xs text-faint/70">
-              Prefere cristais? Estenda na Loja pelo preço cheio.
-            </p>
+            {onOpenShop ? (
+              <button
+                type="button"
+                disabled={renewBusy}
+                onClick={() => onOpenShop(renewTarget.category)}
+                className="mt-2 min-h-11 w-full rounded-xl py-2.5 text-sm font-semibold text-[#c4b5fd] active:scale-95 disabled:opacity-60"
+              >
+                Prefere cristais? Estenda na Loja pelo preço cheio
+              </button>
+            ) : (
+              <p className="mt-2 text-center text-xs text-faint/70">
+                Prefere cristais? Estenda na Loja pelo preço cheio.
+              </p>
+            )}
           </div>
         </div>
       )}

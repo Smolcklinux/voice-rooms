@@ -569,11 +569,13 @@ const SHOP_LABEL: Record<string, string> = {
   seat: 'Assentos', card: 'Cartões', pet: 'Acessórios do Pet',
 };
 
-export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose: () => void; profile?: Profile; initialTab?: string }) {
+export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet }: { onClose: () => void; profile?: Profile; initialTab?: string; onOpenWallet?: () => void }) {
   const shopCategories = ACCESSORY_CATEGORIES
     .filter((c) => SHOP_ORDER.includes(c.id) && c.items.some((i) => i.unlock.type === 'shop'))
     .sort((a, b) => SHOP_ORDER.indexOf(a.id) - SHOP_ORDER.indexOf(b.id));
-  const [tab, setTab] = useState(initialTab);
+  // Aba inicial inválida (ex.: categoria sem loja) cai em Molduras
+  // no estado também — comprar nunca usa categoria errada.
+  const [tab, setTab] = useState(SHOP_ORDER.includes(initialTab) ? initialTab : 'frame');
   const [wallet, setWallet] = useState(() => loadWallet());
   const [expires, setExpires] = useState<Record<string, number>>(() => loadAccessories().expires ?? {});
   const [equipped, setEquipped] = useState<Record<string, string>>(() => loadAccessories().equipped);
@@ -588,6 +590,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
   const [confirmItem, setConfirmItem] = useState<AccessoryItem | null>(null);
   const [buying, setBuying] = useState(false);
   const [buyError, setBuyError] = useState('');
+  const [syncError, setSyncError] = useState('');
   const [, showToast] = useToast();
   const [party, setParty] = useState<CelebrationData | null>(null);
   const [glowId, setGlowId] = useState('');
@@ -597,7 +600,13 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
   useEffect(() => {
     if (!profile) return;
     void syncOwnedFromServer(profile.uid).then((res) => {
+      if (res.status === 'failed') {
+        // Sem fingir saldo/posse frescos: avisa na tela da loja.
+        setSyncError('Não consegui conferir saldo e mochila no servidor agora. O que está aqui é a última cópia deste aparelho — confira a internet e abra a loja de novo antes de comprar.');
+        return;
+      }
       if (res.status !== 'server') return;
+      setSyncError('');
       setExpires(loadAccessories().expires ?? {});
       setEquipped(loadAccessories().equipped);
       setBought(
@@ -679,6 +688,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
           serverExpiry = boughtServer.proof.expiresAt;
         } else if (petGold) {
           if (!spendGold(price, label)) {
+            setBuyError('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala. Nada foi cobrado.');
             showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.', { kind: 'warning' });
             return;
           }
@@ -687,24 +697,29 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
             profile.uid, price, label, `shop:${tab}:${item.id}:${days}:${price}`,
           );
           if (spent.status === 'insufficient') {
+            setBuyError('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira). Nada foi cobrado.');
             showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
             return;
           }
           if (spent.status === 'failed') {
+            setBuyError('Não consegui confirmar a compra agora — nada foi cobrado nem entregue. Confira a internet e tente de novo.');
             showToast('Não consegui confirmar a compra agora — nada foi entregue. Tente de novo.', { kind: 'error' });
             return;
           }
           if (spent.status === 'local' && !spendCrystals(price, label)) {
+            setBuyError('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira). Nada foi cobrado.');
             showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
             return;
           }
         }
       } else if (petGold) {
         if (!spendGold(price, label)) {
+          setBuyError('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala. Nada foi cobrado.');
           showToast('Ouros insuficientes — ganhe ouros nas tarefas e metas da sala.', { kind: 'warning' });
           return;
         }
       } else if (!spendCrystals(price, label)) {
+        setBuyError('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira). Nada foi cobrado.');
         showToast('Cristais insuficientes — recarregue na carteira (aba Eu > Carteira).', { kind: 'warning' });
         return;
       }
@@ -801,12 +816,23 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
           <span className="text-[11px] font-semibold text-faint">Ouros</span>
         </span>
         <button
-          onClick={() => showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.', { kind: 'info' })}
+          onClick={() => {
+            // Botão de verdade: leva à carteira (Eu). Na sala, sem
+            // carteira no caminho, avisa onde recarregar.
+            if (onOpenWallet) onOpenWallet();
+            else showToast('Recarga simulada: abra Eu > Carteira para recarregar cristais e ouros.', { kind: 'info' });
+          }}
+          data-testid="shop-recharge"
           className="ml-auto min-h-11 rounded-full bg-brand px-4 py-2 text-sm font-semibold text-white active:scale-95"
         >
           + Recarregar
         </button>
       </div>
+      {syncError && (
+        <p className="mt-3 rounded-2xl bg-rose-500/15 p-3 text-sm font-medium text-rose-200 ring-1 ring-rose-400/40" role="alert">
+          {syncError}
+        </p>
+      )}
 
       {/* abas */}
       <div className="shop-scroll mt-4 flex gap-2 overflow-x-auto pb-1">
@@ -1069,6 +1095,11 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
                   : <>Custa {price.toLocaleString('pt-BR')} {currency} e é permanente.</>}
                 {' '}Saldo: {balance.toLocaleString('pt-BR')} → {(balance - price).toLocaleString('pt-BR')} {currency}.
               </p>
+              {balance < price && (
+                <p className="mt-3 rounded-xl bg-rose-500/15 p-3 text-sm font-medium text-rose-200 ring-1 ring-rose-400/40" role="alert">
+                  Saldo insuficiente: faltam {(price - balance).toLocaleString('pt-BR')} {currency}. Nada será cobrado — {petGold ? 'ganhe ouros nas tarefas e metas da sala' : 'recarregue na carteira'} ou escolha um prazo menor.
+                </p>
+              )}
               {buyError && (
                 <p className="mt-3 rounded-xl bg-rose-500/15 p-3 text-sm font-medium text-rose-200 ring-1 ring-rose-400/40" role="alert">
                   {buyError}
@@ -1076,7 +1107,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
               )}
               <button
                 type="button"
-                disabled={buying}
+                disabled={buying || balance < price}
                 onClick={() => void buy(item, true)}
                 data-testid="shop-confirm-equip"
                 className="mt-4 min-h-12 w-full rounded-xl bg-brand py-3 text-base font-semibold text-white active:scale-95 disabled:opacity-60"
@@ -1085,7 +1116,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame' }: { onClose:
               </button>
               <button
                 type="button"
-                disabled={buying}
+                disabled={buying || balance < price}
                 onClick={() => void buy(item, false)}
                 data-testid="shop-confirm-only"
                 className="mt-2 min-h-11 w-full rounded-xl bg-paper/10 py-2.5 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-60"

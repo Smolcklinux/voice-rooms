@@ -117,6 +117,49 @@ export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
 }
 
 /**
+ * Conferência fresca da sala antes de entrar (dono/UID 1 também,
+ * 2026-12-18): sala só-local/sem dbId não entra direto no erro de
+ * voz — tenta reparar para a nuvem aguardado e, se não der,
+ * devolve o erro real. Sala conhecida no banco mas leitura
+ * indisponível (rede) entra com o objeto atual: quem decide é o
+ * token de voz, com código próprio.
+ */
+export async function fetchRoomFreshForEntry(
+  room: RoomInfo,
+  profile: Profile,
+): Promise<{ room: RoomInfo | null; error?: string }> {
+  if (!db.isSupabaseConfigured()) return { room };
+  const result = await db.getRoomByCodeDetailed(room.code).catch(
+    () => ({ status: 'unavailable' as const }),
+  );
+  if (result.status === 'found') return { room: result.room };
+  const ownRoom = room.hostUid === profile.uid;
+  if (result.status === 'not-found') {
+    if (ownRoom) {
+      const repaired = await repairMyRoom(profile.uid).catch(() => null);
+      if (repaired) return { room: repaired };
+      return {
+        room: null,
+        error: 'Sua sala existe só neste aparelho e não consegui gravá-la no servidor agora. Confira a internet e tente de novo; se continuar, resete o ID da sala no painel.',
+      };
+    }
+    return {
+      room: null,
+      error: 'Esta sala não existe no servidor. Ela pode ter sido apagada ou o ID pode ter mudado; confira na Festa.',
+    };
+  }
+  if (!room.dbId && ownRoom) {
+    const repaired = await repairMyRoom(profile.uid).catch(() => null);
+    if (repaired) return { room: repaired };
+    return {
+      room: null,
+      error: 'Não consegui conferir nem reparar sua sala no servidor agora. Confira a internet e tente de novo.',
+    };
+  }
+  return { room };
+}
+
+/**
  * Registra a sala. Com Supabase, a sala nasce no banco (e volta a sala
  * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
  * fallback local como antes.
