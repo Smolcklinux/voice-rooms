@@ -43,6 +43,9 @@ import {
   markDirectMessagesRead,
   sendDirectMessage,
   adminClearOfficial,
+  canSendSignedStaffMessage,
+  checkDmCloudSession,
+  DM_UNLINKED_MESSAGE,
   subscribeDirectMessages,
 } from '../lib/db';
 import { canBroadcastOfficial, resolveAdminPanelAccess, adminRoleLabel, useAdminPanelAccess } from '../lib/admin';
@@ -942,6 +945,23 @@ function ThreadView({
   useBackClose(showDeleteOneConfirm, () => setShowDeleteOneConfirm(false), BACK_PRIORITY.modal, 'confirmar-excluir-conversa');
   const [deletingOne, setDeletingOne] = useState(false);
   const [, showDeleteToast] = useToast();
+  // Sessão sem vínculo (089 final): aviso honesto na conversa, sem
+  // travar entrada nem fingir envio. UID 1 fica fora: o oficial dele
+  // é pelo e-mail verificado do dono, não pelo vínculo comum.
+  useEffect(() => {
+    if (profile.uid === '1' || thread.kind === 'room') return;
+    let alive = true;
+    void checkDmCloudSession(profile.uid).then((linked) => {
+      if (alive && linked === false) setDmNotice(DM_UNLINKED_MESSAGE);
+    });
+    const onUnlinked = () => setDmNotice(DM_UNLINKED_MESSAGE);
+    window.addEventListener('fallou:dm-unlinked', onUnlinked);
+    return () => {
+      alive = false;
+      window.removeEventListener('fallou:dm-unlinked', onUnlinked);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     const onFailed = () =>
       showDeleteToast('Não consegui excluir agora — a nuvem não confirmou. Confira a internet e tente de novo; nada foi apagado.', { kind: 'error' });
@@ -1237,7 +1257,9 @@ function ThreadView({
         ...cur,
         {
           id: item.id,
-          fromUid: OFFICIAL_UID,
+          // Assinado do UID 2–3 nasce como ele mesmo, nunca como
+          // oficial — nem no espelho local desta tela (089).
+          fromUid: asOfficial ? OFFICIAL_UID : profile.uid,
           from: asOfficial ? 'Fallou Oficial' : `[${signedRole}] ${profile.name}`,
           text: announcement,
           at: item.at,
@@ -1246,11 +1268,24 @@ function ThreadView({
       setText('');
       void (async () => {
        try {
-        // Fan-out pelo canal oficial (UID 0) para TODAS as contas,
-        // incluindo a de quem enviou. O texto do UID 1 vai como Fallou
-        // Oficial; o do UID 2–3 já vai assinado com cargo e nome.
-        // Falha para alguém tenta de novo uma vez; o resultado aparece
-        // na tela — nunca falha em silêncio.
+        // Fan-out para TODAS as contas, incluindo a de quem enviou.
+        // UID 1 vai pelo canal oficial (UID 0, Fallou Oficial sem
+        // expor o UID 1); UID 2–3 vai como ele mesmo, assinado com
+        // cargo e nome — o servidor (089) recusa from_uid 0 para
+        // qualquer outro ator. Falha para alguém tenta de novo uma
+        // vez; o resultado aparece na tela — nunca falha em silêncio.
+        // Anúncio assinado de UID 2/3 só com ator verificado no
+        // servidor (089 final): recusa conhecida desfaz o espelho
+        // local, devolve o texto e ninguém recebe fingido.
+        if (!asOfficial) {
+          const verified = await canSendSignedStaffMessage(profile.uid);
+          if (verified === false) {
+            setMessages((cur) => cur.filter((m) => m.id !== item.id));
+            setText(body);
+            setOfficialStatus('Anúncio assinado exige conta da equipe verificada (e-mail confirmado e painel ativo). Ninguém recebeu.');
+            return;
+          }
+        }
         const uids = await listAllUids();
         if (uids.length === 0) {
           setOfficialStatus('Não consegui listar os usuários — ninguém recebeu. Confira a internet e envie de novo.');
@@ -1262,7 +1297,7 @@ function ThreadView({
         for (let i = 0; i < uids.length; i += 20) {
           await Promise.all(
             uids.slice(i, i + 20).map(async (u) => {
-              const first = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true }).catch(() => false);
+              const first = await sendDirectMessage(asOfficial ? OFFICIAL_UID : profile.uid, u, announcement, undefined, asOfficial ? { official: true } : undefined).catch(() => false);
               if (first) delivered += 1;
               else failed.push(u);
             }),
@@ -1274,7 +1309,7 @@ function ThreadView({
           for (let i = 0; i < retry.length; i += 20) {
             await Promise.all(
               retry.slice(i, i + 20).map(async (u) => {
-                const second = await sendDirectMessage(OFFICIAL_UID, u, announcement, undefined, { official: true }).catch(() => false);
+                const second = await sendDirectMessage(asOfficial ? OFFICIAL_UID : profile.uid, u, announcement, undefined, asOfficial ? { official: true } : undefined).catch(() => false);
                 if (second) delivered += 1;
                 else failed.push(u);
               }),

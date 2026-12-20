@@ -18,8 +18,11 @@ assert.match(social, /otherUid === '0' \|\| otherUid === uid\) \{/, 'social recu
 assert.match(db, /other === 0 \|\| other === me\) return false/, 'db recusa Oficial');
 assert.match(db, /rpc\('delete_dm_conversation', \{ p_other_uid: other \}\)/, 'RPC apagar uma');
 assert.match(db, /rpc\('delete_my_dm_conversations'\)/, 'RPC apagar todas');
-assert.match(db, /and\(to_uid\.eq\.\$\{uid\},from_uid\.neq\.0\)/, 'fallback exclui Oficial');
-assert.match(db, /dmDeleteRpcMissing/, 'fallback só sem a 075');
+// 089 final: sem fallback de delete direto — RPC ausente/recusa é
+// falha visível, nunca delete direto na tabela como plano B.
+assert.doesNotMatch(db, /dmDeleteRpcMissing/, 'sem fallback de delete direto');
+assert.doesNotMatch(db, /from\('direct_messages'\)\s*\.delete\(\)/,
+  'cliente nunca deleta direto na tabela');
 
 // /clear só UID 1 no cliente.
 assert.match(db, /resolveActorUid\(actorUid\) !== '1'/, '/clear cliente só UID 1');
@@ -34,7 +37,7 @@ assert.match(m075, /"direct_messages delete"[\s\S]*?using \(false\)/, 'delete di
 assert.match(rb, /drop function if exists public\.delete_dm_conversation/, 'rollback existe');
 
 assert.match(db, /resolveActorUid\(myUid\) !== myUid/, 'apagar amarrado à sessão');
-assert.match(db, /0 linhas apagadas por RLS não é sucesso/, 'fallback confere resto');
+assert.match(db, /Sem fallback de delete direto/, 'falha visível sem plano B');
 assert.match(m075, /coalesce\(kind, 'dm'\) <> 'megaphone'/, 'megafone fora do apagar conversa');
 
 console.log('mensagens-apagar-dm-oficial: ok');

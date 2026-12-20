@@ -97,6 +97,58 @@ function safeRoomCoverUrl(raw: unknown): string | undefined {
 export const OFFICIAL_UID = '0';
 
 /**
+ * Mensagem honesta da DM na nuvem sem vínculo (089 final, enxerto 4):
+ * entrada aberta continua (cadastrar/testar não trava), mas DM exige
+ * a sessão vinculada ao perfil no servidor. Sem botão fantasma: a
+ * tela mostra isto e o envio não finge que foi.
+ */
+export const DM_UNLINKED_MESSAGE =
+  'Vincule sua conta para usar mensagens na nuvem. Sua conta entrou, mas a sessão ainda não está ligada ao seu perfil — conclua o vínculo e tente de novo.';
+
+/**
+ * A sessão da nuvem está vinculada a este UID? true/false quando o
+ * servidor responde; null quando não deu para conferir (rede/RPC) —
+ * nesse caso quem chama não bloqueia por chute, o servidor decide.
+ * falou_my_uid já é executável por authenticated desde a 087, então
+ * funciona antes e depois da 089 (cliente tolerante).
+ */
+export async function checkDmCloudSession(myUid: string): Promise<boolean | null> {
+  const sb = getSupabase();
+  if (!sb || !isValidUid(myUid)) return null;
+  try {
+    const { data, error } = await sb.rpc('falou_my_uid');
+    if (error) return null;
+    return data !== null && String(data) === myUid;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * UID 2/3 pode anunciar/avisar assinado como equipe? Só ator
+ * verificado completo no servidor (falou_verified_actor_uid(3):
+ * e-mail confirmado do perfil, painel ativo, sem banimento).
+ * Pré-089 essa função não é executável pelo cliente (grant só na
+ * 089): erro de permissão/ausência = estado antigo, devolve null e
+ * quem chama segue tolerante — pós-089 o trigger recusa o formato
+ * assinado de quem não é verificado, então tolerar o erro aqui não
+ * reabre nada depois do SQL. Resposta null do servidor (sem erro)
+ * é recusa de verdade: false.
+ */
+export async function canSendSignedStaffMessage(uid: string): Promise<boolean | null> {
+  if (uid !== '2' && uid !== '3') return false;
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.rpc('falou_verified_actor_uid', { p_max_uid: 3 });
+    if (error) return null;
+    return data !== null && String(data) === uid;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Erro do Supabase nunca some em silêncio (item 32): caminho central
  * que não tem como devolver o erro para a tela pelo menos registra.
  * Só causa classificada + código sanitizado, como Momentos/Auth —
@@ -119,12 +171,6 @@ function sessionActorUid(): string | null {
  * da sessão aberta neste aparelho (ou a própria sessão, quando o
  * chamador antigo não declara). Declarar outro UID não concede nada.
  */
-let officialActorCache: { uid: string; at: number; ok: boolean } = {
-  uid: '',
-  at: 0,
-  ok: false,
-};
-
 function resolveActorUid(declared?: string): string | null {
   const session = sessionActorUid();
   if (!session) return null;
@@ -2183,32 +2229,14 @@ export async function sendDirectMessage(
 ): Promise<CloudDmMessage | null> {
   const sb = getSupabase();
   if (!sb) return null;
-  // Canal oficial (from_uid 0) não sai só pela flag do chamador
-  // (item 65): o ator precisa ser a sessão aberta neste aparelho e
-  // ter painel completo ativo (UID 1–3, sem revogação). DM comum
-  // nunca sai como Fallou Oficial por esta porta. Cliente modificado
-  // ignora isto — a trava de verdade é RLS/RPC (Fase 2). Quem pode
-  // transmitir (só UID 1 x UID 1–3) é decisão separada (A2).
+  // Canal oficial (from_uid 0) é só do UID 1 (089): não sai só pela
+  // flag do chamador, e UID 2–3 nunca transmite como Fallou Oficial
+  // — anuncia assinado como ele mesmo (from_uid próprio, sem a flag).
+  // Cliente modificado ignora isto; a trava de verdade é a RLS e o
+  // trigger da 089 (falou_verified_actor_uid(1) = 1 no servidor).
   if (fromUid === OFFICIAL_UID) {
     if (!opts?.official) return null;
-    const actor = resolveActorUid(opts.actorUid);
-    if (!actor) return null;
-    // Broadcast manda para todo mundo em sequência: conferir o painel
-    // a cada destinatário viraria centenas de consultas. Cache de
-    // 30 s por ator (revogação vale na próxima janela; a RPC/RLS do
-    // servidor continua sendo a trava de verdade).
-    const now = Date.now();
-    if (
-      officialActorCache.uid !== actor ||
-      now - officialActorCache.at > 30_000
-    ) {
-      officialActorCache = {
-        uid: actor,
-        at: now,
-        ok: (await resolveAdminPanelAccess(actor)) === 'full',
-      };
-    }
-    if (!officialActorCache.ok) return null;
+    if (resolveActorUid(opts.actorUid) !== '1') return null;
   }
   if (fromUid !== OFFICIAL_UID && !isValidUid(fromUid)) return null;
   if (!isValidUid(toUid)) return null;
@@ -2223,7 +2251,9 @@ export async function sendDirectMessage(
         audio_url: safeAudioUrl(audio?.url) ?? null,
         audio_duration: audio && safeAudioUrl(audio.url) ? Math.min(120, Math.max(0, Math.round(audio.duration) || 0)) : null,
       })
-      .select('*')
+      // Colunas explícitas: grants por coluna da 089 (select *
+      // quebraria com kind/megaphone_key fora do grant do cliente).
+      .select('id,from_uid,to_uid,text,audio_url,audio_duration,created_at,read_at')
       .single();
     if (error || !data) return null;
     return toDmMessage(data as DbDmRow);
@@ -2352,49 +2382,27 @@ export async function markDirectMessagesRead(fromUid: string, toUid: string): Pr
   }
 }
 
-/** RPC de apagar DM ainda não aplicada (075 pendente): só então o
- * cliente usa o delete direto antigo, sempre excluindo o Oficial. */
-function dmDeleteRpcMissing(error: { code?: string; message?: string } | null): boolean {
-  const msg = (error?.message ?? '').toLowerCase();
-  return error?.code === 'PGRST202' || error?.code === '42883'
-    || (msg.includes('could not find the function')
-      && (msg.includes('delete_dm_conversation') || msg.includes('delete_my_dm_conversations')));
-}
-
 /**
  * Apaga TODAS as DMs de um usuário na nuvem (enviadas e recebidas).
  * O canal Fallou Oficial (from_uid 0) NUNCA entra: usuário não apaga
  * o Oficial; só o UID 1 limpa com /clear (admin_clear_official).
- * Servidor (075): RPC verifica a sessão e apaga só as minhas DMs
- * não oficiais. Sem a 075, delete direto com a mesma exclusão.
+ * Servidor (089): RPC verifica a sessão vinculada e apaga só as
+ * minhas DMs não oficiais.
  */
 export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<boolean> {
   const sb = getSupabase();
   if (!sb) return true;
   if (!isValidUid(myUid) || resolveActorUid(myUid) !== myUid) return false;
-  const uid = Number(myUid);
   try {
+    // Sem fallback de delete direto (089 final, enxerto 4): RPC
+    // ausente ou recusa = falha visível para a tela, nunca delete
+    // direto na tabela como plano B. Na janela cliente->SQL o
+    // apagar falha honestamente até a 089 aplicar; nada some
+    // fingindo exclusão (social.ts mantém a thread local).
     const { error } = await sb.rpc('delete_my_dm_conversations');
     if (!error) return true;
-    if (!dmDeleteRpcMissing(error)) {
-      logDbError('exclusão de todas as DMs recusada', error);
-      return false;
-    }
-    const { error: directError } = await sb
-      .from('direct_messages')
-      .delete()
-      .or(`and(from_uid.eq.${uid},to_uid.neq.0),and(to_uid.eq.${uid},from_uid.neq.0)`);
-    if (directError) {
-      logDbError('exclusão de todas as DMs recusada', directError);
-      return false;
-    }
-    // 0 linhas apagadas por RLS não é sucesso: confere se restou algo.
-    const { data: left, error: checkError } = await sb
-      .from('direct_messages').select('id')
-      .or(`and(from_uid.eq.${uid},to_uid.neq.0),and(to_uid.eq.${uid},from_uid.neq.0)`)
-      .limit(1);
-    if (checkError || (left && left.length > 0)) return false;
-    return true;
+    logDbError('exclusão de todas as DMs recusada', error);
+    return false;
   } catch (e) {
     logDbError('exclusão de todas as DMs recusada', e);
     return false;
@@ -2404,7 +2412,7 @@ export async function deleteAllDirectMessagesOnCloud(myUid: string): Promise<boo
 /**
  * Apaga SÓ a conversa direta com um contato na nuvem (os dois
  * sentidos). Oficial (UID 0) e a própria conta são recusados aqui,
- * no social e no servidor (075) — nenhuma camada apaga o Oficial
+ * no social e no servidor (089) — nenhuma camada apaga o Oficial
  * por este caminho.
  */
 export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: string): Promise<boolean> {
@@ -2416,26 +2424,13 @@ export async function deleteDirectMessagesOnCloud(myUid: string, otherUid: strin
   if (other === 0 || other === me) return false;
   if (resolveActorUid(myUid) !== myUid) return false;
   try {
+    // Sem fallback de delete direto (089 final, enxerto 4): idem
+    // deleteAllDirectMessagesOnCloud — falha visível, nunca plano B
+    // direto na tabela.
     const { error } = await sb.rpc('delete_dm_conversation', { p_other_uid: other });
     if (!error) return true;
-    if (!dmDeleteRpcMissing(error)) {
-      logDbError('exclusão da conversa recusada', error);
-      return false;
-    }
-    const { error: directError } = await sb
-      .from('direct_messages')
-      .delete()
-      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`);
-    if (directError) {
-      logDbError('exclusão da conversa recusada', directError);
-      return false;
-    }
-    const { data: left, error: checkError } = await sb
-      .from('direct_messages').select('id')
-      .or(`and(from_uid.eq.${me},to_uid.eq.${other}),and(from_uid.eq.${other},to_uid.eq.${me})`)
-      .limit(1);
-    if (checkError || (left && left.length > 0)) return false;
-    return true;
+    logDbError('exclusão da conversa recusada', error);
+    return false;
   } catch (e) {
     logDbError('exclusão da conversa recusada', e);
     return false;

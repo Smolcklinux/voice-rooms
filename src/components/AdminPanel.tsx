@@ -40,6 +40,7 @@ import {
   type AnnouncementKind,
   type GlobalAnnouncement,
   sendDirectMessage,
+  canSendSignedStaffMessage,
   setAdminPanelRevokedOnCloud,
   verifiedSessionEmail,
   setBanOnCloud,
@@ -779,10 +780,21 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     );
   };
 
-  /** Aviso no canal oficial do destinatário (identidade Fallou Oficial).
+  /** Aviso ao destinatário: UID 1 fala pelo canal oficial (identidade
+   * Fallou Oficial); UID 2–3 avisa assinado como ele mesmo, nunca
+   * como oficial (089 recusa from_uid 0 para outro ator no servidor).
    * Devolve se gravou: quem anuncia "a pessoa foi avisada" confere. */
   const notifyOfficial = async (toUid: string, text: string): Promise<boolean> => {
-    const sent = await sendDirectMessage(OFFICIAL_UID, toUid, text, undefined, { official: true });
+    if (me.uid === '1') {
+      const sent = await sendDirectMessage(OFFICIAL_UID, toUid, text, undefined, { official: true });
+      return sent !== null;
+    }
+    // Aviso de painel assinado de UID 2/3 só com ator verificado no
+    // servidor (089 final); recusa devolve false e quem chama avisa
+    // que o aviso não foi gravado — nunca finge que avisou.
+    if ((await canSendSignedStaffMessage(me.uid)) === false) return false;
+    const role = adminRoleLabel(me.uid) ?? 'Equipe Fallou';
+    const sent = await sendDirectMessage(me.uid, toUid, `[${role}] ${me.name}: ${text}`);
     return sent !== null;
   };
 

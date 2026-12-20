@@ -2307,6 +2307,17 @@ function updateLocalDm(
   }
 }
 
+/** Falha de envio por sessão sem vínculo ganha explicação honesta
+ * na tela (089 final), em vez de só "Não enviado" genérico. */
+function announceDmUnlinkedIfNeeded(myUid: string): void {
+  if (typeof window === 'undefined' || myUid === '1') return;
+  void db.checkDmCloudSession(myUid).then((linked) => {
+    if (linked === false) {
+      window.dispatchEvent(new CustomEvent('fallou:dm-unlinked', { detail: { message: db.DM_UNLINKED_MESSAGE } }));
+    }
+  }).catch(() => undefined);
+}
+
 /** Envia (ou reenvia) uma DM já gravada localmente, marcando o status. */
 function deliverDm(uid: string, msg: DmMessage, myUid: string): Promise<boolean> {
   if (!db.isSupabaseConfigured()) {
@@ -2323,10 +2334,12 @@ function deliverDm(uid: string, msg: DmMessage, myUid: string): Promise<boolean>
         return true;
       }
       updateLocalDm(uid, msg.id, { status: 'failed' });
+      announceDmUnlinkedIfNeeded(myUid);
       return false;
     })
     .catch(() => {
       updateLocalDm(uid, msg.id, { status: 'failed' });
+      announceDmUnlinkedIfNeeded(myUid);
       return false;
     });
 }
