@@ -1,0 +1,14 @@
+[
+  {
+    "relation": [
+      "delegate_permission/common.handle_all_urls"
+    ],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.fallou.chatvoice",
+      "sha256_cert_fingerprints": [
+        "DF:C6:2C:AB:D9:DD:10:A6:83:5C:43:4F:CF:31:F1:56:A4:A5:24:18:F5:08:EA:85:A8:7C:72:EC:13:BF:51:56"
+      ]
+    }
+  }
+]

@@ -11,6 +11,7 @@ import {
   SUPPORT_WHATSAPP,
 } from '../lib/admin';
 import { downloadMyData } from '../lib/exportData';
+import { isFallouAndroid } from '../lib/nativeShell';
 import { KEYS, store } from '../lib/store';
 
 /**
@@ -129,7 +130,9 @@ export default function PrivacyPanel({
         </button>
         {exported && (
           <p role="status" className="mt-2 text-center text-xs text-faint/70">
-            Arquivo gerado neste aparelho. Ele contém seus dados pessoais — guarde com cuidado.
+            {isFallouAndroid()
+              ? 'Arquivo salvo na pasta Downloads do aparelho. Ele contém seus dados pessoais — guarde com cuidado.'
+              : 'Arquivo gerado neste aparelho. Ele contém seus dados pessoais — guarde com cuidado.'}
           </p>
         )}
         {exportError && (

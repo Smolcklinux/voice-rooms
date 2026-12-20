@@ -27,6 +27,7 @@ import {
   updatePasswordAfterRecovery,
 } from '../lib/auth';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
+import { GOOGLE_LAUNCH_LOCK_MS } from '../lib/oauthReturn';
 import { safeImageUrl } from '../lib/wireGuard';
 import type { LegalDoc } from '../lib/legal';
 import { PET_LOGIN_IMAGE } from '../assets/petLogin';
@@ -239,6 +240,21 @@ export default function AuthScreen({
 
   const [busy, setBusy] = useState(false);
   const [googleError, setGoogleError] = useState('');
+  // Google disparado e aguardando retorno: no APK a casca abre o Chrome
+  // por fora e ESTA página continua viva — liberar o botão quando
+  // signInWithGoogle resolve permitia segundo toque e segundo seletor
+  // de e-mail (Gabriel, 2026-12-20). A trava cai no retorno (página
+  // recarrega com ?code=), em erro de disparo ou no timeout abaixo.
+  const [googlePending, setGooglePending] = useState(false);
+  const googleTimerRef = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (googleTimerRef.current !== null) {
+        window.clearTimeout(googleTimerRef.current);
+      }
+    },
+    [],
+  );
   const [forgotSent, setForgotSent] = useState(false);
   const [needsConfirmation, setNeedsConfirmation] = useState(false);
   const [newPassword, setNewPassword] = useState('');
@@ -305,14 +321,21 @@ export default function AuthScreen({
       setStep('reset');
     });
     const hash = window.location.hash + window.location.search;
-    let recoveryPending = '';
-    try {
-      recoveryPending = localStorage.getItem('fallou.passwordRecoveryPending') ?? '';
-    } catch { /* ignora */ }
     const isRecovery = /type=recovery/.test(hash);
     void (async () => {
+      // currentAuthEmail espera o exchange da volta assentar. A marca
+      // de recuperação é relida DEPOIS desse await, nunca capturada
+      // antes: login Google concluído limpa marca antiga do mesmo
+      // e-mail durante o exchange, e a leitura velha jogava a sessão
+      // Google na tela de troca de senha (rede lenta).
       const sessionEmail = await currentAuthEmail();
       if (!alive || !sessionEmail || isReservedAdminEmail(sessionEmail)) return;
+      let recoveryPending = '';
+      try {
+        recoveryPending = (localStorage.getItem('fallou.passwordRecoveryPending') ?? '')
+          .trim()
+          .toLowerCase();
+      } catch { /* ignora */ }
       if (isRecovery || recoveryPending === sessionEmail) {
         setEmail(sessionEmail);
         setStep('reset');
@@ -467,8 +490,8 @@ export default function AuthScreen({
       if (!beginBusy()) return;
       setGoogleError('');
       const res = await signInWithGoogle();
-      endBusy();
       if (!res.ok) {
+        endBusy();
         if (res.reason === 'provider-disabled') {
           setGoogleError(
             'O login com Google não está disponível agora. Tente de novo mais tarde ou use o e-mail.',
@@ -478,7 +501,23 @@ export default function AuthScreen({
         }
         return;
       }
-      // OAuth ok: o navegador redireciona para o Google.
+      // OAuth disparado (ou já estava em andamento): NÃO libera o botão.
+      // No navegador a página descarrega; no APK o Chrome abre por cima
+      // e o retorno recarrega esta página já logada. Se a pessoa voltar
+      // sem concluir, o timeout libera com explicação — nunca um
+      // segundo seletor de e-mail por toque repetido.
+      setGooglePending(true);
+      if (googleTimerRef.current !== null) {
+        window.clearTimeout(googleTimerRef.current);
+      }
+      googleTimerRef.current = window.setTimeout(() => {
+        googleTimerRef.current = null;
+        setGooglePending(false);
+        endBusy();
+        setGoogleError(
+          'O login com o Google não foi concluído. Toque em "Continuar com o Google" para tentar de novo.',
+        );
+      }, GOOGLE_LAUNCH_LOCK_MS);
       return;
     }
     const existing = findAccountByProvider(provider);
@@ -1172,7 +1211,7 @@ export default function AuthScreen({
             {googleError && <p role="alert" className="mt-3 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-rose-300 ring-1 ring-rose-400/40">{googleError}</p>}
             <button data-testid="btn-google" onClick={() => void continueWithSocial('google')} disabled={busy} className="mt-4 flex min-h-[58px] w-full items-center justify-center gap-3 rounded-2xl bg-brand px-4 py-3 text-base font-semibold text-paper disabled:opacity-50 active:scale-[0.98]">
               <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white"><GoogleMark /></span>
-              {busy ? 'Abrindo o Google...' : 'Continuar com o Google'}
+              {googlePending ? 'Aguardando o Google...' : busy ? 'Abrindo o Google...' : 'Continuar com o Google'}
             </button>
           </>
         )}
@@ -1218,7 +1257,7 @@ export default function AuthScreen({
         >
           <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white"><GoogleMark /></span>
           <span className="min-w-0 flex-1">
-            <span className="block text-base font-semibold text-paper">{busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
+            <span className="block text-base font-semibold text-paper">{googlePending ? 'Aguardando o Google...' : busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
             <span className="block text-sm text-faint">Entre com sua conta Google</span>
           </span>
         </button>
@@ -1289,7 +1328,7 @@ export default function AuthScreen({
       <button data-testid="btn-google" onClick={() => void continueWithSocial('google')} disabled={busy} className="flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white"><GoogleMark /></span>
         <span className="min-w-0 flex-1">
-          <span className="block text-base font-semibold text-paper">{busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
+          <span className="block text-base font-semibold text-paper">{googlePending ? 'Aguardando o Google...' : busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>
           <span className="block text-sm text-faint">Se sua conta tiver foto, ela já entra no cadastro — e você pode trocar</span>
         </span>
       </button>

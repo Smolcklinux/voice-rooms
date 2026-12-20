@@ -8,6 +8,7 @@ import {
   formatBanDateTime,
 } from '../lib/admin';
 import Pet from './Pet';
+import { copyTextRobust } from '../lib/nativeShell';
 import { Icon } from './icons';
 import '../banimento.css';
 
@@ -246,11 +247,11 @@ export default function BannedScreen({
               </>
             ) : hasWhatsapp ? (
               <a href={whatsappHref} target="_blank" rel="noreferrer" className={appealButtonClass}>
-                Solicitar Revisão (Apelar)
+                Solicitar Revisão no WhatsApp
               </a>
             ) : hasEmail ? (
               <a href={emailHref} className={appealButtonClass}>
-                Solicitar Revisão (Apelar)
+                Solicitar Revisão por e-mail
               </a>
             ) : (
               <>
@@ -263,13 +264,7 @@ export default function BannedScreen({
                 <button
                   type="button"
                   onClick={async () => {
-                    try {
-                      if (!navigator.clipboard?.writeText) throw new Error('sem área de transferência');
-                      await navigator.clipboard.writeText(appealBody);
-                      setCopyState('copied');
-                    } catch {
-                      setCopyState('failed');
-                    }
+                    setCopyState((await copyTextRobust(appealBody)) ? 'copied' : 'failed');
                   }}
                   className={appealButtonClass}
                 >
@@ -295,6 +290,40 @@ export default function BannedScreen({
                       className="mt-2 w-full rounded-xl bg-white/5 px-3 py-2.5 text-xs leading-relaxed text-slate-200 ring-1 ring-white/15"
                     />
                   </div>
+                )}
+              </>
+            )}
+            {(hasWhatsapp || hasEmail) && (
+              <>
+                {/* Saída intencional e declarada: o WhatsApp/Gmail abre
+                    fora do Fallou (é onde o suporte responde). O texto
+                    da apelação também fica copiável aqui, para quem não
+                    tem o aplicativo instalado ou prefere enviar depois;
+                    a conta continua nesta tela ao voltar. */}
+                <p className="px-1 text-xs leading-relaxed text-slate-400">
+                  O canal de apelação abre fora do Fallou
+                  {hasWhatsapp && hasEmail ? ' (WhatsApp ou Gmail)' : hasWhatsapp ? ' (WhatsApp)' : ' (Gmail)'},
+                  já com seu UID e protocolo escritos. Envie por lá e volte
+                  para cá: esta tela continua esperando você.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setCopyState((await copyTextRobust(appealBody)) ? 'copied' : 'failed');
+                  }}
+                  className="min-h-11 w-full rounded-xl border border-white/10 bg-white/5 py-2.5 text-xs font-semibold text-slate-200 transition-colors hover:bg-white/10 active:scale-95"
+                >
+                  {copyState === 'copied' ? 'Texto da apelação copiado' : 'Copiar texto da apelação'}
+                </button>
+                {copyState === 'failed' && (
+                  <textarea
+                    readOnly
+                    value={appealBody}
+                    rows={6}
+                    aria-label="Texto da apelação para copiar manualmente"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="w-full rounded-xl bg-white/5 px-3 py-2.5 text-left text-xs leading-relaxed text-slate-200 ring-1 ring-white/15"
+                  />
                 )}
               </>
             )}

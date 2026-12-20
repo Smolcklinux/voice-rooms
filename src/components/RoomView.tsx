@@ -115,6 +115,7 @@ import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
 import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
 import { fetchPkScoreOnServer, finishPkOnServer, isPkServerRpcKnownPresent, startPkOnServer, type ServerPk } from '../lib/pkServer';
+import { isFallouAndroid, openExternal, youtubeSearchUrl } from '../lib/nativeShell';
 
 /** Copiar com reserva: clipboard pode nem existir (WebView antiga,
  * contexto sem permissão) — espelha o copyText do perfil. Sem as
@@ -628,6 +629,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [showChatInput, setShowChatInput] = useState(false);
   const chatBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [funPanel, setFunPanel] = useState<'none' | 'shop' | 'accessories' | 'tasks'>('none');
+  const [funShopTab, setFunShopTab] = useState('frame');
   // Configuração da sala (tema, papel de parede, boas-vindas) — só o dono edita.
   const [showRoomSettings, setShowRoomSettings] = useState(false);
   // Boas-vindas automáticas: quem já recebeu (para não repetir na sessão).
@@ -905,6 +907,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
+  // APK: buscar no YouTube sai do aplicativo — aviso em dois toques
+  // com o caminho de volta, nunca expulsão surpresa para o Chrome.
+  const [ytLeaveWarn, setYtLeaveWarn] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
   const [showTrumpet, setShowTrumpet] = useState(false);
@@ -1718,7 +1723,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           recordLedger('gold', claim.credited, 'Saco da sorte da sala');
           showToast(claim.capped
             ? `Você pegou ${claim.credited} ouros do saco da sorte (teto diário aplicado).`
-            : `Você pegou ${claim.credited} ouros do saco da sorte!`, { kind: 'success' });
+            : `Você pegou ${claim.credited} ouros do saco da sorte!`, { kind: claim.capped ? 'warning' : 'success' });
           setLuckyBag((cur) => (cur && cur.id === msg.bagId ? null : cur));
         } else if (msg.kind === 'lucky-return') {
           // Surpresa para a sala inteira: quem ganhou retorno no Lucky
@@ -2568,7 +2573,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (server.credited > 0) {
         showToast(server.capped
           ? `Você pegou ${server.credited} ouros do saco da sorte (teto diário aplicado).`
-          : `Você pegou ${server.credited} ouros do saco da sorte!`, { kind: 'success' });
+          : `Você pegou ${server.credited} ouros do saco da sorte!`, { kind: server.capped ? 'warning' : 'success' });
       } else {
         showToast('Teto diário de 300 ouros já atingido hoje.', { kind: 'warning' });
       }
@@ -5716,17 +5721,56 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <input value={ytLink} onChange={(e) => { setYtLink(e.target.value); setYtError(''); }} placeholder="Cole o link: youtube.com/watch, youtu.be, shorts ou live" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-medium text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
             <div className="mt-3 flex gap-2">
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-              >
-                <Icon name="search" size={15} /> Buscar no YouTube
-              </a>
+              {isFallouAndroid() ? (
+                <button
+                  onClick={() => setYtLeaveWarn(true)}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+                >
+                  <Icon name="search" size={15} /> Buscar no YouTube
+                </button>
+              ) : (
+                <a
+                  href={youtubeSearchUrl(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+                >
+                  <Icon name="search" size={15} /> Buscar no YouTube
+                </a>
+              )}
               <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95">Tocar agora</button>
             </div>
-            <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
+            {ytLeaveWarn ? (
+              <div className="mt-3 rounded-2xl bg-paper/5 px-3 py-3 ring-1 ring-paper/15">
+                <p className="text-xs leading-relaxed text-faint/80">
+                  A busca abre o YouTube fora do Fallou (ele não deixa buscar
+                  aqui dentro). Ache o vídeo, copie o link dele e volte para
+                  o Fallou: esta folha continua aberta para você colar o
+                  link e tocar para a sala inteira.
+                </p>
+                <div className="mt-2 flex gap-2">
+                  <button
+                    onClick={() => {
+                      setYtLeaveWarn(false);
+                      if (!openExternal(youtubeSearchUrl(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme'))) {
+                        showToast('Não consegui abrir o YouTube neste aparelho. Cole o link do vídeo aqui.', { kind: 'error' });
+                      }
+                    }}
+                    className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95"
+                  >
+                    Abrir o YouTube
+                  </button>
+                  <button
+                    onClick={() => setYtLeaveWarn(false)}
+                    className="flex-1 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+                  >
+                    Ficar no Fallou
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
+            )}
             <div className="mt-5 border-t border-paper/10 pt-4">
               <p className="text-sm font-semibold text-paper">Fila de próximos vídeos</p>
               {cinema && cinema.queue.length > 0 ? (
@@ -5794,10 +5838,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
       {/* telas abertas pelo kebab da sala (as mesmas da aba Eu) */}
       {funPanel === 'shop' && (
-        <ShopPanel profile={profile} onClose={() => setFunPanel('none')} />
+        <ShopPanel profile={profile} initialTab={funShopTab} onClose={() => setFunPanel('none')} />
       )}
       {funPanel === 'accessories' && (
-        <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} onOpenShop={() => setFunPanel('shop')} />
+        <AccessoriesPanel profile={profile} onClose={() => setFunPanel('none')} onOpenShop={(tab) => { setFunShopTab(tab ?? 'frame'); setFunPanel('shop'); }} />
       )}
       {funPanel === 'tasks' && (
         <TasksPanel

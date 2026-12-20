@@ -3,6 +3,7 @@ import { addCrystals, expiryKey, loadAccessories, ownAccessory } from './social'
 import { cleanText, safeImageUrl } from './wireGuard';
 import { KEYS, store } from './store';
 import { creditProvenSource, recordProvenOwnedItem, syncOwnedFromServer } from './walletServer';
+import { inviteShareLink } from './nativeShell';
 
 /**
  * Convide e Ganhe (Gabriel, 2026-12-14).
@@ -157,7 +158,7 @@ export function fallbackInviteCode(uid: string): string {
 }
 
 export function inviteLink(code: string): string {
-  return `https://voice-rooms-nine.vercel.app/?convite=${encodeURIComponent(code)}`;
+  return inviteShareLink(code);
 }
 
 export function savePendingInviteCode(code: string): void {

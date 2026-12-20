@@ -24,6 +24,16 @@ import {
 } from './registrationDecision';
 import { isValidCountry } from './countries';
 import { getSupabase } from './supabase';
+import {
+  APK_AUTH_CALLBACK_URL,
+  GoogleLaunchGuard,
+  createAuthCallbackHandler,
+  googleOAuthRedirectTo,
+  isAuthCallbackReturn,
+  isFallouAndroidApp,
+  runGoogleLaunchOnce,
+  type AuthCallbackOutcome,
+} from './oauthReturn';
 import { LEGAL_VERSION } from './legalVersion';
 import { syncProfileFields, syncTermsAcceptance } from './db';
 import { ageFromBirthDate } from './personality';
@@ -105,6 +115,76 @@ const ADMIN_UID_MAX = 50;
  * registrationDecision.ts, compartilhada com db.ts sem ciclo. */
 export const ADMIN_EMAIL = OWNER_EMAIL;
 export { RESERVED_OWNER_MESSAGE };
+
+/* -------- retorno OAuth/link de e-mail (PKCE, APK e web) -------- */
+
+/**
+ * Tratador único da volta de login: troca o ?code= pela sessão uma só
+ * vez, limpa a URL e avisa erro na tela de acesso. Quem lê sessão no
+ * boot (loadGoogleSessionProfile, currentAuthEmail) espera ele antes —
+ * getSession() antes do exchange terminar enxergaria "sem sessão" e a
+ * pessoa cairia na tela de acesso mesmo tendo voltado logada do Google.
+ */
+const handleAuthCallback = createAuthCallbackHandler({
+  getClient: () => {
+    const sb = getSupabase();
+    if (!sb) return null;
+    return {
+      exchangeCodeForSession: (code) => sb.auth.exchangeCodeForSession(code),
+      setSession: (tokens) => sb.auth.setSession(tokens),
+    };
+  },
+  replaceUrl: (url) => {
+    window.history.replaceState(window.history.state, '', url);
+  },
+  notifyError: (message) => {
+    try {
+      localStorage.setItem('fallou.reloginNotice', message);
+    } catch { /* ignora */ }
+  },
+  recoveryPendingEmail: () => {
+    try {
+      return (localStorage.getItem('fallou.passwordRecoveryPending') ?? '')
+        .trim()
+        .toLowerCase();
+    } catch {
+      return '';
+    }
+  },
+  clearRecoveryPending: () => {
+    try {
+      localStorage.removeItem('fallou.passwordRecoveryPending');
+    } catch { /* ignora */ }
+  },
+});
+
+export function ensureAuthCallbackHandled(): Promise<AuthCallbackOutcome> {
+  try {
+    return handleAuthCallback(window.location.href);
+  } catch {
+    return Promise.resolve({ kind: 'none', ok: true, isRecovery: false });
+  }
+}
+
+/**
+ * Para onde link de e-mail (recuperação/confirmação) deve voltar.
+ * Com PKCE o code_verifier fica neste aparelho/navegador: pedido dentro
+ * do APK, o link precisa reabrir o APK (deep link), senão abre no Chrome
+ * onde não há verifier e a troca falha. No navegador comum, origem.
+ */
+function emailLinkRedirectTo(): string {
+  return isFallouAndroidApp() ? APK_AUTH_CALLBACK_URL : window.location.origin;
+}
+
+/** signUp: web segue sem emailRedirectTo (Site URL, como sempre); só o
+ * APK aponta o link de confirmação de volta para dentro do app. */
+function signUpEmailRedirectOptions():
+  | { emailRedirectTo: string }
+  | undefined {
+  return isFallouAndroidApp()
+    ? { emailRedirectTo: APK_AUTH_CALLBACK_URL }
+    : undefined;
+}
 
 /** E-mail reservado ao login Google verificado (nunca cadastro por senha). */
 export function isReservedAdminEmail(email: string): boolean {
@@ -425,7 +505,7 @@ export async function ensureVerifiedEmailSession(
     // Sem usuário no Auth ainda (conta antiga): cria com a mesma senha
     // já provada localmente. Se o e-mail já existir no Auth com outra
     // senha, o signUp acusa e a tela mostra senha incorreta.
-    const signUp = await sb.auth.signUp({ email, password });
+    const signUp = await sb.auth.signUp({ email, password, options: signUpEmailRedirectOptions() });
     if (signUp.error) {
       const code = classifyAuthError(signUp.error.message);
       const shown = code === 'email-already-registered' ? 'wrong-password' : code;
@@ -496,6 +576,8 @@ export function clearPendingRegistration(): void {
 
 /** E-mail da sessão Auth atual neste aparelho (ou null). */
 export async function currentAuthEmail(): Promise<string | null> {
+  // Volta de link/Google ainda não trocada vira sessão antes da leitura.
+  await ensureAuthCallbackHandled();
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -573,9 +655,7 @@ export async function restoreEmailAccountFromCloud(
     passwordHash,
     salt,
     provider: 'email',
-    // Restauração não é nascimento: sem data local, usa a da nuvem
-    // (senão a heurística do baú trata conta restaurada como nova).
-    createdAt: existing?.createdAt ?? cloud.createdAt ?? Date.now(),
+    createdAt: existing?.createdAt ?? Date.now(),
     termsAcceptedAt: cloud.termsAcceptedAt ?? existing?.termsAcceptedAt,
     termsVersion: cloud.termsVersion ?? existing?.termsVersion,
     profile,
@@ -697,7 +777,7 @@ export async function requestPasswordReset(email: string): Promise<void> {
   const sb = getSupabase();
   if (!sb) throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
   const { error } = await sb.auth.resetPasswordForEmail(norm, {
-    redirectTo: window.location.origin,
+    redirectTo: emailLinkRedirectTo(),
   });
   if (!error) {
     // Marca neste aparelho: a volta do link pode vir só com ?code=
@@ -720,7 +800,7 @@ export async function resendConfirmationEmail(email: string): Promise<void> {
   const { error } = await sb.auth.resend({
     type: 'signup',
     email: email.trim().toLowerCase(),
-    options: { emailRedirectTo: window.location.origin },
+    options: { emailRedirectTo: emailLinkRedirectTo() },
   });
   if (error) {
     const code = classifyAuthError(error.message);
@@ -853,7 +933,7 @@ async function createEmailAccountOnce(
         }
         let signUp;
         try {
-          signUp = await sb.auth.signUp({ email: normEmail, password });
+          signUp = await sb.auth.signUp({ email: normEmail, password, options: signUpEmailRedirectOptions() });
         } catch {
           throw new AuthFlowError('network', AUTH_MESSAGES.network);
         }
@@ -1113,7 +1193,7 @@ export async function linkLegacyAppleAccount(
       } else if (code === 'network' && !/invalid/.test((signIn.error?.message ?? '').toLowerCase())) {
         throw new AuthFlowError('network', AUTH_MESSAGES.network);
       } else {
-        const signUp = await sb.auth.signUp({ email: norm, password });
+        const signUp = await sb.auth.signUp({ email: norm, password, options: signUpEmailRedirectOptions() });
         if (signUp.error) {
           const upCode = classifyAuthError(signUp.error.message);
           const shown = upCode === 'email-already-registered' ? 'wrong-password' : upCode;
@@ -1576,35 +1656,66 @@ export function accountCreatedAt(uid: string): number | null {
 /* ---------------- login com Google (OAuth real via Supabase) ---------------- */
 
 /**
- * Inicia o login com Google de verdade: redireciona para o Google e volta
- * para o app (window.location.origin). Só funciona quando o Supabase está
+ * Inicia o login com Google de verdade (PKCE): no navegador redireciona
+ * para o Google e volta para a origem com ?code=; dentro do APK a casca
+ * abre o navegador do sistema e a volta é o deep link
+ * fallou://auth-callback?code=, que reabre o app já logado. Só funciona
+ * quando o Supabase está
  * configurado E o provedor Google está habilitado no painel do Supabase
  * (Auth > Providers > Google, com Client ID/Secret) — sem isso o Supabase
  * devolve erro e o botão mostra que o login ainda não foi habilitado.
  * Sem Supabase, devolve { ok: false, reason: 'not-configured' } e quem
  * chama cai para o comportamento local atual.
  */
+/** Trava de um disparo só do Google (ver oauthReturn.ts): clique
+ * repetido, handler duplicado e o botão do painel não abrem um segundo
+ * seletor de e-mail enquanto o primeiro login está em andamento. */
+const googleLaunchGuard = new GoogleLaunchGuard();
+
+/** signOut ainda voando: o cliente apaga o code_verifier PKCE ao
+ * concluir, então um login Google disparado nesse intervalo perderia o
+ * verifier e a volta falharia. O disparo espera ele assentar (teto 3s). */
+let pendingCloudSignOut: Promise<void> | null = null;
+
 export async function signInWithGoogle(): Promise<
-  { ok: true } | { ok: false; reason: 'not-configured' | 'provider-disabled' | 'error'; detail?: string }
+  | { ok: true; alreadyStarted?: boolean }
+  | { ok: false; reason: 'not-configured' | 'provider-disabled' | 'error'; detail?: string }
 > {
   const sb = getSupabase();
   if (!sb) return { ok: false, reason: 'not-configured' };
-  try {
-    const { error } = await sb.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: window.location.origin },
-    });
-    if (error) {
-      const msg = error.message ?? '';
-      if (/provider (is not|not) enabled/i.test(msg) || /unsupported provider/i.test(msg)) {
-        return { ok: false, reason: 'provider-disabled', detail: msg };
+  return runGoogleLaunchOnce(googleLaunchGuard, async () => {
+    try {
+      if (pendingCloudSignOut) {
+        await Promise.race([
+          pendingCloudSignOut.catch(() => undefined),
+          new Promise((resolve) => setTimeout(resolve, 3000)),
+        ]);
       }
-      return { ok: false, reason: 'error', detail: msg };
+      const { error } = await sb.auth.signInWithOAuth({
+        provider: 'google',
+        // Sem prompt=select_account: quem já tem conta no navegador do
+        // sistema entra direto, sem reescolher e-mail à toa.
+        // Dentro do APK a volta é o deep link que reabre o app já com
+        // ?code= (PKCE); no navegador comum, a origem de sempre.
+        options: {
+          redirectTo: googleOAuthRedirectTo(window.location.origin),
+        },
+      });
+      if (error) {
+        const msg = error.message ?? '';
+        if (/provider (is not|not) enabled/i.test(msg) || /unsupported provider/i.test(msg)) {
+          return { ok: false as const, reason: 'provider-disabled' as const, detail: msg };
+        }
+        return { ok: false as const, reason: 'error' as const, detail: msg };
+      }
+      // Sucesso aqui só quer dizer "navegação disparada": no navegador a
+      // página descarrega; no APK a casca abre o Chrome por fora e esta
+      // página continua viva — a trava segue até o retorno/timeout.
+      return { ok: true as const };
+    } catch (e) {
+      return { ok: false as const, reason: 'error' as const, detail: String(e) };
     }
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, reason: 'error', detail: String(e) };
-  }
+  });
 }
 
 /**
@@ -1634,6 +1745,11 @@ async function photoRemovedLocally(uid: string): Promise<boolean> {
 }
 
 export async function loadGoogleSessionProfile(): Promise<Profile | null> {
+  // Troca o ?code= da volta (Google ou link de e-mail) pela sessão antes
+  // de ler: sem isto o getSession abaixo corre na frente do exchange.
+  // Sessão de recuperação/confirmação cai no filtro de provedor abaixo
+  // e nunca vira perfil Google.
+  await ensureAuthCallbackHandled();
   const sb = getSupabase();
   if (!sb) return null;
   try {
@@ -1905,6 +2021,16 @@ export async function refreshGoogleProfilePhoto(profile: Profile): Promise<Profi
  * login novo feito enquanto o signOut voava escreve chaves novas, e
  * apagá-las por baixo derrubava a sessão recém-criada. */
 export async function signOutFromCloud(): Promise<void> {
+  const run = signOutFromCloudOnce();
+  pendingCloudSignOut = run;
+  try {
+    await run;
+  } finally {
+    if (pendingCloudSignOut === run) pendingCloudSignOut = null;
+  }
+}
+
+async function signOutFromCloudOnce(): Promise<void> {
   const before = snapshotSupabaseTokenKeys();
   clearSupabaseTokenKeys();
   const sb = getSupabase();
@@ -1958,10 +2084,16 @@ export function logoutEverywhere(): void {
   clearSupabaseTokenKeys();
   const sb = getSupabase();
   if (sb) {
-    void Promise.race([
+    const run = Promise.race([
       sb.auth.signOut().catch(() => undefined),
       new Promise((resolve) => setTimeout(resolve, 3000)),
-    ]).finally(() => clearSupabaseTokenKeysIfUnchanged(before));
+    ])
+      .finally(() => clearSupabaseTokenKeysIfUnchanged(before))
+      .then(() => undefined);
+    pendingCloudSignOut = run;
+    void run.finally(() => {
+      if (pendingCloudSignOut === run) pendingCloudSignOut = null;
+    });
   }
 }
 
@@ -2058,7 +2190,7 @@ export function enforceSessionVersion(): void {
     // recadastrou tem sessão local e não é tocado; a volta do login
     // Google (código na URL) também não é tocada.
     if (!localStorage.getItem('fallou.resetOrphanSweep.v1')) {
-      const oauthReturn = /[?&#](code|access_token)=/.test(window.location.href);
+      const oauthReturn = isAuthCallbackReturn(window.location.href);
       if (!oauthReturn) {
         if (!getSessionUid() && listAccounts().length === 0) clearSupabaseTokenKeys();
         localStorage.setItem('fallou.resetOrphanSweep.v1', '1');

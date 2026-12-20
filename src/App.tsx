@@ -11,13 +11,14 @@ import {
   recordTermsAcceptance,
   accountCreatedAt,
   clearIntentionalLogout,
+  ensureAuthCallbackHandled,
   hasIntentionalLogout,
   logoutEverywhere,
 } from './lib/auth';
 import { KEYS, store } from './lib/store';
 import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
-import { fetchRoomByCode, syncProfile } from './lib/roomsApi';
+import { fetchRoomByCode, fetchRoomFreshForEntry, syncProfile } from './lib/roomsApi';
 import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatusResult, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
@@ -32,6 +33,7 @@ import GlobalAnnouncementBubble from './components/GlobalAnnouncementBubble';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
 import { refreshRemarksFromCloud } from './lib/remarks';
 import { isAppOwner } from './lib/staff';
+import { isAuthCallbackReturn, shouldReleaseBootWait } from './lib/oauthReturn';
 import { isBlacklisted } from './lib/roomModeration';
 import { isProfileIncomplete } from './lib/profile';
 import { claimWelcomeChestOnServer, closeWelcomeChest, reconcileWelcomeChest, registerLocalWelcomeClaim } from './lib/welcome';
@@ -90,6 +92,9 @@ const WelcomeChest = lazy(() => import('./components/WelcomeChest'));
 const InviteLanding = lazy(() =>
   import('./components/InvitePanel').then((m) => ({ default: m.InviteLanding })),
 );
+// Perfil aberto por link compartilhado (/?perfil=UID): lazy, só
+// carrega quando alguém chega por esse link.
+const DeepLinkProfile = lazy(() => import('./components/UserProfile'));
 
 /** Tela de espera das telas lazy de abertura (mesmo visual do checkingGoogle). */
 function BootFallback({ text }: { text: string }) {
@@ -201,35 +206,23 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
   const [view, setView] = useState<View>({ kind: 'lobby' });
+  const [tab, setTab] = useState<TabId>('planeta');
   /* Histórico de abas (Gabriel, 2026-12-19): voltar refaz o caminho
      Planeta -> Festa -> Mensagens -> Eu ao contrário, sem fechar o
      navegador. A pilha de camadas (backStack) segue dona do histórico
      do navegador; aqui só decidimos qual aba o voltar mostra.
      Abas visitadas ficam montadas escondidas (keep-alive): trocar de
-     aba não remonta tela pesada nem perde rolagem/estado.
-     A cadeia mora no sessionStorage: recarregar ou o reload de
-     versão nova no meio do caminho restaura aba e cadeia, em vez de
-     colapsar para [planeta, eu] e o voltar pular Mensagens/Festa. */
+     aba não remonta tela pesada nem perde rolagem/estado. */
   const [tabHistory] = useState(() => {
-    const history = new TabHistory('planeta', {
-      read: () => {
-        try { return window.sessionStorage.getItem('fallou.tabHistory.v1'); } catch { return null; }
-      },
-      write: (value) => window.sessionStorage.setItem('fallou.tabHistory.v1', value),
-      clear: () => window.sessionStorage.removeItem('fallou.tabHistory.v1'),
-    });
-    appBackStack().setActiveScope(history.current);
-    return history;
+    appBackStack().setActiveScope('planeta');
+    return new TabHistory();
   });
-  const [tab, setTab] = useState<TabId>(() => tabHistory.current);
-  const [canTabBack, setCanTabBack] = useState(() => tabHistory.canGoBack);
-  const tabRef = useRef<TabId>(tabHistory.current);
+  const [canTabBack, setCanTabBack] = useState(false);
+  const tabRef = useRef<TabId>('planeta');
   const viewRef = useRef<View>({ kind: 'lobby' });
   useEffect(() => { viewRef.current = view; }, [view]);
   const tabScrollRef = useRef<Partial<Record<TabId, number>>>({});
-  // Só a aba atual monta no boot (perf): o voltar adiciona a anterior
-  // ao keep-alive quando desce o degrau.
-  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(() => [tabHistory.current]);
+  const [visitedTabs, setVisitedTabs] = useState<TabId[]>(['planeta']);
   const [tabAnimDir, setTabAnimDir] = useState<TabDirection>('none');
   const navigateTab = useCallback((t: TabId) => {
     // Dentro da sala, scrollY é da sala: salvar por cima apagava a
@@ -525,38 +518,89 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile, termsTick]);
 
-  // Volta do OAuth do Google: sem sessão local, verifica a sessão do Supabase.
-  const [checkingGoogle, setCheckingGoogle] = useState(() => profile === null);
+  // Volta do OAuth do Google / link de e-mail: troca o ?code= pela sessão
+  // e, sem sessão local (ou com volta nova já logado, ex.: re-login do
+  // painel), verifica a sessão do Supabase. Com volta na URL a tela de
+  // espera aparece mesmo já logado — nada de piscar o lobby com a conta
+  // antiga enquanto o exchange roda.
+  const [checkingGoogle, setCheckingGoogle] = useState(
+    () => profile === null || isAuthCallbackReturn(window.location.href),
+  );
+  // Rede lenta na volta do login: a espera continua, mas diz o porquê
+  // (nunca tela preta/muda, Gabriel 2026-12-16).
+  const [bootSlow, setBootSlow] = useState(false);
 
   useEffect(() => {
-    if (profile) {
+    const oauthReturn = isAuthCallbackReturn(window.location.href);
+    if (profile && !oauthReturn) {
       setCheckingGoogle(false);
       return;
     }
     let alive = true;
-    // Nunca tela preta esperando o servidor (Gabriel, 2026-12-16): se a
-    // verificação passar de 7s, mostra a tela de acesso e a sessão, se
-    // chegar depois, entra sozinha.
-    const timer = window.setTimeout(() => {
-      if (alive) setCheckingGoogle(false);
-    }, 7000);
-    // Logout intencional (lote 1): sessão antiga não reloga sozinha.
-    // Só a volta de um login Google novo (code/access_token na URL)
-    // restaura — e limpa a marca.
-    const oauthReturn = /[?&#](code|access_token)=/.test(window.location.href);
-    if (hasIntentionalLogout() && !oauthReturn) {
-      setCheckingGoogle(false);
-      return;
-    }
-    if (oauthReturn) clearIntentionalLogout();
-    void loadGoogleSessionProfile().then((p) => {
-      if (!alive) return;
-      window.clearTimeout(timer);
-      // Login Google restaurado é entrada nova: não herda cadeia/aba
-      // de outra conta que tenha usado esta aba do navegador.
-      if (p) { resetTabs(); setProfile(p); }
-      setCheckingGoogle(false);
-    });
+    let authReturnSettled = false;
+    const startedAt = Date.now();
+    // Nunca tela preta esperando o servidor (Gabriel, 2026-12-16): na
+    // abertura normal, se a verificação passar de 7s, mostra a tela de
+    // acesso e a sessão, se chegar depois, entra sozinha. COM volta de
+    // auth na URL é diferente: liberar aos 7s com o exchange ainda
+    // voando (fetch do Supabase tem teto de 15s) deixava tocar em
+    // Google e nascer um segundo OAuth, cuja limpeza de verifier podia
+    // apagar o verifier novo. Então a espera só libera quando a volta
+    // assenta — ou no teto de AUTH_RETURN_BOOT_WAIT_CAP_MS, com aviso
+    // honesto de conexão lenta na tela.
+    let timer = 0;
+    const armTimer = (ms: number) => {
+      timer = window.setTimeout(() => {
+        if (!alive) return;
+        if (
+          shouldReleaseBootWait({
+            authReturn: oauthReturn,
+            authReturnSettled,
+            elapsedMs: Date.now() - startedAt,
+          })
+        ) {
+          setCheckingGoogle(false);
+          return;
+        }
+        setBootSlow(true);
+        armTimer(5000);
+      }, ms);
+    };
+    armTimer(7000);
+    void (async () => {
+      try {
+        // Exchange primeiro (uma vez só, deduplicado): erro de volta
+        // (cancelou, link expirado, outro aparelho) vira aviso na tela
+        // de acesso, nunca tela preta nem loop de novo disparo.
+        const outcome = await ensureAuthCallbackHandled();
+        if (!alive) return;
+        const freshLogin = outcome.ok && outcome.kind !== 'none';
+        // Logout intencional (lote 1): sessão antiga não reloga
+        // sozinha. Só a volta CONCLUÍDA de um login novo restaura — e
+        // limpa a marca. Volta com erro/cancelamento mantém o logout.
+        if (freshLogin) clearIntentionalLogout();
+        if (!profile && hasIntentionalLogout() && !freshLogin) {
+          window.clearTimeout(timer);
+          setCheckingGoogle(false);
+          return;
+        }
+        // Já logado e volta falhou/cancelou: fica na conta atual, sem
+        // trocar de perfil por cima de um erro.
+        if (profile && !freshLogin) {
+          window.clearTimeout(timer);
+          setCheckingGoogle(false);
+          return;
+        }
+        const p = await loadGoogleSessionProfile();
+        if (!alive) return;
+        window.clearTimeout(timer);
+        if (p) setProfile(p);
+        setCheckingGoogle(false);
+      } finally {
+        // A partir daqui a volta assentou: o timer pode liberar.
+        authReturnSettled = true;
+      }
+    })();
     return () => {
       alive = false;
       window.clearTimeout(timer);
@@ -573,7 +617,7 @@ export default function App() {
   // só-local registra no servidor em silêncio, sem abrir baú.
   useEffect(() => {
     if (!profile?.petId) return;
-    if (reconcileWelcomeChest(profile.uid, profile.petId as PetId, profile.frameId)) setWelcomeChestOpen(true);
+    if (reconcileWelcomeChest(profile.uid)) setWelcomeChestOpen(true);
     void registerLocalWelcomeClaim(profile.uid, profile.petId as PetId);
   }, [profile?.uid, profile?.petId]);
 
@@ -670,6 +714,32 @@ export default function App() {
       }
       joinRoom(room, room.hostUid === profile.uid);
     });
+    // só na abertura do app, depois do login
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
+  // Link de perfil compartilhado (/?perfil=UID): abre o perfil da
+  // pessoa dentro do app (no APK o App Link traz para cá; no
+  // navegador, idem). Antes o compartilhamento levava só para a
+  // página inicial e a pessoa tinha de caçar o UID na mão.
+  const [deepProfileUid, setDeepProfileUid] = useState('');
+  const deepProfileHandledRef = useRef(false);
+  useEffect(() => {
+    if (!profile || deepProfileHandledRef.current) return;
+    deepProfileHandledRef.current = true;
+    let uid = '';
+    try {
+      const url = new URL(window.location.href);
+      uid = (url.searchParams.get('perfil') ?? '').trim();
+      if (uid) {
+        url.searchParams.delete('perfil');
+        // Preserva o state: ele carrega o marcador da pilha do voltar.
+        window.history.replaceState(window.history.state, '', url.toString());
+      }
+    } catch {
+      uid = '';
+    }
+    if (/^[0-9]{1,12}$/.test(uid)) setDeepProfileUid(uid);
     // só na abertura do app, depois do login
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);
@@ -930,6 +1000,26 @@ export default function App() {
     // servidor (hasPassword/isPrivate/dono atuais). Vale para Festa,
     // Planeta/matchmaking, código, convite, link e balão — todos
     // passam por aqui. Dono e UID 1 entram direto, sem espera.
+    // Dono/UID 1 também conferem a sala fresca (2026-12-18):
+    // pular esta etapa era o caminho da sala fantasma só-local
+    // abrir a tela e só quebrar no token de voz, com erro de
+    // sessão. Sala só-local tenta reparar aguardado; sem reparo,
+    // erro real aqui, sem entrar.
+    if (
+      profile &&
+      (isHost || profile.uid === '1' || room.hostUid === profile.uid || !room.dbId)
+    ) {
+      void fetchRoomFreshForEntry(room, profile).then(({ room: fresh, error }) => {
+        if (!fresh) {
+          toast.error(error ?? 'Não consegui conferir esta sala agora. Tente de novo.');
+          return;
+        }
+        joinRoomGate(fresh, fresh.hostUid === profile.uid, passwordOk);
+      }).catch(() => {
+        toast.error('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
+      });
+      return;
+    }
     if (!passwordOk && profile && profile.uid !== '1' && room.hostUid !== profile.uid) {
       void fetchRoomByCode(room.code).then((fresh) => {
         if (!fresh) {
@@ -981,7 +1071,7 @@ export default function App() {
         }
         joinRoomChecked(room, isHost);
       }).catch(() => {
-        toast.error('Não consegui conferir sua conta agora. Confira a internet e tente de novo.');
+        toast.error('Não consegui conferir sua conta agora. Toque de novo para tentar entrar.');
       });
       return;
     }
@@ -1170,7 +1260,11 @@ export default function App() {
       return (
         <div className="flex min-h-full flex-col items-center justify-center bg-ink px-6 text-center">
           <p className="text-lg font-semibold text-paper">Fallou Chat Voice</p>
-          <p className="mt-2 text-sm text-faint/70">Verificando sua sessão...</p>
+          <p className="mt-2 text-sm text-faint/70">
+            {bootSlow
+              ? 'A conexão está lenta. Aguardando a confirmação do seu login — não é preciso tocar de novo.'
+              : 'Verificando sua sessão...'}
+          </p>
         </div>
       );
     }
@@ -1306,7 +1400,6 @@ export default function App() {
         </Suspense>
           <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
       <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
-          <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
       {passwordRoom && (
         <RoomPasswordGate
           room={passwordRoom.room}
@@ -1486,6 +1579,7 @@ export default function App() {
         </div>
       )}
       <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+      <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
       {welcomeChestOpen && profile.petId && (
         <Suspense fallback={<OverlayFallback text="Abrindo seu baú…" />}>
           <WelcomeChest
@@ -1510,6 +1604,16 @@ export default function App() {
             joinRoom(target.room, target.isHost, true);
           }}
         />
+      )}
+      {deepProfileUid && (
+        <Suspense fallback={<OverlayFallback text="Abrindo perfil…" />}>
+          <DeepLinkProfile
+            contact={getContact(deepProfileUid) ?? { uid: deepProfileUid, name: '', color: '#7C5CFF' }}
+            me={profile}
+            onBack={() => setDeepProfileUid('')}
+            onFollowChange={() => undefined}
+          />
+        </Suspense>
       )}
       <BottomNav tab={tab} onTab={goTab} mensagemBadge={dmUnreadTotal} />
       {currentRoomInvite && (

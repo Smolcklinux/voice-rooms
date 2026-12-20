@@ -47,7 +47,23 @@ export function getSupabase(): SupabaseClient | null {
   }
   // Toda chamada REST/Auth do Supabase com teto de 15s (lote 2 do
   // check-up): rede pendurada vira erro visível, não tela travada.
+  //
+  // flowType 'pkce' (2026-12-20): é o que permite voltar logado ao APK —
+  // o Google roda no navegador do sistema e o Supabase devolve só um
+  // ?code= de uso único pelo deep link fallou://auth-callback, trocado
+  // pela sessão no WebView com o code_verifier gravado aqui. Token de
+  // sessão nunca viaja na URL. Sessão antiga (implicit) já salva no
+  // aparelho continua válida: o formato gravado é o mesmo e o refresh
+  // não depende do flowType. Recuperação/confirmação por e-mail também
+  // voltam com ?code= e precisam ser abertas no mesmo aparelho/
+  // navegador onde foram pedidas (ver oauthReturn.ts).
+  //
+  // detectSessionInUrl false: quem trata a volta (?code=, ?error= e o
+  // #access_token= antigo) é ensureAuthCallbackHandled() em auth.ts,
+  // com deduplicação, limpeza da URL e mensagem de erro visível — a
+  // detecção automática engolia erro/verifier ausente em silêncio.
   client = createClient(url, key, {
+    auth: { flowType: 'pkce', detectSessionInUrl: false },
     global: { fetch: (input, init) => fetchWithTimeout(input as RequestInfo, init, 15000) },
   });
   return client;

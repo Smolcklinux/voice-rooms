@@ -17,7 +17,7 @@ import {
   deleteOwnMoment,
   followUser,
   getFollowCounts,
-  getUserProfileChecked,
+  getUserProfile,
   isBlocked,
   isFollower,
   isFollowing,
@@ -46,6 +46,7 @@ import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, canonicalUid, isAppOwner, profileTagFor, type DisplayTagId } from '../lib/staff';
 import { findAccessory, sanitizeFrameForUid } from '../lib/accessories';
 import { safeImageUrl } from '../lib/wireGuard';
+import { copyTextRobust, profileLink, shareFallbackText, shareText } from '../lib/nativeShell';
 import { isSupabaseConfigured } from '../lib/supabase';
 import { GIFT_CATALOG, giftLockLevel, isGiftLocked, recordGiftPopularity } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
@@ -159,10 +160,6 @@ export default function UserProfile({
 }) {
   const [person, setPerson] = useState<Contact>(contact);
   const [personLoaded, setPersonLoaded] = useState(false);
-  // Fantasma local confirmado pela nuvem (UID sem linha em
-  // profiles): a tela vira "não encontrado", nunca exibe a pessoa
-  // inventada deste aparelho como se existisse.
-  const [ghostProfile, setGhostProfile] = useState(false);
   const [following, setFollowing] = useState(() => isFollowing(contact.uid));
   const [follower, setFollower] = useState(() => isFollower(contact.uid));
   const [blocked, setBlocked] = useState(() => isBlocked(contact.uid));
@@ -314,18 +311,14 @@ export default function UserProfile({
   }, [contact.uid, isMe]);
 
   const refreshSocial = useCallback(async () => {
-    const [checked, c] = await Promise.all([
-      getUserProfileChecked(contact.uid).catch(() => null),
+    const [p, c] = await Promise.all([
+      getUserProfile(contact.uid).catch(() => null),
       // Contagens de seguidores/seguindo só no próprio perfil: no
       // alheio elas não aparecem, então nem são buscadas.
       isMe
         ? getFollowCounts(contact.uid, meRef.current.uid).catch(() => null)
         : Promise.resolve(null),
     ]);
-    // Veredito refeito a cada refresh: se a conta passar a existir
-    // com a tela aberta, o perfil volta sem precisar reabrir.
-    if (checked) setGhostProfile(checked.ghost && !isMe);
-    const p = checked?.contact ?? null;
     if (p && !dirtyRef.current) {
       setPerson(p);
       const cloudBanned = Boolean((p as Contact & { banned?: boolean }).banned);
@@ -500,18 +493,15 @@ export default function UserProfile({
   };
 
   const shareProfile = async () => {
-    const text = `Conheça ${person.name} no Fallou Chat Voice! UID: ${person.uid} — https://voice-rooms-nine.vercel.app`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: 'Fallou Chat Voice', text });
-        return;
-      }
-      throw new Error('sem share');
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return;
-      const ok = await copyText(text);
-      showToast(ok ? 'Perfil copiado para compartilhar.' : 'Não consegui compartilhar agora. Tente de novo.', { kind: ok ? 'success' : 'error' });
-    }
+    // Link https do host com ?perfil=UID: volta para dentro do APK
+    // (App Link) e abre este perfil; sem o aplicativo, abre no
+    // navegador no mesmo perfil. Reserva: copiar texto + link.
+    const text = `Conheça ${person.name} no Fallou Chat Voice! UID: ${person.uid}`;
+    const url = profileLink(person.uid);
+    const outcome = await shareText({ title: 'Fallou Chat Voice', text, url });
+    if (outcome === 'shared' || outcome === 'cancelled') return;
+    const ok = await copyTextRobust(shareFallbackText(text, url));
+    showToast(ok ? 'Perfil copiado para compartilhar.' : 'Não consegui compartilhar agora. Tente de novo.', { kind: ok ? 'success' : 'error' });
   };
 
   const joinRoom = () => {
@@ -871,44 +861,6 @@ export default function UserProfile({
 
   const staffTag = profileTagFor(person.uid, person.uid === '1' ? person.displayTag : null);
   const canPickTag = isMe && person.uid === '1';
-
-  /* ---------- fantasma local: UID sem conta na nuvem ---------- */
-  if (ghostProfile && !isMe) {
-    return (
-      <div className="perfil-rolagem fixed inset-0 z-[60] overflow-y-auto bg-ink" data-testid="userprofile-ghost">
-        <header className="sticky top-0 z-10 border-b border-paper/10 bg-ink/95 backdrop-blur">
-          <div className="mx-auto flex max-w-3xl items-center gap-3 px-4 py-3">
-            <button
-              onClick={onBack}
-              className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-              aria-label="Voltar"
-              data-testid="userprofile-back"
-            >
-              <Icon name="chevronLeft" size={20} />
-            </button>
-            <h1 className="min-w-0 flex-1 truncate text-lg font-semibold text-paper">Perfil</h1>
-          </div>
-        </header>
-        <main className="mx-auto max-w-3xl px-4 pt-10 text-center">
-          <p className="mt-5 text-xl font-bold text-paper">Perfil não encontrado</p>
-          <p className="mt-1 text-sm text-faint/80">
-            UID: <span className="font-bold text-paper">{contact.uid}</span>
-          </p>
-          <div className="perfil-cartao mx-auto mt-6 max-w-sm p-4 text-left">
-            <p className="mt-1 text-sm leading-relaxed text-faint/80">
-              Não encontramos uma conta ativa com este ID no Fallou. Era um registro antigo guardado só neste aparelho.
-            </p>
-          </div>
-          <button
-            onClick={onBack}
-            className="mx-auto mt-6 flex min-h-[48px] w-full max-w-sm items-center justify-center rounded-xl bg-paper/10 px-4 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
-          >
-            Voltar
-          </button>
-        </main>
-      </div>
-    );
-  }
 
   /* ---------- banido/oculto: todo cinza, só Voltar ---------- */
   if (banned && !isMe) {

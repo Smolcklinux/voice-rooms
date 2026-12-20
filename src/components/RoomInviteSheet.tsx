@@ -12,6 +12,7 @@ import { loadBlockedUids, loadFollows, refreshFollowsFromCloud } from '../lib/so
 import { notifyUser } from '../lib/push';
 import { sendRoomInvite } from '../lib/roomInvites';
 import { AvatarBadge, Icon } from './icons';
+import { copyTextRobust, roomLink, shareFallbackText, shareText } from '../lib/nativeShell';
 
 export default function RoomInviteSheet({
   roomName,
@@ -63,19 +64,29 @@ export default function RoomInviteSheet({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // Link https do host oficial (não a origem atual: em
+  // prévia/deploy temporário o convite apontaria para o lugar
+  // errado). No APK, tocar no link volta para o aplicativo e o
+  // App entra na sala (?sala=); sem o aplicativo, abre no navegador.
+  const inviteText = `Entre na sala ${roomName} no Fallou Chat Voice! ID da sala: ${roomCode}`;
+  const inviteUrl = roomLink(roomCode);
+
   const copyLink = async () => {
-    const link = `${window.location.origin}/?sala=${roomCode}`;
-    try {
-      await navigator.clipboard.writeText(`Entre na sala ${roomName} no Fallou Chat Voice! ID da sala: ${roomCode} — ${link}`);
+    if (await copyTextRobust(shareFallbackText(inviteText, inviteUrl))) {
       setCopied(true);
       setCopyError(false);
       window.setTimeout(() => setCopied(false), 2500);
-    } catch {
-      // Sem acesso à área de transferência: avisa (antes falhava em
-      // silêncio) e o código continua visível na folha para copiar na mão.
+    } else {
+      // Sem acesso à área de transferência: avisa e o código
+      // continua visível na folha para copiar na mão.
       setCopied(false);
       setCopyError(true);
     }
+  };
+
+  const shareLink = async () => {
+    const outcome = await shareText({ title: 'Fallou Chat Voice', text: inviteText, url: inviteUrl });
+    if (outcome !== 'shared' && outcome !== 'cancelled') await copyLink();
   };
 
   const inviteFriend = async (friend: Contact) => {
@@ -130,8 +141,15 @@ export default function RoomInviteSheet({
         </p>
 
         <button
+          onClick={() => void shareLink()}
+          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-3 text-sm font-semibold text-paper active:scale-[0.99]"
+        >
+          <Icon name="share" size={16} />
+          Compartilhar link da sala
+        </button>
+        <button
           onClick={() => void copyLink()}
-          className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-[0.99]"
+          className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-paper/10 px-4 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-[0.99]"
         >
           <Icon name="share" size={16} />
           {copied ? 'Link copiado!' : 'Copiar link da sala'}

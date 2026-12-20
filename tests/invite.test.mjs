@@ -12,6 +12,7 @@ const social = read('src/lib/social.ts');
 const db = read('src/lib/db.ts');
 const userProfile = read('src/components/UserProfile.tsx');
 const planet = read('src/components/Planet.tsx');
+const nativeShell = read('src/lib/nativeShell.ts');
 
 // Escada 5/10/20/35/50/75/100 e recompensas reais do catálogo
 for (const goal of [5, 10, 20, 35, 50, 75, 100]) {
@@ -48,7 +49,11 @@ assert.match(social, /Já era permanente/, 'item permanente não vira item que v
 assert.match(lib, /\?convite=/, 'link personalizado com código');
 assert.match(app, /InviteLanding/, 'tela do link no App');
 assert.match(panel, /está te convidando para participar do Fallou/, 'banner com nome de quem convidou');
-assert.match(panel, /navigator\.share/, 'compartilhar nativo');
+// Compartilhar nativo mora em shareText (nativeShell.ts) desde o lote
+// "Fallou inteiro dentro do APK": o painel chama shareText e é lá que
+// navigator.share roda (folha do sistema no APK e no navegador).
+assert.match(panel, /shareText\(\{ title: 'Convite Fallou', text, url: link \}\)/, 'painel compartilha via shareText com url separada');
+assert.match(nativeShell, /navigator\.share\(\{ title: input\.title, text: input\.text, url: input\.url \}\)/, 'shareText chama navigator.share nativo');
 assert.match(eu, /eu-invite-earn-card/, 'botão Convide e Ganhe na aba Eu');
 assert.match(eu, /FallouStarBadge/, 'selo junto ao nome no Eu');
 assert.doesNotMatch(panel + lib, /épico|raro|lendário/i, 'sem raridade na UI');
@@ -61,8 +66,11 @@ assert.match(planet, /FallouStarIcon until=\{u\.starUntil\}/, 'medalhinha no Pla
 assert.match(lib, /conta nova\|só vale/, 'conta antiga limpa o código pendente');
 assert.match(lib, /retry: true/, 'sessão pendente tenta de novo sem assustar');
 assert.match(app, /!result\.ok && !result\.retry/, 'sem toast no retry silencioso');
-// Compartilhar sem link duplicado; cancelar não copia
+// Compartilhar sem link duplicado; cancelar não copia. O AbortError é
+// traduzido para 'cancelled' em shareText e o painel só cai para a
+// cópia quando o desfecho NÃO foi cancelamento.
 assert.doesNotMatch(panel, /cristais: \$\{link\}/, 'link não duplica no compartilhar');
-assert.match(panel, /AbortError/, 'cancelar compartilhar não copia');
+assert.match(nativeShell, /AbortError'\) return 'cancelled'/, 'cancelar a folha vira cancelled em shareText');
+assert.match(panel, /if \(outcome !== 'cancelled'\) await copyLink\(\)/, 'cancelar compartilhar não copia');
 
 console.log('invite: ok');

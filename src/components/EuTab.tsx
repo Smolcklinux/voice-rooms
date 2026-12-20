@@ -3,8 +3,8 @@ import { useToast } from '../lib/useToast';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
 import { levelFromXp } from '../lib/level';
-import { fetchMyRoom, syncProfile } from '../lib/roomsApi';
-import { listRoomOccupants, type RoomOccupant } from '../lib/db';
+import { fetchMyRoom, repairMyRoom, syncProfile } from '../lib/roomsApi';
+import { isSupabaseConfigured, listRoomOccupants, type RoomOccupant } from '../lib/db';
 import {
   loadAccessories,
   loadBlocked,
@@ -43,11 +43,12 @@ import {
 } from './EuPanels';
 import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
 import { useAdminPanelAccess } from '../lib/admin';
-import { findAccessory, isExpiringSoon, isTimedCategory } from '../lib/accessories';
+import { isExpiringSoon, isTimedCategory } from '../lib/accessories';
 import { CountryFlag } from './CountryFlag';
 import { PETS } from '../lib/personality';
 import { checkinStatus, exchangeRemainingCrystals } from '../lib/economy';
 import { fetchInviteProgress } from '../lib/invite';
+import { copyTextRobust, homeLink, roomLink, shareFallbackText, shareText } from '../lib/nativeShell';
 import { syncOwnedFromServer } from '../lib/walletServer';
 import { performCheckin } from '../lib/checkinAction';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
@@ -92,6 +93,7 @@ type Panel =
   | 'aristocracy'
   | 'family'
   | 'shop-pet'
+  | 'shop'
   | 'medals'
   | 'accessories'
   | 'pet-studio'
@@ -140,6 +142,7 @@ export default function EuTab({
   const [, showToast] = useToast();
   const [myRoom, setMyRoom] = useState<RoomInfo | null>(null);
   const [myRoomLoaded, setMyRoomLoaded] = useState(false);
+  const [roomRepairBusy, setRoomRepairBusy] = useState(false);
   const [roomOccupants, setRoomOccupants] = useState<RoomOccupant[] | null>(null);
   const [showEditRoom, setShowEditRoom] = useState(false);
   const [panel, setPanel] = useState<Panel>('none');
@@ -152,6 +155,14 @@ export default function EuTab({
   const openPanelFrom = (from: Panel, next: Panel) => {
     panelReturnRef.current = from;
     setPanel(next);
+  };
+  // Loja de acessórios com aba inicial certa (Gabriel 2026-12-18):
+  // Molduras/Entradas dos atalhos abrem a LOJA para comprar, na aba
+  // da categoria; Mochila continua sendo só itens possuídos.
+  const [shopTab, setShopTab] = useState('frame');
+  const openShop = (tab: string) => {
+    setShopTab(tab);
+    setPanel('shop');
   };
   const [feedback, setFeedback] = useState<FeedbackItem[]>(() => loadFeedback());
   const [feedbackText, setFeedbackText] = useState('');
@@ -351,16 +362,20 @@ export default function EuTab({
     }
   };
 
-  const inviteLink = myRoom
-    ? `https://voice-rooms-nine.vercel.app/?sala=${myRoom.code}`
-    : 'https://voice-rooms-nine.vercel.app/';
+  const inviteLink = myRoom ? roomLink(myRoom.code) : homeLink();
 
   const copyText = async (text: string, msg: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      showToast(msg, { kind: 'success' });
-    } catch {
-      showToast('Não consegui copiar.', { kind: 'error' });
+    if (await copyTextRobust(text)) showToast(msg, { kind: 'success' });
+    else showToast('Não consegui copiar.', { kind: 'error' });
+  };
+
+  const shareInvite = async () => {
+    const text = myRoom
+      ? `Entre na sala ${myRoom.name} no Fallou Chat Voice! ID da sala: ${myRoom.code}`
+      : 'Conheça o Fallou Chat Voice, salas de voz ao vivo!';
+    const outcome = await shareText({ title: 'Fallou Chat Voice', text, url: inviteLink });
+    if (outcome !== 'shared' && outcome !== 'cancelled') {
+      await copyText(shareFallbackText(text, inviteLink), 'Link copiado!');
     }
   };
 
@@ -368,39 +383,14 @@ export default function EuTab({
   const checkin = checkinStatus();
   const checkinDay = ((Math.max(1, checkin.claimedToday ? checkin.streak : checkin.streak + 1) - 1) % 7) + 1;
   const myPetName = PETS.find((pet) => pet.id === profile.petId)?.name;
-  const shelf = ([
-    { category: 'frame', label: 'Moldura vestida' },
-    { category: 'entry', label: 'Entrada ativa' },
-    { category: 'bubble', label: 'Bolha de chat' },
-    { category: 'pet', label: myPetName ? `No seu ${myPetName}` : 'No seu pet' },
-  ] as const).map(({ category, label }) => {
-    const id = category === 'pet'
-      ? (profile.petEquipped?.[0] ?? myAccessories.equipped['pet'])
-      : myAccessories.equipped[category];
-    const item = id ? findAccessory(category, id) : null;
-    const exp = id ? myAccessories.expires?.[`${category}:${id}`] : undefined;
-    const days = exp ? Math.ceil((exp - Date.now()) / 86_400_000) : null;
-    return {
-      category,
-      label,
-      name: item?.name ?? 'Nada equipado',
-      state: !item
-        ? 'equipar na mochila'
-        : days === null
-          ? 'permanente'
-          : days <= 0
-            ? 'vencido — renovar'
-            : `vence em ${days} ${days === 1 ? 'dia' : 'dias'}`,
-    };
-  });
 
   // Grade nomeada sem duplicar: Loja do Pet, Minha sala (com
   // ocupantes) e Família já têm cartão próprio abaixo — não repetem
   // aqui. Molduras/Mochila ficam como atalhos nomeados.
   const shortcuts: { label: string; icon: 'sparkles' | 'image' | 'play' | 'star' | 'shield' | 'gem' | 'heart' | 'medal' | 'calendar' | 'zap'; onClick: () => void; testId?: string }[] = [
     { label: 'Mochila', icon: 'sparkles', onClick: () => setPanel('accessories') },
-    { label: 'Molduras', icon: 'image', onClick: () => setPanel('accessories') },
-    { label: 'Entradas', icon: 'play', onClick: () => setPanel('accessories') },
+    { label: 'Molduras', icon: 'image', onClick: () => openShop('frame') },
+    { label: 'Entradas', icon: 'play', onClick: () => openShop('entry') },
     { label: 'Nível Social', icon: 'star', onClick: () => setPanel('wealth') },
     { label: 'SVIP', icon: 'shield', onClick: () => setPanel('svip') },
     { label: 'Aristocracia', icon: 'gem', onClick: () => setPanel('aristocracy') },
@@ -539,11 +529,13 @@ export default function EuTab({
         </section>
 
 
-        {/* Prateleira + atalhos (moldura/mochila) logo depois da Loja
-            do Pet, visíveis sem rolar até embaixo — Gabriel 2026-12-17.
-            Equipados reais, com prazo quando há. */}
+        {/* Atalhos nomeados, incluindo SVIP/Aristocracia/CP/Nível Social.
+            Molduras/Entradas abrem a loja para comprar; Mochila abre os
+            itens possuídos para equipar/renovar (Gabriel 2026-12-18).
+            O aviso de vencimento que vivia na antiga prateleira fica
+            aqui, no título, sem seção nova. */}
         <div className="mt-4 flex items-center justify-between gap-3">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-faint">Prateleira do pet</h2>
+          <h2 className="em-secao !mt-0">Atalhos</h2>
           <button
             onClick={() => setPanel('accessories')}
             data-testid="eu-backpack-card"
@@ -552,28 +544,6 @@ export default function EuTab({
             ver mochila ({backpackCount}{expiringCount > 0 ? ` · ${expiringCount} vencendo` : ''}) ›
           </button>
         </div>
-        <div className="grid grid-cols-4 gap-2">
-          {shelf.map((slot) => (
-            <button
-              key={slot.category}
-              onClick={() => setPanel(slot.category === 'pet' ? 'pet-studio' : 'accessories')}
-              className="em-card min-h-11 p-2.5 text-left active:scale-[0.98]"
-            >
-              {slot.category === 'pet' ? (
-                <span className="flex h-11 items-center justify-center"><Pet size={44} /></span>
-              ) : (
-                <span className="flex h-11 w-11 items-center justify-center rounded-full bg-brand/15 text-mist">
-                  <Icon name={slot.category === 'frame' ? 'image' : slot.category === 'entry' ? 'play' : 'chat'} size={20} />
-                </span>
-              )}
-              <span className="mt-1.5 block break-words text-xs font-semibold leading-tight text-paper">{slot.name}</span>
-              <span className="mt-0.5 block text-[11px] leading-tight text-faint/90">{slot.label} · {slot.state}</span>
-            </button>
-          ))}
-        </div>
-
-        {/* Atalhos nomeados, incluindo SVIP/Aristocracia/CP/Nível Social. */}
-        <h2 className="em-secao">Atalhos</h2>
         <div className="em-card mt-2 grid grid-cols-4 gap-2 p-3">
           {shortcuts.map((shortcut) => (
             <button
@@ -626,7 +596,15 @@ export default function EuTab({
               </p>
               <p className="mt-1 truncate text-sm text-faint/80">
                 {myRoom.name} • ID {myRoom.code}
+                {myRoom.legacyCode ? ` · código antigo ${myRoom.legacyCode}` : ''}
               </p>
+              {!myRoom.dbId && isSupabaseConfigured() && (
+                <p className="mt-2 rounded-xl bg-amber-400/10 px-3 py-2 text-xs leading-relaxed text-amber-100 ring-1 ring-amber-300/20">
+                  Esta sala está só neste aparelho e ainda não existe no
+                  servidor — entrar direto quebraria na voz. Toque em
+                  Reparar sala para gravá-la na nuvem primeiro.
+                </p>
+              )}
               <div data-testid="eu-room-occupants" className="mt-3">
                 {roomOccupants === null ? (
                   <p className="text-sm text-faint/90">
@@ -659,12 +637,35 @@ export default function EuTab({
                 )}
               </div>
               <div className="mt-3 flex gap-2">
-                <button
-                  onClick={() => onJoinRoom(myRoom, true)}
-                  className="min-h-11 flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
-                >
-                  Entrar na sala
-                </button>
+                {!myRoom.dbId && isSupabaseConfigured() ? (
+                  <button
+                    disabled={roomRepairBusy}
+                    onClick={async () => {
+                      setRoomRepairBusy(true);
+                      try {
+                        const repaired = await repairMyRoom(profile.uid);
+                        if (repaired) {
+                          setMyRoom(repaired);
+                          showToast(`Sala reparada na nuvem — ID ${repaired.code}. Agora pode entrar.`, { kind: 'success' });
+                        } else {
+                          showToast('Não consegui reparar a sala agora. Confira a internet e o vínculo da conta; se continuar, resete o ID no painel.', { kind: 'error' });
+                        }
+                      } finally {
+                        setRoomRepairBusy(false);
+                      }
+                    }}
+                    className="min-h-11 flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95 disabled:opacity-50"
+                  >
+                    {roomRepairBusy ? 'Reparando…' : 'Reparar sala'}
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => onJoinRoom(myRoom, true)}
+                    className="min-h-11 flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                  >
+                    Entrar na sala
+                  </button>
+                )}
                 <button
                   onClick={() => setShowEditRoom(true)}
                   className="flex min-h-11 flex-1 items-center justify-center gap-2 rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
@@ -1102,8 +1103,14 @@ export default function EuTab({
               <p className="break-all text-sm font-semibold text-paper">{inviteLink}</p>
             </div>
             <button
-              onClick={() => void copyText(inviteLink, 'Link copiado!')}
+              onClick={() => void shareInvite()}
               className="mt-3 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+            >
+              Compartilhar convite
+            </button>
+            <button
+              onClick={() => void copyText(inviteLink, 'Link copiado!')}
+              className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-medium text-paper active:scale-95"
             >
               Copiar link do convite
             </button>
@@ -1304,8 +1311,13 @@ export default function EuTab({
         <AristocracyPanel profile={profile} onClose={closePanel} />
       )}
       {panel === 'family' && <FamilyPanel profile={profile} onClose={closePanel} />}
-      {panel === 'shop-pet' && (
-        <ShopPanel initialTab="pet" profile={profile} onClose={() => { setPanel('none'); setRefreshTick((t) => t + 1); }} />
+      {(panel === 'shop-pet' || panel === 'shop') && (
+        <ShopPanel
+          initialTab={panel === 'shop-pet' ? 'pet' : shopTab}
+          profile={profile}
+          onClose={() => { closePanel(); setRefreshTick((t) => t + 1); }}
+          onOpenWallet={() => openPanelFrom(panel, 'wallet')}
+        />
       )}
       {panel === 'medals' && <MedalsPanel profile={profile} onClose={closePanel} />}
       {panel === 'invite-earn' && (
@@ -1324,7 +1336,7 @@ export default function EuTab({
         <AccessoriesPanel
           profile={profile}
           onClose={() => { closePanel(); setRefreshTick((t) => t + 1); }}
-          onOpenShop={() => openPanelFrom('accessories', 'shop-pet')}
+          onOpenShop={(tab) => { setShopTab(tab ?? 'frame'); openPanelFrom('accessories', 'shop'); }}
         />
       )}
       {panel === 'avatar' && (

@@ -9,6 +9,7 @@ import { Icon } from './icons';
 import { KebabMenu } from './KebabMenu';
 import ReportSheet from './ReportSheet';
 import { isAppOwner } from '../lib/staff';
+import { copyTextRobust, profileLink, shareFallbackText, shareText } from '../lib/nativeShell';
 
 type View = 'menu' | 'nickname' | 'block-confirm' | 'report';
 
@@ -159,18 +160,15 @@ export default function ProfileMenu({
   };
 
   const shareProfile = async () => {
-    const text = `Conheça ${contact.name} no Fallou Chat Voice! UID: ${contact.uid} — https://voice-rooms-nine.vercel.app`;
-    try {
-      if (navigator.share) {
-        await navigator.share({ title: 'Fallou Chat Voice', text });
-        return;
-      }
-      throw new Error('sem share');
-    } catch (e) {
-      if (e instanceof DOMException && e.name === 'AbortError') return;
-      const ok = await copyText(text);
-      showNotice(ok ? 'Perfil copiado' : 'Não consegui copiar — tente de novo');
-    }
+    // Link https do host com ?perfil=UID: no APK o App Link volta
+    // para dentro do aplicativo e o App abre este perfil; sem o
+    // aplicativo, abre o Fallou no navegador no mesmo perfil.
+    const text = `Conheça ${contact.name} no Fallou Chat Voice! UID: ${contact.uid}`;
+    const url = profileLink(contact.uid);
+    const outcome = await shareText({ title: 'Fallou Chat Voice', text, url });
+    if (outcome === 'shared' || outcome === 'cancelled') return;
+    const ok = await copyTextRobust(shareFallbackText(text, url));
+    showNotice(ok ? 'Perfil copiado' : 'Não consegui copiar — tente de novo');
   };
 
   const copyUid = async () => {

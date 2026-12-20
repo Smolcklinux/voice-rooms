@@ -18,6 +18,7 @@ import {
   type InviterInfo,
 } from '../lib/invite';
 import { AvatarBadge, Icon } from './icons';
+import { copyTextRobust, isFallouAndroid, shareText } from '../lib/nativeShell';
 import Pet from './Pet';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 
@@ -162,10 +163,9 @@ export default function InvitePanel({
       say('Seu link ainda não carregou. Feche e abra de novo para tentar.', 'warning');
       return;
     }
-    try {
-      await navigator.clipboard.writeText(link);
+    if (await copyTextRobust(link)) {
       say('Link de convite copiado. Cole onde quiser e mande para os amigos.', 'success');
-    } catch {
+    } else {
       say('Não consegui copiar automaticamente. Segure o link acima para copiar.', 'warning');
     }
   };
@@ -178,17 +178,20 @@ export default function InvitePanel({
     // Sem o link dentro do texto: o campo url já leva o link (senão ele
     // aparecia duplicado no WhatsApp e afins).
     const text = `${profile.name} está te convidando para participar do Fallou. Entre com o link e ganhe ${INVITE_CRYSTALS.toLocaleString('pt-BR')} cristais.`;
-    if (!navigator.share) {
-      await copyLink();
+    const outcome = await shareText({ title: 'Convite Fallou', text, url: link });
+    if (outcome === 'shared') {
+      // No APK a folha do sistema abre e a página não sabe se a
+      // pessoa enviou ou cancelou lá dentro — texto honesto.
+      say(
+        isFallouAndroid()
+          ? 'Escolha onde mandar o convite. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.'
+          : 'Convite compartilhado. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.',
+        'success',
+      );
       return;
     }
-    try {
-      await navigator.share({ title: 'Convite Fallou', text, url: link });
-      say('Convite compartilhado. Quando a pessoa criar a conta pelo link, ela ganha 1.000 cristais e você avança nos baús.', 'success');
-    } catch (err) {
-      // Cancelar a folha de compartilhar não é erro nem copia nada.
-      if ((err as { name?: string })?.name !== 'AbortError') await copyLink();
-    }
+    // Cancelar a folha de compartilhar não é erro nem copia nada.
+    if (outcome !== 'cancelled') await copyLink();
   };
 
   const openChest = async (n: number) => {

@@ -37,8 +37,8 @@ async function fetchCloudData(uid: string): Promise<Record<string, unknown>> {
     { label: 'presentesEnviados', table: 'gifts_log', columns: '*', filters: [['from_uid', String(n)]] },
     { label: 'presentesRecebidos', table: 'gifts_log', columns: '*', filters: [['to_uid', String(n)]] },
     { label: 'momentos', table: 'moments_posts', columns: '*', filters: [['uid', String(n)]] },
-    { label: 'comentariosMomento', table: 'moment_comments', columns: 'id,post_id,uid,display_name,body,created_at', filters: [['uid', String(n)]] },
-    { label: 'curtidasMomento', table: 'moment_likes', columns: 'post_id,uid,created_at', filters: [['uid', String(n)]] },
+    { label: 'comentariosMomento', table: 'moment_comments', columns: '*', filters: [['uid', String(n)]] },
+    { label: 'curtidasMomento', table: 'moment_likes', columns: '*', filters: [['uid', String(n)]] },
     { label: 'seguindo', table: 'follows', columns: '*', filters: [['follower_uid', String(n)]] },
     { label: 'seguidores', table: 'follows', columns: '*', filters: [['following_uid', String(n)]] },
     { label: 'bloqueados', table: 'blocked_users', columns: '*', filters: [['blocker_uid', String(n)]] },
@@ -65,23 +65,10 @@ async function fetchCloudData(uid: string): Promise<Record<string, unknown>> {
     }),
   );
   // DMs enviadas e recebidas (duas buscas, sem misturar com terceiros).
-  // Colunas explícitas: grants por coluna da 089 (select * quebraria
-  // com kind/megaphone_key fora do grant do cliente).
-  // Canal Fallou Oficial (enxerto B): o recebido já vem em
-  // mensagensPrivadasRecebidas (to_uid = eu, from_uid = 0) e ganha
-  // campo próprio filtrado dessas linhas; o enviado pelo UID 1
-  // (from_uid = 0, não 1) entra em canalFallouOficialEnviado — a RLS
-  // da 089 só devolve essas linhas ao próprio UID 1 verificado, e
-  // para qualquer outro usuário a busca nem é feita. Nada de oficial
-  // alheio: pós-089 o servidor só entrega participante + UID 1.
   try {
-    const dmColumns = 'id,from_uid,to_uid,text,audio_url,audio_duration,created_at,read_at';
-    const [sent, received, officialSent] = await Promise.all([
-      sb.from('direct_messages').select(dmColumns).eq('from_uid', n).limit(1000),
-      sb.from('direct_messages').select(dmColumns).eq('to_uid', n).limit(1000),
-      n === 1
-        ? sb.from('direct_messages').select(dmColumns).eq('from_uid', 0).limit(1000)
-        : Promise.resolve(null),
+    const [sent, received] = await Promise.all([
+      sb.from('direct_messages').select('*').eq('from_uid', n).limit(1000),
+      sb.from('direct_messages').select('*').eq('to_uid', n).limit(1000),
     ]);
     out.mensagensPrivadasEnviadas = sent.error
       ? { indisponivel: true, motivo: sent.error.message }
@@ -89,16 +76,6 @@ async function fetchCloudData(uid: string): Promise<Record<string, unknown>> {
     out.mensagensPrivadasRecebidas = received.error
       ? { indisponivel: true, motivo: received.error.message }
       : (received.data ?? []);
-    out.canalFallouOficialRecebido = received.error
-      ? { indisponivel: true, motivo: received.error.message }
-      : (received.data ?? []).filter(
-          (row) => (row as { from_uid?: unknown }).from_uid === 0,
-        );
-    if (officialSent) {
-      out.canalFallouOficialEnviado = officialSent.error
-        ? { indisponivel: true, motivo: officialSent.error.message }
-        : (officialSent.data ?? []);
-    }
   } catch {
     out.mensagensPrivadas = { indisponivel: true, motivo: 'Falha ao buscar na nuvem.' };
   }
@@ -171,14 +148,20 @@ export async function buildMyDataExport(uid: string): Promise<Record<string, unk
   };
 }
 
-/** Baixa o JSON dos próprios dados (meus-dados-fallou-<uid>.json). */
+/**
+ * Baixa o JSON dos próprios dados (meus-dados-fallou-<uid>.json).
+ * No navegador é o download normal; dentro do APK a casca intercepta
+ * o clique no link blob (a[download]) e salva em Downloads sem sair
+ * do aplicativo — por isso o link precisa estar no documento e o
+ * clique ser de verdade, nunca abrir o blob em outra janela.
+ */
 export async function downloadMyData(uid: string): Promise<void> {
   const data = await buildMyDataExport(uid);
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `meus-dados-fallou-${uid}.json`;
+  a.download = `meus-dados-fallou-${uid.replace(/[^0-9]/g, '') || 'conta'}.json`;
   document.body.appendChild(a);
   a.click();
   a.remove();
