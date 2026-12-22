@@ -151,8 +151,8 @@ export class PeerJSEngine implements MediaEngine {
     this.engine.leaveStage();
   }
 
-  setMic(on: boolean): void {
-    this.engine.setMic(on);
+  async setMic(on: boolean): Promise<boolean> {
+    return this.engine.setMic(on);
   }
 
   hostMute(peerId: string): void {

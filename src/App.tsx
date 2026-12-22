@@ -64,6 +64,7 @@ import { syncWalletFromServer } from './lib/walletServer';
 // esse peso (otimização do bundle, fatia B).
 const RoomView = lazy(() => import('./components/RoomView'));
 import BottomNav from './components/BottomNav';
+import ErrorBoundary from './components/ErrorBoundary';
 import { BACK_PRIORITY, useBackClose } from './lib/useBackClose';
 import { toast } from './lib/toast';
 import { appBackStack } from './lib/backStack';
@@ -1241,8 +1242,13 @@ export default function App() {
   useBackClose(
     welcomeChestOpen && !!profile?.petId,
     () => {
-      if (profile) closeWelcomeChest(profile.uid);
+      // Voltar do celular só ESCONDE o baú: a recompensa continua
+      // guardada e ele reaparece na próxima entrada (estado 'seen'
+      // intacto). Dispensar para sempre é só o "Fechar sem resgatar"
+      // confirmado em dois passos dentro do próprio baú — antes, um
+      // voltar distraído custava os 1.000 cristais + moldura.
       setWelcomeChestOpen(false);
+      toast.info('Seu baú de boas-vindas ficou guardado e reaparece na próxima entrada.');
     },
     BACK_PRIORITY.modal,
     'bau-boas-vindas',
@@ -1376,6 +1382,7 @@ export default function App() {
   if (view.kind === 'room') {
     return (
       <>
+        <ErrorBoundary label="a sala" fullScreen>
         <Suspense
           fallback={
             <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-ink">
@@ -1398,6 +1405,7 @@ export default function App() {
             onJoinRoom={joinRoom}
           />
         </Suspense>
+        </ErrorBoundary>
           <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
       <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
       {passwordRoom && (
@@ -1448,6 +1456,7 @@ export default function App() {
           hidden={tab !== 'planeta'}
           aria-hidden={tab !== 'planeta'}
         >
+        <ErrorBoundary label="o Planeta">
         <Suspense fallback={<TabFallback />}>
           <Planet
             profile={profile}
@@ -1462,6 +1471,7 @@ export default function App() {
             }}
           />
         </Suspense>
+        </ErrorBoundary>
         </div>
       )}
       {visitedTabs.includes('festa') && (
@@ -1470,6 +1480,7 @@ export default function App() {
           hidden={tab !== 'festa'}
           aria-hidden={tab !== 'festa'}
         >
+        <ErrorBoundary label="a Festa">
         <Suspense fallback={<TabFallback />}>
         <Festa
           key={festaTab}
@@ -1482,6 +1493,7 @@ export default function App() {
           onLogout={logout}
         />
         </Suspense>
+        </ErrorBoundary>
         </div>
       )}
       {visitedTabs.includes('momento') && (
@@ -1490,9 +1502,11 @@ export default function App() {
           hidden={tab !== 'momento'}
           aria-hidden={tab !== 'momento'}
         >
+        <ErrorBoundary label="os Momentos">
         <Suspense fallback={<TabFallback />}>
           <Momento profile={profile} onJoinRoom={(room) => joinRoom(room, room.hostUid === profile.uid)} />
         </Suspense>
+        </ErrorBoundary>
         </div>
       )}
       {visitedTabs.includes('mensagem') && (
@@ -1501,6 +1515,7 @@ export default function App() {
           hidden={tab !== 'mensagem'}
           aria-hidden={tab !== 'mensagem'}
         >
+        <ErrorBoundary label="as Mensagens">
         <Suspense fallback={<TabFallback />}>
         <Mensagem
           profile={profile}
@@ -1509,6 +1524,7 @@ export default function App() {
           onDmOpened={() => setPendingDmUid(null)}
         />
         </Suspense>
+        </ErrorBoundary>
         </div>
       )}
       {visitedTabs.includes('eu') && (
@@ -1517,6 +1533,7 @@ export default function App() {
           hidden={tab !== 'eu'}
           aria-hidden={tab !== 'eu'}
         >
+        <ErrorBoundary label="o Eu">
         <Suspense fallback={<TabFallback />}>
         <EuTab
           profile={profile}
@@ -1532,6 +1549,7 @@ export default function App() {
           }}
         />
         </Suspense>
+        </ErrorBoundary>
         </div>
       )}
       {dmToast && (

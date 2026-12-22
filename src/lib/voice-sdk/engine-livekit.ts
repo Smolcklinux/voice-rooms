@@ -9,6 +9,7 @@ import { canModerateRoom, canModerateTarget, type RoomAuthority } from '../roomM
 import { isAppOwner, OWNER_UID } from '../staff';
 import { GiftComboAggregator, GiftWireGuard, isValidUid, safeColor, safeDisplayName, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
 import { sanitizeFrameForUid, sanitizeRemoteFrameForUid } from '../accessories';
+import { verifyGiftEventOnServer } from '../serverRpc';
 import type { LeaderboardEntry, PeerState } from '../voice';
 import { fetchLiveKitToken, requestStagePermission } from './tokens';
 import type { TokenFailureReason } from './tokens';
@@ -136,6 +137,9 @@ export class LiveKitEngine implements MediaEngine {
 
   /** Motivo da última falha ao buscar o token (para o SDK decidir o aviso). */
   lastTokenReason: TokenFailureReason | null = null;
+  /** Código estável e motivo do servidor da última falha de token. */
+  lastTokenCode: string | null = null;
+  lastTokenDetail: string | null = null;
 
   private chat: ChatMessage[] = [];
   private giftTotals = new Map<string, LeaderboardEntry>();
@@ -206,9 +210,13 @@ export class LiveKitEngine implements MediaEngine {
     const res = await fetchLiveKitToken(this.roomCode, this.profile);
     if (!res.ok || !res.token) {
       this.lastTokenReason = res.reason ?? 'error';
+      this.lastTokenCode = res.code ?? null;
+      this.lastTokenDetail = res.detail ?? null;
       throw new Error(`livekit-token:${this.lastTokenReason}`);
     }
     this.lastTokenReason = null;
+    this.lastTokenCode = null;
+    this.lastTokenDetail = null;
     if (this.destroyed) throw new Error('livekit-aborted');
     const room = new Room({ adaptiveStream: true, dynacast: true });
     this.room = room;
@@ -376,21 +384,40 @@ export class LiveKitEngine implements MediaEngine {
     return room.localParticipant.getTrackPublication(Track.Source.Microphone) !== undefined;
   }
 
-  setMic(on: boolean): void {
+  private micIntent = 0;
+
+  /**
+   * Liga/desliga o mic e devolve o resultado REAL: se o
+   * setMicrophoneEnabled rejeitar (permissão, aparelho, rede), o
+   * snapshot reemite o estado verdadeiro da track e o retorno é
+   * false — quem chamou reverte o ícone otimista em vez de mostrar
+   * mic ligado com a voz desligada (ou o contrário).
+   */
+  async setMic(on: boolean): Promise<boolean> {
     const room = this.room;
-    if (!room) return;
+    if (!room) return false;
+    const wanted = on;
     if (on && this.forceMuted) on = false;
-    void room.localParticipant
-      .setMicrophoneEnabled(on)
-      .then(() => {
-        if (!this.destroyed) this.emit();
-      })
-      .catch((e) => {
-        console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
-        if (!this.destroyed) {
-          this.pushSystem('Não consegui mudar o microfone agora. Toque de novo para tentar outra vez.');
-        }
-      });
+    const intent = ++this.micIntent;
+    try {
+      await room.localParticipant.setMicrophoneEnabled(on);
+    } catch (e) {
+      console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
+      if (!this.destroyed) {
+        // Estado real de volta para a tela antes do aviso.
+        this.emit();
+        this.pushSystem('Não consegui mudar o microfone agora. Toque de novo para tentar outra vez.');
+      }
+      return false;
+    }
+    if (this.destroyed) return false;
+    this.emit();
+    // Toque mais novo já mandou outro estado: este resultado não
+    // pode reverter o ícone do toque seguinte.
+    if (intent !== this.micIntent) return false;
+    const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
+    const realOn = !!pub && !pub.isMuted;
+    return realOn === on && on === wanted;
   }
 
   // ---------- ações do host ----------
@@ -683,20 +710,37 @@ export class LiveKitEngine implements MediaEngine {
         // num evento somado; replay/abuso caem no GiftWireGuard.
         const decision = this.giftGuard.accept(clean.id, sender.identity, Date.now(), clean.serverEventId);
         if (decision.action === 'duplicate' || decision.action === 'drop') break;
-        if (decision.action === 'aggregate') {
-          this.applyGift(clean, false);
-          this.giftAggregator.add(clean);
-          if (this.giftFlushTimer === null) {
-            this.giftFlushTimer = setTimeout(() => {
-              this.giftFlushTimer = null;
-              for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
-              this.emit();
-            }, 800);
+        // Mesmo portão do PeerJS (065, V19): cena/PK/total só com
+        // evento que o servidor confirma (gift_event_verify). Sem
+        // prova, presente forjado no canal de dados do LiveKit não
+        // toca cena, não pontua no PK e não entra no total. Servidor
+        // antigo sem a RPC devolve 'legacy' e o fluxo atual continua.
+        const targetUid = target ? this.metaFromParticipant(target).uid : '';
+        void verifyGiftEventOnServer(clean.serverEventId, {
+          fromUid: senderUid,
+          toUid: targetUid,
+          giftId: clean.giftId,
+          amount: clean.price * (clean.qty ?? 1),
+          // Prova de outra sala não toca cena/PK aqui; sala
+          // privada devolve room_code null e continua valendo.
+          roomCode: this.roomCode,
+        }).then((verdict) => {
+          if (verdict === 'unproven' || this.destroyed) return;
+          if (decision.action === 'aggregate') {
+            this.applyGift(clean, false);
+            this.giftAggregator.add(clean);
+            if (this.giftFlushTimer === null) {
+              this.giftFlushTimer = setTimeout(() => {
+                this.giftFlushTimer = null;
+                for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
+                this.emit();
+              }, 800);
+            }
+            return;
           }
-          break;
-        }
-        this.applyGift(clean);
-        this.cb.onGift(clean);
+          this.applyGift(clean);
+          this.cb.onGift(clean);
+        });
         break;
       }
       case 'reaction': {

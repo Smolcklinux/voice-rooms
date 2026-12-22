@@ -84,7 +84,7 @@ assert.match(db, /callServerRpc[\s\S]*'room_gift_totals_public'/);
 const fetchByCode = roomsApi.slice(roomsApi.indexOf('export async function fetchRoomByCode'));
 assert.ok(
   fetchByCode.indexOf("result.status === 'not-found'") <
-    fetchByCode.indexOf("fetch(`/api/rooms?code="),
+    fetchByCode.indexOf("authedApiFetch(`/api/rooms?code="),
   'not-found retorna antes do fallback API/local',
 );
 assert.match(fetchByCode, /if \(result\.status === 'not-found'\) return null;/);

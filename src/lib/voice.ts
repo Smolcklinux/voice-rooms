@@ -1235,17 +1235,21 @@ export class VoiceEngine {
     return true;
   }
 
-  setMic(on: boolean, fromHost = false): void {
+  /** Devolve se o estado pedido vale de verdade (track presente e
+   * sem mute forçado): a tela reverte o ícone quando é false. */
+  setMic(on: boolean, fromHost = false): boolean {
+    const wanted = on;
     if (on && this.forceMuted) on = false;
     const track = this.localStream?.getAudioTracks()[0];
+    if (on && (!track || track.readyState !== 'live')) on = false;
     if (track) track.enabled = on;
     const self = this.peers.get(this.selfId);
-    if (self) {
-      self.meta.micOn = on;
-      this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: on });
-      if (fromHost) this.pushSystem('O host te mutou');
-      this.emit();
-    }
+    if (!self) return false;
+    self.meta.micOn = on;
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: on });
+    if (fromHost) this.pushSystem('O host te mutou');
+    this.emit();
+    return on === wanted;
   }
 
   hostMute(targetId: string): void {

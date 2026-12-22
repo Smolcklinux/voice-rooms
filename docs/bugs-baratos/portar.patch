@@ -1,0 +1,654 @@
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -62,6 +62,7 @@
+ // esse peso (otimização do bundle, fatia B).
+ const RoomView = lazy(() => import('./components/RoomView'));
+ import BottomNav from './components/BottomNav';
++import ErrorBoundary from './components/ErrorBoundary';
+ import { BACK_PRIORITY, useBackClose } from './lib/useBackClose';
+ import { toast } from './lib/toast';
+ import { appBackStack } from './lib/backStack';
+@@ -1157,8 +1158,13 @@
+   useBackClose(
+     welcomeChestOpen && !!profile?.petId,
+     () => {
+-      if (profile) closeWelcomeChest(profile.uid);
++      // Voltar do celular só ESCONDE o baú: a recompensa continua
++      // guardada e ele reaparece na próxima entrada (estado 'seen'
++      // intacto). Dispensar para sempre é só o "Fechar sem resgatar"
++      // confirmado em dois passos dentro do próprio baú — antes, um
++      // voltar distraído custava os 1.000 cristais + moldura.
+       setWelcomeChestOpen(false);
++      toast.info('Seu baú de boas-vindas ficou guardado e reaparece na próxima entrada.');
+     },
+     BACK_PRIORITY.modal,
+     'bau-boas-vindas',
+@@ -1288,6 +1294,7 @@
+   if (view.kind === 'room') {
+     return (
+       <>
++        <ErrorBoundary label="a sala" fullScreen>
+         <Suspense
+           fallback={
+             <div className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-ink">
+@@ -1310,6 +1317,7 @@
+             onJoinRoom={joinRoom}
+           />
+         </Suspense>
++        </ErrorBoundary>
+           <GiftAnnounceBalloon onOpenRoom={openAnnouncedRoom} />
+       <GlobalAnnouncementBubble key={profile.uid} uid={profile.uid} />
+       {passwordRoom && (
+@@ -1360,6 +1368,7 @@
+           hidden={tab !== 'planeta'}
+           aria-hidden={tab !== 'planeta'}
+         >
++        <ErrorBoundary label="o Planeta">
+         <Suspense fallback={<TabFallback />}>
+           <Planet
+             profile={profile}
+@@ -1374,6 +1383,7 @@
+             }}
+           />
+         </Suspense>
++        </ErrorBoundary>
+         </div>
+       )}
+       {visitedTabs.includes('festa') && (
+@@ -1382,6 +1392,7 @@
+           hidden={tab !== 'festa'}
+           aria-hidden={tab !== 'festa'}
+         >
++        <ErrorBoundary label="a Festa">
+         <Suspense fallback={<TabFallback />}>
+         <Festa
+           key={festaTab}
+@@ -1394,6 +1405,7 @@
+           onLogout={logout}
+         />
+         </Suspense>
++        </ErrorBoundary>
+         </div>
+       )}
+       {visitedTabs.includes('momento') && (
+@@ -1402,9 +1414,11 @@
+           hidden={tab !== 'momento'}
+           aria-hidden={tab !== 'momento'}
+         >
++        <ErrorBoundary label="os Momentos">
+         <Suspense fallback={<TabFallback />}>
+           <Momento profile={profile} onJoinRoom={(room) => joinRoom(room, room.hostUid === profile.uid)} />
+         </Suspense>
++        </ErrorBoundary>
+         </div>
+       )}
+       {visitedTabs.includes('mensagem') && (
+@@ -1413,6 +1427,7 @@
+           hidden={tab !== 'mensagem'}
+           aria-hidden={tab !== 'mensagem'}
+         >
++        <ErrorBoundary label="as Mensagens">
+         <Suspense fallback={<TabFallback />}>
+         <Mensagem
+           profile={profile}
+@@ -1421,6 +1436,7 @@
+           onDmOpened={() => setPendingDmUid(null)}
+         />
+         </Suspense>
++        </ErrorBoundary>
+         </div>
+       )}
+       {visitedTabs.includes('eu') && (
+@@ -1429,6 +1445,7 @@
+           hidden={tab !== 'eu'}
+           aria-hidden={tab !== 'eu'}
+         >
++        <ErrorBoundary label="o Eu">
+         <Suspense fallback={<TabFallback />}>
+         <EuTab
+           profile={profile}
+@@ -1444,6 +1461,7 @@
+           }}
+         />
+         </Suspense>
++        </ErrorBoundary>
+         </div>
+       )}
+       {dmToast && (
+--- a/src/components/RoomView.tsx
++++ b/src/components/RoomView.tsx
+@@ -28,7 +28,7 @@
+ import type { PeerState } from '../lib/voice';
+ import { createVoiceSdk } from '../lib/voice-sdk';
+ import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
+-import { fetchRoomByCode, reportGift } from '../lib/roomsApi';
++import { fetchRoomByCode } from '../lib/roomsApi';
+ import { withTimeout } from '../lib/withTimeout';
+ import { useToast } from '../lib/useToast';
+ import * as db from '../lib/db';
+@@ -447,6 +447,9 @@
+   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
+   // o usuário sobe no palco. Sala só de voz — não há câmera.
+   const [micOn, setMicOn] = useState(false);
++  // Sequência do toque no mic: rejeição de um toque antigo não
++  // reverte o ícone de um toque mais novo.
++  const micToggleSeqRef = useRef(0);
+   const [tab, setTab] = useState<Tab>('chat');
+   const [chatText, setChatText] = useState('');
+   const [giftTarget, setGiftTarget] = useState<string | null>(null);
+@@ -3485,9 +3488,24 @@
+       showToast('Você foi mutado. Só o dono ou admin da sala pode te desmutar.', { kind: 'warning' });
+       return;
+     }
++    const prev = micOn;
+     const next = !micOn;
++    const seq = ++micToggleSeqRef.current;
++    // Otimista para responder na hora, mas o ícone NÃO mente: se o
++    // motor recusar (permissão/aparelho/rede), volta ao estado real
++    // e a pessoa é avisada — antes ficava "ligado" sem voz.
+     setMicOn(next);
+-    engineRef.current?.setMic(next);
++    void (async () => {
++      const ok = await engineRef.current?.setMic(next).catch(() => false);
++      if (ok || seq !== micToggleSeqRef.current) return;
++      setMicOn(prev);
++      showToast(
++        next
++          ? 'Não consegui ligar seu microfone. Ele continua desligado — confira a permissão e toque de novo.'
++          : 'Não consegui desligar seu microfone. Ele continua ligado — toque de novo.',
++        { kind: 'error' },
++      );
++    })();
+   };
+ 
+ 
+@@ -3797,13 +3815,6 @@
+           (recipients.length === 1 ? serverProof?.eventId : undefined),
+       };
+       engine.sendGift(event);
+-      void reportGift({
+-        roomCode: room.code,
+-        giftId: gift.id,
+-        fromName: profile.name,
+-        toName: recipient.meta.name,
+-        price: gift.price * count,
+-      });
+     }
+     // Balão flutuante global: só no envio inicial, nunca a cada toque do
+     // combo (sem spam). Um anúncio por envio, alvo principal.
+@@ -4800,14 +4811,12 @@
+                     <div className="mt-3 flex gap-2">
+                       <button
+                         onClick={async () => {
+-                          const ok = await seatAction(
++                          await seatAction(
+                             engineRef.current?.acceptSeatInvite(inv.id),
+                             'Você subiu no palco!',
+                             'Não foi possível subir no palco. Tente de novo.',
+                           );
+-                          if (ok) {
+-                            setMicOn(!mutedRef.current.includes(profile.uid) || isAppOwner(profile.uid));
+-                          }
++                          // Sem chute otimista: snapshot selfMeta.micOn sincroniza com motor.
+                         }}
+                         className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                       >
+--- a/src/lib/roomsApi.ts
++++ b/src/lib/roomsApi.ts
+@@ -3,6 +3,33 @@
+ import { loadMyRoom, saveMyRoom } from './profile';
+ import * as db from './db';
+ import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
++import { getSupabase } from './supabase';
++import { fetchWithTimeout, withTimeout } from './withTimeout';
++
++/**
++ * Chamada autenticada às rotas /api (rooms): o servidor exige sessão
++ * (Authorization: Bearer, nunca query string) e responde 401 sem ela
++ * — chamar sem token era rota morta, e sem timeout a lista de salas
++ * podia ficar pendurada numa rede ruim. Sem sessão, nem dispara:
++ * devolve null e quem chamou segue pelo caminho local.
++ */
++async function authedApiFetch(path: string): Promise<Response | null> {
++  const sb = getSupabase();
++  if (!sb) return null;
++  let token: string | undefined;
++  try {
++    const { data } = await withTimeout(sb.auth.getSession(), 5000);
++    token = data.session?.access_token ?? undefined;
++  } catch {
++    return null;
++  }
++  if (!token) return null;
++  return fetchWithTimeout(
++    path,
++    { headers: { Authorization: `Bearer ${token}` } },
++    8000,
++  );
++}
+ 
+ /** Salas antigas sem idioma/vibe ganham os valores padrão. */
+ export function normalizeRoom(r: RoomInfo): RoomInfo {
+@@ -49,8 +76,8 @@
+     // Supabase falhou — cai para o caminho antigo.
+   }
+   try {
+-    const res = await fetch('/api/rooms');
+-    if (!res.ok) throw new Error('api ' + res.status);
++    const res = await authedApiFetch('/api/rooms');
++    if (!res || !res.ok) throw new Error('api ' + (res?.status ?? 'sem sessão'));
+     const data = (await res.json()) as { rooms: RoomInfo[] };
+     const apiRooms = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom);
+     const seen = new Set(apiRooms.map((r) => r.code));
+@@ -77,8 +104,8 @@
+   // Fallback sem Supabase: busca por código exato (sala privada não
+   // aparece na lista geral da API, só quem tem o código encontra).
+   try {
+-    const res = await fetch(`/api/rooms?code=${encodeURIComponent(wanted)}`);
+-    if (res.ok) {
++    const res = await authedApiFetch(`/api/rooms?code=${encodeURIComponent(wanted)}`);
++    if (res?.ok) {
+       const data = (await res.json()) as { rooms: RoomInfo[] };
+       const hit = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom)[0];
+       if (hit) return hit;
+@@ -164,9 +191,11 @@
+  * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
+  * fallback local como antes.
+  * `cloudSaved` diz se a sala está de fato na nuvem: quando o Supabase está
+- * configurado mas a gravação falha, a sala fica só neste aparelho (local +
+- * /api/rooms, que é memória por instância e some no redeploy) — o chamador
+- * precisa avisar o usuário em vez de fingir que deu tudo certo.
++ * configurado mas a gravação falha, a sala fica só neste aparelho — o
++ * chamador precisa avisar o usuário em vez de fingir que deu tudo certo.
++ * (O POST /api/rooms antigo foi removido: o servidor só validava
++ * existência/dono sem gravar nada, a resposta era ignorada e, neste
++ * caminho, a sala não estava no banco — chamada morta.)
+  */
+ export async function registerRoom(
+   room: RoomInfo,
+@@ -181,15 +210,6 @@
+     // Supabase falhou — cai para o caminho antigo (só local).
+   }
+   saveLocalRooms([room, ...localRooms().filter((r) => r.code !== room.code)]);
+-  try {
+-    await fetch('/api/rooms', {
+-      method: 'POST',
+-      headers: { 'Content-Type': 'application/json' },
+-      body: JSON.stringify(room),
+-    });
+-  } catch {
+-    // API indisponível (ex.: dev local sem vercel dev) — o fallback local já salvou.
+-  }
+   return { room, existing: false, cloudSaved: !db.isSupabaseConfigured() };
+ }
+ 
+@@ -255,23 +275,10 @@
+   else if (db.isSupabaseConfigured()) await db.deleteRoomByCode(code, uid);
+ }
+ 
+-export async function reportGift(payload: {
+-  roomCode: string;
+-  giftId: string;
+-  fromName: string;
+-  toName: string;
+-  price: number;
+-}): Promise<void> {
+-  try {
+-    await fetch('/api/leaderboard', {
+-      method: 'POST',
+-      headers: { 'Content-Type': 'application/json' },
+-      body: JSON.stringify(payload),
+-    });
+-  } catch {
+-    // ranking local continua funcionando mesmo sem a API
+-  }
+-}
++// Sem reportGift: o POST /api/leaderboard só validava a prova do
++// presente sem gravar placar nenhum (o GET agrega gifts_log, que o
++// gift_send_server já grava) e a chamada ia sem token, 401 sempre.
++// Função fantasma removida junto com a chamada na sala.
+ 
+ /**
+  * Sincroniza o perfil editado com o Supabase (quando configurado).
+--- a/src/lib/voice-sdk/engine-livekit.ts
++++ b/src/lib/voice-sdk/engine-livekit.ts
+@@ -9,6 +9,7 @@
+ import { isAppOwner, OWNER_UID } from '../staff';
+ import { GiftComboAggregator, GiftWireGuard, isValidUid, safeColor, safeDisplayName, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
+ import { sanitizeFrameForUid, sanitizeRemoteFrameForUid } from '../accessories';
++import { verifyGiftEventOnServer } from '../serverRpc';
+ import type { LeaderboardEntry, PeerState } from '../voice';
+ import { fetchLiveKitToken, requestStagePermission } from './tokens';
+ import type { TokenFailureReason } from './tokens';
+@@ -383,21 +384,40 @@
+     return room.localParticipant.getTrackPublication(Track.Source.Microphone) !== undefined;
+   }
+ 
+-  setMic(on: boolean): void {
++  private micIntent = 0;
++
++  /**
++   * Liga/desliga o mic e devolve o resultado REAL: se o
++   * setMicrophoneEnabled rejeitar (permissão, aparelho, rede), o
++   * snapshot reemite o estado verdadeiro da track e o retorno é
++   * false — quem chamou reverte o ícone otimista em vez de mostrar
++   * mic ligado com a voz desligada (ou o contrário).
++   */
++  async setMic(on: boolean): Promise<boolean> {
+     const room = this.room;
+-    if (!room) return;
++    if (!room) return false;
++    const wanted = on;
+     if (on && this.forceMuted) on = false;
+-    void room.localParticipant
+-      .setMicrophoneEnabled(on)
+-      .then(() => {
+-        if (!this.destroyed) this.emit();
+-      })
+-      .catch((e) => {
+-        console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
+-        if (!this.destroyed) {
+-          this.pushSystem('Não consegui mudar o microfone agora. Toque de novo para tentar outra vez.');
+-        }
+-      });
++    const intent = ++this.micIntent;
++    try {
++      await room.localParticipant.setMicrophoneEnabled(on);
++    } catch (e) {
++      console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
++      if (!this.destroyed) {
++        // Estado real de volta para a tela antes do aviso.
++        this.emit();
++        this.pushSystem('Não consegui mudar o microfone agora. Toque de novo para tentar outra vez.');
++      }
++      return false;
++    }
++    if (this.destroyed) return false;
++    this.emit();
++    // Toque mais novo já mandou outro estado: este resultado não
++    // pode reverter o ícone do toque seguinte.
++    if (intent !== this.micIntent) return false;
++    const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
++    const realOn = !!pub && !pub.isMuted;
++    return realOn === on && on === wanted;
+   }
+ 
+   // ---------- ações do host ----------
+@@ -690,20 +710,37 @@
+         // num evento somado; replay/abuso caem no GiftWireGuard.
+         const decision = this.giftGuard.accept(clean.id, sender.identity, Date.now(), clean.serverEventId);
+         if (decision.action === 'duplicate' || decision.action === 'drop') break;
+-        if (decision.action === 'aggregate') {
+-          this.applyGift(clean, false);
+-          this.giftAggregator.add(clean);
+-          if (this.giftFlushTimer === null) {
+-            this.giftFlushTimer = setTimeout(() => {
+-              this.giftFlushTimer = null;
+-              for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
+-              this.emit();
+-            }, 800);
++        // Mesmo portão do PeerJS (065, V19): cena/PK/total só com
++        // evento que o servidor confirma (gift_event_verify). Sem
++        // prova, presente forjado no canal de dados do LiveKit não
++        // toca cena, não pontua no PK e não entra no total. Servidor
++        // antigo sem a RPC devolve 'legacy' e o fluxo atual continua.
++        const targetUid = target ? this.metaFromParticipant(target).uid : '';
++        void verifyGiftEventOnServer(clean.serverEventId, {
++          fromUid: senderUid,
++          toUid: targetUid,
++          giftId: clean.giftId,
++          amount: clean.price * (clean.qty ?? 1),
++          // Prova de outra sala não toca cena/PK aqui; sala
++          // privada devolve room_code null e continua valendo.
++          roomCode: this.roomCode,
++        }).then((verdict) => {
++          if (verdict === 'unproven' || this.destroyed) return;
++          if (decision.action === 'aggregate') {
++            this.applyGift(clean, false);
++            this.giftAggregator.add(clean);
++            if (this.giftFlushTimer === null) {
++              this.giftFlushTimer = setTimeout(() => {
++                this.giftFlushTimer = null;
++                for (const agg of this.giftAggregator.take()) this.cb.onGift(agg);
++                this.emit();
++              }, 800);
++            }
++            return;
+           }
+-          break;
+-        }
+-        this.applyGift(clean);
+-        this.cb.onGift(clean);
++          this.applyGift(clean);
++          this.cb.onGift(clean);
++        });
+         break;
+       }
+       case 'reaction': {
+--- a/src/lib/voice-sdk/engine-peerjs.ts
++++ b/src/lib/voice-sdk/engine-peerjs.ts
+@@ -151,8 +151,8 @@
+     this.engine.leaveStage();
+   }
+ 
+-  setMic(on: boolean): void {
+-    this.engine.setMic(on);
++  async setMic(on: boolean): Promise<boolean> {
++    return this.engine.setMic(on);
+   }
+ 
+   hostMute(peerId: string): void {
+--- a/src/lib/voice-sdk/index.ts
++++ b/src/lib/voice-sdk/index.ts
+@@ -164,7 +164,7 @@
+   /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
+   private applyForceMute(): void {
+     this.media?.setForceMuted?.(this.selfForceMuted);
+-    if (this.selfForceMuted) this.media?.setMic(false);
++    if (this.selfForceMuted) void this.media?.setMic(false).catch(() => false);
+   }
+ 
+   async start(): Promise<void> {
+@@ -620,14 +620,16 @@
+ 
+   // ---------- mídia ----------
+ 
+-  setMic(on: boolean): void {
++  async setMic(on: boolean): Promise<boolean> {
+     // Mute do dono/admin não fura por aqui: só dono/admin desmuta
+-    // (a tela avisa; aqui o microfone simplesmente continua desligado).
++    // (a tela avisa; aqui o microfone simplesmente continua desligado
++    // e o retorno false faz o ícone voltar ao estado real).
+     if (on && this.selfForceMuted) {
+-      this.media?.setMic(false);
+-      return;
++      await this.media?.setMic(false).catch(() => false);
++      return false;
+     }
+-    this.media?.setMic(on);
++    if (!this.media) return false;
++    return this.media.setMic(on).catch(() => false);
+   }
+ 
+   // Sala só de voz (lote 3): sem setCam/switchCamera no SDK — o
+--- a/src/lib/voice-sdk/types.ts
++++ b/src/lib/voice-sdk/types.ts
+@@ -120,7 +120,9 @@
+   /** Desce do palco para a plateia. */
+   leaveSeat(): Promise<boolean>;
+ 
+-  setMic(on: boolean): void;
++  /** Liga/desliga o mic; resolve true só se o motor confirmou o estado
++   * pedido — false = ícone volta ao estado real (nunca mente). */
++  setMic(on: boolean): Promise<boolean>;
+   /** O host muta alguém do palco. */
+   hostMute(peerId: string): void;
+   /** O host expulsa alguém da sala. */
+@@ -236,7 +238,8 @@
+   /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */
+   enterStage(): Promise<boolean>;
+   leaveStage(): void;
+-  setMic(on: boolean): void;
++  /** Resolve true só com o estado confirmado pelo motor. */
++  setMic(on: boolean): Promise<boolean>;
+   hostMute(peerId: string): void;
+   hostKick(peerId: string): void;
+   removeFromStage(peerId: string): void;
+--- a/src/lib/voice.ts
++++ b/src/lib/voice.ts
+@@ -1235,17 +1235,21 @@
+     return true;
+   }
+ 
+-  setMic(on: boolean, fromHost = false): void {
++  /** Devolve se o estado pedido vale de verdade (track presente e
++   * sem mute forçado): a tela reverte o ícone quando é false. */
++  setMic(on: boolean, fromHost = false): boolean {
++    const wanted = on;
+     if (on && this.forceMuted) on = false;
+     const track = this.localStream?.getAudioTracks()[0];
++    if (on && (!track || track.readyState !== 'live')) on = false;
+     if (track) track.enabled = on;
+     const self = this.peers.get(this.selfId);
+-    if (self) {
+-      self.meta.micOn = on;
+-      this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: on });
+-      if (fromHost) this.pushSystem('O host te mutou');
+-      this.emit();
+-    }
++    if (!self) return false;
++    self.meta.micOn = on;
++    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: on });
++    if (fromHost) this.pushSystem('O host te mutou');
++    this.emit();
++    return on === wanted;
+   }
+ 
+   hostMute(targetId: string): void {
+--- a/src/main.tsx
++++ b/src/main.tsx
+@@ -4,6 +4,7 @@
+ import './molduras-animadas.css'
+ import './eu-mensagens.css'
+ import App from './App.tsx'
++import ErrorBoundary from './components/ErrorBoundary.tsx'
+ import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
+ import ToastViewport from './components/ToastViewport.tsx'
+ import { installBackStack } from './lib/backStack.ts'
+@@ -14,7 +15,12 @@
+ 
+ createRoot(document.getElementById('root')!).render(
+   <StrictMode>
+-    <App />
++    {/* Último recurso contra tela branca (chunk 404 de deploy,
++        erro de render): recarregar furando o cache. Toast e vigia
++        de versão ficam fora, vivos mesmo se o App quebrar. */}
++    <ErrorBoundary label="o Fallou" fullScreen>
++      <App />
++    </ErrorBoundary>
+     {/* Toast profissional: viewport global único, fora do App. */}
+     <ToastViewport />
+     <AppUpdateWatcher />
+--- a/tests/sala-rpc-063-064-cliente.test.mjs
++++ b/tests/sala-rpc-063-064-cliente.test.mjs
+@@ -84,7 +84,7 @@
+ const fetchByCode = roomsApi.slice(roomsApi.indexOf('export async function fetchRoomByCode'));
+ assert.ok(
+   fetchByCode.indexOf("result.status === 'not-found'") <
+-    fetchByCode.indexOf("fetch(`/api/rooms?code="),
++    fetchByCode.indexOf("authedApiFetch(`/api/rooms?code="),
+   'not-found retorna antes do fallback API/local',
+ );
+ assert.match(fetchByCode, /if \(result\.status === 'not-found'\) return null;/);
+--- a/tests/bugs-baratos.test.mjs
++++ b/tests/bugs-baratos.test.mjs
+@@ -0,0 +1,89 @@
++// Bugs baratos (criador A): mic que mente, voltar no baú, presente
++// forjado no LiveKit, tela branca sem ErrorBoundary e rotas mortas
++// sem token em roomsApi. Cada assert falha na base anterior à correção.
++import assert from 'node:assert/strict';
++import { existsSync, readFileSync } from 'node:fs';
++
++const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8');
++const roomView = read('../src/components/RoomView.tsx');
++const livekit = read('../src/lib/voice-sdk/engine-livekit.ts');
++const sdkTypes = read('../src/lib/voice-sdk/types.ts');
++const sdkIndex = read('../src/lib/voice-sdk/index.ts');
++const app = read('../src/App.tsx');
++const main = read('../src/main.tsx');
++const roomsApi = read('../src/lib/roomsApi.ts');
++const welcomeChest = read('../src/components/WelcomeChest.tsx');
++
++/* (1) Mic: setMic devolve o resultado real; rejeição do LiveKit emite
++ * o estado real e a tela reverte o ícone otimista + toast. */
++assert.match(sdkTypes, /setMic\(on: boolean\): Promise<boolean>/, 'contrato setMic promete resultado real');
++assert.match(livekit, /async setMic\(on: boolean\): Promise<boolean>/, 'LiveKit setMic aguarda setMicrophoneEnabled');
++assert.match(
++  livekit,
++  /catch \(e\) \{[\s\S]{0,600}this\.emit\(\);[\s\S]{0,200}return false;/,
++  'rejeição do mic reemite estado real e devolve false',
++);
++assert.match(sdkIndex, /async setMic\(on: boolean\): Promise<boolean>/, 'SDK repassa resultado do motor');
++assert.match(
++  roomView,
++  /const ok = await engineRef\.current\?\.setMic\(next\)[\s\S]{0,500}setMicOn\(prev\)[\s\S]{0,300}showToast\(/,
++  'toggle reverte ícone e avisa quando o motor recusa',
++);
++
++/* (2) Baú: voltar do celular só esconde (sem closeWelcomeChest =
++ * dispensa permanente); dispensa continua em dois passos na tela. */
++const backChest = app.match(/'bau-boas-vindas'/) && app.slice(app.indexOf('welcomeChestOpen && !!profile?.petId'), app.indexOf("'bau-boas-vindas'"));
++assert.ok(backChest, 'handler de voltar do baú existe');
++assert.doesNotMatch(backChest, /closeWelcomeChest/, 'voltar NÃO dispensa o baú para sempre');
++assert.match(backChest, /setWelcomeChestOpen\(false\)/, 'voltar só esconde o baú');
++assert.match(app, /reaparece/, 'pessoa é avisada de que o baú reaparece');
++assert.match(welcomeChest, /confirmClose/, 'dispensa segue em dois passos');
++assert.match(welcomeChest, /Fechar mesmo assim/, 'segundo passo da dispensa existe');
++assert.match(app, /onClose=\{\(\) => \{ closeWelcomeChest\(profile\.uid\)/, 'dispensa confirmada/resgate ainda resolve');
++
++/* (3) Presente forjado no LiveKit: mesmo verifyGiftEventOnServer do
++ * PeerJS antes de applyGift/onGift (cena/PK/total). */
++assert.match(livekit, /import \{ verifyGiftEventOnServer \} from '\.\.\/serverRpc';/, 'LiveKit importa a verificação do servidor');
++const giftCase = livekit.slice(livekit.indexOf("case 'gift':"), livekit.indexOf("case 'reaction':"));
++assert.match(giftCase, /verifyGiftEventOnServer\(clean\.serverEventId/, 'presente LiveKit é verificado');
++assert.match(giftCase, /verdict === 'unproven'[^)]*\) return;/, 'sem prova não toca cena/PK/total');
++assert.ok(
++  giftCase.indexOf('verifyGiftEventOnServer') < giftCase.indexOf('this.applyGift'),
++  'verificação vem antes de contabilizar',
++);
++assert.match(giftCase, /roomCode: this\.roomCode/, 'prova de outra sala não vale no LiveKit');
++
++/* (4) ErrorBoundary global + por aba/sala, recarregar furando cache. */
++assert.ok(existsSync(new URL('../src/components/ErrorBoundary.tsx', import.meta.url)), 'ErrorBoundary existe');
++const boundary = read('../src/components/ErrorBoundary.tsx');
++assert.match(boundary, /getDerivedStateFromError/, 'boundary captura erro de render/chunk');
++assert.match(boundary, /fallouReload/, 'recarregar fura o cache com parâmetro novo');
++assert.match(boundary, /Recarregar o Fallou/, 'botão de recarregar visível, sem tela branca');
++assert.doesNotMatch(boundary, /orange|#f97316|#fb923c/i, 'sem laranja na tela de erro');
++assert.match(main, /<ErrorBoundary[^>]*>[\s\S]{0,200}<App \/>/, 'boundary global envolve o App');
++for (const label of ['Planeta', 'Festa', 'Momentos', 'Mensagens', 'Eu', 'sala']) {
++  assert.match(app, new RegExp(`ErrorBoundary[^>]*label="[^"]*${label}`), `boundary na aba/sala: ${label}`);
++}
++for (const label of ['Planeta', 'Festa', 'Momentos', 'Mensagens', 'Eu']) {
++  assert.match(read('../src/components/BottomNav.tsx'), new RegExp(`label: '${label}'`), `barra inferior preserva ${label}`);
++}
++
++/* (5) Rotas mortas: /api/rooms só com token da sessão + timeout;
++ * reportGift fantasma removido (POST /api/leaderboard não gravava nada). */
++assert.match(roomsApi, /Authorization: `Bearer \$\{token\}`/, 'token da sessão vai no Authorization');
++assert.match(roomsApi, /fetchWithTimeout\(/, 'chamadas /api têm timeout');
++assert.doesNotMatch(roomsApi, /await fetch\('\/api\//, 'nenhum fetch /api cru sem token/timeout');
++assert.doesNotMatch(roomsApi, /export async function reportGift/, 'reportGift fantasma removido de roomsApi');
++assert.doesNotMatch(roomView, /reportGift/, 'RoomView não chama mais o fantasma');
++assert.doesNotMatch(roomsApi, /fetch[^\n]*\/api\/leaderboard/, 'sem chamada morta ao leaderboard');
++assert.match(roomsApi, /if \(!token\) return null;/, 'sem sessão não dispara chamada condenada a 401');
++
++/* UID 1 intocável: nenhuma das correções mexe em proteção do dono. */
++assert.match(livekit, /!isAppOwner\(this\.profile\.uid\)/, 'proteção do UID 1 segue no LiveKit');
++
++console.log('bugs-baratos-criador-a: OK');
++
++// Enxertos B validados pelo fiscal
++assert(!roomView.includes('setMicOn(!mutedRef'), 'sem chute mic cadeira');
++assert(read('../src/lib/voice.ts').includes("track.readyState !== 'live'"), 'track live');
++assert(livekit.includes('metaFromParticipant(target).uid'), 'target participante real');

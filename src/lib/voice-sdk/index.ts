@@ -160,7 +160,7 @@ class FallouVoiceSdk implements VoiceSdk {
   /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
   private applyForceMute(): void {
     this.media?.setForceMuted?.(this.selfForceMuted);
-    if (this.selfForceMuted) this.media?.setMic(false);
+    if (this.selfForceMuted) void this.media?.setMic(false).catch(() => false);
   }
 
   async start(): Promise<void> {
@@ -641,14 +641,16 @@ class FallouVoiceSdk implements VoiceSdk {
 
   // ---------- mídia ----------
 
-  setMic(on: boolean): void {
+  async setMic(on: boolean): Promise<boolean> {
     // Mute do dono/admin não fura por aqui: só dono/admin desmuta
-    // (a tela avisa; aqui o microfone simplesmente continua desligado).
+    // (a tela avisa; aqui o microfone simplesmente continua desligado
+    // e o retorno false faz o ícone voltar ao estado real).
     if (on && this.selfForceMuted) {
-      this.media?.setMic(false);
-      return;
+      await this.media?.setMic(false).catch(() => false);
+      return false;
     }
-    this.media?.setMic(on);
+    if (!this.media) return false;
+    return this.media.setMic(on).catch(() => false);
   }
 
   // Sala só de voz (lote 3): sem setCam/switchCamera no SDK — o

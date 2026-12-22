@@ -120,7 +120,9 @@ export interface VoiceSdk {
   /** Desce do palco para a plateia. */
   leaveSeat(): Promise<boolean>;
 
-  setMic(on: boolean): void;
+  /** Liga/desliga o mic; resolve true só se o motor confirmou o estado
+   * pedido — false = ícone volta ao estado real (nunca mente). */
+  setMic(on: boolean): Promise<boolean>;
   /** O host muta alguém do palco. */
   hostMute(peerId: string): void;
   /** O host expulsa alguém da sala. */
@@ -236,7 +238,8 @@ export interface MediaEngine {
   /** Entra no palco depois de aprovado (adquire mídia, sem pedir de novo). */
   enterStage(): Promise<boolean>;
   leaveStage(): void;
-  setMic(on: boolean): void;
+  /** Resolve true só com o estado confirmado pelo motor. */
+  setMic(on: boolean): Promise<boolean>;
   hostMute(peerId: string): void;
   hostKick(peerId: string): void;
   removeFromStage(peerId: string): void;

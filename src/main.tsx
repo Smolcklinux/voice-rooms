@@ -4,6 +4,7 @@ import './index.css'
 import './molduras-animadas.css'
 import './eu-mensagens.css'
 import App from './App.tsx'
+import ErrorBoundary from './components/ErrorBoundary.tsx'
 import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
 import ToastViewport from './components/ToastViewport.tsx'
 import { installBackStack } from './lib/backStack.ts'
@@ -14,7 +15,12 @@ installBackStack()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {/* Último recurso contra tela branca (chunk 404 de deploy,
+        erro de render): recarregar furando o cache. Toast e vigia
+        de versão ficam fora, vivos mesmo se o App quebrar. */}
+    <ErrorBoundary label="o Fallou" fullScreen>
+      <App />
+    </ErrorBoundary>
     {/* Toast profissional: viewport global único, fora do App. */}
     <ToastViewport />
     <AppUpdateWatcher />

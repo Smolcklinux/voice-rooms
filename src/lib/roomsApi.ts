@@ -3,6 +3,33 @@ import { KEYS, store } from './store';
 import { loadMyRoom, saveMyRoom } from './profile';
 import * as db from './db';
 import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
+import { getSupabase } from './supabase';
+import { fetchWithTimeout, withTimeout } from './withTimeout';
+
+/**
+ * Chamada autenticada às rotas /api (rooms): o servidor exige sessão
+ * (Authorization: Bearer, nunca query string) e responde 401 sem ela
+ * — chamar sem token era rota morta, e sem timeout a lista de salas
+ * podia ficar pendurada numa rede ruim. Sem sessão, nem dispara:
+ * devolve null e quem chamou segue pelo caminho local.
+ */
+async function authedApiFetch(path: string): Promise<Response | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  let token: string | undefined;
+  try {
+    const { data } = await withTimeout(sb.auth.getSession(), 5000);
+    token = data.session?.access_token ?? undefined;
+  } catch {
+    return null;
+  }
+  if (!token) return null;
+  return fetchWithTimeout(
+    path,
+    { headers: { Authorization: `Bearer ${token}` } },
+    8000,
+  );
+}
 
 /** Salas antigas sem idioma/vibe ganham os valores padrão. */
 export function normalizeRoom(r: RoomInfo): RoomInfo {
@@ -49,8 +76,8 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
     // Supabase falhou — cai para o caminho antigo.
   }
   try {
-    const res = await fetch('/api/rooms');
-    if (!res.ok) throw new Error('api ' + res.status);
+    const res = await authedApiFetch('/api/rooms');
+    if (!res || !res.ok) throw new Error('api ' + (res?.status ?? 'sem sessão'));
     const data = (await res.json()) as { rooms: RoomInfo[] };
     const apiRooms = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom);
     const seen = new Set(apiRooms.map((r) => r.code));
@@ -77,8 +104,8 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
   // Fallback sem Supabase: busca por código exato (sala privada não
   // aparece na lista geral da API, só quem tem o código encontra).
   try {
-    const res = await fetch(`/api/rooms?code=${encodeURIComponent(wanted)}`);
-    if (res.ok) {
+    const res = await authedApiFetch(`/api/rooms?code=${encodeURIComponent(wanted)}`);
+    if (res?.ok) {
       const data = (await res.json()) as { rooms: RoomInfo[] };
       const hit = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom)[0];
       if (hit) return hit;
@@ -164,9 +191,11 @@ export async function fetchRoomFreshForEntry(
  * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
  * fallback local como antes.
  * `cloudSaved` diz se a sala está de fato na nuvem: quando o Supabase está
- * configurado mas a gravação falha, a sala fica só neste aparelho (local +
- * /api/rooms, que é memória por instância e some no redeploy) — o chamador
- * precisa avisar o usuário em vez de fingir que deu tudo certo.
+ * configurado mas a gravação falha, a sala fica só neste aparelho — o
+ * chamador precisa avisar o usuário em vez de fingir que deu tudo certo.
+ * (O POST /api/rooms antigo foi removido: o servidor só validava
+ * existência/dono sem gravar nada, a resposta era ignorada e, neste
+ * caminho, a sala não estava no banco — chamada morta.)
  */
 export async function registerRoom(
   room: RoomInfo,
@@ -181,15 +210,6 @@ export async function registerRoom(
     // Supabase falhou — cai para o caminho antigo (só local).
   }
   saveLocalRooms([room, ...localRooms().filter((r) => r.code !== room.code)]);
-  try {
-    await fetch('/api/rooms', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(room),
-    });
-  } catch {
-    // API indisponível (ex.: dev local sem vercel dev) — o fallback local já salvou.
-  }
   return { room, existing: false, cloudSaved: !db.isSupabaseConfigured() };
 }
 
@@ -255,23 +275,10 @@ export async function deleteRoom(code: string, uid: string): Promise<void> {
   else if (db.isSupabaseConfigured()) await db.deleteRoomByCode(code, uid);
 }
 
-export async function reportGift(payload: {
-  roomCode: string;
-  giftId: string;
-  fromName: string;
-  toName: string;
-  price: number;
-}): Promise<void> {
-  try {
-    await fetch('/api/leaderboard', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    });
-  } catch {
-    // ranking local continua funcionando mesmo sem a API
-  }
-}
+// Sem reportGift: o POST /api/leaderboard só validava a prova do
+// presente sem gravar placar nenhum (o GET agrega gifts_log, que o
+// gift_send_server já grava) e a chamada ia sem token, 401 sempre.
+// Função fantasma removida junto com a chamada na sala.
 
 /**
  * Sincroniza o perfil editado com o Supabase (quando configurado).

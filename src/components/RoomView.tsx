@@ -28,7 +28,7 @@ import { XP_PER_GIFT, XP_PER_ROOM_JOIN, levelFromXp } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
 import type { SdkSnapshot, VoiceSdk } from '../lib/voice-sdk';
-import { fetchRoomByCode, reportGift } from '../lib/roomsApi';
+import { fetchRoomByCode } from '../lib/roomsApi';
 import { withTimeout } from '../lib/withTimeout';
 import { useToast } from '../lib/useToast';
 import * as db from '../lib/db';
@@ -454,6 +454,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Ouvinte entra sem microfone: o mic começa desligado e só liga quando
   // o usuário sobe no palco. Sala só de voz — não há câmera.
   const [micOn, setMicOn] = useState(false);
+  // Sequência do toque no mic: rejeição de um toque antigo não
+  // reverte o ícone de um toque mais novo.
+  const micToggleSeqRef = useRef(0);
   const [tab, setTab] = useState<Tab>('chat');
   const [chatText, setChatText] = useState('');
   const [giftTarget, setGiftTarget] = useState<string | null>(null);
@@ -3484,9 +3487,24 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       showToast('Você foi mutado. Só o dono ou admin da sala pode te desmutar.', { kind: 'warning' });
       return;
     }
+    const prev = micOn;
     const next = !micOn;
+    const seq = ++micToggleSeqRef.current;
+    // Otimista para responder na hora, mas o ícone NÃO mente: se o
+    // motor recusar (permissão/aparelho/rede), volta ao estado real
+    // e a pessoa é avisada — antes ficava "ligado" sem voz.
     setMicOn(next);
-    engineRef.current?.setMic(next);
+    void (async () => {
+      const ok = await engineRef.current?.setMic(next).catch(() => false);
+      if (ok || seq !== micToggleSeqRef.current) return;
+      setMicOn(prev);
+      showToast(
+        next
+          ? 'Não consegui ligar seu microfone. Ele continua desligado — confira a permissão e toque de novo.'
+          : 'Não consegui desligar seu microfone. Ele continua ligado — toque de novo.',
+        { kind: 'error' },
+      );
+    })();
   };
 
 
@@ -3799,13 +3817,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           (recipients.length === 1 ? serverProof?.eventId : undefined),
       };
       engine.sendGift(event);
-      void reportGift({
-        roomCode: room.code,
-        giftId: gift.id,
-        fromName: profile.name,
-        toName: recipient.meta.name,
-        price: gift.price * count,
-      });
     }
     // Balão flutuante global: só no envio inicial, nunca a cada toque do
     // combo (sem spam). Um anúncio por envio, alvo principal.
@@ -4725,14 +4736,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <div className="mt-3 flex gap-2">
                       <button
                         onClick={async () => {
-                          const ok = await seatAction(
+                          await seatAction(
                             engineRef.current?.acceptSeatInvite(inv.id),
                             'Você subiu no palco!',
                             'Não foi possível subir no palco. Tente de novo.',
                           );
-                          if (ok) {
-                            setMicOn(!mutedRef.current.includes(profile.uid) || isAppOwner(profile.uid));
-                          }
+                          // Sem chute otimista: snapshot selfMeta.micOn sincroniza com motor.
                         }}
                         className="flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
                       >
