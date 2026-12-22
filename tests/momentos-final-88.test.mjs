@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const momento = readFileSync('src/components/Momento.tsx', 'utf8');
 const css = readFileSync('src/momentos-casa.css', 'utf8');
+const reacoes = readFileSync('src/lib/momentReactions.ts', 'utf8');
 
 // Final criativa 2x (88): dobra compacta — sem subtítulo, anfitrião
 // em linha fina dispensável (1x/dia), pet do autor 24px, foto maior.
@@ -20,7 +21,7 @@ assert.match(momento, /\.slice\(0, 2\)/, 'só top-2 fora do "+ pets"');
 assert.match(momento, /momento-mais-pets-/, 'botão + pets');
 assert.match(momento, /showAllReactions && \(/, 'os 6 abrem no toque');
 for (const pet of ['astuto', 'carismatico', 'apaixonado', 'energetico', 'misterioso', 'ousado']) {
-  assert.match(momento, new RegExp(`pet: '${pet}'`), `reação do pet ${pet} continua`);
+  assert.match(reacoes, new RegExp(`pet: '${pet}'`), `reação do pet ${pet} continua`);
 }
 
 // Stories só foto 24h, com motivo visível e ponto online; sem aviso de vazio.

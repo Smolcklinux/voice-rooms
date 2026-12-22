@@ -46,6 +46,22 @@ import {
   PLANET_ONLINE_WINDOW_MS,
 } from '../lib/db';
 import { getSupabase, uniqueChannelTopic } from '../lib/supabase';
+import {
+  applyRealtimeReaction,
+  classifyReactionError,
+  isReactionPet,
+  mergeCloudReactions,
+  MOMENT_REACTIONS,
+  optimisticReaction,
+  reactionFailureMessage,
+  revertReaction,
+  type ReactionFailureKind,
+  type ReactionPet,
+  type ReactionState,
+} from '../lib/momentReactions';
+
+export { MOMENT_REACTIONS };
+export type { ReactionPet };
 import { safeAudioUrl, safeMomentMediaUrl, safeStoryPhotoUrl, safeVideoUrl } from '../lib/wireGuard';
 import { PETS } from '../lib/personality';
 import { canonicalUid } from '../lib/staff';
@@ -77,8 +93,9 @@ import Pet from './Pet';
  * Erro de conexão continua honesto com "Tentar de novo".
  *
  * Servidor: reações tipadas, comunicado fixado do dono e media_type
- * no diário vivem na migração 067 (RPCs). Antes dela, cada caminho
- * degrada com aviso visível e guarda local — nunca botão morto.
+ * no diário vivem na migração 067 (RPCs). Antes dela, reação sem
+ * confirmação do servidor reverte com aviso honesto — nunca
+ * sucesso falso guardado no aparelho, nunca botão morto.
  * Presença só de sala PÚBLICA (lista pública de salas): sala
  * privada não aparece; sala com senha não mostra ocupantes.
  */
@@ -99,24 +116,12 @@ function petColor(petId?: string): string {
   return PETS.find((p) => p.id === petId)?.color ?? '#8b5cf6';
 }
 
-/* ---------------- reações-pets (os 6 oficiais) ---------------- */
+/* ---------------- reações-pets (os 6 oficiais) ----------------
+ * Lógica pura em lib/momentReactions. Servidor manda: otimista sem
+ * confirmação reverte, espelho local só guarda reação CONFIRMADA
+ * (chave v2; a v1 do sucesso falso pré-067 nunca mais é lida). */
 
-export const MOMENT_REACTIONS = [
-  { pet: 'carismatico', label: 'Amou' },
-  { pet: 'apaixonado', label: 'Apaixonou' },
-  { pet: 'energetico', label: 'Animou' },
-  { pet: 'misterioso', label: 'Brilhou' },
-  { pet: 'ousado', label: 'Coragem' },
-  { pet: 'astuto', label: 'Genial' },
-] as const;
-export type ReactionPet = (typeof MOMENT_REACTIONS)[number]['pet'];
-
-interface ReactionState {
-  counts: Partial<Record<ReactionPet, number>>;
-  mine?: ReactionPet;
-}
-
-const REACTIONS_LOCAL_KEY = 'fallou.momentos.reacoes.v1';
+const REACTIONS_LOCAL_KEY = 'fallou.momentos.reacoes.v2';
 const HIDDEN_LOCAL_KEY = 'fallou.momentos.ocultos.v1';
 const PIN_LOCAL_KEY = 'fallou.momentos.fixado.v1';
 const HOST_SEEN_KEY = 'fallou.momentos.anfitriao.v1';
@@ -137,60 +142,74 @@ function writeJson(key: string, value: unknown): void {
   }
 }
 
-function loadLocalReactions(myUid: string): Record<string, ReactionPet> {
-  const all = readJson<Record<string, Record<string, ReactionPet>>>(REACTIONS_LOCAL_KEY, {});
-  return all[myUid] ?? {};
-}
-function saveLocalReaction(myUid: string, postId: string, pet: ReactionPet | null): void {
+/** Espelho só do que o servidor já confirmou (nunca otimista).
+ * Em lote: uma leitura/escrita por releitura, não uma por post. */
+function saveLocalReactions(
+  myUid: string,
+  entries: ReadonlyArray<readonly [string, ReactionPet | null]>,
+): void {
+  if (entries.length === 0) return;
   const all = readJson<Record<string, Record<string, ReactionPet>>>(REACTIONS_LOCAL_KEY, {});
   const mine = { ...(all[myUid] ?? {}) };
-  if (pet) mine[postId] = pet;
-  else delete mine[postId];
+  for (const [postId, pet] of entries) {
+    if (pet) mine[postId] = pet;
+    else delete mine[postId];
+  }
   all[myUid] = mine;
   writeJson(REACTIONS_LOCAL_KEY, all);
 }
+function saveLocalReaction(myUid: string, postId: string, pet: ReactionPet | null): void {
+  saveLocalReactions(myUid, [[postId, pet]]);
+}
 
-/** Contagens + minha reação pela RPC da 067. Null = servidor ainda
- * sem a migração/sem sessão: quem chama usa o espelho local e avisa. */
-async function fetchReactionsOnCloud(
-  postIds: string[],
-): Promise<Map<string, ReactionState> | null> {
+interface ReactionsFetch {
+  /** Null = RPC não respondeu: manter confirmado, não inventar. */
+  map: Map<string, ReactionState> | null;
+  failure?: ReactionFailureKind;
+}
+
+/** Contagens + minha reação pela RPC da 067. */
+async function fetchReactionsOnCloud(postIds: string[]): Promise<ReactionsFetch> {
   const sb = getSupabase();
-  const ids = postIds.filter((id) => !id.startsWith('local-'));
-  if (!sb || ids.length === 0) return null;
+  const ids = [...new Set(postIds.filter((id) => !id.startsWith('local-')))].slice(0, 200);
+  if (!sb) return { map: null, failure: 'offline' };
+  if (ids.length === 0) return { map: new Map() };
   try {
     const { data, error } = await sb.rpc('moment_reaction_counts', { p_post_ids: ids });
-    if (error || !Array.isArray(data)) return null;
+    if (error) return { map: null, failure: classifyReactionError(error) };
+    if (!Array.isArray(data)) return { map: null, failure: 'network' };
     const map = new Map<string, ReactionState>();
     for (const row of data as { post_id: string; reaction: string; total: number; mine: boolean }[]) {
-      if (!MOMENT_REACTIONS.some((r) => r.pet === row.reaction)) continue;
+      if (!isReactionPet(row.reaction)) continue;
       const st = map.get(row.post_id) ?? { counts: {} };
-      st.counts[row.reaction as ReactionPet] = Math.max(0, Number(row.total) || 0);
-      if (row.mine) st.mine = row.reaction as ReactionPet;
+      st.counts[row.reaction] = Math.max(0, Number(row.total) || 0);
+      if (row.mine) st.mine = row.reaction;
       map.set(row.post_id, st);
     }
-    return map;
-  } catch {
-    return null;
+    return { map };
+  } catch (error) {
+    return { map: null, failure: classifyReactionError(error) };
   }
 }
 
-/** Liga/desliga/troca minha reação no servidor. Devolve o estado
- * confirmado, ou null se a nuvem não confirmou (aviso na tela). */
+/** Liga/desliga/troca no servidor. Só `ok` é sucesso; o resto
+ * volta com o motivo para a tela desfazer o otimista e avisar. */
 async function setReactionOnCloud(
   postId: string,
   pet: ReactionPet | null,
-): Promise<boolean> {
+): Promise<{ ok: true } | { ok: false; failure: ReactionFailureKind }> {
   const sb = getSupabase();
-  if (!sb || postId.startsWith('local-')) return false;
+  if (postId.startsWith('local-')) return { ok: false, failure: 'local-post' };
+  if (!sb) return { ok: false, failure: 'offline' };
   try {
     const { data, error } = await sb.rpc('set_moment_reaction', {
       p_post_id: postId,
       p_reaction: pet,
     });
-    return !error && data === true;
-  } catch {
-    return false;
+    if (error) return { ok: false, failure: classifyReactionError(error) };
+    return data === true ? { ok: true } : { ok: false, failure: 'rejected' };
+  } catch (error) {
+    return { ok: false, failure: classifyReactionError(error) };
   }
 }
 
@@ -554,15 +573,19 @@ export interface MomentCardActions {
 }
 
 export function MomentCard({
-  post, me, reactions, presence, pinned = false, flyPet, actions,
+  post, me, reactions, presence, pinned = false, flyPet, flySeq = 0, reacting = false, actions,
 }: {
   post: MomentPost;
   me: Profile;
   reactions?: ReactionState;
   presence?: AuthorPresence;
   pinned?: boolean;
-  /** Pet voando neste cartão (reação minha ou recebida em tempo real). */
+  /** Pet subindo neste cartão: só reação CONFIRMADA (minha ou de outro). */
   flyPet?: ReactionPet | null;
+  /** Muda a cada voo para a animação reiniciar mesmo com o mesmo pet. */
+  flySeq?: number;
+  /** Minha reação aguardando o servidor: botões travados, sem fila. */
+  reacting?: boolean;
   actions: MomentCardActions;
 }) {
   const [showComments, setShowComments] = useState(false);
@@ -636,8 +659,8 @@ export function MomentCard({
   return (
     <article className="tab-card relative rounded-3xl p-3.5" data-testid={`momento-cartao-${post.id}`}>
       {flyPet && (
-        <span className="mom-fly bottom-16 right-8" aria-hidden="true">
-          <Pet size={52} petId={flyPet} />
+        <span key={flySeq} className="mom-fly bottom-16 right-8" aria-hidden="true">
+          <Pet size={44} petId={flyPet} />
         </span>
       )}
       {pinned && (
@@ -760,10 +783,12 @@ export function MomentCard({
       <div className="mom-no-scrollbar -mx-1 mt-2.5 flex items-center gap-1 overflow-x-auto px-1 pb-0.5">
         <button
           onClick={() => actions.onReact(post, reactions?.mine ?? myPet)}
+          disabled={reacting}
+          aria-busy={reacting}
           data-testid={`momento-reagir-${post.id}`}
           aria-pressed={Boolean(reactions?.mine)}
           aria-label={reactions?.mine ? 'Tirar minha reação' : 'Reagir com meu pet'}
-          className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm active:scale-95 ${reactions?.mine ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-faint ring-1 ring-paper/10'}`}
+          className={`flex min-h-[44px] shrink-0 items-center gap-1.5 rounded-full px-2.5 text-sm active:scale-95 disabled:opacity-60 ${reactions?.mine ? 'bg-brand/25 font-bold text-paper ring-1 ring-brand/60' : 'bg-paper/5 text-faint ring-1 ring-paper/10'} ${reacting ? 'mom-reacting' : ''}`}
         >
           <Pet size={24} petId={reactions?.mine ?? myPet} />
           {reactions?.mine
@@ -776,6 +801,8 @@ export function MomentCard({
           <button
             key={r.pet}
             onClick={() => actions.onReact(post, r.pet)}
+            disabled={reacting}
+            aria-busy={reacting}
             data-testid={`momento-reacao-top-${r.pet}-${post.id}`}
             aria-pressed={false}
             aria-label={`Reagir: ${r.label}`}
@@ -813,6 +840,8 @@ export function MomentCard({
               <button
                 key={r.pet}
                 onClick={() => actions.onReact(post, r.pet)}
+                disabled={reacting}
+                aria-busy={reacting}
                 data-testid={`momento-reacao-${r.pet}-${post.id}`}
                 aria-pressed={active}
                 aria-label={`Reagir: ${r.label}`}
@@ -1056,10 +1085,11 @@ function StoriesRow({ profile, groups, presence, onlineUids, followingUids, foll
 }
 
 function StoryViewer({
-  group, profile, presence, reactions, flyPet, onClose, onSeen, onDeleted, onNotice, onJoinRoom, onReact, onReport, onHide, onRetry,
+  group, profile, presence, reactions, flyPet, flySeq = 0, pendingReactions, onClose, onSeen, onDeleted, onNotice, onJoinRoom, onReact, onReport, onHide, onRetry,
 }: {
   group: StoryGroup; profile: Profile; presence?: AuthorPresence;
-  reactions: Record<string, ReactionState>; flyPet?: ReactionPet | null;
+  reactions: Record<string, ReactionState>; flyPet?: ReactionPet | null; flySeq?: number;
+  pendingReactions?: ReadonlySet<string>;
   onClose: () => void; onSeen: (id: string) => void; onDeleted: (id: string) => void;
   onRetry?: (post: MomentPost) => void;
   onNotice: ShowToast; onJoinRoom?: (room: RoomInfo) => void;
@@ -1155,7 +1185,7 @@ function StoryViewer({
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/60 to-transparent" aria-hidden="true" />
         <div className="absolute inset-x-0 bottom-0 h-44 bg-gradient-to-t from-black/75 to-transparent" aria-hidden="true" />
         {flyPet && (
-          <span className="mom-fly bottom-32 right-10" aria-hidden="true"><Pet size={60} petId={flyPet} /></span>
+          <span key={flySeq} className="mom-fly bottom-32 right-10" aria-hidden="true"><Pet size={48} petId={flyPet} /></span>
         )}
         <div className="relative z-10 flex gap-1.5 px-3 pt-3">
           {group.items.map((st, i) => (
@@ -1268,6 +1298,7 @@ function StoryViewer({
                   const count = itemReactions?.counts[r.pet] ?? 0;
                   return (
                     <button key={r.pet} onClick={() => onReact(item, r.pet)} aria-pressed={active}
+                      disabled={pendingReactions?.has(item.id)} aria-busy={pendingReactions?.has(item.id)}
                       data-testid={`story-reacao-${r.pet}`}
                       className={`flex min-h-[44px] shrink-0 items-center gap-1 rounded-full px-2 text-[12px] active:scale-95 ${active ? 'bg-brand/40 font-bold text-paper ring-1 ring-brand' : 'bg-black/45 text-paper ring-1 ring-paper/25'}`}>
                       <Pet size={22} petId={r.pet} /> {r.label}{count > 0 ? ` ${count}` : ''}
@@ -1455,7 +1486,8 @@ export default function Momento({
   const [recentPeople, setRecentPeople] = useState<MeetPerson[]>([]);
   const [pinnedId, setPinnedId] = useState<string | null>(() => readJson<string | null>(PIN_LOCAL_KEY, null));
   const [hiddenIds, setHiddenIds] = useState<Set<string>>(() => new Set(readJson<string[]>(HIDDEN_LOCAL_KEY, [])));
-  const [fly, setFly] = useState<{ postId: string; pet: ReactionPet } | null>(null);
+  const [fly, setFly] = useState<{ postId: string; pet: ReactionPet; seq: number } | null>(null);
+  const [pendingReactions, setPendingReactions] = useState<ReadonlySet<string>>(new Set());
   // Toast profissional: quem desenha é o viewport global único
   // (main.tsx); aqui só dispara classificado, sem render local.
   const [, showToast] = useToast();
@@ -1482,7 +1514,54 @@ export default function Momento({
   useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
 
   const myPostIdsRef = useRef<Set<string>>(new Set());
+  const knownPostIdsRef = useRef<string[]>([]);
+  const reactionsRef = useRef<Record<string, ReactionState>>({});
+  useEffect(() => { reactionsRef.current = reactions; }, [reactions]);
+  const pendingReactionsRef = useRef<Set<string>>(new Set());
+  /** true só depois de a RPC de contagens responder uma vez: libera
+   * a releitura leve de 10 s sem martelar servidor pré-067. */
+  const reactionsAvailableRef = useRef(false);
+  const flySeqRef = useRef(0);
+  const lastReactionToastAtRef = useRef(0);
   const refreshTimer = useRef<number | null>(null);
+
+  const launchFly = useCallback((postId: string, pet: ReactionPet) => {
+    flySeqRef.current += 1;
+    setFly({ postId, pet, seq: flySeqRef.current });
+  }, []);
+
+  /** Aplica a resposta da RPC (ou a falta dela) sem inventar estado. */
+  const applyCloudReactions = useCallback((postIds: string[], fetched: ReactionsFetch) => {
+    if (fetched.map) {
+      reactionsAvailableRef.current = true;
+      const cloud = fetched.map;
+      setReactions((cur) => mergeCloudReactions(cur, postIds, cloud, pendingReactionsRef.current));
+      saveLocalReactions(
+        profile.uid,
+        postIds
+          .filter((id) => !id.startsWith('local-') && !pendingReactionsRef.current.has(id))
+          .map((id) => [id, cloud.get(id)?.mine ?? null] as const),
+      );
+    } else if (fetched.failure === 'unavailable' || fetched.failure === 'auth' || fetched.failure === 'offline') {
+      reactionsAvailableRef.current = false;
+    }
+    // Falha de rede: mantém o último confirmado em memória.
+  }, [profile.uid]);
+
+  /** Releitura leve só das contagens (outro usuário sem realtime),
+   * com debounce: rajada de eventos vira uma RPC só. */
+  const reactionsRefreshTimer = useRef<number | null>(null);
+  const refreshReactionsOnly = useCallback(() => {
+    if (reactionsRefreshTimer.current) window.clearTimeout(reactionsRefreshTimer.current);
+    reactionsRefreshTimer.current = window.setTimeout(() => {
+      const ids = knownPostIdsRef.current;
+      if (ids.length === 0) return;
+      void fetchReactionsOnCloud(ids).then((fetched) => applyCloudReactions(ids, fetched));
+    }, 600);
+  }, [applyCloudReactions]);
+  useEffect(() => () => {
+    if (reactionsRefreshTimer.current) window.clearTimeout(reactionsRefreshTimer.current);
+  }, []);
 
   const refresh = useCallback(() => {
     void (async () => {
@@ -1540,20 +1619,13 @@ export default function Momento({
         }
         setAuthors(new Map(authorMap));
       }
-      // Reações: nuvem manda; espelho local cobre o que a nuvem ainda
-      // não conhece (pré-067) sem fingir contagem dos outros.
-      const localMine = loadLocalReactions(profile.uid);
-      setReactions((cur) => {
-        const next: Record<string, ReactionState> = { ...cur };
-        for (const post of [...all, ...(storyList ?? [])]) {
-          const cloud = cloudReactions?.get(post.id);
-          if (cloud) next[post.id] = cloud;
-          else if (!next[post.id] && localMine[post.id]) {
-            next[post.id] = { counts: { [localMine[post.id]]: 1 }, mine: localMine[post.id] };
-          }
-        }
-        return next;
-      });
+      // Reações: servidor manda. RPC respondendo substitui tudo
+      // (zero e remoção inclusive); RPC ausente/falhando mantém só
+      // o confirmado em memória — reload nunca ressuscita reação
+      // guardada no aparelho como se o servidor tivesse aceitado.
+      const reactionPostIds = [...all.map((p) => p.id), ...(storyList ?? []).map((p) => p.id)];
+      knownPostIdsRef.current = reactionPostIds;
+      applyCloudReactions(reactionPostIds, cloudReactions);
       // Comunicado fixado do dono (067); sem RPC, vale o espelho local.
       const sb = getSupabase();
       if (sb) {
@@ -1568,11 +1640,13 @@ export default function Momento({
       if (storyList) setStories(storyList);
       if (result) {
         setPosts(all);
-        myPostIdsRef.current = new Set(all.filter((p) => p.uid === profile.uid).map((p) => p.id));
+        myPostIdsRef.current = new Set(
+          [...all, ...(storyList ?? [])].filter((p) => p.uid === profile.uid).map((p) => p.id),
+        );
       }
       setLoading(false);
     })();
-  }, [profile.uid]);
+  }, [profile.uid, applyCloudReactions]);
 
   const scheduleRefresh = useCallback(() => {
     if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
@@ -1596,6 +1670,11 @@ export default function Momento({
       }).catch(() => undefined);
     }
     const poll = window.setInterval(() => { if (!document.hidden) refresh(); }, 20000);
+    // Sem realtime de reações no servidor, outro usuário aparece em
+    // até 10 s por releitura leve — só se a RPC já respondeu uma vez.
+    const reactionsPoll = window.setInterval(() => {
+      if (!document.hidden && reactionsAvailableRef.current) refreshReactionsOnly();
+    }, 10000);
     const onVisible = () => { if (!document.hidden) refresh(); };
     document.addEventListener('visibilitychange', onVisible);
     // Tempo real sem recarregar: evento é só o gatilho, a leitura
@@ -1613,21 +1692,39 @@ export default function Momento({
       } catch {
         channel = null;
       }
-      // Reações em canal SEPARADO (ponte 087): se moment_reactions
-      // ainda não existe neste servidor, o erro dela não derruba o
-      // canal dos posts/comentários — o feed segue em tempo real e
-      // as reações ficam no polling/local honesto.
+      // Reações em canal SEPARADO: se moment_reactions ainda não
+      // existe/não está publicada neste servidor, o erro dela não
+      // derruba posts/comentários. Quando o evento chega, o delta
+      // de OUTRO usuário entra na hora (contagem + pet subindo) e a
+      // releitura leve confirma no servidor, que é quem manda.
+      // Eco da minha reação não soma de novo; remoção não voa nem
+      // avisa; linha antiga sem pet (DELETE só com chave) só relê.
       try {
         reactionsChannel = sb
           .channel(uniqueChannelTopic(`fallou-momento-reacoes-${profile.uid}`))
           .on('postgres_changes', { event: '*', schema: 'public', table: 'moment_reactions' }, (payload) => {
-            const row = (payload.new ?? payload.old ?? {}) as { post_id?: string; reaction?: string; uid?: number };
-            if (row.post_id && myPostIdsRef.current.has(row.post_id) && String(row.uid) !== profile.uid
-              && MOMENT_REACTIONS.some((r) => r.pet === row.reaction)) {
-              setFly({ postId: row.post_id, pet: row.reaction as ReactionPet });
-              showToast('Alguém reagiu ao seu momento.', { kind: 'info' });
+            const nextRow = (payload.new ?? {}) as { post_id?: string; reaction?: string; uid?: number };
+            const prevRow = (payload.old ?? {}) as { post_id?: string; reaction?: string; uid?: number };
+            const postId = nextRow.post_id ?? prevRow.post_id;
+            const actorUid = nextRow.uid ?? prevRow.uid;
+            if (postId && actorUid !== undefined && String(actorUid) !== profile.uid) {
+              const eventType = payload.eventType as 'INSERT' | 'UPDATE' | 'DELETE';
+              setReactions((cur) => {
+                const applied = applyRealtimeReaction(
+                  cur[postId] ?? { counts: {} }, eventType, prevRow.reaction, nextRow.reaction, false,
+                );
+                return applied ? { ...cur, [postId]: applied } : cur;
+              });
+              if (eventType !== 'DELETE' && isReactionPet(nextRow.reaction)) {
+                launchFly(postId, nextRow.reaction);
+                const now = Date.now();
+                if (myPostIdsRef.current.has(postId) && now - lastReactionToastAtRef.current > 4000) {
+                  lastReactionToastAtRef.current = now;
+                  showToast('Alguém reagiu ao seu momento.', { kind: 'info' });
+                }
+              }
             }
-            scheduleRefresh();
+            refreshReactionsOnly();
           })
           .subscribe();
       } catch {
@@ -1636,37 +1733,59 @@ export default function Momento({
     }
     return () => {
       window.clearInterval(poll);
+      window.clearInterval(reactionsPoll);
       document.removeEventListener('visibilitychange', onVisible);
       if (refreshTimer.current) window.clearTimeout(refreshTimer.current);
       if (sb && channel) void sb.removeChannel(channel);
       if (sb && reactionsChannel) void sb.removeChannel(reactionsChannel);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [refresh]);
+  }, [refresh, refreshReactionsOnly, launchFly]);
 
   useEffect(() => {
     if (!fly) return;
-    const t = window.setTimeout(() => setFly(null), 1250);
+    const t = window.setTimeout(() => setFly(null), 1050);
     return () => window.clearTimeout(t);
   }, [fly]);
 
   /* ---------- reagir ---------- */
   const react = useCallback(async (post: MomentPost, pet: ReactionPet) => {
-    const cur = reactions[post.id] ?? { counts: {} };
-    const nextMine = cur.mine === pet ? null : pet;
-    const counts = { ...cur.counts };
-    if (cur.mine) counts[cur.mine] = Math.max(0, (counts[cur.mine] ?? 1) - 1);
-    if (nextMine) counts[nextMine] = (counts[nextMine] ?? 0) + 1;
-    setReactions((all) => ({ ...all, [post.id]: { counts, mine: nextMine ?? undefined } }));
-    if (nextMine) setFly({ postId: post.id, pet: nextMine });
-    saveLocalReaction(profile.uid, post.id, nextMine);
-    const synced = await setReactionOnCloud(post.id, nextMine);
-    if (!synced) {
-      showToast(getSupabase()
-        ? 'Reação guardada só neste aparelho — o servidor ainda não confirmou (atualização pendente ou sem internet).'
-        : 'Reação guardada neste aparelho (modo local, sem nuvem).', { kind: 'warning' });
+    // Uma reação pendente por momento: sem fila nem corrida de RPCs
+    // fora de ordem; botão fica travado (aria-busy) até o servidor.
+    if (pendingReactionsRef.current.has(post.id)) return;
+    const prev = reactionsRef.current[post.id] ?? { counts: {} };
+    const { nextMine, state } = optimisticReaction(prev, pet);
+    pendingReactionsRef.current.add(post.id);
+    setPendingReactions(new Set(pendingReactionsRef.current));
+    setReactions((all) => ({ ...all, [post.id]: state }));
+    try {
+      const result = await setReactionOnCloud(post.id, nextMine);
+      if (result.ok) {
+        // Só agora é sucesso: espelho local, pet voando e releitura
+        // leve para a contagem fechar com o servidor.
+        reactionsAvailableRef.current = true;
+        saveLocalReaction(profile.uid, post.id, nextMine);
+        if (nextMine) launchFly(post.id, nextMine);
+        refreshReactionsOnly();
+      } else {
+        // Sem confirmação, sem sucesso falso: desfaz só o meu
+        // delta (reação de outro que chegou no meio fica) e avisa.
+        setReactions((all) => ({
+          ...all,
+          [post.id]: revertReaction(all[post.id] ?? state, prev.mine, nextMine),
+        }));
+        saveLocalReaction(profile.uid, post.id, prev.mine ?? null);
+        if (result.failure === 'unavailable' || result.failure === 'auth' || result.failure === 'offline') {
+          reactionsAvailableRef.current = false;
+        }
+        showToast(reactionFailureMessage(result.failure, nextMine === null), { kind: 'error' });
+        if (result.failure === 'rejected') refreshReactionsOnly();
+      }
+    } finally {
+      pendingReactionsRef.current.delete(post.id);
+      setPendingReactions(new Set(pendingReactionsRef.current));
     }
-  }, [reactions, profile.uid, showToast]);
+  }, [profile.uid, showToast, launchFly, refreshReactionsOnly]);
 
   /* ---------- ocultar / bloquear / fixar ---------- */
   const hidePost = useCallback((postId: string) => {
@@ -1952,6 +2071,8 @@ export default function Momento({
       presence={presence.get(p.uid)}
       pinned={pinnedPost?.id === p.id}
       flyPet={fly?.postId === p.id ? fly.pet : null}
+      flySeq={fly?.postId === p.id ? fly.seq : 0}
+      reacting={pendingReactions.has(p.id)}
       actions={actions}
     />
   );
@@ -2254,6 +2375,8 @@ export default function Momento({
           presence={presence.get(openStory.uid)}
           reactions={reactions}
           flyPet={fly && openStory.items.some((i) => i.id === fly.postId) ? fly.pet : null}
+          flySeq={fly?.seq ?? 0}
+          pendingReactions={pendingReactions}
           onClose={() => setOpenStory(null)}
           onSeen={(id) => { markStorySeenLocal(id); setSeenStories(loadSeenStoryIds()); }}
           onDeleted={(id) => setStories((cur) => cur.filter((x) => x.id !== id))}

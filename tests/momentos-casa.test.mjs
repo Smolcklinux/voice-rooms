@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const momento = readFileSync('src/components/Momento.tsx', 'utf8');
+const reacoes = readFileSync('src/lib/momentReactions.ts', 'utf8');
 const css = readFileSync('src/momentos-casa.css', 'utf8');
 const app = readFileSync('src/App.tsx', 'utf8');
 const mig = readFileSync('supabase/migrations/067_momentos_casa.sql', 'utf8');
@@ -19,7 +20,7 @@ assert.match(momento, /momento-anfitriao-depois/);
 assert.match(momento, /Guardar no diário/);
 assert.match(momento, /Só hoje/);
 for (const pet of ['astuto', 'carismatico', 'apaixonado', 'energetico', 'misterioso', 'ousado']) {
-  assert.match(momento, new RegExp(`pet: '${pet}'`), `reação do pet ${pet}`);
+  assert.match(reacoes, new RegExp(`pet: '${pet}'`), `reação do pet ${pet}`);
   assert.match(mig, new RegExp(`'${pet}'`), `migração aceita ${pet}`);
 }
 

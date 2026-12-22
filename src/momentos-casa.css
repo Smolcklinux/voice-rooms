@@ -24,18 +24,29 @@
   50% { box-shadow: 0 0 0 5px rgba(16,185,129,.08); }
 }
 
-/* Reação que voa: pet sobe e some, leve (transform/opacity só). */
+/* Reação confirmada: pet oficial sobe fininho e pulsa suave.
+   Só transform/opacity (compositor), um elemento por vez, sem
+   filtro/sombra animada — leve no Redmi. Sem vetor novo: é a
+   arte do pet que já está no botão. */
 .mom-fly {
   position: absolute;
   pointer-events: none;
   z-index: 30;
-  animation: mom-fly-up 1.15s ease-out forwards;
+  animation: mom-fly-up .95s cubic-bezier(.22,.61,.36,1) forwards;
   will-change: transform, opacity;
 }
 @keyframes mom-fly-up {
-  0% { transform: translateY(0) scale(.7) rotate(-6deg); opacity: 0; }
-  18% { opacity: 1; }
-  100% { transform: translateY(-120px) scale(1.15) rotate(8deg); opacity: 0; }
+  0% { transform: translate3d(0, 6px, 0) scale(.82); opacity: 0; }
+  22% { transform: translate3d(0, -14px, 0) scale(1.06); opacity: 1; }
+  48% { transform: translate3d(0, -34px, 0) scale(.98); opacity: 1; }
+  100% { transform: translate3d(0, -72px, 0) scale(1.04); opacity: 0; }
+}
+/* Aguardando o servidor: pulso discreto no botão, sem voo —
+   voo é só depois da confirmação. */
+.mom-reacting { animation: mom-reacting-pulse .7s ease-in-out infinite alternate; }
+@keyframes mom-reacting-pulse {
+  from { opacity: .55; }
+  to { opacity: .85; }
 }
 
 /* Final criativa 2x (88): anfitrião em linha fina, ponto online
@@ -61,6 +72,13 @@
 .mom-no-scrollbar::-webkit-scrollbar { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .mom-fly { animation: none; opacity: 0; }
+  /* Sem viagem nem pulso: pet aparece parado e some no fade. */
+  .mom-fly { animation: mom-fly-still .7s ease-out forwards; will-change: opacity; }
+  .mom-reacting { animation: none; }
   .mom-presence-dot { animation: none; }
+}
+@keyframes mom-fly-still {
+  0% { opacity: 0; }
+  25% { opacity: 1; }
+  100% { opacity: 0; }
 }
