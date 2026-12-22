@@ -23,6 +23,8 @@ import { loadNotifPrefs, pushStatus } from '../lib/push';
 // Perf: painel de moderação (só staff) carrega ao abrir.
 const ModerationPanel = lazy(() => import('./ModerationPanel'));
 const InvitePanel = lazy(() => import('./InvitePanel'));
+// Ranking (Gabriel, 2026-12-22): página própria, carrega ao abrir.
+const RankingPanel = lazy(() => import('./RankingPanel'));
 import { FallouStarBadge } from './InvitePanel';
 import TasksPanel from './TasksPanel';
 import WealthLevel from './WealthLevel';
@@ -107,6 +109,7 @@ type Panel =
   | 'invite-earn'
   | 'feedback'
   | 'cp'
+  | 'ranking'
   | 'profile';
 
 
@@ -387,7 +390,7 @@ export default function EuTab({
   // Grade nomeada sem duplicar: Loja do Pet, Minha sala (com
   // ocupantes) e Família já têm cartão próprio abaixo — não repetem
   // aqui. Molduras/Mochila ficam como atalhos nomeados.
-  const shortcuts: { label: string; icon: 'sparkles' | 'image' | 'play' | 'star' | 'shield' | 'gem' | 'heart' | 'medal' | 'calendar' | 'zap'; onClick: () => void; testId?: string }[] = [
+  const shortcuts: { label: string; icon: 'sparkles' | 'image' | 'play' | 'star' | 'shield' | 'gem' | 'heart' | 'medal' | 'calendar' | 'zap' | 'trophy'; onClick: () => void; testId?: string }[] = [
     { label: 'Mochila', icon: 'sparkles', onClick: () => setPanel('accessories') },
     { label: 'Molduras', icon: 'image', onClick: () => openShop('frame') },
     { label: 'Entradas', icon: 'play', onClick: () => openShop('entry') },
@@ -396,6 +399,7 @@ export default function EuTab({
     { label: 'Aristocracia', icon: 'gem', onClick: () => setPanel('aristocracy') },
     { label: 'CP', icon: 'heart', onClick: () => setPanel('cp') },
     { label: 'Medalha', icon: 'medal', onClick: () => setPanel('medals') },
+    { label: 'Ranking', icon: 'trophy', onClick: () => setPanel('ranking'), testId: 'eu-ranking-shortcut' },
     { label: 'Tarefas', icon: 'calendar', onClick: () => setPanel('tasks') },
     {
       label: 'Momento',
@@ -1341,6 +1345,11 @@ export default function EuTab({
       )}
       {panel === 'avatar' && (
         <AvatarPicker profile={profile} onProfileChange={onProfileChange} onClose={closePanel} />
+      )}
+      {panel === 'ranking' && (
+        <Suspense fallback={<PanelFallback text="Abrindo o ranking…" />}>
+          <RankingPanel profile={profile} onClose={closePanel} />
+        </Suspense>
       )}
     </div>
   );
