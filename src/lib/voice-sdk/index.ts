@@ -741,8 +741,8 @@ class FallouVoiceSdk implements VoiceSdk {
     this.sendOrWarn('presente', (m) => m.sendGift(event));
   }
 
-  sendReaction(emoji: string): void {
-    this.sendOrWarn('reação', (m) => m.sendReaction(emoji));
+  sendReaction(emoji: string, animId?: string): void {
+    this.sendOrWarn('reação', (m) => m.sendReaction(emoji, animId));
   }
 
   sendCustom(msg: import('../types').RoomCustomMessage): void {

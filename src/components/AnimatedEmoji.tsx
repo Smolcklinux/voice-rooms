@@ -37,6 +37,14 @@ export const ANIMATED_EMOJIS: AnimatedEmojiDef[] = [
   { id: '1f389', label: 'Festa', emoji: '🎉' },
   { id: '1f525', label: 'Fogo', emoji: '🔥' },
   { id: '1f44f', label: 'Palmas', emoji: '👏' },
+  { id: '1f618', label: 'Beijo', emoji: '😘' },
+  { id: '1f917', label: 'Abraço', emoji: '🤗' },
+  { id: '1f923', label: 'Rolando de rir', emoji: '🤣' },
+  { id: '1f973', label: 'Comemorando', emoji: '🥳' },
+  { id: '1f929', label: 'Estrela', emoji: '🤩' },
+  { id: '1f60e', label: 'Óculos', emoji: '😎' },
+  { id: '1f631', label: 'Gritando', emoji: '😱' },
+  { id: '1f634', label: 'Dormindo', emoji: '😴' },
 ];
 
 export function findAnimatedEmoji(id: string | undefined): AnimatedEmojiDef | undefined {
@@ -154,22 +162,25 @@ export function AnimatedEmojiView({
 export function AnimatedEmojiButton({
   def,
   size = 48,
+  disabled,
   onTap,
 }: {
   def: AnimatedEmojiDef;
   size?: number;
+  disabled?: boolean;
   onTap: (def: AnimatedEmojiDef) => void;
 }) {
   const [active, setActive] = useState(false);
   return (
     <button
       onClick={() => onTap(def)}
+      disabled={disabled}
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
       onFocus={() => setActive(true)}
       onBlur={() => setActive(false)}
       data-animated={active || undefined}
-      className="flex h-14 w-14 items-center justify-center rounded-xl bg-ink ring-1 ring-paper/10 active:scale-90"
+      className="flex h-14 w-14 items-center justify-center rounded-xl bg-ink ring-1 ring-paper/10 active:scale-90 disabled:opacity-40"
       aria-label={def.label}
     >
       {active ? (

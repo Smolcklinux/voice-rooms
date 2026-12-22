@@ -37,6 +37,12 @@ const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const ANIMATED_EMOJI_IDS = new Set([
   '2764', '1f44d', '1f602', '1f62d', '1f621',
   '1f60d', '1f62e', '1f389', '1f525', '1f44f',
+  '1f618', '1f917', '1f923', '1f973', '1f929', '1f60e', '1f631', '1f634',
+  // GIFs personalizados dos pets oficiais (RoomEmojis.tsx).
+  'pet:beijinho-esquerda', 'pet:beijinho-direita',
+  'pet:abraco-esquerda', 'pet:abraco-direita',
+  'pet:dancando', 'pet:rindo', 'pet:apaixonado', 'pet:bravo',
+  'pet:aplaudindo', 'pet:chorando-rindo', 'pet:surpreso', 'pet:dormindo',
 ]);
 const DISPLAY_TAGS = new Set(['oficial', 'admin', 'staff', 'moderador', 'none']);
 

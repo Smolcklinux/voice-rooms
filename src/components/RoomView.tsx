@@ -72,6 +72,8 @@ import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Pet from './Pet';
 import PetEmojiCard, { type PetReactionDef } from './PetEmojis';
 import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedEmojiDef } from './AnimatedEmoji';
+import { PET_GIF_EMOJIS, PetGifEmojiButton, SeatEmojiOverlay, type PetGifEmojiDef } from './RoomEmojis';
+import { acceptReceivedEmoji, SEAT_EMOJI_MS, trySendEmoji } from '../lib/roomEmojiGuard';
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
 import GiftShopSheet from './GiftShopSheet';
@@ -115,7 +117,6 @@ import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
 import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
 import { fetchPkScoreOnServer, finishPkOnServer, isPkServerRpcKnownPresent, startPkOnServer, type ServerPk } from '../lib/pkServer';
-import { isFallouAndroid, openExternal, youtubeSearchUrl } from '../lib/nativeShell';
 
 /** Copiar com reserva: clipboard pode nem existir (WebView antiga,
  * contexto sem permissão) — espelha o copyText do perfil. Sem as
@@ -175,11 +176,14 @@ function VideoTile({
   onSelect,
   onAudioEl,
   onAudioBlocked,
+  seatEmoji,
 }: {
   peer: PeerState;
   isSelf: boolean;
   volume: number;
   muted: boolean;
+  /** Emoji de sala sobre a foto (~1,8s): GIF do pet ou emoji normal. */
+  seatEmoji?: { key: string; animId?: string; emoji: string } | null;
   onSelect: () => void;
   onAudioEl: (peerId: string, el: HTMLAudioElement | null) => void;
   onAudioBlocked: (peerId: string) => void;
@@ -266,6 +270,9 @@ function VideoTile({
       >
         <Icon name={peer.meta.micOn ? 'mic' : 'micOff'} size={peer.meta.micOn ? 11 : 13} />
       </span>
+      {seatEmoji && (
+        <SeatEmojiOverlay key={seatEmoji.key} animId={seatEmoji.animId} emoji={seatEmoji.emoji} />
+      )}
       {/* Sem coroa por isHost declarado (PeerJS): dono/admin da sala
           aparecem pelo selo de sala junto ao nome (RoomSealBadge),
           só para UID igual ao dono conhecido ou da lista de admins. */}
@@ -640,6 +647,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [showAudience, setShowAudience] = useState(false);
   // Reações com emoji — voam na tela de todo mundo na sala (canal de dados do motor).
   const [emojiFloats, setEmojiFloats] = useState<{ id: string; emoji: string; animId?: string; left: number }[]>([]);
+  // Emoji de sala sobre a cadeira de quem mandou (~1,8s e some).
+  const [seatEmojis, setSeatEmojis] = useState<Record<string, { key: string; animId?: string; emoji: string }>>({});
+  const emojiSeenRef = useRef(new Map<string, number>());
+  const emojiLastSentRef = useRef(0);
+  const [emojiCooldown, setEmojiCooldown] = useState(false);
   // Folha de ações da cadeira (abre ao tocar numa cadeira): Subir, Convidar,
   // Silenciar, Trancar/Destrancar o assento e Silenciar todos (dono).
   const [seatSheet, setSeatSheet] = useState<{ seat: number; peerId: string | null } | null>(null);
@@ -907,9 +919,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
-  // APK: buscar no YouTube sai do aplicativo — aviso em dois toques
-  // com o caminho de volta, nunca expulsão surpresa para o Chrome.
-  const [ytLeaveWarn, setYtLeaveWarn] = useState(false);
   const [ytLink, setYtLink] = useState('');
   const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
   const [showTrumpet, setShowTrumpet] = useState(false);
@@ -1359,12 +1368,33 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         setJoining(false);
       },
       onReaction: (event) => {
+        // Anti-spam na recepção: mesmo remetente rápido demais não entra.
+        if (!acceptReceivedEmoji(emojiSeenRef.current, event.fromPeerId, Date.now())) return;
         setReactionCount((c) => c + 1);
-        setEmojiFloats((cur) => [
-          ...cur.slice(-5),
-          { id: `${Date.now()}-${Math.random()}`, emoji: event.emoji, animId: event.animId, left: 15 + Math.random() * 70 },
-        ]);
-        window.setTimeout(() => setEmojiFloats((cur) => cur.slice(1)), 2900);
+        const sender = peersRef.current.find((x) => x.meta.peerId === event.fromPeerId);
+        // No Cinema a grade só mostra dono + cadeiras 1-4: quem está
+        // acima disso flutua na tela em vez de sumir na cadeira oculta.
+        const seatVisible = sender?.meta.onStage && !(cinemaModeRef.current && sender.meta.seat > 4);
+        if (seatVisible) {
+          // Sobre a foto da cadeira de quem mandou, ~1,8s e some.
+          const key = `${Date.now()}-${Math.random()}`;
+          setSeatEmojis((cur) => ({ ...cur, [event.fromPeerId]: { key, animId: event.animId, emoji: event.emoji } }));
+          window.setTimeout(() => {
+            setSeatEmojis((cur) => {
+              if (cur[event.fromPeerId]?.key !== key) return cur;
+              const next = { ...cur };
+              delete next[event.fromPeerId];
+              return next;
+            });
+          }, SEAT_EMOJI_MS);
+        } else {
+          // Plateia (sem cadeira): voa na tela como antes.
+          setEmojiFloats((cur) => [
+            ...cur.slice(-5),
+            { id: `${Date.now()}-${Math.random()}`, emoji: event.emoji, animId: event.animId, left: 15 + Math.random() * 70 },
+          ]);
+          window.setTimeout(() => setEmojiFloats((cur) => cur.slice(1)), 2900);
+        }
       },
       onStageDenied: () => {
         showToast('O palco está cheio no momento. Tente de novo mais tarde.', { kind: 'warning' });
@@ -2364,20 +2394,41 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // dentro da folha).
   const [showInviteFriends, setShowInviteFriends] = useState(false);
 
+  /** Cooldown de envio (1,2s): grade desabilita e toque rápido não empilha. */
+  const emojiGate = (): boolean => {
+    const now = Date.now();
+    if (!trySendEmoji(emojiLastSentRef.current, now)) return false;
+    emojiLastSentRef.current = now;
+    setEmojiCooldown(true);
+    window.setTimeout(() => setEmojiCooldown(false), 1200);
+    return true;
+  };
+
   // Reação com emoji: viaja pelo canal de dados do motor para todo mundo na sala.
   const sendReaction = (emoji: string) => {
+    if (!emojiGate()) return;
     engineRef.current?.sendReaction(emoji);
   };
 
-  /** Reação com emoji animado (Noto): voa na tela de todo mundo na sala. */
+  /** Emoji normal animado (Noto): aparece sobre a minha cadeira p/ todos. */
   const sendAnimatedReaction = (def: AnimatedEmojiDef) => {
+    if (!emojiGate()) return;
     engineRef.current?.sendReaction(def.emoji, def.id);
+    setShowEmojiSheet(false);
+  };
+
+  /** GIF personalizado do pet: sobre a minha cadeira, ~1,8s, p/ todos. */
+  const sendPetGifReaction = (def: PetGifEmojiDef) => {
+    if (!emojiGate()) return;
+    engineRef.current?.sendReaction(def.emoji, `pet:${def.id}`);
+    setPetReactions((c) => c + 1);
     setShowEmojiSheet(false);
   };
 
   /** Reação com emoji do pet: o emoji voa para todo mundo e o pet sobe na
    * tela com corações — efeito fofo que aquece a sala um pouco. */
   const sendPetReaction = (def: PetReactionDef) => {
+    if (!emojiGate()) return;
     engineRef.current?.sendReaction(def.emoji);
     setPetFloats((cur) => [...cur.slice(-3), { id: `${Date.now()}-${Math.random()}`, left: 15 + Math.random() * 70 }]);
     window.setTimeout(() => setPetFloats((cur) => cur.slice(1)), 2900);
@@ -3917,6 +3968,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
    * (camada da sala no App). Folha de componente (loja, cadeira, DM,
    * perfil...) se registra sozinha. Cinema é modo da sala sincronizado
    * e não empilha: voltar sai da sala. */
+  // Pré-carrega os GIFs dos pets ao abrir a grade: o primeiro toque
+  // não espera a rede no meio dos 1,8s na cadeira.
+  useEffect(() => {
+    if (!showEmojiSheet) return;
+    for (const def of PET_GIF_EMOJIS) {
+      const img = new Image();
+      img.src = `/pet-emojis/${def.file}.svg`;
+    }
+  }, [showEmojiSheet]);
   useBackClose(showEmojiSheet, () => setShowEmojiSheet(false), BACK_PRIORITY.sheet, 'emojis-sala');
   useBackClose(showFxSettings, () => setShowFxSettings(false), BACK_PRIORITY.sheet, 'efeitos-sala');
   useBackClose(showRoomManage, () => setShowRoomManage(false), BACK_PRIORITY.sheet, 'gerenciar-sala');
@@ -4404,6 +4464,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     }}
                     onAudioEl={handleAudioEl}
                     onAudioBlocked={handleAudioBlocked}
+                    seatEmoji={seatEmojis[p.meta.peerId] ?? null}
                   />
                   </div>
                   {/* Nome acima do ornamento da moldura (z-20) com
@@ -4600,7 +4661,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {/* convite do host para a cadeira — eu decido aceitar ou recusar */}
         {seatInvites.length > 0 && (
           <div className="fixed inset-0 z-[90] flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center" role="dialog" aria-label="Convite para a cadeira">
-            <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+            <div className="max-h-[88dvh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
               <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="mic" size={20} />
                 Convite para a cadeira
@@ -5201,19 +5262,27 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               </button>
             </div>
             <p className="mt-3 text-xs font-medium text-faint/70">
-              Pet do Fallou — toque para soltar na sala e aquecer um pouco:
+              Pets do Fallou — aparece sobre a sua cadeira, todo mundo vê:
             </p>
-            <div className="mt-2">
-              <PetEmojiCard onTap={sendPetReaction} />
+            <div className="mt-2 grid grid-cols-4 gap-2">
+              {PET_GIF_EMOJIS.map((def) => (
+                <PetGifEmojiButton key={def.id} def={def} disabled={emojiCooldown} onTap={sendPetGifReaction} />
+              ))}
+            </div>
+            <div className="mt-3">
+              <PetEmojiCard onTap={sendPetReaction} disabled={emojiCooldown} />
             </div>
             <p className="mt-4 text-xs font-medium text-faint/70">
-              Emojis animados — toque para soltar na sala, todo mundo vê:
+              Emojis animados — sobre a sua cadeira, todo mundo vê:
             </p>
             <div className="mt-2 flex flex-wrap gap-2">
               {ANIMATED_EMOJIS.map((def) => (
-                <AnimatedEmojiButton key={def.id} def={def} onTap={sendAnimatedReaction} />
+                <AnimatedEmojiButton key={def.id} def={def} disabled={emojiCooldown} onTap={sendAnimatedReaction} />
               ))}
             </div>
+            {emojiCooldown && (
+              <p className="mt-2 text-[11px] text-faint/60">Espera um pouquinho para mandar outro emoji…</p>
+            )}
             <p className="mt-2 text-[11px] text-faint/50">
               Emojis animados: Animated Noto Emoji © Google, licenciado CC BY 4.0.
             </p>
@@ -5721,56 +5790,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <input value={ytLink} onChange={(e) => { setYtLink(e.target.value); setYtError(''); }} placeholder="Cole o link: youtube.com/watch, youtu.be, shorts ou live" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
             {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-medium text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
             <div className="mt-3 flex gap-2">
-              {isFallouAndroid() ? (
-                <button
-                  onClick={() => setYtLeaveWarn(true)}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                >
-                  <Icon name="search" size={15} /> Buscar no YouTube
-                </button>
-              ) : (
-                <a
-                  href={youtubeSearchUrl(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                >
-                  <Icon name="search" size={15} /> Buscar no YouTube
-                </a>
-              )}
+              <a
+                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
+                target="_blank"
+                rel="noreferrer"
+                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
+              >
+                <Icon name="search" size={15} /> Buscar no YouTube
+              </a>
               <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95">Tocar agora</button>
             </div>
-            {ytLeaveWarn ? (
-              <div className="mt-3 rounded-2xl bg-paper/5 px-3 py-3 ring-1 ring-paper/15">
-                <p className="text-xs leading-relaxed text-faint/80">
-                  A busca abre o YouTube fora do Fallou (ele não deixa buscar
-                  aqui dentro). Ache o vídeo, copie o link dele e volte para
-                  o Fallou: esta folha continua aberta para você colar o
-                  link e tocar para a sala inteira.
-                </p>
-                <div className="mt-2 flex gap-2">
-                  <button
-                    onClick={() => {
-                      setYtLeaveWarn(false);
-                      if (!openExternal(youtubeSearchUrl(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme'))) {
-                        showToast('Não consegui abrir o YouTube neste aparelho. Cole o link do vídeo aqui.', { kind: 'error' });
-                      }
-                    }}
-                    className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95"
-                  >
-                    Abrir o YouTube
-                  </button>
-                  <button
-                    onClick={() => setYtLeaveWarn(false)}
-                    className="flex-1 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                  >
-                    Ficar no Fallou
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
-            )}
+            <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
             <div className="mt-5 border-t border-paper/10 pt-4">
               <p className="text-sm font-semibold text-paper">Fila de próximos vídeos</p>
               {cinema && cinema.queue.length > 0 ? (

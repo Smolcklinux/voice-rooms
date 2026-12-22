@@ -29,10 +29,12 @@ const PET_REACTIONS: PetReactionDef[] = [
 export function PetEmojiButton({
   def,
   size = 52,
+  disabled,
   onTap,
 }: {
   def: PetReactionDef;
   size?: number;
+  disabled?: boolean;
   onTap: (def: PetReactionDef) => void;
 }) {
   // Item 24 do check-up 2026-12-16: os 4 pets da grade ficam parados
@@ -42,12 +44,13 @@ export function PetEmojiButton({
   return (
     <button
       onClick={() => onTap(def)}
+      disabled={disabled}
       onMouseEnter={() => setActive(true)}
       onMouseLeave={() => setActive(false)}
       onFocus={() => setActive(true)}
       onBlur={() => setActive(false)}
       data-animated={active || undefined}
-      className="flex flex-col items-center gap-1.5 active:scale-90"
+      className="flex flex-col items-center gap-1.5 active:scale-90 disabled:opacity-40"
       aria-label={def.label}
     >
       <span className={`relative block ${active ? def.anim : ''}`}>
@@ -62,11 +65,11 @@ export function PetEmojiButton({
 }
 
 /** Card com os 4 emojis animados do pet. */
-export default function PetEmojiCard({ onTap }: { onTap: (def: PetReactionDef) => void }) {
+export default function PetEmojiCard({ onTap, disabled }: { onTap: (def: PetReactionDef) => void; disabled?: boolean }) {
   return (
     <div className="flex items-center justify-around gap-2 rounded-2xl bg-panel px-3 py-3 ring-1 ring-paper/10">
       {PET_REACTIONS.map((def) => (
-        <PetEmojiButton key={def.kind} def={def} onTap={onTap} />
+        <PetEmojiButton key={def.kind} def={def} disabled={disabled} onTap={onTap} />
       ))}
     </div>
   );

@@ -122,8 +122,8 @@ export class PeerJSEngine implements MediaEngine {
     this.sendOrLog('presente', () => this.engine.sendGift(event));
   }
 
-  sendReaction(emoji: string): void {
-    this.sendOrLog('reação', () => this.engine.sendReaction(emoji));
+  sendReaction(emoji: string, animId?: string): void {
+    this.sendOrLog('reação', () => this.engine.sendReaction(emoji, animId));
   }
 
   sendCustom(msg: import('../types').RoomCustomMessage): void {
