@@ -9,12 +9,15 @@
 -- continua bloqueada: nada aqui depende dela.
 --
 -- Reconciliação com a produção real (fingerprint 2026-12-22):
---   * profiles NÃO tem provider/vibe/tags/equipped_bubble/display_tag/
+--   * profiles TEM provider/vibe/tags/equipped_bubble/display_tag/
 --     last_seen_at/photo_removed_at/panel_revoked_by/panel_revoked_reason
---     (presença é last_seen; revogação é panel_revoked_at). A 090
---     original exigia photo_removed_at e abortaria; aqui nenhuma
---     dessas colunas é lida nem exigida — se alguma aparecer, é
---     variante desconhecida e a precondição aborta nomeando a coluna.
+--     (fingerprint de produção 2026-12-22 noite; presença real é
+--     last_seen_at, com last_seen como alias da 087). Correção: a
+--     reconciliação anterior tratava essas 9 colunas como proibidas
+--     e a 090 abortaria em produção. Elas são colunas legítimas do
+--     perfil — a 090 não lê nem exige nenhuma delas, e a presença
+--     delas NÃO aborta. Proibidas de verdade são só coins/diamonds
+--     (saldo, abaixo).
 --   * Produção NÃO tem profiles.coins/diamonds (corrigido
 --     2026-12-22 noite: a premissa anterior estava errada; a 091
 --     aplicada é a variante sem economia e o saldo real é LOCAL
@@ -141,19 +144,18 @@ begin
     raise exception '090 aborta: coluna ausente: %.', v_missing;
   end if;
 
-  -- Colunas que a produção real NÃO tem: se aparecerem, a variante
-  -- mudou (061-079 ou outra frente) e esta reconciliação não vale.
+  -- Únicas colunas proibidas em profiles: saldo coins/diamonds.
+  -- provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
+  -- photo_removed_at/panel_revoked_by/panel_revoked_reason EXISTEM
+  -- em produção (fingerprint 2026-12-22 noite) e não abortam.
   select string_agg('profiles.' || c.column_name, ', '
                     order by c.column_name)
     into v_extra
     from information_schema.columns c
    where c.table_schema = 'public' and c.table_name = 'profiles'
-     and c.column_name in ('provider','vibe','tags','equipped_bubble',
-       'display_tag','last_seen_at','photo_removed_at',
-       'panel_revoked_by','panel_revoked_reason',
-       'coins','diamonds');
+     and c.column_name in ('coins','diamonds');
   if v_extra is not null then
-    raise exception '090 aborta: coluna fora do fingerprint real presente: %.', v_extra;
+    raise exception '090 aborta: coluna de saldo presente: % (reconciliar ouro/carteira).', v_extra;
   end if;
 
   -- Carteira sintética/economia com prova NÃO pode coexistir com o

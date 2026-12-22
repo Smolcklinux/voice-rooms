@@ -8,10 +8,12 @@
 -- checagens e abortam a transação inteira nomeando a coluna/objeto.
 --
 -- Esperado (produção real pós-091/092, cadeia 061-079 nunca aplicada):
---   * profiles com last_seen, panel_revoked_at; SEM
---     coins/diamonds (saldo é local; 091 sem economia), SEM
---     provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
---     photo_removed_at/panel_revoked_by/panel_revoked_reason.
+--   * profiles com last_seen + last_seen_at, panel_revoked_at e as
+--     colunas legítimas provider/vibe/tags/equipped_bubble/
+--     display_tag/photo_removed_at/panel_revoked_by/
+--     panel_revoked_reason (presentes em produção, fingerprint
+--     2026-12-22 noite — NÃO são proibidas); SEM coins/diamonds
+--     (saldo é local; 091 sem economia) — só essas duas abortam.
 --   * rooms com legacy_code/has_password/banned_until/ban_reason/
 --     banned_by (091); triggers falou_protect_room_legacy_code,
 --     falou_protect_room_moderation, room_members_block_banned.
@@ -51,9 +53,12 @@ select
   not exists (select 1 from information_schema.columns
     where table_schema='public' and table_name='profiles'
       and column_name in ('coins','diamonds')) as sem_coins_diamonds_ok,
-  not exists (select 1 from information_schema.columns
+  (select count(*) from information_schema.columns
     where table_schema='public' and table_name='profiles'
-      and column_name in ('coins','diamonds')) as sem_coins_diamonds_ok,
+      and column_name in ('provider','vibe','tags','equipped_bubble',
+        'display_tag','last_seen_at','photo_removed_at',
+        'panel_revoked_by','panel_revoked_reason')) = 9
+    as colunas_perfil_producao_ok,
   (select count(*) from public.profiles where uid = 1) as perfis_uid1_esperado_1,
   (select count(*) from public.profiles where uid = 0) as perfis_uid0_esperado_0,
   (select count(*) from public.profiles) as perfis_total,
@@ -72,7 +77,10 @@ select table_name, column_name, data_type, is_nullable
    and ((table_name = 'profiles' and column_name in
           ('uid','auth_id','display_name','avatar_url','avatar_color',
            'pet_id','equipped_frame','banned_at','banned_until',
-           'registration_complete','panel_revoked_at','last_seen'))
+           'registration_complete','panel_revoked_at','last_seen',
+           'provider','vibe','tags','equipped_bubble','display_tag',
+           'last_seen_at','photo_removed_at','panel_revoked_by',
+           'panel_revoked_reason'))
      or (table_name = 'rooms' and column_name in
           ('id','code','legacy_code','owner_uid','is_public',
            'has_password','banned_until','ban_reason','banned_by'))
@@ -82,13 +90,14 @@ select table_name, column_name, data_type, is_nullable
      or (table_name = 'moments_posts' and column_name in ('id','uid')))
  order by table_name, ordinal_position;
 
--- 3. Colunas proibidas em profiles (esperado: ZERO linhas).
+-- 3. Colunas proibidas em profiles = SÓ saldo (esperado: ZERO
+--    linhas). provider/vibe/tags/equipped_bubble/display_tag/
+--    last_seen_at/photo_removed_at/panel_revoked_by/reason existem
+--    em produção e aparecem na lista 2, não aqui.
 select column_name as coluna_proibida_presente
   from information_schema.columns
  where table_schema = 'public' and table_name = 'profiles'
-   and column_name in ('provider','vibe','tags','equipped_bubble',
-     'display_tag','last_seen_at','photo_removed_at',
-     'panel_revoked_by','panel_revoked_reason','coins','diamonds')
+   and column_name in ('coins','diamonds')
  order by column_name;
 
 -- 4. Tabelas 091/092: existência, RLS, dono (moment_reactions tem

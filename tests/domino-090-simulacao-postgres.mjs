@@ -1,8 +1,9 @@
 // 090 Dominó em duplas — simulação PGlite (reconciliada pós-091/092).
-// Fixture FIEL à produção conhecida: profiles SEM coins/diamonds
-// (saldo local; 091 sem economia) e SEM provider/vibe/tags/
-// equipped_bubble/display_tag/last_seen_at/photo_removed_at/
-// panel_revoked_by/reason; SEM wallets/gold_claims/wallet_ledger/
+// Fixture FIEL à produção (fingerprint 2026-12-22 noite): profiles
+// SEM coins/diamonds (saldo local; 091 sem economia) e COM
+// provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
+// photo_removed_at/panel_revoked_by/reason (colunas legítimas que
+// NÃO abortam a 090); SEM wallets/gold_claims/wallet_ledger/
 // economy_* nem falou_wallet_* (nenhuma carteira sintética).
 // Aplica de verdade, nesta ordem: 091 real -> 092 real -> 090,
 // e exercita RPCs, redação de mão, sala banida, UID 1 impostor,
@@ -83,9 +84,9 @@ language sql immutable as $$
   select p_uid is not null
      and ((p_uid between 1 and 50) or p_uid >= 100000) $$;
 create sequence public.user_uid_seq start 100004;
--- profiles REAL: SEM coins/diamonds, last_seen, panel_revoked_at;
--- SEM provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
--- photo_removed_at/panel_revoked_by/panel_revoked_reason.
+-- profiles REAL: SEM coins/diamonds; COM last_seen+last_seen_at,
+-- panel_revoked_at/by/reason, provider, vibe, tags,
+-- equipped_bubble, display_tag, photo_removed_at.
 create table public.profiles (
   uid bigint primary key, email text, auth_id uuid, display_name text,
   avatar_color text, avatar_url text, xp bigint default 0, gender text,
@@ -93,6 +94,10 @@ create table public.profiles (
   cover_photos text[], bio text, is_admin boolean default false,
   equipped_frame text, last_seen timestamptz, banned_at timestamptz,
   banned_until timestamptz, panel_revoked_at timestamptz, pet_id text,
+  provider text, vibe text, tags text[], equipped_bubble text,
+  display_tag text, last_seen_at timestamptz,
+  photo_removed_at timestamptz, panel_revoked_by bigint,
+  panel_revoked_reason text,
   room_code text, registration_complete boolean default true);
 create table public.rooms (
   id uuid primary key default gen_random_uuid(), code text,
@@ -439,9 +444,9 @@ await variante('sem 092 aborta nomeando moment_reactions',
   { com092: false }, 'moment_reactions');
 await variante('sem 091 aborta nomeando objeto do painel',
   { com091: false }, 'global_announcements');
-await variante('photo_removed_at presente aborta nomeando a coluna',
-  { extra: 'alter table public.profiles add column photo_removed_at timestamptz;' },
-  'profiles.photo_removed_at');
+// photo_removed_at e as outras 8 colunas de perfil EXISTEM em
+// produção e estão na fixture base: o cenário principal já prova
+// que a 090 aplica com elas presentes (não aborta).
 await variante('wallets presente aborta (crédito duplo)',
   { extra: 'create table public.wallets (uid bigint primary key, crystals int);' },
   'wallets');
