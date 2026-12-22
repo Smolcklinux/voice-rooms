@@ -56,6 +56,12 @@
 -- photo_removed_at/panel_revoked_by/panel_revoked_reason (fingerprint
 -- real; presença é last_seen). Busca devolve null honesto nesses campos
 -- e last_seen as last_seen_at; precondição nomeia a coluna que falta.
+-- Reconciliado 2026-12-22 pós-3º aborto limpo: produção já tem
+-- admin_search_users(text) variante antiga falou_verified_actor_uid(50)
+-- (staff 4-50 buscava; grants anon+authenticated), definição com
+-- sha256 prefixo 0b2f2ba5. Pré-condição aceita SÓ essa variante exata
+-- (prefixo do hash da definição + marcador (50)) ou a já reconciliada
+-- (3); a ponte substitui por UID 1-3 e revoga anon.
 -- Rollback de contenção: 091_ponte_painel_pn_rollback.sql (revoga
 -- as RPCs, mantém dados/bans/auditoria; não apaga nada).
 
@@ -259,7 +265,17 @@ begin
   loop
     if to_regprocedure(r.sig) is not null then
       select pg_get_functiondef(to_regprocedure(r.sig)) into v_def;
-      if position(r.marker in v_def) = 0 then
+      if r.sig = 'public.admin_search_users(text)' then
+        -- Variante real de produção: staff até 50, grants anon+authenticated,
+        -- definição sha256 prefixo 0b2f2ba5. Aceita só ela (ou a 091 (3));
+        -- abaixo ela é substituída por UID 1-3 com anon revogado.
+        if position('falou_verified_actor_uid(3)' in v_def) = 0
+           and not (position('falou_verified_actor_uid(50)' in v_def) > 0
+                    and encode(sha256(convert_to(v_def, 'UTF8')), 'hex')
+                        like '0b2f2ba5%') then
+          raise exception '091 aborta: % existe em variante desconhecida.', r.sig;
+        end if;
+      elsif position(r.marker in v_def) = 0 then
         raise exception '091 aborta: % existe em variante desconhecida.', r.sig;
       end if;
     end if;
@@ -2123,6 +2139,14 @@ begin
   if position('falou_verified_actor_uid(3)' in v_def) = 0
      or position('falou_verified_actor_uid(50)' in v_def) > 0 then
     raise exception '091 pós-condição: admin_set_report_status fora da hierarquia 1-3.';
+  end if;
+  -- Busca do painel apertada: UID 1-3, nunca staff (50); anon fora
+  -- já conferido no laço de pós-condições acima.
+  select pg_get_functiondef('public.admin_search_users(text)'::regprocedure)
+    into v_def;
+  if position('falou_verified_actor_uid(3)' in v_def) = 0
+     or position('falou_verified_actor_uid(50)' in v_def) > 0 then
+    raise exception '091 pós-condição: admin_search_users fora da hierarquia 1-3.';
   end if;
   -- Sala do UID 1 não pode nascer banida por esta ponte.
   if exists (select 1 from public.rooms

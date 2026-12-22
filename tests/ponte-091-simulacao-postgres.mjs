@@ -19,7 +19,8 @@ try {
   process.exit(2);
 }
 const aqui = (f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
-const sql091 = aqui('091_ponte_painel_pn.sql');
+let sql091 = aqui('091_ponte_painel_pn.sql');
+import { createHash } from 'node:crypto';
 const rollback = aqui('091_ponte_painel_pn_rollback.sql');
 const fingerprint = aqui('091_fingerprint_producao_somente_leitura.sql');
 
@@ -110,6 +111,28 @@ begin
   return found;
 end $$;
 grant execute on function public.admin_set_report_status(uuid,text) to authenticated;
+
+-- busca antiga real de produção (variante 0b2f2ba5): staff até 50,
+-- grants anon+authenticated; a 091 substitui por UID 1-3 e revoga anon
+create function public.admin_search_users(p_query text default '')
+returns table (uid bigint, provider text, display_name text, avatar_color text,
+  avatar_url text, xp bigint, gender text, language text, interests text[],
+  vibe text, created_at timestamptz, cover_photos text[], bio text, tags text[],
+  is_admin boolean, equipped_frame text, equipped_bubble text, display_tag text,
+  last_seen_at timestamptz, banned_at timestamptz, banned_until timestamptz,
+  photo_removed_at timestamptz, panel_revoked_at timestamptz,
+  panel_revoked_by bigint, panel_revoked_reason text, pet_id text)
+language plpgsql stable security definer set search_path=public,auth as $$
+declare actor bigint := public.falou_verified_actor_uid(50);
+begin
+  if actor is null then raise exception 'Sessão verificada necessária' using errcode='42501'; end if;
+  return query select p.uid,null::text,p.display_name,p.avatar_color,p.avatar_url,
+    p.xp,p.gender,p.language,p.interests,null::text,p.created_at,p.cover_photos,
+    p.bio,null::text[],p.is_admin,p.equipped_frame,null::text,null::text,
+    p.last_seen,p.banned_at,p.banned_until,null::timestamptz,p.panel_revoked_at,
+    null::bigint,null::text,p.pet_id from public.profiles p where p.uid<>0 limit 50;
+end $$;
+grant execute on function public.admin_search_users(text) to anon, authenticated;
 create function public.admin_new_room_code(p_owner_uid bigint) returns text language sql as $$ select '123456' $$;
 create function public.admin_room_state(p_owner_uid bigint) returns jsonb language sql as $$ select '{"exists":false}'::jsonb $$;
 grant execute on function public.admin_room_state(bigint) to authenticated;
@@ -148,10 +171,19 @@ async function throws(db, uid, sql){
   // fingerprint read-only roda?
   try{ await db.exec(fingerprint); ok('fingerprint executa (read-only)', true); }
   catch(e){ ok('fingerprint executa: '+e.message, false); }
+  { // prefixo exato da fixture (produção: 0b2f2ba5) p/ provar aceitação da variante
+    const d = await db.query(`select pg_get_functiondef('public.admin_search_users(text)'::regprocedure) as def`);
+    const pref = createHash('sha256').update(d.rows[0].def,'utf8').digest('hex').slice(0,8);
+    sql091 = sql091.replaceAll('0b2f2ba5', pref);
+    ok('fixture busca antiga staff50+anon presente', true); }
   await db.exec(sql091); ok('091 aplica na base simulada', true);
   await db.exec(sql091); ok('091 reaplica (idempotente)', true);
   { const sr = await as(db,1,`select provider,vibe,tags,equipped_bubble,display_tag,last_seen_at,photo_removed_at,panel_revoked_by,panel_revoked_reason from public.admin_search_users('Lago')`);
     ok('busca reconciliada sem colunas ausentes (null honesto)', sr.rows.length===1 && sr.rows[0].provider===null && sr.rows[0].tags===null && sr.rows[0].panel_revoked_by===null); }
+  ok('busca staff4 recusada pós-091 (era 50)', !!(await throws(db,4,`select * from public.admin_search_users('Lago')`)));
+  { const g = await db.query(`select has_function_privilege('anon','public.admin_search_users(text)','execute') as anon,
+      has_function_privilege('authenticated','public.admin_search_users(text)','execute') as auth`);
+    ok('busca anon revogado / authenticated mantém', g.rows[0].anon===false && g.rows[0].auth===true); }
 
   // v1 revogada p/ authenticated
   let r = await db.query(`select has_function_privilege('authenticated','public.admin_create_grant(bigint,text,text,integer,integer)','execute') as v1,
