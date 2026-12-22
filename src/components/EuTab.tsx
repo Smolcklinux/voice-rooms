@@ -918,7 +918,7 @@ export default function EuTab({
                 <Icon name="flag" size={20} className="text-mist" />
                 <span className="flex-1">
                   <span className="block font-medium text-paper">Moderação</span>
-                  <span className="block text-sm text-faint/70">Analisar denúncias de usuários</span>
+                  <span className="block text-sm text-faint/70">{panelAccess.access === 'full' ? 'Analisar denúncias de usuários' : 'Ver denúncias — decisão é do painel completo (UID 1, 2 ou 3)'}</span>
                 </span>
               </button>
             )}

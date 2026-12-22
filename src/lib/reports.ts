@@ -118,14 +118,42 @@ export async function submitReport(input: {
   return { report, synced: !!synced };
 }
 
-/** Marca a denúncia como analisada/dispensada (só o admin usa). */
-export async function setReportStatus(
-  id: string,
-  status: ReportStatus,
-  byUid: string,
-): Promise<void> {
-  saveReportsLocal(loadReportsLocal().map((r) => (r.id === id ? { ...r, status } : r)));
-  await db.updateReportStatusOnCloud(id, status, byUid);
+/**
+ * Decide a denúncia (Eu -> Moderação e painel usam o mesmo caminho):
+ * admin_decide_report quando presente no servidor (ponte 091: motivo
+ * + auditoria + punição na mesma transação); sem ela, o fallback de
+ * decideReportOnCloud (ban + status antigos). Motivo é obrigatório
+ * nos dois caminhos. Servidor primeiro: local só marca com a decisão
+ * confirmada — nada de toast de sucesso falso.
+ */
+export async function decideReport(input: {
+  report: Report;
+  decision: 'punish' | 'dismiss';
+  reason: string;
+  banDays?: number;
+  byUid: string;
+}): Promise<db.DecideReportResult> {
+  const result = await db.decideReportOnCloud({
+    id: input.report.id,
+    decision: input.decision,
+    reason: input.reason,
+    banDays: input.decision === 'punish' ? input.banDays : undefined,
+    byUid: input.byUid,
+    targetUid: input.report.targetUid,
+    targetType: input.report.targetType,
+  });
+  if (!result.ok) return result;
+  saveReportsLocal(loadReportsLocal().map((r) => (r.id === input.report.id
+    ? {
+        ...r,
+        status: input.decision === 'punish' ? 'analisada' as const : 'dispensada' as const,
+        decisionReason: input.reason.trim().slice(0, 500),
+        decidedBy: input.byUid,
+        decidedAt: Date.now(),
+        punishmentDays: input.decision === 'punish' ? input.banDays : undefined,
+      }
+    : r)));
+  return result;
 }
 
 /** Denúncias da nuvem (para a Moderação do admin). Null = sem Supabase/falha. */

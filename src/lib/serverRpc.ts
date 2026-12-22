@@ -54,15 +54,21 @@ export function isUnverifiedSessionError(error: unknown): boolean {
 }
 
 /**
- * Ausência conhecida por sessão do app: sem isto, cada presente/chat
- * pagaria uma chamada falhada a mais no servidor antigo. Se a migração
- * for aplicada com o app aberto, o próximo abrir do app já usa a RPC.
+ * Ausência conhecida COM VALIDADE: sem isto, cada presente/chat
+ * pagaria uma chamada falhada a mais no servidor antigo. Mas ausência
+ * eterna na sessão era o bloqueio do validador (2026-12-22): app
+ * aberto durante a aplicação da ponte 091 guardava "v2 ausente" e
+ * caía para a v1 revogada até reabrir o app. Agora a ausência expira
+ * (60s) e a próxima chamada RECONFERE no servidor: migração aplicada
+ * com o app aberto passa a valer sozinha, sem reabrir e sem aviso.
+ * Vale para toda RPC (entrega v2, decisão de denúncia, Registro...).
  */
-const knownMissing = new Set<string>();
+export const RPC_MISSING_TTL_MS = 60_000;
+const knownMissing = new Map<string, number>();
 const knownPresent = new Set<string>();
 
 export function markRpcMissing(name: string): void {
-  knownMissing.add(name);
+  knownMissing.set(name, Date.now());
   knownPresent.delete(name);
 }
 
@@ -72,7 +78,13 @@ export function markRpcPresent(name: string): void {
 }
 
 export function isRpcKnownMissing(name: string): boolean {
-  return knownMissing.has(name);
+  const markedAt = knownMissing.get(name);
+  if (markedAt === undefined) return false;
+  if (Date.now() - markedAt >= RPC_MISSING_TTL_MS) {
+    knownMissing.delete(name);
+    return false;
+  }
+  return true;
 }
 
 export function isRpcKnownPresent(name: string): boolean {

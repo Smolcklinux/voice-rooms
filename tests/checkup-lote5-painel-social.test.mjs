@@ -43,7 +43,7 @@ assert.match(panel, /slice\(0, 8\)/, 'campo não aceita 9 dígitos acima do teto
 assert.match(db, /amount > MAX_WALLET_BALANCE[\s\S]{0,160}teto da carteira/,
   'createAdminGrant recusa acima do teto');
 assert.match(db, /Distribuir diamantes é só do UID 1/, 'diamantes continuam só do UID 1');
-assert.match(db, /frame-oficial' && input\.createdBy !== '1'/,
+assert.match(db, /frame-oficial' \|\| input\.itemId === 'frame-selo-oficial'\) &&\s*\n\s*input\.createdBy !== '1'/,
   'Moldura Oficial continua só do UID 1');
 
 /* 66 — ban com duração inválida recusado, nunca permanente por erro */

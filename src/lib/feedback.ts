@@ -110,7 +110,7 @@ function missingRpc(error: { code?: string; message?: string } | null | undefine
 
 export type SubmitFeedbackResult =
   | { ok: true; id: string; already?: boolean }
-  | { ok: false; error: string };
+  | { ok: false; error: string; missing?: boolean };
 
 export async function submitFeedback(input: {
   category: FeedbackCategory;
@@ -129,7 +129,7 @@ export async function submitFeedback(input: {
     });
     if (rpc.error) {
       if (missingRpc(rpc.error)) {
-        return { ok: false, error: 'A caixa de feedback ainda não está ativa no servidor. Nada foi enviado.' };
+        return { ok: false, missing: true, error: 'A caixa de feedback aguardando a ponte 091. Nada foi enviado.' };
       }
       return {
         ok: false,
@@ -152,7 +152,7 @@ export type AdminFeedbackResult =
       whatsappNumber: string | null;
       canConfigureWhatsapp: boolean;
     }
-  | { ok: false; error: string; needsGoogle?: boolean };
+  | { ok: false; error: string; needsGoogle?: boolean; missing?: boolean };
 
 export async function listAdminFeedback(limit = 100): Promise<AdminFeedbackResult> {
   const sb = getSupabase();
@@ -160,7 +160,7 @@ export async function listAdminFeedback(limit = 100): Promise<AdminFeedbackResul
   try {
     const rpc = await sb.rpc('admin_list_feedback', { p_limit: Math.min(Math.max(limit, 1), 200) });
     if (rpc.error) {
-      if (missingRpc(rpc.error)) return { ok: false, error: 'A fila de feedback ainda não está ativa no servidor.' };
+      if (missingRpc(rpc.error)) return { ok: false, missing: true, error: 'A fila de feedback aguardando a ponte 091. Nada foi carregado.' };
       const msg = rpc.error.message ?? '';
       return {
         ok: false,
@@ -189,7 +189,7 @@ export async function listAdminFeedback(limit = 100): Promise<AdminFeedbackResul
 export async function setAdminFeedbackStatus(
   id: string,
   status: FeedbackStatus,
-): Promise<{ ok: true } | { ok: false; error: string }> {
+): Promise<{ ok: true } | { ok: false; error: string; missing?: boolean }> {
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
   try {
@@ -198,7 +198,7 @@ export async function setAdminFeedbackStatus(
       p_status: status,
     });
     if (rpc.error) {
-      if (missingRpc(rpc.error)) return { ok: false, error: 'A fila de feedback ainda não está ativa no servidor.' };
+      if (missingRpc(rpc.error)) return { ok: false, missing: true, error: 'A fila de feedback aguardando a ponte 091. Nada foi alterado.' };
       return { ok: false, error: rpc.error.message || 'Não consegui atualizar este feedback.' };
     }
     return { ok: true };
@@ -210,7 +210,7 @@ export async function setAdminFeedbackStatus(
 /** Só o UID 1 cadastra/apaga o próprio WhatsApp; vazio apaga. */
 export async function setAdminFeedbackWhatsapp(
   rawNumber: string,
-): Promise<{ ok: true; configured: boolean } | { ok: false; error: string }> {
+): Promise<{ ok: true; configured: boolean } | { ok: false; error: string; missing?: boolean }> {
   const digits = rawNumber.trim() ? normalizeWhatsappNumber(rawNumber) : null;
   if (rawNumber.trim() && !digits) {
     return { ok: false, error: 'Número inválido. Use DDI + DDD + número, só para o painel.' };
@@ -220,7 +220,7 @@ export async function setAdminFeedbackWhatsapp(
   try {
     const rpc = await sb.rpc('admin_set_feedback_whatsapp', { p_number: digits });
     if (rpc.error) {
-      if (missingRpc(rpc.error)) return { ok: false, error: 'A fila de feedback ainda não está ativa no servidor.' };
+      if (missingRpc(rpc.error)) return { ok: false, missing: true, error: 'A fila de feedback aguardando a ponte 091. Nada foi salvo.' };
       return { ok: false, error: rpc.error.message || 'Não consegui salvar o WhatsApp do painel.' };
     }
     return { ok: true, configured: Boolean(digits) };

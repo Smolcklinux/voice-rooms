@@ -54,12 +54,12 @@ assert.match(panel, /nome parecido não é a mesma pessoa/, 'aviso anti-troca');
 for (const group of ['Constelações do Pet', 'Só do painel', 'Oficial', 'Outras molduras do catálogo']) {
   assert.match(panel, new RegExp(`title: '${group}'`), `grupo ${group}`);
 }
-assert.match(panel, /officialLocked = item\.id === 'frame-oficial' && me\.uid !== '1'/,
+assert.match(panel, /officialLocked = \(item\.id === 'frame-oficial' \|\| item\.id === 'frame-selo-oficial'\) && me\.uid !== '1'/,
   'Oficial visível e trancada para UID 2/3');
 assert.match(panel, /'Já possui'/, 'estado Já possui');
 assert.match(panel, /ownedFrameIds\.includes\(item\.id\)/, 'posse vem do snapshot do servidor');
 assert.match(panel, /é de outro pet/, 'alerta Constelação de outro pet');
-assert.match(panel, /useState<number \| undefined>\(30\)/, 'prazo padrão 30 dias');
+assert.match(panel, /useState<number \| undefined>\(31\)/, 'prazo padrão 31 dias (30 recusado na v1 058)');
 assert.match(panel, /permanente por regra — sem seletor de prazo/, 'Única/Oficial sem seletor');
 assert.match(sql, /effective_days not in \(1, 3, 7, 30, 31\)/, 'servidor aceita 30 dias');
 assert.match(panel, /Dar recompensa de primeiro usuário/, 'recompensa com botão próprio');

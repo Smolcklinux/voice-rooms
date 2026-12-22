@@ -130,8 +130,8 @@ export function roomPanelDecision(
   // botão era fantasma (RPC inexistente) — indisponível escrito.
   if (ctx.roomBanReady === false) {
     return no(action === 'ban-room'
-      ? 'Banir só a sala ainda não existe neste servidor (migração 074 pendente). Nada é banido por aqui até ela entrar.'
-      : 'Desbanir sala ainda não existe neste servidor (migração 074 pendente) — e a sala do UID 1 nunca é banida.');
+      ? 'Banir só a sala aguardando a ponte 091. Nada é banido por aqui até ela entrar.'
+      : 'Desbanir sala aguardando a ponte 091 — e a sala do UID 1 nunca é banida.');
   }
   if (ctx.roomBanReady === null) {
     return no('Conferindo o servidor antes de liberar banir/desbanir a sala…');

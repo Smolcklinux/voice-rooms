@@ -156,9 +156,10 @@ const GRANTABLE_FRAMES =
 
 /** Prazos da moldura entregue: os mesmos da loja + permanente (presente
  * do admin é a exceção à regra "toda moldura tem prazo"). */
+// Sem 30 dias: o envio que existe em produção (058) aceita
+// 1/3/7/31 ou permanente — 30 seria recusado até a ponte 091.
 const FRAME_DAYS: { label: string; days?: number }[] = [
   { label: '7 dias', days: 7 },
-  { label: '30 dias', days: 30 },
   { label: '31 dias', days: 31 },
   { label: 'Permanente' },
 ];
@@ -250,8 +251,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   // (no APK a página não descarrega) ou timeout — ver oauthReturn.ts.
   const [googleOpening, setGoogleOpening] = useState(false);
   const [target, setTarget] = useState<CloudContact | null>(initialDraft.target?.uid ? initialDraft.target : null);
-  const [frameId, setFrameId] = useState(() => initialDraft.frameId ?? GRANTABLE_FRAMES.find((i) => i.id !== 'frame-oficial' || me.uid === '1')?.id ?? '');
-  const [frameDays, setFrameDays] = useState<number | undefined>(30);
+  const [frameId, setFrameId] = useState(() => initialDraft.frameId ?? GRANTABLE_FRAMES.find((i) => (i.id !== 'frame-oficial' && i.id !== 'frame-selo-oficial') || me.uid === '1')?.id ?? '');
+  const [frameDays, setFrameDays] = useState<number | undefined>(31);
   const [crystals, setCrystals] = useState(initialDraft.crystals ?? '1000');
   const [banReason, setBanReason] = useState('');
   const [banDays, setBanDays] = useState<number | undefined>(7);
@@ -277,6 +278,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const actingRef = useRef(false);
   const noticeTimerRef = useRef<number | null>(null);
   const searchSeqRef = useRef(0);
+  const roomSeqRef = useRef(0);
   const claimActing = (): boolean => {
     if (actingRef.current) return false;
     actingRef.current = true;
@@ -304,6 +306,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   const [exitSheet, setExitSheet] = useState(false);
   const [snapshots, setSnapshots] = useState<Map<string, AdminUserSnapshot>>(new Map());
   const [snapshotError, setSnapshotError] = useState('');
+  // Snapshot ausente (069 fora de produção) não é erro permanente no
+  // cartão: saldo fica desconhecido e o cristal destrava com
+  // confirmação explícita, sem alerta vermelho a cada busca.
+  const [snapshotMissing, setSnapshotMissing] = useState(false);
+  const [crystalUnknownAck, setCrystalUnknownAck] = useState(false);
+  const [selfPickError, setSelfPickError] = useState('');
   const [reports, setReports] = useState<Report[] | null>(null);
   const [reportsError, setReportsError] = useState(false);
   const [selectedReportId, setSelectedReportId] = useState('');
@@ -437,11 +445,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   // Sem isso o painel liberava Desbanir fantasma e travava o
   // reset do UID 1 sem explicar (relato Gabriel, 2026-12-18).
   const loadTargetRoom = async (uid: string) => {
+    const seq = ++roomSeqRef.current;
     setTargetRoomLoading(true);
     const [caps, state] = await Promise.all([
       getRoomPanelCapabilities().catch(() => null),
       getAdminTargetRoomState(uid).catch(() => null),
     ]);
+    if (seq !== roomSeqRef.current) return; // trocou de pessoa no meio
     setRoomCaps(caps);
     setTargetRoom(state);
     setTargetRoomLoading(false);
@@ -449,6 +459,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   useEffect(() => {
     if (section !== 'room' || access !== 'full' || !target) return;
     let alive = true;
+    setTargetRoomLoading(true);
     void Promise.all([
       getRoomPanelCapabilities().catch(() => null),
       getAdminTargetRoomState(target.uid).catch(() => null),
@@ -488,7 +499,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     // ID exato mostra só aquela pessoa (nada de parecidos embaixo);
     // nome filtra pelo nome; e-mail é achado no servidor sem expor.
     let visible = found.filter((c) => c.uid !== OFFICIAL_UID);
-    if (/^\d+$/.test(q)) visible = visible.filter((c) => c.uid.includes(q)).sort((a,b)=>Number(b.uid===q)-Number(a.uid===q));
+    if (/^\d+$/.test(q)) visible = visible.filter((c) => c.uid === q);
     else if (searchMode === 'name' && q) {
       const plain = (v: string) => v.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       visible = visible.filter((c) => plain(c.name).includes(plain(q)));
@@ -514,7 +525,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       if (r.ok) {
         setSnapshots((cur) => new Map([...cur, ...r.snapshots]));
         setSnapshotError('');
+        setSnapshotMissing(false);
+      } else if (r.missing) {
+        setSnapshotMissing(true);
+        setSnapshotError('');
       } else {
+        setSnapshotMissing(false);
         setSnapshotError(r.error);
         if (r.needsGoogle) setGoogleEmail(null);
       }
@@ -700,6 +716,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const pickTarget = (c: CloudContact) => {
     setTarget(c);
+    // Sala da pessoa anterior nunca fica na tela para a nova:
+    // limpa estado/capacidades e invalida leitura em andamento.
+    roomSeqRef.current += 1;
+    setTargetRoom(null);
+    setRoomCaps(null);
+    setTargetRoomLoading(true);
+    setPanelState(null);
+    setCrystalUnknownAck(false);
+    setSelfPickError('');
     setConfirmBan(false);
     setConfirmPhoto(false);
     setConfirmMomentId('');
@@ -855,15 +880,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     return grantKeyRef.current.key;
   };
   /** Grava no Registro e devolve o aviso se não gravou (nunca silencia). */
-  const auditNote = async (action: string, targetUid?: string, reason?: string): Promise<string> =>
-    (await recordAdminAction({ action, targetUid, reason }))
-      ? ''
+  const auditNote = async (action: string, targetUid?: string, reason?: string): Promise<string> => {
+    const recorded = await recordAdminAction({ action, targetUid, reason });
+    if (recorded.ok) return '';
+    return recorded.missing
+      ? ' Registro aguardando a ponte 091: a ação valeu, mas não ficou registrada.'
       : ' A ação valeu, mas o Registro não gravou desta vez.';
+  };
   const targetSnapshot = target ? snapshots.get(target.uid) : undefined;
   const sendBlockReason = !target
     ? 'Escolha a pessoa primeiro.'
     : target.uid === me.uid && me.uid !== '1'
-      ? 'Autoenvio é só do UID 1: UID 2 e 3 não enviam para si mesmos.'
+      ? 'Autoenvio recusado: é só do UID 1. UID 2 e 3 não enviam para si mesmos.'
       : target.banned
         ? 'Esta pessoa está banida: o envio fica travado até desbanir.'
         : '';
@@ -900,19 +928,25 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setSendDone(`Este envio já estava registrado para ${t.name} (UID ${t.uid}) — nada foi duplicado. Confira no Registro.`);
       return true;
     }
+    // Prazo que vale é o que o servidor gravou (v1: 30 viraria 31).
+    const grantedDays = result.grant.durationDays;
+    const registroNote = result.fallback
+      ? ' Enviado pelo caminho antigo: Registro e trava anti-duplicação aguardando a ponte 091 — não repita sem conferir com a pessoa.'
+      : ' Está no Registro.';
     // Aviso aguardado e sem antecipar: a moldura só entra na mochila
     // quando a pessoa abrir o app e resgatar a entrega.
     const notified = await notifyOfficial(
       t.uid,
-      `Uma moldura "${item.name}"${days ? ` por ${days} dias` : ' permanente'} foi enviada para você! Ela entra na sua mochila quando você abrir o app (Eu → Minha mochila).`,
+      `Uma moldura "${item.name}"${grantedDays ? ` por ${grantedDays} dias` : ' permanente'} foi enviada para você! Ela entra na sua mochila quando você abrir o app (Eu → Minha mochila).`,
     );
     releaseActing();
     grantKeyRef.current = null;
     clearDraft();
     setSendDone(
-      notified
-        ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid})${days ? ` por ${days} dias` : ' permanente'}. Entra na mochila quando a pessoa abrir o app; ela foi avisada no canal oficial. Está no Registro.`
-        : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid}). Entra na mochila quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho. Está no Registro.`,
+      (notified
+        ? `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid})${grantedDays ? ` por ${grantedDays} dias` : ' permanente'}. Entra na mochila quando a pessoa abrir o app; ela foi avisada no canal oficial.`
+        : `Moldura "${item.name}" enviada para ${t.name} (UID ${t.uid})${grantedDays ? ` por ${grantedDays} dias` : ' permanente'}. Entra na mochila quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho.`)
+      + registroNote,
     );
     return true;
   };
@@ -991,9 +1025,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     grantKeyRef.current = null;
     clearDraft();
     setSendDone(
-      notified
-        ? `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app; ela foi avisada no canal oficial. Está no Registro.`
-        : `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho. Está no Registro.`,
+      (notified
+        ? `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app; ela foi avisada no canal oficial.`
+        : `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho.`)
+      + (result.fallback
+        ? ' Enviado pelo caminho antigo: Registro e trava anti-duplicação aguardando a ponte 091 — não repita sem conferir com a pessoa.'
+        : ' Está no Registro.'),
     );
     return true;
   };
@@ -1339,7 +1376,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     if (!report || acting || !(await ensureAccess('full'))) return;
     const reason = reportDecisionReason.trim();
     if (!reason) {
-      showNotice('Digite o motivo da decisão — ele fica gravado no Registro.');
+      showNotice('Digite o motivo da decisão — ele é obrigatório.');
       return;
     }
     if (confirmReport !== decision) {
@@ -1353,6 +1390,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       reason,
       banDays: decision === 'punish' ? reportBanDays : undefined,
       byUid: me.uid,
+      targetUid: report.targetUid,
+      targetType: report.targetType,
     });
     releaseActing();
     setConfirmReport('');
@@ -1378,10 +1417,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         `Sua conta foi ${reportBanDays ? `suspensa por ${reportBanDays} ${reportBanDays === 1 ? 'dia' : 'dias'}` : 'banida permanentemente'} pela moderação do Fallou. Motivo: ${reason}${result.protocol ? ` Protocolo #${result.protocol}.` : ''}`,
       );
       showNotice(
-        `${report.targetName} (UID ${report.targetUid}) foi ${reportBanDays ? `suspenso por ${reportBanDays} dias` : 'banido permanentemente'}${result.protocol ? ` (protocolo #${result.protocol})` : ''}. A denúncia foi decidida e está no Registro.${notified ? '' : ' O aviso no canal oficial não foi gravado.'}`,
+        `${report.targetName} (UID ${report.targetUid}) foi ${reportBanDays ? `suspenso por ${reportBanDays} dias` : 'banido permanentemente'}${result.protocol ? ` (protocolo #${result.protocol})` : ''}. A denúncia foi decidida${result.fallback ? ' pelo caminho antigo; o Registro aguardando a ponte 091' : ' e está no Registro'}.${result.warning ? ` ${result.warning}` : ''}${notified ? '' : ' O aviso no canal oficial não foi gravado.'}`,
       );
     } else {
-      showNotice(`Denúncia contra ${report.targetName} (UID ${report.targetUid}) descartada com motivo. Está no Registro.`);
+      showNotice(result.fallback
+        ? `Denúncia contra ${report.targetName} (UID ${report.targetUid}) descartada. O motivo e o Registro aguardando a ponte 091 — ainda não ficam gravados.`
+        : `Denúncia contra ${report.targetName} (UID ${report.targetUid}) descartada com motivo. Está no Registro.`);
     }
   };
 
@@ -1470,18 +1511,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     {
       title: 'Só do painel',
       hint: 'não estão na loja',
-      items: grantableFrames.filter((i) => i.unlock.type === 'panel'),
+      items: grantableFrames.filter((i) => i.unlock.type === 'panel' && i.id !== 'frame-selo-oficial'),
     },
     {
       title: 'Oficial',
       hint: 'só UID 1 envia',
-      items: grantableFrames.filter((i) => i.id === 'frame-oficial'),
+      items: grantableFrames.filter((i) => i.id === 'frame-oficial' || i.id === 'frame-selo-oficial'),
     },
     {
       title: 'Outras molduras do catálogo',
       hint: 'antigas e da loja',
       items: grantableFrames.filter(
-        (i) => i.unlock.type !== 'welcome' && i.unlock.type !== 'panel' && i.id !== 'frame-oficial',
+        (i) => i.unlock.type !== 'welcome' && i.unlock.type !== 'panel' && i.id !== 'frame-oficial' && i.id !== 'frame-selo-oficial',
       ),
     },
   ];
@@ -1550,7 +1591,26 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           </button>
         ))}
       </div>
-      {me.uid === '1' && <button className="pn-chip mt-3" onClick={() => { void getProfileOnCloud('1',{allowIncomplete:true}).then(c=>{ if(c){pickTarget(c); setSendStep(2);} }); }}>Eu mesmo (UID 1)</button>}
+      {me.uid === '1' && (
+        <button
+          className="pn-chip mt-3"
+          data-testid="pn-pick-self"
+          onClick={() => {
+            setSelfPickError('');
+            void getProfileOnCloud('1', { allowIncomplete: true })
+              .then((c) => {
+                if (c) { pickTarget(c); setSendStep(2); }
+                else setSelfPickError('Não consegui carregar seu perfil (UID 1) agora. Confira a internet e toque em "Eu mesmo" de novo — ninguém foi selecionado.');
+              })
+              .catch(() => setSelfPickError('Não consegui carregar seu perfil (UID 1) agora. Confira a internet e toque em "Eu mesmo" de novo — ninguém foi selecionado.'));
+          }}
+        >
+          Eu mesmo (UID 1)
+        </button>
+      )}
+      {selfPickError && (
+        <p className="pn-hint mt-3" role="alert" data-testid="pn-pick-self-error">{selfPickError}</p>
+      )}
       {searchState === 'loading' && results.length === 0 && (
         <p className="pn-hint mt-3">Buscando usuários...</p>
       )}
@@ -1567,7 +1627,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       {!query.trim() && results.length > 0 && (
         <p className="pn-hint mt-3">Usuários mais recentes — toque para selecionar, ou busque por UID, nome ou e-mail. A busca acha até quem está banido.</p>
       )}
-      {snapshotError && access === 'full' && (
+      {snapshotError && !snapshotMissing && access === 'full' && (
         <p className="pn-hint mt-3" role="alert">{snapshotError}</p>
       )}
       {results.length > 0 && (
@@ -1650,7 +1710,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
   );
   const reasonChips = (
     <>
-      <label className="pn-label mt-5">Motivo <span className="text-cyan-300">· vai para o Registro</span></label>
+      <label className="pn-label mt-5">Motivo <span className="text-cyan-300">{snapshotMissing ? '· Registro aguardando a ponte 091' : '· vai para o Registro'}</span></label>
       <div className="mt-2 flex flex-wrap gap-1">
         {SEND_REASONS.map((r) => (
           <button
@@ -1666,7 +1726,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         <input
           value={sendReasonOther}
           onChange={(e) => setSendReasonOther(e.target.value.slice(0, 200))}
-          placeholder="Escreva o motivo para o Registro"
+          placeholder="Escreva o motivo"
           className="pn-input mt-2"
         />
       )}
@@ -1751,12 +1811,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       </header>
 
       <main className="pn-main mx-auto w-full max-w-3xl flex-1 overflow-y-auto px-4">
-        {needsGoogle && access === 'full' && (
-          <div className="pn-alert">
+        {needsGoogle && (
+          <div className="pn-alert" data-testid="pn-google-banner">
             <p className="text-sm font-medium leading-relaxed text-amber-200">
-              Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar
-              diamantes/moldura, banir, decidir denúncia e aviso global só funcionam com ela
-              (trava de segurança do banco) — sem ela, essas ações são recusadas.
+              {access === 'full'
+                ? 'Você está sem a sessão verificada do Google neste aparelho. Trocar ID, enviar diamantes/moldura, banir, decidir denúncia e aviso global só funcionam com ela (trava de segurança do banco) — sem ela, essas ações são recusadas.'
+                : 'Você está sem a sessão verificada do Google neste aparelho. Remover foto e remover Momentos só funcionam com ela (trava de segurança do banco) — sem ela, essas ações são recusadas.'}
             </p>
             <button
               disabled={googleOpening}
@@ -1906,7 +1966,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <h1 className="pn-h1">Denúncias</h1>
             <p className="pn-lead">
               Fila dentro do painel: olhe a prova, puna de verdade ou descarte —
-              sempre com motivo gravado no Registro.
+              sempre com motivo obrigatório.
             </p>
             {reportsError && (
               <p className="pn-alert pn-alert-inline text-sm text-amber-200" role="alert">
@@ -2018,7 +2078,13 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                           ))}
                         </div>
                         {r.targetUid === '1' && (
-                          <p className="pn-info mt-4">O UID 1 é imune: esta denúncia só pode ser descartada com motivo.</p>
+                          <p className="pn-info mt-4">O UID 1 é imune: esta denúncia só pode ser descartada com motivo, e só pelo próprio UID 1.</p>
+                        )}
+                        {me.uid !== '1' && Number(r.targetUid) >= 1 && Number(r.targetUid) <= 3 && (
+                          <p className="pn-info mt-4">Só o UID 1 decide denúncia contra UID 1, 2 ou 3 — punir e descartar ficam travados para você.</p>
+                        )}
+                        {r.targetUid === me.uid && (
+                          <p className="pn-info mt-4">Você não decide denúncia contra você mesmo.</p>
                         )}
                         {r.pendingSync && (
                           <p className="pn-info mt-4">Esta denúncia ainda não está no servidor: decidir fica travado até ela sincronizar.</p>
@@ -2026,7 +2092,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         <div className="mt-4 flex gap-2">
                           <button
                             onClick={() => void decideReport('punish')}
-                            disabled={acting || r.targetUid === '1' || r.pendingSync || r.targetType === 'room'}
+                            disabled={acting || r.targetUid === '1' || r.targetUid === me.uid || (me.uid !== '1' && Number(r.targetUid) <= 3) || r.pendingSync || r.targetType === 'room'}
                             className="pn-btn-danger flex-1"
                             data-testid="pn-report-punish"
                           >
@@ -2036,7 +2102,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                           </button>
                           <button
                             onClick={() => void decideReport('dismiss')}
-                            disabled={acting || r.pendingSync}
+                            disabled={acting || r.targetUid === me.uid || (me.uid !== '1' && Number(r.targetUid) <= 3) || r.pendingSync}
                             className="pn-btn-secondary flex-1"
                             data-testid="pn-report-dismiss"
                           >
@@ -2064,8 +2130,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               <p className="pn-hint">
                 Nada saiu{sendKind === 'crystals' && balanceBefore !== null
                   ? `: o saldo de ${target?.name ?? 'quem receberia'} continua ${fmtNum(balanceBefore)} cristais`
-                  : ''}. Se a resposta se perdeu no caminho, confira o Registro antes de repetir —
-                o mesmo envio não duplica.
+                  : ''}. Se a resposta se perdeu no caminho, confira com a pessoa antes de
+                repetir — no caminho antigo, repetir pode duplicar.
               </p>
               <div className="mt-4 flex gap-2">
                 <button className="pn-btn-secondary flex-1" onClick={() => goView('log')}>
@@ -2191,7 +2257,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         <div className="mt-2 grid grid-cols-3 gap-2">
                           {group.items.map((item) => {
                             const owned = targetSnapshot?.ownedFrameIds.includes(item.id);
-                            const officialLocked = item.id === 'frame-oficial' && me.uid !== '1';
+                            const officialLocked = (item.id === 'frame-oficial' || item.id === 'frame-selo-oficial') && me.uid !== '1';
                             const selected = frameId === item.id;
                             return (
                               <button
@@ -2222,7 +2288,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                                           ? 'Única'
                                           : item.unlock.type === 'panel'
                                             ? 'Só do painel'
-                                            : item.id === 'frame-oficial'
+                                            : item.id === 'frame-oficial' || item.id === 'frame-selo-oficial'
                                               ? 'Só UID 1'
                                               : 'Catálogo'}
                                 </span>
@@ -2254,7 +2320,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                             </button>
                           ))}
                         </div>
-                        <p className="pn-hint">Padrão 30 dias. Permanente só por escolha consciente.</p>
+                        <p className="pn-hint">Padrão 31 dias. Permanente só por escolha consciente.</p>
                       </>
                     ) : (
                       <p className="pn-hint mt-4">Esta moldura é permanente por regra — sem seletor de prazo.</p>
@@ -2264,7 +2330,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       className="pn-btn-primary mt-5"
                       disabled={!selectedFrame || Boolean(sendBlockReason)
                         || targetSnapshot?.ownedFrameIds.includes(selectedFrame.id)
-                        || (selectedFrame.id === 'frame-oficial' && me.uid !== '1')
+                        || ((selectedFrame.id === 'frame-oficial' || selectedFrame.id === 'frame-selo-oficial') && me.uid !== '1')
                         || !effectiveSendReason()}
                       data-testid="pn-send-continue-frame"
                       onClick={() => setSendStep(3)}
@@ -2278,7 +2344,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
                 {sendKind === 'crystals' && me.uid !== '1' && lockedCard(
                   'Cristais trancados para UID 2 e 3',
-                  'Só o UID 1 distribui cristais/diamantes pelo painel — e o servidor recusa. Você pode enviar molduras (menos a Oficial) na aba Moldura.',
+                  'Só o UID 1 distribui cristais/diamantes pelo painel — e o servidor recusa. Você pode enviar molduras (menos a Oficial e o Selo Oficial) na aba Moldura.',
                 )}
                 {sendKind === 'crystals' && me.uid === '1' && (
                   <div className="pn-card pn-section">
@@ -2289,7 +2355,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       {CRYSTAL_PRESETS.map((amount) => (
                         <button
                           key={amount}
-                          onClick={() => setCrystals(String(amount))}
+                          onClick={() => { setCrystals(String(amount)); setCrystalUnknownAck(false); }}
                           className={`pn-chip ${crystals === String(amount) ? 'pn-chip-active' : ''}`}
                         >
                           {fmtNum(amount)}
@@ -2298,7 +2364,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     </div>
                     <input
                       value={crystals}
-                      onChange={(e) => setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 8))}
+                      onChange={(e) => { setCrystals(e.target.value.replace(/[^\d]/g, '').slice(0, 8)); setCrystalUnknownAck(false); }}
                       inputMode="numeric"
                       placeholder="Outro valor — ex.: 750"
                       className="pn-input mt-2"
@@ -2314,14 +2380,26 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                         <p><span>No extrato dela aparece</span><strong>Fallou</strong></p>
                       </div>
                     ) : (
-                      <p className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
-                        {snapshotError || 'Conferindo o saldo dela no servidor — sem saldo conferido, o envio fica travado.'}
-                      </p>
+                      <div className="pn-alert pn-alert-inline mt-4 text-sm text-amber-200" role="alert">
+                        <p>
+                          Saldo atual desconhecido{snapshotMissing ? ' (saldo e posse aguardando a ponte 091)' : snapshotError ? ` (${snapshotError})` : ' (ainda não conferido no servidor)'}.
+                          Você pode enviar mesmo assim, mas sem saber quanto ela já tem nem se o teto da carteira vai cortar parte no resgate.
+                        </p>
+                        <label className="mt-3 flex items-start gap-2 font-medium text-paper">
+                          <input
+                            type="checkbox"
+                            checked={crystalUnknownAck}
+                            onChange={(e) => setCrystalUnknownAck(e.target.checked)}
+                            data-testid="pn-crystals-unknown-ack"
+                          />
+                          <span>Entendi: vou enviar sem saber o saldo atual dela.</span>
+                        </label>
+                      </div>
                     )}
                     {reasonChips}
                     <button
                       className="pn-btn-primary mt-5"
-                      disabled={!crystalAmountValid || balanceBefore === null || Boolean(sendBlockReason) || !effectiveSendReason()}
+                      disabled={!crystalAmountValid || (balanceBefore === null && !crystalUnknownAck) || Boolean(sendBlockReason) || !effectiveSendReason()}
                       data-testid="pn-send-continue-crystals"
                       onClick={() => { setCrystalConfirm(''); setSendStep(3); }}
                     >
@@ -2345,7 +2423,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       ? ' permanente'
                       : frameDays ? ` por ${frameDays} dias` : ' permanente'}
                     {' '}para <strong>{target?.name}</strong> (UID {target?.uid}, pet {petName(target?.petId)}).
-                    <span className="block text-faint/80">Motivo: {effectiveSendReason()} · vai para o Registro.</span>
+                    <span className="block text-faint/80">Motivo: {effectiveSendReason()}{snapshotMissing ? ' · Registro aguardando a ponte 091' : ' · vai para o Registro'}.</span>
                   </span>
                 </div>
                 {selectedFrame.unlock.type === 'welcome'
@@ -2366,8 +2444,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   Voltar e trocar
                 </button>
                 <p className="pn-hint text-center">
-                  Toque duplo não duplica: o servidor aceita uma vez só. Se a resposta se
-                  perder, confira o Registro antes de repetir.
+                  Não repita enquanto envia. Se a resposta se perder, confira com a pessoa
+                  antes de repetir — no caminho antigo, repetir pode duplicar.
                 </p>
               </div>
             )}
@@ -2384,11 +2462,31 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     <p><span>Motivo</span><strong>{effectiveSendReason()}</strong></p>
                   </div>
                 )}
+                {balanceBefore === null && crystalAmountValid && (
+                  <div className="pn-balance mt-3" data-testid="pn-crystals-unknown-balance">
+                    <p><span>Saldo atual de {target?.name}</span><strong>desconhecido</strong></p>
+                    <p><span>Você envia</span><strong>+{fmtNum(crystalAmount)} cristais</strong></p>
+                    <p><span>Depois ela fica com</span><strong>saldo atual + {fmtNum(crystalAmount)} (teto da carteira pode cortar)</strong></p>
+                    <p><span>Motivo</span><strong>{effectiveSendReason()}</strong></p>
+                    {!crystalUnknownAck && (
+                      <label className="mt-2 flex items-start gap-2 font-medium text-paper">
+                        <input
+                          type="checkbox"
+                          checked={crystalUnknownAck}
+                          onChange={(e) => setCrystalUnknownAck(e.target.checked)}
+                          data-testid="pn-crystals-unknown-ack-confirm"
+                        />
+                        <span>Entendi: vou enviar sem saber o saldo atual dela.</span>
+                      </label>
+                    )}
+                  </div>
+                )}
                 <div className="pn-confirm-box mt-4">
                   <p className="font-bold text-paper">Confirmação dupla</p>
                   <p className="pn-hint">
-                    Você já conferiu pessoa, valor e saldo. Para valer, digite o valor de novo
-                    e segure o botão por 2 segundos.
+                    {balanceBefore === null
+                      ? 'Você já conferiu pessoa e valor, e confirmou enviar sem saber o saldo atual. Para valer, digite o valor de novo e segure o botão por 2 segundos.'
+                      : 'Você já conferiu pessoa, valor e saldo. Para valer, digite o valor de novo e segure o botão por 2 segundos.'}
                   </p>
                   <div className="relative mt-3">
                     <input
@@ -2406,7 +2504,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   <div className="mt-3">
                     <HoldButton
                       label={`Segurar para enviar ${fmtNum(crystalAmount)} cristais`}
-                      disabled={acting || Number(crystalConfirm) !== crystalAmount || Boolean(sendBlockReason)}
+                      disabled={acting || Number(crystalConfirm) !== crystalAmount || (balanceBefore === null && !crystalUnknownAck) || Boolean(sendBlockReason)}
                       onHold={() => void sendCrystals()}
                     />
                   </div>
@@ -2415,8 +2513,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   Voltar e trocar
                 </button>
                 <p className="pn-hint text-center">
-                  Toque duplo não duplica: o servidor aceita uma vez só. Se a resposta se
-                  perder, confira o Registro antes de repetir.
+                  Não repita enquanto envia. Se a resposta se perder, confira com a pessoa
+                  antes de repetir — no caminho antigo, repetir pode duplicar.
                 </p>
               </div>
             )}
@@ -2427,7 +2525,18 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           'Aviso global trancado para a staff',
           'Aviso global é do painel completo (UID 1, 2 ou 3). Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
         )}
-        {view === 'announce' && access === 'full' && (
+        {view === 'announce' && access === 'full' && announcementsError.includes('ponte 091') ? (
+          <div className="pn-section" data-testid="pn-announce-unavailable">
+            <h1 className="pn-h1">Anúncios</h1>
+            <div className="pn-empty">
+              <p className="font-semibold text-paper">{announcementsError}</p>
+              <p className="mt-1">Sem formulário fantasma: nenhum aviso é enviado até a ponte entrar.</p>
+              <button className="pn-btn-secondary mt-4" style={{ width: 'auto', marginInline: 'auto', paddingInline: 28 }} onClick={() => void loadAnnouncements()}>
+                Tentar de novo
+              </button>
+            </div>
+          </div>
+        ) : view === 'announce' && access === 'full' && (
           <div className="pn-section">
             <h1 className="pn-h1">Anúncios</h1>
             <p className="pn-lead">
@@ -3025,22 +3134,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 disabled={!target || !resetId.allowed || acting}
                 onClick={async () => {
                   if (!target || !resetId.allowed || !(await ensureAccess('full'))) return;
-                  // Preflight do UID 1: sem sessão Google confirmada
-                  // ou com vínculo problemático, mostra o motivo e o
-                  // caminho de reparo em vez de chamar o servidor no
-                  // escuro. O servidor continua a autoridade.
+                  // Preflight do UID 1: só a sessão Google confirmada
+                  // trava aqui. O diagnóstico de vínculo NÃO trava o
+                  // reset da sala: quem decide é o servidor (086) na
+                  // chamada — se ele recusar, o erro real aparece.
                   if (target.uid === '1') {
                     const email = await verifiedSessionEmail();
                     setGoogleEmail(email);
                     if (!email) {
                       showNotice('Falta a sessão verificada do dono: entre com o Google da sua conta para resetar o ID da sua sala. Nada foi feito.');
-                      return;
-                    }
-                    const diagnosis = await diagnoseAccountLink('1', me.uid);
-                    if (diagnosis.ok && diagnosis.diagnosis.status !== 'ok') {
-                      showNotice(`Vínculo do UID 1 precisa de reparo antes do reset: ${diagnosis.diagnosis.explanation} Abrindo a aba Vínculo.`);
-                      setLinkDiagnosis(diagnosis.diagnosis);
-                      setSection('link');
                       return;
                     }
                   }
@@ -3084,7 +3186,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   if (!claimActing()) return;
                   try {
                     const r = await adminBanRoom(target.uid, 7, 'Sala suspensa pela moderação', me.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} banida por 7 dias. O usuário não foi banido.${await auditNote('room_ban', target.uid)}` : (r.error ?? 'Não consegui banir a sala. Nada foi feito.'));
+                    showNotice(r.ok ? `Sala de ${target.name} banida por 7 dias. O usuário não foi banido. A auditoria é do servidor (Registro), sem gravar em dobro pelo cliente.` : (r.error ?? 'Não consegui banir a sala. Nada foi feito.'));
                     if (r.ok) await loadTargetRoom(target.uid);
                   } finally { releaseActing(); }
                 }}
@@ -3100,7 +3202,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   if (!claimActing()) return;
                   try {
                     const r = await adminUnbanRoom(target.uid, me.uid);
-                    showNotice(r.ok ? `Sala de ${target.name} desbanida.${await auditNote('room_unban', target.uid)}` : (r.error ?? 'Não consegui desbanir a sala. Nada foi feito.'));
+                    showNotice(r.ok ? `Sala de ${target.name} desbanida. A auditoria é do servidor (Registro), sem gravar em dobro pelo cliente.` : (r.error ?? 'Não consegui desbanir a sala. Nada foi feito.'));
                     if (r.ok) await loadTargetRoom(target.uid);
                   } finally { releaseActing(); }
                 }}

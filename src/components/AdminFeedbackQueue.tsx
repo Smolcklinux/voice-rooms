@@ -24,6 +24,7 @@ export default function AdminFeedbackQueue({
 }) {
   const [items, setItems] = useState<FeedbackMessage[] | null>(null);
   const [error, setError] = useState('');
+  const [unavailable, setUnavailable] = useState(false);
   const [whatsappConfigured, setWhatsappConfigured] = useState(false);
   const [whatsappNumber, setWhatsappNumber] = useState<string | null>(null);
   const [canConfigure, setCanConfigure] = useState(false);
@@ -38,10 +39,12 @@ export default function AdminFeedbackQueue({
     const result = await listAdminFeedback(limit);
     if (!result.ok) {
       setError(result.error);
+      setUnavailable(result.missing === true);
       setItems([]);
       return;
     }
     setError('');
+    setUnavailable(false);
     setItems(result.items);
     setWhatsappConfigured(result.whatsappConfigured);
     setWhatsappNumber(result.whatsappNumber);
@@ -135,6 +138,12 @@ export default function AdminFeedbackQueue({
         </p>
       )}
 
+      {unavailable ? (
+        <button type="button" className="pn-btn-secondary" onClick={() => void load()}>
+          Tentar de novo
+        </button>
+      ) : (
+      <>
       <div className="pn-card">
         <p className="font-bold text-paper">WhatsApp de encaminhamento</p>
         <p className="mt-1 text-sm leading-relaxed text-faint/85">
@@ -287,6 +296,8 @@ export default function AdminFeedbackQueue({
           );
         })}
       </div>
+      </>
+      )}
     </div>
   );
 }

@@ -205,6 +205,15 @@ function rpcMissing(error: unknown): boolean {
   return isRpcMissingError(error);
 }
 
+/**
+ * Produção sem 061–079/081/084 (auditoria 2026-12-22): função que só
+ * entra na ponte 091 não finge existir. A mensagem diz exatamente
+ * isso — "aguardando a ponte 091" — e que nada foi feito.
+ */
+export function ponte091Message(what: string, done = 'Nada foi feito.'): string {
+  return `${what} aguardando a ponte 091. ${done}`;
+}
+
 /** Assinatura RPC divergente no PostgREST (PGRST202): só isto
  * libera tentar a MESMA função com o nome de parâmetro legado
  * (p_moment_id). Recusa de regra, rede ou outro código nunca cai
@@ -4608,37 +4617,44 @@ export async function listReportsOnCloud(): Promise<
   }
 }
 
-/** Atualiza o status de uma denúncia (Moderação; exige painel ativo). */
-export async function updateReportStatusOnCloud(
-  id: string,
-  status: string,
-  byUid: string,
-): Promise<boolean> {
-  if (!(await actorHasPanelAccess(byUid, 'limited'))) return false;
-  const sb = getSupabase();
-  if (!sb || id.startsWith('local-')) return false;
-  try {
-    const { error } = await sb.rpc('admin_set_report_status', { p_report_id: id, p_status: status });
-    if (error) {
-      logDbError('status da denúncia não atualizado', error);
-      return false;
-    }
-    return true;
-  } catch (e) {
-    logDbError('status da denúncia não atualizado', e);
-    return false;
-  }
-}
+/**
+ * Decidir denúncia é SÓ por decideReportOnCloud abaixo (também no
+ * Eu -> Moderação): com a ponte 091, admin_decide_report grava
+ * motivo + auditoria na mesma transação; sem ela, o fallback interno
+ * usa o caminho antigo. Não existe mais caminho cliente que só troca
+ * o status (admin_set_report_status) furando motivo/Registro — e a
+ * 091 aperta essa RPC antiga no servidor (só UID 1-3, hierarquia,
+ * sem reabrir, com auditoria) para chamada direta não furar.
+ */
 
 export type DecideReportResult =
-  | { ok: true; decision: 'punish' | 'dismiss'; targetUid: string; protocol?: string; banDays?: number }
+  | {
+      ok: true;
+      decision: 'punish' | 'dismiss';
+      targetUid: string;
+      protocol?: string;
+      banDays?: number;
+      /** true = decidiu pelo caminho antigo (sem a 069): motivo da
+       * decisão/Registro ainda aguardam a ponte 091. */
+      fallback?: boolean;
+      /** Parte aplicada com pendência escrita (nunca silencia). */
+      warning?: string;
+    }
   | { ok: false; error: string; needsGoogle?: boolean };
 
 /**
- * Decisão da fila de denúncias do painel (migração 069): punir é ban de
- * verdade e descartar arquiva, sempre com motivo gravado, numa transação
- * só. Só painel completo (UID 1–3); staff 4–50 não decide denúncia.
- * Sem a 069 no servidor, falha fechado e visível — nunca finge decisão.
+ * Decisão da fila de denúncias do painel: punir é ban de verdade e
+ * descartar arquiva, sempre com motivo obrigatório.
+ * Hierarquia (mesma da 069, travada no cliente porque o caminho
+ * antigo do servidor aceita staff 1–50): só painel completo
+ * (UID 1–3) decide; ninguém decide denúncia contra si mesmo;
+ * contra UID 1–3 só o UID 1 decide (punir ou descartar); UID 1
+ * nunca é punido; denúncia de sala não pune pessoa direto.
+ * Sem a 069 (admin_decide_report ausente), cai para o caminho que
+ * já existe em produção: admin_set_ban (025/053) + 
+ * admin_set_report_status (025). Nesse caminho o motivo vai no
+ * banimento (punir), mas o motivo do descarte e o Registro ainda
+ * aguardam a ponte 091 — a tela avisa, não finge que gravou.
  */
 export async function decideReportOnCloud(input: {
   id: string;
@@ -4646,12 +4662,35 @@ export async function decideReportOnCloud(input: {
   reason: string;
   banDays?: number;
   byUid: string;
+  targetUid: string;
+  targetType?: 'user' | 'room';
 }): Promise<DecideReportResult> {
   if (!(await actorHasPanelAccess(input.byUid, 'full'))) {
     return { ok: false, error: 'Só o painel completo (UID 1, 2 ou 3) decide denúncias. Nada foi feito.' };
   }
   if (!input.reason.trim()) {
     return { ok: false, error: 'Digite o motivo da decisão. Nada foi feito.' };
+  }
+  const targetUid = String(input.targetUid ?? '');
+  if (!/^\d+$/.test(targetUid)) {
+    return { ok: false, error: 'Não identifiquei quem foi denunciado. Nada foi decidido.' };
+  }
+  if (targetUid === String(input.byUid)) {
+    return { ok: false, error: 'Você não decide denúncia contra você mesmo. Nada foi feito.' };
+  }
+  if (input.byUid !== '1' && Number(targetUid) >= 1 && Number(targetUid) <= 3) {
+    return { ok: false, error: 'Só o UID 1 decide denúncia contra UID 1, 2 ou 3. Nada foi feito.' };
+  }
+  if (input.decision === 'punish') {
+    if (targetUid === '1') {
+      return { ok: false, error: 'O UID 1 é imune: ninguém pune o dono do app. Nada foi feito.' };
+    }
+    if (input.targetType === 'room') {
+      return { ok: false, error: 'Denúncia de sala não pune pessoa direto: descarte com motivo ou use a aba Pessoas. Nada foi feito.' };
+    }
+    if (input.banDays != null && ![1, 3, 7, 30].includes(input.banDays)) {
+      return { ok: false, error: 'Duração inválida (1, 3, 7 ou 30 dias, ou permanente). Nada foi feito.' };
+    }
   }
   const sb = getSupabase();
   if (!sb || input.id.startsWith('local-')) {
@@ -4660,17 +4699,79 @@ export async function decideReportOnCloud(input: {
   if (!(await verifiedSessionEmail())) {
     return { ok: false, needsGoogle: true, error: 'Falta a sessão verificada: entre com o Google para decidir denúncias.' };
   }
+  const reason = input.reason.trim().slice(0, 500);
+  // Caminho antigo (produção sem a 069): ban de verdade + status.
+  const decideFallback = async (): Promise<DecideReportResult> => {
+    if (input.decision === 'dismiss') {
+      const st = await sb.rpc('admin_set_report_status', {
+        p_report_id: input.id,
+        p_status: 'dispensada',
+      });
+      if (st.error || st.data !== true) {
+        if (st.error && rpcMissing(st.error)) {
+          return { ok: false, error: ponte091Message('Descartar denúncia') };
+        }
+        const msg = st.error?.message ?? '';
+        return {
+          ok: false,
+          needsGoogle: /sessão verificada|permission denied/i.test(msg),
+          error: friendlyPanelError(msg, 'Não consegui descartar a denúncia. Nada foi feito; tente de novo.'),
+        };
+      }
+      return { ok: true, decision: 'dismiss', targetUid, fallback: true };
+    }
+    const ban = await sb.rpc('admin_set_ban', {
+      p_target_uid: Number(targetUid),
+      p_reason: reason,
+      p_duration_days: input.banDays ?? null,
+    });
+    if (ban.error) {
+      if (rpcMissing(ban.error)) {
+        return { ok: false, error: ponte091Message('Punir pela denúncia') };
+      }
+      const msg = ban.error.message ?? '';
+      return {
+        ok: false,
+        needsGoogle: /sessão verificada|permission denied/i.test(msg),
+        error: friendlyPanelError(msg, 'Não consegui punir pela denúncia. Nada foi feito; tente de novo.'),
+      };
+    }
+    const banRow = (Array.isArray(ban.data) ? ban.data[0] : ban.data) as {
+      ban_protocol?: string;
+    } | null;
+    if (!banRow) {
+      return { ok: false, error: 'O servidor não confirmou a punição. Confira a pessoa em Pessoas antes de repetir.' };
+    }
+    const st = await sb.rpc('admin_set_report_status', {
+      p_report_id: input.id,
+      p_status: 'analisada',
+    });
+    return {
+      ok: true,
+      decision: 'punish',
+      targetUid,
+      protocol: banRow.ban_protocol,
+      banDays: input.banDays,
+      fallback: true,
+      warning: st.error || st.data !== true
+        ? 'A punição foi aplicada, mas a denúncia não foi marcada como analisada no servidor — confira a fila antes de repetir a punição.'
+        : undefined,
+    };
+  };
   try {
+    if (isRpcKnownMissing('admin_decide_report')) return decideFallback();
     const rpc = await sb.rpc('admin_decide_report', {
       p_report_id: input.id,
       p_decision: input.decision,
-      p_reason: input.reason.trim().slice(0, 500),
+      p_reason: reason,
       p_ban_days: input.decision === 'punish' ? (input.banDays ?? null) : null,
     });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'A decisão de denúncias ainda não está ativa no servidor. Nada foi feito.' };
+        markRpcMissing('admin_decide_report');
+        return decideFallback();
       }
+      markRpcPresent('admin_decide_report');
       const msg = rpc.error.message ?? '';
       return {
         ok: false,
@@ -4678,6 +4779,7 @@ export async function decideReportOnCloud(input: {
         error: friendlyPanelError(msg, 'Não consegui decidir a denúncia. Nada foi feito; tente de novo.'),
       };
     }
+    markRpcPresent('admin_decide_report');
     const row = rpc.data as {
       decision?: string; target_uid?: number; protocol?: string; ban_days?: number | null;
     } | null;
@@ -4685,7 +4787,7 @@ export async function decideReportOnCloud(input: {
     return {
       ok: true,
       decision: row.decision === 'punish' ? 'punish' : 'dismiss',
-      targetUid: String(row.target_uid ?? ''),
+      targetUid: String(row.target_uid ?? targetUid),
       protocol: row.protocol,
       banDays: row.ban_days ?? undefined,
     };
@@ -5022,7 +5124,7 @@ export async function previewUidReset(targetUid: string, byUid: string): Promise
   try {
     const rpc = await sb.rpc('admin_uid_reset_preview', { p_uid: Number(targetUid) });
     if (rpc.error) {
-      if (rpcMissing(rpc.error)) return { ok: false, error: 'O reset de UID ainda não está ativo no servidor. Nada foi alterado.' };
+      if (rpcMissing(rpc.error)) return { ok: false, error: ponte091Message('O reset de UID', 'Nada foi alterado.') };
       const msg = rpc.error.message ?? '';
       return { ok: false, needsGoogle: /sessão verificada|permission denied|dono confirmado/i.test(msg),
         error: friendlyPanelError(msg, 'Não consegui prever o reset de UID agora. Nada foi alterado.') };
@@ -5066,7 +5168,7 @@ export async function resetOldUid(input: {
       p_confirm_uid: Number(input.confirmUid),
     });
     if (rpc.error) {
-      if (rpcMissing(rpc.error)) return { ok: false, error: 'O reset de UID ainda não está ativo no servidor. Nada foi alterado.' };
+      if (rpcMissing(rpc.error)) return { ok: false, error: ponte091Message('O reset de UID', 'Nada foi alterado.') };
       const msg = rpc.error.message ?? '';
       return { ok: false, needsGoogle: /sessão verificada|permission denied|dono confirmado/i.test(msg),
         error: friendlyPanelError(msg, 'O servidor recusou o reset de UID. Nada foi alterado; confira a prévia.') };
@@ -7275,7 +7377,14 @@ function toAdminGrant(row: DbGrantRow): AdminGrant {
 }
 
 export type CreateGrantResult =
-  | { ok: true; grant: AdminGrant; already?: boolean }
+  | {
+      ok: true;
+      grant: AdminGrant;
+      already?: boolean;
+      /** true = enviou pelo admin_create_grant v1 (058): sem motivo
+       * no Registro e sem trava anti-duplicação (ponte 091). */
+      fallback?: boolean;
+    }
   | { ok: false; error: string; needsGoogle?: boolean };
 
 /**
@@ -7305,8 +7414,12 @@ export async function createAdminGrant(input: {
   if (input.kind === 'crystals' && input.createdBy !== '1') {
     return { ok: false, error: 'Distribuir diamantes é só do UID 1. UID 2 e 3 não têm essa opção.' };
   }
-  if (input.kind === 'frame' && input.itemId === 'frame-oficial' && input.createdBy !== '1') {
-    return { ok: false, error: 'A Moldura Oficial só o UID 1 pode enviar pelo painel.' };
+  if (
+    input.kind === 'frame' &&
+    (input.itemId === 'frame-oficial' || input.itemId === 'frame-selo-oficial') &&
+    input.createdBy !== '1'
+  ) {
+    return { ok: false, error: 'A Moldura Oficial e o Selo Oficial só o UID 1 pode enviar pelo painel.' };
   }
   if (input.kind === 'crystals') {
     const amount = input.amount ?? 0;
@@ -7342,11 +7455,41 @@ export async function createAdminGrant(input: {
         'Falta a sessão verificada: entre com o Google para enviar. Conta só de e-mail local não consegue distribuir pelo painel (trava de segurança).',
     };
   }
+  // Caminho antigo que já existe em produção (058): sem motivo no
+  // Registro e sem idempotência. Prazo 30 não existe na v1
+  // (1/3/7/31 ou permanente): 30 vira 31, nunca recusa nem encurta.
+  const createGrantV1 = async (): Promise<CreateGrantResult> => {
+    const days = input.durationDays === 30 ? 31 : input.durationDays;
+    const rpc = await sb.rpc('admin_create_grant', {
+      p_to_uid: Number(input.toUid),
+      p_kind: input.kind,
+      p_item_id: input.kind === 'frame' ? (input.itemId ?? null) : null,
+      p_amount: input.kind === 'crystals' ? (input.amount ?? null) : null,
+      p_duration_days: input.kind === 'frame' ? (days ?? null) : null,
+    });
+    if (!rpc.error) {
+      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as DbGrantRow | null;
+      return row
+        ? { ok: true, grant: toAdminGrant(row), fallback: true }
+        : { ok: false, error: 'A entrega não foi registrada na nuvem. Confira com a pessoa antes de repetir.' };
+    }
+    if (rpcMissing(rpc.error)) {
+      return { ok: false, error: ponte091Message('Enviar moldura/cristais pelo painel', 'Nada foi enviado.') };
+    }
+    const msg = (rpc.error as { message?: string }).message ?? '';
+    return {
+      ok: false,
+      needsGoogle: /sessão verificada|permission denied/i.test(msg),
+      error: friendlyPanelError(msg, 'Não consegui entregar. Nada foi enviado; tente de novo.'),
+    };
+  };
   try {
-    // Painel refinado (069): com chave de idempotência, o envio é o v2
-    // (motivo + toque duplo não duplica + banido travado). Sem a 069 no
-    // servidor, falha fechado: nunca cai para o envio sem trava.
-    if (input.idempotencyKey) {
+    // Painel refinado (069): com chave de idempotência, tenta o v2
+    // (motivo + toque duplo não duplica + banido travado). Produção
+    // sem a 069: v2 ausente cai para o v1 da 058 — enviar moldura e
+    // cristal não pode ficar travado esperando a ponte 091. Recusa
+    // de regra do v2 presente NUNCA cai para o v1.
+    if (input.idempotencyKey && !isRpcKnownMissing('admin_create_grant_v2')) {
       const rpc = await sb.rpc('admin_create_grant_v2', {
         p_to_uid: Number(input.toUid),
         p_kind: input.kind,
@@ -7358,8 +7501,10 @@ export async function createAdminGrant(input: {
       });
       if (rpc.error) {
         if (rpcMissing(rpc.error)) {
-          return { ok: false, error: 'O envio seguro ainda não está ativo no servidor. Nada foi enviado.' };
+          markRpcMissing('admin_create_grant_v2');
+          return createGrantV1();
         }
+        markRpcPresent('admin_create_grant_v2');
         const msg = rpc.error.message ?? '';
         return {
           ok: false,
@@ -7367,33 +7512,13 @@ export async function createAdminGrant(input: {
           error: friendlyPanelError(msg, 'Não consegui entregar. Nada foi enviado; tente de novo.'),
         };
       }
+      markRpcPresent('admin_create_grant_v2');
       const row = rpc.data as { already?: boolean; grant?: DbGrantRow } | null;
       return row?.grant
         ? { ok: true, grant: toAdminGrant(row.grant), already: row.already === true }
         : { ok: false, error: 'A entrega não foi registrada na nuvem. Confira o Registro antes de repetir.' };
     }
-    const rpc = await sb.rpc('admin_create_grant', {
-      p_to_uid: Number(input.toUid),
-      p_kind: input.kind,
-      p_item_id: input.kind === 'frame' ? (input.itemId ?? null) : null,
-      p_amount: input.kind === 'crystals' ? (input.amount ?? null) : null,
-      p_duration_days: input.kind === 'frame' ? (input.durationDays ?? null) : null,
-    });
-    if (!rpc.error) {
-      const row = (Array.isArray(rpc.data) ? rpc.data[0] : rpc.data) as DbGrantRow | null;
-      return row
-        ? { ok: true, grant: toAdminGrant(row) }
-        : { ok: false, error: 'A entrega não foi registrada na nuvem. Tente de novo.' };
-    }
-    if (!rpcMissing(rpc.error)) {
-      const msg = (rpc.error as { message?: string }).message ?? '';
-      return {
-        ok: false,
-        needsGoogle: /sessão verificada|permission denied/i.test(msg),
-        error: friendlyPanelError(msg, 'Não consegui entregar. Nada foi enviado; tente de novo.'),
-      };
-    }
-    return { ok: false, error: 'A entrega pelo painel não está ativa no servidor. Nada foi enviado.' };
+    return createGrantV1();
   } catch {
     return { ok: false, error: 'Não consegui entregar (sem rede?). Confira a internet e tente de novo.' };
   }
@@ -7446,7 +7571,7 @@ export interface AdminUserSnapshot {
 
 export type AdminSnapshotsResult =
   | { ok: true; snapshots: Map<string, AdminUserSnapshot> }
-  | { ok: false; error: string; needsGoogle?: boolean };
+  | { ok: false; error: string; needsGoogle?: boolean; missing?: boolean };
 
 /** Saldo/posse/baú das pessoas da busca (069). Só painel completo;
  * saldo só sai para o UID 1 (o servidor decide, não a tela). */
@@ -7461,12 +7586,17 @@ export async function getAdminUserSnapshots(
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
   const ids = [...new Set(uids.map(Number).filter((n) => Number.isFinite(n) && n > 0))].slice(0, 60);
   if (ids.length === 0) return { ok: true, snapshots: new Map() };
+  if (isRpcKnownMissing('admin_panel_snapshots')) {
+    return { ok: false, missing: true, error: ponte091Message('Saldo e posse', 'O envio segue sem saldo conferido, com confirmação explícita.') };
+  }
   try {
     const rpc = await sb.rpc('admin_panel_snapshots', { p_uids: ids });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'Saldo e posse ainda não estão ativos no servidor.' };
+        markRpcMissing('admin_panel_snapshots');
+        return { ok: false, missing: true, error: ponte091Message('Saldo e posse', 'O envio segue sem saldo conferido, com confirmação explícita.') };
       }
+      markRpcPresent('admin_panel_snapshots');
       const msg = rpc.error.message ?? '';
       return {
         ok: false,
@@ -7474,6 +7604,7 @@ export async function getAdminUserSnapshots(
         error: friendlyPanelError(msg, 'Não consegui conferir saldo e posse agora.'),
       };
     }
+    markRpcPresent('admin_panel_snapshots');
     const snapshots = new Map<string, AdminUserSnapshot>();
     for (const r of (Array.isArray(rpc.data) ? rpc.data : []) as {
       uid: number; crystals_balance: number | null; pending_crystals: number;
@@ -7513,11 +7644,16 @@ export async function listAdminAudit(
   const sb = getSupabase();
   if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
   try {
+    if (isRpcKnownMissing('admin_panel_audit')) {
+      return { ok: false, error: ponte091Message('O Registro', 'Nada foi carregado; ações feitas pelo caminho antigo não aparecem aqui ainda.') };
+    }
     const rpc = await sb.rpc('admin_panel_audit', { p_limit: 80 });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'O Registro ainda não está ativo no servidor.' };
+        markRpcMissing('admin_panel_audit');
+        return { ok: false, error: ponte091Message('O Registro', 'Nada foi carregado; ações feitas pelo caminho antigo não aparecem aqui ainda.') };
       }
+      markRpcPresent('admin_panel_audit');
       const msg = rpc.error.message ?? '';
       return {
         ok: false,
@@ -7543,23 +7679,31 @@ export async function listAdminAudit(
   }
 }
 
-/** Grava uma ação já feita no Registro (ator vem da sessão no servidor). */
+/** Grava uma ação já feita no Registro (ator vem da sessão no servidor).
+ * missing=true: Registro aguardando a ponte 091 — quem chama avisa
+ * que a ação valeu mas não ficou registrada, sem fingir Registro. */
 export async function recordAdminAction(input: {
   action: string;
   targetUid?: string;
   reason?: string;
-}): Promise<boolean> {
+}): Promise<{ ok: boolean; missing?: boolean }> {
   const sb = getSupabase();
-  if (!sb) return false;
+  if (!sb) return { ok: false };
+  if (isRpcKnownMissing('admin_panel_record_action')) return { ok: false, missing: true };
   try {
     const rpc = await sb.rpc('admin_panel_record_action', {
       p_action: input.action,
       p_target_uid: input.targetUid ? Number(input.targetUid) : null,
       p_reason: input.reason?.trim().slice(0, 500) || null,
     });
-    return !rpc.error;
+    if (rpc.error && rpcMissing(rpc.error)) {
+      markRpcMissing('admin_panel_record_action');
+      return { ok: false, missing: true };
+    }
+    if (!rpc.error) markRpcPresent('admin_panel_record_action');
+    return { ok: !rpc.error };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -7637,7 +7781,7 @@ export async function listAdminAnnouncements(
     const rpc = await sb.rpc('admin_list_announcements', { p_limit: 30 });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'O aviso global ainda não está ativo no servidor.' };
+        return { ok: false, error: ponte091Message('O aviso global', 'Nada foi carregado.') };
       }
       const msg = rpc.error.message ?? '';
       return {
@@ -7688,7 +7832,7 @@ export async function createGlobalAnnouncement(input: {
     });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'O aviso global ainda não está ativo no servidor. Nada foi enviado.' };
+        return { ok: false, error: ponte091Message('O aviso global', 'Nada foi enviado.') };
       }
       const msg = rpc.error.message ?? '';
       return {
@@ -7720,7 +7864,7 @@ export async function cancelGlobalAnnouncement(
     const rpc = await sb.rpc('admin_cancel_announcement', { p_id: id });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
-        return { ok: false, error: 'O aviso global ainda não está ativo no servidor.' };
+        return { ok: false, error: ponte091Message('O aviso global', 'Nada foi cancelado.') };
       }
       const msg = rpc.error.message ?? '';
       return {
@@ -8488,6 +8632,9 @@ export async function adminBanRoom(
       p_days: days ?? null,
       p_reason: reason?.trim() || null,
     });
+    if (error && rpcMissing(error)) {
+      return { ok: false, error: ponte091Message('Banir só a sala', 'Nada foi banido.') };
+    }
     if (error) {
       return {
         ok: false,
@@ -8521,6 +8668,9 @@ export async function adminUnbanRoom(
   if ('error' in guard) return { ok: false, error: guard.error };
   try {
     const { error } = await sb.rpc('admin_unban_room', { p_owner_uid: Number(ownerUid) });
+    if (error && rpcMissing(error)) {
+      return { ok: false, error: ponte091Message('Desbanir a sala', 'Nada foi feito.') };
+    }
     if (error) {
       return {
         ok: false,

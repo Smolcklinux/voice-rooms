@@ -4,9 +4,9 @@ import { useToast } from '../lib/useToast';
 import type { Profile } from '../lib/types';
 import {
   REPORT_REASONS,
+  decideReport,
   listReportsFromCloud,
   loadReportsLocal,
-  setReportStatus,
   type Report,
   type ReportStatus,
 } from '../lib/reports';
@@ -26,11 +26,17 @@ type Filter = 'todas' | ReportStatus;
 /**
  * Moderação (item 6 — resto).
  *
- * Só o administrador (Gabriel, UID 1) vê esta tela. Lista as denúncias
- * enviadas pelos usuários: as da nuvem (tabela `reports`, migração
- * 004_reports.sql) mescladas com as guardadas neste aparelho. Cada
- * denúncia pode ser dispensada ou resolvida bloqueando o usuário
- * denunciado. Sem a migração, só aparecem as denúncias deste aparelho.
+ * Lista as denúncias enviadas pelos usuários: as da nuvem (tabela
+ * `reports`) mescladas com as guardadas neste aparelho. Decidir
+ * (dispensar/punir) é só do painel completo (UID 1–3); staff
+ * 4–50 vê a fila em leitura, sem decidir — o painel limitado dela
+ * é só remoção de foto e de Momentos.
+ * Decisão pelo MESMO caminho do painel /pn (decideReport ->
+ * admin_decide_report quando presente, ponte 091; fallback antigo
+ * sem ela), sempre com motivo obrigatório: o Eu não troca só o
+ * status furando motivo/Registro. "Punir" é ban de verdade com
+ * prazo escolhido na tela (nunca ban silencioso); o bloqueio local
+ * nas suas listas continua, depois da punição confirmada.
  */
 export default function ModerationPanel({ me, onClose }: { me: Profile; onClose: () => void }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'moderacao');
@@ -40,6 +46,8 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   const [cloudOk, setCloudOk] = useState<boolean | null>(null);
   const [filter, setFilter] = useState<Filter>('todas');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
+  const [decisionReason, setDecisionReason] = useState('');
+  const [banDays, setBanDays] = useState<number | undefined>(7);
   const [actingId, setActingId] = useState<string | null>(null);
   const [, showToast] = useToast();
 
@@ -65,35 +73,59 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     });
   };
 
-  const dismiss = async (r: Report) => {
-    if (!(await resolveAdminPanelAccess(me.uid))) {
-      showToast('Seu acesso ao painel foi retirado.', { kind: 'error' });
-      return;
-    }
-    setActingId(r.id);
-    await setReportStatus(r.id, 'dispensada', me.uid);
-    setActingId(null);
-    refreshLocal();
-    showToast('Denúncia dispensada', { kind: 'success' });
-  };
+  const canDecide = panelAccess.access === 'full';
+  // Mesma hierarquia do painel: contra UID 1–3 só o UID 1 decide;
+  // ninguém decide denúncia contra si mesmo.
+  const canDecideReport = (r: Report): boolean =>
+    canDecide && r.targetUid !== me.uid
+    && (me.uid === '1' || Number(r.targetUid) > 3);
 
-  const blockTarget = async (r: Report) => {
-    // Denúncia contra o UID 1 não gera ação contra ele (imunidade).
-    if (isAppOwner(r.targetUid)) {
-      showToast('O dono do app não pode ser bloqueado.', { kind: 'warning' });
+  const decide = async (r: Report, decision: 'punish' | 'dismiss') => {
+    // Denúncia contra o UID 1 nunca pune (imunidade); só dispensar,
+    // e só pelo próprio UID 1 — mas ninguém decide a própria, então
+    // na prática ela fica para o painel conferir.
+    if (decision === 'punish' && isAppOwner(r.targetUid)) {
+      showToast('O dono do app não pode ser punido.', { kind: 'warning' });
       return;
     }
-    if (!(await resolveAdminPanelAccess(me.uid))) {
-      showToast('Seu acesso ao painel foi retirado.', { kind: 'error' });
+    if (!canDecide || (await resolveAdminPanelAccess(me.uid)) !== 'full') {
+      showToast('Só o painel completo (UID 1, 2 ou 3) decide denúncias. Nada foi feito.', { kind: 'error' });
+      return;
+    }
+    const reason = decisionReason.trim();
+    if (!reason) {
+      showToast('Digite o motivo da decisão — ele é obrigatório. Nada foi decidido.', { kind: 'error' });
       return;
     }
     setActingId(r.id);
-    await blockUser({ uid: r.targetUid, name: r.targetName, color: '#7C5CFF' }, me.uid);
-    await setReportStatus(r.id, 'analisada', me.uid);
+    // Servidor primeiro (admin_decide_report na 091; fallback antigo
+    // sem ela): sem decisão gravada, não bloqueia nem comemora.
+    const result = await decideReport({
+      report: r,
+      decision,
+      reason,
+      banDays: decision === 'punish' ? banDays : undefined,
+      byUid: me.uid,
+    });
+    if (!result.ok) {
+      setActingId(null);
+      setConfirmBlockId(null);
+      showToast(result.error, { kind: 'error' });
+      return;
+    }
+    if (decision === 'punish') {
+      await blockUser({ uid: r.targetUid, name: r.targetName, color: '#7C5CFF' }, me.uid);
+    }
     setActingId(null);
     setConfirmBlockId(null);
+    setDecisionReason('');
     refreshLocal();
-    showToast(`${r.targetName} foi bloqueado`, { kind: 'success' });
+    showToast(
+      decision === 'punish'
+        ? `${r.targetName} foi ${banDays ? `suspenso por ${banDays} dias` : 'banido permanentemente'}${result.fallback ? ' pelo caminho antigo; o Registro aguardando a ponte 091' : ' e a decisão está no Registro'}.${result.warning ? ` ${result.warning}` : ''}`
+        : `Denúncia dispensada${result.fallback ? ' pelo caminho antigo; o motivo e o Registro aguardando a ponte 091' : ' com motivo, no Registro'}`,
+      { kind: 'success' },
+    );
   };
 
   const pendingCount = reports.filter((r) => r.status === 'pendente').length;
@@ -142,8 +174,9 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
 
       <main className="mx-auto max-w-3xl px-4 pt-2">
         <p className="py-3 text-sm leading-relaxed text-faint/70">
-          Denúncias enviadas pelos usuários. Dispensar arquiva a denúncia sem punição; bloquear
-          remove o usuário denunciado das suas listas, salas e mensagens.
+          {canDecide
+            ? 'Denúncias enviadas pelos usuários. Dispensar arquiva sem punição; punir suspende/bane a conta denunciada pelo prazo escolhido (e bloqueia nas suas listas). Motivo da decisão é obrigatório e vai para o Registro.'
+            : 'Denúncias enviadas pelos usuários, em leitura. Decidir (dispensar ou punir) é só do painel completo (UID 1, 2 ou 3); seu painel (UID 4–50) é só remoção de foto e de Momentos.'}
         </p>
         {cloudOk === false && (
           <p className="mb-3 rounded-xl bg-panel px-4 py-3 text-sm leading-relaxed text-faint/80 ring-1 ring-paper/10">
@@ -151,6 +184,42 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
             as denúncias de todos os usuários, rode a migração 004_reports.sql no SQL Editor do
             Supabase.
           </p>
+        )}
+
+        {canDecide && (
+          <div className="mb-3 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
+            <label className="text-sm font-medium text-paper" htmlFor="moderation-reason">
+              Motivo da decisão (obrigatório)
+            </label>
+            <textarea
+              id="moderation-reason"
+              value={decisionReason}
+              onChange={(e) => setDecisionReason(e.target.value.slice(0, 500))}
+              rows={2}
+              placeholder="Ex.: Ofensas repetidas em sala, prova conferida."
+              data-testid="moderation-reason"
+              className="mt-2 w-full rounded-xl bg-ink px-3 py-2 text-sm text-paper ring-1 ring-paper/20 placeholder:text-faint/50"
+            />
+            <p className="mt-3 text-sm font-medium text-paper">Se punir, por quanto tempo?</p>
+            <div className="mt-2 flex flex-wrap gap-1">
+              {[
+                { label: '1 dia', days: 1 },
+                { label: '3 dias', days: 3 },
+                { label: '7 dias', days: 7 },
+                { label: '30 dias', days: 30 },
+                { label: 'Permanente', days: undefined },
+              ].map((d) => (
+                <button
+                  key={d.label}
+                  onClick={() => setBanDays(d.days)}
+                  data-testid={`moderation-ban-days-${d.days ?? 'perm'}`}
+                  className={`rounded-full px-3 py-1.5 text-sm font-medium ring-1 active:scale-95 ${banDays === d.days ? 'bg-paper/15 text-paper ring-paper/40' : 'bg-ink text-mist ring-paper/10'}`}
+                >
+                  {d.label}
+                </button>
+              ))}
+            </div>
+          </div>
         )}
 
         <div className="flex gap-2 overflow-x-auto pb-1">
@@ -228,11 +297,11 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                       </p>
                     </div>
                   </div>
-                  {r.status === 'pendente' && (
+                  {r.status === 'pendente' && canDecideReport(r) && (
                     <div className="mt-3 flex gap-2">
                       {r.targetType === 'room' || isAppOwner(r.targetUid) ? (
                         <button
-                          onClick={() => void dismiss(r)}
+                          onClick={() => void decide(r, 'dismiss')}
                           disabled={busy}
                           data-testid={`moderation-dismiss-${r.id}`}
                           className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
@@ -242,12 +311,12 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                       ) : confirmBlockId === r.id ? (
                         <>
                           <button
-                            onClick={() => void blockTarget(r)}
+                            onClick={() => void decide(r, 'punish')}
                             disabled={busy}
                             data-testid={`moderation-block-confirm-${r.id}`}
                             className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                           >
-                            {busy ? 'Bloqueando...' : 'Confirmar bloqueio'}
+                            {busy ? 'Punindo...' : `Confirmar punição (${banDays ? `${banDays} dias` : 'permanente'})`}
                           </button>
                           <button
                             onClick={() => setConfirmBlockId(null)}
@@ -265,10 +334,10 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
                             data-testid={`moderation-block-${r.id}`}
                             className="flex-1 rounded-xl bg-brand py-2.5 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
                           >
-                            Bloquear usuário
+                            Punir usuário
                           </button>
                           <button
-                            onClick={() => void dismiss(r)}
+                            onClick={() => void decide(r, 'dismiss')}
                             disabled={busy}
                             data-testid={`moderation-dismiss-${r.id}`}
                             className="flex-1 rounded-xl bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 disabled:opacity-50 active:scale-95"
