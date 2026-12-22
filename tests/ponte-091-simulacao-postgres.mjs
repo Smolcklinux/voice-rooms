@@ -68,8 +68,7 @@ create table public.admin_grants (id uuid primary key default gen_random_uuid(),
 create table public.reports (id uuid primary key default gen_random_uuid(), reporter_uid bigint,
   target_uid bigint, target_type text default 'user', target_name text, reason text,
   details text, status text default 'pendente', created_at timestamptz default now());
-create table public.economy_wallets (uid bigint primary key);
-create table public.economy_ledger (id uuid primary key default gen_random_uuid(), uid bigint);
+-- fixture real 2026-12-22: economy_wallets/economy_ledger ausentes de propósito
 create table public.admin_audit_log (id uuid primary key default gen_random_uuid(), actor_uid bigint not null, action text not null, target_uid bigint, summary text not null, reason text, created_at timestamptz not null default now());
 alter table public.admin_audit_log enable row level security;
 grant all on public.admin_audit_log to anon, authenticated;

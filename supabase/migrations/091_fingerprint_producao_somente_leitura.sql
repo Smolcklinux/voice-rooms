@@ -12,7 +12,7 @@
 begin transaction read only;
 set local statement_timeout = '30s';
 
--- Produção real: wallets AUSENTE; economy_wallets/ledger presentes.
+-- Produção real: wallets/economy_wallets/economy_ledger AUSENTES (42P01); saldo profiles.coins/diamonds.
 -- 1. Tabelas do escopo + base: existência, RLS, dono.
 select c.relname, c.relrowsecurity, c.relforcerowsecurity,
        pg_get_userbyid(c.relowner) as owner_name
@@ -20,7 +20,7 @@ select c.relname, c.relrowsecurity, c.relforcerowsecurity,
   join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = 'public'
    and c.relname in ('profiles','rooms','room_members','admin_grants',
-     'reports','economy_wallets','economy_ledger','owned_items','welcome_claims',
+     'reports','owned_items','welcome_claims',
      'admin_audit_log','global_announcements','feedback_messages',
      'feedback_whatsapp_config','retired_uids','direct_messages')
  order by c.relname;

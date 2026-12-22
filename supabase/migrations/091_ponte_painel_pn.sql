@@ -69,7 +69,7 @@ begin
   -- Base pós-060/080/082/083 + 087/086/089 presente.
   for r in
     select unnest(array['profiles','rooms','room_members','admin_grants',
-      'reports','economy_wallets','economy_ledger','owned_items','welcome_claims']) as t
+      'reports','owned_items','welcome_claims']) as t
   loop
     if to_regclass('public.' || r.t) is null then
       raise exception '091 aborta: tabela base public.% ausente.', r.t;
@@ -325,7 +325,7 @@ revoke all on function public.falou_admin_audit(bigint, text, bigint, text, text
 
 -- ===== B. Snapshot saldo/posse/baú (069; saldo só UID 1) =====
 -- Produção real sem wallets: cristais=profiles.diamonds, ouro=profiles.coins.
--- economy_wallets/ledger existem mas snapshot não inventa nem lê órfã wallet_apply_server.
+-- economy_wallets/ledger NÃO existem em produção (42P01 confirmado); não são exigidos nem lidos.
 create or replace function public.admin_panel_snapshots(p_uids bigint[])
 returns table (
   uid bigint,
