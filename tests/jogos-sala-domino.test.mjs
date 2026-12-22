@@ -1,0 +1,12 @@
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert';
+const s = readFileSync(new URL('../src/components/RoomView.tsx', import.meta.url), 'utf8');
+assert.match(s, /Jogos da sala/);
+assert.match(s, /Dominó em duplas/);
+assert.match(s, /setShowDomino\(true\)/);
+assert.match(s, />Ludo</);
+assert.match(s, />Cinema</);
+assert.match(s, /label: 'Jogos', sub: 'Ludo e Dominó'/);
+const d = readFileSync(new URL('../src/components/RoomDomino.tsx', import.meta.url), 'utf8');
+assert.match(d, /ainda não foi liberado neste servidor/);
+console.log('jogos-sala-domino OK');

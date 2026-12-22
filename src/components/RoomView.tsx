@@ -1431,8 +1431,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             dominoPingAtRef.current = nowPing;
             setDominoPingSignal((n) => n + 1);
           }
-          if (msg.event === 'start') setDominoLive(true);
-          if (msg.event === 'start' && !showDominoRef.current
+          if (msg.event === 'start' && senderIsHost) setDominoLive(true);
+          if (msg.event === 'start' && senderIsHost && !showDominoRef.current
             && nowPing - dominoToastAtRef.current > 30000) {
             dominoToastAtRef.current = nowPing;
             showToast('O Dominó começou na sala — toque na bolinha do Dominó embaixo para assistir.', { kind: 'info' });
@@ -4014,6 +4014,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   useBackClose(showTrumpet, () => setShowTrumpet(false), BACK_PRIORITY.sheet, 'megafone');
   useBackClose(showBullet, () => setShowBullet(false), BACK_PRIORITY.sheet, 'comentario-voador');
   useBackClose(showGamesCard, () => setShowGamesCard(false), BACK_PRIORITY.sheet, 'jogos-sala');
+  useBackClose(showDomino, () => setShowDomino(false), BACK_PRIORITY.sheet, 'domino');
   useBackClose(showPk, () => setShowPk(false), BACK_PRIORITY.sheet, 'pk');
   useBackClose(showAudience, () => setShowAudience(false), BACK_PRIORITY.sheet, 'plateia');
   useBackClose(
@@ -5556,7 +5557,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     ...(isRoomAdmin && cinemaMode
                       ? [{ id: 'cinema-video', icon: 'play' as const, label: 'Vídeo e fila', sub: 'Trocar o filme', disabled: false, testId: 'room-kebab-cinema-video', fn: () => setShowYoutube(true) }]
                       : []),
-                    { id: 'games', icon: 'dice' as const, label: 'Ludo', sub: 'Sala de games', disabled: false, testId: 'room-kebab-games', fn: () => setShowGamesCard(true) },
+                    { id: 'games', icon: 'dice' as const, label: 'Jogos', sub: 'Ludo e Dominó', disabled: false, testId: 'room-kebab-games', fn: () => setShowGamesCard(true) },
                     { id: 'pk', icon: 'zap' as const, label: 'PK', sub: 'Desafio', disabled: false, testId: 'room-kebab-pk', fn: () => setShowPk(true) },
                     { id: 'loja', icon: 'store' as const, label: 'Loja', sub: 'Presentes', disabled: false, testId: 'room-kebab-shop', fn: () => setFunPanel('shop') },
                     { id: 'mochila', icon: 'sparkles' as const, label: 'Mochila', sub: 'Seus itens', disabled: false, testId: 'room-kebab-backpack', fn: () => setFunPanel('accessories') },
@@ -6009,7 +6010,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <button
               onClick={() => setShowGamesCard(true)}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="Sala de games"
+              aria-label="Jogos da sala: Ludo, Dominó e Cinema"
             >
               <Icon name="gamepad" size={24} />
             </button>
@@ -6088,7 +6089,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <button
               onClick={() => setShowGamesCard(true)}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="Sala de games"
+              aria-label="Jogos da sala: Ludo, Dominó e Cinema"
             >
               <Icon name="gamepad" size={20} />
             </button>
@@ -6145,7 +6146,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="dice" size={20} />
-                Sala de games
+                Jogos da sala
               </h3>
               <button
                 onClick={() => setShowGamesCard(false)}
@@ -6159,6 +6160,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <button
                 onClick={() => {
                   setShowGamesCard(false);
+                  setShowDomino(false);
                   setShowGames(true);
                 }}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -6173,6 +6175,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <button
                 onClick={() => {
                   setShowGamesCard(false);
+                  setShowGames(false);
                   setShowDomino(true);
                 }}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -6183,6 +6186,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <span className="block text-xs text-faint/70">Dono da sala abre e escolhe a meta. Sem aposta; bots completam com 2+ humanos.</span>
                 </span>
                 <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Abrir mesa</span>
+              </button>
+              <button
+                onClick={() => {
+                  setShowGamesCard(false);
+                  toggleCinema();
+                }}
+                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="play" size={22} className="text-mist" />
+                <span className="flex-1">
+                  <span className="block text-sm font-medium text-paper">Cinema</span>
+                  <span className="block text-xs text-faint/70">{cinemaMode ? 'Cinema ligado nesta sala.' : isRoomAdmin ? 'Filme do YouTube para todos assistirem juntos.' : 'Só o dono ou admin liga o Cinema.'}</span>
+                </span>
+                <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">{cinemaMode ? 'Ligado' : 'Abrir'}</span>
               </button>
             </div>
           </div>
