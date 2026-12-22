@@ -426,5 +426,40 @@ const counts = (ids) =>
   await db.close();
 }
 
+// ---------- compatibilidade prexcept/prqual/prattrs por versão ----------
+// Referência estática a pr.prexcept aborta em Postgres sem a coluna;
+// o predicado tem de nascer do catálogo e rodar dinâmico.
+ok(!/or\s+pr\.prexcept/.test(sql092)
+   && !/pr\.prqual is not null or pr\.prattrs/.test(sql092),
+  '092 sem referência estática a prqual/prattrs/prexcept');
+ok(sql092.includes("a.attrelid = 'pg_catalog.pg_publication_rel'::regclass")
+   && sql092.includes("when 'prexcept' then 'pr.prexcept'")
+   && /execute format\(/.test(sql092),
+  '092 monta predicado do catálogo e executa dinâmico (prexcept compatível)');
+
+// Teste negativo do ramo de abort: filtro de linha na publication
+// sobre moment_reactions tem de abortar a 092 sem deixar RPC.
+{
+  const db = await novaDb();
+  const cat = await q(db, `select attname from pg_attribute
+    where attrelid='pg_catalog.pg_publication_rel'::regclass
+      and attname in ('prqual','prattrs','prexcept') order by 1`);
+  console.log('catálogo pg_publication_rel:', cat.map(r=>r.attname).join(',') || '(nenhuma)');
+  await db.exec(`
+    create table public.moment_reactions (
+      post_id uuid not null references public.moments_posts(id) on delete cascade,
+      uid bigint not null, reaction text not null,
+      created_at timestamptz not null default now(),
+      primary key (post_id, uid));
+    alter publication supabase_realtime add table public.moment_reactions
+      where (uid > 0);`);
+  const e = await erro(db, sql092);
+  ok(e !== null, 'filtro na publication sobre moment_reactions aborta a 092');
+  const existe = await um(db,
+    `select to_regprocedure('public.set_moment_reaction(uuid,text)') is not null as v`);
+  ok(existe.v === false, 'abort por filtro não deixa RPC aplicada');
+  await db.close();
+}
+
 console.log(`\n${pass} ok, ${fail} falha(s)`);
 process.exit(fail ? 1 : 0);

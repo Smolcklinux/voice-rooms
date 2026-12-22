@@ -15,12 +15,16 @@ banimento/UID 1 e com Realtime morto por RLS).
 ## Arquivos
 
 - `092_ponte_momentos_reacoes_pet.sql` — ponte idempotente/transacional,
-  fail-closed.
+  fail-closed. Checagem de filtro/colunas/except do Realtime é
+  prexcept compatível: predicado montado do catálogo
+  (`pg_attribute`) só com `prqual`/`prattrs`/`prexcept` que a versão
+  do Postgres tem, executado dinamicamente — sem referência estática
+  a coluna ausente.
 - `092_fingerprint_producao_somente_leitura.sql` — leitura antes de
   aprovar e de novo na mesma sessão antes de aplicar.
 - `092_ponte_momentos_reacoes_pet_rollback.sql` — contenção: revoga
   RPCs/select e tira do Realtime, preserva tabela e reações.
-- `092_simulacao_pglite.mjs` — **60 ok, 0 falhas** na fixture da
+- `092_simulacao_pglite.mjs` — **64 ok, 0 falhas** na fixture da
   produção conhecida (reações ausentes, marcos 089/091 como stubs).
 
 ## O que a ponte faz

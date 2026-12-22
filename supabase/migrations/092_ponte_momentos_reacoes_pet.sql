@@ -103,6 +103,8 @@ do $$
 declare
   v_bad text;
   v_n bigint;
+  v_pred text;
+  v_pub_filtro boolean;
 begin
   if to_regclass('public.profiles') is null
      or to_regclass('public.moments_posts') is null
@@ -204,15 +206,39 @@ begin
   if v_bad is not null then
     raise exception '092: outra publication sobre moment_reactions (%): parar e reconciliar.', v_bad;
   end if;
-  if exists (
-    select 1 from pg_publication_rel pr
-    join pg_publication pub on pub.oid = pr.prpubid
-    join pg_class c on c.oid = pr.prrelid
-   where pub.pubname = 'supabase_realtime'
-     and c.relname = 'moment_reactions'
-     and (pr.prqual is not null or pr.prattrs is not null or pr.prexcept)
-  ) then
-    raise exception '092: filtro/colunas/except em moment_reactions no Realtime: parar e reconciliar.';
+  -- Compatibilidade de versão: prqual/prattrs (PG15+) e prexcept
+  -- (PG19+) não existem em todo Postgres/Supabase. Referência
+  -- estática a coluna ausente aborta a ponte inteira, então o
+  -- predicado é montado só com as colunas que o catálogo desta
+  -- versão tem e executado dinamicamente. Sem nenhuma delas,
+  -- filtro/colunas/except nem existem nesta versão: nada a checar.
+  select string_agg(
+           case a.attname
+             when 'prqual' then 'pr.prqual is not null'
+             when 'prattrs' then 'pr.prattrs is not null'
+             when 'prexcept' then 'pr.prexcept'
+           end, ' or ')
+    into v_pred
+    from pg_attribute a
+   where a.attrelid = 'pg_catalog.pg_publication_rel'::regclass
+     and a.attname in ('prqual', 'prattrs', 'prexcept')
+     and not a.attisdropped;
+  if v_pred is not null then
+    execute format(
+      'select exists ('
+      || ' select 1 from pg_catalog.pg_publication_rel pr'
+      || ' join pg_catalog.pg_publication pub on pub.oid = pr.prpubid'
+      || ' join pg_catalog.pg_class c on c.oid = pr.prrelid'
+      || ' join pg_catalog.pg_namespace ns on ns.oid = c.relnamespace'
+      || ' where pub.pubname = %L'
+      || '   and ns.nspname = %L'
+      || '   and c.relname = %L'
+      || '   and (%s))',
+      'supabase_realtime', 'public', 'moment_reactions', v_pred)
+      into v_pub_filtro;
+    if v_pub_filtro then
+      raise exception '092: filtro/colunas/except em moment_reactions no Realtime: parar e reconciliar.';
+    end if;
   end if;
 end;
 $$;
