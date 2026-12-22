@@ -210,8 +210,8 @@ export class LiveKitEngine implements MediaEngine {
     const res = await fetchLiveKitToken(this.roomCode, this.profile);
     if (!res.ok || !res.token) {
       this.lastTokenReason = res.reason ?? 'error';
-      this.lastTokenCode = res.code ?? null;
-      this.lastTokenDetail = res.detail ?? null;
+      this.lastTokenCode = null;
+      this.lastTokenDetail = null;
       throw new Error(`livekit-token:${this.lastTokenReason}`);
     }
     this.lastTokenReason = null;
