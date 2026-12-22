@@ -21,16 +21,16 @@ assert.match(room, /ludoSkipTurn\(cur, 'saiu da sala\.'\)/, 'autoridade pula que
 assert.match(room, /ludoSkipTurn\(cur, 'ficou sem agir\.'\)/, 'autoridade pula quem não agiu');
 assert.match(room, /turnLeft=\{ludoTurnLeft\}/, 'contagem da vez chega na tela');
 assert.match(ludo, /Tempo da vez: \{Math\.max\(0, turnLeft\)\}s/, 'contagem visível no Ludo');
-assert.match(room, /Só o dono da sala inicia o Ludo/, 'só dono abre continua');
+assert.match(room, /Só o dono da sala abre o Ludo/, 'só dono abre continua');
 assert.match(room, /player\.bot/, 'bot fora do timer de vez (joga pelo efeito de bots)');
 
-// 27) Peças deslocadas na mesma casa + alvo de toque de 44px.
-assert.match(ludo, /tokenStacks/, 'agrupamento por casa para deslocar');
-assert.match(ludo, /stack\.dx/, 'deslocamento horizontal aplicado');
-assert.match(ludo, /width: mine \? 44/, 'peça que pode mover tem alvo de 44px');
-assert.match(ludo, /pointer-events-none/, 'peça parada não rouba o toque');
-assert.match(ludo, /movableTokens\.map/, 'botões de mover fora do tabuleiro inclinado');
-assert.match(ludo, /min-h-11 rounded-full bg-paper\/10 px-4 text-sm font-medium text-paper ring-1 ring-paper\/20/, 'botão de mover com 44px');
+// 27) Peças em leque na mesma casa (fusão) + alvo de toque de 44px.
+const ludoCss = read('src/components/ludo.css');
+assert.match(ludo, /ludoFanLayout/, 'leque por casa para deslocar');
+assert.match(ludo, /spot\.dx/, 'deslocamento horizontal aplicado');
+assert.match(ludoCss, /width: max\(10\.4cqw, 44px\)/, 'peça tem alvo de 44px');
+assert.match(ludoCss, /\.ludo-piece-btn \{[^}]*pointer-events: none/s, 'peça parada não rouba o toque');
+assert.match(ludoCss, /\.ludo-piece-btn\.movable \{[^}]*pointer-events: auto/s, 'peça que pode mover recebe o toque');
 
 // 45) Painel morto removido; volume por participante ligado de verdade.
 assert.doesNotMatch(room, /selectedPeer/, 'painel morto do participante removido');

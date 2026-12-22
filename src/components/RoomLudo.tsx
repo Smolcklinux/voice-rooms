@@ -1,13 +1,49 @@
 /**
- * Ludo da sala — só apresentação. As regras moram na engine pura
- * (src/lib/ludoEngine.ts, arquitetura adaptada de Petit Renne,
- * Copyright (c) 2026 Vinh Nguyen, MIT — texto integral e crédito
- * na engine e em docs/creditos.md). Sem captura, parceiros
- * identificados como "Parceiro" e sem ícone de microfone.
+ * Ludo da sala — direção B restaurada do visual aprovado
+ * (protótipo 89/100, Gabriel aprovou), só apresentação. Regras na
+ * engine pura (src/lib/ludoEngine.ts, arquitetura adaptada de
+ * Petit Renne, Copyright (c) 2026 Vinh Nguyen, MIT — texto integral
+ * na engine e em docs/creditos.md) e lobby puro em
+ * src/lib/ludoLobby.ts. Constantes visuais em src/lib/ludoVisual.ts.
+ *
+ * Restauração sobre o integrado (regressões corrigidas):
+ * - peça SEM número: mini-pet oficial pintado sobre pedestal
+ *   esmaltado na cor da cadeirinha, anel dourado e gema central;
+ * - tabuleiro marfim 15x15 com bases/painel/soquetes, estrelas nas
+ *   casas seguras e de saída, centro em 4 triângulos com medalhão
+ *   dourado de patinha (medalhão pet), moldura lacada índigo com
+ *   filete dourado;
+ * - tutorial de 3 passos (role o dado → toque no pet → chegue ao
+ *   centro) acendendo conforme o estado, no lobby e no jogo;
+ * - sem captura por extenso: mesma casa = leque de peças menores
+ *   lado a lado, ninguém volta pra base;
+ * - cores Fallou do aprovado (azul/vermelho/verde/amarelo-dourado),
+ *   sem laranja nem âmbar.
+ *
+ * Fluxo B: sala abre direto, banner e acessos em cima, gente da
+ * sala em cima, cadeirinhas do Ludo embaixo (máx. 4). Dono pode
+ * convidar; completou 4, contagem de 3s e o jogo começa na mesma
+ * tela (banner vira o tabuleiro), jogadores nas cadeirinhas
+ * abaixo falando/mute/emoji e o chat da sala continua embaixo.
+ * Quem não joga fica na sala normal com a bolinha para assistir.
+ *
+ * FUSÃO (fiscal 2026-12-22, bloqueadores 1-4): tela do Criador A +
+ * lógica do Criador B. Dado NEUTRO antes de rolar (valor 0 = pose
+ * isométrica do lib/ludoDice.ts, NUNCA face 1 de fallback); lobby
+ * do B (invited {uid, expiresAt} com TTL, wanting, hostEpoch,
+ * sucessão/prune em lib/ludoLobby.ts + lib/ludoRoomIntegration.ts);
+ * selos Querendo/Jogando nas cores do A (dourado/verde, sem
+ * âmbar/laranja); modo compacto p/ tabuleiro + cadeirinhas +
+ * mic/emoji + chat caberem em 390x844 sem rolar.
+ * Dado do servidor (092) NÃO ativado: inseguro como está (ver
+ * README); enquanto isso, dado criptográfico local da autoridade,
+ * ROTULADO na tela como local.
  */
-import { Icon } from './icons';
-import Pet from './Pet';
+import { useEffect, useRef, useState } from 'react';
+import { AvatarBadge, Icon } from './icons';
+import { PET_IMAGES } from '../assets/pets';
 import {
+  LUDO_BASE_CELLS,
   LUDO_FINISH,
   LUDO_HOME,
   LUDO_OFFSET,
@@ -17,14 +53,46 @@ import {
   createLudoGame,
   legalMoves,
   ludoCellOf,
-  rollDie,
   quitLudo,
   skipTurn,
   type LudoPlayer,
   type LudoState,
 } from '../lib/ludoEngine';
+import {
+  lobbyCountdownLeft,
+  lobbyInviteLeft,
+  lobbyIsInvited,
+  lobbyIsWanting,
+  lobbySeatOf,
+  lobbySeatedCount,
+  lobbyStatusOf,
+  type LudoLobbyState,
+} from '../lib/ludoLobby';
+import {
+  DICE_SOUND_KEY,
+  diceLabel,
+  diceRotation,
+  diceSoundOn,
+  diceSourceLabel,
+  resolveDiceRoll,
+  type DiceSource,
+} from '../lib/ludoDice';
+import {
+  LUDO_COLORS,
+  LUDO_COLOR_PAIRS,
+  LUDO_NO_CAPTURE_TEXT,
+  LUDO_SAFE_CELLS,
+  LUDO_SEAT_PETS,
+  LUDO_TUTORIAL_STEPS,
+  ludoFanLayout,
+} from '../lib/ludoVisual';
+import './ludo.css';
 
 export type { LudoPlayer, LudoState };
+export type { DiceSource };
+export { LUDO_COLORS, LUDO_SEAT_PETS };
+export { DICE_NEUTRAL_ROTATION, DICE_ROTATION, diceRotation, diceSourceLabel, resolveDiceRoll } from '../lib/ludoDice';
+export type { LudoLobbyInvite, LudoLobbyState } from '../lib/ludoLobby';
 export {
   LUDO_ABSENT_SKIP_SECONDS,
   LUDO_BOTS,
@@ -40,18 +108,26 @@ export {
   validateTransition,
 } from '../lib/ludoEngine';
 
-export const LUDO_COLORS = ['#ec4899', '#f59e0b', '#8b5cf6', '#06b6d4'];
-
-/** Compatibilidade: mesa nova já nasce com prazo da vez e contador. */
 export function newLudoState(players: LudoPlayer[], authorityUid?: string, id?: string): LudoState {
   return createLudoGame(players, { authorityUid, id, now: Date.now() });
 }
 
-/** Autoridade rola: dado criptográfico validado pela engine.
- * Limite: a autoridade ainda escolhe o valor dentro de 1..6 até o
- * servidor (rascunho 072) assumir o dado. */
-export function ludoRoll(s: LudoState, now: number = Date.now()): LudoState {
-  return applyRoll(s, rollDie(), now);
+/** Autoridade aplica o valor recebido. Servidor (092) NÃO está
+ * ativado — inseguro como está; sem valor válido do servidor, o
+ * fallback é o dado criptográfico LOCAL da autoridade e a tela
+ * rotula a proveniência (diceSource). Nunca chamar local de
+ * servidor. A engine valida 1..6. */
+export function ludoRoll(s: LudoState, value?: number, now: number = Date.now()): LudoState {
+  return applyRoll(s, resolveDiceRoll(value).value, now);
+}
+
+/** Igual ao ludoRoll, devolvendo também a proveniência p/ a tela
+ * rotular e o RoomView guardar junto do estado da partida. */
+export function ludoRollWithSource(
+  s: LudoState, serverValue?: number, now: number = Date.now(),
+): { state: LudoState; source: DiceSource } {
+  const roll = resolveDiceRoll(serverValue);
+  return { state: applyRoll(s, roll.value, now), source: roll.source };
 }
 
 export function ludoMove(s: LudoState, token: number, now: number = Date.now()): LudoState {
@@ -66,33 +142,448 @@ export function ludoSkipTurn(s: LudoState, reason: string, now: number = Date.no
   return skipTurn(s, reason, now);
 }
 
-export default function RoomLudo({
-  state, myUid, isHost, canManage, waiting, turnLeft, onStart, onCancelWaiting, onRoll, onMove, onClose, onQuit, invitees, invited, onInvite,
+/* ---------------- dado 3D NEUTRO (lógica do Criador B) ---------------- */
+
+const PIPS: Record<number, number[]> = {
+  1: [5], 2: [1, 9], 3: [1, 5, 9], 4: [1, 3, 7, 9], 5: [1, 3, 5, 7, 9], 6: [1, 3, 4, 6, 7, 9],
+};
+
+function playDiceSound() {
+  try {
+    const Ctx = window.AudioContext
+      || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    [0, 140, 300, 520].forEach((delay, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.value = 420 - i * 60;
+      gain.gain.setValueAtTime(0.12, ctx.currentTime + delay / 1000);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + delay / 1000 + 0.09);
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(ctx.currentTime + delay / 1000);
+      osc.stop(ctx.currentTime + delay / 1000 + 0.1);
+    });
+    window.setTimeout(() => void ctx.close().catch(() => undefined), 900);
+  } catch { /* som é opcional */ }
+}
+
+/** Valor 0/inválido = NEUTRO: pose isométrica (três faces, nenhuma
+ * de frente), nunca a face 1 fingindo resultado. Rolou, anima e
+ * pousa exatamente no valor recebido. */
+export function Dice3D({ value, rollKey, source }: {
+  value: number; rollKey: string; source?: DiceSource;
+}) {
+  const [rolling, setRolling] = useState(false);
+  const firstRef = useRef(true);
+  useEffect(() => {
+    if (firstRef.current) { firstRef.current = false; return; }
+    if (!value) return;
+    setRolling(true);
+    if (diceSoundOn()) playDiceSound();
+    const t = window.setTimeout(() => setRolling(false), 780);
+    return () => window.clearTimeout(t);
+  }, [rollKey, value]);
+  const rot = diceRotation(value);
+  return (
+    <span
+      className="ludo-dice-scene"
+      role="img"
+      aria-label={diceLabel(value, source)}
+      data-neutral={rot.neutral ? '1' : undefined}
+    >
+      <span
+        className={`ludo-dice-cube block ${rolling ? 'ludo-dice-rolling' : ''}`}
+        style={{ ['--dice-rx' as string]: `${rot.rx}deg`, ['--dice-ry' as string]: `${rot.ry}deg` }}
+      >
+        {[1, 2, 3, 4, 5, 6].map((face) => (
+          <span key={face} className={`ludo-dice-face f${face}`} aria-hidden="true">
+            {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
+              <span key={n} className={`pip ${PIPS[face].includes(n) ? 'on' : ''}`} />
+            ))}
+          </span>
+        ))}
+      </span>
+    </span>
+  );
+}
+
+/* ---------------- peça-pet no pedestal (sem número) ---------------- */
+
+function LudoPieceVisual({ seat, scale = 1, rot = 0, inBase = false, movable = false }: {
+  seat: number; scale?: number; rot?: number; inBase?: boolean; movable?: boolean;
+}) {
+  const [c1, c2] = LUDO_COLOR_PAIRS[seat];
+  return (
+    <span
+      className={`ludo-piece ${inBase ? 'inbase' : ''}`}
+      style={{
+        ['--c1' as string]: c1,
+        ['--c2' as string]: c2,
+        ['--scale' as string]: scale,
+        ['--rot' as string]: `${rot}deg`,
+      }}
+      aria-hidden="true"
+    >
+      {movable && <span className="ludo-halo" />}
+      <span className="ludo-shadow" />
+      <span className="ludo-pedestal" />
+      <span className="ludo-head" style={{ backgroundImage: `url(${PET_IMAGES[LUDO_SEAT_PETS[seat]]})` }} />
+    </span>
+  );
+}
+
+/* ---------------- tutorial de 3 passos ---------------- */
+
+const STEP_ICONS = [
+  <svg key="dado" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="4" y="4" width="16" height="16" rx="4" /><circle cx="9" cy="9" r="1.6" fill="currentColor" stroke="none" /><circle cx="15" cy="15" r="1.6" fill="currentColor" stroke="none" /><circle cx="15" cy="9" r="1.6" fill="currentColor" stroke="none" /><circle cx="9" cy="15" r="1.6" fill="currentColor" stroke="none" /></svg>,
+  <svg key="pet" viewBox="0 0 24 24" fill="currentColor"><ellipse cx="12" cy="15.5" rx="4.6" ry="3.8" /><circle cx="5.6" cy="10.5" r="2" /><circle cx="9.4" cy="7.6" r="2.1" /><circle cx="14.6" cy="7.6" r="2.1" /><circle cx="18.4" cy="10.5" r="2" /></svg>,
+  <svg key="centro" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round"><path d="M5 21V4" /><path d="M5 4h12l-2.6 3.6L17 11H5" fill="currentColor" stroke="none" /></svg>,
+];
+
+export function LudoTutorial({ activeStep = 0, compact = false }: { activeStep?: number; compact?: boolean }) {
+  return (
+    <section className={`ludo-how ${compact ? 'ludo-how-compact' : ''}`} aria-label="Como jogar">
+      <div className="ludo-howhead">
+        <b>Como jogar</b>
+        <span className="ludo-nocap">
+          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2l8 3v6c0 5-3.4 9.4-8 11-4.6-1.6-8-6-8-11V5l8-3zm-1.2 13.6l5-5-1.4-1.4-3.6 3.6-1.6-1.6-1.4 1.4 3 3z" /></svg>
+          Sem captura
+        </span>
+      </div>
+      <div className="ludo-steps">
+        {LUDO_TUTORIAL_STEPS.map((step, i) => (
+          <div key={step.title} className={`ludo-step ${i === activeStep ? 'on' : ''}`}>
+            <span className="ludo-ic" aria-hidden="true">{STEP_ICONS[i]}</span>
+            <p><b>{step.title}</b>{compact
+              ? <span className="sr-only">{step.text}</span>
+              : step.text}</p>
+          </div>
+        ))}
+      </div>
+      {!compact && (
+        <p className="ludo-fine">
+          <b>Caiu na mesma casa? Sem captura:</b> vocês só dividem a casa, lado a lado. Ninguém volta pra base.
+        </p>
+      )}
+      <span className="sr-only">{LUDO_NO_CAPTURE_TEXT}</span>
+    </section>
+  );
+}
+
+/* ---------------- cadeirinhas ---------------- */
+
+export interface LudoPlayerInfo {
+  /** Nome real (peer.meta.name) p/ o AvatarBadge/moldura. */
+  name?: string;
+  avatarUrl?: string;
+  color?: string;
+  speaking?: boolean;
+  micOn?: boolean;
+  /** Mutado pelo dono/admin da sala. */
+  muted?: boolean;
+  /** Moldura equipada (peer.meta.frame): desenhada com o
+   * AvatarBadge real por fora da foto (bloqueador 6 fechado). */
+  frameId?: string;
+}
+
+/** Selo de estado nas cores do A: Querendo/Convidado dourado
+ * (#f5c451), Jogando verde. Nada de âmbar/laranja. */
+export function LudoStatusSeal({ status }: {
+  status: 'querendo' | 'convidado' | 'jogando';
+}) {
+  const label = status === 'querendo' ? 'Querendo' : status === 'convidado' ? 'Convidado' : 'Jogando';
+  return <span className={`ludo-seal ludo-seal-${status}`}>{label}</span>;
+}
+
+/** Bolinha de quem não joga / minimizou: volta p/ assistir sem
+ * ocupar cadeira. Lobby mostra n/4; jogo mostra AO VIVO. */
+export function LudoBolinha({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" className="ludo-bolinha" onClick={onClick}
+      aria-label={`Abrir o Ludo para assistir (${label})`}>
+      <span className="ludo-bolinha-pets" aria-hidden="true">
+        {LUDO_SEAT_PETS.slice(0, 2).map((pet) => (
+          <img key={pet} src={PET_IMAGES[pet]} alt="" draggable={false} />
+        ))}
+      </span>
+      <span className="ludo-bolinha-label">{label}</span>
+      <span className="ludo-bolinha-sub">assistir</span>
+    </button>
+  );
+}
+
+/** Encosto colorido da cadeirinha com a foto da pessoa ou, sem foto,
+ * o mini-pet oficial da cadeirinha (nunca inicial solta). */
+function ChairBack({ seat, info, vaga = false }: {
+  seat: number; info?: LudoPlayerInfo; vaga?: boolean;
+}) {
+  const [c1, c2] = LUDO_COLOR_PAIRS[seat];
+  return (
+    <span
+      className={`ludo-chair-back ${vaga ? 'vaga' : ''}`}
+      style={{ ['--c1' as string]: c1, ['--c2' as string]: c2 }}
+      aria-hidden="true"
+    >
+      {vaga
+        ? <Icon name="plus" size={24} />
+        : info?.frameId
+          ? (
+            <span className="ludo-chair-avatar">
+              <AvatarBadge
+                name={info.name ?? 'Usuário'}
+                color={info.color ?? LUDO_COLORS[seat]}
+                size={32}
+                fontSize={13}
+                imageUrl={info.avatarUrl}
+                frameId={info.frameId}
+              />
+            </span>
+          )
+          : info?.avatarUrl
+            ? <img className="ludo-chair-photo" src={info.avatarUrl} alt="" loading="lazy" />
+            : <span className="ludo-chair-pet" style={{ backgroundImage: `url(${PET_IMAGES[LUDO_SEAT_PETS[seat]]})` }} />}
+    </span>
+  );
+}
+
+function MicBadge({ info, bot }: { info?: LudoPlayerInfo; bot?: boolean }) {
+  if (bot) return null;
+  const off = info?.muted || !info?.micOn;
+  return (
+    <span className={`absolute -right-1 -top-1 z-10 flex h-6 w-6 items-center justify-center rounded-full ring-1 ring-white/40 ${off ? 'bg-red-500 text-white' : 'bg-[#241b5e] text-white'}`}>
+      <Icon name={off ? 'micOff' : 'mic'} size={12} />
+    </span>
+  );
+}
+
+function NoCaptureBadge() {
+  return (
+    <span className="shrink-0 rounded-full bg-gradient-to-b from-[#8ff0bb] to-[#3ddc84] px-2 py-1 text-[10px] font-extrabold text-[#0d3b22] shadow-[inset_0_1px_0_rgba(255,255,255,.7)]">
+      Sem captura
+    </span>
+  );
+}
+
+/* ---------------- lobby (cadeirinhas embaixo) ---------------- */
+
+export function LudoLobbyView({
+  lobby, myUid, isHost, roomName, roomCode, coverUrl, peopleAbove, playerInfo,
+  onSit, onLeaveSeat, onInvite, onAccept, onDecline, onCancel, onMinimize,
+  onWant, onUnwant, compact = false,
 }: {
-  state: LudoState | null;
+  lobby: LudoLobbyState;
   myUid: string;
   isHost: boolean;
-  /** Autoridade atual da partida (pode ser sucessor, não só o dono). */
-  canManage?: boolean;
-  waiting: number | null;
-  /** Item 26: segundos restantes da vez (humano); null fora de vez humana. */
-  turnLeft?: number | null;
-  onStart: () => void;
-  /** Item 46: cancela a contagem de 10s antes dos bots completarem. */
-  onCancelWaiting?: () => void;
-  onRoll: () => void;
-  onMove: (token: number) => void;
-  onClose: () => void;
-  onQuit: () => void;
-  invitees: { uid: string; name: string }[];
-  invited: string[];
+  roomName: string;
+  roomCode: string;
+  coverUrl?: string;
+  /** Gente da sala em cima (fora das cadeirinhas), para convidar. */
+  peopleAbove: { uid: string; name: string }[];
+  playerInfo: Record<string, LudoPlayerInfo>;
+  onSit: (seat: number) => void;
+  onLeaveSeat: () => void;
   onInvite: (uid: string) => void;
+  onAccept: () => void;
+  onDecline: () => void;
+  onCancel: () => void;
+  onMinimize: () => void;
+  /** "Quero jogar" em cima (selo Querendo, expira em 60s). */
+  onWant?: () => void;
+  onUnwant?: () => void;
+  /** Com chat visível: banner/cadeirinhas/tutorial compactos. */
+  compact?: boolean;
 }) {
-  const myTurn = state ? state.players[state.turn]?.uid === myUid : false;
-  // Item 27: peças na mesma casa se deslocam em leque/grade em vez de
-  // se cobrirem — cada uma continua visível e tocável pelo número.
-  const tokenStacks = new Map<string, { dx: number; dy: number; count: number }>();
-  if (state) {
+  // Tick de 1s: contagem de 3s + segundos do convite/querendo.
+  // (O prune que retransmite é do RoomView — ver README/integração.)
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+  const left = lobbyCountdownLeft(lobby, now);
+  const mySeat = lobbySeatOf(lobby, myUid);
+  const invitedMe = lobbyIsInvited(lobby, myUid, now);
+  const myInviteLeft = lobbyInviteLeft(lobby, myUid, now);
+  const iAmWanting = lobbyIsWanting(lobby, myUid, now);
+  const seated = lobbySeatedCount(lobby);
+  return (
+    <section className={`overflow-hidden rounded-3xl bg-panel2 ring-1 ring-paper/15 ${compact ? 'ludo-compact' : ''}`} aria-label="Ludo da sala">
+      {/* banner da sala (acessos continuam no topo da sala) */}
+      <div className="relative overflow-hidden bg-gradient-to-br from-[#3a2a7d] via-[#241657] to-[#170f42] px-4 pb-3 pt-3 ring-1 ring-inset ring-[#f5c451]/45">
+        {coverUrl && <img src={coverUrl} alt="" className="absolute inset-0 h-full w-full object-cover opacity-40" loading="lazy" />}
+        <div className="relative flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <p className="truncate text-lg font-extrabold text-white">
+              Ludo <span className="text-[#f5c451]">em duplas</span>
+            </p>
+            <p className="truncate text-[11.5px] font-medium text-[#b9b3e6]">
+              {roomName} · ID da sala: {roomCode}
+            </p>
+            {!compact && (
+              <p className="mt-1 text-[11.5px] leading-snug text-[#b9b3e6]">
+                Desça se quiser jogar — ninguém é obrigado a convidar nem a descer. Quem ficar em cima assiste.
+              </p>
+            )}
+          </div>
+          <button onClick={onMinimize} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/45 text-white active:scale-90" aria-label="Minimizar o Ludo (a mesa continua)">
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+        <div className="relative mt-2 flex items-end justify-between gap-2">
+          <span className="flex" aria-hidden="true">
+            {LUDO_SEAT_PETS.map((pet) => (
+              <img key={pet} src={PET_IMAGES[pet]} alt="" className="h-9 w-9 rounded-full object-cover drop-shadow-[0_3px_3px_rgba(0,0,0,.5)]" loading="lazy" draggable={false} />
+            ))}
+          </span>
+          <span className="flex flex-wrap justify-end gap-1.5">
+            <NoCaptureBadge />
+            <span className="rounded-full bg-white/10 px-2.5 py-1 text-[11px] font-extrabold text-[#e8e4ff] ring-1 ring-white/15">2 contra 2</span>
+            <span className="rounded-full bg-[#f5c451]/20 px-2.5 py-1 text-[11px] font-extrabold text-[#ffdf8e] ring-1 ring-[#f5c451]/55" aria-label={`${seated} de 4 jogadores`}>
+              {seated}/4 · máx. 4
+            </span>
+          </span>
+        </div>
+      </div>
+
+      <div className="p-3">
+        <h3 className="flex items-center gap-2 text-[15px] font-semibold text-paper">
+          <Icon name="dice" size={20} /> Cadeirinhas do Ludo
+        </h3>
+        <p className="mt-1 text-xs leading-relaxed text-faint/80">
+          {compact
+            ? 'Toque numa vaga para descer. Duplas: azul + verde × vermelho + amarelo. Completou 4, contagem de 3 segundos.'
+            : 'Toque numa vaga para descer. Duplas: azul + verde contra vermelho + amarelo. Completou as 4, contagem de 3 segundos e o jogo começa. Quem ficar em cima assiste pela bolinha.'}
+        </p>
+
+        {invitedMe && mySeat === -1 && (
+          <div className="mt-3 flex items-center gap-2 rounded-2xl bg-[#f5c451]/15 px-3 py-2 ring-1 ring-[#f5c451]/50" role="status">
+            <p className="min-w-0 flex-1 text-sm font-medium text-paper">
+              O dono te convidou para o Ludo{myInviteLeft !== null ? ` · expira em ${myInviteLeft}s` : ''}.
+            </p>
+            <button onClick={onAccept} className="min-h-11 shrink-0 rounded-full bg-gradient-to-b from-[#ffdf8e] to-[#f5c451] px-4 text-sm font-extrabold text-[#4a3200] active:scale-95">Descer</button>
+            <button onClick={onDecline} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 text-sm font-medium text-paper active:scale-95">Agora não</button>
+          </div>
+        )}
+
+        {/* cadeirinhas embaixo, máx. 4 */}
+        <div className="mt-3 grid grid-cols-4 gap-2">
+          {lobby.seats.map((occupant, seat) => {
+            const color = LUDO_COLORS[seat];
+            const info = occupant ? playerInfo[occupant.uid] : undefined;
+            const mine = occupant?.uid === myUid;
+            return (
+              <button
+                key={seat}
+                onClick={() => (mine ? onLeaveSeat() : !occupant ? onSit(seat) : undefined)}
+                disabled={Boolean(occupant) && !mine}
+                className={`flex ${compact ? 'min-h-[92px]' : 'min-h-[104px]'} flex-col items-center justify-start rounded-2xl px-1 py-2 ring-1 transition active:scale-95 disabled:active:scale-100`}
+                style={{
+                  background: `linear-gradient(180deg, ${color}2e, ${color}12)`,
+                  ['--tw-ring-color' as string]: mine ? '#f5c451' : `${color}55`,
+                }}
+                aria-label={occupant
+                  ? mine ? `Sua cadeirinha (${occupant.name}) — tocar para levantar` : `${occupant.name} na cadeirinha ${seat + 1}`
+                  : `Cadeirinha ${seat + 1} vaga — tocar para descer`}
+              >
+                <span className="relative block pb-1.5">
+                  <ChairBack seat={seat} info={info} vaga={!occupant} />
+                  {occupant && <MicBadge info={info} />}
+                </span>
+                <span className="mt-1.5 w-full truncate text-center text-xs font-bold text-paper">
+                  {occupant ? occupant.name : 'Vaga'}
+                </span>
+                <span className="text-[11px] font-semibold" style={{ color: mine ? '#f5c451' : color }}>
+                  {mine ? (compact ? 'Você' : 'Você · levantar') : occupant ? (info?.speaking ? 'Falando' : 'Sentado') : 'Descer'}
+                </span>
+                {occupant && <LudoStatusSeal status="querendo" />}
+                {info?.speaking && <span className="ludo-eq mt-0.5" aria-hidden="true"><span /><span /><span /></span>}
+              </button>
+            );
+          })}
+        </div>
+
+        {left !== null && left > 0 && (
+          <div className="mt-3 text-center" role="status" aria-live="polite">
+            <span
+              key={left}
+              className="ludo-countdown-pop mx-auto grid h-14 w-14 place-items-center rounded-full border-[3px] border-[#fff7dd] bg-[radial-gradient(circle_at_35%_28%,#fff3cf,#f5c451_55%,#c98f16)] text-3xl font-black text-[#4a3200] shadow-[0_14px_30px_rgba(0,0,0,.5)]"
+            >
+              {left}
+            </span>
+            <span className="mt-1.5 block text-xs font-medium text-faint/80">As 4 cadeirinhas completaram — o jogo vai começar</span>
+          </div>
+        )}
+
+        <div className="mt-3">
+          <LudoTutorial activeStep={0} compact={compact || left !== null} />
+        </div>
+
+        {mySeat === -1 && !invitedMe && (onWant || onUnwant) && (
+          <button
+            onClick={iAmWanting ? onUnwant : onWant}
+            className={`mt-3 flex min-h-11 items-center gap-2 rounded-full px-4 text-sm font-bold active:scale-95 ${iAmWanting ? 'bg-gradient-to-b from-[#ffdf8e] to-[#f5c451] text-[#4a3200]' : 'bg-paper/10 text-paper ring-1 ring-[#f5c451]/50'}`}
+            aria-pressed={iAmWanting}
+          >
+            {iAmWanting ? 'Querendo jogar · tocar p/ desistir' : 'Quero jogar'}
+          </button>
+        )}
+
+        {isHost && peopleAbove.length > 0 && seated < 4 && (
+          <div className="mt-3">
+            <p className="text-xs font-medium text-faint/70">Convidar quem está em cima (opcional):</p>
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {peopleAbove.map((u) => {
+                const inviteLeft = lobbyInviteLeft(lobby, u.uid, now);
+                const status = lobbyStatusOf(lobby, u.uid, now);
+                return (
+                  <span key={u.uid} className="inline-flex items-center gap-1.5">
+                    <button
+                      onClick={() => onInvite(u.uid)}
+                      disabled={inviteLeft !== null}
+                      className={`min-h-11 rounded-full px-4 text-xs font-medium active:scale-95 disabled:opacity-90 ${inviteLeft !== null ? 'bg-gradient-to-b from-[#ffdf8e] to-[#f5c451] font-extrabold text-[#4a3200]' : 'bg-paper/10 text-mist'}`}
+                    >
+                      {inviteLeft !== null ? `Convidado: ${u.name} · ${inviteLeft}s` : `Convidar ${u.name}`}
+                    </button>
+                    {status === 'querendo' && <LudoStatusSeal status="querendo" />}
+                  </span>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {isHost && (
+          <button onClick={onCancel} className="mt-3 min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
+            Cancelar mesa
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+/* ---------------- tabuleiro restaurado ---------------- */
+
+const HOME_CELL_SEAT = new Map<string, number>();
+LUDO_HOME.forEach((cells, p) => cells.forEach(([r, c]) => HOME_CELL_SEAT.set(`${r},${c}`, p)));
+const START_CELL_SEAT = new Map<string, number>();
+LUDO_OFFSET.forEach((offset, p) => {
+  const [r, c] = LUDO_PATH[offset];
+  START_CELL_SEAT.set(`${r},${c}`, p);
+});
+const SAFE_CELLS = new Set(LUDO_SAFE_CELLS.map(([r, c]) => `${r},${c}`));
+
+function LudoBoard({ state, myTurn, movableTokens, onMove }: {
+  state: LudoState;
+  myTurn: boolean;
+  movableTokens: number[];
+  onMove: (token: number) => void;
+}) {
+  // Peças na mesma casa dividem em leque, menores (sem captura).
+  const fan = new Map<string, ReturnType<typeof ludoFanLayout> & { count: number }>();
+  {
     const byCell = new Map<string, string[]>();
     state.tokens.forEach((t, p) => t.forEach((pos, i) => {
       const [r, c] = ludoCellOf(p, pos, i);
@@ -100,221 +591,341 @@ export default function RoomLudo({
       byCell.set(key, [...(byCell.get(key) ?? []), `${p}-${i}`]);
     }));
     for (const keys of byCell.values()) {
-      const count = keys.length;
       keys.forEach((key, idx) => {
-        let dx = 0;
-        let dy = 0;
-        if (count === 2) dx = idx === 0 ? -1.6 : 1.6;
-        else if (count === 3) { dx = [-1.6, 1.6, 0][idx]; dy = [-1.3, -1.3, 1.5][idx]; }
-        else if (count === 4) { dx = idx % 2 === 0 ? -1.6 : 1.6; dy = idx < 2 ? -1.6 : 1.6; }
-        else if (count > 4) {
-          const cols = Math.ceil(Math.sqrt(count));
-          const rows = Math.ceil(count / cols);
-          dx = ((idx % cols) - (cols - 1) / 2) * 2.1;
-          dy = (Math.floor(idx / cols) - (rows - 1) / 2) * 2.1;
-        }
-        tokenStacks.set(key, { dx, dy, count });
+        fan.set(key, { ...ludoFanLayout(keys.length, idx), count: keys.length });
       });
     }
   }
-  const movableTokens = state && myTurn ? legalMoves(state).map((m) => m.token) : [];
+
+  const cells = [];
+  for (let r = 0; r < 15; r++) {
+    for (let c = 0; c < 15; c++) {
+      const key = `${r},${c}`;
+      const inCorner = (r < 6 || r > 8) && (c < 6 || c > 8);
+      const inCenter = r >= 6 && r <= 8 && c >= 6 && c <= 8;
+      const homeSeat = HOME_CELL_SEAT.get(key);
+      const startSeat = START_CELL_SEAT.get(key);
+      const colored = homeSeat ?? startSeat;
+      cells.push(
+        <span
+          key={key}
+          className={`ludo-cell ${inCorner || inCenter ? 'blank' : ''} ${startSeat !== undefined ? 'start' : ''}`}
+          style={colored !== undefined && !inCorner && !inCenter
+            ? { background: `linear-gradient(180deg, ${LUDO_COLOR_PAIRS[colored][0]}, ${LUDO_COLORS[colored]})` }
+            : undefined}
+        >
+          {(startSeat !== undefined || SAFE_CELLS.has(key)) && !inCorner && !inCenter
+            ? <span className="ludo-star" aria-hidden="true">★</span>
+            : null}
+        </span>,
+      );
+    }
+  }
+
   return (
-    <div className="rounded-3xl bg-panel2 p-4 ring-1 ring-paper/15">
-      <div className="flex items-center justify-between">
-        <h3 className="flex min-w-0 items-center gap-2 text-lg font-semibold text-paper">
-          <Icon name="dice" size={20} /> Ludo da Galera
-          <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-[var(--fallou-border)]">Modo Ludo</span>
-        </h3>
-        <button onClick={onClose} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Fechar Ludo">
-          <Icon name="close" size={18} />
-        </button>
-      </div>
-      {!state ? (
-        <div className="py-6 text-center">
-          <p className="text-sm leading-relaxed text-faint/80">
-            {waiting !== null
-              ? `Aguardando jogadores subirem nas cadeiras... (${waiting}s) Se ninguém entrar, os parceiros completam a mesa. Fechar cancela a contagem.`
-              : 'Quem estiver nas cadeiras joga. Se faltar gente, os parceiros completam a mesa.'}
-          </p>
-          {waiting !== null && isHost && onCancelWaiting && (
-            <button onClick={onCancelWaiting} className="mt-4 min-h-11 rounded-full bg-paper/10 px-6 text-sm font-semibold text-paper active:scale-95">
-              Cancelar contagem
+    <div className="ludo-boardwrap mx-auto mt-3 w-full max-w-[336px]">
+      <div className="ludo-board" role="group" aria-label="Tabuleiro de Ludo com peças-pet das quatro cadeirinhas">
+        <div className="ludo-cells" aria-hidden="true">{cells}</div>
+
+        {/* bases dos cantos com painel marfim e soquetes */}
+        {LUDO_BASE_CELLS.map((baseCells, p) => {
+          const [r0, c0] = baseCells[0];
+          const left = c0 < 6 ? 0 : 60;
+          const top = r0 < 6 ? 0 : 60;
+          const [c1, c2] = LUDO_COLOR_PAIRS[p];
+          return (
+            <span
+              key={p}
+              className="ludo-base"
+              aria-hidden="true"
+              style={{
+                left: `${left}%`,
+                top: `${top}%`,
+                background: `radial-gradient(circle at ${left === 0 ? 42 : 58}% ${top === 0 ? 42 : 58}%, ${c1}, ${c2} 78%)`,
+              }}
+            >
+              <span className="ludo-panel block" />
+              {baseCells.map(([r, c]) => (
+                <span
+                  key={`${r},${c}`}
+                  className="ludo-socket block"
+                  style={{
+                    left: `${(((c + 0.5) / 15) * 100 - left) / 40 * 100}%`,
+                    top: `${(((r + 0.5) / 15) * 100 - top) / 40 * 100}%`,
+                    ['--c' as string]: c2,
+                  }}
+                />
+              ))}
+            </span>
+          );
+        })}
+
+        {/* centro em 4 triângulos com medalhão pet dourado */}
+        <span
+          className="ludo-center block"
+          aria-hidden="true"
+          style={{
+            background: `conic-gradient(from 45deg, ${LUDO_COLORS[2]} 0 25%, ${LUDO_COLORS[3]} 0 50%, ${LUDO_COLORS[0]} 0 75%, ${LUDO_COLORS[1]} 0)`,
+          }}
+        >
+          <span className="ludo-medal">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <ellipse cx="12" cy="15.5" rx="4.6" ry="3.8" />
+              <circle cx="5.6" cy="10.5" r="2" />
+              <circle cx="9.4" cy="7.6" r="2.1" />
+              <circle cx="14.6" cy="7.6" r="2.1" />
+              <circle cx="18.4" cy="10.5" r="2" />
+            </svg>
+          </span>
+        </span>
+
+        {/* peças-pet no pedestal, sem número */}
+        {state.tokens.flatMap((t, p) => t.map((pos, i) => {
+          const [r, c] = ludoCellOf(p, pos, i);
+          const mine = myTurn && p === state.turn && movableTokens.includes(i);
+          const spot = fan.get(`${p}-${i}`) ?? { dx: 0, dy: 0, scale: 1, rot: 0, count: 1 };
+          const where = pos === -1 ? 'na base' : pos >= 51 ? 'na reta final' : 'na pista';
+          return (
+            <button
+              key={`${p}-${i}`}
+              type="button"
+              disabled={!mine}
+              onClick={() => onMove(i)}
+              className={`ludo-piece-btn ${mine ? 'movable' : ''}`}
+              style={{
+                left: `${((c + 0.5) / 15) * 100 + spot.dx}%`,
+                top: `${((r + 0.5) / 15) * 100 + spot.dy}%`,
+                zIndex: 10 + r + (mine ? 30 : 0),
+              }}
+              aria-label={mine
+                ? `Mover peça de ${state.players[p].name} que está ${where}`
+                : `Peça de ${state.players[p].name} ${where}`}
+            >
+              <LudoPieceVisual
+                seat={p}
+                scale={spot.scale}
+                rot={spot.rot}
+                inBase={pos === -1}
+                movable={mine}
+              />
             </button>
-          )}
-          {isHost && waiting === null && (
-            <>
-              {invitees.length > 0 && (
-                <div className="mt-3">
-                  <p className="text-xs font-medium text-faint/70">Convidar quem está na sala:</p>
-                  <div className="mt-2 flex flex-wrap justify-center gap-1.5">
-                    {invitees.map((u) => (
-                      <button key={u.uid} onClick={() => onInvite(u.uid)} className={`min-h-11 rounded-full px-4 text-xs font-medium active:scale-95 ${invited.includes(u.uid) ? 'bg-brand text-paper' : 'bg-paper/10 text-mist'}`}>
-                        {invited.includes(u.uid) ? 'Convidado: ' : 'Convidar '}{u.name}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              )}
-              <button onClick={onStart} className="mt-4 min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95">
-                Iniciar Ludo
-              </button>
-            </>
+          );
+        }))}
+      </div>
+    </div>
+  );
+}
+
+/* ---------------- jogo ---------------- */
+
+export default function RoomLudo({
+  state, myUid, isHost, canManage, turnLeft, spectator, playerInfo, micOn,
+  onStart, onRoll, onMove, onClose, onEnd, onQuit, onToggleMic, onEmoji,
+  compact = false, diceSource = 'local',
+}: {
+  state: LudoState;
+  myUid: string;
+  isHost: boolean;
+  canManage?: boolean;
+  turnLeft?: number | null;
+  /** Assistindo pela bolinha, sem ocupar cadeira. */
+  spectator?: boolean;
+  playerInfo: Record<string, LudoPlayerInfo>;
+  micOn: boolean;
+  /** Jogar de novo: reabre as cadeirinhas (só o dono). */
+  onStart: () => void;
+  onRoll: () => void;
+  onMove: (token: number) => void;
+  /** Minimizar para a bolinha; a partida continua. */
+  onClose: () => void;
+  /** Dono/autoridade encerra com resultado. */
+  onEnd?: () => void;
+  onQuit: () => void;
+  onToggleMic: () => void;
+  onEmoji: () => void;
+  /** Com o chat da sala visível: tabuleiro/cadeirinhas/tutorial
+   * compactos p/ caber em 390x844 sem rolar (fiscal nº 4). */
+  compact?: boolean;
+  /** Proveniência do dado. 'servidor' SÓ com SQL corrigido e
+   * aprovado; padrão honesto é 'local' rotulado (092 inativo). */
+  diceSource?: DiceSource;
+}) {
+  const [soundOn, setSoundOn] = useState(diceSoundOn);
+  const myTurn = state.players[state.turn]?.uid === myUid;
+  const myIndex = state.players.findIndex((p) => p.uid === myUid);
+  const iAmPlayer = state.players.some((p) => p.uid === myUid && !p.quit);
+  const movableTokens = myTurn ? legalMoves(state).map((m) => m.token) : [];
+  const over = state.finished || state.winner !== null;
+  const turnPlayer = state.players[state.turn];
+  const tutorialStep = over ? 2 : movableTokens.length > 0 ? 1 : 0;
+
+  return (
+    <section className={`rounded-3xl bg-panel2 ring-1 ring-paper/15 ${compact ? 'ludo-compact p-2.5' : 'p-3'}`} aria-label="Ludo da sala">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="flex min-w-0 items-center gap-2 text-[15px] font-semibold text-paper">
+          <Icon name="dice" size={20} /> <span className="truncate">Ludo em duplas</span>
+          <NoCaptureBadge />
+          {spectator && <span className="rounded-md bg-panel px-2 py-0.5 text-[11px] font-medium text-mist ring-1 ring-[var(--fallou-border)]">Assistindo</span>}
+        </h3>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            onClick={() => {
+              const next = !soundOn;
+              setSoundOn(next);
+              try { localStorage.setItem(DICE_SOUND_KEY, next ? '1' : '0'); } catch { /* opcional */ }
+            }}
+            className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
+            aria-label={soundOn ? 'Desligar o som do dado' : 'Ligar o som do dado'}
+            aria-pressed={soundOn}
+          >
+            <Icon name={soundOn ? 'volume' : 'volumeOff'} size={18} />
+          </button>
+          <button onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label={spectator ? 'Voltar para a sala' : 'Minimizar o Ludo (a partida continua)'}>
+            <Icon name="close" size={18} />
+          </button>
+        </div>
+      </div>
+
+      <LudoBoard state={state} myTurn={myTurn} movableTokens={movableTokens} onMove={onMove} />
+
+      {/* vez + dado, como no aprovado */}
+      <div className={`${compact ? 'mt-2' : 'mt-3'} flex items-center gap-3 rounded-[18px] bg-white/[0.07] px-3 py-2 ring-1 ring-white/[0.13]`}>
+        <span className="ludo-hero" aria-hidden="true">
+          <LudoPieceVisual seat={state.turn} />
+        </span>
+        <div className="min-w-0 flex-1">
+          <b className="block truncate text-[15px] text-white">
+            {over
+              ? 'Partida encerrada'
+              : myTurn
+                ? `Sua vez, ${turnPlayer?.name}`
+                : `Vez de ${turnPlayer?.name}`}
+          </b>
+          <span className="block text-xs leading-snug text-[#b9b3e6]" aria-live="polite">
+            {over
+              ? state.log
+              : movableTokens.length > 0
+                ? 'Toque no seu pet que estiver brilhando.'
+                : myTurn
+                  ? 'Toque em Rolar; depois no pet brilhando.'
+                  : state.log}
+          </span>
+          <span className={`ludo-dice-source ludo-dice-source-${diceSource}`}>
+            {diceSourceLabel(diceSource)}
+          </span>
+          {turnLeft !== null && turnLeft !== undefined && !over && (
+            <span className={`mt-0.5 block text-[11px] font-semibold ${turnLeft <= 10 ? 'text-[#f5c451]' : 'text-[#b9b3e6]'}`}>
+              Tempo da vez: {Math.max(0, turnLeft)}s
+            </span>
           )}
         </div>
-      ) : (
-        <>
-          <div className="mt-3 grid grid-cols-4 gap-2">
-            {state.players.map((p, i) => {
-              const active = state.turn === i && state.winner === null && !state.finished;
-              return (
-                <div
-                  key={p.uid}
-                  className={`rounded-2xl px-1 py-2.5 text-center ring-1 transition ${active ? 'scale-[1.03]' : 'opacity-85'}`}
-                  style={{
-                    background: `linear-gradient(180deg, ${LUDO_COLORS[i]}2e, ${LUDO_COLORS[i]}12)`,
-                    ['--tw-ring-color' as string]: active ? LUDO_COLORS[i] : `${LUDO_COLORS[i]}55`,
-                    boxShadow: active ? `0 0 22px ${LUDO_COLORS[i]}66, inset 0 1px 0 rgba(255,255,255,.18)` : 'inset 0 1px 0 rgba(255,255,255,.1)',
-                  }}
-                >
-                  <span className="relative mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#171126] text-lg font-bold ring-[3px]" style={{ ['--tw-ring-color' as string]: LUDO_COLORS[i], color: LUDO_COLORS[i] }}>
-                    {p.quit ? '—' : p.name.slice(0, 1)}
-                    {!p.bot && !p.quit && (
-                      <span className="absolute -bottom-1 -right-1 flex h-5 w-5 items-center justify-center rounded-full bg-inkdeep text-paper ring-1 ring-paper/30">
-                        <Icon name="mic" size={10} />
-                      </span>
-                    )}
-                    <span className="absolute -left-1 -top-1 rounded-full bg-inkdeep px-1 text-[11px] font-medium text-paper ring-1 ring-paper/30">{state.tokens[i].filter((t) => t === LUDO_FINISH).length}/4</span>
-                  </span>
-                  <span className="mt-1.5 block truncate text-xs font-bold text-paper">{p.name}</span>
-                  <span className="block text-[11px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
-                    {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'Parceiro jogando' : 'Jogando') : p.bot ? 'Parceiro' : 'Aguardando'}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-          <div className="relative mx-auto mt-6 aspect-square w-full max-w-[360px] overflow-hidden rounded-[20px] bg-[radial-gradient(circle_at_center,#2b1d55,#120e24_72%)] shadow-2xl ring-1 ring-brand/50 [transform:perspective(700px)_rotateX(38deg)_rotateZ(-4deg)]">
-            {LUDO_COLORS.map((color, p) => (
-              <span key={p} className="absolute rounded-2xl opacity-35 ring-1 ring-white/20" style={{
-                left: p === 1 || p === 2 ? '60%' : '0%', top: p >= 2 ? '60%' : '0%',
-                width: '40%', height: '40%', background: `radial-gradient(circle at center, ${color}, transparent 78%)`,
-              }} />
-            ))}
-            <span className="absolute left-1/2 top-1/2 h-[13%] w-[13%] -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-md bg-[conic-gradient(#ec4899_0_25%,#f59e0b_0_50%,#8b5cf6_0_75%,#06b6d4_0)] shadow-lg ring-1 ring-white/40" />
-            {LUDO_PATH.map(([r, c], i) => {
-              const entry = LUDO_OFFSET.indexOf(i);
-              return (
-                <span key={i} className="absolute rounded-[3px] bg-paper/15" style={{ left: `${(c / 15) * 100}%`, top: `${(r / 15) * 100}%`, width: '6.2%', height: '6.2%', ...(entry >= 0 ? { background: `${LUDO_COLORS[entry]}99` } : {}) }} />
-              );
-            })}
-            {LUDO_HOME.flatMap((cells, p) => cells.map(([r, c], i) => (
-              <span key={`${p}-${i}`} className="absolute rounded-[3px] opacity-60" style={{ left: `${(c / 15) * 100}%`, top: `${(r / 15) * 100}%`, width: '6.2%', height: '6.2%', background: LUDO_COLORS[p] }} />
-            )))}
-            {state.tokens.flatMap((t, p) => t.map((pos, i) => {
-              const [r, c] = ludoCellOf(p, pos, i);
-              const mine = myTurn && p === state.turn && movableTokens.includes(i);
-              const stack = tokenStacks.get(`${p}-${i}`) ?? { dx: 0, dy: 0, count: 1 };
-              const visual = stack.count <= 1 ? '5.6%' : stack.count <= 4 ? '4.8%' : '3.6%';
-              return (
-                <button
-                  key={`${p}-${i}`}
-                  disabled={!mine}
-                  onClick={() => onMove(i)}
-                  // Item 27: peça que pode mover ganha alvo de toque de
-                  // 44px (a casa tem ~24px); as outras não capturam toque.
-                  className={`absolute flex -translate-x-1/2 -translate-y-1/2 items-center justify-center ${mine ? 'z-20' : 'pointer-events-none z-10'}`}
-                  style={{
-                    left: `${((c + 0.5) / 15) * 100 + stack.dx}%`,
-                    top: `${((r + 0.5) / 15) * 100 + stack.dy}%`,
-                    width: mine ? 44 : visual,
-                    height: mine ? 44 : undefined,
-                    aspectRatio: mine ? undefined : '1',
-                  }}
-                  aria-label={mine ? `Mover peça ${i + 1} de ${state.players[p].name}` : `Peça ${i + 1} de ${state.players[p].name}`}
-                >
-                  <span
-                    className={`flex items-center justify-center rounded-full text-[11px] font-semibold text-white shadow-[0_3px_6px_rgba(0,0,0,.55),inset_0_2px_3px_rgba(255,255,255,.65)] ring-2 transition-[background-color,border-color,color,opacity,transform] duration-500 ${mine ? 'motion-safe:animate-bounce ring-paper' : 'ring-black/40'}`}
-                    style={{
-                      width: mine ? 22 : '100%',
-                      height: mine ? 22 : '100%',
-                      background: `radial-gradient(circle at 35% 30%, #ffffff88, transparent 42%), ${LUDO_COLORS[p]}`,
-                    }}
-                  >
-                    {i + 1}
-                  </span>
-                </button>
-              );
-            }))}
-          </div>
-          <p className="mx-auto mt-4 flex w-fit items-center gap-2 rounded-full bg-panel px-4 py-1.5 text-xs font-medium text-mist ring-1 ring-[var(--fallou-border)]">
-            <span className="fallou-online-dot h-2 w-2 rounded-full bg-neonemerald" />
-            {state.finished || state.winner !== null ? 'Partida encerrada' : 'Partida em andamento'}
-            {turnLeft !== null && turnLeft !== undefined && !state.finished && state.winner === null && (
-              <span className={turnLeft <= 10 ? 'font-semibold text-amber-300' : 'text-faint/80'}>
-                Tempo da vez: {Math.max(0, turnLeft)}s
+        {spectator ? (
+          <span className="shrink-0 text-right text-xs font-bold text-[#ffdf8e]">
+            Sem ocupar
+            <span className="block">cadeira</span>
+          </span>
+        ) : (
+          <button
+            type="button"
+            className="ludo-rollbtn shrink-0"
+            disabled={over || !iAmPlayer || !myTurn || state.rolled}
+            onClick={onRoll}
+            aria-label={myTurn && !state.rolled ? 'Rolar o dado' : `Dado: ${state.dice || 'ainda não rolado'}`}
+          >
+            <Dice3D value={state.dice} source={diceSource} rollKey={`${state.id ?? ''}:${state.seq ?? 0}:${state.dice}`} />
+            {over ? 'Fim' : myTurn ? (state.rolled ? 'Mover' : 'Rolar') : 'Aguarde'}
+          </button>
+        )}
+      </div>
+
+      {/* jogadores nas cadeirinhas abaixo do tabuleiro */}
+      <div className={`${compact ? 'mt-2' : 'mt-3'} grid grid-cols-4 gap-2`}>
+        {state.players.map((p, i) => {
+          const active = state.turn === i && !over;
+          const info = playerInfo[p.uid];
+          const team = myIndex >= 0
+            ? (i % 2 === myIndex % 2 ? 'Sua dupla' : 'Dupla rival')
+            : (i % 2 === 0 ? 'Dupla azul/verde' : 'Dupla vermelha/amarela');
+          return (
+            <div
+              key={p.uid}
+              className={`rounded-2xl px-1 text-center ring-1 transition ${compact ? 'py-1.5' : 'py-2.5'} ${active ? 'scale-[1.03]' : 'opacity-90'}`}
+              style={{
+                background: `linear-gradient(180deg, ${LUDO_COLORS[i]}2e, ${LUDO_COLORS[i]}12)`,
+                ['--tw-ring-color' as string]: active ? '#f5c451' : `${LUDO_COLORS[i]}55`,
+                boxShadow: active ? `0 0 22px ${LUDO_COLORS[i]}66` : undefined,
+              }}
+            >
+              <span className="relative mx-auto block w-fit pb-1.5">
+                <ChairBack seat={i} info={info} />
+                {!p.bot && !p.quit && <MicBadge info={info} />}
+                <span className="absolute -left-2 -top-1 z-10 rounded-full bg-[#241b5e] px-1.5 text-[11px] font-bold text-white ring-1 ring-white/30">
+                  {state.tokens[i].filter((t) => t === LUDO_FINISH).length}/4
+                </span>
               </span>
-            )}
-          </p>
-          <p className="mt-2.5 text-center text-sm font-medium text-paper">{state.log}</p>
-          {movableTokens.length > 0 && (
-            <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
-              <span className="text-xs font-medium text-faint/80">Mover:</span>
-              {movableTokens.map((i) => (
-                <button
-                  key={i}
-                  onClick={() => onMove(i)}
-                  className="min-h-11 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-                  aria-label={`Mover peça ${i + 1}`}
-                >
-                  Peça {i + 1}
-                  {state.tokens[state.turn][i] === -1 ? ' (sair da base)' : ''}
-                </button>
-              ))}
+              <span className="mt-1.5 block truncate text-[11px] font-bold text-paper">
+                {p.name}{p.uid === myUid ? ' · você' : ''}
+              </span>
+              {!compact && (
+                <span className="block text-[9px] font-bold uppercase tracking-wide text-[#b9b3e6]">{team}</span>
+              )}
+              <span className="flex items-center justify-center gap-1 text-[11px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
+                {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'Parceiro jogando' : 'Jogando') : p.bot ? 'Parceiro' : info?.speaking ? 'Falando' : 'Aguardando'}
+                {info?.speaking && <span className="ludo-eq" aria-hidden="true"><span /><span /><span /></span>}
+              </span>
+              {active && <LudoStatusSeal status="jogando" />}
             </div>
-          )}
-          <div className="mt-3 flex items-center justify-center gap-3">
-            <Pet size={52} />
-            <span className="grid h-14 w-14 grid-cols-3 grid-rows-3 gap-0.5 rounded-2xl bg-gradient-to-br from-white to-[#dbeafe] p-2 shadow-[0_10px_24px_rgba(0,0,0,0.45),0_0_20px_rgba(245,158,11,0.35)] ring-1 ring-solargold/50">
-              {[1,2,3,4,5,6,7,8,9].map((n) => {
-                const pips: Record<number, number[]> = {1:[5],2:[1,9],3:[1,5,9],4:[1,3,7,9],5:[1,3,5,7,9],6:[1,3,4,6,7,9]};
-                return <span key={n} className={`rounded-full ${state.dice && pips[state.dice]?.includes(n) ? 'bg-ink' : 'bg-transparent'}`} />;
-              })}
-            </span>
-            {!state.finished && state.winner === null && (
-              <button
-                disabled={!myTurn || state.rolled}
-                onClick={onRoll}
-                className="min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95 disabled:opacity-40"
-              >
-                {myTurn ? 'Rolar dado' : `Vez de ${state.players[state.turn]?.name}`}
-              </button>
-            )}
-            {(state.finished || state.winner !== null) && (canManage ?? isHost) && (
-              <>
-                {/* onStart só aceita o dono: sucessor via botão que sempre
-                    falhava. Ele fecha o jogo e o dono reabre. */}
-                {isHost ? (
-                  <button onClick={onStart} className="min-h-11 rounded-full bg-brand px-6 text-sm font-semibold text-paper active:scale-95">
-                    Jogar de novo
-                  </button>
-                ) : (
-                  <span className="text-xs font-medium text-faint/70">
-                    Só o dono da sala pode começar outra partida.
-                  </span>
-                )}
-                <button onClick={onClose} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
-                  Fechar jogo
-                </button>
-              </>
-            )}
-            {!state.finished && state.winner === null && state.players.some((p) => p.uid === myUid && !p.quit) && (
-              <button onClick={onQuit} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
-                Sair da partida
-              </button>
-            )}
-          </div>
-        </>
-      )}
-    </div>
+          );
+        })}
+      </div>
+
+      <div className={compact ? 'mt-2' : 'mt-3'}>
+        <LudoTutorial activeStep={tutorialStep} compact={compact} />
+      </div>
+
+      {/* meu mic + emoji, como na sala (chat continua embaixo) */}
+      <div className={`${compact ? 'ludo-actions-compact mt-2 flex-nowrap' : 'mt-3 flex-wrap'} flex items-center justify-center gap-2`}>
+        {iAmPlayer && (
+          <>
+            <button
+              onClick={onToggleMic}
+              className={`flex min-h-11 items-center gap-1.5 rounded-full px-4 text-sm font-semibold active:scale-95 ${micOn ? 'bg-paper/10 text-paper ring-1 ring-paper/20' : 'bg-red-500 text-white'}`}
+              aria-label={micOn ? 'Mutar meu microfone' : 'Desmutar meu microfone'}
+              aria-pressed={!micOn}
+            >
+              <Icon name={micOn ? 'mic' : 'micOff'} size={16} />
+              {micOn ? 'Mutar' : 'Desmutar'}
+            </button>
+            <button onClick={onEmoji} className="flex min-h-11 items-center gap-1.5 rounded-full bg-paper/10 px-4 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95" aria-label="Mandar emoji na sala">
+              <Icon name="smile" size={16} /> Emoji
+            </button>
+          </>
+        )}
+        {over && (canManage ?? isHost) && (
+          isHost ? (
+            <button onClick={onStart} className="min-h-11 rounded-full bg-gradient-to-b from-[#ffdf8e] to-[#f5c451] px-6 text-sm font-extrabold text-[#4a3200] active:scale-95">
+              Jogar de novo
+            </button>
+          ) : (
+            <span className="text-xs font-medium text-faint/70">Só o dono da sala pode começar outra partida.</span>
+          )
+        )}
+        {!over && iAmPlayer && (
+          <button onClick={onQuit} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
+            {compact ? 'Sair' : 'Sair da partida'}
+          </button>
+        )}
+        {!over && (canManage ?? isHost) && onEnd && (
+          <button onClick={onEnd} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
+            {compact ? 'Encerrar' : 'Encerrar partida'}
+          </button>
+        )}
+        {spectator && (
+          <button onClick={onClose} className="min-h-11 rounded-full bg-paper/10 px-5 text-sm font-medium text-paper active:scale-95">
+            Voltar para a sala
+          </button>
+        )}
+      </div>
+    </section>
   );
 }

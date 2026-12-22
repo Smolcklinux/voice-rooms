@@ -633,6 +633,34 @@ export function sanitizeCustomMessage(
       } catch { return null; }
       return { kind: 'ludo-state', state: m.state };
     }
+    case 'ludo-lobby-state': {
+      // Estado das cadeirinhas: objeto limitado; só o dono publica
+      // (conferido na tela com hostUid do estado + remetente).
+      if (m.state === null) return { kind: 'ludo-lobby-state', state: null };
+      if (!m.state || typeof m.state !== 'object' || Array.isArray(m.state)) return null;
+      try {
+        if (JSON.stringify(m.state).length > 4096) return null;
+      } catch { return null; }
+      return { kind: 'ludo-lobby-state', state: m.state };
+    }
+    case 'ludo-lobby-sit': {
+      const seat = boundedInt(m.seat, 0, 3);
+      return seat === null ? null : { kind: 'ludo-lobby-sit', uid: senderUid, seat };
+    }
+    case 'ludo-lobby-leave':
+      return { kind: 'ludo-lobby-leave', uid: senderUid };
+    case 'ludo-lobby-invite':
+      // uid aqui é o CONVIDADO; quem convida é o remetente real e a
+      // tela só aceita convite vindo do dono da sala.
+      return isValidUid(m.uid) ? { kind: 'ludo-lobby-invite', uid: m.uid } : null;
+    case 'ludo-lobby-accept':
+      return { kind: 'ludo-lobby-accept', uid: senderUid };
+    case 'ludo-lobby-decline':
+      return { kind: 'ludo-lobby-decline', uid: senderUid };
+    case 'ludo-lobby-want':
+      return { kind: 'ludo-lobby-want', uid: senderUid };
+    case 'ludo-lobby-unwant':
+      return { kind: 'ludo-lobby-unwant', uid: senderUid };
     case 'domino-ping': {
       // Ping sem dado: qualquer campo extra é descartado; o estado
       // de verdade é relido do servidor (redigido por pessoa).

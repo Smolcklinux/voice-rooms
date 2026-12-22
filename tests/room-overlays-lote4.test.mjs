@@ -40,22 +40,21 @@ assert.match(room, /md:flex/, 'top 1 da hora só em tela maior');
 // Kebab único funde menu+diversão: voltar e kebab com 44px no topo,
 // gatilho do kebab também 44px e folha em z-68 (abaixo do presente
 // grande z-70, do combo e do toast z-84).
-assert.ok((room.match(/h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper\/10/g) ?? []).length >= 2, 'voltar/kebab com 44px');
+assert.ok((room.match(/h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper\/10/g) ?? []).length >= 1, 'voltar com 44px (kebab conferido no componente abaixo)');
 assert.match(read('src/components/KebabMenu.tsx'), /h-11 w-11/, 'gatilho kebab com 44px');
 assert.match(read('src/components/kebab-menu.css'), /z-index: 68/, 'folha kebab z-68');
 
-// 46 — Ludo não abre sozinho para a plateia; aviso com abrir/dispensar
-// 44px; fechar 44px; contagem de bots cancelável ao fechar/cancelar.
+// 46 — Ludo B não abre sozinho para a plateia: só os 4 jogadores
+// (e o dono) mudam para o tabuleiro inline; quem não joga fica na
+// sala normal com a bolinha AO VIVO. Sem contagem de bots/parceiro.
 assert.doesNotMatch(room, /if \(isNewGame\) setShowGames\(true\);/, 'plateia não recebe o Ludo aberto');
-assert.match(room, /const iPlay = clean\.players\.some/, 'quem joga abre; plateia vê aviso');
-assert.match(room, /setLudoNotice\(true\)/, 'aviso para a plateia');
-assert.match(room, /O Ludo começou na sala\./, 'texto do aviso');
-assert.match(room, /aria-label="Dispensar aviso do Ludo"/, 'dispensar aviso');
-assert.match(room, /const cancelLudoWaiting = \(\) => \{/, 'cancelar contagem existe');
-assert.match(room, /if \(cancelLudoWaiting\(\)\) \{/, 'fechar durante a contagem cancela');
-assert.match(ludo, /h-11 w-11 shrink-0/, 'fechar do Ludo com 44px');
-assert.match(ludo, /Cancelar contagem/, 'botão de cancelar a contagem');
-assert.match(ludo, /Fechar cancela a contagem/, 'aviso da contagem cancelável');
+assert.match(room, /const iPlay = clean\.players\.some/, 'quem joga abre o tabuleiro');
+assert.match(room, /else setShowGames\(false\);/, 'plateia continua na sala normal');
+assert.match(room, /LudoBolinha/, 'bolinha para assistir sem ocupar cadeira');
+assert.match(room, /'AO VIVO'/, 'bolinha AO VIVO durante a partida');
+assert.doesNotMatch(room, /LUDO_BOTS|cancelLudoWaiting|setLudoNotice/, 'sem parceiro/contagem/aviso do Ludo antigo');
+assert.match(ludo, /h-11 w-11/, 'minimizar/fechar do Ludo com 44px');
+assert.match(ludo, /Minimizar o Ludo \(a partida continua\)/, 'minimizar não encerra a partida');
 
 // 47 — balão trunca nomes longos, largura máxima, toque só no balão.
 assert.match(balloon, /pointer-events-none fixed inset-x-0 top-3 z-\[90\]/, 'faixa do balão não bloqueia o topo');

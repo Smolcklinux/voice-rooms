@@ -110,7 +110,11 @@ import ReportSheet from './ReportSheet';
 import { KebabButton, KebabMenu } from './KebabMenu';
 import { roomKebabVisibility } from '../lib/kebabMenu';
 import RoomDomino from './RoomDomino';
-import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState } from './RoomLudo';
+import RoomLudo, { LudoBolinha, LudoLobbyView, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRollWithSource, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState, type LudoPlayerInfo } from './RoomLudo';
+import { createLudoLobby, lobbyAccept, lobbyDecline, lobbyInvite, lobbyLeave, lobbyPlayers, lobbySeatOf, lobbySit, lobbyStartCountdown, lobbySuccessor, lobbyUnwant, lobbyWant, sanitizeLudoLobby, type LudoLobbyState } from '../lib/ludoLobby';
+import { planLobbyHostSuccession, planLobbyPruneTick } from '../lib/ludoRoomIntegration';
+// Dado do servidor (092/ludoDiceServer) NÃO ativado: inseguro como
+// está (fiscal 85, bloqueador 5). Dado local da autoridade, rotulado.
 import { maybeRecordLudoFinished } from '../lib/ludoTask';
 import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
@@ -625,7 +629,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   }, [room.code]);
   const [showInfo, setShowInfo] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
+  // Ludo B: tabuleiro/cadeirinhas moram na própria sala (inline).
+  // showGames = estou vendo o tabuleiro; minimizado vira bolinha.
   const [showGames, setShowGames] = useState(false);
+  const [ludoLobbyHidden, setLudoLobbyHidden] = useState(false);
   // Dominó em duplas (090): folha sobre a sala real; ping pelo fio só
   // manda reler o estado redigido do servidor (nenhum dado da mesa).
   const [showDomino, setShowDomino] = useState(false);
@@ -758,21 +765,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     try { return localStorage.getItem(`fallou.inviteOnly.${room.code}`) === '1'; } catch { return false; }
   });
   const [ludo, setLudo] = useState<LudoState | null>(null);
-  const [ludoWaiting, setLudoWaiting] = useState<number | null>(null);
-  // Item 46: partida nova NÃO abre sozinha para a plateia — quem não
-  // está jogando vê um aviso com botão para abrir quando quiser.
-  const [ludoNotice, setLudoNotice] = useState(false);
-  const [ludoInvited, setLudoInvited] = useState<string[]>([]);
+  // Lobby B: cadeirinhas embaixo (máx. 4), dono convida, completou
+  // 4 -> contagem de 3s -> jogo. Sem parceiro completando a mesa.
+  const [ludoLobby, setLudoLobby] = useState<LudoLobbyState | null>(null);
+  const ludoLobbyRef = useRef<LudoLobbyState | null>(null);
+  ludoLobbyRef.current = ludoLobby;
   const ludoRef = useRef<LudoState | null>(null);
   ludoRef.current = ludo;
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
 
   const ludoTimerRef = useRef<number | null>(null);
-  const ludoInvitedRef = useRef<string[]>([]);
-  ludoInvitedRef.current = ludoInvited;
+  const ludoRollBusyRef = useRef(false);
   const ludoLastStateAtRef = useRef(0);
   const ludoAuthorityAbsentSinceRef = useRef<number | null>(null);
+  const ludoLobbyHostAbsentRef = useRef<{ key: string; since: number } | null>(null);
   const ludoAttestedFinishRef = useRef<string | null>(null);
   const moderatorUidsNow = () =>
     [room.hostUid, ...roomAdminsRef.current, '1'].filter((u): u is string => Boolean(u));
@@ -822,45 +829,133 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     },
     [],
   );
-  /** Item 46: fechar o painel (ou tocar em Cancelar) durante a
-   * contagem de 10s cancela a partida antes dos bots completarem a
-   * mesa — nada começa sozinho depois que o dono fechou. */
-  const cancelLudoWaiting = () => {
-    if (ludoTimerRef.current === null) return false;
-    window.clearInterval(ludoTimerRef.current);
-    ludoTimerRef.current = null;
-    setLudoWaiting(null);
-    return true;
+  /* ---- Ludo B fusão: lobby das cadeirinhas (autoridade = hostUid
+   * vigente; nasce o dono da sala, sucessor assume se ele sair) ---- */
+  const ludoLobbyMine = (st: LudoLobbyState | null = ludoLobbyRef.current) =>
+    Boolean(st && st.hostUid === profile.uid);
+  const broadcastLobby = (next: LudoLobbyState | null) => {
+    if (next !== null && next === ludoLobbyRef.current) return;
+    ludoLobbyRef.current = next;
+    setLudoLobby(next);
+    engineRef.current?.sendCustom({ kind: 'ludo-lobby-state', state: next });
   };
-  const startLudo = () => {
-    if (!isHost || ludoTimerRef.current !== null) return;
-    setLudoWaiting(10);
-    let left = 10;
-    const timer = window.setInterval(() => {
-      left -= 1;
-      setLudoWaiting(left > 0 ? left : null);
-      if (left > 0) return;
-      window.clearInterval(timer);
-      ludoTimerRef.current = null;
-      // Dono entra na própria partida mesmo na plateia (B15): ele
-      // abre e convida, não pode ficar de fora por ordem de cadeira.
-      const seatedAll = peersRef.current
-        .filter((x) => x.meta.onStage || x.meta.uid === profile.uid || ludoInvitedRef.current.includes(x.meta.uid))
-        .sort((a, b) => a.meta.seat - b.meta.seat);
-      const ownerFirst = [
-        ...seatedAll.filter((x) => x.meta.uid === profile.uid),
-        ...seatedAll.filter((x) => x.meta.uid !== profile.uid),
-      ];
-      const seated = ownerFirst.slice(0, 4).map((x) => ({ uid: x.meta.uid, name: x.meta.name }));
-      const players = [...seated];
-      const bots = [...LUDO_BOTS].sort(() => Math.random() - 0.5);
-      while (players.length < 4 && bots.length) players.push(bots.pop()!);
-      const state = newLudoState(players, profile.uid, randomEventId());
+  /** Dono aplica ação do lobby e publica; mesa cheia arma a
+   * contagem de 3s na hora (lobbyStartCountdown é idempotente). */
+  const applyLobby = (next: LudoLobbyState) => {
+    if (next.hostUid !== profile.uid || next === ludoLobbyRef.current) return;
+    broadcastLobby(lobbyStartCountdown(next, Date.now()));
+  };
+  /** Dono abre as cadeirinhas (ou reabre depois da partida). */
+  const openLudoLobby = () => {
+    setLudoLobbyHidden(false);
+    if (ludoLobbyRef.current) {
+      // Mesa vigente (minha ou do sucessor): só mostro; retransmito
+      // se a autoridade for eu.
+      if (ludoLobbyMine()) {
+        engineRef.current?.sendCustom({ kind: 'ludo-lobby-state', state: ludoLobbyRef.current });
+      }
+      return;
+    }
+    if (!isHostRef.current) {
+      showToast('Só o dono da sala abre o Ludo — quando ele abrir, desça numa cadeirinha.', { kind: 'info' });
+      return;
+    }
+    broadcastLobby(createLudoLobby(randomEventId(), profile.uid, profile.name));
+  };
+  const cancelLudoLobby = () => {
+    if (!ludoLobbyMine()) return;
+    broadcastLobby(null);
+    showToast('Mesa do Ludo cancelada.', { kind: 'info' });
+  };
+  // Completou 4 -> contagem de 3s -> jogo (só o dono cria a
+  // partida, com os 4 humanos na ordem das cadeirinhas; duplas
+  // 0+2 x 1+3). Alguém levantar na contagem cancela (engine do
+  // lobby volta para 'lobby' e este efeito limpa o timer).
+  useEffect(() => {
+    if (!ludoLobby || ludoLobby.hostUid !== profile.uid || ludoLobby.phase !== 'countdown' || !ludoLobby.countdownEndsAt) return;
+    const lobbyId = ludoLobby.id;
+    const delay = Math.max(0, ludoLobby.countdownEndsAt - Date.now());
+    const timer = window.setTimeout(() => {
+      const cur = ludoLobbyRef.current;
+      if (!cur || cur.id !== lobbyId || cur.phase !== 'countdown') return;
+      const players = lobbyPlayers(cur);
+      if (!players) return;
+      broadcastLobby(null);
       ludoAttestedFinishRef.current = null;
+      broadcastLudo(newLudoState(players, profile.uid, randomEventId()));
+      setShowGames(true);
+    }, delay);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ludoLobby]);
+  /** Rolagem da autoridade: dado criptográfico LOCAL
+   * (ludoRollWithSource sem valor de servidor), rotulado na tela
+   * como "Dado local (servidor pendente)". A 092/ludoDiceServer
+   * NÃO é chamada — insegura como está (fiscal 85 nº 5); só ligar
+   * com SQL corrigido e aprovado à parte. */
+  const rollLudoAsAuthority = () => {
+    const cur = ludoRef.current;
+    if (!cur || cur.finished || cur.winner !== null || cur.rolled) return;
+    if (!ludoAuthorityMine(cur) || ludoRollBusyRef.current) return;
+    ludoRollBusyRef.current = true;
+    try {
+      const { state } = ludoRollWithSource(cur);
       broadcastLudo(state);
-    }, 1000);
-    ludoTimerRef.current = timer;
+    } finally {
+      ludoRollBusyRef.current = false;
+    }
   };
+
+  // Tick de 1s do lobby (fusão): autoridade poda convite/querendo
+  // vencidos (TTL 30s/60s) e cadeirinha de quem saiu; dono ausente
+  // confirmado (4s de folga p/ a lista convergir, como na posse do
+  // jogo) -> sucessor determinístico assume (epoch+1) e retransmite;
+  // sem sucessor, cada aparelho fecha a própria mesa (sem broadcast
+  // de fechamento que qualquer um pudesse forjar).
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const lobby = ludoLobbyRef.current;
+      if (!lobby) {
+        ludoLobbyHostAbsentRef.current = null;
+        return;
+      }
+      const present = [...new Set([...presentUidsNow(), profile.uid])];
+      if (lobby.hostUid === profile.uid) {
+        ludoLobbyHostAbsentRef.current = null;
+        const plano = planLobbyPruneTick(lobby, profile.uid, present);
+        if (plano.action === 'retransmit') {
+          broadcastLobby(lobbyStartCountdown(plano.state, Date.now()));
+        }
+        return;
+      }
+      if (present.includes(lobby.hostUid)) {
+        ludoLobbyHostAbsentRef.current = null;
+        return;
+      }
+      const key = `${lobby.id}:${lobby.hostUid}:${lobby.hostEpoch}`;
+      if (ludoLobbyHostAbsentRef.current?.key !== key) {
+        ludoLobbyHostAbsentRef.current = { key, since: Date.now() };
+        return;
+      }
+      if (Date.now() - ludoLobbyHostAbsentRef.current.since < 4000) return;
+      const plano = planLobbyHostSuccession(
+        lobby, profile.uid, present, moderatorUidsNow(), true,
+      );
+      if (plano.action === 'retransmit') {
+        ludoLobbyHostAbsentRef.current = null;
+        showToast('Quem comandava a mesa do Ludo saiu — você assumiu as cadeirinhas.', { kind: 'info' });
+        broadcastLobby(lobbyStartCountdown(plano.state, Date.now()));
+      } else if (plano.action === 'close') {
+        ludoLobbyHostAbsentRef.current = null;
+        ludoLobbyRef.current = null;
+        setLudoLobby(null);
+        showToast('A mesa do Ludo fechou: quem comandava saiu e ninguém assumiu.', { kind: 'info' });
+      }
+      // 'none': outro é o sucessor — espero o estado novo (epoch+1).
+    }, 1000);
+    return () => window.clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Bots jogam pelo aparelho da autoridade, dado justo, sem falar nada.
   useEffect(() => {
@@ -870,7 +965,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const t = window.setTimeout(() => {
       const cur = ludoRef.current;
       if (!cur || cur.finished || cur.winner !== null || !cur.players[cur.turn]?.bot) return;
-      broadcastLudo(cur.rolled ? ludoMove(cur, botToken(cur)) : ludoRoll(cur));
+      if (cur.rolled) broadcastLudo(ludoMove(cur, botToken(cur)));
+      else rollLudoAsAuthority();
     }, 1100);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1456,13 +1552,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           const presentUids = [...presentUidsNow(), profile.uid];
           const clean = sanitizeLudoState(msg.state, cur, now);
           if (!clean) return;
-          const senderIsHost = senderUid === room.hostUid || senderUid === '1';
+          // Dono/UID 1 ou autoridade vigente do lobby (sucessor que
+          // assumiu as cadeirinhas e completou a mesa).
+          const senderIsHost = senderUid === room.hostUid || senderUid === '1'
+            || senderUid === ludoLobbyRef.current?.hostUid;
           const sameGame = Boolean(cur && clean.id && cur.id === clean.id);
           if (!sameGame) {
             if (!clean.id) return;
             if (clean.authorityUid && clean.authorityUid !== senderUid) return;
             if (cur && (clean.seq ?? 0) !== 0) return;
-            // Nascimento (seq 0) só do dono/UID 1, já vem fresco do
+            // Nascimento (seq 0) só do dono/UID 1/autoridade do
+            // lobby, já vem fresco do
             // sanitize e quem abre a mesa joga nela. Sem partida
             // local, seq maior é snapshot de quem entrou no meio:
             // vale do dono/UID 1 ou da autoridade do estado — o
@@ -1471,7 +1571,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             // próprio remetente (conferido acima).
             if ((clean.seq ?? 0) === 0) {
               if (!senderIsHost) return;
-              if (!clean.players.some((pl) => pl.uid === senderUid && !pl.bot)) return;
+              // Dono pode só abrir a mesa e assistir (fluxo B):
+              // joga nela OU é a autoridade declarada da partida.
+              const hostPlays = clean.players.some((pl) => pl.uid === senderUid && !pl.bot);
+              if (!hostPlays && clean.authorityUid !== senderUid) return;
             } else if (!senderIsHost && clean.authorityUid !== senderUid) return;
           }
           if (sameGame && cur) {
@@ -1511,20 +1614,84 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setLudo(clean);
           ludoLastStateAtRef.current = Date.now();
           if (isNewGame) {
-            // Item 46: só abre sozinho para quem joga (e para o dono);
-            // plateia recebe aviso discreto com botão de abrir.
+            // Fluxo B: só os 4 jogadores mudam para o tabuleiro;
+            // quem não joga continua na sala normal com a bolinha
+            // AO VIVO para assistir quando quiser.
             const iPlay = clean.players.some((pl) => pl.uid === profile.uid && !pl.bot);
-            if (iPlay || isHostRef.current) {
-              setShowGames(true);
-              setLudoNotice(false);
-            } else {
-              setLudoNotice(true);
+            if (iPlay || isHostRef.current) setShowGames(true);
+            else setShowGames(false);
+            if (ludoLobbyRef.current) {
+              ludoLobbyRef.current = null;
+              setLudoLobby(null);
             }
+          }
+        } else if (msg.kind === 'ludo-lobby-state') {
+          // Autoridade vigente publica as cadeirinhas: dono da sala
+          // (epoch 0), ela mesma retransmitindo, ou o sucessor
+          // determinístico assumindo (epoch+1, dono ausente). null
+          // só da autoridade vigente/dono/UID 1 fecha a mesa.
+          // Formato fechado + epoch/seq no sanitizeLudoLobby
+          // (legado invited string[] aceito, prazo clampado).
+          const curLobby = ludoLobbyRef.current;
+          if (msg.state === null) {
+            const canClose = senderUid === curLobby?.hostUid
+              || senderUid === room.hostUid || senderUid === '1';
+            if (!canClose) return;
+            ludoLobbyRef.current = null;
+            setLudoLobby(null);
+            return;
+          }
+          const cleanLobby = sanitizeLudoLobby(msg.state, curLobby);
+          if (!cleanLobby || cleanLobby.hostUid !== senderUid) return;
+          const presentLobby = [...presentUidsNow(), profile.uid];
+          const senderIsRoomHost = senderUid === room.hostUid || senderUid === '1';
+          if (!curLobby || curLobby.id !== cleanLobby.id) {
+            // Mesa nova só do dono/UID 1; snapshot de sucessão
+            // (epoch>0, quem entra no meio) só com o dono ausente.
+            const successionSnapshot = cleanLobby.hostEpoch > 0
+              && (!room.hostUid || !presentLobby.includes(room.hostUid));
+            if (!senderIsRoomHost && !successionSnapshot) return;
+          } else if (senderUid !== curLobby.hostUid && !senderIsRoomHost) {
+            // Troca de autoridade: só o sucessor determinístico,
+            // com o dono anterior ausente e epoch avançando.
+            const successor = lobbySuccessor(curLobby, presentLobby, moderatorUidsNow());
+            if (presentLobby.includes(curLobby.hostUid)
+              || cleanLobby.hostEpoch !== curLobby.hostEpoch + 1
+              || senderUid !== successor) return;
+          }
+          ludoLobbyRef.current = cleanLobby;
+          setLudoLobby(cleanLobby);
+          setLudoLobbyHidden(false);
+        } else if (msg.kind === 'ludo-lobby-sit' || msg.kind === 'ludo-lobby-leave'
+          || msg.kind === 'ludo-lobby-accept' || msg.kind === 'ludo-lobby-decline'
+          || msg.kind === 'ludo-lobby-want' || msg.kind === 'ludo-lobby-unwant') {
+          // Pedidos: só a autoridade vigente do lobby aplica, com o
+          // nome real de quem está na sala — nunca o do fio. Aceite
+          // vencido recusa na lógica (TTL do convite).
+          if (!ludoLobbyMine() || !ludoLobbyRef.current) return;
+          const who = peersRef.current.find((x) => x.meta.uid === msg.uid);
+          const needsPresent = msg.kind === 'ludo-lobby-sit'
+            || msg.kind === 'ludo-lobby-accept' || msg.kind === 'ludo-lobby-want';
+          if (!who && needsPresent) return;
+          const name = who?.meta.name ?? 'Usuário';
+          if (msg.kind === 'ludo-lobby-sit') applyLobby(lobbySit(ludoLobbyRef.current, msg.uid, name, msg.seat));
+          else if (msg.kind === 'ludo-lobby-leave') applyLobby(lobbyLeave(ludoLobbyRef.current, msg.uid));
+          else if (msg.kind === 'ludo-lobby-accept') applyLobby(lobbyAccept(ludoLobbyRef.current, msg.uid, name));
+          else if (msg.kind === 'ludo-lobby-decline') applyLobby(lobbyDecline(ludoLobbyRef.current, msg.uid));
+          else if (msg.kind === 'ludo-lobby-want') applyLobby(lobbyWant(ludoLobbyRef.current, msg.uid));
+          else applyLobby(lobbyUnwant(ludoLobbyRef.current, msg.uid));
+        } else if (msg.kind === 'ludo-lobby-invite') {
+          // Convite só vale vindo da autoridade vigente do lobby; o
+          // estado (com meu UID + prazo em invited) mostra o aceite.
+          if (senderUid !== ludoLobbyRef.current?.hostUid
+            && senderUid !== room.hostUid && senderUid !== '1') return;
+          if (msg.uid === profile.uid) {
+            showToast('Você foi convidado para o Ludo — desça numa cadeirinha (convite expira em 30s).', { kind: 'info' });
           }
         } else if (msg.kind === 'ludo-roll') {
           const cur = ludoRef.current;
           if (ludoAuthorityMine(cur) && cur && !cur.finished && cur.players[cur.turn]?.uid === msg.uid) {
-            broadcastLudo(ludoRoll(cur));
+            rollLudoAsAuthority();
           }
         } else if (msg.kind === 'ludo-move') {
           const cur = ludoRef.current;
@@ -1552,7 +1719,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             maybeRecordLudoFinished(cur, profile.uid, { record: recordLudoGame });
             setLudo(null);
             setShowGames(false);
-            setLudoNotice(false);
           }
         } else if (msg.kind === 'room-mute') {
           // Dono protegido: admin não muta/desmuta o dono (só UID 1).
@@ -2212,6 +2378,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // gente na sala: o sucessor é sempre um humano presente.
   useEffect(() => {
     const id = window.setInterval(() => {
+      if (ludoLobbyMine() && ludoLobbyRef.current) {
+        engineRef.current?.sendCustom({ kind: 'ludo-lobby-state', state: ludoLobbyRef.current });
+      }
       const cur = ludoRef.current;
       if (!cur) return;
       if (ludoAuthorityMine(cur)) {
@@ -4055,16 +4224,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     BACK_PRIORITY.modal,
     'convite-cadeira',
   );
-  // Ludo: voltar só esconde o painel (a partida continua); na contagem
-  // de espera, cancela igual ao fechar (item 46). Encerrar partida do
-  // dono continua sendo o botão fechar em tela, não o voltar.
+  // Ludo B: voltar só minimiza para a bolinha (mesa/partida
+  // continuam); encerrar é botão em tela do dono, não o voltar.
   useBackClose(
-    showGames,
+    showGames || Boolean(ludoLobby && !ludoLobbyHidden),
     () => {
-      if (cancelLudoWaiting()) {
-        showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
-      }
       setShowGames(false);
+      setLudoLobbyHidden(true);
     },
     BACK_PRIORITY.sheet,
     'ludo',
@@ -4608,9 +4774,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={() => {
+              setShowDomino(false);
               if (ludo && !ludo.finished && ludo.winner === null) {
-                setLudoNotice(false);
                 setShowGames(true);
+              } else if (ludoLobby) {
+                setLudoLobbyHidden(false);
               } else {
                 setShowGamesCard(true);
               }
@@ -4624,9 +4792,125 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
         </div>
 
+        {/* Ludo B na própria sala: cadeirinhas embaixo da gente,
+            banner vira tabuleiro, chat continua logo abaixo e a
+            barra de baixo (chat/mic/emoji) não muda. Quem não joga
+            fica na sala normal e assiste pela bolinha AO VIVO. */}
+        {(() => {
+          const playerInfo: Record<string, LudoPlayerInfo> = {};
+          for (const peer of peers) {
+            playerInfo[peer.meta.uid] = {
+              name: peer.meta.name,
+              avatarUrl: peer.meta.avatarUrl,
+              color: peer.meta.color,
+              speaking: peer.speaking,
+              micOn: peer.meta.uid === profile.uid ? micOn : peer.meta.micOn,
+              muted: mutedUids.includes(peer.meta.uid),
+              // Moldura real equipada (AvatarBadge na cadeirinha).
+              frameId: peer.meta.frame,
+            };
+          }
+          const iPlayLudo = Boolean(ludo?.players.some((pl) => pl.uid === profile.uid && !pl.bot));
+          if (ludoLobby && !ludoLobbyHidden) {
+            const lobbyMine = ludoLobby.hostUid === profile.uid;
+            return (
+              <div className="mt-3">
+                <LudoLobbyView
+                  compact
+                  lobby={ludoLobby}
+                  myUid={profile.uid}
+                  isHost={lobbyMine}
+                  roomName={roomState.name}
+                  roomCode={roomState.code}
+                  coverUrl={roomState.coverUrl}
+                  peopleAbove={peers
+                    .filter((x) => x.meta.uid !== profile.uid && lobbySeatOf(ludoLobby, x.meta.uid) === -1)
+                    .map((x) => ({ uid: x.meta.uid, name: x.meta.name }))}
+                  playerInfo={playerInfo}
+                  onSit={(seat) => {
+                    if (lobbyMine) applyLobby(lobbySit(ludoLobby, profile.uid, profile.name, seat));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-sit', uid: profile.uid, seat });
+                  }}
+                  onLeaveSeat={() => {
+                    if (lobbyMine) applyLobby(lobbyLeave(ludoLobby, profile.uid));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-leave', uid: profile.uid });
+                  }}
+                  onInvite={(uid) => {
+                    if (!lobbyMine) return;
+                    applyLobby(lobbyInvite(ludoLobby, profile.uid, uid));
+                    engineRef.current?.sendCustom({ kind: 'ludo-lobby-invite', uid });
+                  }}
+                  onAccept={() => {
+                    if (lobbyMine) applyLobby(lobbyAccept(ludoLobby, profile.uid, profile.name));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-accept', uid: profile.uid });
+                  }}
+                  onDecline={() => {
+                    if (lobbyMine) applyLobby(lobbyDecline(ludoLobby, profile.uid));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-decline', uid: profile.uid });
+                  }}
+                  onWant={() => {
+                    if (lobbyMine) applyLobby(lobbyWant(ludoLobby, profile.uid));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-want', uid: profile.uid });
+                  }}
+                  onUnwant={() => {
+                    if (lobbyMine) applyLobby(lobbyUnwant(ludoLobby, profile.uid));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-lobby-unwant', uid: profile.uid });
+                  }}
+                  onCancel={cancelLudoLobby}
+                  onMinimize={() => setLudoLobbyHidden(true)}
+                />
+              </div>
+            );
+          }
+          if (ludo && showGames) {
+            return (
+              <div className="mt-3">
+                <RoomLudo
+                  compact
+                  diceSource="local"
+                  state={ludo}
+                  myUid={profile.uid}
+                  isHost={isHost}
+                  canManage={isHost || ludoAuthorityMine(ludo)}
+                  turnLeft={ludoTurnLeft}
+                  spectator={!iPlayLudo}
+                  playerInfo={playerInfo}
+                  micOn={micOn}
+                  onStart={() => { setShowGames(false); openLudoLobby(); }}
+                  onRoll={() => {
+                    if (ludoAuthorityMine(ludo)) rollLudoAsAuthority();
+                    else engineRef.current?.sendCustom({ kind: 'ludo-roll', uid: profile.uid });
+                  }}
+                  onMove={(token) => {
+                    if (ludoAuthorityMine(ludo)) broadcastLudo(ludoMove(ludo, token));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
+                  }}
+                  onClose={() => setShowGames(false)}
+                  onEnd={() => {
+                    const cur = ludoRef.current;
+                    if (!cur || cur.finished || cur.winner !== null) return;
+                    if (isHost || ludoAuthorityMine(cur)) {
+                      const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
+                      broadcastLudo(done);
+                      showToast(done.log, { kind: 'info' });
+                    }
+                  }}
+                  onQuit={() => {
+                    if (ludoAuthorityMine(ludo)) broadcastLudo(ludoQuit(ludo, profile.uid));
+                    else engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
+                  }}
+                  onToggleMic={toggleMic}
+                  onEmoji={() => setShowEmojiSheet(true)}
+                />
+              </div>
+            );
+          }
+          return null;
+        })()}
+
         {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
             contadores de online e membros à direita */}
-        <div className={`${showGames ? 'order-first mb-3 mt-0' : 'mt-3'} flex items-center gap-2 rounded-[20px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]`}>
+        <div className="mt-3 flex items-center gap-2 rounded-[20px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1.5 py-1.5">
             {audienceShown.length === 0 && <span className="text-xs font-medium text-faint/60">Plateia vazia</span>}
             <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-mist">
@@ -6170,14 +6454,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 onClick={() => {
                   setShowGamesCard(false);
                   setShowDomino(false);
-                  setShowGames(true);
+                  if (ludo && !ludo.finished && ludo.winner === null) setShowGames(true);
+                  else if (ludoLobby) setLudoLobbyHidden(false);
+                  else openLudoLobby();
                 }}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="dice" size={22} className="text-mist" />
                 <span className="flex-1">
                   <span className="block text-sm font-medium text-paper">Ludo</span>
-                  <span className="block text-xs text-faint/70">Jogue agora com a sala.</span>
+                  <span className="block text-xs text-faint/70">Cadeirinhas para 4, em duplas, sem captura.</span>
                 </span>
                 <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Jogar</span>
               </button>
@@ -6185,6 +6471,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 onClick={() => {
                   setShowGamesCard(false);
                   setShowGames(false);
+                  setLudoLobbyHidden(true);
                   setShowDomino(true);
                 }}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -6215,100 +6502,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
 
-      {/* Item 46: aviso do Ludo para a plateia — a partida não abre
-          sozinha sobre a sala; quem quiser assistir/jogar abre aqui.
-          Fica abaixo do presente grande (z-70) e da entrada (z-65). */}
-      {ludoNotice && ludo && !showGames && !ludo.finished && ludo.winner === null && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center px-3">
-          <div className="pointer-events-auto flex w-full max-w-md items-center gap-2 rounded-2xl bg-panel2/95 py-2 pl-4 pr-2 shadow-xl ring-1 ring-paper/15 animate-pop-in" role="status">
-            <Icon name="dice" size={20} className="shrink-0 text-mist" />
-            <p className="min-w-0 flex-1 text-sm font-medium text-paper">
-              O Ludo começou na sala.
-              <span className="block truncate text-xs font-normal text-faint/70">
-                {ludo.players.filter((pl) => !pl.bot).map((pl) => pl.name).join(', ')} jogando
-              </span>
-            </p>
-            <button
-              type="button"
-              onClick={() => { setLudoNotice(false); setShowGames(true); }}
-              className="min-h-11 shrink-0 rounded-full bg-brand px-4 text-sm font-semibold text-paper active:scale-95"
-            >
-              Abrir
-            </button>
-            <button
-              type="button"
-              onClick={() => setLudoNotice(false)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-              aria-label="Dispensar aviso do Ludo"
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* jogos dentro da sala */}
-      {showGames && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center p-3">
-          <div className="pointer-events-auto max-h-[68vh] w-full max-w-md animate-pop-in overflow-y-auto">
-            <RoomLudo
-              state={ludo}
-              myUid={profile.uid}
-              isHost={isHost}
-              canManage={isHost || ludoAuthorityMine(ludo)}
-              waiting={ludoWaiting}
-              turnLeft={ludoTurnLeft}
-              onCancelWaiting={() => {
-                if (cancelLudoWaiting()) showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
-              }}
-              onStart={() => {
-                if (!isHost) { showToast('Só o dono da sala inicia o Ludo.', { kind: 'warning' }); return; }
-                startLudo();
-              }}
-              onRoll={() => {
-                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoRoll(ludo));
-                else engineRef.current?.sendCustom({ kind: 'ludo-roll', uid: profile.uid });
-              }}
-              onMove={(token) => {
-                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoMove(ludo, token));
-                else engineRef.current?.sendCustom({ kind: 'ludo-move', uid: profile.uid, token });
-              }}
-              onClose={() => {
-                // Item 46: fechar durante a contagem de 10s cancela a
-                // partida — os bots não completam a mesa depois.
-                if (cancelLudoWaiting()) {
-                  showToast('Ludo cancelado — a contagem parou e nenhum parceiro entrou.', { kind: 'success' });
-                  setShowGames(false);
-                  return;
-                }
-                const cur = ludoRef.current;
-                if (cur && !cur.finished && cur.winner === null && (isHost || ludoAuthorityMine(cur))) {
-                  // Dono/autoridade fechando no meio: encerra COM
-                  // resultado para a sala inteira e mostra o placar;
-                  // fechar de novo limpa o jogo.
-                  const done = finishLudo(cur, 'a partida foi encerrada pelo dono da sala.');
-                  broadcastLudo(done);
-                  showToast(done.log, { kind: 'info' });
-                  return;
-                }
-                if (cur && (isHost || ludoAuthorityMine(cur))) {
-                  engineRef.current?.sendCustom({ kind: 'ludo-close' });
-                  setLudo(null);
-                  ludoRef.current = null;
-                }
-                // Quem não é autoridade só esconde o painel; a partida
-                // continua e volta ao abrir Jogos.
-                setShowGames(false);
-              }}
-              onQuit={() => {
-                if (ludoAuthorityMine(ludo) && ludo) broadcastLudo(ludoQuit(ludo, profile.uid));
-                else engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
-              }}
-              invitees={peers.filter((x) => x.meta.uid !== profile.uid).map((x) => ({ uid: x.meta.uid, name: x.meta.name }))}
-              invited={ludoInvited}
-              onInvite={(uid) => setLudoInvited((cur) => (cur.includes(uid) ? cur.filter((u) => u !== uid) : [...cur, uid]))}
-            />
-          </div>
+      {/* Bolinha do Ludo (fluxo B): quem não joga — ou minimizou —
+          continua na sala normal e toca aqui para assistir sem
+          ocupar cadeira. Fica acima da barra de chat. */}
+      {((ludo && !ludo.finished && ludo.winner === null && !showGames)
+        || (ludoLobby && ludoLobbyHidden)) && (
+        <div className={`fixed ${dominoLive && !showDomino ? 'bottom-48' : 'bottom-28'} right-4 z-40`}>
+          <LudoBolinha
+            label={ludo && !showGames ? 'AO VIVO' : `${ludoLobby?.seats.filter(Boolean).length ?? 0}/4`}
+            onClick={() => {
+              if (ludo && !ludo.finished && ludo.winner === null) setShowGames(true);
+              else setLudoLobbyHidden(false);
+            }}
+          />
         </div>
       )}
 

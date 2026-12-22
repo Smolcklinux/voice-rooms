@@ -326,7 +326,8 @@ const engineSrc = readFileSync(new URL('../src/lib/ludoEngine.ts', import.meta.u
 const credits = readFileSync(new URL('../docs/creditos.md', import.meta.url), 'utf8');
 assert.match(roomLudo, /Parceiro jogando/);
 assert.match(roomLudo, /!p\.bot && !p\.quit/, 'mic só para humano na partida');
-assert.doesNotMatch(roomLudo, /SAFE/, 'sem casa segura pintada (não há captura)');
+assert.match(roomLudo, /LUDO_SAFE_CELLS/, 'estrela decorativa da fusão (visual A aprovado)');
+assert.match(roomLudo, /Sem captura/, 'estrela não é captura: sem captura por extenso');
 assert.match(solo, /Contra o parceiro/);
 assert.doesNotMatch(solo, /[Rr]obô/, 'solo sem robô');
 assert.match(solo, /from '..\/lib\/ludoEngine'/, 'solo usa a mesma engine');

@@ -314,6 +314,18 @@ export type RoomCustomMessage =
   | { kind: 'stage-mode'; inviteOnly: boolean }
   | { kind: 'locked-seats'; seats: number[] }
   | { kind: 'ludo-state'; state: unknown }
+  /** Lobby B fusão: estado das cadeirinhas (autoridade vigente publica; null fecha). */
+  | { kind: 'ludo-lobby-state'; state: unknown }
+  /** Pedido para descer numa cadeirinha vaga (uid = remetente real). */
+  | { kind: 'ludo-lobby-sit'; uid: string; seat: number }
+  | { kind: 'ludo-lobby-leave'; uid: string }
+  /** Dono convida quem está em cima (uid = convidado). */
+  | { kind: 'ludo-lobby-invite'; uid: string }
+  | { kind: 'ludo-lobby-accept'; uid: string }
+  | { kind: 'ludo-lobby-decline'; uid: string }
+  /** "Quero jogar" em cima (selo Querendo, TTL 60s; uid = remetente). */
+  | { kind: 'ludo-lobby-want'; uid: string }
+  | { kind: 'ludo-lobby-unwant'; uid: string }
   | { kind: 'ludo-roll'; uid: string }
   | { kind: 'ludo-move'; uid: string; token: number }
   | { kind: 'ludo-quit'; uid: string }
