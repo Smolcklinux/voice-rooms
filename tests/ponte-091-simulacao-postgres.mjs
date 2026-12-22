@@ -51,13 +51,13 @@ create function public.falou_valid_uid(p_uid bigint) returns boolean language sq
   select p_uid between 1 and 50 or p_uid >= 100000 $$;
 create sequence public.user_uid_seq start 100001;
 create table public.profiles (
-  uid bigint primary key, email text, auth_id uuid, display_name text, provider text,
+  uid bigint primary key, email text, auth_id uuid, display_name text,
   avatar_color text, avatar_url text, xp bigint default 0, gender text, language text,
-  interests text[], vibe text, created_at timestamptz default now(), cover_photos text[],
-  bio text, tags text[], is_admin boolean default false, equipped_frame text,
-  equipped_bubble text, display_tag text, last_seen_at timestamptz, banned_at timestamptz,
-  banned_until timestamptz, photo_removed_at timestamptz, panel_revoked_at timestamptz,
-  panel_revoked_by bigint, panel_revoked_reason text, pet_id text, room_code text,
+  interests text[], created_at timestamptz default now(), cover_photos text[],
+  bio text, is_admin boolean default false, equipped_frame text,
+  last_seen timestamptz, banned_at timestamptz,
+  banned_until timestamptz, panel_revoked_at timestamptz,
+  pet_id text, room_code text,
   registration_complete boolean default true, coins integer not null default 1000, diamonds integer not null default 0);
 create table public.rooms (id uuid primary key default gen_random_uuid(), code text,
   owner_uid bigint unique, is_public boolean default true, legacy_code text, has_password boolean default false);
@@ -68,7 +68,7 @@ create table public.admin_grants (id uuid primary key default gen_random_uuid(),
 create table public.reports (id uuid primary key default gen_random_uuid(), reporter_uid bigint,
   target_uid bigint, target_type text default 'user', target_name text, reason text,
   details text, status text default 'pendente', created_at timestamptz default now());
--- fixture real 2026-12-22: economy_wallets/economy_ledger ausentes de propósito
+-- fixture real 2026-12-22: economy_* ausentes e profiles sem provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/photo_removed_at/panel_revoked_by/reason (presença=last_seen)
 create table public.admin_audit_log (id uuid primary key default gen_random_uuid(), actor_uid bigint not null, action text not null, target_uid bigint, summary text not null, reason text, created_at timestamptz not null default now());
 alter table public.admin_audit_log enable row level security;
 grant all on public.admin_audit_log to anon, authenticated;
@@ -151,6 +151,8 @@ async function throws(db, uid, sql){
   catch(e){ ok('fingerprint executa: '+e.message, false); }
   await db.exec(sql091); ok('091 aplica na base simulada', true);
   await db.exec(sql091); ok('091 reaplica (idempotente)', true);
+  { const sr = await as(db,1,`select provider,vibe,tags,equipped_bubble,display_tag,last_seen_at,photo_removed_at,panel_revoked_by,panel_revoked_reason from public.admin_search_users('Lago')`);
+    ok('busca reconciliada sem colunas ausentes (null honesto)', sr.rows.length===1 && sr.rows[0].provider===null && sr.rows[0].tags===null && sr.rows[0].panel_revoked_by===null); }
 
   // v1 revogada p/ authenticated
   let r = await db.query(`select has_function_privilege('authenticated','public.admin_create_grant(bigint,text,text,integer,integer)','execute') as v1,

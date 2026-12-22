@@ -51,6 +51,11 @@
 -- (v1, revogado aqui) para de funcionar — publicar junto.
 -- Transação ÚNICA: um begin, um commit no fim, nenhum commit no
 -- meio (correção do validador 2026-12-22).
+-- Reconciliado 2026-12-22 pós-aborto limpo P0001: produção NÃO tem
+-- profiles.provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
+-- photo_removed_at/panel_revoked_by/panel_revoked_reason (fingerprint
+-- real; presença é last_seen). Busca devolve null honesto nesses campos
+-- e last_seen as last_seen_at; precondição nomeia a coluna que falta.
 -- Rollback de contenção: 091_ponte_painel_pn_rollback.sql (revoga
 -- as RPCs, mantém dados/bans/auditoria; não apaga nada).
 
@@ -80,20 +85,19 @@ begin
   end if;
 
   -- Colunas base exigidas pelas RPCs extraídas.
-  if exists (
-    select 1 from (values
+  select string_agg(need.tbl || '.' || need.col, ', ' order by need.tbl, need.col)
+    into v_def
+    from (values
       ('profiles','uid'),('profiles','email'),('profiles','auth_id'),
-      ('profiles','display_name'),('profiles','provider'),
+      ('profiles','display_name'),
       ('profiles','avatar_color'),('profiles','avatar_url'),
       ('profiles','xp'),('profiles','gender'),('profiles','language'),
-      ('profiles','interests'),('profiles','vibe'),('profiles','created_at'),
-      ('profiles','cover_photos'),('profiles','bio'),('profiles','tags'),
+      ('profiles','interests'),('profiles','created_at'),
+      ('profiles','cover_photos'),('profiles','bio'),
       ('profiles','is_admin'),('profiles','equipped_frame'),
-      ('profiles','equipped_bubble'),('profiles','display_tag'),
-      ('profiles','last_seen_at'),('profiles','banned_at'),
-      ('profiles','banned_until'),('profiles','photo_removed_at'),
-      ('profiles','panel_revoked_at'),('profiles','panel_revoked_by'),
-      ('profiles','panel_revoked_reason'),('profiles','pet_id'),
+      ('profiles','last_seen'),('profiles','banned_at'),
+      ('profiles','banned_until'),
+      ('profiles','panel_revoked_at'),('profiles','pet_id'),
       ('profiles','room_code'),('profiles','registration_complete'),
       ('rooms','id'),('rooms','code'),('rooms','owner_uid'),
       ('rooms','is_public'),('rooms','legacy_code'),
@@ -115,9 +119,9 @@ begin
      where not exists (
        select 1 from information_schema.columns c
         where c.table_schema = 'public' and c.table_name = need.tbl
-          and c.column_name = need.col)
-  ) then
-    raise exception '091 aborta: coluna base ausente (ver fingerprint).';
+          and c.column_name = need.col);
+  if v_def is not null then
+    raise exception '091 aborta: coluna base ausente: %.', v_def;
   end if;
 
   -- Helpers de identidade pós-087 com a semântica esperada.
@@ -430,13 +434,13 @@ begin
   q_like := public.falou_like_escape(q);
   q_plain_like := public.falou_like_escape(q_plain);
   return query
-    select p.uid, p.provider, p.display_name, p.avatar_color,
+    select p.uid, null::text, p.display_name, p.avatar_color,
            p.avatar_url, p.xp::bigint, p.gender, p.language, p.interests,
-           p.vibe, p.created_at, p.cover_photos, p.bio, p.tags,
-           p.is_admin, p.equipped_frame, p.equipped_bubble,
-           p.display_tag, p.last_seen_at, p.banned_at, p.banned_until,
-           p.photo_removed_at, p.panel_revoked_at, p.panel_revoked_by,
-           p.panel_revoked_reason, p.pet_id
+           null::text, p.created_at, p.cover_photos, p.bio, null::text[],
+           p.is_admin, p.equipped_frame, null::text,
+           null::text, p.last_seen, p.banned_at, p.banned_until,
+           null::timestamptz, p.panel_revoked_at, null::bigint,
+           null::text, p.pet_id
       from public.profiles p
      where p.uid <> 0
        and (q = ''
