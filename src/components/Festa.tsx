@@ -22,6 +22,8 @@ import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { listKnownContacts, loadAccessories, loadBlockedUids } from '../lib/social';
 import '../festa.css';
 import { filterGameCinemaRooms, isRoomSuspended, roomGameCinemaKind } from '../lib/festaGames';
+import { fetchDominoFesta } from '../lib/dominoApi';
+import type { DominoFestaInfo } from '../lib/dominoEngine';
 import { levelFromXp } from '../lib/level';
 import { clearMyRoom, loadMyRoom, saveMyRoom } from '../lib/profile';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -232,15 +234,12 @@ interface FestaProps {
 }
 
 export default function Festa({ profile, onProfileChange, onJoin, onLogout, initialTab, autoCreate, onAutoCreateConsumed }: FestaProps) {
-  // Cache com salas (mesmo vencido) abre a lista na hora e reconcilia
-  // em segundo plano; skeleton é só carga fria, sem cache nenhum.
-  const cachedInitial = readRoomListCache(profile.uid, {
+  const initialCache = readRoomListCache(profile.uid, {
     mode: initialTab ?? 'popularidade',
     sort: 'calor',
     search: '',
     viewerUid: profile.uid,
   });
-  const initialCache = cachedInitial && cachedInitial.rooms.length > 0 ? cachedInitial : null;
   const [rooms, setRooms] = useState<RoomInfo[]>(() => initialCache?.rooms ?? []);
   const [loading, setLoading] = useState(() => !initialCache);
   const [refreshing, setRefreshing] = useState(false);
@@ -324,6 +323,21 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const abortRef = useRef<AbortController | null>(null);
   const loadedQueryKeyRef = useRef<string | null>(initialCache ? roomQueryKey : null);
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  // Dominó (090): mesas frescas do servidor p/ selo rolando/Falta 1.
+  // Sem a 090 a lista volta null e a Festa segue como hoje.
+  const [dominoByRoom, setDominoByRoom] = useState<Map<string, DominoFestaInfo>>(new Map());
+  useEffect(() => {
+    let alive = true;
+    const loadDomino = async () => {
+      const map = await fetchDominoFesta();
+      if (alive && map) setDominoByRoom(map);
+    };
+    void loadDomino();
+    const timer = window.setInterval(() => {
+      if (!document.hidden) void loadDomino();
+    }, 30000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
   const roomsCountRef = useRef(rooms.length);
   useEffect(() => { roomsCountRef.current = rooms.length; }, [rooms.length]);
 
@@ -431,8 +445,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // aparece na hora; sem cache, skeleton fiel. A rede reconcilia em
   // segundo plano sem apagar salas já visíveis.
   useEffect(() => {
-    const cachedPage = readRoomListCache(profile.uid, roomQuery);
-    const cached = cachedPage && cachedPage.rooms.length > 0 ? cachedPage : null;
+    const cached = readRoomListCache(profile.uid, roomQuery);
     if (cached) {
       setRooms(cached.rooms);
       setGiftTotals(cached.giftTotals);
@@ -708,7 +721,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // A página já vem filtrada/ordenada pela consulta (RPC v2 ou
   // fallback local). Aqui só a trava final de privacidade/moderação,
   // sem reordenar nem varrer busca a cada tecla.
-  const pagedVisibleRooms = rooms.filter(
+  const roomsWithDomino = dominoByRoom.size === 0 ? rooms
+    : rooms.map((r) => (dominoByRoom.has(r.code)
+      ? { ...r, domino: dominoByRoom.get(r.code) ?? null } : r));
+  const pagedVisibleRooms = roomsWithDomino.filter(
     (r) =>
       !isRoomSuspended(r) &&
       !blockedUids.has(r.hostUid ?? '') &&
@@ -717,7 +733,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   // Minha sala (inclusive privada) aparece só se casar com a consulta
   // atual — nunca polui busca/categoria/Jogos que não combinam.
   const mineMatchesQuery = (() => {
-    const mine = myRoomOnline;
+    const mine = myRoomOnline && dominoByRoom.has(myRoomOnline.code)
+      ? { ...myRoomOnline, domino: dominoByRoom.get(myRoomOnline.code) ?? null }
+      : myRoomOnline;
     if (!mine || isRoomSuspended(mine) || pagedVisibleRooms.some((r) => r.code === mine.code)) return null;
     if (partyTab === 'jogos' && filterGameCinemaRooms([mine]).length === 0) return null;
     const topic = PARTY_CATEGORIES.find((c) => c.topic === filterInterest || c.label === filterInterest)?.topic;
@@ -986,7 +1004,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               )}
             </div>
             <p className="mt-1 text-xs leading-relaxed text-faint/60">
-              Só salas com Ludo, PK ou Cinema confirmado rolando agora.
+              Só salas com Dominó, Ludo, PK ou Cinema confirmado rolando agora — e mesa de Dominó esperando gente (Falta 1).
               Toque para entrar na sala.
             </p>
             {loading && rooms.length === 0 ? (
@@ -1009,7 +1027,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   {debouncedSearch ? 'Nenhuma sala de jogo ou Cinema nesta busca' : 'Nenhum jogo ou Cinema rolando agora'}
                 </p>
                 <p className="mt-1 text-sm text-faint/60">
-                  Quando uma sala abrir Ludo, PK ou o modo Cinema, ela aparece aqui
+                  Quando uma sala abrir Dominó, Ludo, PK ou o modo Cinema, ela aparece aqui
                   enquanto estiver rolando.
                 </p>
                 <div className="festa88-top-actions mt-4 justify-center">

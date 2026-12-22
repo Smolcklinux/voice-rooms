@@ -1,4 +1,5 @@
 import type { RoomInfo } from './types';
+import { dominoCountsForFesta, dominoFestaLabel } from './dominoEngine.ts';
 
 /**
  * Aba Jogos da Festa (Gabriel, 2026-12-17): ao lado de Popularidade,
@@ -18,7 +19,7 @@ export const ROOM_LIVE_ACTIVITY_FRESH_MS = 90_000;
 export type RoomLiveActivity = NonNullable<RoomInfo['liveActivity']>;
 
 export interface RoomGameCinemaKind {
-  key: RoomLiveActivity;
+  key: RoomLiveActivity | 'domino';
   /** Selo curto do cartão: "Ludo rolando", "Cinema rolando"... */
   label: string;
   /** Sempre true: só entra atividade confirmada pelo sinal fresco. */
@@ -50,9 +51,16 @@ export function freshRoomLiveActivity(
  * vivo fresca. O tema da sala nunca substitui o sinal.
  */
 export function roomGameCinemaKind(
-  room: Pick<RoomInfo, 'participants' | 'liveActivity' | 'liveActivityAt'>,
+  room: Pick<RoomInfo, 'participants' | 'liveActivity' | 'liveActivityAt' | 'domino'>,
   now = Date.now(),
 ): RoomGameCinemaKind | null {
+  // Dominó (090): a verdade vem de domino_festa_list (mesa fresca no
+  // servidor), não do sinal 079 — rolando e lobby "Falta 1" entram.
+  // Sem a 090, room.domino é null e nada é fingido.
+  if (dominoCountsForFesta(room.domino)) {
+    const label = dominoFestaLabel(room.domino);
+    if (label) return { key: 'domino', label, live: true };
+  }
   const people = room.participants;
   if (typeof people !== 'number' || !Number.isFinite(people) || people <= 0) return null;
   const live = freshRoomLiveActivity(room, now);

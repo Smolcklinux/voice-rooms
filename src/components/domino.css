@@ -1,0 +1,250 @@
+/* Dominó Fallou — mesa 93: feltro verde-petróleo chapado, filete
+   champanhe, duplas A losango violeta × B círculo ciano (cor + letra
+   + forma + palavra, nunca só cor). Leve para o Redmi: sem blur,
+   sem sombra pesada, animação só transform/opacity e desligada com
+   prefers-reduced-motion. Alvos de toque >= 52px (enxerto B). */
+.domino-sheet {
+  background: #0b2e2a;
+  border: 1px solid rgba(232, 213, 163, 0.35);
+  border-radius: 24px;
+  color: #f4f1e8;
+  overflow: hidden;
+}
+.domino-felt {
+  background:
+    radial-gradient(120% 90% at 50% 0%, rgba(232, 213, 163, 0.08), transparent 55%),
+    #0d3b34;
+  border-top: 1px solid rgba(232, 213, 163, 0.25);
+  border-bottom: 1px solid rgba(232, 213, 163, 0.25);
+}
+.domino-team-a { --team: #a78bfa; }
+.domino-team-b { --team: #22d3ee; }
+.domino-shape {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; flex: none;
+  background: var(--team); color: #0b2e2a;
+  font-size: 11px; font-weight: 800;
+}
+.domino-team-a .domino-shape { transform: rotate(45deg); border-radius: 4px; }
+.domino-team-a .domino-shape > span { transform: rotate(-45deg); }
+.domino-team-b .domino-shape { border-radius: 999px; }
+.domino-seat {
+  border: 2px solid color-mix(in srgb, var(--team) 65%, transparent);
+  border-radius: 16px;
+  background: rgba(6, 24, 21, 0.55);
+  padding: 6px 8px;
+  min-width: 0;
+}
+.domino-seat-turn {
+  border-color: var(--team);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--team) 45%, transparent);
+}
+.domino-seat-photo { position: relative; flex: none; }
+.domino-mic {
+  position: absolute; right: -5px; bottom: -5px;
+  display: flex; align-items: center; justify-content: center;
+  width: 20px; height: 20px; border-radius: 999px;
+  background: #123f38; border: 1px solid rgba(244, 241, 232, 0.5);
+  color: #f4f1e8;
+}
+.domino-mic-off { color: #fda4af; }
+.domino-bot-seal {
+  display: inline-flex; align-items: center; min-height: 20px;
+  padding: 0 7px; border-radius: 999px;
+  background: #e8d5a3; color: #0b2e2a;
+  font-size: 10px; font-weight: 800; letter-spacing: 0.08em;
+}
+.domino-chain {
+  display: flex; gap: 4px; overflow-x: auto; padding: 10px 4px;
+  scrollbar-width: thin; -webkit-overflow-scrolling: touch;
+}
+.domino-tile {
+  flex: none; display: flex; align-items: stretch;
+  background: #f7f2df; color: #17312c; border-radius: 8px;
+  border: 1px solid #cbbd8f; overflow: hidden;
+  font-weight: 800; font-variant-numeric: tabular-nums;
+}
+.domino-tile-half {
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  min-width: 30px; padding: 4px 2px; line-height: 1;
+}
+.domino-tile-half + .domino-tile-half { border-left: 2px solid #cbbd8f; }
+.domino-tile-double { flex-direction: column; }
+.domino-tile-double .domino-tile-half + .domino-tile-half {
+  border-left: none; border-top: 2px solid #cbbd8f;
+}
+.domino-pips { display: flex; gap: 2px; margin-top: 3px; min-height: 4px; }
+.domino-pips i {
+  width: 4px; height: 4px; border-radius: 999px; background: #17312c;
+  display: block;
+}
+.domino-hand-tile {
+  min-height: 76px; min-width: 52px; flex: 1 1 0;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 2px; border-radius: 12px; padding: 6px 2px;
+  background: #f7f2df; color: #17312c; border: 2px solid #cbbd8f;
+  font-variant-numeric: tabular-nums;
+}
+.domino-hand-tile[aria-pressed="true"] {
+  border-color: #e8d5a3; outline: 3px solid rgba(232, 213, 163, 0.55);
+  transform: translateY(-4px);
+}
+.domino-hand-tile:disabled { opacity: 0.55; }
+.domino-plays { color: #166534; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; }
+.domino-noplays { color: #9f1239; font-size: 10px; font-weight: 800; letter-spacing: 0.04em; }
+.domino-btn {
+  min-height: 52px; border-radius: 999px; padding: 10px 18px;
+  font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+}
+.domino-btn:active { transform: scale(0.97); }
+.domino-btn:disabled { opacity: 0.5; }
+.domino-btn-main { background: #e8d5a3; color: #0b2e2a; }
+.domino-btn-ghost {
+  background: rgba(244, 241, 232, 0.1); color: #f4f1e8;
+  border: 1px solid rgba(244, 241, 232, 0.35);
+}
+.domino-end-pill {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 32px;
+  padding: 4px 12px; border-radius: 999px; white-space: nowrap;
+  background: rgba(232, 213, 163, 0.16); border: 1px solid rgba(232, 213, 163, 0.55);
+  color: #f4f1e8; font-size: 12px; font-weight: 800; letter-spacing: 0.03em;
+}
+.domino-end-open { background: rgba(232, 213, 163, 0.32); }
+.domino-score-bar {
+  height: 8px; border-radius: 999px; overflow: hidden;
+  background: rgba(244, 241, 232, 0.18);
+}
+.domino-score-fill { height: 100%; background: var(--team); border-radius: 999px; }
+.domino-sheet button:focus-visible,
+.domino-sheet [tabindex]:focus-visible {
+  outline: 3px solid #e8d5a3; outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .domino-sheet *, .domino-sheet *::before, .domino-sheet *::after {
+    animation: none !important; transition: none !important;
+  }
+  .domino-hand-tile[aria-pressed="true"] { transform: none; }
+}
+
+/* Enxerto visual B sobre o cliente C: serpente, PRÓXIMO, plateia. */
+.domino-chain-serpent { display: flex; flex-direction: column; gap: 6px; padding: 10px 2px; }
+.domino-chain-row { display: flex; gap: 6px; }
+.domino-chain-row-reverse { flex-direction: row-reverse; }
+.domino-chain-tile {
+  flex: 1 1 0; min-width: 0; height: 44px;
+  align-items: center; justify-content: center; gap: 2px;
+  font-size: 19px;
+}
+.domino-chain-half { width: 42%; text-align: center; }
+.domino-chain-divider { width: 2px; height: 24px; background: rgba(23, 49, 44, 0.3); flex: none; }
+.domino-chain-filler { flex: 1 1 0; min-width: 0; }
+.domino-tile-opening { box-shadow: 0 0 0 2px #e8d5a3; }
+.domino-tile-end-cima { box-shadow: 0 0 0 2px #22d3ee; }
+.domino-tile-end-baixo { box-shadow: 0 0 0 2px #a78bfa; }
+.domino-seat-next { outline: 2px dashed rgba(103, 232, 249, 0.85); outline-offset: 3px; }
+.domino-next-badge {
+  display: inline-flex; margin-top: 2px; padding: 1px 8px;
+  border-radius: 999px; background: #06b6d4; color: #04222b;
+  font-size: 10px; font-weight: 900; letter-spacing: 0.06em;
+}
+.domino-audience-pill {
+  display: inline-flex; align-items: center; min-height: 28px;
+  padding: 2px 10px; border-radius: 999px;
+  background: rgba(232, 213, 163, 0.16);
+  border: 1px solid rgba(232, 213, 163, 0.55);
+  font-size: 11px; font-weight: 800;
+}
+.domino-finished {
+  border: 1px solid rgba(232, 213, 163, 0.5);
+  border-radius: 16px; padding: 12px; margin-bottom: 8px;
+  background: rgba(6, 24, 21, 0.55);
+}
+
+/* Fluxo Gabriel (2026-12-22): banner/acessos em cima, jogadores
+   nas cadeirinhas embaixo (nunca barra de jogadores em cima),
+   duplas claras, contagem 3 s, presença e chat da sala. */
+.domino-banner {
+  padding: 12px 16px 10px;
+  background:
+    radial-gradient(130% 160% at 0% 0%, rgba(167, 139, 250, 0.28), transparent 55%),
+    radial-gradient(130% 160% at 100% 0%, rgba(34, 211, 238, 0.24), transparent 55%),
+    #0d3b34;
+  border-bottom: 1px solid rgba(232, 213, 163, 0.35);
+}
+.domino-voice-dot {
+  width: 8px; height: 8px; border-radius: 999px; background: #4ade80; flex: none;
+}
+.domino-access-btn {
+  min-width: 44px; min-height: 44px; padding: 6px 10px;
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  border-radius: 999px; background: rgba(244, 241, 232, 0.12);
+  border: 1px solid rgba(244, 241, 232, 0.35); color: #f4f1e8;
+  font-size: 13px; font-weight: 800;
+}
+.domino-access-btn:active { transform: scale(0.95); }
+.domino-access-muted { color: #fda4af; }
+.domino-access-emoji { font-size: 19px; padding: 4px 8px; }
+.domino-pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.domino-pair {
+  border: 2px solid color-mix(in srgb, var(--team) 60%, transparent);
+  border-radius: 18px; padding: 10px 8px;
+  background: rgba(6, 24, 21, 0.45);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.domino-pair-title {
+  display: flex; align-items: center; justify-content: center; gap: 7px;
+  font-size: 13px; font-weight: 900; letter-spacing: 0.02em;
+}
+.domino-chair {
+  min-height: 118px; width: 100%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 3px; padding: 10px 6px; text-align: center;
+  border-radius: 16px; background: rgba(244, 241, 232, 0.07);
+  border: 1.5px solid color-mix(in srgb, var(--team) 55%, transparent);
+  color: #f4f1e8;
+}
+button.domino-chair:active { transform: scale(0.97); }
+.domino-chair-vacant { border-style: dashed; background: rgba(244, 241, 232, 0.03); }
+.domino-chair-reserved { border-style: dotted; }
+.domino-chair-head { position: relative; display: inline-flex; }
+.domino-chair-head-empty {
+  width: 52px; height: 52px; border-radius: 999px;
+  border: 2px dashed rgba(244, 241, 232, 0.45);
+  background: radial-gradient(circle at 50% 38%, rgba(244,241,232,0.22) 0 26%, transparent 27%),
+    radial-gradient(ellipse 62% 34% at 50% 88%, rgba(244,241,232,0.18) 0 60%, transparent 61%);
+}
+.domino-chair-name { font-size: 14px; font-weight: 800; line-height: 1.15; max-width: 100%; overflow-wrap: anywhere; }
+.domino-chair-state { font-size: 11px; font-weight: 700; opacity: 0.9; line-height: 1.2; }
+.domino-presence-jogando { color: #86efac; opacity: 1; }
+.domino-presence-querendo { color: #e8d5a3; opacity: 1; }
+.domino-presence {
+  margin-top: 12px; padding: 10px 12px; border-radius: 14px;
+  background: rgba(244, 241, 232, 0.06); font-size: 12.5px; line-height: 1.55;
+}
+.domino-countdown {
+  margin-top: 12px; padding: 12px; border-radius: 18px; text-align: center;
+  background: rgba(232, 213, 163, 0.14); border: 1.5px solid rgba(232, 213, 163, 0.65);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.domino-countdown-number {
+  font-size: 56px; font-weight: 900; line-height: 1; color: #e8d5a3;
+  font-variant-numeric: tabular-nums;
+}
+.domino-spectator {
+  margin: 10px 16px 2px; padding: 10px 12px; border-radius: 14px;
+  background: rgba(244, 241, 232, 0.08); font-size: 12.5px; line-height: 1.45;
+  display: flex; align-items: center; gap: 10px;
+}
+.domino-spectator .domino-btn { flex: none; min-height: 44px; }
+.domino-room-chat {
+  margin-top: 12px; padding: 10px 12px; border-radius: 14px;
+  background: rgba(6, 24, 21, 0.55); border: 1px solid rgba(244, 241, 232, 0.16);
+}
+.domino-room-chat-line { font-size: 12.5px; line-height: 1.45; overflow-wrap: anywhere; }
+.domino-room-chat-input {
+  flex: 1; min-width: 0; min-height: 48px; border-radius: 999px; padding: 10px 14px;
+  background: rgba(244, 241, 232, 0.1); border: 1px solid rgba(244, 241, 232, 0.3);
+  color: #f4f1e8; font-size: 14px;
+}
+.domino-room-chat-input::placeholder { color: rgba(244, 241, 232, 0.6); }
+.domino-room-chat-send { min-height: 48px; }

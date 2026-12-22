@@ -82,6 +82,9 @@ export interface RoomInfo {
   /** Atividade ao vivo reportada pela sala (migração 079): só vale
    * com carimbo fresco — ver lib/festaGames.ts. */
   liveActivity?: 'ludo' | 'cinema' | 'pk' | null;
+  /** Dominó da sala (090, domino_festa_list): rolando ou Falta 1.
+   * Só contagem; sem nome de jogador e sem mão. */
+  domino?: import('./dominoEngine').DominoFestaInfo | null;
   liveActivityAt?: number;
   /** Sala protegida por senha de 4 dígitos do dono (migração 057).
    * Só a bandeira viaja — a senha/hash nunca sai do servidor. */
@@ -315,6 +318,9 @@ export type RoomCustomMessage =
   | { kind: 'ludo-move'; uid: string; token: number }
   | { kind: 'ludo-quit'; uid: string }
   | { kind: 'ludo-close' }
+  /** Dominó: ping SEM dado da mesa (mão nunca viaja pelo fio); só
+   * avisa para reler o estado redigido do servidor (090). */
+  | { kind: 'domino-ping'; event: 'start' | 'hand_end' | 'action' }
   | { kind: 'lucky-bag'; id: string; fromUid: string; fromName: string; total: number; parts: number; shares?: number[]; expiresAt?: number }
   | { kind: 'lucky-grab'; bagId: string; uid: string; name: string }
   | { kind: 'lucky-result'; bagId: string; uid: string; amount: number; shareIndex?: number }

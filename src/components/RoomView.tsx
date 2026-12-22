@@ -109,6 +109,7 @@ import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
 import { KebabButton, KebabMenu } from './KebabMenu';
 import { roomKebabVisibility } from '../lib/kebabMenu';
+import RoomDomino from './RoomDomino';
 import RoomLudo, { LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRoll, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState } from './RoomLudo';
 import { maybeRecordLudoFinished } from '../lib/ludoTask';
 import { ShopPanel } from './EuPanels';
@@ -622,6 +623,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [showInfo, setShowInfo] = useState(false);
   const [showEdit, setShowEdit] = useState(false);
   const [showGames, setShowGames] = useState(false);
+  // Dominó em duplas (090): folha sobre a sala real; ping pelo fio só
+  // manda reler o estado redigido do servidor (nenhum dado da mesa).
+  const [showDomino, setShowDomino] = useState(false);
+  // Bolinha do Dominó embaixo: quem não joga fica na sala normal e
+  // só assiste se tocar nela (sem ocupar cadeira, sem ver mãos).
+  const [dominoLive, setDominoLive] = useState(false);
+  const [dominoPingSignal, setDominoPingSignal] = useState(0);
+  const dominoPingAtRef = useRef(0);
+  const dominoToastAtRef = useRef(0);
+  const showDominoRef = useRef(false);
+  showDominoRef.current = showDomino;
   // Card de jogos da sala (botão Jogos da barra de baixo): lista os jogos.
   const [showGamesCard, setShowGamesCard] = useState(false);
   // Kebab (3 pontinhos) no topo: menu único da sala — unifica a antiga
@@ -1413,7 +1425,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           adminUids: roomAdminsRef.current,
           adminsKnown: true,
         })) return;
-        if (msg.kind === 'seat-count') {
+        if (msg.kind === 'domino-ping') {
+          const nowPing = Date.now();
+          if (nowPing - dominoPingAtRef.current > 800) {
+            dominoPingAtRef.current = nowPing;
+            setDominoPingSignal((n) => n + 1);
+          }
+          if (msg.event === 'start') setDominoLive(true);
+          if (msg.event === 'start' && !showDominoRef.current
+            && nowPing - dominoToastAtRef.current > 30000) {
+            dominoToastAtRef.current = nowPing;
+            showToast('O Dominó começou na sala — toque na bolinha do Dominó embaixo para assistir.', { kind: 'info' });
+          }
+        } else if (msg.kind === 'seat-count') {
           if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
         } else if (msg.kind === 'ludo-state') {
           // Autoridade do Ludo (lote 3): partida nova só do dono/UID 1;
@@ -3473,10 +3497,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     else showToast('Suba no palco para falar — toque numa cadeira vazia.', { kind: 'warning' });
   };
 
-  const sendChat = () => {
-    const text = chatText.trim();
+  const sendChat = () => sendChatText(chatText);
+  // Mesmo envio do chat da sala, reutilizado dentro do Dominó
+  // (chat durante o jogo, sem sair da mesa).
+  const sendChatText = (raw: string) => {
+    const text = raw.trim();
     if (!text) return;
-    setChatText('');
+    setChatText((cur) => (cur.trim() === text ? '' : cur));
     if (room.dbId && db.isSupabaseConfigured()) {
       // Corrida na entrada (B7): sala que existe no banco manda pela
       // nuvem desde o primeiro toque, mesmo com o histórico ainda
@@ -6143,6 +6170,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </span>
                 <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Jogar</span>
               </button>
+              <button
+                onClick={() => {
+                  setShowGamesCard(false);
+                  setShowDomino(true);
+                }}
+                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+              >
+                <Icon name="dice" size={22} className="text-mist" />
+                <span className="flex-1">
+                  <span className="block text-sm font-medium text-paper">Dominó em duplas</span>
+                  <span className="block text-xs text-faint/70">Dono da sala abre e escolhe a meta. Sem aposta; bots completam com 2+ humanos.</span>
+                </span>
+                <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Abrir mesa</span>
+              </button>
             </div>
           </div>
         </div>
@@ -6243,6 +6284,63 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             />
           </div>
         </div>
+      )}
+
+      {/* Dominó em duplas (090): folha sobre a sala real — barra da
+          sala e barra original continuam; fechar não encerra a
+          partida (servidor guarda a mesa e o bot segura a cadeira). */}
+      {showDomino && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center p-3">
+          <div className="pointer-events-auto max-h-[76vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px]">
+            <RoomDomino
+              roomCode={room.code}
+              myUid={profile.uid}
+              isRoomOwnerHint={room.hostUid ? room.hostUid === profile.uid : isHost}
+              peers={peers.map((x) => ({
+                uid: x.meta.uid,
+                name: x.meta.name,
+                avatarUrl: x.meta.avatarUrl,
+                color: x.meta.color,
+                frame: x.meta.frame,
+                micOn: x.meta.uid === profile.uid ? micOn : x.meta.micOn,
+                onStage: x.meta.onStage,
+              }))}
+              pingSignal={dominoPingSignal}
+              onClose={() => setShowDomino(false)}
+              onPing={(event) => engineRef.current?.sendCustom({ kind: 'domino-ping', event })}
+              myMicOn={micOn}
+              onToggleMic={toggleMic}
+              onReaction={sendReaction}
+              roomChat={chat.filter((m) => !m.system && m.text)
+                .map((m) => ({ id: m.id, from: m.from, text: m.text }))}
+              onSendRoomChat={sendChatText}
+              onLiveChange={setDominoLive}
+            />
+          </div>
+        </div>
+      )}
+
+
+
+      {/* Bolinha do Dominó embaixo (Gabriel): só os 4 jogadores mudam
+          para a tela do jogo; os outros ficam na sala normal e, se
+          quiserem, tocam na bolinha para assistir sem ocupar cadeira
+          e sem ver mão alheia. */}
+      {dominoLive && !showDomino && (
+        <button
+          type="button"
+          onClick={() => setShowDomino(true)}
+          aria-label="Dominó acontecendo na sala — tocar para assistir ao jogo sem ocupar cadeira"
+          className="fixed bottom-28 right-4 z-40 flex h-16 w-16 animate-pop-in flex-col items-center justify-center rounded-full bg-[#0d3b34] text-[#f4f1e8] shadow-xl ring-2 ring-[#e8d5a3] active:scale-95"
+        >
+          <span aria-hidden="true" className="grid grid-cols-2 gap-[3px]">
+            {[0, 1, 2, 3].map((i) => (
+              <span key={i} className="h-[7px] w-[7px] rounded-full bg-[#e8d5a3]" />
+            ))}
+          </span>
+          <span className="mt-1 text-[10px] font-extrabold leading-none">Dominó</span>
+          <span className="absolute right-1 top-1 h-2.5 w-2.5 animate-pulse rounded-full bg-green-400" aria-hidden="true" />
+        </button>
       )}
 
       {/* PK completo: capitães, duração, punição e momento de sorte */}

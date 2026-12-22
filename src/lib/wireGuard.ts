@@ -633,6 +633,12 @@ export function sanitizeCustomMessage(
       } catch { return null; }
       return { kind: 'ludo-state', state: m.state };
     }
+    case 'domino-ping': {
+      // Ping sem dado: qualquer campo extra é descartado; o estado
+      // de verdade é relido do servidor (redigido por pessoa).
+      const event = m.event === 'start' || m.event === 'hand_end' ? m.event : 'action';
+      return { kind: 'domino-ping', event };
+    }
     case 'ludo-roll':
       return { kind: 'ludo-roll', uid: senderUid };
     case 'ludo-move': {
