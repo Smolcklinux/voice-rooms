@@ -3,7 +3,7 @@
 // SEM coins/diamonds (saldo local; 091 sem economia) e COM
 // provider/vibe/tags/equipped_bubble/display_tag/last_seen_at/
 // photo_removed_at/panel_revoked_by/reason (colunas legítimas que
-// NÃO abortam a 090); SEM wallets/gold_claims/wallet_ledger/
+// NÃO abortam a 090); SEM wallets/wallet_ledger/
 // economy_* nem falou_wallet_* (nenhuma carteira sintética).
 // Aplica de verdade, nesta ordem: 091 real -> 092 real -> 090,
 // e exercita RPCs, redação de mão, sala banida, UID 1 impostor,
@@ -446,6 +446,19 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
             'room_daily', 'SALA1', 290, 100),
            (100001, (now() at time zone 'America/Sao_Paulo')::date,
             'checkin', '', 300, 80);` });
+  {
+    const f = await db.query(`select
+      (select string_agg(column_name, ',' order by ordinal_position)
+         from information_schema.columns
+        where table_schema='public' and table_name='gold_claims') as cols,
+      (select relrowsecurity from pg_class
+        where oid='public.gold_claims'::regclass) as rls,
+      (select count(*)::int from pg_policies
+        where schemaname='public' and tablename='gold_claims') as policies`);
+    ok('gold_claims formato real produção uid,claim_day,source,ref,amount,requested,created_at RLS policies0',
+      f.rows[0].cols === 'uid,claim_day,source,ref,amount,requested,created_at'
+      && f.rows[0].rls === true && f.rows[0].policies === 0);
+  }
   try { await db.exec(fingerprint); ok('fingerprint com gold_claims executa', true); }
   catch (e) { ok('fingerprint com gold_claims: ' + e.message, false); }
   await db.exec(sql090);
@@ -512,6 +525,23 @@ await variante('coins presente aborta nomeando profiles.coins',
 await variante('gold_claims formato errado aborta nomeando',
   { extra: 'create table public.gold_claims (uid bigint primary key);' },
   'gold_claims');
+await variante('gold_claims user_id/day_key aborta nomeando',
+  { extra: `create table public.gold_claims (
+      user_id bigint not null, day_key date not null,
+      source text not null, ref text not null default '',
+      amount bigint not null, requested bigint not null,
+      created_at timestamptz not null default now(),
+      primary key (user_id, day_key, source, ref));
+    alter table public.gold_claims enable row level security;` },
+  'gold_claims');
+await variante('gold_claims sem RLS aborta nomeando',
+  { extra: `create table public.gold_claims (
+      uid bigint not null, claim_day date not null,
+      source text not null, ref text not null default '',
+      amount bigint not null, requested bigint not null,
+      created_at timestamptz not null default now(),
+      primary key (uid, claim_day, source, ref));` },
+  'gold_claims sem RLS');
 await variante('diamonds presente aborta nomeando profiles.diamonds',
   { extra: 'alter table public.profiles add column diamonds integer;' },
   'profiles.diamonds');

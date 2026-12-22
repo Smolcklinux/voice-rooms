@@ -182,10 +182,12 @@ begin
   if v_extra is not null then
     raise exception '090 aborta: carteira/economia presente (%); reconciliar o ouro antes.', v_extra;
   end if;
-  -- gold_claims pré-existente só no formato exato 055/094:
-  -- colunas/tipos/not-null e PK (uid,claim_day,source,ref).
-  -- Policy/trigger desconhecido aborta; grants são fechados
-  -- adiante (revoke), não abortam.
+  -- gold_claims pré-existente só no formato REAL de produção:
+  -- uid,claim_day,source,ref,amount,requested,created_at nesta
+  -- ordem (NÃO user_id/day_key), tipos/not-null, PK
+  -- (uid,claim_day,source,ref), RLS=true e policies=0.
+  -- Trigger desconhecido aborta; grants são fechados adiante
+  -- (revoke), não abortam.
   if to_regclass('public.gold_claims') is not null then
     select string_agg(need.col || ':' || need.typ, ', '
                       order by need.col)
@@ -226,13 +228,27 @@ begin
              = 'uid,claim_day,source,ref') then
       raise exception '090 aborta: gold_claims sem a PK (uid,claim_day,source,ref).';
     end if;
+    if (select string_agg(c.column_name, ',' order by c.ordinal_position)
+          from information_schema.columns c
+         where c.table_schema = 'public'
+           and c.table_name = 'gold_claims')
+       <> 'uid,claim_day,source,ref,amount,requested,created_at' then
+      raise exception '090 aborta: gold_claims fora da ordem real uid,claim_day,source,ref,amount,requested,created_at.';
+    end if;
+    if not exists (select 1 from pg_class t
+                     join pg_namespace n on n.oid = t.relnamespace
+                    where n.nspname = 'public'
+                      and t.relname = 'gold_claims'
+                      and t.relrowsecurity) then
+      raise exception '090 aborta: gold_claims sem RLS (produção é RLS=true, policies=0).';
+    end if;
     if exists (select 1 from pg_policies
                 where schemaname = 'public'
                   and tablename = 'gold_claims')
        or exists (select 1 from pg_trigger
                    where tgrelid = 'public.gold_claims'::regclass
                      and not tgisinternal) then
-      raise exception '090 aborta: gold_claims com policy/trigger desconhecido.';
+      raise exception '090 aborta: gold_claims com policy/trigger desconhecido (produção policies=0).';
     end if;
   end if;
   select string_agg(sig, ', ' order by sig) into v_extra

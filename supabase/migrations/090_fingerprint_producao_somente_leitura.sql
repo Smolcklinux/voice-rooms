@@ -24,9 +24,11 @@
 --     economy_ledger, falou_wallet_*, falou_today_sp e qualquer
 --     objeto domino_*.
 --   * gold_claims PODE estar presente sozinha (surgiu em produção
---     2026-12-22) SOMENTE no formato exato 055/094 abaixo; a 090
---     coexiste, fecha grants e espelha source='domino'. Ausente
---     também é ok (a 090 cria no mesmo formato).
+--     2026-12-22) SOMENTE no formato REAL de produção, nesta ordem:
+--     uid,claim_day,source,ref,amount,requested,created_at
+--     (NÃO user_id/day_key), RLS=true e policies=0; a 090 coexiste,
+--     fecha grants e espelha source='domino'. Ausente também é ok
+--     (a 090 cria no mesmo formato).
 --   * UID 1 único, sem UID 0, sala do UID 1 não banida.
 
 begin transaction read only;
@@ -64,6 +66,15 @@ select
        and (select count(*) from information_schema.columns c
              where c.table_schema='public'
                and c.table_name='gold_claims') = 7
+       and (select string_agg(c.column_name,',' order by c.ordinal_position)
+              from information_schema.columns c
+             where c.table_schema='public'
+               and c.table_name='gold_claims')
+           = 'uid,claim_day,source,ref,amount,requested,created_at'
+       and exists (select 1 from pg_class t
+                     join pg_namespace n on n.oid=t.relnamespace
+                    where n.nspname='public' and t.relname='gold_claims'
+                      and t.relrowsecurity)
        and exists (select 1 from pg_index i
                      join pg_class t on t.oid=i.indrelid
                      join pg_namespace n on n.oid=t.relnamespace
@@ -83,6 +94,14 @@ select
                         where tgrelid=to_regclass('public.gold_claims')
                           and not tgisinternal)))
     as gold_claims_formato_ok,
+  (to_regclass('public.gold_claims') is null
+   or exists (select 1 from pg_class t
+                join pg_namespace n on n.oid=t.relnamespace
+               where n.nspname='public' and t.relname='gold_claims'
+                 and t.relrowsecurity)) as gold_claims_rls_ok,
+  (select count(*) from pg_policies
+    where schemaname='public' and tablename='gold_claims') = 0
+    as gold_claims_policies_0_ok,
   to_regclass('public.wallet_ledger') is null as sem_wallet_ledger_ok,
   to_regclass('public.economy_wallets') is null as sem_economy_wallets_ok,
   to_regclass('public.economy_ledger') is null as sem_economy_ledger_ok,
