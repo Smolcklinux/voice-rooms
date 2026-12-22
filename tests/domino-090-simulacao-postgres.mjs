@@ -5,6 +5,8 @@
 // photo_removed_at/panel_revoked_by/reason (colunas legítimas que
 // NÃO abortam a 090); SEM wallets/wallet_ledger/
 // economy_* nem falou_wallet_* (nenhuma carteira sintética).
+// falou_today_sp() da 055 EXISTE em produção e coexiste na
+// assinatura exata; forma divergente aborta nomeando.
 // Aplica de verdade, nesta ordem: 091 real -> 092 real -> 090,
 // e exercita RPCs, redação de mão, sala banida, UID 1 impostor,
 // ouro REGISTRADO pendente (teto 40/dia + idempotência), variantes
@@ -432,6 +434,12 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
 // ---------- gold_claims pré-existente (produção 2026-12-22) ----------
 {
   const db = await novaDb({ extra: `
+    create function public.falou_today_sp() returns date
+    language sql stable as $$
+      select (now() at time zone 'America/Sao_Paulo')::date;
+    $$;
+    revoke all on function public.falou_today_sp()
+      from public, anon, authenticated;
     create table public.gold_claims (
       uid bigint not null, claim_day date not null,
       source text not null, ref text not null default '',
@@ -462,7 +470,15 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
   try { await db.exec(fingerprint); ok('fingerprint com gold_claims executa', true); }
   catch (e) { ok('fingerprint com gold_claims: ' + e.message, false); }
   await db.exec(sql090);
-  ok('090 coexiste com gold_claims pré-existente (não aborta)', true);
+  ok('090 coexiste com gold_claims + falou_today_sp 055 (não aborta)', true);
+  {
+    const h = await db.query(`select
+      public.falou_today_sp() = (now() at time zone 'America/Sao_Paulo')::date as dia_ok,
+      pg_get_function_identity_arguments(
+        'public.falou_today_sp()'::regprocedure) as args`);
+    ok('falou_today_sp preservado () returns date America/Sao_Paulo',
+      h.rows[0].dia_ok === true && h.rows[0].args === '');
+  }
   let r = await db.query(`select
     has_table_privilege('authenticated','public.gold_claims','select') as sel,
     has_table_privilege('authenticated','public.gold_claims','insert') as ins`);
@@ -542,6 +558,23 @@ await variante('gold_claims sem RLS aborta nomeando',
       created_at timestamptz not null default now(),
       primary key (uid, claim_day, source, ref));` },
   'gold_claims sem RLS');
+await variante('falou_today_sp corpo divergente aborta nomeando',
+  { extra: `create function public.falou_today_sp() returns date
+      language sql stable as $$ select current_date; $$;` },
+  'falou_today_sp em assinatura desconhecida');
+await variante('falou_today_sp retorno divergente aborta nomeando',
+  { extra: `create function public.falou_today_sp() returns text
+      language sql stable as $$
+        select ((now() at time zone 'America/Sao_Paulo')::date)::text; $$;` },
+  'falou_today_sp em assinatura desconhecida');
+await variante('falou_today_sp overload aborta nomeando',
+  { extra: `create function public.falou_today_sp() returns date
+      language sql stable as $$
+        select (now() at time zone 'America/Sao_Paulo')::date; $$;
+    create function public.falou_today_sp(text) returns date
+      language sql stable as $$
+        select (now() at time zone 'America/Sao_Paulo')::date; $$;` },
+  'falou_today_sp em assinatura desconhecida');
 await variante('diamonds presente aborta nomeando profiles.diamonds',
   { extra: 'alter table public.profiles add column diamonds integer;' },
   'profiles.diamonds');

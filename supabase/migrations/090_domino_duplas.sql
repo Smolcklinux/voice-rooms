@@ -23,7 +23,11 @@
 --     aplicada é a variante sem economia e o saldo real é LOCAL
 --     no aparelho). NÃO existem wallets, economy_wallets/
 --     economy_ledger nem falou_wallet_* (carteira 054/094 não
---     aplicada). gold_claims PODE existir sozinha (surgiu em
+--     aplicada). falou_today_sp() PODE existir (helper 055, sem
+--     carteira): coexiste SOMENTE na assinatura exata validada
+--     abaixo — () returns date, sql stable, sem security definer,
+--     corpo now() at time zone 'America/Sao_Paulo'::date; qualquer
+--     outra forma/overload aborta nomeando. gold_claims PODE existir sozinha (surgiu em
 --     produção 2026-12-22 durante a janela; formato 055/094):
 --     a 090 coexiste com ela — valida o formato exato, fecha
 --     grants/policies e espelha cada crédito nela
@@ -254,11 +258,36 @@ begin
   select string_agg(sig, ', ' order by sig) into v_extra
     from unnest(array[
       'public.falou_wallet_apply(bigint,text,bigint,text,text,text)',
-      'public.falou_wallet_ensure(bigint)',
-      'public.falou_today_sp()']) as sig
+      'public.falou_wallet_ensure(bigint)']) as sig
    where to_regprocedure(sig) is not null;
   if v_extra is not null then
     raise exception '090 aborta: helper de carteira presente (%); reconciliar o ouro antes.', v_extra;
+  end if;
+  -- falou_today_sp EXISTE em produção (helper 055 do gold_claims,
+  -- sem carteira): coexiste só na assinatura exata. Ausente também
+  -- é ok (090 calcula o dia inline). Overload, retorno, linguagem,
+  -- volatilidade, security definer ou corpo divergentes abortam.
+  if exists (select 1 from pg_proc p
+               join pg_namespace n on n.oid = p.pronamespace
+              where n.nspname = 'public'
+                and p.proname = 'falou_today_sp')
+     and not exists (
+       select 1 from pg_proc p
+         join pg_namespace n on n.oid = p.pronamespace
+         join pg_language l on l.oid = p.prolang
+        where n.nspname = 'public' and p.proname = 'falou_today_sp'
+          and (select count(*) from pg_proc p2
+                 join pg_namespace n2 on n2.oid = p2.pronamespace
+                where n2.nspname = 'public'
+                  and p2.proname = 'falou_today_sp') = 1
+          and pg_get_function_identity_arguments(p.oid) = ''
+          and p.prorettype = 'date'::regtype
+          and l.lanname = 'sql' and p.provolatile = 's'
+          and not p.prosecdef
+          and regexp_replace(lower(p.prosrc), '[[:space:]]+', '', 'g')
+              in ('select(now()attimezone''america/sao_paulo'')::date;',
+                  'select(now()attimezone''america/sao_paulo'')::date')) then
+    raise exception '090 aborta: falou_today_sp em assinatura desconhecida (esperado () returns date, sql stable, corpo America/Sao_Paulo).';
   end if;
 
   -- Helpers de identidade pós-087 + RPCs 091/092 (ordem provada).

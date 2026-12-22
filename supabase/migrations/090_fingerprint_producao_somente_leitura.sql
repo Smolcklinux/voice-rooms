@@ -21,8 +21,11 @@
 --     feedback_messages, feedback_whatsapp_config, retired_uids +
 --     RPCs do painel) e 092 (moment_reactions + RPCs de reação).
 --   * AUSENTES: wallets, wallet_ledger, economy_wallets,
---     economy_ledger, falou_wallet_*, falou_today_sp e qualquer
---     objeto domino_*.
+--     economy_ledger, falou_wallet_* e qualquer objeto domino_*.
+--   * falou_today_sp PODE existir (helper 055): só na assinatura
+--     exata () returns date, sql stable, sem security definer,
+--     corpo now() at time zone 'America/Sao_Paulo'::date
+--     (falou_today_sp_assinatura_ok; presente é só info).
 --   * gold_claims PODE estar presente sozinha (surgiu em produção
 --     2026-12-22) SOMENTE no formato REAL de produção, nesta ordem:
 --     uid,claim_day,source,ref,amount,requested,created_at
@@ -106,6 +109,29 @@ select
   to_regclass('public.economy_wallets') is null as sem_economy_wallets_ok,
   to_regclass('public.economy_ledger') is null as sem_economy_ledger_ok,
   to_regprocedure('public.falou_wallet_apply(bigint,text,bigint,text,text,text)') is null as sem_wallet_apply_ok,
+  to_regprocedure('public.falou_wallet_ensure(bigint)') is null as sem_wallet_ensure_ok,
+  exists (select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+           where n.nspname='public' and p.proname='falou_today_sp')
+    as falou_today_sp_presente_info,
+  (not exists (select 1 from pg_proc p
+                 join pg_namespace n on n.oid=p.pronamespace
+                where n.nspname='public' and p.proname='falou_today_sp')
+   or exists (select 1 from pg_proc p
+                join pg_namespace n on n.oid=p.pronamespace
+                join pg_language l on l.oid=p.prolang
+               where n.nspname='public' and p.proname='falou_today_sp'
+                 and (select count(*) from pg_proc p2
+                        join pg_namespace n2 on n2.oid=p2.pronamespace
+                       where n2.nspname='public'
+                         and p2.proname='falou_today_sp') = 1
+                 and pg_get_function_identity_arguments(p.oid) = ''
+                 and p.prorettype = 'date'::regtype
+                 and l.lanname = 'sql' and p.provolatile = 's'
+                 and not p.prosecdef
+                 and regexp_replace(lower(p.prosrc), '[[:space:]]+', '', 'g')
+                     in ('select(now()attimezone''america/sao_paulo'')::date;',
+                         'select(now()attimezone''america/sao_paulo'')::date')))
+    as falou_today_sp_assinatura_ok,
   to_regclass('public.domino_matches') is null as domino_ainda_nao_aplicado,
   not exists (select 1 from information_schema.columns
     where table_schema='public' and table_name='profiles'
