@@ -261,7 +261,7 @@ class FallouVoiceSdk implements VoiceSdk {
         // "sessão expirou" e a pessoa relogava em loop sem mudar
         // nada (sala Admin/Lago pós-087, 2026-12-19). Nenhuma
         // destas cai para o PeerJS.
-        if (reason === 'invalid') {
+        if (reason === 'room-not-found') {
           this.opts.cb.onError(
             'Não consegui ligar a voz: esta sala não foi encontrada no servidor. Saia e entre de novo pela lista de salas.',
           );
@@ -273,13 +273,13 @@ class FallouVoiceSdk implements VoiceSdk {
           );
           return 'auth-error';
         }
-        if (reason === 'incomplete') {
+        if (reason === 'registration-incomplete') {
           this.opts.cb.onError(
             'Complete seu cadastro para entrar nas salas de voz.',
           );
           return 'auth-error';
         }
-        if (reason === 'unauthorized') {
+        if (reason === 'session-invalid' || reason === 'session-required' || reason === 'uid-mismatch' || reason === 'email-mismatch') {
           this.opts.cb.onError(
             'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
           );
