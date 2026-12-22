@@ -58,6 +58,103 @@ function saveReportsLocal(list: Report[]): void {
   store.setJson(KEYS.reports, list);
 }
 
+const DECIDED_REPORTS_KEY = `${KEYS.reports}.decided.v1`;
+
+interface DecidedReportMark {
+  id: string;
+  status: Exclude<ReportStatus, 'pendente'>;
+  at: number;
+}
+
+function loadDecidedReportMarks(): DecidedReportMark[] {
+  const list = store.getJson<DecidedReportMark[]>(DECIDED_REPORTS_KEY, []);
+  return Array.isArray(list)
+    ? list.filter((m) => m && typeof m.id === 'string'
+      && (m.status === 'analisada' || m.status === 'dispensada'))
+    : [];
+}
+
+/** IDs já decididos neste aparelho: reload/realtime atrasado não ressuscita. */
+export function loadDecidedReportIds(): Set<string> {
+  return new Set(loadDecidedReportMarks().map((m) => m.id));
+}
+
+function sameReportContent(a: Report, b: Report): boolean {
+  return a.reporterUid === b.reporterUid
+    && a.targetUid === b.targetUid
+    && a.targetType === b.targetType
+    && a.reason === b.reason
+    && a.details.trim() === b.details.trim()
+    && Math.abs(a.at - b.at) <= 24 * 60 * 60 * 1000;
+}
+
+/**
+ * Fila = só pendentes. A nuvem manda no status; cópia local antiga,
+ * duplicata local da mesma denúncia já decidida na nuvem e ID com
+ * marca de decisão neste aparelho nunca voltam para a fila/badge.
+ */
+export function mergePendingReports(
+  local: Report[],
+  cloud: Report[] | null,
+  decidedIds: ReadonlySet<string> = loadDecidedReportIds(),
+): Report[] {
+  const cloudList = cloud ?? [];
+  const decidedCloud = cloudList.filter((r) => r.status !== 'pendente');
+  const map = new Map<string, Report>();
+  for (const r of local) {
+    if (r.status !== 'pendente' || decidedIds.has(r.id)) continue;
+    if (decidedCloud.some((c) => sameReportContent(r, c))) continue;
+    map.set(r.id, r);
+  }
+  for (const r of cloudList) {
+    if (r.status !== 'pendente' || decidedIds.has(r.id)) {
+      map.delete(r.id);
+      continue;
+    }
+    map.set(r.id, r);
+  }
+  return [...map.values()].sort((a, b) => b.at - a.at);
+}
+
+/** Mescla com histórico, mas sem ressuscitar denúncia decidida aqui. */
+export function mergeReportsWithoutDecided(
+  local: Report[],
+  cloud: Report[] | null,
+  decidedIds: ReadonlySet<string> = loadDecidedReportIds(),
+): Report[] {
+  const decidedCloud = (cloud ?? []).filter((r) => r.status !== 'pendente');
+  const map = new Map<string, Report>();
+  for (const r of local) {
+    if (decidedIds.has(r.id)) continue;
+    if (r.status === 'pendente'
+      && decidedCloud.some((c) => sameReportContent(r, c))) continue;
+    map.set(r.id, r);
+  }
+  for (const r of cloud ?? []) {
+    if (decidedIds.has(r.id)) map.delete(r.id);
+    else map.set(r.id, r);
+  }
+  return [...map.values()].sort((a, b) => b.at - a.at);
+}
+
+/**
+ * Só depois do servidor confirmar: tira da cópia local e grava a
+ * marca de decisão. Erro do servidor nunca chama isto, então a
+ * denúncia continua na fila para tentar de novo.
+ */
+export function markReportDecidedLocal(input: {
+  report: Report;
+  decision: 'punish' | 'dismiss';
+}): void {
+  const status = input.decision === 'punish' ? 'analisada' as const : 'dispensada' as const;
+  saveReportsLocal(loadReportsLocal().filter((r) => r.id !== input.report.id));
+  const marks = loadDecidedReportMarks().filter((m) => m.id !== input.report.id);
+  store.setJson(DECIDED_REPORTS_KEY, [
+    { id: input.report.id, status, at: Date.now() },
+    ...marks,
+  ].slice(0, 500));
+}
+
 /**
  * Tenta reenviar as denúncias que ficaram só neste aparelho (nuvem fora
  * do ar na hora do envio). Sem ela, o aviso "será sincronizada quando o
@@ -143,16 +240,7 @@ export async function decideReport(input: {
     targetType: input.report.targetType,
   });
   if (!result.ok) return result;
-  saveReportsLocal(loadReportsLocal().map((r) => (r.id === input.report.id
-    ? {
-        ...r,
-        status: input.decision === 'punish' ? 'analisada' as const : 'dispensada' as const,
-        decisionReason: input.reason.trim().slice(0, 500),
-        decidedBy: input.byUid,
-        decidedAt: Date.now(),
-        punishmentDays: input.decision === 'punish' ? input.banDays : undefined,
-      }
-    : r)));
+  markReportDecidedLocal({ report: input.report, decision: input.decision });
   return result;
 }
 

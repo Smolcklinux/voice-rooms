@@ -7,6 +7,7 @@ import {
   decideReport,
   listReportsFromCloud,
   loadReportsLocal,
+  mergeReportsWithoutDecided,
   type Report,
   type ReportStatus,
 } from '../lib/reports';
@@ -42,9 +43,11 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'moderacao');
   // Painel retirado (migração 024): moderação de denúncias também para.
   const panelAccess = useAdminPanelAccess(me.uid);
-  const [reports, setReports] = useState<Report[]>(() => loadReportsLocal());
+  const [reports, setReports] = useState<Report[]>(
+    () => mergeReportsWithoutDecided(loadReportsLocal(), null),
+  );
   const [cloudOk, setCloudOk] = useState<boolean | null>(null);
-  const [filter, setFilter] = useState<Filter>('todas');
+  const [filter, setFilter] = useState<Filter>('pendente');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
   const [decisionReason, setDecisionReason] = useState('');
   const [banDays, setBanDays] = useState<number | undefined>(7);
@@ -55,22 +58,17 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     void listReportsFromCloud().then((cloud) => {
       setCloudOk(cloud !== null);
       if (!cloud) return;
-      const map = new Map<string, Report>();
-      for (const r of loadReportsLocal()) map.set(r.id, r);
-      for (const r of cloud) map.set(r.id, r);
-      setReports([...map.values()].sort((a, b) => b.at - a.at));
+      setReports(mergeReportsWithoutDecided(loadReportsLocal(), cloud));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
 
-  const refreshLocal = () => {
-    setReports((cur) => {
-      const local = loadReportsLocal();
-      const map = new Map(cur.map((r) => [r.id, r]));
-      for (const r of local) map.set(r.id, r);
-      return [...map.values()].sort((a, b) => b.at - a.at);
-    });
+  const refreshLocal = (decidedId?: string) => {
+    setReports((cur) => mergeReportsWithoutDecided(
+      loadReportsLocal(),
+      cur.filter((r) => r.id !== decidedId),
+    ));
   };
 
   const canDecide = panelAccess.access === 'full';
@@ -119,7 +117,7 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
     setActingId(null);
     setConfirmBlockId(null);
     setDecisionReason('');
-    refreshLocal();
+    refreshLocal(r.id);
     showToast(
       decision === 'punish'
         ? `${r.targetName} foi ${banDays ? `suspenso por ${banDays} dias` : 'banido permanentemente'}${result.fallback ? ' pelo caminho antigo; o Registro aguardando a ponte 091' : ' e a decisão está no Registro'}.${result.warning ? ` ${result.warning}` : ''}`

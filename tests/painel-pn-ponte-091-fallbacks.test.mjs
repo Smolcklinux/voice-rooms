@@ -54,8 +54,10 @@ assert.match(decide, /Só o UID 1 decide denúncia contra UID 1, 2 ou 3/,
   'contra UID 1–3 só o UID 1 decide (punir ou descartar)');
 assert.match(decide, /Você não decide denúncia contra você mesmo/, 'ninguém decide a própria denúncia');
 assert.match(decide, /O UID 1 é imune: ninguém pune/, 'UID 1 nunca é punido');
-assert.match(panel, /targetUid: report\.targetUid,\n\s+targetType: report\.targetType/,
-  'painel passa alvo/tipo para a hierarquia conferir');
+assert.match(panel, /decideReportShared\(\{\s*report,/,
+  'painel decide pelo caminho compartilhado');
+assert.match(reports, /targetUid: input\.report\.targetUid,\s*targetType: input\.report\.targetType/,
+  'caminho compartilhado passa alvo/tipo para a hierarquia conferir');
 assert.match(panel, /me\.uid !== '1' && Number\(r\.targetUid\) <= 3/,
   'botões de punir/descartar travados para UID 2/3 contra UID 1–3');
 assert.doesNotMatch(db, /export async function updateReportStatusOnCloud/,

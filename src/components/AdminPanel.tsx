@@ -33,7 +33,6 @@ import {
   getAdminUserSnapshots,
   listAdminAudit,
   recordAdminAction,
-  decideReportOnCloud,
   listReportsOnCloud,
   createGlobalAnnouncement,
   listAdminAnnouncements,
@@ -68,7 +67,13 @@ import { GOOGLE_LAUNCH_LOCK_MS } from '../lib/oauthReturn';
 import { purgeContactPhoto, type MomentPost } from '../lib/social';
 import { MAX_WALLET_BALANCE } from '../lib/economy';
 import { PETS } from '../lib/personality';
-import { REPORT_REASONS, loadReportsLocal, type Report } from '../lib/reports';
+import {
+  REPORT_REASONS,
+  decideReport as decideReportShared,
+  loadReportsLocal,
+  mergePendingReports,
+  type Report,
+} from '../lib/reports';
 import {
   ANNOUNCEMENT_KIND_LABEL,
   announcementSignature,
@@ -541,10 +546,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
   const loadReports = async () => {
     const cloud = await listReportsOnCloud().catch(() => null);
-    const map = new Map<string, Report>();
-    for (const r of loadReportsLocal()) map.set(r.id, r);
-    if (cloud) for (const r of cloud) map.set(r.id, r);
-    setReports([...map.values()].sort((a, b) => b.at - a.at));
+    // Fila só de pendentes: decidida some e não ressuscita no reload.
+    setReports(mergePendingReports(loadReportsLocal(), cloud));
     setReportsError(cloud === null);
   };
   useEffect(() => {
@@ -1384,14 +1387,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       return;
     }
     if (!claimActing()) return;
-    const result = await decideReportOnCloud({
-      id: report.id,
+    const result = await decideReportShared({
+      report,
       decision,
       reason,
       banDays: decision === 'punish' ? reportBanDays : undefined,
       byUid: me.uid,
-      targetUid: report.targetUid,
-      targetType: report.targetType,
     });
     releaseActing();
     setConfirmReport('');
@@ -1400,16 +1401,11 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       showNotice(result.error);
       return;
     }
-    setReports((cur) => (cur ?? []).map((r) => r.id === report.id
-      ? {
-          ...r,
-          status: decision === 'punish' ? 'analisada' : 'dispensada',
-          decisionReason: reason,
-          decidedBy: me.uid,
-          decidedAt: Date.now(),
-          punishmentDays: decision === 'punish' ? reportBanDays : undefined,
-        }
-      : r));
+    // Sucesso confirmado: sai da fila na hora e o badge recalcula.
+    // Erro cai no retorno acima e mantém a denúncia na fila.
+    setReports((cur) => (cur ?? []).filter((r) => r.id !== report.id));
+    setSelectedReportId('');
+    setReportProof(null);
     setReportDecisionReason('');
     if (decision === 'punish') {
       const notified = await notifyOfficial(
