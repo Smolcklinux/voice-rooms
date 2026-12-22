@@ -110,7 +110,6 @@ begin
       ('reports','id'),('reports','reporter_uid'),
       ('reports','target_uid'),('reports','target_type'),
       ('reports','status'),('reports','created_at'),
-      ('profiles','coins'),('profiles','diamonds'),
       ('owned_items','uid'),('owned_items','kind'),
       ('owned_items','item_id'),('owned_items','permanent'),
       ('owned_items','expires_at'),
@@ -208,8 +207,7 @@ begin
   if to_regclass('public.admin_audit_log') is not null and (
     (select count(*) from information_schema.columns where table_schema='public' and table_name='admin_audit_log') <> 7
     or exists(select 1 from information_schema.columns where table_schema='public' and table_name='admin_audit_log' and column_name='summary' and is_nullable <> 'NO')
-    or exists(select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name in ('coins','diamonds') and is_nullable <> 'NO')
-  ) then raise exception '091 aborta: audit/saldo fora do fingerprint real.'; end if;
+  ) then raise exception '091 aborta: audit fora do fingerprint real.'; end if;
 
   -- Colunas adicionadas a tabelas base, se já existirem, com o tipo certo.
   if exists (
@@ -327,9 +325,15 @@ revoke all on function public.falou_admin_audit(bigint, text, bigint, text, text
   from public, anon, authenticated;
 
 
--- ===== B. Snapshot saldo/posse/baú (069; saldo só UID 1) =====
--- Produção real sem wallets: cristais=profiles.diamonds, ouro=profiles.coins.
--- economy_wallets/ledger NÃO existem em produção (42P01 confirmado); não são exigidos nem lidos.
+-- ===== B. Snapshot saldo/posse/baú (069) =====
+-- Produção real (fingerprint fresco 2026-12-22): SEM wallets/
+-- economy_wallets/economy_ledger e SEM profiles.coins/diamonds.
+-- Saldo de cristais/ouro vive LOCAL no aparelho (carteira do cliente,
+-- RPC wallet_* da 054 ausente em produção = fallback local honesto);
+-- servidor só conhece cristais pendentes em admin_grants (resgate
+-- credita no aparelho ao abrir). Logo crystals_balance/coins_balance
+-- = null honesto (desconhecido no servidor), nunca 0 inventado.
+-- Cliente já trata null (não mostra saldo; envio destrava).
 create or replace function public.admin_panel_snapshots(p_uids bigint[])
 returns table (
   uid bigint,
@@ -356,10 +360,8 @@ begin
   end if;
   return query
     select p.uid,
-           case when actor_uid = 1
-                then p.diamonds::bigint
-                else null end,
-           case when actor_uid = 1 then p.coins::bigint else null end,
+           null::bigint,
+           null::bigint,
            coalesce((select sum(g.amount)::bigint from public.admin_grants g
                       where g.to_uid = p.uid and g.kind = 'crystals'
                         and g.claimed_at is null), 0),

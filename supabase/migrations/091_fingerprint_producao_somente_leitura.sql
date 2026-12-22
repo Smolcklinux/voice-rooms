@@ -12,7 +12,7 @@
 begin transaction read only;
 set local statement_timeout = '30s';
 
--- Produção real: wallets/economy_wallets/economy_ledger AUSENTES (42P01); saldo profiles.coins/diamonds.
+-- Produção real: wallets/economy_wallets/economy_ledger AUSENTES e profiles SEM coins/diamonds (fingerprint fresco 2026-12-22); saldo local no aparelho, servidor só admin_grants pendentes.
 -- 1. Tabelas do escopo + base: existência, RLS, dono.
 select c.relname, c.relrowsecurity, c.relforcerowsecurity,
        pg_get_userbyid(c.relowner) as owner_name
@@ -42,7 +42,7 @@ select table_name, column_name, data_type, is_nullable, column_default
         or (table_name = 'profiles'
             and column_name in ('uid','email','auth_id','banned_at',
               'banned_until','panel_revoked_at','registration_complete',
-              'room_code','pet_id','equipped_frame','coins','diamonds')))
+              'room_code','pet_id','equipped_frame')))
  order by table_name, ordinal_position;
 
 -- 3. Políticas das tabelas do escopo (esperado: nenhuma) e de

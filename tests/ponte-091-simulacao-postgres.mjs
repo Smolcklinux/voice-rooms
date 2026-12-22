@@ -58,7 +58,7 @@ create table public.profiles (
   last_seen timestamptz, banned_at timestamptz,
   banned_until timestamptz, panel_revoked_at timestamptz,
   pet_id text, room_code text,
-  registration_complete boolean default true, coins integer not null default 1000, diamonds integer not null default 0);
+  registration_complete boolean default true);
 create table public.rooms (id uuid primary key default gen_random_uuid(), code text,
   owner_uid bigint unique, is_public boolean default true, legacy_code text, has_password boolean default false);
 create table public.room_members (room_id uuid, uid bigint, primary key(room_id,uid));
@@ -126,7 +126,6 @@ insert into public.profiles(uid,email,auth_id,display_name) values
  (50,'s50@x','55555555-5555-4555-8555-555555555555','Staff50'),
  (100000,'lago@x','66666666-6666-4666-8666-666666666666','Lago'),
  (10000013,'antigo@x','77777777-7777-4777-8777-777777777777','Antigo');
-update public.profiles set diamonds=case uid when 1 then 999 when 100000 then 500 else 777 end, coins=case uid when 100000 then 321 else 1000 end;
 insert into public.rooms(code,owner_uid) values ('100001',1),('100002',2),('100003',100000);
 insert into public.reports(reporter_uid,target_uid,target_name,reason,details)
   values (100000,100000,'Lago','spam','x'),(100000,2,'Super2','spam','y'),(100000,1,'PUDIM','spam','z');
@@ -181,11 +180,12 @@ async function throws(db, uid, sql){
   r = await as(db,2,`select public.admin_create_grant_v2(100000,'frame','frame-fofo',null,30,'ok','chave-0008') as j`);
   ok('UID2 moldura comum 30d ok', r.rows[0].j.grant.duration_days===30);
 
-  // snapshot saldo só UID1
-  r = await as(db,2,`select crystals_balance,coins_balance from public.admin_panel_snapshots(array[100000])`);
-  ok('snapshot UID2 sem saldo', r.rows[0].crystals_balance===null);
-  r = await as(db,1,`select crystals_balance,coins_balance from public.admin_panel_snapshots(array[100000])`);
-  ok('snapshot UID1 diamonds/coins reais', Number(r.rows[0].crystals_balance)===500 && Number(r.rows[0].coins_balance)===321);
+  // snapshot: saldo desconhecido no servidor (null honesto p/ UID1 e UID2);
+  // pendente real vem de admin_grants (100 da chave-0001 ainda não resgatados)
+  r = await as(db,2,`select crystals_balance,coins_balance,pending_crystals from public.admin_panel_snapshots(array[100000])`);
+  ok('snapshot UID2 saldo null + pendente real', r.rows[0].crystals_balance===null && r.rows[0].coins_balance===null && Number(r.rows[0].pending_crystals)===100);
+  r = await as(db,1,`select crystals_balance,coins_balance,pending_crystals from public.admin_panel_snapshots(array[100000])`);
+  ok('snapshot UID1 saldo null honesto (local no aparelho) + pendente 100', r.rows[0].crystals_balance===null && r.rows[0].coins_balance===null && Number(r.rows[0].pending_crystals)===100);
   ok('snapshot staff4 recusado', !!(await throws(db,4,`select * from public.admin_panel_snapshots(array[100000])`)));
 
   // denúncia
@@ -267,10 +267,10 @@ async function throws(db, uid, sql){
   const cand = r.rows[0].j.new_uid_candidate;
   r = await as(db,1,`select public.admin_reset_old_uid(10000013,'uid antigo errado',10000013) as j`);
   ok('reset migra p/ candidato', Number(r.rows[0].j.new_uid)===Number(cand));
-  r = await db.query(`select (select diamonds from public.profiles where uid=${cand}) as w,
+  r = await db.query(`select (select count(*)::int from public.profiles where uid=${cand}) as novo,
     (select count(*)::int from public.profiles where uid=10000013) as oldp,
     (select count(*)::int from public.retired_uids where uid=10000013) as ret`);
-  ok('saldo diamonds migrou no perfil, antigo aposentado', Number(r.rows[0].w)===777 && r.rows[0].oldp===0 && r.rows[0].ret===1);
+  ok('perfil migrou p/ candidato, antigo aposentado', r.rows[0].novo===1 && r.rows[0].oldp===0 && r.rows[0].ret===1);
 
   // tabelas novas fechadas
   r = await db.query(`select has_table_privilege('authenticated','public.admin_audit_log','select') as a,
