@@ -112,7 +112,7 @@ begin
 end $$;
 grant execute on function public.admin_set_report_status(uuid,text) to authenticated;
 
--- busca antiga real de produção (variante 0b2f2ba5): staff até 50,
+-- busca antiga real de produção (variante 22c1cc19): staff até 50,
 -- grants anon+authenticated; a 091 substitui por UID 1-3 e revoga anon
 create function public.admin_search_users(p_query text default '')
 returns table (uid bigint, provider text, display_name text, avatar_color text,
@@ -171,10 +171,10 @@ async function throws(db, uid, sql){
   // fingerprint read-only roda?
   try{ await db.exec(fingerprint); ok('fingerprint executa (read-only)', true); }
   catch(e){ ok('fingerprint executa: '+e.message, false); }
-  { // prefixo exato da fixture (produção: 0b2f2ba5) p/ provar aceitação da variante
+  { // prefixo exato da fixture (produção: 22c1cc19) p/ provar aceitação da variante
     const d = await db.query(`select pg_get_functiondef('public.admin_search_users(text)'::regprocedure) as def`);
     const pref = createHash('sha256').update(d.rows[0].def,'utf8').digest('hex').slice(0,8);
-    sql091 = sql091.replaceAll('0b2f2ba5', pref);
+    sql091 = sql091.replaceAll('22c1cc19', pref);
     ok('fixture busca antiga staff50+anon presente', true); }
   await db.exec(sql091); ok('091 aplica na base simulada', true);
   await db.exec(sql091); ok('091 reaplica (idempotente)', true);

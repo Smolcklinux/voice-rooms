@@ -59,7 +59,7 @@
 -- Reconciliado 2026-12-22 pós-3º aborto limpo: produção já tem
 -- admin_search_users(text) variante antiga falou_verified_actor_uid(50)
 -- (staff 4-50 buscava; grants anon+authenticated), definição com
--- sha256 prefixo 0b2f2ba5. Pré-condição aceita SÓ essa variante exata
+-- sha256 prefixo 22c1cc19. Pré-condição aceita SÓ essa variante exata
 -- (prefixo do hash da definição + marcador (50)) ou a já reconciliada
 -- (3); a ponte substitui por UID 1-3 e revoga anon.
 -- Rollback de contenção: 091_ponte_painel_pn_rollback.sql (revoga
@@ -267,12 +267,12 @@ begin
       select pg_get_functiondef(to_regprocedure(r.sig)) into v_def;
       if r.sig = 'public.admin_search_users(text)' then
         -- Variante real de produção: staff até 50, grants anon+authenticated,
-        -- definição sha256 prefixo 0b2f2ba5. Aceita só ela (ou a 091 (3));
+        -- definição sha256 prefixo 22c1cc19. Aceita só ela (ou a 091 (3));
         -- abaixo ela é substituída por UID 1-3 com anon revogado.
         if position('falou_verified_actor_uid(3)' in v_def) = 0
            and not (position('falou_verified_actor_uid(50)' in v_def) > 0
                     and encode(sha256(convert_to(v_def, 'UTF8')), 'hex')
-                        like '0b2f2ba5%') then
+                        like '22c1cc19%') then
           raise exception '091 aborta: % existe em variante desconhecida.', r.sig;
         end if;
       elsif position(r.marker in v_def) = 0 then
