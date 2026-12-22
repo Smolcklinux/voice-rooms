@@ -12,6 +12,7 @@
 begin transaction read only;
 set local statement_timeout = '30s';
 
+-- Produção real: wallets AUSENTE; economy_wallets/ledger presentes.
 -- 1. Tabelas do escopo + base: existência, RLS, dono.
 select c.relname, c.relrowsecurity, c.relforcerowsecurity,
        pg_get_userbyid(c.relowner) as owner_name
@@ -19,7 +20,7 @@ select c.relname, c.relrowsecurity, c.relforcerowsecurity,
   join pg_namespace n on n.oid = c.relnamespace
  where n.nspname = 'public'
    and c.relname in ('profiles','rooms','room_members','admin_grants',
-     'reports','wallets','owned_items','welcome_claims',
+     'reports','economy_wallets','economy_ledger','owned_items','welcome_claims',
      'admin_audit_log','global_announcements','feedback_messages',
      'feedback_whatsapp_config','retired_uids','direct_messages')
  order by c.relname;
@@ -41,7 +42,7 @@ select table_name, column_name, data_type, is_nullable, column_default
         or (table_name = 'profiles'
             and column_name in ('uid','email','auth_id','banned_at',
               'banned_until','panel_revoked_at','registration_complete',
-              'room_code','pet_id','equipped_frame')))
+              'room_code','pet_id','equipped_frame','coins','diamonds')))
  order by table_name, ordinal_position;
 
 -- 3. Políticas das tabelas do escopo (esperado: nenhuma) e de
@@ -90,7 +91,7 @@ select p.proname,
      'falou_protect_room_legacy_code','falou_block_banned_room_member',
      'falou_uid_ref_columns','falou_uid_ref_count','falou_uid_ref_exists',
      'falou_uid_candidate_free','admin_uid_reset_preview',
-     'admin_reset_old_uid')
+     'admin_reset_old_uid','wallet_apply_server','wallet_spend','wallet_claim_gift')
  order by p.proname, args;
 
 -- 6. Triggers em rooms/room_members/profiles (nomes + hash).

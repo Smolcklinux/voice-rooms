@@ -69,7 +69,7 @@ begin
   -- Base pós-060/080/082/083 + 087/086/089 presente.
   for r in
     select unnest(array['profiles','rooms','room_members','admin_grants',
-      'reports','wallets','owned_items','welcome_claims']) as t
+      'reports','economy_wallets','economy_ledger','owned_items','welcome_claims']) as t
   loop
     if to_regclass('public.' || r.t) is null then
       raise exception '091 aborta: tabela base public.% ausente.', r.t;
@@ -106,7 +106,7 @@ begin
       ('reports','id'),('reports','reporter_uid'),
       ('reports','target_uid'),('reports','target_type'),
       ('reports','status'),('reports','created_at'),
-      ('wallets','uid'),('wallets','crystals'),
+      ('profiles','coins'),('profiles','diamonds'),
       ('owned_items','uid'),('owned_items','kind'),
       ('owned_items','item_id'),('owned_items','permanent'),
       ('owned_items','expires_at'),
@@ -199,6 +199,13 @@ begin
       end if;
     end if;
   end loop;
+
+  -- Produção real: audit pré-existente, summary NOT NULL e conjunto exato.
+  if to_regclass('public.admin_audit_log') is not null and (
+    (select count(*) from information_schema.columns where table_schema='public' and table_name='admin_audit_log') <> 7
+    or exists(select 1 from information_schema.columns where table_schema='public' and table_name='admin_audit_log' and column_name='summary' and is_nullable <> 'NO')
+    or exists(select 1 from information_schema.columns where table_schema='public' and table_name='profiles' and column_name in ('coins','diamonds') and is_nullable <> 'NO')
+  ) then raise exception '091 aborta: audit/saldo fora do fingerprint real.'; end if;
 
   -- Colunas adicionadas a tabelas base, se já existirem, com o tipo certo.
   if exists (
@@ -317,10 +324,13 @@ revoke all on function public.falou_admin_audit(bigint, text, bigint, text, text
 
 
 -- ===== B. Snapshot saldo/posse/baú (069; saldo só UID 1) =====
+-- Produção real sem wallets: cristais=profiles.diamonds, ouro=profiles.coins.
+-- economy_wallets/ledger existem mas snapshot não inventa nem lê órfã wallet_apply_server.
 create or replace function public.admin_panel_snapshots(p_uids bigint[])
 returns table (
   uid bigint,
   crystals_balance bigint,
+  coins_balance bigint,
   pending_crystals bigint,
   owned_frame_ids text[],
   welcome_claimed boolean
@@ -343,8 +353,9 @@ begin
   return query
     select p.uid,
            case when actor_uid = 1
-                then coalesce((select w.crystals from public.wallets w where w.uid = p.uid), 0)
+                then p.diamonds::bigint
                 else null end,
+           case when actor_uid = 1 then p.coins::bigint else null end,
            coalesce((select sum(g.amount)::bigint from public.admin_grants g
                       where g.to_uid = p.uid and g.kind = 'crystals'
                         and g.claimed_at is null), 0),

@@ -18,7 +18,7 @@ try {
   console.error('PGlite ausente: instale em /tmp e aponte PGLITE_MODULE (ver cabeçalho). Simulação NÃO rodou.');
   process.exit(2);
 }
-const aqui = (f) => readFileSync(new URL(`../supabase/migrations/${f}`, import.meta.url), 'utf8');
+const aqui = (f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
 const sql091 = aqui('091_ponte_painel_pn.sql');
 const rollback = aqui('091_ponte_painel_pn_rollback.sql');
 const fingerprint = aqui('091_fingerprint_producao_somente_leitura.sql');
@@ -58,7 +58,7 @@ create table public.profiles (
   equipped_bubble text, display_tag text, last_seen_at timestamptz, banned_at timestamptz,
   banned_until timestamptz, photo_removed_at timestamptz, panel_revoked_at timestamptz,
   panel_revoked_by bigint, panel_revoked_reason text, pet_id text, room_code text,
-  registration_complete boolean default true);
+  registration_complete boolean default true, coins integer not null default 1000, diamonds integer not null default 0);
 create table public.rooms (id uuid primary key default gen_random_uuid(), code text,
   owner_uid bigint unique, is_public boolean default true, legacy_code text, has_password boolean default false);
 create table public.room_members (room_id uuid, uid bigint, primary key(room_id,uid));
@@ -68,7 +68,11 @@ create table public.admin_grants (id uuid primary key default gen_random_uuid(),
 create table public.reports (id uuid primary key default gen_random_uuid(), reporter_uid bigint,
   target_uid bigint, target_type text default 'user', target_name text, reason text,
   details text, status text default 'pendente', created_at timestamptz default now());
-create table public.wallets (uid bigint primary key, crystals bigint default 0);
+create table public.economy_wallets (uid bigint primary key);
+create table public.economy_ledger (id uuid primary key default gen_random_uuid(), uid bigint);
+create table public.admin_audit_log (id uuid primary key default gen_random_uuid(), actor_uid bigint not null, action text not null, target_uid bigint, summary text not null, reason text, created_at timestamptz not null default now());
+alter table public.admin_audit_log enable row level security;
+grant all on public.admin_audit_log to anon, authenticated;
 create table public.owned_items (uid bigint, kind text, item_id text, permanent boolean, expires_at timestamptz);
 create table public.welcome_claims (uid bigint primary key, frame_id text);
 create table public.direct_messages (id uuid primary key default gen_random_uuid());
@@ -123,7 +127,7 @@ insert into public.profiles(uid,email,auth_id,display_name) values
  (50,'s50@x','55555555-5555-4555-8555-555555555555','Staff50'),
  (100000,'lago@x','66666666-6666-4666-8666-666666666666','Lago'),
  (10000013,'antigo@x','77777777-7777-4777-8777-777777777777','Antigo');
-insert into public.wallets values (1,999),(100000,500),(10000013,777);
+update public.profiles set diamonds=case uid when 1 then 999 when 100000 then 500 else 777 end, coins=case uid when 100000 then 321 else 1000 end;
 insert into public.rooms(code,owner_uid) values ('100001',1),('100002',2),('100003',100000);
 insert into public.reports(reporter_uid,target_uid,target_name,reason,details)
   values (100000,100000,'Lago','spam','x'),(100000,2,'Super2','spam','y'),(100000,1,'PUDIM','spam','z');
@@ -177,10 +181,10 @@ async function throws(db, uid, sql){
   ok('UID2 moldura comum 30d ok', r.rows[0].j.grant.duration_days===30);
 
   // snapshot saldo só UID1
-  r = await as(db,2,`select crystals_balance from public.admin_panel_snapshots(array[100000])`);
+  r = await as(db,2,`select crystals_balance,coins_balance from public.admin_panel_snapshots(array[100000])`);
   ok('snapshot UID2 sem saldo', r.rows[0].crystals_balance===null);
-  r = await as(db,1,`select crystals_balance from public.admin_panel_snapshots(array[100000])`);
-  ok('snapshot UID1 com saldo', Number(r.rows[0].crystals_balance)===500);
+  r = await as(db,1,`select crystals_balance,coins_balance from public.admin_panel_snapshots(array[100000])`);
+  ok('snapshot UID1 diamonds/coins reais', Number(r.rows[0].crystals_balance)===500 && Number(r.rows[0].coins_balance)===321);
   ok('snapshot staff4 recusado', !!(await throws(db,4,`select * from public.admin_panel_snapshots(array[100000])`)));
 
   // denúncia
@@ -262,10 +266,10 @@ async function throws(db, uid, sql){
   const cand = r.rows[0].j.new_uid_candidate;
   r = await as(db,1,`select public.admin_reset_old_uid(10000013,'uid antigo errado',10000013) as j`);
   ok('reset migra p/ candidato', Number(r.rows[0].j.new_uid)===Number(cand));
-  r = await db.query(`select (select crystals from public.wallets where uid=${cand}) as w,
+  r = await db.query(`select (select diamonds from public.profiles where uid=${cand}) as w,
     (select count(*)::int from public.profiles where uid=10000013) as oldp,
     (select count(*)::int from public.retired_uids where uid=10000013) as ret`);
-  ok('carteira migrou, antigo aposentado', Number(r.rows[0].w)===777 && r.rows[0].oldp===0 && r.rows[0].ret===1);
+  ok('saldo diamonds migrou no perfil, antigo aposentado', Number(r.rows[0].w)===777 && r.rows[0].oldp===0 && r.rows[0].ret===1);
 
   // tabelas novas fechadas
   r = await db.query(`select has_table_privilege('authenticated','public.admin_audit_log','select') as a,
@@ -324,10 +328,10 @@ async function throws(db, uid, sql){
     to_regprocedure('public.admin_create_grant_v2(bigint,text,text,integer,integer,text,text)') is not null as v2_nasceu,
     has_function_privilege('authenticated','public.admin_create_grant(bigint,text,text,integer,integer)','execute') as v1_executavel,
     to_regprocedure('public.admin_create_announcement(text,text,text,timestamptz,timestamptz,text)') is not null as anuncio_nasceu,
-    to_regclass('public.admin_audit_log') is not null as audit_nasceu`);
+    has_table_privilege('anon','public.admin_audit_log','select') as audit_grant_antigo`);
   console.log('  parcial:', JSON.stringify(r.rows[0]), 'erro:', (err||'').slice(0,90));
   ok('falha no meio desfaz TUDO: v2 não nasce, v1 segue executável, nada parcial',
-     !!err && r.rows[0].v2_nasceu===false && r.rows[0].v1_executavel===true && r.rows[0].anuncio_nasceu===false && r.rows[0].audit_nasceu===false);
+     !!err && r.rows[0].v2_nasceu===false && r.rows[0].v1_executavel===true && r.rows[0].anuncio_nasceu===false && r.rows[0].audit_grant_antigo===true);
   await db.close();
 }
 console.log(`\nTOTAL pass=${pass} fail=${fail} fails=${JSON.stringify(fails)}`);
