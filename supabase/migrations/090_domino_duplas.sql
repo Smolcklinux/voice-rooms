@@ -21,9 +21,17 @@
 --   * Produção NÃO tem profiles.coins/diamonds (corrigido
 --     2026-12-22 noite: a premissa anterior estava errada; a 091
 --     aplicada é a variante sem economia e o saldo real é LOCAL
---     no aparelho). Também NÃO existem wallets, gold_claims,
---     economy_wallets/economy_ledger nem falou_wallet_* (054/055
---     não aplicadas). A 090 NÃO cria coluna de saldo: criar
+--     no aparelho). NÃO existem wallets, economy_wallets/
+--     economy_ledger nem falou_wallet_* (carteira 054/094 não
+--     aplicada). gold_claims PODE existir sozinha (surgiu em
+--     produção 2026-12-22 durante a janela; formato 055/094):
+--     a 090 coexiste com ela — valida o formato exato, fecha
+--     grants/policies e espelha cada crédito nela
+--     (source='domino', ref='<match_id>:<epoch>') para o teto
+--     geral de 300/dia contar o Dominó. Se gold_claims não
+--     existir, a 090 a cria no mesmo formato (094 usa
+--     create-if-not-exists idêntico depois). A 090 NÃO cria
+--     coluna de saldo: criar
 --     coins/diamonds criaria segunda fonte de verdade, invisível
 --     ou zerando o saldo local, e a carteira servidor 094 aborta
 --     diante de coluna de saldo desconhecida (profiles.coins).
@@ -31,10 +39,12 @@
 --     domino_gold_credits (wallet_status='pending'), com
 --     teto/idempotência próprios; a 094/095 importa cada linha
 --     uma vez (chave domino:<match>:<epoch>:<uid>) e marca
---     wallet_status='paid'. Saldo local não inclui esse ouro,
---     logo importar não duplica. Se coins/diamonds ou carteira
+--     wallet_status='paid' SEM inserir gold_claims de novo
+--     (a linha source='domino' já existe; PK acusa duplicata).
+--     Saldo local não inclui esse ouro, logo importar não
+--     duplica. Se coins/diamonds ou carteira (wallets etc.)
 --     aparecerem antes, aborta para reconciliar (nunca dois
---     lugares).
+--     lugares); gold_claims sozinha não aborta.
 --   * rooms.banned_until/ban_reason/banned_by e os triggers
 --     falou_protect_room_moderation/room_members_block_banned são da
 --     091: sala suspensa não abre nem joga Dominó (UID 1 nunca é
@@ -62,11 +72,14 @@
 -- (dia America/Sao_Paulo), idempotente por partida+época+uid, com
 -- trava anti-AFK: só credita quem fez no mínimo 6 jogadas MANUAIS
 -- (play/pass pela própria mão) e maioria manual das suas vezadas —
--- timeout, bot segurando cadeira e polling NÃO contam. O teto geral
--- de 300/dia da economia antiga NÃO é aplicável aqui: sem
--- gold_claims não há como somar outras fontes, e o Dominó sozinho
--- nunca passa de 40/dia; se a economia com prova nascer, reconciliar
--- o teto geral antes de ligar qualquer outra fonte.
+-- timeout, bot segurando cadeira e polling NÃO contam. Teto geral
+-- de 300/dia APLICADO aqui: allowed = min(querido, 40 - Dominó
+-- hoje, 300 - gold_claims hoje de outras fontes - Dominó hoje),
+-- sob advisory locks domino-gold:<uid> e gold-claims:<uid> (este
+-- último é o lock comum que a 094 deve tomar em gold_claim antes
+-- de somar; sem ele, claim concorrente da 055 pode furar o teto
+-- em até 40 — janela só existe se gold_claim funcionar, o que
+-- exige wallets, e wallets presente aborta esta 090).
 --
 -- Regras: duplo-6, 6 pedras cada, 4 dormem, sem compra; saída
 -- FORÇADA em toda mão (6|6 de quem tiver, senão maior duplo, senão
@@ -160,13 +173,67 @@ begin
 
   -- Carteira sintética/economia com prova NÃO pode coexistir com o
   -- registro pendente (se a 094 já entrou, o ouro tem de nascer
-  -- nela; risco de crédito duplo).
+  -- nela; risco de crédito duplo). gold_claims SOZINHA coexiste
+  -- (formato exato conferido abaixo; espelho source='domino').
   select string_agg(t, ', ' order by t) into v_extra
-    from unnest(array['wallets','gold_claims','wallet_ledger',
+    from unnest(array['wallets','wallet_ledger',
       'economy_wallets','economy_ledger']) as t
    where to_regclass('public.' || t) is not null;
   if v_extra is not null then
     raise exception '090 aborta: carteira/economia presente (%); reconciliar o ouro antes.', v_extra;
+  end if;
+  -- gold_claims pré-existente só no formato exato 055/094:
+  -- colunas/tipos/not-null e PK (uid,claim_day,source,ref).
+  -- Policy/trigger desconhecido aborta; grants são fechados
+  -- adiante (revoke), não abortam.
+  if to_regclass('public.gold_claims') is not null then
+    select string_agg(need.col || ':' || need.typ, ', '
+                      order by need.col)
+      into v_extra
+      from (values
+        ('uid','bigint'),('claim_day','date'),('source','text'),
+        ('ref','text'),('amount','bigint'),('requested','bigint'),
+        ('created_at','timestamp with time zone')
+      ) as need(col, typ)
+     where not exists (
+       select 1 from information_schema.columns c
+        where c.table_schema = 'public'
+          and c.table_name = 'gold_claims'
+          and c.column_name = need.col and c.data_type = need.typ
+          and c.is_nullable = 'NO');
+    if v_extra is not null then
+      raise exception '090 aborta: gold_claims em formato desconhecido (%).', v_extra;
+    end if;
+    select string_agg(c.column_name, ', ' order by c.column_name)
+      into v_extra
+      from information_schema.columns c
+     where c.table_schema = 'public' and c.table_name = 'gold_claims'
+       and c.column_name not in ('uid','claim_day','source','ref',
+         'amount','requested','created_at');
+    if v_extra is not null then
+      raise exception '090 aborta: gold_claims com coluna extra (%).', v_extra;
+    end if;
+    if not exists (
+      select 1 from pg_index i
+        join pg_class t on t.oid = i.indrelid
+        join pg_namespace n on n.oid = t.relnamespace
+       where n.nspname = 'public' and t.relname = 'gold_claims'
+         and i.indisprimary
+         and (select string_agg(a.attname, ',' order by k.ord)
+                from unnest(i.indkey) with ordinality as k(attnum, ord)
+                join pg_attribute a
+                  on a.attrelid = t.oid and a.attnum = k.attnum)
+             = 'uid,claim_day,source,ref') then
+      raise exception '090 aborta: gold_claims sem a PK (uid,claim_day,source,ref).';
+    end if;
+    if exists (select 1 from pg_policies
+                where schemaname = 'public'
+                  and tablename = 'gold_claims')
+       or exists (select 1 from pg_trigger
+                   where tgrelid = 'public.gold_claims'::regclass
+                     and not tgisinternal) then
+      raise exception '090 aborta: gold_claims com policy/trigger desconhecido.';
+    end if;
   end if;
   select string_agg(sig, ', ' order by sig) into v_extra
     from unnest(array[
@@ -297,6 +364,21 @@ alter table public.domino_gold_credits enable row level security;
 revoke all on table public.domino_matches from public, anon, authenticated;
 revoke all on table public.domino_actions from public, anon, authenticated;
 revoke all on table public.domino_gold_credits from public, anon, authenticated;
+-- gold_claims coexistente (formato exato 055/094): cria se não
+-- existe, fecha se já existe. Espelho do ouro do Dominó p/ o teto
+-- geral de 300/dia; amount = registrado pendente (não é saldo).
+create table if not exists public.gold_claims (
+  uid bigint not null,
+  claim_day date not null,
+  source text not null,
+  ref text not null default '',
+  amount bigint not null check (amount >= 0),
+  requested bigint not null check (requested >= 0),
+  created_at timestamptz not null default now(),
+  primary key (uid, claim_day, source, ref)
+);
+alter table public.gold_claims enable row level security;
+revoke all on table public.gold_claims from public, anon, authenticated;
 -- Nenhuma política de propósito: RLS fechada. Realtime não publica
 -- estas tabelas (mão nunca viaja por canal); o cliente faz polling do
 -- estado redigido + ping sem dado pela sala.
@@ -979,10 +1061,14 @@ $$;
 -- Ouro pós-091/092: só registra pendente p/ a carteira 094 pagar.
 -- Idempotência: PK (match_id, match_epoch, uid) em
 -- domino_gold_credits — replay/revanche não registra de novo.
--- Teto: 40/dia de Dominó somando domino_gold_credits do dia
--- (America/Sao_Paulo); advisory lock por uid serializa duas salas
--- terminando juntas para o teto não furar. Sem gold_claims não há
--- teto geral de 300 somando outras fontes (ver cabeçalho).
+-- Teto: 40/dia de Dominó E 300/dia geral (gold_claims de outras
+-- fontes + Dominó), dia America/Sao_Paulo. Advisory locks por uid
+-- em ordem fixa (domino-gold depois gold-claims; jogadores em
+-- ordem de uid) serializam duas salas terminando juntas e o
+-- claim concorrente que tome gold-claims:<uid> (094). Espelho em
+-- gold_claims source='domino' ref='<match_id>:<epoch>' na mesma
+-- transação: PK torna replay inofensivo e a importação da 094
+-- não pode inserir de novo.
 create or replace function public.domino_credit_gold(p_match_id uuid)
 returns void
 language plpgsql volatile security definer set search_path = public
@@ -993,6 +1079,7 @@ declare
   v_today date := (now() at time zone 'America/Sao_Paulo')::date;
   v_rec record; v_manual int; v_auto int; v_eligible boolean;
   v_wanted int; v_allowed int; v_domino_today bigint;
+  v_other_today bigint; v_claim_day date;
   v_results jsonb := '{}'::jsonb; v_humans int;
 begin
   select * into v_match from public.domino_matches
@@ -1033,18 +1120,27 @@ begin
                 where match_id = p_match_id and match_epoch = v_epoch
                   and uid = v_rec.uid) then
       -- Replay: devolve o que já foi creditado, sem creditar de novo.
-      select credited, wanted into v_allowed, v_wanted
+      select credited, wanted, claim_day
+        into v_allowed, v_wanted, v_claim_day
         from public.domino_gold_credits
        where match_id = p_match_id and match_epoch = v_epoch
          and uid = v_rec.uid;
     elsif v_wanted > 0 then
       perform pg_advisory_xact_lock(
         hashtext('domino-gold:' || v_rec.uid::text));
+      perform pg_advisory_xact_lock(
+        hashtext('gold-claims:' || v_rec.uid::text));
       select coalesce(sum(credited), 0) into v_domino_today
         from public.domino_gold_credits
        where uid = v_rec.uid and claim_day = v_today;
+      select coalesce(sum(amount), 0) into v_other_today
+        from public.gold_claims
+       where uid = v_rec.uid and claim_day = v_today
+         and source <> 'domino';
       v_allowed := least(v_wanted,
-                         greatest(0, 40 - v_domino_today)::int);
+                         greatest(0, 40 - v_domino_today)::int,
+                         greatest(0,
+                           300 - v_other_today - v_domino_today)::int);
       -- Perfil sumido = 0 registrado, sem inventar dono do ouro.
       if not exists (select 1 from public.profiles
                       where uid = v_rec.uid) then
@@ -1058,10 +1154,13 @@ begin
               v_manual, v_today)
       on conflict (match_id, match_epoch, uid) do nothing;
       if not found then
-        select credited, wanted into v_allowed, v_wanted
+        select credited, wanted, claim_day
+          into v_allowed, v_wanted, v_claim_day
           from public.domino_gold_credits
          where match_id = p_match_id and match_epoch = v_epoch
            and uid = v_rec.uid;
+      else
+        v_claim_day := v_today;
       end if;
     else
       insert into public.domino_gold_credits
@@ -1069,7 +1168,16 @@ begin
          manual_moves, claim_day)
       values (p_match_id, v_epoch, v_rec.uid, 0, 0, v_manual, v_today)
       on conflict (match_id, match_epoch, uid) do nothing;
+      v_claim_day := v_today;
     end if;
+    -- Espelho p/ teto geral (mesma transação; PK = idempotência,
+    -- replay/concorrência não duplica nem altera o já espelhado).
+    insert into public.gold_claims
+      (uid, claim_day, source, ref, amount, requested)
+    values (v_rec.uid, v_claim_day, 'domino',
+            p_match_id::text || ':' || v_epoch::text,
+            v_allowed, v_wanted)
+    on conflict (uid, claim_day, source, ref) do nothing;
     v_results := jsonb_set(v_results, array[v_rec.uid::text],
       jsonb_build_object('wanted', v_wanted, 'credited', v_allowed,
                          'eligible', v_eligible,
@@ -1767,9 +1875,27 @@ begin
   end if;
   -- Nenhuma carteira/coluna de saldo nasceu aqui (094 importa o
   -- ledger pendente; coluna coins/diamonds faria a 094 abortar).
+  -- gold_claims coexiste fechada (RLS, sem policy, sem grant).
   if to_regclass('public.wallets') is not null
-     or to_regclass('public.gold_claims') is not null then
+     or to_regclass('public.wallet_ledger') is not null then
     raise exception '090 pós-condição: carteira sintética nasceu.';
+  end if;
+  if to_regclass('public.gold_claims') is null
+     or not (select relrowsecurity from pg_class
+              where oid = 'public.gold_claims'::regclass)
+     or exists (select 1 from pg_policies
+                 where schemaname = 'public'
+                   and tablename = 'gold_claims')
+     or has_table_privilege('anon', 'public.gold_claims', 'select')
+     or has_table_privilege('authenticated',
+                            'public.gold_claims', 'select')
+     or has_table_privilege('authenticated',
+                            'public.gold_claims', 'insert')
+     or has_table_privilege('authenticated',
+                            'public.gold_claims', 'update')
+     or has_table_privilege('authenticated',
+                            'public.gold_claims', 'delete') then
+    raise exception '090 pós-condição: gold_claims ausente ou aberta.';
   end if;
   if exists (select 1 from information_schema.columns
               where table_schema = 'public'
@@ -1783,6 +1909,6 @@ $$;
 comment on function public.domino_create(text, int, text) is
   '090 Dominó em duplas pós-091/092: dono abre a mesa, meta 50/100, sem aposta.';
 comment on function public.domino_credit_gold(uuid) is
-  '090: ouro registrado pendente em domino_gold_credits (094 paga), teto 40/dia, idempotente por partida+época+uid.';
+  '090: ouro pendente em domino_gold_credits (094 paga sem reinserir gold_claims), espelho source=domino em gold_claims, tetos 40/dia Dominó e 300/dia geral, idempotente por partida+época+uid.';
 
 commit;

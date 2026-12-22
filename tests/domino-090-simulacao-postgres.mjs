@@ -15,7 +15,7 @@
 //   mkdir -p /tmp/pglite090 && cd /tmp/pglite090
 //   npm init -y && npm install @electric-sql/pglite
 //   PGLITE_MODULE=/tmp/pglite090/node_modules/@electric-sql/pglite/dist/index.js \
-//     node tests/domino-090-simulacao-postgres.mjs
+//     node ~/workspace/fallou-domino-lote/sql/090_simulacao_pglite.mjs
 import { readFileSync } from 'node:fs';
 let PGlite;
 try {
@@ -24,18 +24,15 @@ try {
   console.error('PGlite ausente: instale em /tmp e aponte PGLITE_MODULE (ver cabeçalho). Simulação NÃO rodou.');
   process.exit(2);
 }
-const mig = (f) => readFileSync(
-  new URL(`../supabase/migrations/${f}`, import.meta.url), 'utf8');
-const sql090 = mig('090_domino_duplas.sql');
-const rollback = mig('090_domino_duplas_rollback.sql');
-const fingerprint = mig('090_fingerprint_producao_somente_leitura.sql');
-// 091/092 REAIS aplicadas: o arquivo 091 no repo é variante velha
-// (espera wallets/provider) e NÃO é o SQL aplicado sem economia.
+const aqui = (f) => readFileSync(new URL(`./${f}`, import.meta.url), 'utf8');
+const sql090 = aqui('090_domino_duplas.sql');
+const rollback = aqui('090_domino_duplas_rollback.sql');
+const fingerprint = aqui('090_fingerprint_producao_somente_leitura.sql');
 const sql091 = readFileSync(new URL(
-  '../../../fallou-painel-pn-lote/sql/091_ponte_painel_pn.sql',
+  '../../fallou-painel-pn-lote/sql/091_ponte_painel_pn.sql',
   import.meta.url), 'utf8');
 const sql092 = readFileSync(new URL(
-  '../../../fallou-momentos-reacoes/sql/092_ponte_momentos_reacoes_pet.sql',
+  '../../fallou-momentos-reacoes/sql/092_ponte_momentos_reacoes_pet.sql',
   import.meta.url), 'utf8');
 
 // Base pós-087/086/089 como no fingerprint real (sem 061-079).
@@ -268,7 +265,7 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
   catch (e) { ok('fingerprint executa: ' + e.message, false); }
 
   await db.exec(sql090);
-  ok('090 aplica pós-091/092 sem wallets/gold_claims', true);
+  ok('090 aplica pós-091/092 sem wallets (gold_claims nasce fechada)', true);
   r = await db.query(`select
     to_regclass('public.wallets') as w, to_regclass('public.gold_claims') as g,
     (select count(*)::int from pg_policies where schemaname='public'
@@ -277,8 +274,8 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
     has_function_privilege('authenticated','public.domino_create(text,integer,text)','execute') as auth_rpc,
     has_function_privilege('authenticated','public.domino_credit_gold(uuid)','execute') as auth_helper,
     has_table_privilege('authenticated','public.domino_matches','select') as auth_tab`);
-  ok('nenhuma carteira nasceu; RLS sem policy; grants mínimos',
-    r.rows[0].w === null && r.rows[0].g === null && r.rows[0].pol === 0
+  ok('nenhuma carteira nasceu; gold_claims fechada; grants mínimos',
+    r.rows[0].w === null && r.rows[0].g !== null && r.rows[0].pol === 0
     && r.rows[0].anon_rpc === false && r.rows[0].auth_rpc === true
     && r.rows[0].auth_helper === false && r.rows[0].auth_tab === false);
 
@@ -352,6 +349,11 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
                        where uid = 100000 and match_epoch = 1`);
   ok('replay do registro não duplica (idempotência PK)',
     r.rows[0].s === 15);
+  r = await db.query(`select amount::int as a, requested::int as q
+                        from public.gold_claims
+                       where uid = 100000 and source = 'domino'`);
+  ok('espelho gold_claims source=domino 15/15 sem duplicar no replay',
+    r.rows.length === 1 && r.rows[0].a === 15 && r.rows[0].q === 15);
 
   // teto 40/dia: pré-semeia 35 hoje, nova época só credita 5
   await db.exec(`
@@ -427,6 +429,60 @@ async function novaDb({ com091 = true, com092 = true, extra = '' } = {}) {
   await db.close();
 }
 
+// ---------- gold_claims pré-existente (produção 2026-12-22) ----------
+{
+  const db = await novaDb({ extra: `
+    create table public.gold_claims (
+      uid bigint not null, claim_day date not null,
+      source text not null, ref text not null default '',
+      amount bigint not null check (amount >= 0),
+      requested bigint not null check (requested >= 0),
+      created_at timestamptz not null default now(),
+      primary key (uid, claim_day, source, ref));
+    alter table public.gold_claims enable row level security;
+    grant select, insert on public.gold_claims to authenticated;
+    insert into public.gold_claims (uid, claim_day, source, ref, amount, requested)
+    values (100000, (now() at time zone 'America/Sao_Paulo')::date,
+            'room_daily', 'SALA1', 290, 100),
+           (100001, (now() at time zone 'America/Sao_Paulo')::date,
+            'checkin', '', 300, 80);` });
+  try { await db.exec(fingerprint); ok('fingerprint com gold_claims executa', true); }
+  catch (e) { ok('fingerprint com gold_claims: ' + e.message, false); }
+  await db.exec(sql090);
+  ok('090 coexiste com gold_claims pré-existente (não aborta)', true);
+  let r = await db.query(`select
+    has_table_privilege('authenticated','public.gold_claims','select') as sel,
+    has_table_privilege('authenticated','public.gold_claims','insert') as ins`);
+  ok('090 fecha grants abertos da gold_claims pré-existente',
+    r.rows[0].sel === false && r.rows[0].ins === false);
+  r = await as(db, 100000,
+    `select public.domino_create('100003', 50, 'acao-gc-0001') as j`);
+  await as(db, 100001,
+    `select public.domino_act('100003','join','{}'::jsonb,'acao-gc-0002',null) as j`);
+  const matchId = (await db.query(
+    `select id from public.domino_matches limit 1`)).rows[0].id;
+  await db.exec(`
+    update public.domino_matches set status = 'finished',
+      state = state || jsonb_build_object(
+        'status','finished','winnerTeam','A','goldCredited',false,
+        'manualMoves', jsonb_build_object('100000', 8, '100001', 7),
+        'autoMoves', jsonb_build_object('100000', 0, '100001', 0))
+     where id = '${matchId}';`);
+  await db.query(`select public.domino_credit_gold('${matchId}')`);
+  r = await db.query(`select uid, wanted, credited
+                        from public.domino_gold_credits order by uid`);
+  ok('teto geral 300: 290 de outra fonte -> Dominó só +10 de 15; 300 cheio -> 0',
+    r.rows[0].credited === 10 && r.rows[1].credited === 0);
+  r = await db.query(`select coalesce(sum(amount),0)::int as s
+                        from public.gold_claims
+                       where uid = 100000
+                         and claim_day = (now() at time zone
+                           'America/Sao_Paulo')::date`);
+  ok('gold_claims do dia soma 300 exatos (290+10 espelhado)',
+    r.rows[0].s === 300);
+  await db.close();
+}
+
 // ---------- variantes fail-closed (nomeando a coluna/objeto) ----------
 async function variante(nome, opts, trecho) {
   const db = await novaDb(opts);
@@ -453,6 +509,9 @@ await variante('wallets presente aborta (crédito duplo)',
 await variante('coins presente aborta nomeando profiles.coins',
   { extra: 'alter table public.profiles add column coins integer;' },
   'profiles.coins');
+await variante('gold_claims formato errado aborta nomeando',
+  { extra: 'create table public.gold_claims (uid bigint primary key);' },
+  'gold_claims');
 await variante('diamonds presente aborta nomeando profiles.diamonds',
   { extra: 'alter table public.profiles add column diamonds integer;' },
   'profiles.diamonds');

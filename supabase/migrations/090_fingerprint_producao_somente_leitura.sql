@@ -20,9 +20,13 @@
 --   * Objetos 091 (admin_audit_log, global_announcements,
 --     feedback_messages, feedback_whatsapp_config, retired_uids +
 --     RPCs do painel) e 092 (moment_reactions + RPCs de reação).
---   * AUSENTES: wallets, gold_claims, wallet_ledger,
---     economy_wallets, economy_ledger, falou_wallet_*,
---     falou_today_sp e qualquer objeto domino_*.
+--   * AUSENTES: wallets, wallet_ledger, economy_wallets,
+--     economy_ledger, falou_wallet_*, falou_today_sp e qualquer
+--     objeto domino_*.
+--   * gold_claims PODE estar presente sozinha (surgiu em produção
+--     2026-12-22) SOMENTE no formato exato 055/094 abaixo; a 090
+--     coexiste, fecha grants e espelha source='domino'. Ausente
+--     também é ok (a 090 cria no mesmo formato).
 --   * UID 1 único, sem UID 0, sala do UID 1 não banida.
 
 begin transaction read only;
@@ -44,7 +48,41 @@ select
   to_regprocedure('public.set_moment_reaction(uuid,text)') is not null as rpc_092_set_ok,
   to_regprocedure('public.moment_reaction_counts(uuid[])') is not null as rpc_092_counts_ok,
   to_regclass('public.wallets') is null as sem_wallets_ok,
-  to_regclass('public.gold_claims') is null as sem_gold_claims_ok,
+  to_regclass('public.gold_claims') is not null as gold_claims_presente_info,
+  (to_regclass('public.gold_claims') is null
+   or ((select count(*) from information_schema.columns c
+         where c.table_schema='public' and c.table_name='gold_claims'
+           and ((c.column_name='uid' and c.data_type='bigint')
+             or (c.column_name='claim_day' and c.data_type='date')
+             or (c.column_name='source' and c.data_type='text')
+             or (c.column_name='ref' and c.data_type='text')
+             or (c.column_name='amount' and c.data_type='bigint')
+             or (c.column_name='requested' and c.data_type='bigint')
+             or (c.column_name='created_at'
+                 and c.data_type='timestamp with time zone'))
+           and c.is_nullable='NO') = 7
+       and (select count(*) from information_schema.columns c
+             where c.table_schema='public'
+               and c.table_name='gold_claims') = 7
+       and exists (select 1 from pg_index i
+                     join pg_class t on t.oid=i.indrelid
+                     join pg_namespace n on n.oid=t.relnamespace
+                    where n.nspname='public' and t.relname='gold_claims'
+                      and i.indisprimary
+                      and (select string_agg(a.attname,',' order by k.ord)
+                             from unnest(i.indkey)
+                               with ordinality as k(attnum,ord)
+                             join pg_attribute a
+                               on a.attrelid=t.oid
+                              and a.attnum=k.attnum)
+                          = 'uid,claim_day,source,ref')
+       and not exists (select 1 from pg_policies
+                        where schemaname='public'
+                          and tablename='gold_claims')
+       and not exists (select 1 from pg_trigger
+                        where tgrelid=to_regclass('public.gold_claims')
+                          and not tgisinternal)))
+    as gold_claims_formato_ok,
   to_regclass('public.wallet_ledger') is null as sem_wallet_ledger_ok,
   to_regclass('public.economy_wallets') is null as sem_economy_wallets_ok,
   to_regclass('public.economy_ledger') is null as sem_economy_ledger_ok,
@@ -158,5 +196,36 @@ select pubname, schemaname, tablename
  where schemaname = 'public'
    and (tablename like 'domino\_%' or tablename = 'moment_reactions')
  order by pubname, tablename;
+
+-- 8. gold_claims coexistente: colunas, grants (090 revoga
+--    public/anon/authenticated) e volume por fonte (sem conteúdo).
+--    Se ausente, as três consultas devolvem zero linhas/erro não:
+--    a primeira é sobre catálogo; as demais só rodam via DO guard.
+select column_name, data_type, is_nullable, column_default
+  from information_schema.columns
+ where table_schema='public' and table_name='gold_claims'
+ order by ordinal_position;
+
+select grantee, privilege_type
+  from information_schema.role_table_grants
+ where table_schema='public' and table_name='gold_claims'
+ order by grantee, privilege_type;
+
+do $$
+declare r record;
+begin
+  if to_regclass('public.gold_claims') is not null then
+    for r in execute
+      'select source, count(*) as linhas, coalesce(sum(amount),0) as total '
+      || 'from public.gold_claims group by source order by source'
+    loop
+      raise notice 'gold_claims fonte=% linhas=% total=%',
+        r.source, r.linhas, r.total;
+    end loop;
+  else
+    raise notice 'gold_claims ausente (090 cria no formato 055/094)';
+  end if;
+end;
+$$;
 
 commit;
