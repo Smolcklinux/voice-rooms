@@ -1127,9 +1127,9 @@ begin
          and uid = v_rec.uid;
     elsif v_wanted > 0 then
       perform pg_advisory_xact_lock(
-        hashtext('domino-gold:' || v_rec.uid::text));
+        hashtextextended('domino-gold:' || v_rec.uid::text, 0));
       perform pg_advisory_xact_lock(
-        hashtext('gold-claims:' || v_rec.uid::text));
+        hashtextextended('gold-claims:' || v_rec.uid::text, 0));
       select coalesce(sum(credited), 0) into v_domino_today
         from public.domino_gold_credits
        where uid = v_rec.uid and claim_day = v_today;
