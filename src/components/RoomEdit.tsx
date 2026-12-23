@@ -12,6 +12,7 @@ import {
 } from '../lib/wallpapers';
 import { coverImageUrl, isCloudinaryConfigured, uploadImageDetailed, uploadFailureMessage } from '../lib/cloudinary';
 import { Icon } from './icons';
+import CoverCropSheet from './CoverCropSheet';
 import { setRoomPassword } from '../lib/db';
 import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 
@@ -36,6 +37,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [coverPreview, setCoverPreview] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverError, setCoverError] = useState('');
+  const [coverDraft, setCoverDraft] = useState<File | null>(null);
   const [title, setTitle] = useState(room.name);
   const [topic, setTopic] = useState(room.topic);
   const [tags, setTags] = useState<string[]>(extras.tags ?? room.tags ?? [room.topic]);
@@ -187,7 +189,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
               accept="image/*"
               className="hidden"
               disabled={!cloudConfigured || uploadingCover}
-              onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; void pickCover(f); }}
+              onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; if (f) setCoverDraft(f); }}
             />
           </label>
           {coverUrl && (
@@ -380,6 +382,14 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           capa vai para o Cloudinary e só a URL é guardada.
         </p>
       </div>
+      {coverDraft && (
+        <CoverCropSheet
+          file={coverDraft}
+          title="Enquadre a capa da sala"
+          onCancel={() => setCoverDraft(null)}
+          onConfirm={(cropped) => { setCoverDraft(null); void pickCover(cropped); }}
+        />
+      )}
     </div>
   );
 }

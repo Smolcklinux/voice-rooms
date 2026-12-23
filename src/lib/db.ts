@@ -3636,22 +3636,47 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     if (profile.displayTag !== undefined && isRpcKnownMissing('register_profile')) {
       await optional('TAG', { display_tag: profile.displayTag ?? null });
     }
-    // Capa/assinatura/tags separadas e best-effort (migração 010).
-    // Só escreve quando o perfil traz o dado: um Profile sem
-    // coverPhotos (ex.: salvo por um fluxo que só mudou o avatar) não
-    // pode zerar a capa que já está na nuvem.
-    try {
-      const extraFields: { cover_photos?: string[]; bio?: string | null; tags?: string[] } = {};
-      if (safeCovers !== undefined && !photoWriteBlocked) {
-        extraFields.cover_photos = safeCovers;
+    // Capa é OBRIGATÓRIA quando o perfil traz coverPhotos (Gabriel,
+    // 2026-12-22: "não está funcionando para colocar capa de fundo").
+    // Antes ela ia num update "opcional" junto de bio/tags, sem
+    // select e sem conferir: RLS/grant barrando (0 linhas, sem erro)
+    // ou qualquer recusa virava { ok: true } e a tela dizia "Foto de
+    // capa adicionada" — mas só este aparelho via; para todo mundo a
+    // capa nunca existiu. Agora: update próprio com select, leitura
+    // de volta comparando a lista exata, e falha volta erro visível.
+    // Profile sem coverPhotos continua sem tocar na capa da nuvem.
+    let coverFailure: string | null = null;
+    if (safeCovers !== undefined && !photoWriteBlocked) {
+      const { data: coverData, error: coverError } = await sb
+        .from('profiles')
+        .update({ cover_photos: safeCovers })
+        .eq('uid', Number(profile.uid))
+        .select('cover_photos');
+      if (coverError || !coverData || coverData.length === 0) {
+        if (coverError) logDbError('perfil: capa recusada', coverError);
+        coverFailure =
+          (coverError
+            ? classifyRegistrationSyncError(coverError.message, coverError.code)
+            : null) ??
+          'a nuvem não confirmou a capa nova (entre de novo na sua conta e tente outra vez)';
       }
+      const savedCovers = coverData && coverData.length > 0
+        ? safeCoverPhotos((coverData[0] as { cover_photos?: string[] | null }).cover_photos)
+        : [];
+      if (!coverFailure && JSON.stringify(savedCovers) !== JSON.stringify(safeCovers)) {
+        coverFailure = 'a nuvem gravou outra capa em vez da escolhida (tente de novo)';
+      }
+    }
+    // Assinatura/tags seguem best-effort, separadas da capa.
+    try {
+      const extraFields: { bio?: string | null; tags?: string[] } = {};
       if (profile.bio !== undefined) extraFields.bio = profile.bio;
       if (profile.tags !== undefined) extraFields.tags = profile.tags;
       if (Object.keys(extraFields).length > 0) {
-        await optional('capa/assinatura/tags', extraFields);
+        await optional('assinatura/tags', extraFields);
       }
     } catch (e) {
-      logDbError('perfil: capa/assinatura/tags não sincronizado', e);
+      logDbError('perfil: assinatura/tags não sincronizado', e);
     }
     // Pet/data/país/privacidade de idade (migração 036, best-effort).
     // Só o que o perfil traz: editar nome/alternar idade com um objeto
@@ -3710,6 +3735,9 @@ export async function syncProfileFields(profile: Profile): Promise<ProfileSyncRe
     } catch (e) {
       logDbError('perfil: visual vestido não sincronizado', e);
     }
+    // Capa recusada não derruba bio/pet/visual já tentados acima,
+    // mas o resultado continua falha visível — nunca sucesso falso.
+    if (coverFailure) return { ok: false, error: coverFailure };
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : 'falha de rede ao salvar na nuvem' };
