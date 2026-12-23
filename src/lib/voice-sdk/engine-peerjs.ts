@@ -1,4 +1,6 @@
 import { VoiceEngine } from '../voice';
+import { captureVoiceError } from '../errorMonitoring/monitor';
+import { mapVoiceSendLabel } from '../errorMonitoring/scrub';
 import type { RoomSnapshot } from '../voice';
 import type { GiftEvent, Profile } from '../types';
 import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
@@ -51,7 +53,7 @@ export class PeerJSEngine implements MediaEngine {
           // nunca atribuído ao dono da sala por fallback.
           const inviter = this.lastSnap?.peers.find((x) => x.meta.peerId === msg.peerId);
           if (!inviter) {
-            console.warn('[Fallou] convite de cadeira de remetente desconhecido descartado');
+            console.warn(captureVoiceError('voice.peerjs-invite-unknown-sender', undefined, 'unknown'));
             return;
           }
           this.cb.onSeatSignal?.({
@@ -106,7 +108,7 @@ export class PeerJSEngine implements MediaEngine {
     try {
       fn();
     } catch (e) {
-      console.warn(`[Fallou] envio PeerJS (${label}) falhou:`, e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError(`voice.peerjs-send-${mapVoiceSendLabel(label)}`, e));
     }
   }
 
@@ -180,7 +182,7 @@ export class PeerJSEngine implements MediaEngine {
     try {
       this.sendSeatSignalInner(msg);
     } catch (e) {
-      console.warn('[Fallou] sinal de cadeira PeerJS falhou:', e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError('voice.peerjs-seat-signal-failed', e));
     }
   }
 
@@ -194,7 +196,7 @@ export class PeerJSEngine implements MediaEngine {
     if (msg.type === 'seat-invite') {
       const peerId = this.peerIdForUid(msg.uid);
       if (!peerId) {
-        console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+        console.warn(captureVoiceError('voice.peerjs-seat-no-recipient', undefined, 'not-connected'));
         return;
       }
       this.engine.sendSeatInvite(peerId, msg.seat ?? null, msg.fromName);
@@ -203,7 +205,7 @@ export class PeerJSEngine implements MediaEngine {
     if (msg.type === 'seat-invite-accepted' || msg.type === 'seat-invite-declined') {
       const hostId = this.lastSnap?.hostId;
       if (!hostId) {
-        console.warn('[Fallou] resposta de convite sem dono da sala conhecido');
+        console.warn(captureVoiceError('voice.peerjs-invite-no-host', undefined, 'not-connected'));
         return;
       }
       this.engine.sendSeatInviteReply(hostId, msg.type === 'seat-invite-accepted');
@@ -212,7 +214,7 @@ export class PeerJSEngine implements MediaEngine {
     if (msg.type === 'seat-invite-cancelled') {
       const peerId = this.peerIdForUid(msg.uid);
       if (!peerId) {
-        console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+        console.warn(captureVoiceError('voice.peerjs-seat-no-recipient', undefined, 'not-connected'));
         return;
       }
       this.engine.cancelSeatInvite(peerId);
@@ -225,7 +227,7 @@ export class PeerJSEngine implements MediaEngine {
     }
     const peerId = this.peerIdForUid(msg.uid);
     if (!peerId) {
-      console.warn('[Fallou] sinal de cadeira sem destinatário na sala:', msg.type);
+      console.warn(captureVoiceError('voice.peerjs-seat-no-recipient', undefined, 'not-connected'));
       return;
     }
     if (msg.type === 'seat-approved') {

@@ -1,4 +1,6 @@
 import { isLegacyDefaultLockedSeats, loadLockedSeats, saveLockedSeats } from '../roomExtras';
+import { captureVoiceError } from '../errorMonitoring/monitor';
+import { mapVoiceSendLabel } from '../errorMonitoring/scrub';
 import {
   canModerateTarget,
   fallbackRetryDelay,
@@ -376,7 +378,7 @@ class FallouVoiceSdk implements VoiceSdk {
       }
       this.scheduleFallbackRetry(gen);
     } catch (e) {
-      console.warn('[Fallou] troca de motor falhou:', e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError('voice.engine-switch-failed', e));
       if (!this.destroyed && gen === this.generation && !this.media) {
         this.opts.cb.onNotice?.('A troca do modo de voz falhou. Saia e entre de novo na sala para tentar outra vez.');
       }
@@ -759,14 +761,14 @@ class FallouVoiceSdk implements VoiceSdk {
       this.opts.cb.onNotice?.(msg);
     };
     if (!this.media) {
-      console.warn(`[Fallou] envio sem motor conectado: ${label}`);
+      console.warn(captureVoiceError('voice.send-no-engine', undefined, 'not-connected'));
       warn('A sala ainda não respondeu. Tente de novo em instantes.');
       return;
     }
     try {
       fn(this.media);
     } catch (e) {
-      console.warn(`[Fallou] envio falhou (${label}):`, e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError(`voice.send-failed-${mapVoiceSendLabel(label)}`, e));
       warn('Não consegui enviar agora. Confira a conexão e tente de novo.');
     }
   }
@@ -801,7 +803,7 @@ class FallouVoiceSdk implements VoiceSdk {
     try {
       this.media?.broadcastLook();
     } catch (e) {
-      console.warn('[Fallou] transmitir visual falhou:', e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError('voice.broadcast-look-failed', e));
     }
   }
 
@@ -905,7 +907,7 @@ class FallouVoiceSdk implements VoiceSdk {
             }
             this.scheduleFallbackRetry(gen);
           } catch (e) {
-            console.warn('[Fallou] queda para o modo compatível falhou:', e instanceof Error ? e.message : e);
+            console.warn(captureVoiceError('voice.fallback-failed', e));
             if (!this.destroyed && gen === this.generation) {
               this.opts.cb.onNotice?.('Não consegui ligar o modo compatível. Saia e entre de novo na sala.');
             }

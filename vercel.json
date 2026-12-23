@@ -83,5 +83,11 @@
   ],
   "regions": [
     "gru1"
+  ],
+  "crons": [
+    {
+      "path": "/api/delete-account-worker",
+      "schedule": "17 3 * * *"
+    }
   ]
 }

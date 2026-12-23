@@ -8,10 +8,15 @@ import ErrorBoundary from './components/ErrorBoundary.tsx'
 import AppUpdateWatcher from './components/AppUpdateWatcher.tsx'
 import ToastViewport from './components/ToastViewport.tsx'
 import { installBackStack } from './lib/backStack.ts'
+import { installErrorMonitoring } from './lib/errorMonitoring/monitor.ts'
 
 // Pilha única do voltar (backStack.ts): liga já na abertura para
 // recarregar em cima da sentinela/entrada morta não deixar voltar morto.
 installBackStack()
+
+// Diagnóstico de erros zero-mensagem: desligado sem
+// VITE_ERROR_MONITORING=on; opt-out do aparelho sempre vence.
+installErrorMonitoring()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

@@ -89,6 +89,7 @@ const CompleteProfile = lazy(() => import('./components/CompleteProfile'));
 const PersonalityTest = lazy(() => import('./components/PersonalityTest'));
 const BannedScreen = lazy(() => import('./components/BannedScreen'));
 const TermsGate = lazy(() => import('./components/TermsGate'));
+const LegalPage = lazy(() => import('./components/LegalPage'));
 const WelcomeChest = lazy(() => import('./components/WelcomeChest'));
 const InviteLanding = lazy(() =>
   import('./components/InvitePanel').then((m) => ({ default: m.InviteLanding })),
@@ -140,7 +141,7 @@ function TabFallback() {
 
 type View = { kind: 'lobby' } | { kind: 'room'; room: RoomInfo; isHost: boolean };
 
-export default function App() {
+function AppInner() {
   const [profile, setProfile] = useState<Profile | null>(() => {
     migrateLegacyMyRooms();
     return loadSessionProfile();
@@ -1703,4 +1704,33 @@ export default function App() {
       )}
     </div>
   );
+}
+
+
+/**
+ * Páginas públicas sem login (/termos, /privacidade, /excluir-conta):
+ * leitura antes do cadastro e link direto para as lojas. Todo o
+ * resto segue para o app normal.
+ */
+export default function App() {
+  const path =
+    typeof window !== 'undefined'
+      ? window.location.pathname.replace(/\/+$/, '') || '/'
+      : '/';
+  const kind =
+    path === '/termos'
+      ? ('terms' as const)
+      : path === '/privacidade'
+        ? ('privacy' as const)
+        : path === '/excluir-conta'
+          ? ('delete' as const)
+          : null;
+  if (kind) {
+    return (
+      <Suspense fallback={<BootFallback text="Carregando..." />}>
+        <LegalPage kind={kind} />
+      </Suspense>
+    );
+  }
+  return <AppInner />;
 }

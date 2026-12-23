@@ -1,5 +1,6 @@
 import { ParticipantEvent, Room, RoomEvent, Track } from 'livekit-client';
 import { withTimeout } from '../withTimeout';
+import { captureVoiceError } from '../errorMonitoring/monitor';
 import type { Participant, RemoteParticipant } from 'livekit-client';
 import type { ChatMessage, GiftEvent, Profile, RoomCustomMessage, WireMessage } from '../types';
 import { avatarInitial, randomUid } from '../types';
@@ -300,7 +301,7 @@ export class LiveKitEngine implements MediaEngine {
       // desligado e só dono/admin desmuta.
       if (this.forceMuted) {
         await room.localParticipant.setMicrophoneEnabled(false).catch((e) => {
-          console.warn('[Fallou] mute do dono/admin não aplicado ao subir:', e instanceof Error ? e.message : e);
+          console.warn(captureVoiceError('voice.livekit-force-mute-failed', e));
         });
       }
     } catch {
@@ -364,7 +365,7 @@ export class LiveKitEngine implements MediaEngine {
     const cam = lp.getTrackPublication(Track.Source.Camera);
     const stops: Promise<unknown>[] = [];
     const stopLog = (label: string) => (e: unknown) => {
-      console.warn(`[Fallou] despublicar ${label} ao descer falhou:`, e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError(label === 'microfone' ? 'voice.livekit-unpublish-mic' : 'voice.livekit-unpublish-camera', e));
     };
     if (mic?.track) stops.push(lp.unpublishTrack(mic.track, true).catch(stopLog('microfone')));
     if (cam?.track) stops.push(lp.unpublishTrack(cam.track, true).catch(stopLog('câmera')));
@@ -402,7 +403,7 @@ export class LiveKitEngine implements MediaEngine {
     try {
       await room.localParticipant.setMicrophoneEnabled(on);
     } catch (e) {
-      console.warn('[Fallou] ligar/desligar microfone falhou:', e instanceof Error ? e.message : e);
+      console.warn(captureVoiceError('voice.livekit-mic-toggle-failed', e));
       if (!this.destroyed) {
         // Estado real de volta para a tela antes do aviso.
         this.emit();
@@ -629,7 +630,7 @@ export class LiveKitEngine implements MediaEngine {
   ): Promise<boolean> {
     const room = this.room;
     if (!room) {
-      console.warn('[Fallou] envio LiveKit sem sala conectada:', msg.type);
+      console.warn(captureVoiceError('voice.livekit-no-room', undefined, 'not-connected'));
       this.noticeSendFailure(notice);
       return false;
     }
@@ -641,11 +642,7 @@ export class LiveKitEngine implements MediaEngine {
       });
       return true;
     } catch (e) {
-      console.warn(
-        '[Fallou] envio LiveKit falhou:',
-        msg.type,
-        e instanceof Error ? e.message : e,
-      );
+      console.warn(captureVoiceError('voice.livekit-publish-failed', e));
       this.noticeSendFailure(notice);
       return false;
     }

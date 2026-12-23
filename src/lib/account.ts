@@ -1,44 +1,29 @@
 /**
- * Exclusão de conta (LGPD) — botão "Excluir minha conta" nas
- * configurações da aba Eu.
+ * Exclusão completa de conta (LGPD) em DUAS ETAPAS — criador B.
  *
- * Fluxo:
- * 1. Nuvem: chama a função SQL `delete_my_account(p_uid)` (migração 021),
- *    que apaga de forma atômica o perfil e todos os dados ligados ao UID
- *    (sala, mensagens, DMs, Momento, follows, presentes, tarefas,
- *    bloqueios, denúncias feitas, push, convites, visitas...). A função é
- *    SECURITY DEFINER porque a migração 019 tirou o DELETE direto de
- *    profiles/reports/gifts_log/moments_* — sem reabrir DELETE genérico.
- * 2. Só depois do sucesso na nuvem: limpa os dados locais deste aparelho
- *    e remove a conta local. Quem chama (EuTab) então usa o mesmo
- *    onLogout de "Sair da conta" para voltar à tela de login.
- * 3. Se a nuvem falhar (ex.: migração 021 ainda não aplicada), NADA é
- *    apagado localmente e a conta continua logada — nunca fingir que
- *    excluiu.
+ * Etapa 1 (solicitar): folha no Eu explica o que some e oferece
+ *   baixar os dados em JSON antes (exportData.ts).
+ * Etapa 2 (confirmar): senha da conta ou código enviado ao e-mail
+ *   (conta Google) — a prova é conferida NO SERVIDOR, não aqui:
+ *   token fresco não prova nada (refresh emite token novo).
+ * Execução: POST /api/delete-account com sessão + prova (o servidor
+ *   deriva o ator da sessão, recusa UID 1–50, confere a prova ele
+ *   mesmo e chama delete_my_account_v2 da ponte 098, só
+ *   service_role — varredura dinâmica de todas as tabelas,
+ *   ledger/auditoria anonimizados, UID aposentado, mídia e login
+ *   do Auth enfileirados com retry).
+ * Só depois do ok do servidor: limpa o local e volta ao login.
+ * Qualquer falha antes disso: NADA é apagado, conta continua logada.
  *
  * Sem Supabase configurado (modo local), a conta só existe neste
  * aparelho: a exclusão é a limpeza local completa.
- *
- * Limites que exigem servidor (documentados, não fingidos):
- * - Convide e Ganhe na nuvem: invite_codes/invites/invite_chests (042)
- *   nasceram depois da função de exclusão (021/027) e NÃO são apagados
- *   por ela. A correção é uma migração nova recriando delete_my_account
- *   com essas tabelas — proposta pronta em
- *   docs/exclusao-conta-convide-proposta.sql, aguardando aprovação do
- *   Gabriel para virar migração numerada e ser aplicada.
- * - Cloudinary: fotos/áudios já enviados continuam no Cloudinary até a
- *   limpeza por API assinada no servidor (a anon key não apaga mídia).
- *   O perfil some do app e as URLs param de ser exibidas, mas o arquivo
- *   pode continuar acessível por quem já tinha o link.
- * - Supabase Auth: a identidade de login (Google/e-mail) não é apagada
- *   pelo cliente; entrar de novo com o mesmo Google cria conta nova.
- *   Apagar o usuário do Auth exige service role no servidor (Fase 2).
- *
- * Contas administrativas (UID 1–50) não se excluem por aqui: o UID 1 é a
- * conta do dono e a função SQL recusa toda a faixa 1–50, para ninguém
- * apagar a equipe chamando a função direto com a anon key (limitação do
- * modelo atual sem identidade verificável — Fase 2, Supabase Auth).
  */
+import {
+  accountDeletionBlockReason,
+  deletionProofOk,
+  reauthMethodFor,
+  type DeletionProof,
+} from './accountDeletion';
 import { listAccounts } from './auth';
 import { clearEconomyForUid } from './economy';
 import { clearInviteLocalData } from './invite';
@@ -46,17 +31,7 @@ import { disablePush } from './push';
 import { KEYS, removeScopedUserData, store } from './store';
 import { getSupabase } from './supabase';
 
-/** Motivo do bloqueio da exclusão, ou null se a conta pode se excluir. */
-export function accountDeletionBlockReason(uid: string): string | null {
-  const n = Number(uid);
-  if (n === 1) {
-    return 'A conta do dono (UID 1) não pode ser excluída por aqui, para você não se apagar sem querer. Se um dia precisar mesmo, fale com o suporte.';
-  }
-  if (Number.isInteger(n) && n >= 2 && n <= 50) {
-    return 'Contas administrativas (UID 1 a 50) não podem ser excluídas pelo aplicativo. Peça ao dono do app ou ao suporte.';
-  }
-  return null;
-}
+export { accountDeletionBlockReason, reauthMethodFor };
 
 export type DeleteAccountResult =
   | { ok: true; cloud: 'deleted' | 'local-only' }
@@ -198,86 +173,106 @@ function wipeLocalAccountData(uid: string): void {
   }
 }
 
+export type ReauthResult =
+  | { ok: true; accessToken: string }
+  | { ok: false; error: string };
+
+function accountEmail(uid: string): string {
+  return (listAccounts().find((a) => a.uid === uid)?.email ?? '')
+    .trim()
+    .toLowerCase();
+}
+
+export function deletionReauthMethod(uid: string) {
+  const account = listAccounts().find((a) => a.uid === uid);
+  return reauthMethodFor(account?.provider);
+}
+
+/** Etapa 2 (Google): envia código de confirmação ao e-mail da conta. */
+export async function sendDeletionEmailCode(uid: string): Promise<ReauthResult> {
+  const sb = getSupabase();
+  const email = accountEmail(uid);
+  if (!sb || !email) {
+    return { ok: false, error: 'Não encontrei o e-mail desta conta. Fale com o suporte para excluir.' };
+  }
+  const { error } = await sb.auth.signInWithOtp({
+    email,
+    options: { shouldCreateUser: false },
+  });
+  if (error) {
+    return { ok: false, error: 'Não consegui enviar o código agora. Confira o e-mail e tente de novo.' };
+  }
+  // accessToken vazio = código enviado, aguardando digitação.
+  return { ok: true, accessToken: '' };
+}
+
 /**
- * Exclui a conta de verdade: nuvem primeiro (migração 021), local depois.
- * Em caso de falha na nuvem, retorna erro e não apaga nada localmente.
+ * Executa a exclusão mandando a prova da etapa 2 para o SERVIDOR
+ * conferir. Sem prova (ou sem nuvem), não executa — exceto modo
+ * local sem Supabase, em que a conta só existe neste aparelho.
  */
-export async function deleteAccount(uid: string): Promise<DeleteAccountResult> {
+export async function deleteAccount(
+  uid: string,
+  proof?: DeletionProof,
+): Promise<DeleteAccountResult> {
   const blocked = accountDeletionBlockReason(uid);
   if (blocked) return { ok: false, error: blocked };
 
   const sb = getSupabase();
   if (!sb) {
-    // Modo local: a conta só existe neste aparelho.
     await disablePush(uid).catch(() => undefined);
     wipeLocalAccountData(uid);
     return { ok: true, cloud: 'local-only' };
   }
-
-  // Contenção 027: o servidor só exclui com a sessão verificada do dono
-  // (login Google). Sem sessão, nem chama — mostra o caminho do suporte
-  // em vez de um erro genérico. Conta só local volta a excluir sozinha
-  // na Fase 2 (login Supabase Auth).
+  if (!deletionProofOk(proof)) {
+    return {
+      ok: false,
+      error: 'Confirme sua identidade (senha ou código no e-mail) para excluir. Sua conta NÃO foi excluída.',
+    };
+  }
   const { data: sessionData } = await sb.auth.getSession();
-  if (!sessionData.session) {
+  const accessToken = sessionData.session?.access_token ?? '';
+  if (!accessToken) {
+    return {
+      ok: false,
+      error: 'Sessão não encontrada. Entre de novo para excluir. Sua conta NÃO foi excluída.',
+    };
+  }
+
+  let res: Response;
+  try {
+    res = await fetch('/api/delete-account', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        accessToken,
+        expectedUid: Number(uid),
+        proof,
+      }),
+    });
+  } catch {
+    return {
+      ok: false,
+      error: 'Não consegui excluir agora. Sua conta NÃO foi excluída. Confira a conexão e tente de novo.',
+    };
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ok?: unknown;
+    error?: unknown;
+  } | null;
+  if (!res.ok || !data || data.ok !== true) {
     return {
       ok: false,
       error:
-        'Para excluir a conta pelo app, entre com o Google (mesmo e-mail da conta) e tente de novo. Se sua conta é só com e-mail e senha, fale com o suporte para excluir. Sua conta NÃO foi excluída.',
+        typeof data?.error === 'string' && data.error
+          ? data.error
+          : 'O servidor não confirmou a exclusão. Sua conta NÃO foi excluída.',
     };
   }
 
-  const { data, error } = await sb.rpc('delete_my_account', { p_uid: Number(uid) });
-  if (error) {
-    const msg = `${error.code ?? ''} ${error.message ?? ''}`;
-    if (
-      msg.includes('42501') ||
-      /permission denied/i.test(msg) ||
-      msg.includes('Sessão verificada')
-    ) {
-      return {
-        ok: false,
-        error:
-          'A sessão não confere com a conta. Entre com o Google (mesmo e-mail da conta) e tente de novo, ou fale com o suporte. Sua conta NÃO foi excluída.',
-      };
-    }
-    if (msg.includes('administrativ')) {
-      return {
-        ok: false,
-        error: 'Contas administrativas não podem ser excluídas pelo aplicativo. Sua conta NÃO foi excluída.',
-      };
-    }
-    if (
-      msg.includes('PGRST202') ||
-      msg.includes('42883') ||
-      msg.includes('Could not find the function')
-    ) {
-      return {
-        ok: false,
-        error:
-          'A exclusão de conta ainda não está ativa no servidor. Sua conta NÃO foi excluída. Tente de novo mais tarde ou fale com o suporte.',
-      };
-    }
-    return {
-      ok: false,
-      error: 'Não consegui excluir a conta agora. Sua conta NÃO foi excluída. Confira a conexão e tente de novo.',
-    };
-  }
-
-  // Sucesso só com data===true (ponte 087 v4: delete_my_account
-  // preservada, execute só de authenticated). Resposta vazia,
-  // false ou de outro formato NÃO prova exclusão: nada é apagado
-  // localmente e a conta continua logada.
-  if (data !== true) {
-    return {
-      ok: false,
-      error:
-        'O servidor não confirmou a exclusão da conta. Sua conta NÃO foi excluída. Tente de novo mais tarde ou fale com o suporte.',
-    };
-  }
-
-  // Nuvem apagada: cancela o push deste aparelho e limpa o local.
   await disablePush(uid).catch(() => undefined);
   wipeLocalAccountData(uid);
+  // Encerra a sessão local do Auth (o login já foi apagado no servidor).
+  await sb.auth.signOut().catch(() => undefined);
   return { ok: true, cloud: 'deleted' };
 }

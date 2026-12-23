@@ -1,0 +1,31 @@
+{
+  "rows": [
+    {
+      "fingerprint": "aaaaaaaaaaaaaa",
+      "release": "0.1.3",
+      "day": "2026-12-22",
+      "kind": "react",
+      "name": "TypeError",
+      "cause": "unknown",
+      "context": "global.render",
+      "code": "",
+      "frames": [
+        {
+          "file": "index-a1b2c3d4.js",
+          "line": 10,
+          "col": 2
+        }
+      ],
+      "route": "/",
+      "ua_class": "chrome/android/mobile",
+      "occurrences": 7,
+      "occ_hour": 7,
+      "hour_bucket": "2026-12-22T22:00:00.000Z",
+      "first_seen": "2026-12-22T21:59:56.932Z",
+      "last_seen": "2026-12-22T22:19:56.932Z",
+      "status": "open",
+      "silenced_until": null,
+      "ingestions_hour": 3
+    }
+  ]
+}

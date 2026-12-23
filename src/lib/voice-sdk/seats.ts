@@ -2,6 +2,7 @@ import { getSupabase, uniqueChannelTopic } from '../supabase';
 import { callServerRpc, isRpcKnownPresent, isUuid } from '../serverRpc';
 import { canInviteToSeat, canModerateRoom, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
 import { isAppOwner } from '../staff';
+import { captureVoiceError } from '../errorMonitoring/monitor';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
 
@@ -230,7 +231,7 @@ export class SeatStore {
     const res = await callServerRpc(name, args);
     if (res.status === 'ok') return { status: 'ok', data: res.data };
     if (res.status === 'refused') {
-      console.warn(`[Fallou] ${name} recusado pelo servidor:`, (res.error as { message?: string })?.message ?? res.error);
+      console.warn(captureVoiceError('voice.seat-rpc-refused', res.error));
       return { status: 'refused' };
     }
     return { status: 'legacy' };

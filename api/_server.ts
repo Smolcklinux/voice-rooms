@@ -78,7 +78,7 @@ export function isBanned(p: {
  */
 export async function requireActor(
   accessToken: unknown,
-  opts: { allowIncomplete?: boolean } = {},
+  opts: { allowIncomplete?: boolean; allowBanned?: boolean; expectedUid?: number } = {},
 ): Promise<ActorResult> {
   const admin = serviceClient();
   if (!admin) {
@@ -133,13 +133,19 @@ export async function requireActor(
       error: 'E-mail da sessão não bate com o do perfil.',
     };
   }
+  if (opts.expectedUid !== undefined && actor.uid !== opts.expectedUid) {
+    return {
+      ok: false, status: 403, code: 'uid_mismatch',
+      error: 'A sessão não pertence à conta indicada.',
+    };
+  }
   if (!opts.allowIncomplete && actor.uid !== 1 && !actor.registration_complete) {
     return {
       ok: false, status: 403, code: 'registration_incomplete',
       error: 'Complete seu cadastro para usar o Fallou.',
     };
   }
-  if (actor.uid !== 1 && isBanned(actor)) {
+  if (!opts.allowBanned && actor.uid !== 1 && isBanned(actor)) {
     return {
       ok: false, status: 403, code: 'banned',
       error: 'Conta suspensa.',

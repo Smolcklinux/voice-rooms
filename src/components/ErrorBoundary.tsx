@@ -18,6 +18,7 @@
  */
 import { Component, type ErrorInfo, type ReactNode } from 'react';
 import { Icon } from './icons';
+import { captureError } from '../lib/errorMonitoring/monitor';
 
 /** Erro típico de chunk velho depois de deploy. */
 export function isChunkLoadError(error: unknown): boolean {
@@ -60,7 +61,10 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
-    // Só log local: nada de mandar dado da pessoa para fora daqui.
+    // Zero-mensagem (099, desligado por env): tipo/causa/frames
+    // arquivo:linha; componentStack nunca é lido/enviado.
+    captureError(error, 'react');
+    // Log local continua para depuração no aparelho.
     console.error(
       `[Fallou] erro capturado${this.props.label ? ` em ${this.props.label}` : ''}:`,
       error,

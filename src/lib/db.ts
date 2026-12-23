@@ -22,6 +22,7 @@ import { resolveAnnouncementSignature } from './announcementSignature';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
+import { captureDbError } from './errorMonitoring/monitor';
 import { COUNTRIES, ageFromBirthDate } from './personality';
 import {
   callServerRpc,
@@ -158,7 +159,10 @@ export async function canSendSignedStaffMessage(uid: string): Promise<boolean | 
  */
 function logDbError(context: string, error: unknown): void {
   if (!error) return;
-  console.warn(momentCloudFailureLog(context, classifyMomentCloudError(error)));
+  const failure = classifyMomentCloudError(error);
+  console.warn(momentCloudFailureLog(context, failure));
+  // Diagnóstico zero-mensagem: só contexto fechado + causa + código.
+  captureDbError(context, failure);
 }
 
 /** UID da sessão local neste aparelho (ator das ações do painel/DM oficial). */
@@ -1393,7 +1397,7 @@ export async function createRoom(
       if (!retry) {
         // Antes este erro era engolido em silêncio e a sala ficava só no
         // aparelho (a "Pudim" 49HBYS do Gabriel nunca chegou ao banco).
-        console.warn('[Fallou] createRoom: gravação no Supabase falhou:', error?.message ?? 'sem dados');
+        logDbError('criação da sala não gravada', error ?? 'sem dados');
       }
       return retry ? { room: retry, existing: true } : null;
     }
@@ -3405,7 +3409,8 @@ export async function syncGoldXp(
     xp < 0 ||
     xp > 100_000_000
   ) {
-    console.warn('[Fallou] syncGoldXp recusado: ouro/XP inválido');
+    console.warn('[Fallou] db.gold-xp-invalid causa=server-rule');
+    captureDbError('ouro/XP inválido recusado', { kind: 'server-rule' });
     return false;
   }
   // sync_my_xp grava o XP da SESSÃO: declarar outro UID não pode
@@ -6316,6 +6321,7 @@ async function insertMomentRow(
           if (String(found.uid) !== authorUid) {
             const failure: MomentCloudFailure = { kind: 'server-rule', code: '23505' };
             console.warn(momentCloudFailureLog(context, failure));
+            captureDbError(context, failure);
             return { ok: false, ...failure };
           }
           if (found.hidden_at) return { ok: false, kind: 'hidden', code: '23505' };
@@ -6323,6 +6329,7 @@ async function insertMomentRow(
         }
         const failure = classifyMomentCloudError(lookup.error ?? error);
         console.warn(momentCloudFailureLog(context, failure));
+        captureDbError(context, failure);
         return { ok: false, ...failure };
       }
       // Só schema (coluna ausente) ou check de kind momento×moment
@@ -6337,10 +6344,12 @@ async function insertMomentRow(
     }
     const failure = classifyMomentCloudError(lastError);
     console.warn(momentCloudFailureLog(context, failure));
+    captureDbError(context, failure);
     return { ok: false, ...failure };
   } catch (e) {
     const failure = classifyMomentCloudError(e);
     console.warn(momentCloudFailureLog(context, failure));
+    captureDbError(context, failure);
     return { ok: false, ...failure };
   }
 }
@@ -6460,11 +6469,13 @@ export async function findMomentOnCloudMatch(
       // Sem provar unicidade, não adota, não reenvia e não apaga.
       const failure: MomentCloudFailure = { kind: 'unknown' };
       console.warn(momentCloudFailureLog('conferência de momento pendente truncada', failure));
+      captureDbError('conferência de momento pendente truncada', failure);
       return { status: 'error', ...failure };
     }
     if (error || !data) {
       const failure = classifyMomentCloudError(error);
       console.warn(momentCloudFailureLog('conferência de momento pendente falhou', failure));
+      captureDbError('conferência de momento pendente falhou', failure);
       return { status: 'error', ...failure };
     }
     const rows = data.map((r) => ({
@@ -6491,6 +6502,7 @@ export async function findMomentOnCloudMatch(
   } catch (e) {
     const failure = classifyMomentCloudError(e);
     console.warn(momentCloudFailureLog('conferência de momento pendente falhou', failure));
+    captureDbError('conferência de momento pendente falhou', failure);
     return { status: 'error', ...failure };
   }
 }

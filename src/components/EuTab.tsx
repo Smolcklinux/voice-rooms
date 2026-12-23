@@ -43,7 +43,13 @@ import {
   StaffSealLarge,
   SvipPanel,
 } from './EuPanels';
-import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
+import {
+  accountDeletionBlockReason,
+  deleteAccount,
+  deletionReauthMethod,
+  sendDeletionEmailCode,
+} from '../lib/account';
+import { downloadMyData } from '../lib/exportData';
 import { adminPanelAccess, useAdminPanelAccess } from '../lib/admin';
 import { isExpiringSoon, isTimedCategory } from '../lib/accessories';
 import { CountryFlag } from './CountryFlag';
@@ -182,6 +188,11 @@ export default function EuTab({
   const [deleteUnderstood, setDeleteUnderstood] = useState(false);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState('');
+  // Etapa 2: confirmação de identidade (senha ou código no e-mail).
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deleteCode, setDeleteCode] = useState('');
+  const [deleteCodeSent, setDeleteCodeSent] = useState(false);
+  const [deleteExported, setDeleteExported] = useState(false);
   // Sair pede confirmação (um toque ao lado de "Excluir" saía sem querer)
   // e o Não perturbe mora em estado para a tela mostrar o novo valor na
   // hora, em vez de ler localStorage no render e fechar sem retorno.
@@ -292,14 +303,46 @@ export default function EuTab({
     setDeleteStep(1);
     setDeleteUnderstood(false);
     setDeleteError('');
+    setDeletePassword('');
+    setDeleteCode('');
+    setDeleteCodeSent(false);
+    setDeleteExported(false);
     setDeleteOpen(true);
+  };
+
+  const exportBeforeDelete = async () => {
+    try {
+      await downloadMyData(profile.uid);
+      setDeleteExported(true);
+    } catch {
+      setDeleteError('Não consegui gerar o arquivo dos seus dados agora. Tente de novo.');
+    }
+  };
+
+  const sendDeleteCode = async () => {
+    if (deleteBusy) return;
+    setDeleteBusy(true);
+    setDeleteError('');
+    const result = await sendDeletionEmailCode(profile.uid).catch(() => ({
+      ok: false as const,
+      error: 'Não consegui enviar o código agora. Tente de novo.',
+    }));
+    setDeleteBusy(false);
+    if (!result.ok) setDeleteError(result.error);
+    else setDeleteCodeSent(true);
   };
 
   const confirmDeleteAccount = async () => {
     if (deleteBusy) return;
     setDeleteBusy(true);
     setDeleteError('');
-    const result = await deleteAccount(profile.uid).catch(() => ({
+    // Etapa 2: a prova vai para o servidor conferir (reauth lá,
+    // não token fresco aqui).
+    const method = deletionReauthMethod(profile.uid);
+    const proof = method === 'password'
+      ? { password: deletePassword }
+      : { emailCode: deleteCode.trim() };
+    const result = await deleteAccount(profile.uid, proof).catch(() => ({
       ok: false as const,
       error: 'Não consegui excluir agora. Confira a internet e tente de novo.',
     }));
@@ -1024,9 +1067,16 @@ export default function EuTab({
                   Não dá para recuperar depois. Se um dia voltar, será uma conta nova, do zero.
                 </p>
                 <button
+                  onClick={() => void exportBeforeDelete()}
+                  data-testid="eu-delete-export"
+                  className="mt-5 w-full rounded-xl bg-paper/10 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+                >
+                  {deleteExported ? 'Dados baixados (JSON)' : 'Baixar meus dados antes (JSON)'}
+                </button>
+                <button
                   onClick={() => setDeleteStep(2)}
                   data-testid="eu-delete-continue"
-                  className="mt-5 w-full rounded-xl bg-red-500/10 py-3 text-sm font-semibold text-red-400 ring-1 ring-red-500/40 active:scale-95"
+                  className="mt-2 w-full rounded-xl bg-red-500/10 py-3 text-sm font-semibold text-red-400 ring-1 ring-red-500/40 active:scale-95"
                 >
                   Continuar para excluir
                 </button>
@@ -1046,6 +1096,51 @@ export default function EuTab({
                   deste aparelho na hora. Essa ação{' '}
                   <span className="font-semibold text-paper">não pode ser desfeita</span>.
                 </p>
+                {deletionReauthMethod(profile.uid) === 'password' ? (
+                  <div className="mt-4">
+                    <label htmlFor="eu-delete-password" className="text-sm font-medium text-paper">
+                      Confirme com a senha da sua conta
+                    </label>
+                    <input
+                      id="eu-delete-password"
+                      type="password"
+                      autoComplete="current-password"
+                      data-testid="eu-delete-password"
+                      value={deletePassword}
+                      onChange={(e) => setDeletePassword(e.target.value)}
+                      className="mt-2 w-full rounded-xl bg-ink/40 px-4 py-3 text-sm text-paper ring-1 ring-paper/10 outline-none focus:ring-red-400"
+                      placeholder="Sua senha"
+                    />
+                  </div>
+                ) : (
+                  <div className="mt-4">
+                    <p className="text-sm font-medium text-paper">
+                      Confirme com o código enviado ao e-mail da sua conta
+                    </p>
+                    <button
+                      onClick={() => void sendDeleteCode()}
+                      disabled={deleteBusy}
+                      data-testid="eu-delete-send-code"
+                      className="mt-2 w-full rounded-xl bg-paper/10 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95 disabled:opacity-40"
+                    >
+                      {deleteCodeSent ? 'Enviar o código de novo' : 'Enviar código para o meu e-mail'}
+                    </button>
+                    <label htmlFor="eu-delete-code" className="mt-3 block text-sm font-medium text-paper">
+                      Código recebido
+                    </label>
+                    <input
+                      id="eu-delete-code"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      data-testid="eu-delete-code"
+                      value={deleteCode}
+                      onChange={(e) => setDeleteCode(e.target.value)}
+                      className="mt-2 w-full rounded-xl bg-ink/40 px-4 py-3 text-sm text-paper ring-1 ring-paper/10 outline-none focus:ring-red-400"
+                      placeholder="Código do e-mail"
+                    />
+                  </div>
+                )}
                 <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-xl bg-ink/40 px-4 py-3 ring-1 ring-paper/10">
                   <input
                     type="checkbox"
@@ -1066,7 +1161,13 @@ export default function EuTab({
                 <button
                   onClick={() => void confirmDeleteAccount()}
                   data-testid="eu-delete-confirm"
-                  disabled={!deleteUnderstood || deleteBusy}
+                  disabled={
+                    !deleteUnderstood ||
+                    deleteBusy ||
+                    (deletionReauthMethod(profile.uid) === 'password'
+                      ? deletePassword.length === 0
+                      : deleteCode.trim().length === 0)
+                  }
                   className="mt-5 w-full rounded-xl bg-red-500 py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-40"
                 >
                   {deleteBusy ? 'Excluindo sua conta...' : 'Excluir para sempre'}

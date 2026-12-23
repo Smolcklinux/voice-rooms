@@ -13,6 +13,10 @@ import {
 import { downloadMyData } from '../lib/exportData';
 import { isFallouAndroid } from '../lib/nativeShell';
 import { KEYS, store } from '../lib/store';
+import {
+  isErrorMonitoringOptedOut,
+  setErrorMonitoringOptOut,
+} from '../lib/errorMonitoring/monitor';
 
 /**
  * "Privacidade e seus dados" (Configurações): baixar os próprios dados,
@@ -85,6 +89,16 @@ export default function PrivacyPanel({
   const [exporting, setExporting] = useState(false);
   const [exported, setExported] = useState(false);
   const [exportError, setExportError] = useState('');
+  const [errorDiagnostics, setErrorDiagnostics] = useState(
+    () => !isErrorMonitoringOptedOut(),
+  );
+
+  const toggleErrorDiagnostics = () => {
+    const next = !errorDiagnostics;
+    setErrorDiagnostics(next);
+    // Desligar apaga a fila offline na hora e para qualquer envio.
+    setErrorMonitoringOptOut(!next);
+  };
 
   const toggleMarketing = () => {
     const next: MarketingConsent = { granted: !marketing.granted, at: Date.now() };
@@ -158,6 +172,33 @@ export default function PrivacyPanel({
             </li>
           ))}
         </ul>
+
+        <h3 className="mt-6 text-sm font-semibold text-paper">Diagnóstico de erros</h3>
+        <label className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/5 p-3">
+          <input
+            type="checkbox"
+            data-testid="privacy-error-diagnostics"
+            checked={errorDiagnostics}
+            onChange={toggleErrorDiagnostics}
+            className="mt-0.5 h-5 w-5 shrink-0 accent-[#8b5cf6]"
+          />
+          <span className="text-sm leading-relaxed text-paper">
+            Ajudar a corrigir erros do aplicativo.
+            <span className="block text-xs text-faint/70">
+              Com o diagnóstico ativo, quando algo falha o Fallou registra só o tipo do erro, a causa
+              classificada, onde ele aconteceu no código (arquivo e linha), a
+              rota-modelo da tela, a classe do aparelho/navegador, a faixa de
+              tela e a contagem de repetições — sem a mensagem do erro, sem
+              seu nome, e-mail, UID, conversas, fotos ou localização. Contra
+              abuso, o servidor guarda por até 2 dias um código calculado
+              (hash) do endereço IP, sem guardar o IP nem ligar à sua conta.
+              O registro agregado fica guardado por até 14 dias e só o dono do
+              Fallou pode vê-lo. Desligar aqui para qualquer envio neste aparelho
+              e apaga o que estava esperando para enviar; o aplicativo funciona
+              igual com isso desligado.
+            </span>
+          </span>
+        </label>
 
         <h3 className="mt-6 text-sm font-semibold text-paper">Mensagens de divulgação (marketing)</h3>
         <label className="mt-2 flex cursor-pointer items-start gap-3 rounded-2xl bg-paper/5 p-3">

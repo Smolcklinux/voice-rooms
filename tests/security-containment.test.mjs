@@ -13,7 +13,19 @@ assert.doesNotMatch(m027, /grant execute on function public\.delete_my_account\(
 assert.match(m027, /falou_confirmed_auth_email/);
 assert.ok(existsSync('supabase/migrations/027_delete_account_verified_rollback.sql'), 'rollback 027 existe');
 const account = read('src/lib/account.ts');
-assert.match(account, /getSession/, 'cliente confere sessão antes de excluir');
+// 098/criador B: exclusão em duas etapas — prova conferida NO
+// SERVIDOR (token fresco não prova nada), RPC só service_role.
+assert.match(account, /deletionProofOk\(proof\)/, 'cliente só executa com prova');
+assert.doesNotMatch(account, /signInWithPassword|verifyOtp/, 'reauth não é no cliente');
+const deleteApi = read('api/delete-account.ts');
+assert.match(deleteApi, /signInWithPassword/, 'servidor confere a senha');
+assert.match(deleteApi, /verifyOtp/, 'servidor confere o código');
+assert.match(deleteApi, /provenAuthId !== authUserId/, 'prova é da mesma pessoa');
+assert.doesNotMatch(deleteApi, /tokenFreshEnough/, 'token fresco não é prova');
+assert.match(deleteApi, /requireActor/, 'servidor deriva ator da sessão');
+const m098 = read('supabase/migrations/098_exclusao_conta_completa_ponte.sql');
+assert.match(m098, /to service_role/, 'RPC só service_role');
+assert.match(m098, /account_deletion_queue/, 'fila de retry existe');
 
 // P1a: upload assinado (secret só no servidor, nunca no cliente)
 const sign = read('api/upload-sign.ts');

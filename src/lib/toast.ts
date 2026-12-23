@@ -36,6 +36,8 @@
  *   o resto é polite. Foco nunca é roubado pelo toast.
  */
 
+import { captureToastError } from './errorMonitoring/monitor.ts';
+
 export type ToastKind = 'success' | 'error' | 'warning' | 'info' | 'pending';
 
 export interface ToastAction {
@@ -289,6 +291,8 @@ export class ToastStore {
     const text = message.trim();
     if (!text) return '';
     const kind = opts.kind ?? 'info';
+    // Diagnóstico zero-mensagem: conta só o tipo, nunca o texto.
+    if (kind === 'error') captureToastError();
     const dedupeKey = opts.dedupeKey ?? `${kind}|${text}|${opts.detail ?? ''}`;
 
     // Dedupe: repetição do mesmo aviso vira contador, não cópia nova.
@@ -397,6 +401,7 @@ export class ToastStore {
     const text = message.trim();
     if (!entry || !text) return false;
     const kind = opts.kind ?? entry.item.kind;
+    if (kind === 'error') captureToastError(true);
     const detail = opts.detail;
     const durationMs = toastDurationMs(kind, text, detail, opts);
     entry.item = {
