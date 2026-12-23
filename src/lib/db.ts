@@ -7663,8 +7663,14 @@ export async function grantWelcomeReward(
 
 export interface AdminUserSnapshot {
   uid: string;
-  /** Saldo de cristais no servidor; null = quem olha não é o UID 1. */
+  /** Saldo de cristais no servidor; null = não migrou ou quem olha não é o UID 1. */
   crystalsBalance: number | null;
+  /** Saldo de ouros no servidor (094); null igual acima. */
+  goldBalance: number | null;
+  /** not_migrated = saldo ainda no aparelho da pessoa. */
+  walletStatus: string | null;
+  quarantinedCrystals: number | null;
+  quarantinedGold: number | null;
   /** Cristais de entregas ainda não resgatadas pela pessoa. */
   pendingCrystals: number;
   ownedFrameIds: string[];
@@ -7692,6 +7698,18 @@ export async function getAdminUserSnapshots(
     return { ok: false, missing: true, error: ponte091Message('Saldo e posse', 'O envio segue sem saldo conferido, com confirmação explícita.') };
   }
   try {
+    // Ponte 094: snapshot rico (ouro/status/quarentena). Sem ela,
+    // cai para o snapshot da 091 (saldo null honesto).
+    const rich = await sb.rpc('admin_wallet_snapshots', { p_uids: ids });
+    const richByUid = new Map<string, {
+      gold_balance: number | null; status: string;
+      quarantined_crystals: number | null; quarantined_gold: number | null;
+    }>();
+    if (!rich.error && Array.isArray(rich.data)) {
+      for (const r of rich.data as { uid: number }[]) {
+        richByUid.set(String(r.uid), r as never);
+      }
+    }
     const rpc = await sb.rpc('admin_panel_snapshots', { p_uids: ids });
     if (rpc.error) {
       if (rpcMissing(rpc.error)) {
@@ -7712,9 +7730,16 @@ export async function getAdminUserSnapshots(
       uid: number; crystals_balance: number | null; pending_crystals: number;
       owned_frame_ids: string[] | null; welcome_claimed: boolean;
     }[]) {
+      const extra = richByUid.get(String(r.uid));
       snapshots.set(String(r.uid), {
         uid: String(r.uid),
         crystalsBalance: r.crystals_balance == null ? null : Number(r.crystals_balance),
+        goldBalance: extra?.gold_balance == null ? null : Number(extra.gold_balance),
+        walletStatus: extra?.status ?? null,
+        quarantinedCrystals: extra?.quarantined_crystals == null
+          ? null : Number(extra.quarantined_crystals),
+        quarantinedGold: extra?.quarantined_gold == null
+          ? null : Number(extra.quarantined_gold),
         pendingCrystals: Number(r.pending_crystals) || 0,
         ownedFrameIds: Array.isArray(r.owned_frame_ids) ? r.owned_frame_ids : [],
         welcomeClaimed: r.welcome_claimed === true,
@@ -7723,6 +7748,86 @@ export async function getAdminUserSnapshots(
     return { ok: true, snapshots };
   } catch {
     return { ok: false, error: 'Não consegui conferir saldo e posse (sem rede?).' };
+  }
+}
+
+/* ---------------- quarentena da carteira (094, só UID 1) ---------------- */
+
+export interface WalletQuarantineEntry {
+  uid: string;
+  status: string;
+  declaredCrystals: number;
+  declaredGold: number;
+  creditedCrystals: number;
+  creditedGold: number;
+  quarantinedCrystals: number;
+  quarantinedGold: number;
+  claimedAt: number;
+}
+
+export async function listWalletQuarantine(
+  byUid: string,
+): Promise<{ ok: true; entries: WalletQuarantineEntry[] } | { ok: false; error: string }> {
+  if (byUid !== '1') return { ok: false, error: 'Quarentena da carteira é só do UID 1.' };
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  try {
+    const rpc = await sb.rpc('admin_wallet_quarantine_list', { p_limit: 50 });
+    if (rpc.error) {
+      return { ok: false, error: rpcMissing(rpc.error)
+        ? 'Quarentena ainda não está ativa no servidor.'
+        : friendlyPanelError(rpc.error.message ?? '', 'Não consegui carregar a quarentena.') };
+    }
+    const entries = (Array.isArray(rpc.data) ? rpc.data : []).map((r: {
+      uid: number; status: string; declared_crystals: number; declared_gold: number;
+      credited_crystals: number; credited_gold: number;
+      quarantined_crystals: number; quarantined_gold: number; claimed_at: string;
+    }) => ({
+      uid: String(r.uid), status: r.status,
+      declaredCrystals: Number(r.declared_crystals) || 0,
+      declaredGold: Number(r.declared_gold) || 0,
+      creditedCrystals: Number(r.credited_crystals) || 0,
+      creditedGold: Number(r.credited_gold) || 0,
+      quarantinedCrystals: Number(r.quarantined_crystals) || 0,
+      quarantinedGold: Number(r.quarantined_gold) || 0,
+      claimedAt: Date.parse(r.claimed_at) || 0,
+    }));
+    return { ok: true, entries };
+  } catch {
+    return { ok: false, error: 'Não consegui carregar a quarentena (sem rede?).' };
+  }
+}
+
+export async function decideWalletQuarantine(
+  byUid: string,
+  entry: WalletQuarantineEntry,
+  decision: 'release' | 'reject',
+  reason: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  if (byUid !== '1') return { ok: false, error: 'Quarentena da carteira é só do UID 1.' };
+  const clean = reason.trim().slice(0, 200);
+  if (!clean) return { ok: false, error: 'Motivo é obrigatório.' };
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho.' };
+  try {
+    const rpc = decision === 'release'
+      ? await sb.rpc('admin_wallet_quarantine_release', {
+          p_uid: Number(entry.uid),
+          p_crystals: entry.quarantinedCrystals,
+          p_gold: entry.quarantinedGold,
+          p_reason: clean,
+          p_key: `quarantine:${entry.uid}:${entry.claimedAt}`,
+        })
+      : await sb.rpc('admin_wallet_quarantine_reject', {
+          p_uid: Number(entry.uid), p_reason: clean,
+        });
+    if (rpc.error) {
+      return { ok: false, error: friendlyPanelError(
+        rpc.error.message ?? '', 'Não consegui decidir a quarentena. Nada foi alterado.') };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Não consegui decidir a quarentena (sem rede?).' };
   }
 }
 

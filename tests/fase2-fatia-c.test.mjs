@@ -292,7 +292,7 @@ const checkinAction = read('../src/lib/checkinAction.ts');
 assert.match(checkinAction, /claimGoldOnServer\(uid, 'checkin'/, 'check-in no servidor');
 assert.match(walletPanel, /performCheckin\(profile\.uid\)/, 'carteira usa o check-in compartilhado');
 assert.match(walletPanel, /exchangeOnServer\(profile\.uid\)/, 'troca no servidor');
-assert.match(walletPanel, /ouro só do aparelho, sem prova, não migra/, 'aviso honesto na carteira');
+assert.match(walletPanel, /takeMigrationNotice\(profile\.uid\)/, 'aviso honesto de migração/quarentena na carteira (094: ouro migra)');
 
 const shop = read('../src/components/EuPanels.tsx');
 assert.match(shop, /shopBuyOnServer\(/, 'loja compra no servidor');

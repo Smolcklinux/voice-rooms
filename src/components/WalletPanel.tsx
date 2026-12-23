@@ -32,6 +32,8 @@ import {
   spendCrystalsOnServer,
   syncWalletFromServer,
   takeGoldTransitionNotice,
+  takeMigrationNotice,
+  type MigrationNotice,
 } from '../lib/walletServer';
 import { performCheckin } from '../lib/checkinAction';
 
@@ -86,17 +88,32 @@ export default function WalletPanel({
   // Sem a 054, tudo segue local como antes.
   useEffect(() => {
     let alive = true;
+    // Aviso de migração/quarentena persistido na sync que migrou
+    // (a da abertura descarta o resultado): consome só ao exibir,
+    // uma vez. O retorno desta sync é o reserva sem armazenamento.
+    const showMigrationNotice = (fallback?: MigrationNotice) => {
+      const n = takeMigrationNotice(profile.uid) ?? fallback;
+      if (!n) return;
+      const quar = n.quarantinedCrystals + n.quarantinedGold;
+      showToast(
+        quar > 0
+          ? `Saldo guardado no servidor: ${n.creditedCrystals.toLocaleString('pt-BR')} cristais e ${n.creditedGold.toLocaleString('pt-BR')} ouros migrados. O excesso (${n.quarantinedCrystals.toLocaleString('pt-BR')} cristais e ${n.quarantinedGold.toLocaleString('pt-BR')} ouros) ficou em análise com o Fallou Oficial.`
+          : `Saldo guardado no servidor: ${n.creditedCrystals.toLocaleString('pt-BR')} cristais e ${n.creditedGold.toLocaleString('pt-BR')} ouros migrados deste aparelho.`,
+        { kind: quar > 0 ? 'warning' : 'success' },
+      );
+    };
     void (async () => {
       const sync = await syncWalletFromServer(profile.uid);
       if (!alive) return;
       if (sync.status === 'server') {
         setServerMode(true);
+        showMigrationNotice(sync.migrationNotice);
         setCheckin(checkinStatus());
         const notice = sync.goldNotice ?? takeGoldTransitionNotice(profile.uid);
         if (notice) {
           takeGoldTransitionNotice(profile.uid);
           showToast(
-            `Ouro agora guardado no servidor: saldo ajustado de ${notice.from.toLocaleString('pt-BR')} para ${notice.to.toLocaleString('pt-BR')} ouros (ouro só do aparelho, sem prova, não migra).`,
+            `Ouro agora guardado no servidor: saldo ajustado de ${notice.from.toLocaleString('pt-BR')} para ${notice.to.toLocaleString('pt-BR')} ouros.`,
             { kind: 'warning' },
           );
         }
@@ -115,6 +132,9 @@ export default function WalletPanel({
         setWallet(loadWallet());
         return;
       }
+      // Migração já aconteceu numa sync anterior e o aviso ficou
+      // guardado: exibe mesmo com esta sync falhando/local.
+      showMigrationNotice();
       // Falha de rede NÃO é modo local: pagar o Lucky pendente no
       // aparelho aqui criava cristal fantasma que sumia na próxima
       // sincronização boa (A4). Só o fallback sem servidor paga local.

@@ -83,6 +83,7 @@ import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges } from './AdminBadge';
 import { safeImageUrl } from '../lib/wireGuard';
 import AdminFeedbackQueue from './AdminFeedbackQueue';
+import AdminWalletQuarantine from './AdminWalletQuarantine';
 import '../admin-panel.css';
 
 type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link';
@@ -1657,10 +1658,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     UID {c.uid} · pet {petName(c.petId)}
                     {adminRoleLabel(c.uid) ? ` · ${adminRoleLabel(c.uid)}` : ''}
                     {snap && snap.crystalsBalance !== null
-                      ? ` · saldo ${fmtNum(snap.crystalsBalance)} cristais`
-                      : access === 'full' && me.uid !== '1'
-                        ? ' · saldo só o UID 1 vê'
-                        : ''}
+                      ? ` · saldo ${fmtNum(snap.crystalsBalance)} cristais${snap.goldBalance !== null ? ` e ${fmtNum(snap.goldBalance)} ouros` : ''}`
+                      : snap?.walletStatus === 'not_migrated'
+                        ? ' · saldo ainda no aparelho'
+                        : access === 'full' && me.uid !== '1'
+                          ? ' · saldo só o UID 1 vê'
+                          : ''}
+                    {snap && (snap.quarantinedCrystals || snap.quarantinedGold)
+                      ? ` · quarentena ${fmtNum(snap.quarantinedCrystals ?? 0)} cristais/${fmtNum(snap.quarantinedGold ?? 0)} ouros`
+                      : ''}
                     {snap && snap.pendingCrystals > 0
                       ? ` (+${fmtNum(snap.pendingCrystals)} a resgatar)`
                       : ''}
@@ -1697,8 +1703,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             <span className="block text-xs text-faint/80">
               UID {target.uid} · pet {petName(target.petId)}
               {targetSnapshot && targetSnapshot.crystalsBalance !== null
-                ? ` · saldo ${fmtNum(targetSnapshot.crystalsBalance)} cristais`
-                : ''}
+                ? ` · saldo ${fmtNum(targetSnapshot.crystalsBalance)} cristais${targetSnapshot.goldBalance !== null ? ` e ${fmtNum(targetSnapshot.goldBalance)} ouros` : ''}`
+                : targetSnapshot?.walletStatus === 'not_migrated'
+                  ? ' · saldo ainda no aparelho'
+                  : ''}
               {target.banned ? ' · banido' : ''}
             </span>
           </span>
@@ -1952,6 +1960,10 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
               voltar do celular fecha o painel caindo onde você estava.
             </p>
           </div>
+        )}
+
+        {view === 'today' && me.uid === '1' && (
+          <AdminWalletQuarantine meUid={me.uid} showNotice={showNotice} />
         )}
 
         {view === 'feedback' && access !== 'full' && lockedCard(

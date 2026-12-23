@@ -539,3 +539,82 @@ export function exchangeFitsGoldCap(gold: number, goldToCredit: number): boolean
     gold + goldToCredit <= MAX_SERVER_BALANCE
   );
 }
+
+/* ---------------- ponte 094: migração do saldo local ---------------- */
+
+/** Tetos automáticos da migração (espelho do SQL 094). Acima disso
+ * credita até o teto e o resto fica em quarentena p/ o UID 1. */
+export const MIGRATION_CRYSTAL_CAP = 50_000;
+export const MIGRATION_GOLD_CAP = 20_000;
+
+export interface WalletStatus {
+  status: 'not_migrated' | 'migrated' | 'new_server';
+  /** null = ainda no aparelho (nunca 0 inventado antes da migração). */
+  crystals: number | null;
+  gold: number | null;
+  quarantinedCrystals: number;
+  quarantinedGold: number;
+  pendingCrystals: number;
+}
+
+export function parseWalletStatus(
+  row: Record<string, unknown> | null | undefined,
+): WalletStatus | null {
+  if (!row) return null;
+  const nonNeg = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  if (row.status === 'not_migrated') {
+    if (row.crystals !== null || row.gold !== null) return null;
+    if (!nonNeg(row.pending_crystals)) return null;
+    return {
+      status: 'not_migrated', crystals: null, gold: null,
+      quarantinedCrystals: 0, quarantinedGold: 0,
+      pendingCrystals: row.pending_crystals,
+    };
+  }
+  if (row.status !== 'migrated' && row.status !== 'new_server') return null;
+  if (!validBalance(row.crystals) || !validBalance(row.gold)) return null;
+  if (!nonNeg(row.quarantined_crystals) || !nonNeg(row.quarantined_gold)
+      || !nonNeg(row.pending_crystals)) return null;
+  return {
+    status: row.status, crystals: row.crystals, gold: row.gold,
+    quarantinedCrystals: row.quarantined_crystals,
+    quarantinedGold: row.quarantined_gold,
+    pendingCrystals: row.pending_crystals,
+  };
+}
+
+export interface MigrationProof {
+  status: string;
+  crystals: number;
+  gold: number;
+  creditedCrystals: number;
+  creditedGold: number;
+  quarantinedCrystals: number;
+  quarantinedGold: number;
+  pendingCredited: number;
+  receiptHash: string;
+  duplicate: boolean;
+}
+
+export function parseMigrationProof(
+  row: Record<string, unknown> | null | undefined,
+): MigrationProof | null {
+  if (!row || typeof row.status !== 'string') return null;
+  const nonNeg = (v: unknown): v is number =>
+    typeof v === 'number' && Number.isInteger(v) && v >= 0;
+  if (!validBalance(row.crystals) || !validBalance(row.gold)) return null;
+  if (!nonNeg(row.credited_crystals) || !nonNeg(row.credited_gold)
+      || !nonNeg(row.quarantined_crystals) || !nonNeg(row.quarantined_gold)
+      || !nonNeg(row.pending_credited)) return null;
+  if (typeof row.receipt_hash !== 'string' || !/^[0-9a-f]{64}$/.test(row.receipt_hash)) return null;
+  if (typeof row.duplicate !== 'boolean') return null;
+  return {
+    status: row.status, crystals: row.crystals, gold: row.gold,
+    creditedCrystals: row.credited_crystals, creditedGold: row.credited_gold,
+    quarantinedCrystals: row.quarantined_crystals,
+    quarantinedGold: row.quarantined_gold,
+    pendingCredited: row.pending_credited,
+    receiptHash: row.receipt_hash, duplicate: row.duplicate,
+  };
+}

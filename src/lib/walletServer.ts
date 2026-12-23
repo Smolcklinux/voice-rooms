@@ -29,11 +29,15 @@
  */
 import { getSupabase } from './supabase';
 import { loadAccessories, loadWallet, saveAccessories, saveWallet } from './social';
-import { findAccessory } from './accessories';
+import {
+  findAccessory,
+  framePriceFor,
+  isTimedCategory,
+  renewalGoldFor,
+} from './accessories';
 import {
   allowedClaimDates,
-  clearTaskCycleCrystalPending,
-  loadTaskCycleCrystalPending,
+  loadLedger,
   markCheckinCappedAttempt,
   recordLedger,
   setCheckinMirror,
@@ -45,7 +49,6 @@ import { giftSendFingerprint } from './giftGuard';
 import {
   classifyWalletError,
   decideAdoption,
-  decideGoldTransition,
   exchangeFitsGoldCap,
   mergeServerOwned,
   parseCreditProof,
@@ -53,7 +56,9 @@ import {
   parseGiftProof,
   parseGoldClaimProof as parseGoldClaimProofBase,
   parseOwnedItems,
+  parseMigrationProof,
   parseServerWallet,
+  parseWalletStatus,
   parseShopProof,
   validateGoldClaimProof,
   type GiftProof,
@@ -265,15 +270,181 @@ export function clearProvenOwnedItems(uid: string): void {
 }
 
 function adoptServerBalance(uid: string, crystals: number, gold?: number): void {
-  const already = markServerMode(uid);
+  markServerMode(uid);
   const w = loadWallet();
+  // Ponte 094: cristal E ouro moram no servidor depois da migração;
+  // o espelho local adota os dois (ouro local sem prova não volta).
   const next = decideAdoption(
     { crystals: w.crystals, gold: w.gold },
     { crystals, gold: gold ?? w.gold },
-    already || gold === undefined,
-    isGoldServerMode(uid) && gold !== undefined,
+    gold === undefined,
+    gold !== undefined,
   );
   saveWallet({ ...w, crystals: next.crystals, gold: next.gold, goldStarted: true });
+}
+
+/* ---------------- migração do saldo local (094) ---------------- */
+
+const DEVICE_ID_KEY = 'fallou.deviceId.v1';
+const MIGRATION_RECEIPT_KEY = (uid: string) => `fallou.walletMigration.v1.${uid}`;
+
+async function sha256Hex(text: string): Promise<string> {
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** Hash estável deste aparelho (id local + características). Não é
+ * prova de identidade: serve para o servidor barrar o mesmo
+ * aparelho migrando várias contas (quarentena, decisão do UID 1). */
+async function deviceHash(): Promise<string> {
+  let id = '';
+  try {
+    id = localStorage.getItem(DEVICE_ID_KEY) ?? '';
+    if (!id) {
+      id = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 14)}`;
+      localStorage.setItem(DEVICE_ID_KEY, id);
+    }
+  } catch { /* sem armazenamento: hash só das características */ }
+  const traits = typeof navigator !== 'undefined'
+    ? [navigator.userAgent, navigator.language,
+       typeof screen !== 'undefined' ? `${screen.width}x${screen.height}` : '',
+       Intl.DateTimeFormat().resolvedOptions().timeZone ?? ''].join('|')
+    : '';
+  return sha256Hex(`${id}|${traits}`);
+}
+
+export interface MigrationNotice {
+  creditedCrystals: number;
+  creditedGold: number;
+  quarantinedCrystals: number;
+  quarantinedGold: number;
+  pendingCredited: number;
+}
+
+const MIGRATION_NOTICE_KEY = (uid: string) =>
+  `fallou.walletMigrationNotice.v1.${uid}`;
+
+/**
+ * Aviso da migração/quarentena guardado neste aparelho até ser
+ * exibido uma vez: a sync da abertura do app descarta o resultado,
+ * então o aviso NÃO pode viver só no retorno dela — ele fica
+ * persistido e a carteira o consome (take) ao mostrar o toast.
+ * Sem abrir a carteira, o aviso continua guardado, nunca some.
+ */
+function saveMigrationNotice(uid: string, notice: MigrationNotice): void {
+  try {
+    localStorage.setItem(MIGRATION_NOTICE_KEY(uid), JSON.stringify(notice));
+  } catch {
+    /* sem armazenamento: o retorno da sync ainda carrega o aviso */
+  }
+}
+
+export function takeMigrationNotice(uid: string): MigrationNotice | null {
+  try {
+    const raw = localStorage.getItem(MIGRATION_NOTICE_KEY(uid));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const nonNeg = (v: unknown): v is number =>
+      typeof v === 'number' && Number.isInteger(v) && v >= 0;
+    if (
+      !nonNeg(parsed.creditedCrystals) || !nonNeg(parsed.creditedGold) ||
+      !nonNeg(parsed.quarantinedCrystals) || !nonNeg(parsed.quarantinedGold) ||
+      !nonNeg(parsed.pendingCredited)
+    ) {
+      localStorage.removeItem(MIGRATION_NOTICE_KEY(uid));
+      return null;
+    }
+    localStorage.removeItem(MIGRATION_NOTICE_KEY(uid));
+    return {
+      creditedCrystals: parsed.creditedCrystals,
+      creditedGold: parsed.creditedGold,
+      quarantinedCrystals: parsed.quarantinedCrystals,
+      quarantinedGold: parsed.quarantinedGold,
+      pendingCredited: parsed.pendingCredited,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Migra o saldo deste aparelho para o servidor, uma vez por conta:
+ * desafio do servidor (nonce de uso único) + declaração do saldo
+ * local. Falha de rede NÃO toca no saldo local e a próxima sync
+ * tenta de novo (servidor é idempotente por conta). RPC ausente
+ * (sem a 094) = 'local', fluxo antigo honesto.
+ */
+async function migrateLocalBalance(
+  uid: string,
+): Promise<{ status: 'server'; notice: MigrationNotice } | { status: 'local' } | { status: 'failed' }> {
+  const sb = getSupabase();
+  if (!sb) return { status: 'local' };
+  try {
+    const hash = await deviceHash();
+    const challenge = await sb.rpc('wallet_migration_challenge', { p_device_hash: hash });
+    if (challenge.error) {
+      return classifyWalletError(challenge.error.message ?? '') === 'missing'
+        && !isWalletServerMode(uid)
+        ? { status: 'local' }
+        : { status: 'failed' };
+    }
+    const chRow = firstRow<{ nonce?: unknown }>(challenge.data);
+    if (!chRow || typeof chRow.nonce !== 'string' || chRow.nonce.length < 32) {
+      return { status: 'failed' };
+    }
+    const local = loadWallet();
+    let ledgerHash: string | null = null;
+    try {
+      ledgerHash = await sha256Hex(JSON.stringify(loadLedger()));
+    } catch { /* hash do extrato é opcional */ }
+    const claim = await sb.rpc('wallet_migration_claim', {
+      p_nonce: chRow.nonce,
+      p_declared_crystals: local.crystals,
+      p_declared_gold: local.gold,
+      p_device_hash: hash,
+      p_local_ledger_hash: ledgerHash,
+    });
+    if (claim.error) {
+      return classifyWalletError(claim.error.message ?? '') === 'missing'
+        && !isWalletServerMode(uid)
+        ? { status: 'local' }
+        : { status: 'failed' };
+    }
+    const proof = parseMigrationProof(firstRow(claim.data));
+    if (!proof) return { status: 'failed' };
+    markServerMode(uid);
+    markGoldMode(uid);
+    adoptServerBalance(uid, proof.crystals, proof.gold);
+    try {
+      localStorage.setItem(MIGRATION_RECEIPT_KEY(uid), JSON.stringify({
+        receiptHash: proof.receiptHash, status: proof.status, at: Date.now(),
+      }));
+    } catch { /* recibo é registro local, não bloqueia */ }
+    if (!proof.duplicate && (proof.creditedCrystals > 0 || proof.creditedGold > 0)) {
+      if (proof.creditedCrystals > 0) {
+        recordLedger('crystal', proof.creditedCrystals, 'Saldo migrado para o servidor');
+      }
+      if (proof.creditedGold > 0) {
+        recordLedger('gold', proof.creditedGold, 'Saldo migrado para o servidor');
+      }
+    }
+    const notice: MigrationNotice = {
+      creditedCrystals: proof.creditedCrystals,
+      creditedGold: proof.creditedGold,
+      quarantinedCrystals: proof.quarantinedCrystals,
+      quarantinedGold: proof.quarantinedGold,
+      pendingCredited: proof.pendingCredited,
+    };
+    // Persiste ANTES de devolver: quem chamou pode descartar o
+    // resultado (sync da abertura) e o aviso de migração/quarentena
+    // ainda precisa aparecer uma vez na carteira.
+    saveMigrationNotice(uid, notice);
+    return { status: 'server', notice };
+  } catch {
+    return { status: 'failed' };
+  }
 }
 
 /* ---------------- chave pendente (idempotência entre tentativas) ---------------- */
@@ -342,6 +513,8 @@ export type WalletSyncResult =
       goldServer: boolean;
       /** Primeira adoção do ouro do servidor mudou o saldo local. */
       goldNotice?: { from: number; to: number };
+      /** Migração do saldo local aconteceu nesta sync (094). */
+      migrationNotice?: MigrationNotice;
     }
   | { status: 'local' }
   | { status: 'failed' };
@@ -366,9 +539,23 @@ export function syncWalletFromServer(uid: string): Promise<WalletSyncResult> {
           ? { status: 'local' }
           : { status: 'failed' };
       }
-      if (!parseServerWallet(firstRow(first.data))) return { status: 'failed' };
+      const firstRowData = firstRow<Record<string, unknown>>(first.data);
+      const status = parseWalletStatus(firstRowData);
+      // Servidor antigo (054): wallet_get sem status, saldo direto.
+      const legacy = status ? null : parseServerWallet(firstRowData);
+      if (!status && !legacy) return { status: 'failed' };
+      let migrationNotice: MigrationNotice | undefined;
+      if (status?.status === 'not_migrated') {
+        // Saldo ainda neste aparelho: migra uma vez (094). Sem a
+        // ponte no servidor, segue local honesto; falha de rede não
+        // inventa saldo nem debita nada.
+        const migrated = await migrateLocalBalance(uid);
+        if (migrated.status !== 'server') return migrated;
+        migrationNotice = migrated.notice;
+      }
       markServerMode(uid);
-      let credited = 0;
+      markGoldMode(uid);
+      let credited = migrationNotice?.pendingCredited ?? 0;
       for (const [source, ref] of [
         ['welcome', null],
         ['invite', null],
@@ -380,66 +567,33 @@ export function syncWalletFromServer(uid: string): Promise<WalletSyncResult> {
         const res = await creditProvenSource(uid, source, ref ?? undefined);
         if (res.status === 'server') credited += res.credited;
       }
-      // Ciclo de tarefas completo aguardando fonte provada (A4):
-      // tenta creditar no servidor; sem a fonte no banco, a pendência
-      // fica guardada e nenhum cristal fantasma entra na tela.
-      const cyclePending = loadTaskCycleCrystalPending(uid);
-      if (cyclePending) {
-        const res = await creditProvenSource(uid, 'task_cycle', cyclePending.cycleStart);
-        if (res.status === 'server') {
-          credited += res.credited;
-          if (res.credited > 0 || res.duplicate) {
-            clearTaskCycleCrystalPending(uid, cyclePending.cycleStart);
-          }
-        }
-      }
-      // Fatia C (055): ouro/posse no servidor quando as RPCs existem.
-      // Sem a 055 ('missing') segue a regra da fatia B; erro de rede
-      // aqui não bloqueia o cristal, só adia a adoção do ouro.
-      let goldServer = isGoldServerMode(uid);
-      let goldNotice: { from: number; to: number } | undefined;
+      // task_cycle desabilitado na 094 sem prova no servidor: não tenta nem promete crédito.
+      // Espelho do dia (teto de ouro/troca e check-in). Posse de
+      // loja NÃO entra nesta ponte: continua local (merge com
+      // owned_items apagaria item comprado com saldo local).
       const daily = await sb.rpc('gold_daily_get');
-      if (!daily.error) {
-        const ownedRes = await sb.rpc('owned_items_get');
-        const owned = ownedRes.error ? null : parseOwnedItems(ownedRes.data);
-        if (owned) {
-          const localGold = loadWallet().gold;
-          const alreadyGold = markGoldMode(uid);
-          goldServer = true;
-          applyGoldDailyMirror(daily.data);
-          applyServerOwned(uid, owned);
-          const serverGold =
-            daily.data && typeof daily.data === 'object'
-              ? (daily.data as Record<string, unknown>).gold
-              : undefined;
-          if (typeof serverGold === 'number') {
-            const transition = decideGoldTransition(
-              { crystals: loadWallet().crystals, gold: localGold },
-              { crystals: loadWallet().crystals, gold: serverGold },
-              alreadyGold,
-            );
-            if (transition.notice) {
-              goldNotice = { from: localGold, to: transition.wallet.gold };
-              try {
-                localStorage.setItem(GOLD_NOTICE_KEY(uid), JSON.stringify(goldNotice));
-              } catch {
-                /* aviso ainda vai no resultado desta sync */
-              }
-            }
-          }
-        }
-      }
+      if (!daily.error) applyGoldDailyMirror(daily.data);
       const last = await sb.rpc('wallet_get');
-      const wallet = last.error ? null : parseServerWallet(firstRow(last.data));
-      if (!wallet) return { status: 'failed' };
-      adoptServerBalance(uid, wallet.crystals, wallet.gold);
+      const lastStatus = last.error
+        ? null
+        : parseWalletStatus(firstRow<Record<string, unknown>>(last.data));
+      const lastLegacy = last.error || lastStatus
+        ? null
+        : parseServerWallet(firstRow(last.data));
+      const crystals = lastStatus?.crystals ?? lastLegacy?.crystals;
+      const gold = lastStatus?.gold ?? lastLegacy?.gold;
+      if (crystals === null || crystals === undefined
+          || gold === null || gold === undefined) {
+        return { status: 'failed' };
+      }
+      adoptServerBalance(uid, crystals, gold);
       return {
         status: 'server',
-        crystals: wallet.crystals,
-        gold: wallet.gold,
+        crystals,
+        gold,
         credited,
-        goldServer,
-        goldNotice,
+        goldServer: true,
+        migrationNotice,
       };
     } catch {
       return { status: 'failed' };
@@ -465,6 +619,9 @@ export async function creditProvenSource(
 ): Promise<CreditResult> {
   const sb = getSupabase();
   if (!sb) return { status: 'local' };
+  // task_cycle desabilitado na 094 sem prova no servidor: em modo
+  // servidor recusa aqui, sem RPC nem promessa de crédito futuro.
+  if (source === 'task_cycle' && isWalletServerMode(uid)) return { status: 'failed' };
   try {
     const { data, error } = await sb.rpc('wallet_credit_server', {
       p_source: source,
@@ -479,7 +636,7 @@ export async function creditProvenSource(
     if (!proof) return { status: 'failed' };
     // Só cristal adota aqui: o ouro seed só entra na primeira sync,
     // nunca por cima do ouro já ganho no aparelho.
-    adoptServerBalance(uid, proof.crystals);
+    adoptServerBalance(uid, proof.crystals, proof.gold);
     return {
       status: 'server',
       credited: proof.credited,
@@ -499,33 +656,43 @@ export type SpendResult =
   | { status: 'insufficient' }
   | { status: 'failed' };
 
+type ServerSpendResult =
+  | { status: 'server'; balance: number; duplicate: boolean }
+  | { status: 'missing' }
+  | { status: 'insufficient' }
+  | { status: 'failed' };
+
 /**
- * Debita cristais no servidor (loja, troca cristal->ouro). Em 'server'
- * o extrato local e o total gasto já foram registrados aqui — quem
- * chama NÃO debita local de novo. Em 'local' (sem a 054) quem chama
- * usa o spendCrystals de sempre.
+ * Débito genérico no saldo do servidor (wallet_spend da 094, cristal
+ * ou ouro) com chave de idempotência pendente: repetir a mesma
+ * tentativa devolve a prova sem debitar de novo. 'missing' = a RPC
+ * não existe neste servidor (nada foi debitado; quem chama decide
+ * entre fluxo local pré-migração e trava honesta pós-migração).
+ * Em 'server' espelho e extrato local já foram atualizados aqui.
  */
-export async function spendCrystalsOnServer(
+async function spendOnServer(
   uid: string,
+  currency: 'crystal' | 'gold',
   amount: number,
   reason: string,
   fingerprint: string,
-): Promise<SpendResult> {
+): Promise<ServerSpendResult> {
   const sb = getSupabase();
-  if (!sb) return { status: 'local' };
+  if (!sb) return { status: 'missing' };
   const key = pendingKey(uid, fingerprint);
   try {
     const { data, error } = await sb.rpc('wallet_spend', {
-      p_currency: 'crystal',
+      p_currency: currency,
       p_amount: amount,
       p_reason: reason,
       p_key: key,
     });
     if (error) {
       const kind = classifyWalletError(error.message ?? '');
-      if (kind === 'missing' && crystalMissingIsLocal(uid)) {
+      if (kind === 'missing') {
+        // Função inexistente não debitou nada: a chave pode sair.
         clearPendingKey(uid, fingerprint);
-        return { status: 'local' };
+        return { status: 'missing' };
       }
       if (kind === 'insufficient' || kind === 'definitive') {
         clearPendingKey(uid, fingerprint);
@@ -547,18 +714,43 @@ export async function spendCrystalsOnServer(
     const w = loadWallet();
     saveWallet({
       ...w,
-      crystals: row.balance,
+      crystals: currency === 'crystal' ? row.balance : w.crystals,
+      gold: currency === 'gold' ? row.balance : w.gold,
       // Duplicado (mesma chave): extrato e total já entraram na
       // primeira confirmação — registrar de novo inflava os dois.
-      totalCrystalsSpent: row.duplicate ? w.totalCrystalsSpent : w.totalCrystalsSpent + amount,
+      totalCrystalsSpent:
+        currency === 'crystal' && !row.duplicate
+          ? w.totalCrystalsSpent + amount
+          : w.totalCrystalsSpent,
       goldStarted: true,
     });
     markServerMode(uid);
-    if (!row.duplicate) recordLedger('crystal', -amount, reason);
+    markGoldMode(uid);
+    if (!row.duplicate) recordLedger(currency, -amount, reason);
     return { status: 'server', balance: row.balance, duplicate: row.duplicate };
   } catch {
     return { status: 'failed' };
   }
+}
+
+/**
+ * Debita cristais no servidor (loja, troca cristal->ouro). Em 'server'
+ * o extrato local e o total gasto já foram registrados aqui — quem
+ * chama NÃO debita local de novo. Em 'local' (sem a 054) quem chama
+ * usa o spendCrystals de sempre.
+ */
+export async function spendCrystalsOnServer(
+  uid: string,
+  amount: number,
+  reason: string,
+  fingerprint: string,
+): Promise<SpendResult> {
+  if (!getSupabase()) return { status: 'local' };
+  const spent = await spendOnServer(uid, 'crystal', amount, reason, fingerprint);
+  if (spent.status === 'missing') {
+    return crystalMissingIsLocal(uid) ? { status: 'local' } : { status: 'failed' };
+  }
+  return spent;
 }
 
 /* ---------------- presente com débito no servidor ---------------- */
@@ -801,7 +993,9 @@ export async function syncOwnedFromServer(
   try {
     const { data, error } = await sb.rpc('owned_items_get');
     if (error) {
-      return classifyWalletError(error.message ?? '') === 'missing' && goldMissingIsLocal(uid)
+      // Posse de loja não entrou na ponte 094: sem a RPC, a posse
+      // local continua sendo a verdade da mochila (nada some).
+      return classifyWalletError(error.message ?? '') === 'missing'
         ? { status: 'local' }
         : { status: 'failed' };
     }
@@ -988,6 +1182,100 @@ export type ShopBuyResult =
   | { status: 'insufficient' }
   | { status: 'failed'; message: string };
 
+function applyLocalOwnership(
+  kind: string,
+  itemId: string,
+  permanent: boolean,
+  expiresAt: number | null,
+): void {
+  const local = loadAccessories();
+  const list = local.owned[kind] ?? [];
+  const expires = { ...(local.expires ?? {}) };
+  if (permanent) delete expires[`${kind}:${itemId}`];
+  else if (expiresAt !== null) expires[`${kind}:${itemId}`] = expiresAt;
+  saveAccessories({
+    ...local,
+    owned: { ...local.owned, [kind]: list.includes(itemId) ? list : [...list, itemId] },
+    expires,
+  });
+}
+
+/**
+ * Loja pós-migração sem shop_buy/shop_renew_gold (055 não aplicada):
+ * o saldo já mora no servidor (094), então a compra NÃO trava nem
+ * debita local (o valor ressuscitaria na sync) — debita o preço do
+ * catálogo via wallet_spend, na moeda da loja (pet/renovação em
+ * ouro, resto em cristal), e a posse continua local, como já era
+ * nesta ponte. Repetir a mesma compra reusa a chave pendente e o
+ * servidor devolve a prova sem debitar de novo.
+ */
+async function shopSpendFallback(
+  uid: string,
+  rpc: 'shop_buy' | 'shop_renew_gold',
+  kind: string,
+  itemId: string,
+  days: number | null,
+  label: string,
+  fingerprint: string,
+): Promise<ShopBuyResult> {
+  const item = findAccessory(kind, itemId);
+  if (!item || (rpc === 'shop_buy' && item.unlock.type !== 'shop')) {
+    return { status: 'failed', message: 'Este item não está à venda na loja.' };
+  }
+  const timed = isTimedCategory(kind);
+  const duration = days ?? 7;
+  const currency: 'crystal' | 'gold' =
+    rpc === 'shop_renew_gold' || kind === 'pet' ? 'gold' : 'crystal';
+  const price =
+    rpc === 'shop_renew_gold'
+      ? renewalGoldFor(item, duration)
+      : timed
+        ? framePriceFor(item, duration)
+        : item.unlock.type === 'shop'
+          ? item.unlock.price
+          : 0;
+  if (!Number.isInteger(price) || price < 0) {
+    return { status: 'failed', message: 'Preço deste item não conferiu — nada foi cobrado.' };
+  }
+  const alreadyOwned = (loadAccessories().owned[kind] ?? []).includes(itemId);
+  const permanent = !timed;
+  const currentExpiry = loadAccessories().expires?.[`${kind}:${itemId}`] ?? 0;
+  const expiresAt = timed
+    ? Math.max(Date.now(), currentExpiry) + duration * 86_400_000
+    : null;
+  let duplicate = false;
+  if (price > 0) {
+    const spent = await spendOnServer(
+      uid, currency, price, label, `${fingerprint}:wallet-spend`,
+    );
+    if (spent.status === 'insufficient') return { status: 'insufficient' };
+    if (spent.status !== 'server') {
+      return {
+        status: 'failed',
+        message: 'Não consegui confirmar a compra no servidor agora — nada foi entregue. Tente de novo.',
+      };
+    }
+    duplicate = spent.duplicate;
+  }
+  applyLocalOwnership(kind, itemId, permanent, expiresAt);
+  const w = loadWallet();
+  return {
+    status: 'server',
+    proof: {
+      kind,
+      itemId,
+      price,
+      currency,
+      expiresAt,
+      permanent,
+      crystals: w.crystals,
+      gold: w.gold,
+      duplicate,
+      alreadyOwned,
+    },
+  };
+}
+
 async function shopRpc(
   uid: string,
   rpc: 'shop_buy' | 'shop_renew_gold',
@@ -1012,6 +1300,20 @@ async function shopRpc(
       if (kindErr === 'missing' && goldMissingIsLocal(uid)) {
         clearPendingKey(uid, fingerprint);
         return { status: 'local' };
+      }
+      if (kindErr === 'missing') {
+        // Saldo já no servidor, RPC da loja ainda não (055): a
+        // compra não trava — debita via wallet_spend (094) e a
+        // posse segue local. Debitar local ressuscitaria o valor
+        // na próxima sync.
+        clearPendingKey(uid, fingerprint);
+        if (isWalletServerMode(uid)) {
+          return shopSpendFallback(uid, rpc, kind, itemId, days, label, fingerprint);
+        }
+        return {
+          status: 'failed',
+          message: 'A loja ainda não migrou para o servidor — compra travada por enquanto para não cobrar errado.',
+        };
       }
       if (kindErr === 'insufficient') {
         clearPendingKey(uid, fingerprint);
@@ -1049,16 +1351,7 @@ async function shopRpc(
     if (rows) {
       applyServerOwned(uid, rows);
     } else {
-      const local = loadAccessories();
-      const list = local.owned[kind] ?? [];
-      const expires = { ...(local.expires ?? {}) };
-      if (proof.permanent) delete expires[`${kind}:${itemId}`];
-      else if (proof.expiresAt !== null) expires[`${kind}:${itemId}`] = proof.expiresAt;
-      saveAccessories({
-        ...local,
-        owned: { ...local.owned, [kind]: list.includes(itemId) ? list : [...list, itemId] },
-        expires,
-      });
+      applyLocalOwnership(kind, itemId, proof.permanent, proof.expiresAt);
     }
     return { status: 'server', proof };
   } catch {
@@ -1166,6 +1459,19 @@ export async function luckyBagSendOnServer(
         try { localStorage.removeItem(BAG_DRAFT_KEY(uid, fingerprint)); } catch { /* ignora */ }
         return { status: 'local' };
       }
+      if (kind === 'missing') {
+        // Decisão explícita de trava pós-migração: sem as RPCs do
+        // saco (055/072) não há como creditar quem pegar no saldo
+        // do servidor — parte paga local sumiria na sync da pessoa.
+        // Trava ANTES de debitar, com o motivo dito, até a ponte
+        // do saco existir.
+        clearPendingKey(uid, fingerprint);
+        try { localStorage.removeItem(BAG_DRAFT_KEY(uid, fingerprint)); } catch { /* ignora */ }
+        return {
+          status: 'failed',
+          message: 'O saco da sorte ainda não migrou para o servidor — envio travado por enquanto para ninguém pegar ouro que some depois. Nada foi debitado.',
+        };
+      }
       if (kind === 'insufficient') {
         clearPendingKey(uid, fingerprint);
         try { localStorage.removeItem(BAG_DRAFT_KEY(uid, fingerprint)); } catch { /* ignora */ }
@@ -1219,6 +1525,14 @@ export async function luckyBagClaimOnServer(
     if (error) {
       const kind = classifyWalletError(error.message ?? '');
       if (kind === 'missing' && goldMissingIsLocal(uid)) return { status: 'local' };
+      if (kind === 'missing') {
+        // Mesma trava explícita do envio: creditar local sumiria
+        // na sync do saldo do servidor.
+        return {
+          status: 'failed',
+          message: 'O saco da sorte ainda não migrou para o servidor — sua parte não foi creditada para não sumir depois.',
+        };
+      }
       return {
         status: 'failed',
         message:
@@ -1270,6 +1584,15 @@ export async function luckyBagRefundOnServer(
     if (error) {
       const kind = classifyWalletError(error.message ?? '');
       if (kind === 'missing' && goldMissingIsLocal(uid)) return { status: 'local' };
+      if (kind === 'missing') {
+        // Reembolso pendente continua guardado (nada é marcado
+        // como devolvido local): entra quando a ponte do saco
+        // existir, sem crédito fantasma que a sync apagaria.
+        return {
+          status: 'failed',
+          message: 'O reembolso do saco da sorte ainda não migrou para o servidor — ele continua guardado para você.',
+        };
+      }
       return {
         status: 'failed',
         message:
@@ -1340,17 +1663,31 @@ function parseWheelRow(
   return { spinId: row.spin_id, names, winner: row.winner_name };
 }
 
+const WHEEL_LOCKED_MESSAGE =
+  'A roleta ainda não migrou para o servidor — sorteio travado por enquanto para ninguém escolher o vencedor na mão.';
+
 /**
  * Roleta sorteada no servidor (072): nomes do palco e vencedor vem
  * do banco, nunca do aparelho de quem gira. Sem a RPC nao ha
- * fallback local — girar escolhendo o vencedor era o furo.
+ * fallback local — girar escolhendo o vencedor era o furo. A trava
+ * é explícita e dita como trava (não "tente de novo", que nunca
+ * resolveria sem a ponte), igual antes e depois da migração do
+ * saldo.
  */
 export async function spinWheelOnServer(roomCode: string): Promise<WheelSpinResult> {
   const sb = getSupabase();
   if (!sb) return { status: 'failed', message: 'Roleta indisponivel sem conexao com o servidor.' };
+  if (isRpcKnownMissing('room_wheel_spin')) {
+    return { status: 'failed', message: WHEEL_LOCKED_MESSAGE };
+  }
   try {
     const { data, error } = await sb.rpc('room_wheel_spin', { p_room_code: roomCode });
     if (error) {
+      if (isRpcMissingError(error)) {
+        markRpcMissing('room_wheel_spin');
+        return { status: 'failed', message: WHEEL_LOCKED_MESSAGE };
+      }
+      markRpcPresent('room_wheel_spin');
       return {
         status: 'failed',
         message: classifyWalletError(error.message ?? '') === 'definitive'
@@ -1358,6 +1695,7 @@ export async function spinWheelOnServer(roomCode: string): Promise<WheelSpinResu
           : 'Nao consegui girar a roleta no servidor agora — tente de novo.',
       };
     }
+    markRpcPresent('room_wheel_spin');
     const parsed = parseWheelRow(firstRow(data));
     return parsed
       ? { status: 'server', ...parsed }
@@ -1403,6 +1741,18 @@ export async function megaphoneBeginOnServer(uid: string): Promise<MegaphoneBegi
         clearPendingKey(uid, 'megaphone');
         return { status: 'local' };
       }
+      if (kind === 'missing' && isWalletServerMode(uid)) {
+        // Saldo no servidor (094), megafone sem RPC (055/065): não
+        // trava — a entrega segue DM a DM (megaphone_send ausente
+        // devolve 'missing') e o débito dos 500 ouros acontece no
+        // confirm via wallet_spend, com esta mesma chave pendente.
+        // Cooldown anti-spam continua o local da sala.
+        if (loadWallet().gold < 500) {
+          clearPendingKey(uid, 'megaphone');
+          return { status: 'insufficient' };
+        }
+        return { status: 'server', cooldownSeconds: 0 };
+      }
       if (kind === 'insufficient') {
         clearPendingKey(uid, 'megaphone');
         return { status: 'insufficient' };
@@ -1442,6 +1792,23 @@ export async function megaphoneConfirmOnServer(
     const { data, error } = await sb.rpc('megaphone_confirm', { p_key: key });
     if (error) {
       const kind = classifyWalletError(error.message ?? '');
+      if (kind === 'missing' && isWalletServerMode(uid)) {
+        // Entrega já confirmada na tela, débito no saldo do
+        // servidor via wallet_spend (094), mesma chave pendente do
+        // begin: repetir não debita duas vezes. Espelho/extrato já
+        // atualizados dentro do spendOnServer.
+        const spent = await spendOnServer(uid, 'gold', 500, 'Megafone', 'megaphone');
+        if (spent.status === 'server') {
+          return { status: 'server', gold: spent.balance };
+        }
+        return {
+          status: 'failed',
+          message:
+            spent.status === 'insufficient'
+              ? 'Megafone enviado, mas o saldo de ouros não cobriu os 500 — confira seu extrato.'
+              : 'Megafone enviado, mas não consegui confirmar o débito — tente abrir a carteira.',
+        };
+      }
       if (kind === 'insufficient' || kind === 'definitive') {
         clearPendingKey(uid, 'megaphone');
         return { status: 'failed', message: error.message ?? 'Megafone recusado.' };
@@ -1576,6 +1943,10 @@ export async function claimXpOnServer(
 ): Promise<XpClaimResult> {
   void uid;
   const sb = getSupabase();
+  // Sem xp_claim (065) o XP local continua valendo mesmo depois da
+  // migração do saldo (094): XP não é saldo da carteira e nada some
+  // na sincronização — travar a tarefa aqui seria regressão. Só
+  // recusa/rede COM a RPC presente falha fechado, abaixo.
   if (!sb || !XP_SERVER_SOURCES.has(source)) return { status: 'local' };
   if (isRpcKnownMissing('xp_claim')) return { status: 'local' };
   try {
