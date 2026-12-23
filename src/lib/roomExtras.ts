@@ -83,13 +83,39 @@ export function favoriteCount(code: string): number {
 
 /* ---------------- assentos trancados (controle local do host) ---------------- */
 
-/** Assentos trancados por padrão: Nº3–Nº8 (índices 2–7); Nº1–Nº2 livres. */
-export const DEFAULT_LOCKED_SEATS = [2, 3, 4, 5, 6, 7];
+/**
+ * Sala aberta: nenhuma cadeira nasce trancada (Gabriel, 2026-12-22 —
+ * usuário comum sobe em qualquer cadeira que não seja a do dono).
+ * O padrão antigo [2..7] trancava as cadeiras 2–7 em todo aparelho
+ * sem estado salvo (sala nova/código novo/aparelho novo) e o dono
+ * retransmitia esse padrão para todo mundo: só a cadeira 1 ficava
+ * livre para comum, dono/admin/UID 1 furavam a tranca e não viam
+ * o problema. Tranca de verdade é só a que o dono/admin fez —
+ * ela chega pelo fio (locked-seats) e pelo servidor
+ * (room_seat_locks, que o SeatStore lê na entrada).
+ */
+export const DEFAULT_LOCKED_SEATS: number[] = [];
+
+/** Padrão legado exato salvo/retransmitido antes desta correção. */
+const LEGACY_DEFAULT_LOCKED_SEATS = [2, 3, 4, 5, 6, 7];
+
+export function isLegacyDefaultLockedSeats(seats: number[]): boolean {
+  return (
+    seats.length === LEGACY_DEFAULT_LOCKED_SEATS.length &&
+    LEGACY_DEFAULT_LOCKED_SEATS.every((seat) => seats.includes(seat))
+  );
+}
 
 export function loadLockedSeats(code: string): number[] {
   const all = store.getJson<Record<string, number[]>>(KEYS.lockedSeats, {});
   const saved = all[code.toUpperCase()];
-  return saved ?? [...DEFAULT_LOCKED_SEATS];
+  if (!saved) return [...DEFAULT_LOCKED_SEATS];
+  // Estado salvo idêntico ao padrão legado não é tranca do dono:
+  // era o padrão do aparelho perpetuado pelo broadcast. Sala com
+  // tranca real no servidor volta a trancar na leitura do
+  // SeatStore (onServerLocks) e pelo fio do dono/admin.
+  if (isLegacyDefaultLockedSeats(saved)) return [];
+  return saved;
 }
 
 export function saveLockedSeats(code: string, seats: number[]): void {

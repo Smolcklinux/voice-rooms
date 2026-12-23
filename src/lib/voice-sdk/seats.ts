@@ -182,6 +182,9 @@ export class SeatStore {
   private repairNextAt = 0;
   private repairInFlight = false;
   private mirrorGeneration = 0;
+  /** Último espelho da minha cadeira foi recusado pelo servidor:
+   * a tela avisa a causa real em vez de culpar o microfone. */
+  lastMirrorRefused = false;
 
   private resetSeatRepair(): void {
     this.repairAttempts = 0;
@@ -261,7 +264,11 @@ export class SeatStore {
         const seats = (locksRes.data as { seat: number }[])
           .map((r) => r.seat)
           .filter((s) => isStageSeat(s));
-        if (seats.length > 0) this.opts.onServerLocks?.(seats);
+        // Lista vazia também é resposta do servidor: sem tranca
+        // persistida, o padrão legado local [2..7] não pode
+        // continuar trancando comum (ver roomExtras). Só com erro
+        // (pré-063) vale fio/local sem esta chamada.
+        this.opts.onServerLocks?.(seats);
       }
       // Saiu durante a conexão: nada de canal/estado fantasma.
       if (this.stopped) return;
@@ -817,17 +824,28 @@ export class SeatStore {
    * cadeira local nem vira escrita direta: repete nos intervalos
    * abaixo (convite aprovando no meio do caminho pousa na
    * retentativa) e depois o reparo com teto assume. */
-  private async mirrorMySeat(seat: number | null, attempt = 0, generation = this.mirrorGeneration): Promise<void> {
-    if (!this.useSupabase || this.stopped) return;
+  /** Tenta espelhar minha cadeira agora (antes de pedir o
+   * stage-grant): presença que pousou depois da entrada não pode
+   * deixar o comum sentado na tela e sem publicação no LiveKit. */
+  async retryMirror(): Promise<boolean> {
+    if (this.mySeat === null) return false;
+    return this.mirrorMySeat(this.mySeat, 0, ++this.mirrorGeneration);
+  }
+
+  private async mirrorMySeat(seat: number | null, attempt = 0, generation = this.mirrorGeneration): Promise<boolean> {
+    if (!this.useSupabase || this.stopped) return false;
     const rpc = seat !== null
       ? await this.seatRpc('room_seat_take', { p_code: this.opts.roomCode, p_seat: seat })
       : await this.seatRpc('room_seat_leave', { p_code: this.opts.roomCode });
-    if (rpc.status === 'ok') return;
+    if (rpc.status === 'ok') {
+      if (generation === this.mirrorGeneration) this.lastMirrorRefused = false;
+      return true;
+    }
     let failed = rpc.status === 'refused';
     if (rpc.status === 'legacy') {
       const sb = getSupabase();
       const roomId = this.opts.roomDbId;
-      if (!sb || !roomId) return;
+      if (!sb || !roomId) return false;
       try {
         // last_seen_at junto: é o frescor que o servidor confere para
         // liberar o microfone. Banco ainda sem a coluna (063 pendente)
@@ -852,9 +870,13 @@ export class SeatStore {
     // Só repete se a cadeira continua sendo esta (troca/descida nova
     // manda o próprio espelho e cancela a retentativa velha).
     const delays = [700, 1800, 4000];
+    if (failed && generation === this.mirrorGeneration) {
+      this.lastMirrorRefused = true;
+    }
     if (failed && attempt < delays.length && !this.stopped && this.mySeat === seat && generation === this.mirrorGeneration) {
       window.setTimeout(() => void this.mirrorMySeat(seat, attempt + 1, generation), delays[attempt]);
     }
+    return !failed;
   }
 
   /**
@@ -965,6 +987,27 @@ export class SeatStore {
       }
     }
     if (changed) this.opts.onChange();
+  }
+
+  /**
+   * Cadeira ocupada só por linha velha de quem não está no snapshot
+   * do motor (carga inicial do banco depois do primeiro snapshot,
+   * app morto sem limpar a linha): a tela mostra vazia, então o
+   * toque não pode morrer em silêncio no stageSeats. Remove só o
+   * fantasma desta cadeira; quem está presente continua ocupando.
+   * O room_seat_take do servidor libera presença velha (>90 s) e
+   * recusa ocupante vivo — ele continua sendo a autoridade.
+   */
+  pruneStaleSeat(seat: number, presentUids: Set<string>): boolean {
+    let changed = false;
+    for (const [uid, value] of [...this.seatByUid.entries()]) {
+      if (value === seat && uid !== this.opts.profile.uid && !presentUids.has(uid)) {
+        this.seatByUid.delete(uid);
+        changed = true;
+      }
+    }
+    if (changed) this.opts.onChange();
+    return changed;
   }
 
   /**

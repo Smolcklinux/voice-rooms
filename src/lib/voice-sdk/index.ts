@@ -1,4 +1,4 @@
-import { loadLockedSeats, saveLockedSeats } from '../roomExtras';
+import { isLegacyDefaultLockedSeats, loadLockedSeats, saveLockedSeats } from '../roomExtras';
 import {
   canModerateTarget,
   fallbackRetryDelay,
@@ -123,6 +123,17 @@ class FallouVoiceSdk implements VoiceSdk {
       // entrar numa sala com cadeira trancada já mostra o cadeado,
       // mesmo sem o dono online para retransmitir.
       onServerLocks: (seats) => {
+        // Servidor sem nenhuma tranca + local idêntico ao padrão
+        // legado [2..7]: era padrão do aparelho, não tranca do
+        // dono — limpa e salva, senão comum segue barrado nas
+        // cadeiras 2–7 de sala aberta. Tranca real (servidor ou
+        // fio) continua fundindo como antes.
+        if (seats.length === 0 && isLegacyDefaultLockedSeats([...this.locked])) {
+          this.locked = new Set();
+          saveLockedSeats(opts.roomCode, []);
+          this.emit();
+          return;
+        }
         const next = new Set([...this.locked, ...seats]);
         if (next.size === this.locked.size) return;
         this.locked = next;
@@ -423,12 +434,18 @@ class FallouVoiceSdk implements VoiceSdk {
       if (delay > 0) await new Promise((r) => window.setTimeout(r, delay));
       if (this.destroyed || this.seats.mySeat === null) return;
       if (!this.media || this.switchingEngine) continue;
+      // Espelho recusado/atrasado = stage-grant sem cadeira no
+      // banco = mic não publica. Reespelha antes de cada
+      // tentativa de publicação (presença pode ter pousado).
+      if (this.seats.lastMirrorRefused) await this.seats.retryMirror().catch(() => false);
       ok = await this.media.enterStage().catch(() => false);
       if (ok) break;
     }
     if (!ok) {
       this.opts.cb.onNotice?.(
-        'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
+        this.seats.lastMirrorRefused
+          ? 'O servidor não confirmou sua cadeira nesta sala, então o microfone não foi liberado. Saia e entre de novo na sala para tentar outra vez.'
+          : 'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
       );
       void this.seats.leaveSeat();
       this.media?.leaveStage();
@@ -497,7 +514,21 @@ class FallouVoiceSdk implements VoiceSdk {
       return;
     }
     if (this.seats.mySeat === seat) return;
-    if (this.stageSeats().includes(seat)) return;
+    if (this.stageSeats().includes(seat)) {
+      // Ocupada só por linha velha de quem não está no snapshot:
+      // a tela mostra a cadeira vazia e o toque morria em
+      // silêncio. Poda o fantasma e segue; ocupante presente
+      // avisa na hora (toast honesto, sem função fantasma).
+      const snap = this.lastMerged ?? this.lastEngineSnap;
+      const present = new Set((snap?.peers ?? []).map((p) => p.meta.uid));
+      const occupantPresent = (snap?.peers ?? []).some(
+        (p) => p.meta.onStage && p.meta.seat === seat && p.meta.uid !== this.opts.profile.uid,
+      );
+      if (occupantPresent || !this.seats.pruneStaleSeat(seat, present)) {
+        this.opts.cb.onNotice?.('Esta cadeira já está ocupada. Escolha outra cadeira livre.');
+        return;
+      }
+    }
     if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
       this.opts.cb.onNotice?.('A cadeira do dono é só do dono da sala.');
       return;
@@ -613,7 +644,16 @@ class FallouVoiceSdk implements VoiceSdk {
 
   /** Cadeiras trancadas vindas do dono/admin (estado compartilhado). */
   setLockedSeats(seats: number[]): void {
-    const next = new Set(seats.filter((s) => isStageSeat(s)));
+    const filtered = seats.filter((s) => isStageSeat(s));
+    // Cliente velho (APK/cache) de dono/admin/UID 1 retransmite o
+    // padrão legado [2..7] a cada 8 s: aceitar/salvar aqui religava
+    // a tranca nas cadeiras 2–7 do comum já atualizado. Legado exato
+    // pelo fio é tratado como [] (mesmo tradeoff do load). Tranca
+    // real [2..7] persistida no servidor continua entrando pelo
+    // onServerLocks (room_seat_locks) na entrada de cada aparelho.
+    const next = isLegacyDefaultLockedSeats([...new Set(filtered)])
+      ? new Set<number>()
+      : new Set(filtered);
     if (next.size === this.locked.size && [...next].every((s) => this.locked.has(s))) return;
     this.locked = next;
     saveLockedSeats(this.opts.roomCode, [...this.locked]);
