@@ -19,7 +19,7 @@ export interface PetReactionDef {
   anim: string;
 }
 
-const PET_REACTIONS: PetReactionDef[] = [
+export const PET_REACTIONS: PetReactionDef[] = [
   { kind: 'joinha', label: 'Joinha', emoji: '👍', anim: 'pet-wiggle' },
   { kind: 'abraco', label: 'Abraço', emoji: '🤗', anim: 'pet-hug' },
   { kind: 'coracao', label: 'Coração', emoji: '❤️', anim: 'pet-beat' },

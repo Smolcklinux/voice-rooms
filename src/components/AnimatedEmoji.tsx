@@ -18,33 +18,97 @@ import { fetchWithTimeout } from '../lib/withTimeout';
  * Por isso usamos o Noto animado, que é o conjunto animado mais próximo
  * com licença livre verificada.
  */
+/** Categorias do quadrado de emojis (Gabriel, 2026-12-22): a tira de
+ * categorias arrasta para o lado; a grade rola para baixo. */
+export type AnimatedEmojiCategory = 'danca' | 'festa' | 'risos' | 'amor' | 'reacoes';
+export type EmojiCategory = 'danca' | 'festa' | 'risos' | 'amor' | 'reacoes';
+
 export interface AnimatedEmojiDef {
   /** Código hexadecimal do emoji (nome do arquivo em public/animated-emoji). */
   id: string;
   label: string;
   /** Caractere do emoji — viaja pelo canal de dados e é o fallback. */
   emoji: string;
+  category: EmojiCategory;
 }
 
 export const ANIMATED_EMOJIS: AnimatedEmojiDef[] = [
-  { id: '2764', label: 'Coração', emoji: '❤️' },
-  { id: '1f44d', label: 'Joinha', emoji: '👍' },
-  { id: '1f602', label: 'Risada', emoji: '😂' },
-  { id: '1f62d', label: 'Choro', emoji: '😭' },
-  { id: '1f621', label: 'Bravo', emoji: '😡' },
-  { id: '1f60d', label: 'Apaixonado', emoji: '😍' },
-  { id: '1f62e', label: 'Surpreso', emoji: '😮' },
-  { id: '1f389', label: 'Festa', emoji: '🎉' },
-  { id: '1f525', label: 'Fogo', emoji: '🔥' },
-  { id: '1f44f', label: 'Palmas', emoji: '👏' },
-  { id: '1f618', label: 'Beijo', emoji: '😘' },
-  { id: '1f917', label: 'Abraço', emoji: '🤗' },
-  { id: '1f923', label: 'Rolando de rir', emoji: '🤣' },
-  { id: '1f973', label: 'Comemorando', emoji: '🥳' },
-  { id: '1f929', label: 'Estrela', emoji: '🤩' },
-  { id: '1f60e', label: 'Óculos', emoji: '😎' },
-  { id: '1f631', label: 'Gritando', emoji: '😱' },
-  { id: '1f634', label: 'Dormindo', emoji: '😴' },
+  // Dança e música
+  { id: '1f483', label: 'Dançando', emoji: '💃', category: 'danca' },
+  { id: '1faa9', label: 'Globo de espelhos', emoji: '🪩', category: 'danca' },
+  { id: '1f3b6', label: 'Notas musicais', emoji: '🎶', category: 'danca' },
+  { id: '2728', label: 'Brilhos', emoji: '✨', category: 'danca' },
+  { id: '1f3b8', label: 'Guitarra', emoji: '🎸', category: 'danca' },
+  { id: '1f941', label: 'Tambor', emoji: '🥁', category: 'danca' },
+  { id: '1f3ba', label: 'Trompete', emoji: '🎺', category: 'danca' },
+  { id: '1f3b7', label: 'Saxofone', emoji: '🎷', category: 'danca' },
+  // Festa
+  { id: '1f389', label: 'Festa', emoji: '🎉', category: 'festa' },
+  { id: '1f973', label: 'Comemorando', emoji: '🥳', category: 'festa' },
+  { id: '1f38a', label: 'Confete', emoji: '🎊', category: 'festa' },
+  { id: '1f388', label: 'Balão', emoji: '🎈', category: 'festa' },
+  { id: '1f942', label: 'Brinde', emoji: '🥂', category: 'festa' },
+  { id: '1f382', label: 'Bolo de aniversário', emoji: '🎂', category: 'festa' },
+  // Risos
+  { id: '1f602', label: 'Risada', emoji: '😂', category: 'risos' },
+  { id: '1f923', label: 'Rolando de rir', emoji: '🤣', category: 'risos' },
+  { id: '1f604', label: 'Sorriso aberto', emoji: '😄', category: 'risos' },
+  { id: '1f606', label: 'Rindo de olhos fechados', emoji: '😆', category: 'risos' },
+  { id: '1f609', label: 'Piscadinha', emoji: '😉', category: 'risos' },
+  { id: '1f61c', label: 'Língua de fora', emoji: '😜', category: 'risos' },
+  { id: '1f92a', label: 'Cara maluca', emoji: '🤪', category: 'risos' },
+  { id: '1f643', label: 'De cabeça para baixo', emoji: '🙃', category: 'risos' },
+  // Amor
+  { id: '2764', label: 'Coração', emoji: '❤️', category: 'amor' },
+  { id: '1f60d', label: 'Apaixonado', emoji: '😍', category: 'amor' },
+  { id: '1f618', label: 'Beijo', emoji: '😘', category: 'amor' },
+  { id: '1f917', label: 'Abraço', emoji: '🤗', category: 'amor' },
+  { id: '1f496', label: 'Coração brilhante', emoji: '💖', category: 'amor' },
+  { id: '1f498', label: 'Coração flechado', emoji: '💘', category: 'amor' },
+  { id: '1f970', label: 'Apaixonado com corações', emoji: '🥰', category: 'amor' },
+  { id: '1f48b', label: 'Marca de beijo', emoji: '💋', category: 'amor' },
+  // Reações
+  { id: '1f44d', label: 'Joinha', emoji: '👍', category: 'reacoes' },
+  { id: '1f44f', label: 'Palmas', emoji: '👏', category: 'reacoes' },
+  { id: '1f525', label: 'Fogo', emoji: '🔥', category: 'reacoes' },
+  { id: '1f62d', label: 'Choro', emoji: '😭', category: 'reacoes' },
+  { id: '1f621', label: 'Bravo', emoji: '😡', category: 'reacoes' },
+  { id: '1f62e', label: 'Surpreso', emoji: '😮', category: 'reacoes' },
+  { id: '1f929', label: 'Estrela', emoji: '🤩', category: 'reacoes' },
+  { id: '1f60e', label: 'Óculos', emoji: '😎', category: 'reacoes' },
+  { id: '1f631', label: 'Gritando', emoji: '😱', category: 'reacoes' },
+  { id: '1f634', label: 'Dormindo', emoji: '😴', category: 'reacoes' },
+  { id: '1f44e', label: 'Não curti', emoji: '👎', category: 'reacoes' },
+  { id: '1f64c', label: 'Mãos para cima', emoji: '🙌', category: 'reacoes' },
+  { id: '1f4aa', label: 'Força', emoji: '💪', category: 'reacoes' },
+  { id: '1f914', label: 'Pensando', emoji: '🤔', category: 'reacoes' },
+  { id: '1f4af', label: 'Cem por cento', emoji: '💯', category: 'reacoes' },
+  // Enxerto do catálogo maior (Criador A): mais dança/festa/risos/amor/reações.
+  { id: '1fa70', label: 'Balé', emoji: '🩰', category: 'danca' },
+  { id: '1f381', label: 'Presente', emoji: '🎁', category: 'festa' },
+  { id: '1f386', label: 'Fogos', emoji: '🎆', category: 'festa' },
+  { id: '1f31f', label: 'Estrela brilhante', emoji: '🌟', category: 'festa' },
+  { id: '1f308', label: 'Arco-íris', emoji: '🌈', category: 'festa' },
+  { id: '1f680', label: 'Foguete', emoji: '🚀', category: 'festa' },
+  { id: '1f37b', label: 'Brinde', emoji: '🍻', category: 'festa' },
+  { id: '1f600', label: 'Sorrisão', emoji: '😀', category: 'risos' },
+  { id: '1f601', label: 'Rindo feliz', emoji: '😁', category: 'risos' },
+  { id: '1f60b', label: 'Delícia', emoji: '😋', category: 'risos' },
+  { id: '1f644', label: 'Revirando os olhos', emoji: '🙄', category: 'risos' },
+  { id: '1f62c', label: 'Careta', emoji: '😬', category: 'risos' },
+  { id: '1f92d', label: 'Segurando o riso', emoji: '🤭', category: 'risos' },
+  { id: '1f60a', label: 'Feliz', emoji: '😊', category: 'amor' },
+  { id: '1f495', label: 'Dois corações', emoji: '💕', category: 'amor' },
+  { id: '1f493', label: 'Coração batendo', emoji: '💓', category: 'amor' },
+  { id: '1f49e', label: 'Corações girando', emoji: '💞', category: 'amor' },
+  { id: '1f44c', label: 'Perfeito', emoji: '👌', category: 'reacoes' },
+  { id: '1f64f', label: 'Por favor', emoji: '🙏', category: 'reacoes' },
+  { id: '1f44b', label: 'Tchauzinho', emoji: '👋', category: 'reacoes' },
+  { id: '270c', label: 'Paz e amor', emoji: '✌️', category: 'reacoes' },
+  { id: '1f91f', label: 'Te amo', emoji: '🤟', category: 'reacoes' },
+  { id: '1f918', label: 'Rock', emoji: '🤘', category: 'reacoes' },
+  { id: '1f91d', label: 'Aperto de mão', emoji: '🤝', category: 'reacoes' },
+  { id: '2b50', label: 'Estrela', emoji: '⭐', category: 'reacoes' },
 ];
 
 export function findAnimatedEmoji(id: string | undefined): AnimatedEmojiDef | undefined {
@@ -157,7 +221,7 @@ export function AnimatedEmojiView({
 /** Botão de um emoji animado no seletor.
  * Item 24 do check-up 2026-12-16: na grade vai o pôster parado (o
  * caractere do emoji); o Lottie monta só no item sob hover/foco — não
- * os 10 em loop ao mesmo tempo no celular fraco. No toque, envia
+ * todos em loop ao mesmo tempo no celular fraco. No toque, envia
  * direto e a animação acontece na sala, que é o momento. */
 export function AnimatedEmojiButton({
   def,
@@ -180,7 +244,7 @@ export function AnimatedEmojiButton({
       onFocus={() => setActive(true)}
       onBlur={() => setActive(false)}
       data-animated={active || undefined}
-      className="flex h-14 w-14 items-center justify-center rounded-xl bg-ink ring-1 ring-paper/10 active:scale-90 disabled:opacity-40"
+      className="flex aspect-square w-full items-center justify-center rounded-2xl bg-ink ring-1 ring-paper/10 transition active:scale-90 disabled:opacity-40"
       aria-label={def.label}
     >
       {active ? (

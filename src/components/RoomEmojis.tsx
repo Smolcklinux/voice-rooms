@@ -16,6 +16,8 @@ import { AnimatedEmojiView } from './AnimatedEmoji';
  * do pet e o código hexadecimal para os Noto. Quem recebe mostra sobre
  * a cadeira de quem mandou (SeatEmojiOverlay), por ~1,8s.
  */
+export type PetEmojiMotion = 'giro' | 'pulo' | 'coracao' | 'treme' | 'balanco';
+
 export interface PetGifEmojiDef {
   id: string;
   label: string;
@@ -23,6 +25,8 @@ export interface PetGifEmojiDef {
   emoji: string;
   /** Arquivo em public/pet-emojis/. */
   file: string;
+  /** Movimento próprio da variante (CSS em index.css, sobre a arte oficial). */
+  motion?: PetEmojiMotion;
 }
 
 export const PET_GIF_EMOJIS: PetGifEmojiDef[] = [
@@ -40,11 +44,36 @@ export const PET_GIF_EMOJIS: PetGifEmojiDef[] = [
   { id: 'dormindo', label: 'Dormindo', emoji: '😴', file: 'fallou_dormindo' },
 ];
 
-export const PET_GIF_ANIM_IDS = new Set(PET_GIF_EMOJIS.map((d) => `pet:${d.id}`));
+/** Variantes personalizadas do Fallou (Gabriel, 2026-12-22): mesma arte
+ * oficial dos pets (poster/GIF já aprovados), movimento próprio por cima
+ * e ID novo no fio. Nenhum pet novo e nenhuma arte inventada — arte
+ * pintada nova continua dependendo do Gemini (brief no README do lote). */
+export const PET_GIF_VARIANT_EMOJIS: PetGifEmojiDef[] = [
+  { id: 'dancando-giro', label: 'Dança girando', emoji: '💃', file: 'fallou_dancando', motion: 'giro' },
+  { id: 'dancando-pulo', label: 'Dança pulando', emoji: '💃', file: 'fallou_dancando', motion: 'pulo' },
+  { id: 'apaixonado-coracao', label: 'Coração apaixonado', emoji: '💖', file: 'fallou_apaixonado', motion: 'coracao' },
+  { id: 'rindo-pulo', label: 'Rindo pulando', emoji: '😂', file: 'fallou_rindo', motion: 'pulo' },
+  { id: 'aplaudindo-pulo', label: 'Aplaudindo pulando', emoji: '👏', file: 'fallou_aplaudindo', motion: 'pulo' },
+  { id: 'surpreso-pulo', label: 'Surpreso pulando', emoji: '😮', file: 'fallou_surpreso', motion: 'pulo' },
+  { id: 'bravo-treme', label: 'Bravo tremendo', emoji: '😡', file: 'fallou_bravo', motion: 'treme' },
+  { id: 'chorando-rindo-giro', label: 'Rindo girando', emoji: '🤣', file: 'fallou_chorando_rindo', motion: 'giro' },
+  { id: 'apaixonado-giro', label: 'Apaixonado girando', emoji: '😍', file: 'fallou_apaixonado', motion: 'giro' },
+  { id: 'beijinho-coracao', label: 'Beijinho do coração', emoji: '😘', file: 'fallou_beijinho_direita', motion: 'coracao' },
+  { id: 'abraco-pulo', label: 'Abraço pulando', emoji: '🤗', file: 'fallou_abraco_direita', motion: 'pulo' },
+  { id: 'dormindo-balanco', label: 'Dormindo balançando', emoji: '😴', file: 'fallou_dormindo', motion: 'balanco' },
+];
+
+/** Oficiais + variantes: é o que a grade mostra e o que a cadeira resolve. */
+/** Alias (nome usado pela variante A). */
+export const PET_VARIANT_EMOJIS = PET_GIF_VARIANT_EMOJIS;
+
+export const ALL_PET_GIF_EMOJIS: PetGifEmojiDef[] = [...PET_GIF_EMOJIS, ...PET_GIF_VARIANT_EMOJIS];
+
+export const PET_GIF_ANIM_IDS = new Set(ALL_PET_GIF_EMOJIS.map((d) => `pet:${d.id}`));
 
 export function findPetGifEmoji(animId: string | undefined): PetGifEmojiDef | undefined {
   if (!animId?.startsWith('pet:')) return undefined;
-  return PET_GIF_EMOJIS.find((d) => d.id === animId.slice(4));
+  return ALL_PET_GIF_EMOJIS.find((d) => d.id === animId.slice(4));
 }
 
 const reducedMotion = () =>
@@ -87,7 +116,7 @@ export function PetGifEmojiButton({
         height={52}
         loading="lazy"
         draggable={false}
-        className="h-[52px] w-[52px] object-contain"
+        className={`h-[52px] w-[52px] object-contain${def.motion ? ` fallou-emoji-${def.motion}` : ''}`}
       />
       <span className="text-[10px] font-medium leading-tight text-mist">{def.label}</span>
     </button>
@@ -111,7 +140,7 @@ export function SeatEmojiOverlay({ animId, emoji }: { animId?: string; emoji: st
           src={`/pet-emojis/${pet.file}${reducedMotion() ? '-poster.svg' : '.svg'}`}
           alt=""
           draggable={false}
-          className="h-full w-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.45)]"
+          className={`h-full w-full object-contain drop-shadow-[0_4px_10px_rgba(0,0,0,0.45)]${pet.motion ? ` fallou-emoji-${pet.motion}` : ''}`}
         />
       ) : animId ? (
         <AnimatedEmojiView animId={animId} size={72} />

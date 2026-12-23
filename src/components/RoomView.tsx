@@ -70,9 +70,10 @@ import RoomInviteSheet from './RoomInviteSheet';
 import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import { AvatarBadge, GiftIcon, Icon } from './icons';
 import Pet from './Pet';
-import PetEmojiCard, { type PetReactionDef } from './PetEmojis';
-import { ANIMATED_EMOJIS, AnimatedEmojiButton, AnimatedEmojiView, type AnimatedEmojiDef } from './AnimatedEmoji';
-import { PET_GIF_EMOJIS, PetGifEmojiButton, SeatEmojiOverlay, type PetGifEmojiDef } from './RoomEmojis';
+import { type PetReactionDef } from './PetEmojis';
+import { AnimatedEmojiView, type AnimatedEmojiDef } from './AnimatedEmoji';
+import { ALL_PET_GIF_EMOJIS, SeatEmojiOverlay, type PetGifEmojiDef } from './RoomEmojis';
+import RoomEmojiSheet from './RoomEmojiSheet';
 import { acceptReceivedEmoji, SEAT_EMOJI_MS, trySendEmoji } from '../lib/roomEmojiGuard';
 import SeatSheet from './SeatSheet';
 import RankSheet, { type WealthHourEntry } from './RankSheet';
@@ -335,8 +336,6 @@ function HiddenPeerAudio({
 
 type Tab = 'chat' | 'gifts';
 
-/** Reações com emoji (pedido do Gabriel): tocam e voam na tela de todo mundo. */
-const REACTION_EMOJIS = ['❤️', '😂', '👏', '🔥', '😮', '🎉', '😍', '👍'];
 
 /**
  * UID canônico de staff (1–50, sem zeros à esquerda nem formato
@@ -2618,35 +2617,48 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
 
   // Reação com emoji: viaja pelo canal de dados do motor para todo mundo na sala.
+  // (Botões rápidos de coração/fogo/raio: não abrem nem fecham o quadrado.)
   const sendReaction = (emoji: string) => {
     if (!emojiGate()) return;
     engineRef.current?.sendReaction(emoji);
   };
 
+  /** Seleção dentro do quadrado de emojis (Gabriel, 2026-12-22): clicar
+   * fecha sempre — inclusive em cooldown, quando nada é enviado e o
+   * toast avisa. Para mandar outro, toca de novo no botão de emoji. */
+  const closeEmojiSheetForPick = (): boolean => {
+    setShowEmojiSheet(false);
+    if (emojiGate()) return true;
+    showToast('Espera um pouquinho para mandar outro emoji…', { kind: 'info' });
+    return false;
+  };
+
+  const sendSheetReaction = (emoji: string) => {
+    if (!closeEmojiSheetForPick()) return;
+    engineRef.current?.sendReaction(emoji);
+  };
+
   /** Emoji normal animado (Noto): aparece sobre a minha cadeira p/ todos. */
   const sendAnimatedReaction = (def: AnimatedEmojiDef) => {
-    if (!emojiGate()) return;
+    if (!closeEmojiSheetForPick()) return;
     engineRef.current?.sendReaction(def.emoji, def.id);
-    setShowEmojiSheet(false);
   };
 
   /** GIF personalizado do pet: sobre a minha cadeira, ~1,8s, p/ todos. */
   const sendPetGifReaction = (def: PetGifEmojiDef) => {
-    if (!emojiGate()) return;
+    if (!closeEmojiSheetForPick()) return;
     engineRef.current?.sendReaction(def.emoji, `pet:${def.id}`);
     setPetReactions((c) => c + 1);
-    setShowEmojiSheet(false);
   };
 
   /** Reação com emoji do pet: o emoji voa para todo mundo e o pet sobe na
    * tela com corações — efeito fofo que aquece a sala um pouco. */
   const sendPetReaction = (def: PetReactionDef) => {
-    if (!emojiGate()) return;
+    if (!closeEmojiSheetForPick()) return;
     engineRef.current?.sendReaction(def.emoji);
     setPetFloats((cur) => [...cur.slice(-3), { id: `${Date.now()}-${Math.random()}`, left: 15 + Math.random() * 70 }]);
     window.setTimeout(() => setPetFloats((cur) => cur.slice(1)), 2900);
     setPetReactions((c) => c + 1);
-    setShowEmojiSheet(false);
   };
 
   /** Só convidados sobem no palco (dono): mesmo handler no switch
@@ -4200,7 +4212,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // não espera a rede no meio dos 1,8s na cadeira.
   useEffect(() => {
     if (!showEmojiSheet) return;
-    for (const def of PET_GIF_EMOJIS) {
+    for (const def of ALL_PET_GIF_EMOJIS) {
       const img = new Image();
       img.src = `/pet-emojis/${def.file}.svg`;
     }
@@ -4921,7 +4933,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     else engineRef.current?.sendCustom({ kind: 'ludo-quit', uid: profile.uid });
                   }}
                   onToggleMic={toggleMic}
-                  onEmoji={() => setShowEmojiSheet(true)}
+                  onEmoji={() => setShowEmojiSheet((v) => !v)}
                 />
               </div>
             );
@@ -5586,67 +5598,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         />
       )}
 
-      {/* seletor de emojis: emojis animados do pet + reações */}
-      {showEmojiSheet && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
-            <div className="flex items-center justify-between">
-              <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
-                <Icon name="smile" size={20} />
-                Emojis
-              </h3>
-              <button
-                onClick={() => setShowEmojiSheet(false)}
-                className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
-                aria-label="Fechar"
-              >
-                <Icon name="close" size={18} />
-              </button>
-            </div>
-            <p className="mt-3 text-xs font-medium text-faint/70">
-              Pets do Fallou — aparece sobre a sua cadeira, todo mundo vê:
-            </p>
-            <div className="mt-2 grid grid-cols-4 gap-2">
-              {PET_GIF_EMOJIS.map((def) => (
-                <PetGifEmojiButton key={def.id} def={def} disabled={emojiCooldown} onTap={sendPetGifReaction} />
-              ))}
-            </div>
-            <div className="mt-3">
-              <PetEmojiCard onTap={sendPetReaction} disabled={emojiCooldown} />
-            </div>
-            <p className="mt-4 text-xs font-medium text-faint/70">
-              Emojis animados — sobre a sua cadeira, todo mundo vê:
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {ANIMATED_EMOJIS.map((def) => (
-                <AnimatedEmojiButton key={def.id} def={def} disabled={emojiCooldown} onTap={sendAnimatedReaction} />
-              ))}
-            </div>
-            {emojiCooldown && (
-              <p className="mt-2 text-[11px] text-faint/60">Espera um pouquinho para mandar outro emoji…</p>
-            )}
-            <p className="mt-2 text-[11px] text-faint/50">
-              Emojis animados: Animated Noto Emoji © Google, licenciado CC BY 4.0.
-            </p>
-            <p className="mt-4 text-xs font-medium text-faint/70">Reações — todo mundo na sala vê:</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {REACTION_EMOJIS.map((emoji) => (
-                <button
-                  key={emoji}
-                  onClick={() => {
-                    sendReaction(emoji);
-                    setShowEmojiSheet(false);
-                  }}
-                  className="flex h-12 w-12 items-center justify-center rounded-xl bg-ink text-3xl ring-1 ring-paper/10 active:scale-90"
-                  aria-label={`Reagir com ${emoji}`}
-                >
-                  {emoji}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      )}
+      {/* quadrado de emojis categorizado: categorias arrastam p/ lado,
+          grade rola p/ baixo, clicar fecha e o botão reabre */}
+      <RoomEmojiSheet
+        open={showEmojiSheet}
+        cooldown={emojiCooldown}
+        onClose={() => setShowEmojiSheet(false)}
+        onPetGif={sendPetGifReaction}
+        onPetReaction={sendPetReaction}
+        onAnimated={sendAnimatedReaction}
+        onReaction={sendSheetReaction}
+      />
 
       {/* caixa de presentes (loja como folha, com saldo, quantidade e Enviar) */}
       {showGiftShop && (
@@ -6308,9 +6270,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <Icon name="chat" size={22} />
             </button>
             <button
-              onClick={() => setShowEmojiSheet(true)}
+              onClick={() => setShowEmojiSheet((v) => !v)}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
               aria-label="Emojis"
+              aria-expanded={showEmojiSheet}
+              aria-haspopup="dialog"
             >
               <Icon name="smile" size={22} />
             </button>
@@ -6353,9 +6317,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         ) : (
           <div className="mx-auto flex max-w-3xl items-center gap-1 px-3 py-3">
             <button
-              onClick={() => setShowEmojiSheet(true)}
+              onClick={() => setShowEmojiSheet((v) => !v)}
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-mist ring-1 ring-paper/15 active:scale-90"
               aria-label="Emojis"
+              aria-expanded={showEmojiSheet}
+              aria-haspopup="dialog"
             >
               <Icon name="smile" size={19} />
             </button>

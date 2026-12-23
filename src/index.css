@@ -415,11 +415,52 @@ button:active {
   animation: pet-beat 1.2s ease-in-out infinite;
 }
 
+
+/* Variantes personalizadas do Fallou: movimento próprio sobre a arte
+   oficial do pet (grade e cadeira; desligado com "reduzir movimento"). */
+@keyframes fallou-emoji-giro {
+  0% { transform: rotate(0deg) scale(1); }
+  50% { transform: rotate(180deg) scale(1.12); }
+  100% { transform: rotate(360deg) scale(1); }
+}
+.fallou-emoji-giro { animation: fallou-emoji-giro 0.9s ease-in-out infinite; }
+@keyframes fallou-emoji-pulo {
+  0%, 100% { transform: translateY(0) scale(1, 1); }
+  35% { transform: translateY(-16%) scale(0.96, 1.05); }
+  60% { transform: translateY(0) scale(1.06, 0.92); }
+}
+.fallou-emoji-pulo { animation: fallou-emoji-pulo 0.7s ease-in-out infinite; }
+@keyframes fallou-emoji-coracao {
+  0%, 100% { transform: scale(1); }
+  25% { transform: scale(1.18); }
+  45% { transform: scale(0.97); }
+  65% { transform: scale(1.12); }
+}
+.fallou-emoji-coracao { animation: fallou-emoji-coracao 0.9s ease-in-out infinite; }
+@keyframes fallou-emoji-treme {
+  0%, 100% { transform: translateX(0) rotate(0deg); }
+  20% { transform: translateX(-4%) rotate(-3deg); }
+  40% { transform: translateX(4%) rotate(3deg); }
+  60% { transform: translateX(-3%) rotate(-2deg); }
+  80% { transform: translateX(3%) rotate(2deg); }
+}
+.fallou-emoji-treme { animation: fallou-emoji-treme 0.45s ease-in-out infinite; }
+@keyframes fallou-emoji-balanco {
+  0%, 100% { transform: rotate(-6deg) translateY(0); }
+  50% { transform: rotate(6deg) translateY(-4%); }
+}
+.fallou-emoji-balanco { animation: fallou-emoji-balanco 1.6s ease-in-out infinite; }
+
 @media (prefers-reduced-motion: reduce) {
   .pet-float,
   .pet-wiggle,
   .pet-hug,
   .pet-beat,
+  .fallou-emoji-giro,
+  .fallou-emoji-pulo,
+  .fallou-emoji-coracao,
+  .fallou-emoji-treme,
+  .fallou-emoji-balanco,
   .gift-float,
   .seat-emoji-pop,
   .tile-enter,

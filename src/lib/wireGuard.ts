@@ -38,11 +38,26 @@ const ANIMATED_EMOJI_IDS = new Set([
   '2764', '1f44d', '1f602', '1f62d', '1f621',
   '1f60d', '1f62e', '1f389', '1f525', '1f44f',
   '1f618', '1f917', '1f923', '1f973', '1f929', '1f60e', '1f631', '1f634',
+  // Catálogo ampliado (2026-12-22): Animated Noto Emoji © Google, CC BY 4.0
+  // — Dança/Festa/Risos/Amor/Reações, JSONs em public/animated-emoji/.
+  '1f483', '1faa9', '1f3b6', '2728', '1f3b8', '1f941', '1f3ba', '1f3b7',
+  '1f38a', '1f388', '1f942', '1f382',
+  '1f604', '1f606', '1f609', '1f61c', '1f92a', '1f643',
+  '1f496', '1f498', '1f970', '1f48b',
+  '1f44e', '1f64c', '1f4aa', '1f914', '1f4af',
+  // Enxerto Criador A (mesma licença CC BY 4.0).
+  '1fa70', '1f381', '1f386', '1f31f', '1f308', '1f680', '1f37b', '1f600', '1f601', '1f60b', '1f644', '1f62c', '1f92d', '1f60a', '1f495', '1f493', '1f49e', '1f44c', '1f64f', '1f44b', '270c', '1f91f', '1f918', '1f91d', '2b50',
   // GIFs personalizados dos pets oficiais (RoomEmojis.tsx).
   'pet:beijinho-esquerda', 'pet:beijinho-direita',
   'pet:abraco-esquerda', 'pet:abraco-direita',
   'pet:dancando', 'pet:rindo', 'pet:apaixonado', 'pet:bravo',
   'pet:aplaudindo', 'pet:chorando-rindo', 'pet:surpreso', 'pet:dormindo',
+  // Variantes do Fallou: arte oficial + movimento próprio, ID novo.
+  'pet:dancando-giro', 'pet:dancando-pulo', 'pet:apaixonado-coracao',
+  'pet:rindo-pulo', 'pet:aplaudindo-pulo', 'pet:surpreso-pulo',
+  'pet:bravo-treme', 'pet:dormindo-balanco',
+  'pet:chorando-rindo-giro', 'pet:apaixonado-giro',
+  'pet:beijinho-coracao', 'pet:abraco-pulo',
 ]);
 const DISPLAY_TAGS = new Set(['oficial', 'admin', 'staff', 'moderador', 'none']);
 

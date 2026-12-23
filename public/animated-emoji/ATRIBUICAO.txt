@@ -9,3 +9,10 @@ não há fonte oficial gratuita nem licença clara para eles — o README do
 emoji-datasource diz que as imagens do Facebook "não têm licenciamento
 claro" (© Meta, Inc.). O Noto animado é o conjunto animado mais próximo
 com licença livre verificada.
+
+Catálogo ampliado em 2026-12-22 (70 emojis: Dança, Festa, Risos, Amor e
+Reações), baixado do mesmo CDN oficial
+(fonts.gstatic.com/s/e/notoemoji/latest/<codigo>/lottie.json), mesma
+licença CC BY 4.0, com crédito visível no seletor de emojis da sala.
+Se um JSON falhar ao carregar, o app mostra o caractere do emoji
+(fallback em AnimatedEmoji.tsx).
