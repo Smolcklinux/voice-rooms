@@ -38,7 +38,9 @@ begin
       'public.admin_wallet_quarantine_release(bigint,bigint,bigint,text,text)',
       'public.admin_wallet_quarantine_reject(bigint,text)',
       'public.admin_grant_claim(uuid)',
-      'public.admin_domino_gold_void(uuid,integer,bigint,text)'
+      'public.admin_domino_gold_void(uuid,integer,bigint,text)',
+      'public.gift_send_server(uuid,uuid,text,uuid)',
+      'public.wallet_apply_server(uuid,text,integer,text,text,text)'
     ]) as sig
   loop
     if to_regprocedure(r.sig) is not null then

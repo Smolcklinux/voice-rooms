@@ -289,7 +289,7 @@ begin
        'exchange_crystal_gold','gold_daily_get','admin_wallet_snapshots',
        'admin_wallet_quarantine_list','admin_wallet_quarantine_release',
        'admin_wallet_quarantine_reject','admin_grant_claim',
-       'admin_panel_snapshots','falou_wallet_apply','falou_wallet_uid',
+       'admin_panel_snapshots','falou_wallet_apply','falou_wallet_uid','wallet_apply_server',
        'falou_wallet_lock','falou_wallet_banned','falou_lucky_register',
        'falou_lucky_pay_pending','falou_lucky_entitlement',
        'falou_wallet_reconcile_grants','falou_domino_gold_reconcile',
@@ -304,6 +304,8 @@ begin
        'wallet_credit_server(p_source text, p_ref text)',
        'wallet_statement(p_limit integer)',
        'gift_send_server(p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text)',
+       'gift_send_server(p_sender uuid, p_recipient uuid, p_gift_id text, p_room uuid)',
+       'wallet_apply_server(p_user uuid, p_currency text, p_amount integer, p_kind text, p_reference text, p_idempotency_key text)',
        'gold_claim(p_source text, p_ref text)',
        'exchange_crystal_gold(p_key text)','gold_daily_get()',
        'admin_wallet_snapshots(p_uids bigint[])',
@@ -337,54 +339,94 @@ begin
      or pg_get_function_result('public.falou_verified_actor_uid(bigint)'::regprocedure) <> 'bigint' then
     raise exception '094 aborta: return type divergente (snapshot/helpers). Fingerprint 094 confere.';
   end if;
-  -- RPCs legadas pré-existentes (054/055/065 em produção):
-  -- exchange_crystal_gold, gold_claim, gift_send_server e
-  -- wallet_statement podem já existir. Só são substituídas se a
-  -- assinatura (overload acima), o return type forem EXATAMENTE um
-  -- dos conhecidos (legado ou o da própria 094, p/ reaplicação),
-  -- language plpgsql, security definer, search_path public/auth e
-  -- grants fechados (anon/PUBLIC sem execute, authenticated com).
-  -- Qualquer variante fora disso aborta nomeando a função.
+  -- RPCs legadas REAIS de produção (dump 2026-12-19, md5 pinados):
+  -- exchange/gold_claim/gold_daily_get da 055 (TABLE/jsonb, ACL com
+  -- service_role — default Supabase), gift_send_server jsonb
+  -- (p_sender uuid,...,p_room uuid) e wallet_apply_server jsonb
+  -- órfãs pré-054 (search_path=public, ACL só postgres+service_role,
+  -- wallet_transactions ausente). wallet_statement ausente.
+  -- Só substituídas/dropadas se tupla+md5 forem EXATAMENTE os
+  -- conhecidos (estado A) ou os da própria 094 (estado B,
+  -- reaplicação). Variante fora disso aborta nomeando a função.
+  -- Leitura de tela de assinatura/md5 NÃO é prova (2026-12-22/23:
+  -- duas leituras divergentes, banco igual ao dump de 19/12).
   select string_agg(p.proname, ', ') into v_bad
     from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     join pg_language l on l.oid=p.prolang
    where n.nspname='public'
      and p.proname in ('exchange_crystal_gold','gold_claim',
-       'gift_send_server','wallet_statement')
+       'gift_send_server','wallet_statement','gold_daily_get',
+       'wallet_apply_server')
      and not (
-       l.lanname='plpgsql' and p.prosecdef
-       and p.proconfig = array['search_path=public, auth']
+       l.lanname='plpgsql' and p.prosecdef and p.prokind='f'
        and pg_get_userbyid(p.proowner) in ('postgres','supabase_admin')
        and not has_function_privilege('anon', p.oid, 'execute')
        and not exists (select 1 from aclexplode(p.proacl) x
                         left join pg_roles ro on ro.oid=x.grantee
                         where x.privilege_type='EXECUTE'
                           and (x.grantee=0 or x.is_grantable
-                            or ro.rolname not in ('postgres','supabase_admin','authenticated')))
-       and (has_function_privilege('authenticated', p.oid, 'execute')
-            or pg_get_function_result(p.oid) in (
-              'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)',
-              'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)',
-              'TABLE(crystals bigint, gold bigint, duplicate boolean)',
-              'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)'))
-       and (p.proname, pg_get_function_identity_arguments(p.oid),
-            pg_get_function_result(p.oid), p.provolatile) in (
-         ('wallet_statement','p_limit integer',
-          'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','v'),
-         ('wallet_statement','p_limit integer',
-          'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','s'),
-         ('gold_claim','p_source text, p_ref text',
-          'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v'),
-         ('exchange_crystal_gold','p_key text',
-          'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)','v'),
-         ('exchange_crystal_gold','p_key text',
-          'TABLE(crystals bigint, gold bigint, duplicate boolean)','v'),
-         ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
-          'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)','v'),
-         ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
-          'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean, event_id uuid, room_code text, room_is_public boolean, room_has_password boolean)','v')));
+                            or ro.rolname not in ('postgres','supabase_admin','authenticated','service_role')))
+       and (
+         -- Estado A: forma real de produção, md5 pinado do dump 19/12
+         (p.proconfig = array['search_path=public, auth']
+          and has_function_privilege('authenticated', p.oid, 'execute')
+          and (p.proname, pg_get_function_identity_arguments(p.oid),
+               pg_get_function_result(p.oid), p.provolatile,
+               md5(pg_get_functiondef(p.oid))) in (
+            ('exchange_crystal_gold','p_key text',
+             'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)','v',
+             'da75eae4cde303d33a46cc5a89382137'),
+            ('gold_claim','p_source text, p_ref text',
+             'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v',
+             'b31612512bc28ba7d7946ba4432b72ad'),
+            ('gold_daily_get','',
+             'jsonb','v','0cd185bc3ab7c160f5e892f94784c0c2')))
+         or
+         -- Estado A órfãs pré-054: search_path=public, sem authenticated
+         (p.proconfig = array['search_path=public']
+          and not has_function_privilege('authenticated', p.oid, 'execute')
+          and (p.proname, pg_get_function_identity_arguments(p.oid),
+               pg_get_function_arguments(p.oid),
+               pg_get_function_result(p.oid), p.provolatile,
+               md5(pg_get_functiondef(p.oid))) in (
+            ('gift_send_server','p_sender uuid, p_recipient uuid, p_gift_id text, p_room uuid',
+             'p_sender uuid, p_recipient uuid, p_gift_id text, p_room uuid DEFAULT NULL::uuid',
+             'jsonb','v','bc98f27f3b69dec76189c83412071f49'),
+            ('wallet_apply_server','p_user uuid, p_currency text, p_amount integer, p_kind text, p_reference text, p_idempotency_key text',
+             'p_user uuid, p_currency text, p_amount integer, p_kind text, p_reference text DEFAULT NULL::text, p_idempotency_key text DEFAULT NULL::text',
+             'jsonb','v','833d3cbd075c072c0a54e3d19a4cbd23')))
+         or
+         -- Estado B: próprias RPCs da 094 (reaplicação/pós-contenção;
+         -- authenticated pode estar revogado pelo rollback)
+         (p.proconfig = array['search_path=public, auth']
+          and to_regclass('public.wallets') is not null
+          and (p.proname, pg_get_function_identity_arguments(p.oid),
+               pg_get_function_result(p.oid), p.provolatile) in (
+            ('wallet_statement','p_limit integer',
+             'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','s'),
+            ('gold_claim','p_source text, p_ref text',
+             'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v'),
+            ('exchange_crystal_gold','p_key text',
+             'TABLE(crystals bigint, gold bigint, duplicate boolean)','v'),
+            ('gold_daily_get','','jsonb','s'),
+            ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
+             'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)','v')))));
   if v_bad is not null then
-    raise exception '094 aborta: RPC legada em variante desconhecida (return/definer/search_path/grants): %.', v_bad;
+    raise exception '094 aborta: RPC legada em variante desconhecida (tupla/md5/definer/search_path/grants): %.', v_bad;
+  end if;
+  -- wallet_transactions é a tabela da órfã pré-054: ausente em
+  -- produção; presente = variante desconhecida, aborta.
+  if to_regclass('public.wallet_transactions') is not null then
+    raise exception '094 aborta: wallet_transactions presente (variante pré-054 viva); reconciliar antes.';
+  end if;
+  -- Nenhuma outra função pública chama a órfã pelo corpo (pg_depend
+  -- não rastreia corpo plpgsql): chamador = rota de cunhagem.
+  select string_agg(p.proname, ', ') into v_bad
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='public' and p.proname <> 'wallet_apply_server'
+     and p.prosrc like '%wallet_apply_server%';
+  if v_bad is not null then
+    raise exception '094 aborta: função chama wallet_apply_server pelo corpo: %.', v_bad;
   end if;
   -- Dependência de objeto sobre RPC legada: DROP sem CASCADE tem de
   -- ser limpo; dependente desconhecido aborta antes de qualquer escrita.
@@ -394,7 +436,8 @@ begin
     join pg_namespace n on n.oid=p.pronamespace
    where n.nspname='public' and d.refclassid='pg_proc'::regclass
      and p.proname in ('exchange_crystal_gold','gold_claim',
-       'gift_send_server','wallet_statement')
+       'gift_send_server','wallet_statement','gold_daily_get',
+       'wallet_apply_server')
      and d.deptype in ('n','a')
      and not (d.classid='pg_proc'::regclass and d.objid=p.oid);
   if v_bad is not null then
@@ -2274,6 +2317,8 @@ grant execute on function public.wallet_credit_server(text, text) to authenticat
 -- Catálogo/preço/trava são DO SERVIDOR (espelho de gifts.ts em
 -- 2026-12-22; presente novo no cliente sem entrar aqui é recusado).
 -- Destinatário não ganha cristal: presente é gasto (regra atual).
+drop function if exists public.gift_send_server(uuid, uuid, text, uuid);
+drop function if exists public.wallet_apply_server(uuid, text, integer, text, text, text);
 drop function if exists public.gift_send_server(uuid, text, integer, bigint[], text);
 create or replace function public.gift_send_server(
   p_room_id uuid, p_gift_id text, p_qty integer,
@@ -2711,7 +2756,8 @@ $$;
 revoke all on function public.exchange_crystal_gold(text) from public, anon;
 grant execute on function public.exchange_crystal_gold(text) to authenticated;
 
-create or replace function public.gold_daily_get()
+drop function if exists public.gold_daily_get();
+create function public.gold_daily_get()
 returns jsonb
 language plpgsql
 stable
@@ -3211,6 +3257,13 @@ begin
   if pg_get_function_result('public.admin_panel_snapshots(bigint[])'::regprocedure)
        <> 'TABLE(uid bigint, crystals_balance bigint, coins_balance bigint, pending_crystals bigint, owned_frame_ids text[], welcome_claimed boolean)' then
     raise exception '094 pós-condição: return type do snapshot divergente.';
+  end if;
+  -- Órfã pré-054 morta de vez e gift sem overload legado.
+  if exists (select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+              where n.nspname='public' and p.proname='wallet_apply_server')
+     or (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+          where n.nspname='public' and p.proname='gift_send_server') <> 1 then
+    raise exception '094 pós-condição: wallet_apply_server/overload legado sobreviveu.';
   end if;
   -- Helpers internos sem execute de cliente.
   for r in

@@ -29,9 +29,10 @@
 --   * Carteira AUSENTE: wallets, wallet_ledger, wallet_migrations,
 --     wallet_config, wallet_uid_blocks, economy_wallets,
 --     economy_ledger e demais RPCs wallet_* NÃO existem ainda; as 4
---     legadas gift_send_server/gold_claim/exchange_crystal_gold/
---     wallet_statement (054/055/065) podem pré-existir só na forma
---     exata conhecida (rpcs_legadas_094_ok) e são substituídas; profiles SEM
+--     legadas REAIS gift_send_server jsonb/wallet_apply_server
+--     órfãs pré-054 + exchange/gold_claim/gold_daily_get 055 só na
+--     forma exata pinada por md5 do dump 2026-12-19
+--     (rpcs_legadas_094_ok), substituídas/dropadas; profiles SEM
 --     coins/diamonds (saldo ainda local no aparelho).
 --   * UID 1 único, UID 0 nenhum, sala do UID 1 não banida.
 --   * Tabelas-prova welcome_claims/invites/invite_chests (fiscal
@@ -170,56 +171,79 @@ select
     where n.nspname='public' and p.proname in
       ('wallet_get','wallet_migration_challenge','wallet_migration_claim',
        'wallet_spend','wallet_credit_server',
-       'gold_daily_get','admin_wallet_snapshots',
+       'admin_wallet_snapshots',
        'admin_wallet_quarantine_list','admin_wallet_quarantine_release',
        'admin_wallet_quarantine_reject','admin_grant_claim',
        'admin_domino_gold_void','falou_wallet_apply',
        'falou_wallet_ensure')) as sem_outras_rpcs_carteira_ok,
-  -- 4 RPCs legadas (054/055/065) podem pré-existir: ok só ausentes ou
-  -- na assinatura/return/definer/search_path/grants exatos conhecidos
-  -- (a 094 substitui com DROP+CREATE na mesma transação; variante
-  -- fora da lista = false e aborta). def_md5 na seção 5 p/ registro.
+  -- RPCs legadas REAIS (dump produção 2026-12-19, md5 pinados):
+  -- exchange/gold_claim/gold_daily_get 055 + gift/wallet_apply
+  -- órfãs pré-054; wallet_statement ausente. Ok só na tupla+md5
+  -- exatos (ou próprias da 094 em reaplicação). Detalhe seção 5.
+  -- NUNCA transcrever assinatura/md5 da tela: baixar CSV/JSON.
   not exists (select 1 from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     join pg_language l on l.oid=p.prolang
     where n.nspname='public' and p.proname in
-      ('exchange_crystal_gold','gold_claim','gift_send_server','wallet_statement')
+      ('exchange_crystal_gold','gold_claim','gift_send_server',
+       'wallet_statement','gold_daily_get','wallet_apply_server')
       and not (
-        l.lanname='plpgsql' and p.prosecdef
-        and p.proconfig = array['search_path=public, auth']
+        l.lanname='plpgsql' and p.prosecdef and p.prokind='f'
         and pg_get_userbyid(p.proowner) in ('postgres','supabase_admin')
         and not has_function_privilege('anon', p.oid, 'execute')
         and not exists (select 1 from aclexplode(p.proacl) x
                          left join pg_roles ro on ro.oid=x.grantee
                          where x.privilege_type='EXECUTE'
                            and (x.grantee=0 or x.is_grantable
-                             or ro.rolname not in ('postgres','supabase_admin','authenticated')))
-        and (has_function_privilege('authenticated', p.oid, 'execute')
-             or pg_get_function_result(p.oid) in (
-               'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)',
-               'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)',
-               'TABLE(crystals bigint, gold bigint, duplicate boolean)',
-               'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)'))
-        and (p.proname, pg_get_function_identity_arguments(p.oid),
-             pg_get_function_result(p.oid), p.provolatile) in (
-          ('wallet_statement','p_limit integer',
-           'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','v'),
-          ('wallet_statement','p_limit integer',
-           'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','s'),
-          ('gold_claim','p_source text, p_ref text',
-           'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v'),
-          ('exchange_crystal_gold','p_key text',
-           'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)','v'),
-          ('exchange_crystal_gold','p_key text',
-           'TABLE(crystals bigint, gold bigint, duplicate boolean)','v'),
-          ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
-           'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)','v'),
-          ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
-           'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean, event_id uuid, room_code text, room_is_public boolean, room_has_password boolean)','v'))))
+                             or ro.rolname not in ('postgres','supabase_admin','authenticated','service_role')))
+        and (
+          (p.proconfig = array['search_path=public, auth']
+           and has_function_privilege('authenticated', p.oid, 'execute')
+           and (p.proname, pg_get_function_identity_arguments(p.oid),
+                pg_get_function_result(p.oid), p.provolatile,
+                md5(pg_get_functiondef(p.oid))) in (
+             ('exchange_crystal_gold','p_key text',
+              'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)','v',
+              'da75eae4cde303d33a46cc5a89382137'),
+             ('gold_claim','p_source text, p_ref text',
+              'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v',
+              'b31612512bc28ba7d7946ba4432b72ad'),
+             ('gold_daily_get','','jsonb','v',
+              '0cd185bc3ab7c160f5e892f94784c0c2')))
+          or
+          (p.proconfig = array['search_path=public']
+           and not has_function_privilege('authenticated', p.oid, 'execute')
+           and (p.proname, pg_get_function_identity_arguments(p.oid),
+                pg_get_function_arguments(p.oid),
+                pg_get_function_result(p.oid), p.provolatile,
+                md5(pg_get_functiondef(p.oid))) in (
+             ('gift_send_server','p_sender uuid, p_recipient uuid, p_gift_id text, p_room uuid',
+              'p_sender uuid, p_recipient uuid, p_gift_id text, p_room uuid DEFAULT NULL::uuid',
+              'jsonb','v','bc98f27f3b69dec76189c83412071f49'),
+             ('wallet_apply_server','p_user uuid, p_currency text, p_amount integer, p_kind text, p_reference text, p_idempotency_key text',
+              'p_user uuid, p_currency text, p_amount integer, p_kind text, p_reference text DEFAULT NULL::text, p_idempotency_key text DEFAULT NULL::text',
+              'jsonb','v','833d3cbd075c072c0a54e3d19a4cbd23')))
+          or
+          (p.proconfig = array['search_path=public, auth']
+           and to_regclass('public.wallets') is not null
+           and (p.proname, pg_get_function_identity_arguments(p.oid),
+                pg_get_function_result(p.oid), p.provolatile) in (
+             ('wallet_statement','p_limit integer',
+              'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','s'),
+             ('gold_claim','p_source text, p_ref text',
+              'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v'),
+             ('exchange_crystal_gold','p_key text',
+              'TABLE(crystals bigint, gold bigint, duplicate boolean)','v'),
+             ('gold_daily_get','','jsonb','s'),
+             ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
+              'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)','v'))))))
     as rpcs_legadas_094_ok,
   (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname in
-      ('exchange_crystal_gold','gold_claim','gift_send_server','wallet_statement'))
+      ('exchange_crystal_gold','gold_claim','gift_send_server',
+       'wallet_statement','gold_daily_get','wallet_apply_server'))
     as rpcs_legadas_094_info,
+  to_regclass('public.wallet_transactions') is null
+    as sem_wallet_transactions_ok,
   not exists (select 1 from information_schema.columns
     where table_schema='public' and table_name='profiles'
       and column_name in ('coins','diamonds')) as sem_coins_diamonds_ok,
@@ -320,10 +344,18 @@ select table_name, grantee, privilege_type
 --    hash da definição e ACL — sem texto da definição.
 select p.proname,
        pg_get_function_identity_arguments(p.oid) as args,
+       pg_get_function_arguments(p.oid) as args_completos,
        pg_get_function_result(p.oid) as return_type,
-       p.prosecdef, p.provolatile,
+       p.prosecdef, p.provolatile, p.prokind,
+       pg_get_userbyid(p.proowner) as owner_name,
+       (select lanname from pg_language where oid=p.prolang) as linguagem,
+       p.proconfig,
        md5(pg_get_functiondef(p.oid)) as def_md5,
-       coalesce(array_to_string(p.proacl, ', '), 'default') as acl
+       p.proacl is null as acl_default_public,
+       coalesce(array_to_string(p.proacl, ', '), 'default') as acl,
+       has_function_privilege('anon', p.oid, 'execute') as anon_exec,
+       has_function_privilege('authenticated', p.oid, 'execute') as auth_exec,
+       has_function_privilege('service_role', p.oid, 'execute') as service_exec
   from pg_proc p join pg_namespace n on n.oid=p.pronamespace
  where n.nspname='public'
    and (p.proname like 'domino\_%'
