@@ -688,6 +688,11 @@ export async function completePendingEmailRegistration(
   }
   const pending = loadPendingRegistration(norm);
   if (!pending) return null;
+  // Cadastro pendente SEM foto (confirmação de e-mail ligada: a foto
+  // só sobe assinada depois da conta confirmada) não conclui sem
+  // foto: volta para o onboarding com a sessão já existente, onde a
+  // foto sobe assinada e o cadastro completa no mesmo caminho.
+  if (!pending.profile.avatarUrl) return null;
   const account = await createEmailAccount(norm, password ?? '', pending.profile);
   clearPendingRegistration();
   return account;
@@ -833,6 +838,66 @@ export async function updatePasswordAfterRecovery(newPassword: string): Promise<
     throw new AuthFlowError(code, AUTH_MESSAGES[code]);
   }
   return email;
+}
+
+/**
+ * Garante a conta/sessão Auth do e-mail ANTES da foto do cadastro:
+ * upload assinado exige sessão confirmada, e a foto é obrigatória
+ * para criar o perfil — sem isto, cadastro por e-mail ficava em
+ * deadlock (ou caía para preset unsigned). Não cria perfil/UID.
+ * Confirmação de e-mail ligada: lança email-confirmation-required;
+ * quem chama guarda o cadastro pendente sem foto e, depois do link,
+ * a pessoa entra e envia a foto já com sessão.
+ */
+export async function ensureEmailAuthSession(
+  email: string,
+  password: string,
+): Promise<void> {
+  const norm = email.trim().toLowerCase();
+  if (norm === ADMIN_EMAIL) {
+    throw new AuthFlowError('reserved-admin-email', AUTH_MESSAGES['reserved-admin-email']);
+  }
+  const sb = getSupabase();
+  if (!sb) throw new AuthFlowError('not-configured', AUTH_MESSAGES['not-configured']);
+  if ((await currentAuthEmail()) === norm) return;
+  if (!password || password.length < 6) {
+    throw new AuthFlowError('weak-password', AUTH_MESSAGES['weak-password']);
+  }
+  let signIn;
+  try {
+    signIn = await sb.auth.signInWithPassword({ email: norm, password });
+  } catch {
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  if (signIn.data.session) return;
+  const signInCode = classifyAuthError(signIn.error?.message ?? '');
+  if (signInCode === 'email-confirmation-required') {
+    throw new AuthFlowError(signInCode, AUTH_MESSAGES[signInCode]);
+  }
+  if (signInCode === 'network' && !/invalid/.test((signIn.error?.message ?? '').toLowerCase())) {
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  let signUp;
+  try {
+    signUp = await sb.auth.signUp({ email: norm, password });
+  } catch {
+    throw new AuthFlowError('network', AUTH_MESSAGES.network);
+  }
+  if (signUp.error) {
+    const code = classifyAuthError(signUp.error.message);
+    throw new AuthFlowError(code, AUTH_MESSAGES[code]);
+  }
+  if (signUp.data.session) return;
+  if ((signUp.data.user?.identities ?? []).length === 0) {
+    throw new AuthFlowError(
+      'wrong-password',
+      'Este e-mail já tem conta no Fallou, mas a senha não confere. Entre com a senha certa para completar o cadastro no mesmo ID, ou use "Esqueci minha senha".',
+    );
+  }
+  throw new AuthFlowError(
+    'email-confirmation-required',
+    AUTH_MESSAGES['email-confirmation-required'],
+  );
 }
 
 /** Toque duplo / chamada repetida com o mesmo e-mail reaproveita a

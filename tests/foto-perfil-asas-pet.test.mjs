@@ -30,11 +30,11 @@ assert.match(cloud, /heic\|heix\|hevc/, 'marcas HEIC ampliadas');
 
 // --- foto: configuração nunca desativa o botão ---
 assert.match(cloud, /DEFAULT_CLOUD_NAME = 'dz6aer3tp'/, 'cloud oficial como padrão público');
-assert.match(cloud, /uploadPreset === 'falou' \? DEFAULT_UPLOAD_PRESET/, 'preset digitado errado é corrigido');
+assert.doesNotMatch(cloud, /DEFAULT_UPLOAD_PRESET/, 'sem preset unsigned no cliente (lote upload-final)');
 assert.doesNotMatch(picker, /cloudConfigured/, 'botão de foto nunca nasce desativado por configuração');
 
 // --- foto: upload assinado não barra conta sem sessão verificada ---
-assert.match(cloud, /signed !== 'unauthorized'/, '401 do upload-sign cai para o preset unsigned');
+assert.match(cloud, /'session-required'/, '401/sem sessão NÃO cai para unsigned: erro honesto');
 assert.doesNotMatch(cloud, /if \(signed === 'unauthorized'\) return null/, 'sem recusa total no 401');
 assert.match(cloud, /AbortController\(\);\s*\n\s*const timer = window\.setTimeout\(\(\) => ctrl\.abort\(\), 6000\)/,
   'pedido de assinatura com timeout (não trava no Enviando)');

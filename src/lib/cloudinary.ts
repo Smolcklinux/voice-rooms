@@ -1,20 +1,15 @@
 /**
- * Cloudinary (plano gratuito) — hospedagem das imagens do app.
+ * Cloudinary — hospedagem das imagens/áudios/vídeos do app.
+ * No Supabase guardamos SÓ a URL.
  *
- * Por que: as imagens não sobrecarregam o Supabase e o app carrega mais
- * leve. No Supabase guardamos SÓ a URL da imagem — nenhum arquivo de
- * imagem vai para o banco.
- *
- * Upload unsigned (sem API secret — o secret NUNCA vai para o app):
- * POST para https://api.cloudinary.com/v1_1/<cloud>/image/upload com
- * FormData { file, upload_preset }. O preset "fallou" é unsigned e salva
- * na pasta "fallou".
- *
- * As chaves vêm das variáveis de ambiente VITE_CLOUDINARY_CLOUD_NAME e
- * VITE_CLOUDINARY_UPLOAD_PRESET (arquivo `.env.local` no dev, ou
- * variáveis de ambiente do projeto na Vercel). Sem elas, o upload fica
- * desativado (`isCloudinaryConfigured()` = false) e o app continua como
- * está — nunca quebra sem as chaves.
+ * Upload ASSINADO, fail-closed (lote upload-final): o cliente pede a
+ * assinatura a /api/upload-sign com a sessão Supabase no cabeçalho
+ * Authorization; o servidor reserva pasta/public_id/formato/cota no
+ * banco e assina também o preset signed (teto de tamanho/formato no
+ * Cloudinary). NÃO existe fallback unsigned: sem sessão, sem
+ * assinatura ou com recusa do servidor, o upload NÃO acontece e a
+ * tela mostra o motivo. O API secret nunca vai para o app; cloud
+ * name é identificador público (vai na URL das fotos).
  */
 
 import { getSupabase } from './supabase';
@@ -24,7 +19,6 @@ const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // teto do que SOBE (depois de comprimi
 // comprimir no aparelho (abaixo) em vez de recusar a troca de foto.
 const MAX_SOURCE_IMAGE_BYTES = 25 * 1024 * 1024;
 const MAX_IMAGE_DIMENSION = 1600;
-const FOLDER = 'fallou';
 /** O envio não pode travar a tela: aborta depois deste tempo. */
 const UPLOAD_TIMEOUT_MS = 25000;
 /** Preparar a foto no aparelho também tem prazo (Gabriel, 2026-12-17:
@@ -49,23 +43,19 @@ async function withDeadline<T>(promise: Promise<T>, ms: number): Promise<T | nul
   }
 }
 
-// Cloud e preset são identificadores PÚBLICOS (vão no bundle e na URL
-// das fotos): sem as variáveis no build, o envio de foto ficava
-// desativado e o usuário simplesmente não conseguia trocar a foto.
-// O padrão abaixo é o cloud/preset oficiais do app; as variáveis, quando
-// presentes, mandam. O preset antigo digitado errado ("falou") é
-// corrigido para o certo ("fallou") em vez de recusar todo upload.
+// Cloud name é identificador PÚBLICO (vai na URL das fotos). Preset
+// NÃO vai mais no cliente: quem escolhe e assina o preset signed é
+// o servidor (api/upload-sign); sem assinatura, nada sobe.
 const DEFAULT_CLOUD_NAME = 'dz6aer3tp';
-const DEFAULT_UPLOAD_PRESET = 'fallou';
 
-export function getCloudinaryConfig(): { cloudName: string; uploadPreset: string } {
+export function getCloudinaryConfig(): { cloudName: string } {
   const cloudName = (import.meta.env.VITE_CLOUDINARY_CLOUD_NAME as string | undefined)?.trim();
-  const uploadPreset = (import.meta.env.VITE_CLOUDINARY_UPLOAD_PRESET as string | undefined)?.trim();
-  return {
-    cloudName: cloudName || DEFAULT_CLOUD_NAME,
-    uploadPreset: !uploadPreset || uploadPreset === 'falou' ? DEFAULT_UPLOAD_PRESET : uploadPreset,
-  };
+  return { cloudName: cloudName || DEFAULT_CLOUD_NAME };
 }
+
+/** Finalidades aceitas pelo servidor (whitelist espelhada na API/RPC). */
+export type UploadPurpose =
+  | 'avatar' | 'cover' | 'room' | 'moment' | 'story' | 'dm' | 'chat' | 'frame';
 
 /** Cloud oficial do app (para amarrar URLs aceitas na tela, V32). */
 export function appCloudinaryCloudName(): string {
@@ -82,15 +72,18 @@ export function isCloudinaryConfigured(): boolean {
  * - 'not-configured': sem as variáveis do Cloudinary no build.
  * - 'not-image' / 'not-audio': arquivo do tipo errado.
  * - 'too-large': acima de 5 MB.
- * - 'preset': o preset de upload não existe no Cloudinary (ou não é
- *   unsigned) — o upload é recusado pelo servidor. Foi o que acontecia
- *   com o nome antigo "falou" (digitado errado): a API devolvia
- *   "Upload preset not found". O preset certo é "fallou".
+ * - 'session-required': sem sessão Supabase (ex.: foto do cadastro
+ *   antes de a conta Auth existir) — upload adiado, nunca unsigned.
+ * - 'not-allowed': servidor recusou (ban, cadastro incompleto para a
+ *   finalidade, cota/rate limit).
+ * - 'preset': preset signed não existe/mal configurado no Cloudinary.
  * - 'timeout': o envio demorou demais (rede lenta).
  * - 'server': o Cloudinary recusou por outro motivo.
  * - 'network': sem conexão / falha de rede.
  */
 export type UploadFailureReason =
+  | 'session-required'
+  | 'not-allowed'
   | 'not-configured'
   | 'not-image'
   | 'not-audio'
@@ -114,6 +107,12 @@ export function uploadFailureMessage(reason: UploadFailureReason, detail?: strin
     return `Não consegui enviar a foto: ${real}`;
   }
   switch (reason) {
+    case 'session-required':
+      return 'Entre na sua conta para enviar. A foto do cadastro sobe logo depois que a conta é criada.';
+    case 'not-allowed':
+      return detail
+        ? `Não consegui enviar: ${real}`
+        : 'Envio não autorizado ou limite de hoje atingido. Tente de novo mais tarde.';
     case 'not-configured':
       return 'O envio de fotos não está configurado no app.';
     case 'not-image':
@@ -307,7 +306,11 @@ export function stripGifMetadata(bytes: Uint8Array): Uint8Array | null {
   return null;
 }
 
-async function postUpload(url: string, form: FormData): Promise<UploadResult> {
+async function postUpload(
+  url: string,
+  form: FormData,
+  expectedPublicId?: string,
+): Promise<UploadResult> {
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), UPLOAD_TIMEOUT_MS);
   try {
@@ -323,8 +326,13 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
       if (presetError(body)) return { ok: false, reason: 'preset', detail };
       return { ok: false, reason: 'server', detail: detail ?? `o servidor respondeu ${res.status}` };
     }
-    const data = (await res.json()) as { secure_url?: string };
+    const data = (await res.json()) as { secure_url?: string; public_id?: string };
     if (!data.secure_url) return { ok: false, reason: 'server' };
+    // A resposta precisa ser do arquivo reservado: public_id trocado
+    // não vira foto/perfil de ninguém.
+    if (expectedPublicId && data.public_id !== expectedPublicId) {
+      return { ok: false, reason: 'server' };
+    }
     try {
       const u = new URL(data.secure_url);
       if (
@@ -345,90 +353,139 @@ async function postUpload(url: string, form: FormData): Promise<UploadResult> {
 }
 
 /**
- * Pede a assinatura de upload ao servidor (api/upload-sign). Se o
- * servidor ainda não estiver configurado (sem o secret na Vercel),
- * devolve null e o upload segue pelo preset unsigned atual — nada
- * quebra. Quando configurado e o preset virar "signed" no painel do
- * Cloudinary, upload fora do app passa a ser recusado (auditoria
- * 2026-12-12, item 12).
+ * Formato real do arquivo que vai subir (depois do preparo), para o
+ * servidor reservar/assinar allowed_formats certo. Áudio WebM sobe
+ * como recurso de vídeo no Cloudinary (formato webm); M4A/MP4 de
+ * áudio vira m4a. Tipo desconhecido devolve null e o upload para
+ * aqui — nunca declara jpg para áudio/vídeo (era o bug que faria o
+ * assinado recusar Momento/DM).
  */
-async function signedUploadParams(purpose = 'avatar', format = 'jpg'): Promise<Record<string, string> | 'unauthorized' | null> {
-  try {
-    let accessToken: string | undefined;
-    try {
-      const sb = getSupabase();
-      // getSession pendurado também travava o "Enviando..." antes
-      // mesmo de pedir a assinatura: prazo curto e segue sem token
-      // (o caminho unsigned/erro honesto decide depois).
-      if (sb) {
-        const session = await withDeadline(sb.auth.getSession(), SESSION_TIMEOUT_MS);
-        accessToken = session?.data.session?.access_token;
-      }
-    } catch { accessToken = undefined; }
-    // Sem timeout, um /api/upload-sign pendurado travava a troca de foto
-    // para sempre no "Enviando...".
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 6000);
-    let data: {
-      configured?: boolean;
-      apiKey?: string;
-      timestamp?: number;
-      folder?: string;
-      signature?: string;
-    };
-    try {
-      const res = await fetch('/api/upload-sign', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ accessToken, purpose, format }),
-        signal: ctrl.signal,
-      });
-      if (res.status === 401) return 'unauthorized';
-      if (!res.ok) return null;
-      // O prazo cobre também o CORPO da resposta: limpar o timer
-      // nos headers deixava um res.json() pendurado travando o
-      // "Enviando..." para sempre (validador, 2026-12-17).
-      data = (await res.json()) as typeof data;
-    } finally {
-      window.clearTimeout(timer);
-    }
-    if (!data.configured || !data.apiKey || !data.signature || !data.timestamp) return null;
-    const out: Record<string, string> = {
-      api_key: data.apiKey,
-      timestamp: String(data.timestamp),
-      folder: data.folder ?? FOLDER,
-      signature: data.signature,
-    };
-    const extra = data as unknown as Record<string, unknown>;
-    if (extra.publicId) out.public_id = String(extra.publicId);
-    if (extra.allowedFormats) out.allowed_formats = String(extra.allowedFormats);
-    if (extra.overwrite !== undefined) out.overwrite = String(extra.overwrite);
-    if (extra.uniqueFilename !== undefined) out.unique_filename = String(extra.uniqueFilename);
-    return out;
-  } catch {
+export function uploadFormatOf(file: Blob): string | null {
+  const t = (file.type || '').toLowerCase();
+  if (t === 'image/jpeg' || t === 'image/jpg') return 'jpg';
+  if (t === 'image/png') return 'png';
+  if (t === 'image/webp') return 'webp';
+  if (t === 'image/gif') return 'gif';
+  if (t.startsWith('audio/')) {
+    if (t.includes('webm')) return 'webm';
+    if (t.includes('mp4') || t.includes('m4a') || t.includes('aac')) return 'm4a';
+    if (t.includes('mpeg') || t.includes('mp3')) return 'mp3';
+    if (t.includes('ogg')) return 'ogg';
+    if (t.includes('wav')) return 'wav';
     return null;
+  }
+  if (t.startsWith('video/')) {
+    if (t.includes('mp4')) return 'mp4';
+    if (t.includes('webm')) return 'webm';
+    if (t.includes('quicktime') || t.includes('mov')) return 'mov';
+    return null;
+  }
+  return null;
+}
+
+type SignOutcome =
+  | { ok: true; fields: Record<string, string> }
+  | { ok: false; reason: UploadFailureReason; detail?: string };
+
+/**
+ * Pede a assinatura ao servidor. Fail-closed: qualquer falha
+ * (sem sessão, 401/403/429/503, rede, resposta malformada) devolve
+ * erro — NUNCA cai para preset unsigned. Token só no cabeçalho
+ * Authorization, nunca no corpo.
+ */
+async function signedUploadParams(
+  purpose: UploadPurpose,
+  format: string,
+): Promise<SignOutcome> {
+  let accessToken: string | undefined;
+  try {
+    const sb = getSupabase();
+    if (sb) {
+      const session = await withDeadline(sb.auth.getSession(), SESSION_TIMEOUT_MS);
+      accessToken = session?.data.session?.access_token;
+    }
+  } catch { accessToken = undefined; }
+  if (!accessToken) return { ok: false, reason: 'session-required' };
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 6000);
+  try {
+    const res = await fetch('/api/upload-sign', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ purpose, format }),
+      signal: ctrl.signal,
+    });
+    const data = (await res.json().catch(() => null)) as {
+      configured?: boolean; cloudName?: string; apiKey?: string;
+      timestamp?: number; folder?: string; publicId?: string;
+      allowedFormats?: string; overwrite?: boolean;
+      uniqueFilename?: boolean; uploadPreset?: string;
+      signature?: string; error?: string; code?: string;
+    } | null;
+    if (!res.ok || !data?.configured) {
+      if (res.status === 401) return { ok: false, reason: 'session-required' };
+      if (res.status === 403 || res.status === 429) {
+        return { ok: false, reason: 'not-allowed', detail: data?.error };
+      }
+      return { ok: false, reason: 'not-configured', detail: data?.error };
+    }
+    // Resposta precisa vir completa e da cloud do app: campo faltando
+    // ou cloud trocada não vira upload pela metade.
+    if (
+      !data.apiKey || !data.signature || !data.timestamp ||
+      !data.folder || !data.publicId || !data.allowedFormats ||
+      !data.uploadPreset ||
+      data.cloudName !== getCloudinaryConfig().cloudName
+    ) {
+      return { ok: false, reason: 'not-configured' };
+    }
+    return {
+      ok: true,
+      fields: {
+        api_key: data.apiKey,
+        timestamp: String(data.timestamp),
+        folder: data.folder,
+        public_id: data.publicId,
+        allowed_formats: data.allowedFormats,
+        overwrite: String(data.overwrite ?? false),
+        unique_filename: String(data.uniqueFilename ?? false),
+        upload_preset: data.uploadPreset,
+        signature: data.signature,
+      },
+    };
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') {
+      return { ok: false, reason: 'timeout' };
+    }
+    return { ok: false, reason: 'network' };
+  } finally {
+    window.clearTimeout(timer);
   }
 }
 
-/** Monta o FormData: assinado quando o servidor assina, senão o atual. */
-async function buildUploadForm(file: File | Blob, cfg: { uploadPreset: string }, purpose = 'avatar'): Promise<FormData> {
+/** Monta o FormData assinado ou devolve o motivo da recusa. */
+async function buildUploadForm(
+  file: File | Blob,
+  purpose: UploadPurpose,
+): Promise<
+  | { ok: true; form: FormData; expectedPublicId: string }
+  | { ok: false; reason: UploadFailureReason; detail?: string }
+> {
+  const format = uploadFormatOf(file);
+  if (!format) return { ok: false, reason: 'unsupported' };
+  const signed = await signedUploadParams(purpose, format);
+  if (!signed.ok) return signed;
   const form = new FormData();
   form.append('file', file);
-  const format = file.type.includes('png') ? 'png' : file.type.includes('webp') ? 'webp' : file.type.includes('gif') ? 'gif' : 'jpg';
-  const signed = await signedUploadParams(purpose, format);
-  // Servidor assinando, mas esta conta não tem sessão verificada (conta
-  // local/e-mail sem login Google — a maioria): antes isto recusava TODO
-  // upload dessas contas. Cair para o preset unsigned não fura trava
-  // nenhuma: se o preset estiver "signed" no Cloudinary, é o próprio
-  // Cloudinary que recusa o envio sem assinatura (e o erro real aparece
-  // na tela); enquanto estiver unsigned, a foto sobe como sempre subiu.
-  if (signed && signed !== 'unauthorized') {
-    for (const [k, v] of Object.entries(signed)) form.append(k, v);
-  } else {
-    form.append('upload_preset', cfg.uploadPreset);
-    form.append('folder', FOLDER);
-  }
-  return form;
+  for (const [k, v] of Object.entries(signed.fields)) form.append(k, v);
+  return {
+    ok: true,
+    form,
+    expectedPublicId: `${signed.fields.folder}/${signed.fields.public_id}`,
+  };
 }
 
 /**
@@ -527,7 +584,7 @@ async function prepareImageForUpload(file: File | Blob): Promise<PreparedImage> 
  * Nenhuma etapa espera para sempre: preparar, sessão, assinatura e
  * POST têm prazo, então quem chama sempre sai do "Enviando...".
  */
-export async function uploadImageDetailed(file: File | Blob, purpose = 'avatar'): Promise<UploadResult> {
+export async function uploadImageDetailed(file: File | Blob, purpose: UploadPurpose = 'avatar'): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
   if (file.size === 0) return { ok: false, reason: 'not-image' };
   if (file.size > MAX_SOURCE_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
@@ -542,12 +599,13 @@ export async function uploadImageDetailed(file: File | Blob, purpose = 'avatar')
   const prepared = await prepareImageForUpload(file);
   if (!prepared.ok) return { ok: false, reason: prepared.reason };
   if (prepared.blob.size > MAX_IMAGE_BYTES) return { ok: false, reason: 'too-large' };
-  const form = await buildUploadForm(prepared.blob, cfg, purpose);
-  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, form);
+  const built = await buildUploadForm(prepared.blob, purpose);
+  if (!built.ok) return built;
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/image/upload`, built.form, built.expectedPublicId);
 }
 
 /**
- * Envia uma imagem para o Cloudinary (upload unsigned).
+ * Envia uma imagem para o Cloudinary (upload assinado).
  * Devolve a `secure_url` ou null quando o upload está desativado, o
  * arquivo não é uma imagem, é grande demais ou o envio falhou.
  * Nunca lança exceção — quem chama trata null como "sem foto".
@@ -578,13 +636,16 @@ export function avatarImageUrl(url: string): string {
 const MAX_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB (áudio de até 60 s cabe folgado)
 
 /**
- * Envia um áudio para o Cloudinary (upload unsigned, recurso de vídeo —
+ * Envia um áudio para o Cloudinary (upload assinado, recurso de vídeo —
  * é assim que o Cloudinary trata áudio) e devolve o resultado com o
  * motivo da falha, para a tela mostrar um erro honesto.
  */
-export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResult> {
+export async function uploadAudioDetailed(
+  file: File | Blob,
+  purpose: UploadPurpose = 'dm',
+): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
-  if (!file.type.startsWith('audio/')) return { ok: false, reason: 'not-audio' };
+  if (file.size === 0 || !file.type.startsWith('audio/')) return { ok: false, reason: 'not-audio' };
   if (file.size > MAX_AUDIO_BYTES) return { ok: false, reason: 'too-large' };
   // O conteúdo precisa ser áudio de verdade, não só dizer que é.
   try {
@@ -592,12 +653,13 @@ export async function uploadAudioDetailed(file: File | Blob): Promise<UploadResu
   } catch {
     return { ok: false, reason: 'not-audio' };
   }
-  const form = await buildUploadForm(file, cfg);
-  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
+  const built = await buildUploadForm(file, purpose);
+  if (!built.ok) return built;
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, built.form, built.expectedPublicId);
 }
 
 /**
- * Envia um áudio para o Cloudinary (upload unsigned, recurso de vídeo —
+ * Envia um áudio para o Cloudinary (upload assinado, recurso de vídeo —
  * é assim que o Cloudinary trata áudio). Devolve a `secure_url` ou null
  * quando o upload está desativado, o arquivo não é áudio, é grande demais
  * ou o envio falhou. Nunca lança exceção — quem chama trata null como
@@ -663,7 +725,10 @@ function probeVideo(file: Blob): Promise<{ duration: number; width: number; heig
 }
 
 /** Envia um vídeo curto (story) para o Cloudinary. Mesmo contrato honesto dos outros uploads. */
-export async function uploadVideoDetailed(file: File | Blob): Promise<UploadResult> {
+export async function uploadVideoDetailed(
+  file: File | Blob,
+  purpose: UploadPurpose = 'moment',
+): Promise<UploadResult> {
   const cfg = getCloudinaryConfig();
   if (file.size === 0) return { ok: false, reason: 'not-video' };
   if (file.size > MAX_VIDEO_BYTES) return { ok: false, reason: 'too-large' };
@@ -677,6 +742,7 @@ export async function uploadVideoDetailed(file: File | Blob): Promise<UploadResu
   const meta = await probeVideo(file);
   if (!meta) return { ok: false, reason: 'not-video' };
   if (meta.duration > MAX_STORY_VIDEO_SECONDS) return { ok: false, reason: 'too-long' };
-  const form = await buildUploadForm(file, cfg);
-  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, form);
+  const built = await buildUploadForm(file, purpose);
+  if (!built.ok) return built;
+  return postUpload(`https://api.cloudinary.com/v1_1/${cfg.cloudName}/video/upload`, built.form, built.expectedPublicId);
 }

@@ -688,6 +688,10 @@ export function usePhotoUpload(initialUrl?: string) {
   const [photoUploading, setPhotoUploading] = useState(false);
   const [photoError, setPhotoError] = useState('');
   const tokenRef = useRef(0);
+  // Foto escolhida antes de a conta Auth existir (cadastro por
+  // e-mail): o blob fica guardado e sobe assinado depois que a
+  // conta é criada — nunca por preset unsigned.
+  const deferredRef = useRef<File | Blob | null>(null);
   const pendingRef = useRef<Promise<string | undefined> | null>(null);
   const photoUrlRef = useRef(initialUrl);
   const cloudConfigured = isCloudinaryConfigured();
@@ -712,6 +716,13 @@ export function usePhotoUpload(initialUrl?: string) {
         if (token === tokenRef.current) setPhotoUploading(false);
       }
       if (token !== tokenRef.current) return undefined; // trocada no meio
+      if (!result.ok && result.reason === 'session-required' && !previousUrl) {
+        // Sem conta ainda: adia sem erro e sem perder a foto. Quem
+        // conclui o cadastro cria a conta Auth e chama
+        // uploadDeferred() antes de criar o perfil.
+        deferredRef.current = f;
+        return undefined;
+      }
       if (!result.ok) {
         setPhotoError(
           previousUrl
@@ -724,6 +735,7 @@ export function usePhotoUpload(initialUrl?: string) {
         });
         return undefined;
       }
+      deferredRef.current = null;
       const url = avatarImageUrl(result.url);
       photoUrlRef.current = url;
       setPhotoUrl(url);
@@ -736,6 +748,7 @@ export function usePhotoUpload(initialUrl?: string) {
   };
 
   const removePhoto = () => {
+    deferredRef.current = null;
     tokenRef.current += 1;
     pendingRef.current = null;
     photoUrlRef.current = undefined;
@@ -754,6 +767,28 @@ export function usePhotoUpload(initialUrl?: string) {
     return photoUrlRef.current;
   };
 
+  /** Sobe a foto adiada (depois que a conta Auth existe). */
+  const uploadDeferred = async (): Promise<string | undefined> => {
+    if (photoUrlRef.current) return photoUrlRef.current;
+    const blob = deferredRef.current;
+    if (!blob) return undefined;
+    setPhotoUploading(true);
+    try {
+      const result = await uploadImageDetailed(blob);
+      if (!result.ok) {
+        setPhotoError(uploadFailureMessage(result.reason, result.detail));
+        return undefined;
+      }
+      deferredRef.current = null;
+      const url = avatarImageUrl(result.url);
+      photoUrlRef.current = url;
+      setPhotoUrl(url);
+      return url;
+    } finally {
+      setPhotoUploading(false);
+    }
+  };
+
   /** Promise do upload em andamento, ou null se não há. */
   const pendingPhoto = (): Promise<string | undefined> | null => pendingRef.current;
 
@@ -769,6 +804,8 @@ export function usePhotoUpload(initialUrl?: string) {
     removePhoto,
     waitPhoto,
     pendingPhoto,
+    uploadDeferred,
+    hasDeferredPhoto: () => deferredRef.current !== null,
   };
 }
 
@@ -996,7 +1033,7 @@ export function PhotoField({
       </div>
       {photo.photoUploading && (
         <p className="mt-2 text-xs text-faint/80">
-          A foto está enviando em segundo plano. Você já pode continuar — a conta só é criada depois que ela enviar.
+          A foto sobe com segurança quando a conta for criada. Você já pode continuar — o cadastro só conclui depois que ela enviar.
         </p>
       )}
       {photo.photoError && (

@@ -8,6 +8,8 @@ import {
   completePendingEmailRegistration,
   createEmailAccount,
   createSocialAccount,
+  ensureEmailAuthSession,
+  savePendingRegistration,
   currentAuthEmail,
   findAccountByEmail,
   findAccountByProvider,
@@ -600,10 +602,53 @@ export default function AuthScreen({
     // upload tem prazo próprio no cloudinary.ts). Se falhar, a conta
     // NÃO nasce sem foto: volta ao cadastro com o erro visível e a
     // pessoa escolhe a foto de novo — nada de toast tardio já dentro.
+    // Cadastro por e-mail: a conta Auth nasce ANTES da foto subir
+    // (upload assinado exige sessão). A foto escolhida ficou adiada
+    // no aparelho; com a sessão criada, ela sobe assinada aqui.
+    if (pending.kind === 'email' && !photo.photoUrl) {
+      try {
+        await ensureEmailAuthSession(pending.email, pending.password);
+      } catch (e) {
+        const message = authErrorMessage(e);
+        if (/Confirme seu e-mail/.test(message)) {
+          // Confirmação ligada: guarda o cadastro sem foto; depois
+          // do link, entrar de novo cai no onboarding com sessão e
+          // a foto sobe assinada (perfil nunca nasce sem foto).
+          savePendingRegistration(pending.email, {
+            name: nm,
+            avatar: avatarInitial(nm),
+            color: AVATAR_COLORS[0],
+            age: ageFromBirthDate(birthDate) ?? undefined,
+            birthDate,
+            country,
+            bio: bio.trim().slice(0, 140) || undefined,
+            petId,
+            hideAge,
+            interests: [],
+            language: 'pt-BR' as const,
+            vibe: 'Descontraída',
+            gender: gender as Gender,
+          });
+          setEmail(pending.email);
+          setNeedsConfirmation(true);
+          setOnboardingError(
+            'Confirme seu e-mail pelo link que enviamos. Depois entre de novo para enviar sua foto e concluir o cadastro.',
+          );
+        } else {
+          setOnboardingError(message);
+        }
+        setStep('onboarding');
+        endBusy();
+        return;
+      }
+    }
     const pendingPhoto = photo.pendingPhoto();
     let photoUrl = photo.photoUrl;
     if (pendingPhoto) {
       photoUrl = (await pendingPhoto.catch(() => undefined)) ?? photo.photoUrl;
+    }
+    if (!photoUrl && photo.hasDeferredPhoto()) {
+      photoUrl = await photo.uploadDeferred().catch(() => undefined);
     }
     if (!photoUrl) {
       setOnboardingError(

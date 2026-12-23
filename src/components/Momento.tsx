@@ -1884,9 +1884,9 @@ export default function Momento({
     let mediaUrl: string | undefined;
     let mediaType: 'image' | 'video' | 'audio' | 'text' = 'text';
     if (file && fileKind) {
-      const result = fileKind === 'video' ? await uploadVideoDetailed(file as File)
-        : fileKind === 'audio' ? await uploadAudioDetailed(file)
-        : await uploadImageDetailed(file);
+      const result = fileKind === 'video' ? await uploadVideoDetailed(file as File, 'moment')
+        : fileKind === 'audio' ? await uploadAudioDetailed(file, 'moment')
+        : await uploadImageDetailed(file, destino === 'hoje' ? 'story' : 'moment');
       if (!result.ok) {
         setPublishing(false);
         showToast(`${uploadFailureMessage(result.reason, result.detail)} Nada foi publicado — sua foto continua aqui, tente de novo.`, { kind: 'error' });

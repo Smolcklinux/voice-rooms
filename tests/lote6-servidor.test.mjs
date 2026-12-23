@@ -236,7 +236,7 @@ assert.match(server, /requireConfirmedSession/);
 assert.match(server, /bearerToken/);
 assert.match(upload, /allowIncomplete: isAvatar/);
 assert.match(upload, /profile_not_linked/);
-assert.match(upload, /requireConfirmedSession\(body\.accessToken\)/);
+assert.match(upload, /requireConfirmedSession\(accessToken\)/); // token do cabeçalho (lote upload-final)
 
 // B7 push: mesmo fato não repete, VAPID_SUBJECT obrigatório.
 assert.match(m066, /create table if not exists public\.push_deliveries/);

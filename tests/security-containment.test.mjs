@@ -93,7 +93,7 @@ const cinemaPlayer = read('src/components/CinemaPlayer.tsx');
 assert.match(cinemaPlayer, /youtube-nocookie\.com/, 'cinema usa youtube-nocookie');
 assert.doesNotMatch(cinemaPlayer, /youtube\.com\/iframe_api/, 'cinema não carrega script externo do YouTube');
 const signApi = read('api/upload-sign.ts');
-assert.match(signApi, /requireActor\(body\.accessToken/, 'assinatura de upload exige sessão verificada');
+assert.match(signApi, /requireActor\(accessToken/, 'assinatura de upload exige sessão verificada (token no cabeçalho)');
 assert.match(read('api/_server.ts'), /admin\.auth\.getUser\(accessToken\)/, 'requireActor confere a sessão no servidor');
 assert.match(read('api/_server.ts'), /email_confirmed_at/, 'requireActor exige e-mail confirmado');
 for (const f of ['api/gifts.ts','api/leaderboard.ts','api/livekit-token.ts','api/push.ts','api/rooms.ts']) {

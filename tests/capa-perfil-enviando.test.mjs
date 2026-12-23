@@ -26,7 +26,7 @@ assert.match(cloud, /canvas\.toBlob\(resolve, type, quality\)/,
 assert.match(cloud, /reason: 'timeout'/, 'prazo estourado vira erro timeout visível');
 assert.match(cloud, /withDeadline\(sb\.auth\.getSession\(\), SESSION_TIMEOUT_MS\)/,
   'getSession pendurado não trava o envio');
-assert.match(cloud, /data = \(await res\.json\(\)\) as typeof data;[\s\S]{0,80}\} finally \{\s*window\.clearTimeout\(timer\)/,
+assert.match(cloud, /const data = \(await res\.json\(\)\.catch[\s\S]*?\} finally \{\s*window\.clearTimeout\(timer\)/,
   'prazo da assinatura cobre o corpo da resposta, não só os headers');
 assert.match(cloud, /pending\.then\(\(late\) => late\.close\(\)\)/,
   'bitmap abandonado pelo prazo é fechado quando resolve');
