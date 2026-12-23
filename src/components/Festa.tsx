@@ -31,7 +31,7 @@ import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
 import { RoomCardSkeleton } from './RoomCardSkeleton';
 import { coverImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
-import CoverCropSheet from './CoverCropSheet';
+import PhotoEditorSheet from './PhotoEditorSheet';
 
 type PartyCategory = 'todas' | 'musica' | 'bate-papo' | 'cinema' | 'karaoke' | 'namoro' | 'festa' | 'estudo';
 
@@ -299,7 +299,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
   const [roomCoverPreview, setRoomCoverPreview] = useState('');
   const [uploadingCover, setUploadingCover] = useState(false);
   const [coverError, setCoverError] = useState('');
-  const [coverDraft, setCoverDraft] = useState<File | null>(null);
+  const [editingCover, setEditingCover] = useState<File | null>(null);
   const pickRoomCover = async (f: File | null) => {
     if (!f) return;
     setCoverError('');
@@ -1254,7 +1254,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               <Icon name="image" size={16} />
               {uploadingCover ? 'Enviando banner...' : roomCoverUrl ? 'Trocar banner' : 'Enviar banner da sala'}
               <input type="file" accept="image/*" className="hidden" disabled={uploadingCover}
-                onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; if (f) setCoverDraft(f); }} />
+                onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; if (f) setEditingCover(f); }} />
             </label>
             {coverError && (
               <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium text-red-300 ring-1 ring-red-500/30">{coverError}</p>
@@ -1490,13 +1490,11 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
         </div>
       )}
 
-      {coverDraft && (
-        <CoverCropSheet
-          file={coverDraft}
-          title="Enquadre o banner da sala"
-          onCancel={() => setCoverDraft(null)}
-          onConfirm={(cropped) => { setCoverDraft(null); void pickRoomCover(cropped); }}
-        />
+      {editingCover && (
+        <PhotoEditorSheet file={editingCover} title="Enquadre o banner" ratio={16 / 9} outputWidth={1200} outputHeight={675}
+          confirmLabel="Usar este banner" hint="Arraste para posicionar e use o zoom. É assim que o banner aparece na sua sala."
+          onCancel={() => setEditingCover(null)}
+          onConfirm={(cropped) => { setEditingCover(null); void pickRoomCover(cropped); }} />
       )}
     </div>
   );

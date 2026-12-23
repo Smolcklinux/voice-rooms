@@ -12,7 +12,8 @@ const db = read('src/lib/db.ts');
 const profile = read('src/components/UserProfile.tsx');
 const roomEdit = read('src/components/RoomEdit.tsx');
 const festa = read('src/components/Festa.tsx');
-const crop = read('src/components/CoverCropSheet.tsx');
+// Editor de foto (fiscal 79) substituiu o CoverCropSheet nas capas.
+const crop = read('src/components/PhotoEditorSheet.tsx');
 
 // Capa obrigatória e conferida na nuvem.
 assert.match(db, /\.update\(\{ cover_photos: safeCovers \}\)[\s\S]{0,160}\.select\('cover_photos'\)/,
@@ -27,19 +28,20 @@ assert.match(db, /if \(safeCovers !== undefined && !photoWriteBlocked\)/,
 
 // Enquadramento antes do upload nos três caminhos.
 for (const [name, src] of [['perfil', profile], ['sala', roomEdit], ['criar sala', festa]]) {
-  assert.match(src, /CoverCropSheet/, `${name} abre o enquadramento`);
-  assert.match(src, /setCoverDraft\(/, `${name} guarda a foto escolhida para enquadrar`);
+  assert.match(src, /PhotoEditorSheet/, `${name} abre o enquadramento`);
+  assert.match(src, /setEditingCover/, `${name} guarda a foto escolhida para enquadrar`);
 }
-assert.match(profile, /onConfirm=\{\(cropped\) => \{ setCoverDraft\(null\); void onCoverFile\(cropped\); \}\}/,
+assert.match(profile, /onConfirm=\{\(cropped\) => \{ setEditingCoverFile\(null\); void onCoverFile\(cropped\); \}\}/,
   'perfil sobe a foto já enquadrada');
 assert.match(roomEdit, /void pickCover\(cropped\)/, 'sala sobe a foto já enquadrada');
 assert.match(festa, /void pickRoomCover\(cropped\)/, 'criar sala sobe o banner já enquadrado');
 
-// Folha de recorte: 16:9, arrastar, zoom, saída 1200x675.
-assert.match(crop, /aspect-video/, 'quadro 16:9');
+// Editor: proporção do destino (capa 16:9), arrastar, zoom, saída do destino (capa 1200x675).
+assert.match(crop, /aspectRatio: String\(ratio\)/, 'quadro na proporção do destino');
+assert.match(profile, /ratio=\{16 \/ 9\}[\s\S]{0,80}outputWidth=\{1200\}/, 'capa 16:9 saída 1200');
 assert.match(crop, /onPointerMove/, 'arrastar posiciona');
-assert.match(crop, /type="range"[\s\S]{0,120}max=\{3\}/, 'zoom até 300%');
-assert.match(crop, /canvas\.width = 1200;[\s\S]{0,40}canvas\.height = 675;/, 'saída 1200x675');
+assert.match(crop, /type="range"[\s\S]{0,120}max=\{4\}/, 'zoom até 400%');
+assert.match(crop, /canvas\.width = outputWidth;/, 'saída no tamanho do destino');
 assert.match(crop, /imageOrientation: 'from-image'/, 'orientação da câmera respeitada');
 
 // Matemática do recorte (espelho da função pura).

@@ -5,6 +5,7 @@ import type { Profile } from '../lib/types';
 import { avatarImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { syncProfileFields } from '../lib/db';
 import { AvatarBadge, Icon } from './icons';
+import PhotoEditorSheet from './PhotoEditorSheet';
 
 /**
  * Configurar avatar: só foto (galeria/câmera), sem cor do avatar
@@ -28,6 +29,7 @@ export default function AvatarPicker({
   const [uploading, setUploading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [editingFile, setEditingFile] = useState<File | null>(null);
   const [, showToast] = useToast();
   const previewUrlRef = useRef('');
   useEffect(() => () => {
@@ -137,7 +139,7 @@ export default function AvatarPicker({
                   // Limpa o input: sem isso, escolher a MESMA foto de novo
                   // (depois de um erro) não disparava nada e parecia travado.
                   e.target.value = '';
-                  void pickPhoto(f);
+                  if (f) setEditingFile(f);
                 }}
               />
             </label>
@@ -149,6 +151,20 @@ export default function AvatarPicker({
           </p>
         )}
 
+        {editingFile && (
+          <PhotoEditorSheet
+            file={editingFile}
+            title="Enquadre sua foto"
+            ratio={1}
+            circle
+            outputWidth={512}
+            outputHeight={512}
+            confirmLabel="Usar esta foto"
+            hint="Arraste para posicionar e use o zoom. É assim que ela fica na bolinha do seu perfil e na cadeira."
+            onCancel={() => setEditingFile(null)}
+            onConfirm={(cropped) => { setEditingFile(null); void pickPhoto(cropped); }}
+          />
+        )}
         <button
           onClick={() => void save()}
           disabled={uploading || saving}

@@ -74,6 +74,7 @@ import { SkeletonList } from './Ux';
 import { AdminBadges } from './AdminBadge';
 import UserProfile from './UserProfile';
 import Pet from './Pet';
+import PhotoEditorSheet from './PhotoEditorSheet';
 
 /**
  * Casa dos Momentos (aprovado por Gabriel em 2026-12-16):
@@ -1501,6 +1502,7 @@ export default function Momento({
   const [fileKind, setFileKind] = useState<'image' | 'video' | 'audio' | null>(null);
   const [preview, setPreview] = useState('');
   const [publishing, setPublishing] = useState(false);
+  const [editingPhoto, setEditingPhoto] = useState<File | null>(null);
   useBackClose(!!detail, () => setDetail(null), BACK_PRIORITY.sheet, 'detalhe-momento');
   useBackClose(composing, () => setComposing(false), BACK_PRIORITY.step, 'compositor-momento');
   const previewRef = useRef('');
@@ -1512,6 +1514,20 @@ export default function Momento({
     setPreview(previewRef.current);
   };
   useEffect(() => () => { if (previewRef.current) URL.revokeObjectURL(previewRef.current); }, []);
+  // Foto (story/Momento) passa pelo editorzinho antes de entrar no
+  // compositor; vídeo e voz seguem direto, sem enquadramento.
+  const pickMedia = (f: File | null) => {
+    if (!f) return;
+    const ext = f.name.split('.').pop()?.toLowerCase() ?? '';
+    const looksVideo = f.type.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv'].includes(ext);
+    const looksAudio = f.type.startsWith('audio/') || ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(ext);
+    const isGif = f.type === 'image/gif' || ext === 'gif';
+    if (destino === 'hoje' && (looksVideo || looksAudio || isGif)) { showToast('Story é só foto.', { kind: 'warning' }); return; }
+    // Tipo vazio/genérico (galeria Android) é tratado como foto e
+    // passa pelo editor — nunca sobe inteiro sem enquadrar.
+    if (!looksVideo && !looksAudio && !isGif) { setEditingPhoto(f); return; }
+    setPickedFile(f, looksVideo ? 'video' : looksAudio ? 'audio' : 'image');
+  };
 
   const myPostIdsRef = useRef<Set<string>>(new Set());
   const knownPostIdsRef = useRef<string[]>([]);
@@ -2255,6 +2271,19 @@ export default function Momento({
               data-testid="momento-text"
               className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
             />}
+            {editingPhoto && (
+              <PhotoEditorSheet
+                file={editingPhoto}
+                title={destino === 'hoje' ? 'Enquadre seu story' : 'Enquadre sua foto'}
+                ratio={destino === 'hoje' ? 9 / 16 : 4 / 5}
+                outputWidth={destino === 'hoje' ? 900 : 1080}
+                outputHeight={destino === 'hoje' ? 1600 : 1350}
+                confirmLabel="Usar esta foto"
+                hint={destino === 'hoje' ? 'Arraste para posicionar e use o zoom. É assim que ela aparece no story, em tela cheia.' : 'Arraste para posicionar e use o zoom. É assim que ela aparece no Momento.'}
+                onCancel={() => setEditingPhoto(null)}
+                onConfirm={(cropped) => { setEditingPhoto(null); setPickedFile(cropped, 'image'); }}
+              />
+            )}
             {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
             {destino === 'diario' && preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
             {destino === 'diario' && preview && fileKind === 'audio' && (
@@ -2267,16 +2296,12 @@ export default function Momento({
               {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="camera" size={17} /> Câmera
                 <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.', { kind: 'warning' }); return; } setPickedFile(f, f?.type.startsWith('video/') ? 'video' : 'image'); }} />
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; pickMedia(f); }} />
               </label>}
               {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="image" size={17} /> Galeria
                 <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden"
-                  onChange={(e) => {
-                    const f = e.target.files?.[0] ?? null;
-                    if (destino === 'hoje' && f && ((f.type && !f.type.startsWith('image/')) || f.type === 'image/gif')) { showToast('Story é só foto.', { kind: 'warning' }); return; }
-                    setPickedFile(f, f?.type.startsWith('video/') ? 'video' : f?.type.startsWith('audio/') ? 'audio' : 'image');
-                  }} />
+                  onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; pickMedia(f); }} />
               </label>}
               {cloudConfigured && destino === 'diario' && <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
                 <VoiceRecorder

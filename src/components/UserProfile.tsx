@@ -71,7 +71,7 @@ import ProfileMenu from './ProfileMenu';
 import { KebabButton, KebabMenu } from './KebabMenu';
 import AvatarPicker from './AvatarPicker';
 import PhotoSourceSheet from './PhotoSourceSheet';
-import CoverCropSheet from './CoverCropSheet';
+import PhotoEditorSheet from './PhotoEditorSheet';
 import Pet, { PET_AURAS } from './Pet';
 import '../perfil-palco.css';
 
@@ -203,7 +203,7 @@ export default function UserProfile({
   // "Enviando..." sem mudar nada (Gabriel, 2026-12-17).
   const [coverPreview, setCoverPreview] = useState('');
   const [coverError, setCoverError] = useState('');
-  const [coverDraft, setCoverDraft] = useState<File | null>(null);
+  const [editingCoverFile, setEditingCoverFile] = useState<File | null>(null);
   const [editingName, setEditingName] = useState(false);
   const [nameDraft, setNameDraft] = useState('');
   const [editingBio, setEditingBio] = useState(false);
@@ -1154,8 +1154,7 @@ export default function UserProfile({
             accept="image/*"
             className="hidden"
             onChange={(e) => {
-              const chosen = e.target.files?.[0];
-              if (chosen) setCoverDraft(chosen);
+              const f = e.target.files?.[0]; if (f) setEditingCoverFile(f);
               e.target.value = '';
             }}
           />
@@ -2148,12 +2147,17 @@ export default function UserProfile({
         />
       )}
 
-      {coverDraft && isMe && (
-        <CoverCropSheet
-          file={coverDraft}
-          title="Enquadre a capa do perfil"
-          onCancel={() => setCoverDraft(null)}
-          onConfirm={(cropped) => { setCoverDraft(null); void onCoverFile(cropped); }}
+      {editingCoverFile && isMe && (
+        <PhotoEditorSheet
+          file={editingCoverFile}
+          title="Enquadre a capa"
+          ratio={16 / 9}
+          outputWidth={1200}
+          outputHeight={675}
+          confirmLabel="Usar esta capa"
+          hint="Arraste para posicionar e use o zoom. É assim que a capa aparece no seu perfil."
+          onCancel={() => setEditingCoverFile(null)}
+          onConfirm={(cropped) => { setEditingCoverFile(null); void onCoverFile(cropped); }}
         />
       )}
 
