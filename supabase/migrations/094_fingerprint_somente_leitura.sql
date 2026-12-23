@@ -35,6 +35,10 @@
 --     (rpcs_legadas_094_ok), substituídas/dropadas; profiles SEM
 --     coins/diamonds (saldo ainda local no aparelho).
 --   * UID 1 único, UID 0 nenhum, sala do UID 1 não banida.
+--   * Triggers de profiles photo/merit de pé na forma exata
+--     (profiles_triggers_photo_merit_ok): photo_removal_guard 051
+--     before update + protect_merit_columns 053/055 before
+--     insert/update, função homônima, habilitados.
 --   * Tabelas-prova welcome_claims/invites/invite_chests (fiscal
 --     80): RLS ligada, NENHUMA policy de escrita (INSERT/UPDATE/
 --     DELETE/ALL) p/ public/anon/authenticated e nenhum grant de
@@ -65,6 +69,21 @@ select
    and (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname='falou_verified_actor_uid') = 1
     as verified_actor_p_max_uid_ok,
+  -- triggers reais de profiles pinados (051 photo before update
+  -- tgtype=19; 053/055 merit before insert/update tgtype=23):
+  -- faltavam na allowlist da 094 e abortavam com os certos de pé.
+  (select count(*) from pg_trigger t
+     join pg_class c on c.oid=t.tgrelid
+     join pg_namespace n on n.oid=c.relnamespace
+     join pg_proc p on p.oid=t.tgfoid
+     join pg_namespace pn on pn.oid=p.pronamespace
+    where n.nspname='public' and c.relname='profiles'
+      and pn.nspname='public' and not t.tgisinternal
+      and t.tgenabled='O'
+      and (t.tgname, p.proname, t.tgtype) in (
+        ('falou_photo_removal_guard','falou_photo_removal_guard',19),
+        ('falou_protect_merit_columns','falou_protect_merit_columns',23))) = 2
+    as profiles_triggers_photo_merit_ok,
   to_regprocedure('public.falou_is_verified_owner()') is not null as verified_owner_ok,
   to_regprocedure('public.falou_valid_uid(bigint)') is not null as valid_uid_ok,
   to_regclass('public.admin_audit_log') is not null as obj_091_audit_ok,

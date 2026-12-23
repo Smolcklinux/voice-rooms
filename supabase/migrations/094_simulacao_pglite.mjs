@@ -54,6 +54,14 @@ create table public.profiles (
   created_at timestamptz default now(), equipped_frame text,
   banned_at timestamptz, banned_until timestamptz,
   panel_revoked_at timestamptz, pet_id text);
+-- triggers reais de profiles (051 photo before update; 053/055 merit
+-- before insert/update) — stubs de corpo, forma exata pinada na 094
+create function public.falou_photo_removal_guard() returns trigger language plpgsql as $$ begin return new; end $$;
+create trigger falou_photo_removal_guard before update on public.profiles
+  for each row execute function public.falou_photo_removal_guard();
+create function public.falou_protect_merit_columns() returns trigger language plpgsql as $$ begin return new; end $$;
+create trigger falou_protect_merit_columns before insert or update on public.profiles
+  for each row execute function public.falou_protect_merit_columns();
 create table public.admin_grants (
   id uuid primary key default gen_random_uuid(), to_uid bigint, kind text,
   item_id text, amount integer, duration_days integer, created_by bigint,
@@ -705,6 +713,9 @@ const poisonCases = [
   ['overload desconhecido', `create function public.wallet_spend(p_x text) returns bigint language sql as $$ select 0::bigint $$`],
   ['trigger desconhecido', `create function public.poison_trg() returns trigger language plpgsql as $$ begin return new; end $$;
     create trigger poison_trg before insert on public.profiles for each row execute function public.poison_trg()`],
+  ['trigger photo nome certo função errada', `drop trigger falou_photo_removal_guard on public.profiles;
+    create function public.poison_trg() returns trigger language plpgsql as $$ begin return new; end $$;
+    create trigger falou_photo_removal_guard before update on public.profiles for each row execute function public.poison_trg()`],
   ['coluna de saldo desconhecida', `alter table public.profiles add column balance bigint`],
   ['return type snapshot divergente', `drop function public.admin_panel_snapshots(bigint[]);
     create function public.admin_panel_snapshots(p_uids bigint[]) returns table(uid bigint, x bigint)
@@ -784,6 +795,8 @@ grant execute on function public.gift_send_server(uuid,uuid,text,uuid),
   ok('fingerprint legadas reais ok', fp.rows[0].rpcs_legadas_094_ok === true && fp.rows[0].sem_outras_rpcs_carteira_ok === true && fp.rows[0].sem_wallet_transactions_ok === true, JSON.stringify(fp.rows[0]));
   ok('fingerprint verified_actor p_max_uid ok (nome real pós-087)',
     fp.rows[0].verified_actor_p_max_uid_ok === true, JSON.stringify(fp.rows[0]));
+  ok('fingerprint triggers profiles photo/merit ok (051/053-055)',
+    fp.rows[0].profiles_triggers_photo_merit_ok === true, JSON.stringify(fp.rows[0]));
   await db4.exec(sql094);
   const rets = (await db4.query(`select proname, pg_get_function_result(oid) r from pg_proc
     where pronamespace='public'::regnamespace and proname in
@@ -815,6 +828,28 @@ grant execute on function public.gift_send_server(uuid,uuid,text,uuid),
   ok('p_max errado: nenhuma carteira criada',
     (await db5.query(`select to_regclass('public.wallets') as w`)).rows[0].w === null);
   await db5.close();
+}
+
+// regressão triggers photo/merit: merit com timing divergente
+// (só before update, sem insert) NÃO é a forma de produção —
+// fingerprint reprova e a 094 aborta nomeando, sem criar carteira.
+{
+  const db6 = new PGlite();
+  await db6.exec(BASE);
+  await db6.exec(`drop trigger falou_protect_merit_columns on public.profiles;
+    create trigger falou_protect_merit_columns before update on public.profiles
+      for each row execute function public.falou_protect_merit_columns()`);
+  const fp6 = await db6.query(fingerprint.replace(/begin transaction read only;|set local statement_timeout = '30s';|commit;/g,'').split(';\n\n-- 2.')[0]);
+  ok('fingerprint reprova merit sem insert (timing divergente)',
+    fp6.rows[0].profiles_triggers_photo_merit_ok === false, JSON.stringify(fp6.rows[0]));
+  let msg6 = '';
+  try { await db6.exec(sql094); } catch (e) { msg6 = e.message; try { await db6.exec('rollback'); } catch {} }
+  ok('094 aborta trigger profiles photo/merit divergente',
+    /trigger profiles photo\/merit ausente ou divergente/.test(msg6) &&
+    /falou_protect_merit_columns/.test(msg6), msg6);
+  ok('merit divergente: nenhuma carteira criada',
+    (await db6.query(`select to_regclass('public.wallets') as w`)).rows[0].w === null);
+  await db6.close();
 }
 
 // rollback de contenção: RPCs revogadas, dados intactos

@@ -532,6 +532,7 @@ begin
              ('falou_protect_profile_identity','falou_owner_no_ban',
               'falou_protect_panel_revocation','falou_protect_staff_columns',
               'falou_clamp_profile','falou_protect_owner_profile',
+              'falou_photo_removal_guard','falou_protect_merit_columns',
               'falou_wallet_profile_uid_guard','falou_wallet_profile_uid_move'))
        or (c.relname='admin_grants' and t.tgname not in
              ('falou_protect_admin_grant','falou_grant_panel_guard',
@@ -547,6 +548,31 @@ begin
              'lucky_state','checkin_state','domino_gold_credits'));
   if v_bad is not null then
     raise exception '094 aborta: trigger desconhecido em superfície da carteira: %.', v_bad;
+  end if;
+  -- Triggers reais de profiles alheios à carteira, pinados além do
+  -- nome: falou_photo_removal_guard (051, foto removida não volta,
+  -- before update, tgtype=19) e falou_protect_merit_columns
+  -- (053/055, mérito/XP/moldura, before insert or update,
+  -- tgtype=23). Regressão: faltavam na allowlist acima e a 094
+  -- abortava com os triggers certos de pé em produção. Nome certo
+  -- com função/timing divergente, desabilitado ou ausente aborta.
+  select string_agg(need.tgname, ', ') into v_bad
+    from (values
+      ('falou_photo_removal_guard','falou_photo_removal_guard',19),
+      ('falou_protect_merit_columns','falou_protect_merit_columns',23)
+    ) as need(tgname, proname, tgtype)
+   where not exists (
+     select 1 from pg_trigger t
+       join pg_class c on c.oid=t.tgrelid
+       join pg_namespace n on n.oid=c.relnamespace
+       join pg_proc p on p.oid=t.tgfoid
+       join pg_namespace pn on pn.oid=p.pronamespace
+      where n.nspname='public' and c.relname='profiles'
+        and pn.nspname='public' and not t.tgisinternal
+        and t.tgname=need.tgname and p.proname=need.proname
+        and t.tgtype=need.tgtype and t.tgenabled='O');
+  if v_bad is not null then
+    raise exception '094 aborta: trigger profiles photo/merit ausente ou divergente: %.', v_bad;
   end if;
   -- Carteira pré-existente só se for a própria 094 (reaplicação).
   if to_regclass('public.wallets') is not null then
