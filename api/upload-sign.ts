@@ -93,6 +93,21 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   });
   const reserve = Array.isArray(data) ? data[0] : null;
   if (error || !reserve) {
+    // upload_sign_reserve é da 066 (nunca aplicada): ausência da
+    // RPC NÃO é "limite atingido". 503 + configured:false é o
+    // sinal honesto que o cliente já entende (segue pelo preset
+    // atual); fingir 403 escondia a função morta no diagnóstico.
+    const code = (error as { code?: string } | null)?.code ?? '';
+    const message = (error as { message?: string } | null)?.message ?? '';
+    if (code === 'PGRST202' || code === '42883'
+        || /could not find the function|function .* does not exist/i.test(message)) {
+      res.status(503).json({
+        configured: false,
+        code: 'upload_reserve_missing',
+        error: 'Reserva de upload ainda não ativa no servidor.',
+      });
+      return;
+    }
     res.status(403).json({
       configured: true,
       code: 'upload_not_allowed',

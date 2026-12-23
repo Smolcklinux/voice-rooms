@@ -1948,7 +1948,7 @@ export async function roomSeatLockSet(
   code: string,
   seat: number,
   locked: boolean,
-): Promise<boolean> {
+): Promise<RoomModerationPersistResult> {
   const rpc = await callServerRpc('room_seat_lock_set', {
     p_code: code.trim().toUpperCase(),
     p_seat: seat,
@@ -1956,15 +1956,16 @@ export async function roomSeatLockSet(
   });
   if (rpc.status === 'refused') {
     logDbError('tranca de cadeira recusada pelo servidor', rpc.error);
-    return false;
+    return 'refused';
   }
-  return true;
+  // ok = gravou; missing/unverified = pré-063, vale fio/local.
+  return rpc.status === 'ok' ? 'server' : 'legacy';
 }
 
 export async function roomSettingsSet(
   code: string,
   settings: { seatCount?: number; stageInviteOnly?: boolean; isPublic?: boolean },
-): Promise<boolean> {
+): Promise<RoomModerationPersistResult> {
   const rpc = await callServerRpc('room_settings_set', {
     p_code: code.trim().toUpperCase(),
     p_seat_count: settings.seatCount ?? null,
@@ -1973,9 +1974,9 @@ export async function roomSettingsSet(
   });
   if (rpc.status === 'refused') {
     logDbError('configuração da sala recusada pelo servidor', rpc.error);
-    return false;
+    return 'refused';
   }
-  return true;
+  return rpc.status === 'ok' ? 'server' : 'legacy';
 }
 
 /**
@@ -7371,36 +7372,10 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
   try {
-    // Motivo/protocolo não são leitura pública (062/087): a lista
-    // do painel vem da RPC de staff existente. Sem ela, base
-    // segura + panel_profile_details (abaixo).
-    const rpc = await sb.rpc('admin_list_banned_users');
-    if (!rpc.error && Array.isArray(rpc.data)) {
-      const nowRpc = Date.now();
-      return (rpc.data as {
-        uid: number; display_name: string; avatar_color: string | null;
-        avatar_url: string | null; banned_at: string;
-        banned_until: string | null; ban_reason: string | null;
-        banned_by: number | null; ban_protocol: string | null;
-      }[])
-        .filter((row) => !isAppOwner(row.uid))
-        .map((row) => ({
-          uid: String(row.uid),
-          name: safeDisplayName(row.display_name, String(row.uid), 20),
-          color: row.avatar_color ?? '#8b5cf6',
-          avatarUrl: safeImageUrl(row.avatar_url),
-          bannedAt: Date.parse(row.banned_at) || 0,
-          bannedUntil: row.banned_until ? Date.parse(row.banned_until) || null : null,
-          reason: row.ban_reason ?? '',
-          bannedBy: row.banned_by != null ? String(row.banned_by) : undefined,
-          protocol: row.ban_protocol ?? undefined,
-        }))
-        .filter((u) => u.bannedUntil == null || u.bannedUntil > nowRpc);
-    }
-    if (!rpcMissing(rpc.error)) return null;
-    // Sem a RPC de staff: base segura + panel_profile_details.
-    // Select direto de ban_reason/banned_by/ban_protocol só se as
-    // DUAS RPCs estiverem comprovadamente ausentes (pré-087).
+    // admin_list_banned_users nunca existiu em migração nenhuma
+    // (auditoria funções mortas 2026-12-22): a sonda morta saiu.
+    // A lista real é esta: base segura + panel_profile_details
+    // (087, viva) para motivo/quem/protocolo.
     // Expirados fora ANTES do limite (item 83): filtrar depois do
     // limit(100) escondia banido ativo atrás de suspensões vencidas.
     const nowIso = new Date().toISOString();
@@ -7429,8 +7404,8 @@ export async function listBannedUsers(): Promise<BannedUser[] | null> {
     if (details.status === 'ok') {
       for (const [k, v] of details.value) detailByUid.set(k, v);
     } else if (details.status === 'missing' && baseRows.length > 0) {
-      // Pré-087 comprovado (admin_list_banned_users E
-      // panel_profile_details ausentes): detalhe direto antigo.
+      // Pré-087 comprovado (panel_profile_details ausente):
+      // detalhe direto antigo.
       const direct = await sb
         .from('profiles')
         .select('uid,ban_reason,banned_by,ban_protocol')

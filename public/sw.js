@@ -35,8 +35,8 @@ self.addEventListener('push', (event) => {
   const title = String(data.title || 'Fallou Chat Voice').slice(0, 80);
   const options = {
     body: String(data.body || '').slice(0, 200),
-    icon: '/favicon-pet.webp',
-    badge: '/favicon-pet.webp',
+    icon: '/favicon.svg',
+    badge: '/favicon.svg',
     tag: String(data.tag || 'fallou').slice(0, 40),
     data: { url: safeInternalUrl(data.url) },
   };

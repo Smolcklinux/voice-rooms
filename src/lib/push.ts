@@ -18,6 +18,8 @@
  * VAPID_PRIVATE_KEY da Vercel — nunca no código, nunca nos relatórios.
  */
 import { KEYS, store } from './store';
+import { getSupabase } from './supabase';
+import { fetchWithTimeout, withTimeout } from './withTimeout';
 
 export type PushType = 'follow' | 'gift' | 'invite' | 'message';
 
@@ -241,7 +243,7 @@ export async function sendTestNotification(): Promise<{ ok: boolean; reason?: st
     const reg = await navigator.serviceWorker.register('/sw.js');
     await reg.showNotification('Fallou Chat Voice', {
       body: 'Notificação de teste — o canal está funcionando.',
-      icon: '/favicon-pet.webp',
+      icon: '/favicon.svg',
       tag: 'fallou-test',
     });
     return { ok: true };
@@ -303,11 +305,33 @@ export async function notifyUser(
     }
     const throttleKey = `${type}:${event.variant ?? ''}:${myUid ?? ''}->${targetUid}:${event.roomCode ?? ''}`;
     if (pushThrottled(throttleKey)) return;
-    await fetch('/api/push', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ targetUid, tag: `fallou-${type}`, event }),
-    }).catch(() => undefined);
+    // Contrato do servidor (api/push.ts): accessToken da sessão +
+    // type fechado + targetUid numérico; o fato (seguir/DM/presente/
+    // convite/entrada) é provado no banco e título/texto nascem lá.
+    // Antes o cliente mandava {targetUid, tag, event} sem token e sem
+    // type: o servidor respondia 400 sempre e nenhum push saía —
+    // função morta engolida em silêncio. Sem sessão, nem dispara.
+    const sb = getSupabase();
+    if (!sb) return;
+    const { data } = await withTimeout(sb.auth.getSession(), 5000);
+    const accessToken = data.session?.access_token;
+    if (!accessToken) return;
+    const serverType =
+      type === 'invite' && event.variant === 'entered' ? 'room-entry' : type;
+    await fetchWithTimeout(
+      '/api/push',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          accessToken,
+          targetUid: Number(targetUid),
+          type: serverType,
+          roomCode: event.roomCode,
+        }),
+      },
+      8000,
+    ).catch(() => undefined);
   } catch {
     // nunca quebra o app
   }

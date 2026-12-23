@@ -1419,8 +1419,17 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                 const next = { ...profile, name, avatar: avatarInitial(name) };
                 onProfileChange(next);
                 setShowProfile(false);
-                void syncProfile(next);
-                showToast('Perfil salvo', { kind: 'success' });
+                // Sucesso só com a nuvem confirmando: antes o retorno
+                // era descartado e "Perfil salvo" saía mesmo recusado.
+                void syncProfile(next).then((r) => {
+                  if (r.ok) showToast('Perfil salvo', { kind: 'success' });
+                  else {
+                    showToast(
+                      'Salvo neste aparelho, mas ainda não vale para todo mundo. Confira a internet e salve de novo.',
+                      { kind: 'warning' },
+                    );
+                  }
+                });
               }}
               className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
             >

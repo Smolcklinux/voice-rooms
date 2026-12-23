@@ -220,7 +220,7 @@ test('Festa/Planeta: skeleton fiel, cache, erro honesto e realtime econômico', 
   assert.doesNotMatch(festa, /SkeletonGrid/);
   assert.match(planet, /fetchRoomPage/);
   assert.match(planet, /<RoomCardSkeleton cards=\{3\} variant="compact" \/>/);
-  assert.match(api, /room_list_public_v2/);
+  assert.doesNotMatch(api, /callServerRpc[^\n]*room_list_public_v2/, 'RPC inexistente removida (funções mortas 2026-12-22)');
   assert.match(api, /ROOM_REALTIME_COALESCE_MS/);
   assert.match(api, /document\.hidden/);
   // Baseline final 88 preservada.
@@ -275,12 +275,14 @@ test('sala com senha não revela ocupantes nem presentes na página legada', () 
   assert.equal(own.rooms[0].participants, 37);
 });
 
-test('capa RPC passa pelo gate e miniatura só quando pedida', () => {
-  const api = readFileSync('src/lib/roomListApi.ts', 'utf8');
+test('capa passa pelo gate e miniatura só quando pedida', () => {
+  // Sem a RPC v2 inexistente, a capa vem do caminho legado
+  // (db.toRoomInfo) e o gate é safeRoomCoverUrl (preset incluso).
+  const db = readFileSync('src/lib/db.ts', 'utf8');
   const cover = readFileSync('src/components/RoomCover.tsx', 'utf8');
   const planet = readFileSync('src/components/Planet.tsx', 'utf8');
-  assert.match(api, /safeImageUrl\(rawCover\)/);
-  assert.match(api, /rawCover\.startsWith\('preset:'\)/);
+  assert.match(db, /coverUrl: safeRoomCoverUrl\(row\.cover_url\)/);
+  assert.match(db, /preset:/);
   assert.doesNotMatch(cover, /thumbWidth = 192/);
   assert.match(planet, /thumbWidth=\{192\}/);
 });

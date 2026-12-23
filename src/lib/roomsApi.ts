@@ -49,6 +49,21 @@ function saveLocalRooms(rooms: RoomInfo[]): void {
   store.setJson(KEYS.localRooms, rooms);
 }
 
+/**
+ * Salas só-locais que podem aparecer: com Supabase configurado, só a
+ * MINHA (aguardando reparo para a nuvem) — sala local de outra conta
+ * neste aparelho é fantasma (não existe no banco, entrar dá "não
+ * encontrada"). Sem Supabase, o modo local é o próprio produto e a
+ * lista local inteira vale. Vale para TODOS os caminhos de
+ * fetchRooms, inclusive fallback de falha: antes o caminho de erro
+ * ressuscitava as fantasmas que o caminho bom já escondia.
+ */
+function visibleLocalRooms(local: RoomInfo[]): RoomInfo[] {
+  if (!db.isSupabaseConfigured()) return local;
+  const myCode = loadMyRoom();
+  return local.filter((r) => r.code === myCode);
+}
+
 /** Remove a sala do registro local (usado ao excluir a própria sala). */
 export function deleteLocalRoom(code: string): void {
   saveLocalRooms(localRooms().filter((r) => r.code !== code));
@@ -69,8 +84,7 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
       // na lista mas não existe no banco e entrar dá "não encontrada"
       // (teste real 2026-12-17, sala Admin). Só a MINHA sala local
       // (aguardando reparo para a nuvem) continua visível.
-      const myCode = loadMyRoom();
-      return [...online, ...local.filter((r) => !seen.has(r.code) && r.code === myCode)].sort(
+      return [...online, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))].sort(
         (a, b) => b.createdAt - a.createdAt,
       );
     }
@@ -82,11 +96,11 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
     const data = (await res.json()) as { rooms: RoomInfo[] };
     const apiRooms = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom);
     const seen = new Set(apiRooms.map((r) => r.code));
-    return [...apiRooms, ...local.filter((r) => !seen.has(r.code))].sort(
+    return [...apiRooms, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))].sort(
       (a, b) => b.createdAt - a.createdAt,
     );
   } catch {
-    return [...local].sort((a, b) => b.createdAt - a.createdAt);
+    return [...visibleLocalRooms(local)].sort((a, b) => b.createdAt - a.createdAt);
   }
 }
 

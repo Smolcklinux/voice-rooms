@@ -180,27 +180,55 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     text = `${actorName} te convidou para ${roomName}.`;
     url = '/';
   } else if (type === 'room-entry') {
-    // Alvo entrou numa sala minha (presença recente) — ou eu entrei
-    // na sala do alvo e aviso o dono. Fato: room_members recente.
-    const { data: myRoom } = await admin.from('rooms')
-      .select('id,code,title,is_public,has_password')
-      .eq('owner_uid', actor.uid).maybeSingle();
-    if (myRoom) {
+    // Quem chama de verdade é quem ENTROU, avisando o dono
+    // (App.tsx): ator = visitante recente, alvo = dono da sala.
+    // A direção antiga (alvo entrou na minha sala) fica como
+    // segunda prova. Presença provada por joined_at recente —
+    // room_members.last_seen_at é da 063 (não aplicada) e a
+    // consulta antiga errava sempre em produção.
+    const wantedCode = typeof body.roomCode === 'string'
+      ? body.roomCode.trim().toUpperCase() : '';
+    let roomQuery = admin.from('rooms')
+      .select('id,code,title,is_public,has_password,owner_uid')
+      .eq('owner_uid', targetUid);
+    if (/^[A-Z0-9]{6}$/.test(wantedCode)) {
+      roomQuery = roomQuery.eq('code', wantedCode);
+    }
+    const { data: targetRoom } = await roomQuery.maybeSingle();
+    if (targetRoom) {
       const { data } = await admin.from('room_members')
         .select('id,uid,joined_at')
-        .eq('room_id', (myRoom as { id: string }).id)
-        .eq('uid', targetUid)
-        .gt('last_seen_at', since).limit(1);
+        .eq('room_id', (targetRoom as { id: string }).id)
+        .eq('uid', actor.uid)
+        .gt('joined_at', since).limit(1);
       proven = Array.isArray(data) && data.length > 0;
       if (proven) {
-        // Fato = esta ENTRADA (joined_at renova na reentrada após
-        // ausência, 063): presença contínua não gera push novo.
         const m = (data as { id: string; joined_at?: string }[])[0];
         factKey = `room-entry:${m.id}:${m.joined_at ?? ''}`;
       }
       title = 'Alguém entrou na sua sala';
-      text = `${(target as { display_name?: string }).display_name ?? 'Alguém'} entrou na sua sala.`;
+      text = `${actorName} entrou na sua sala.`;
       url = '/';
+    }
+    if (!proven) {
+      const { data: myRoom } = await admin.from('rooms')
+        .select('id,code,title,is_public,has_password')
+        .eq('owner_uid', actor.uid).maybeSingle();
+      if (myRoom) {
+        const { data } = await admin.from('room_members')
+          .select('id,uid,joined_at')
+          .eq('room_id', (myRoom as { id: string }).id)
+          .eq('uid', targetUid)
+          .gt('joined_at', since).limit(1);
+        proven = Array.isArray(data) && data.length > 0;
+        if (proven) {
+          const m = (data as { id: string; joined_at?: string }[])[0];
+          factKey = `room-entry:${m.id}:${m.joined_at ?? ''}`;
+        }
+        title = 'Alguém entrou na sua sala';
+        text = `${(target as { display_name?: string }).display_name ?? 'Alguém'} entrou na sua sala.`;
+        url = '/';
+      }
     }
   }
   if (!proven || !factKey) {
@@ -217,13 +245,26 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       target_uid: targetUid,
       push_type: type,
     });
+  // push_deliveries é da 066 (nunca aplicada): sem a tabela, o
+  // dedupe não existe — mas o fato já foi provado no banco, há
+  // rate-limit por ator/par e throttle no cliente. Enviar sem
+  // dedupe é melhor que push morto para sempre; a ponte 102 cria
+  // a tabela e o dedupe volta sozinho. Outro erro segue 503.
+  let dedupeClaimed = !claimError;
   if (claimError) {
-    if ((claimError as { code?: string }).code === '23505') {
+    const claimCode = (claimError as { code?: string }).code ?? '';
+    const claimMsg = (claimError as { message?: string }).message ?? '';
+    if (claimCode === '23505') {
       res.status(200).json({ ok: true, sent: 0, duplicate: true });
       return;
     }
-    res.status(503).json({ ok: false, code: 'push_dedupe_failed', error: 'Não consegui conferir o envio agora.' });
-    return;
+    const tableMissing = claimCode === '42P01' || claimCode === 'PGRST205'
+      || /push_deliveries/.test(claimMsg);
+    if (!tableMissing) {
+      res.status(503).json({ ok: false, code: 'push_dedupe_failed', error: 'Não consegui conferir o envio agora.' });
+      return;
+    }
+    dedupeClaimed = false;
   }
 
   const { data: subs, error: subsError } = await admin
@@ -233,8 +274,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (subsError || !Array.isArray(subs) || subs.length === 0) {
     // Nada entregue: libera a reclamação para tentativa futura
     // legítima (ex.: alvo assina o push depois).
-    await admin.from('push_deliveries').delete()
-      .eq('fact_key', factKey);
+    if (dedupeClaimed) {
+      await admin.from('push_deliveries').delete()
+        .eq('fact_key', factKey);
+    }
     res.status(200).json({ ok: true, sent: 0 });
     return;
   }
@@ -259,7 +302,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       // Inscrição morta/expirada: segue para as outras.
     }
   }
-  if (sent === 0) {
+  if (sent === 0 && dedupeClaimed) {
     await admin.from('push_deliveries').delete()
       .eq('fact_key', factKey);
   }

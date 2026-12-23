@@ -424,10 +424,18 @@ export default function PetStudio({
     window.dispatchEvent(new CustomEvent('fallou:equipped-changed'));
     // Nuvem (migração 040): os outros passam a ver o pet vestido assim
     // no perfil dela e no Planeta. Sem a migração, fica só neste aparelho.
-    void syncPetLook(profile.uid, draft, displayPet, displayPet);
     landBurst(50, 42);
     setCelebrating((n) => n + 1);
-    showToast(`${shownPet.name} salvo e equipado. Ele já aparece assim no app inteiro.`, { kind: 'success' });
+    // "App inteiro" só com a nuvem confirmando; sem confirmação, o
+    // visual vale neste aparelho e o aviso diz isso.
+    void syncPetLook(profile.uid, draft, displayPet, displayPet).then((ok) => {
+      showToast(
+        ok
+          ? `${shownPet.name} salvo e equipado. Ele já aparece assim no app inteiro.`
+          : `${shownPet.name} salvo neste aparelho. Ainda não foi salvo no servidor — os outros podem ver o visual antigo.`,
+        { kind: ok ? 'success' : 'warning' },
+      );
+    });
   };
 
   return (

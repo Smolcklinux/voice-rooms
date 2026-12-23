@@ -1186,6 +1186,7 @@ export default function App() {
         void notifyUser(room.hostUid, profile?.uid, 'invite', {
           actorName: profile?.name ?? 'Um usuário',
           roomName: room.name,
+          roomCode: room.code,
           variant: 'entered',
         });
       }

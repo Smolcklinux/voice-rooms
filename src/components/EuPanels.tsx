@@ -414,7 +414,7 @@ function FamilyExtras({ uid }: { uid: string }) {
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-semibold text-paper">Anúncio da família</p>
         <input value={announce} onChange={(e) => { setAnnounce(e.target.value.slice(0, 120)); try { localStorage.setItem(`fallou.family.announce:${uid}`, e.target.value.slice(0, 120)); } catch { /* ignora */ } }} placeholder="Escreva o anúncio da família" className="mt-2 w-full rounded-xl bg-panel2 px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/10 placeholder:text-faint/40" />
-        <p className="mt-1 text-xs text-faint/60">O anúncio aparece aqui para a sua família.</p>
+        <p className="mt-1 text-xs text-faint/60">Por enquanto o anúncio fica só neste aparelho — ainda não aparece para a família.</p>
       </div>
       <div className="mt-4 rounded-2xl bg-panel p-4 ring-1 ring-paper/10">
         <p className="font-medium text-paper">Tarefas da família de hoje</p>
@@ -631,13 +631,24 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
   // vestido aparecem para os outros sem precisar reabrir o app.
   const syncLook = (next: ReturnType<typeof toggleEquip>) => {
     if (!profile) return;
-    void syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']);
-    void syncPetLook(
-      profile.uid,
-      next.petEquipped ?? [],
-      myPetAuraId() ?? undefined,
-      myDisplayPetId() ?? undefined,
-    );
+    // Vestiu neste aparelho na hora; se a nuvem recusar, avisa que
+    // os outros ainda veem o visual antigo (nunca sucesso silencioso).
+    void Promise.all([
+      syncEquippedLook(profile.uid, next.equipped['frame'], next.equipped['bubble']),
+      syncPetLook(
+        profile.uid,
+        next.petEquipped ?? [],
+        myPetAuraId() ?? undefined,
+        myDisplayPetId() ?? undefined,
+      ),
+    ]).then(([lookOk, petOk]) => {
+      if (!lookOk || !petOk) {
+        showToast(
+          'Visual vestido neste aparelho, mas não foi salvo no servidor — os outros podem ver o visual antigo. Tente de novo.',
+          { kind: 'warning' },
+        );
+      }
+    });
   };
 
   const buy = async (item: AccessoryItem, equipAfter = true) => {

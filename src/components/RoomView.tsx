@@ -98,7 +98,6 @@ import {
   megaphoneSendOnServer,
   sendGiftOnServer,
   attestLudoMatch,
-  spinWheelOnServer,
   verifyWheelSpin,
 } from '../lib/walletServer';
 import VoicePlayer from './VoicePlayer';
@@ -1106,10 +1105,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // aparelho. Espelho em segundo plano, sem aguardar nada.
   useEffect(() => {
     if (!isHost || !room.dbId || !db.isSupabaseConfigured()) return;
-    void db.roomSettingsSet(room.code, {
-      seatCount: seatCountRef.current,
-      stageInviteOnly: inviteOnlyRef.current,
-    });
+    persistRoomSetting(
+      db.roomSettingsSet(room.code, {
+        seatCount: seatCountRef.current,
+        stageInviteOnly: inviteOnlyRef.current,
+      }),
+      'A configuração da sala',
+    );
     // só na entrada do dono
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -1150,8 +1152,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const pkServerRefreshTimerRef = useRef<number | null>(null);
   // Atividade ao vivo para a aba Jogos da Festa (079): dono/admin
   // reporta Cinema/Ludo/PK rolando a cada 30 s; o sinal vale 90 s.
-  // Sem a 079, o reporte falha em silêncio e a Festa usa o tema.
+  // Sem a 079 aplicada o reporte é recusado e a sala NÃO aparece na
+  // aba Jogos (tema não substitui o sinal): avisa o dono/admin uma
+  // vez por atividade, em vez de sumir em silêncio.
   const liveActivityReportedRef = useRef<'ludo' | 'cinema' | 'pk' | null>(null);
+  const liveActivityWarnedRef = useRef<string>('');
   const liveActivity: 'ludo' | 'cinema' | 'pk' | null =
     cinemaMode && cinema
       ? 'cinema'
@@ -1164,8 +1169,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     if (!isRoomAdmin) return;
     if (!liveActivity && !liveActivityReportedRef.current) return;
     liveActivityReportedRef.current = liveActivity;
-    void db.setRoomLiveActivity(room.code, liveActivity);
-    if (!liveActivity) return;
+    if (!liveActivity) {
+      void db.setRoomLiveActivity(room.code, null);
+      return;
+    }
+    void db.setRoomLiveActivity(room.code, liveActivity).then((ok) => {
+      const warnKey = `${room.code}:${liveActivity}`;
+      if (!ok && liveActivityWarnedRef.current !== warnKey) {
+        liveActivityWarnedRef.current = warnKey;
+        showToast(
+          'O servidor ainda não confirmou a atividade ao vivo — esta sala pode não aparecer na aba Jogos da Festa.',
+          { kind: 'warning' },
+        );
+      }
+    });
     const timer = window.setInterval(() => {
       void db.setRoomLiveActivity(room.code, liveActivity);
     }, 30_000);
@@ -2506,7 +2523,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
         engineRef.current?.removeFromStage(occupant.meta.peerId);
         showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`, { kind: 'success' });
-        void db.roomSeatLockSet(room.code, seat, true);
+        persistRoomSetting(db.roomSeatLockSet(room.code, seat, true), 'A tranca da cadeira');
         engineRef.current?.lockSeat(seat, true);
         engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
         return;
@@ -2514,7 +2531,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }
     // Espelho persistido (063): o room_seat_take confere a tranca
     // no servidor; fio/local continuam mandando na tela na hora.
-    void db.roomSeatLockSet(room.code, seat, !locked);
+    persistRoomSetting(db.roomSeatLockSet(room.code, seat, !locked), 'A tranca da cadeira');
     engineRef.current?.lockSeat(seat, !locked);
     engineRef.current?.sendCustom({
       kind: 'locked-seats',
@@ -2638,7 +2655,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const next = !inviteOnly;
     setInviteOnly(next);
     engineRef.current?.setInviteOnly(next);
-    void db.roomSettingsSet(room.code, { stageInviteOnly: next });
+    persistRoomSetting(db.roomSettingsSet(room.code, { stageInviteOnly: next }), 'A configuração da sala');
     engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next });
     showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'success' });
   };
@@ -2691,6 +2708,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       }
     });
   };
+
+  // Mesmo espelho honesto para tranca de cadeira e configuração da
+  // sala (063): recusado pelo servidor avisa, nunca sucesso silencioso.
+  const persistRoomSetting = persistModeration;
 
   /** Administradores da sala (estilo SoulChill): o dono nomeia, todos veem. */
   const toggleRoomAdmin = (uid: string, name: string) => {
@@ -3033,13 +3054,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
 
   const spinWheel = async () => {
-    if (stage.length < 2) { showToast('Precisa de pelo menos 2 pessoas no palco', { kind: 'warning' }); return; }
-    // Sorteio no servidor (072): vencedor nunca e escolhido aqui.
-    const spin = await spinWheelOnServer(room.code);
-    if (spin.status === 'failed') { showToast(spin.message, { kind: 'error' }); return; }
-    engineRef.current?.sendCustom({
-      kind: 'wheel', names: spin.names, winner: spin.winner, spinId: spin.spinId,
-    });
+    // Honestidade (fiscal funções mortas): room_wheel_spin (072)
+    // nunca foi aplicada — o botão sempre falhava. Até a ponte 102
+    // ligar o sorteio no servidor (spinWheelOnServer), estado
+    // honesto visível, sem fingir giro. Na janela da 102, voltar
+    // o corpo: exige 2+ no palco, gira no servidor e transmite
+    // { kind: 'wheel', names, winner, spinId }.
+    showToast('Roleta em breve — o sorteio no servidor ainda está sendo ligado.', { kind: 'warning' });
   };
 
   /**
@@ -5856,7 +5877,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     { id: 'mochila', icon: 'sparkles' as const, label: 'Mochila', sub: 'Seus itens', disabled: false, testId: 'room-kebab-backpack', fn: () => setFunPanel('accessories') },
                     { id: 'tarefas', icon: 'calendar' as const, label: 'Tarefas', sub: 'Diárias', disabled: false, testId: 'room-kebab-tasks', fn: () => setFunPanel('tasks') },
                     { id: 'saco', icon: 'gift' as const, label: 'Saco da sorte', sub: 'Ouros p/ sala', disabled: false, testId: 'room-kebab-lucky', fn: () => setShowLucky(true) },
-                    { id: 'roleta', icon: 'dice' as const, label: 'Roleta', sub: 'Da sorte', disabled: false, testId: 'room-kebab-wheel', fn: () => { void spinWheel(); } },
+                    { id: 'roleta', icon: 'dice' as const, label: 'Roleta', sub: 'Em breve', disabled: false, testId: 'room-kebab-wheel', fn: () => { void spinWheel(); } },
                     { id: 'megafone', icon: 'volume' as const, label: 'Megafone', sub: '500 ouros', disabled: false, testId: 'room-kebab-trumpet', fn: () => setShowTrumpet(true) },
                     { id: 'comentario', icon: 'chat' as const, label: 'Comentário', sub: 'Voador', disabled: false, testId: 'room-kebab-bullet', fn: () => setShowBullet(true) },
                   ].map((tile) => (
@@ -6000,7 +6021,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     const need = n === 12 ? 3 : n === 15 ? 5 : 1;
                     const locked = roomLevel < need;
                     return (
-                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } void db.roomSettingsSet(room.code, { seatCount: n }); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`, { kind: 'success' }); }} className={`min-h-11 flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
+                    <button key={n} disabled={locked} onClick={() => { setSeatCount(n); try { localStorage.setItem(`fallou.seatCount.${room.code}`, String(n)); } catch { /* ignora */ } persistRoomSetting(db.roomSettingsSet(room.code, { seatCount: n }), 'O número de cadeiras'); engineRef.current?.sendCustom({ kind: 'seat-count', count: n }); showToast(`Sala agora tem ${n} cadeiras no total`, { kind: 'success' }); }} className={`min-h-11 flex-1 rounded-full px-2 py-2 text-sm font-medium ring-1 active:scale-95 disabled:opacity-45 ${seatCount === n ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{n}{locked ? ` · Lv.${need}` : ''}</button>
                     );
                   })}
                 </div>
