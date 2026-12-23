@@ -324,7 +324,7 @@ const roomLudo = readFileSync(new URL('../src/components/RoomLudo.tsx', import.m
 const solo = readFileSync(new URL('../src/components/Ludo.tsx', import.meta.url), 'utf8');
 const engineSrc = readFileSync(new URL('../src/lib/ludoEngine.ts', import.meta.url), 'utf8');
 const credits = readFileSync(new URL('../docs/creditos.md', import.meta.url), 'utf8');
-assert.match(roomLudo, /Parceiro jogando/);
+assert.match(roomLudo, /BOT jogando/);
 assert.match(roomLudo, /!p\.bot && !p\.quit/, 'mic só para humano na partida');
 assert.match(roomLudo, /LUDO_SAFE_CELLS/, 'estrela decorativa da fusão (visual A aprovado)');
 assert.match(roomLudo, /Sem captura/, 'estrela não é captura: sem captura por extenso');

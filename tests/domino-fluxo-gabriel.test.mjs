@@ -102,7 +102,8 @@ assert.match(room, /kind: 'join', seat: seat\.seat/, 'cadeira tocada é a cadeir
 assert.match(room, /Querendo jogar:/);
 assert.match(room, /Assistindo:/);
 assert.match(room, /assistir não ocupa cadeira e não vê mão alheia/);
-assert.match(room, /Completar com .*bot identificado/s, 'opção de bots identificada');
+assert.match(room, /Quer jogar com bots\?/, 'oferta de bots após 10s (Gabriel 2026-12-23)');
+assert.match(room, /Jogar com bots .*bot identificado/s, 'opção de bots identificada');
 assert.match(room, /Cancelar bots e esperar gente/);
 assert.match(room, /Convidar quem está em cima na sala \(opcional/);
 assert.match(room, /Aceitar e descer na cadeira/);
@@ -122,7 +123,7 @@ assert.match(css, /\.domino-chair \{/);
 assert.match(css, /\.domino-countdown-number \{/);
 
 // --- servidor 090 (local, não aplicada): cadeira escolhida + convite do dono
-const sql = readFileSync(new URL('../../sql/090_domino_duplas.sql', import.meta.url), 'utf8');
+const sql = readFileSync(new URL('../supabase/migrations/090_domino_duplas.sql', import.meta.url), 'utf8');
 assert.match(sql, /p_payload->>'seat'/, 'join respeita a cadeira tocada');
 assert.match(sql, /Essa cadeira acabou de ser ocupada/, 'recusa honesta, sem sentar noutra');
 assert.match(sql, /Só o dono da sala convida para a mesa/, 'convite é opção do dono');

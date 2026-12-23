@@ -348,6 +348,16 @@ function ChairBack({ seat, info, vaga = false }: {
   );
 }
 
+/** Bot identificado na tela (Gabriel, 2026-12-23): selo BOT,
+ * sem microfone — bot completa vaga, não finge ser gente. */
+export function BotSeal() {
+  return (
+    <span className="inline-flex items-center rounded-md bg-[#241b5e] px-1.5 py-0.5 text-[10px] font-extrabold tracking-wide text-[#ffdf8e] ring-1 ring-[#f5c451]/60">
+      BOT
+    </span>
+  );
+}
+
 function MicBadge({ info, bot }: { info?: LudoPlayerInfo; bot?: boolean }) {
   if (bot) return null;
   const off = info?.muted || !info?.micOn;
@@ -371,7 +381,7 @@ function NoCaptureBadge() {
 export function LudoLobbyView({
   lobby, myUid, isHost, roomName, roomCode, coverUrl, peopleAbove, playerInfo,
   onSit, onLeaveSeat, onInvite, onAccept, onDecline, onCancel, onMinimize,
-  onWant, onUnwant, compact = false,
+  onWant, onUnwant, compact = false, botOffer, onAcceptBots, onDeclineBots,
 }: {
   lobby: LudoLobbyState;
   myUid: string;
@@ -394,6 +404,12 @@ export function LudoLobbyView({
   onUnwant?: () => void;
   /** Com chat visível: banner/cadeirinhas/tutorial compactos. */
   compact?: boolean;
+  /** Oferta de bots (10s esperando, ninguém entrou): 'waiting'
+   * mostra a contagem; 'offer' pergunta antes de preencher —
+   * bot nunca entra de surpresa. Só o dono da mesa aceita. */
+  botOffer?: { phase: 'waiting' | 'offer'; secondsLeft: number; emptyCount: number } | null;
+  onAcceptBots?: () => void;
+  onDeclineBots?: () => void;
 }) {
   // Tick de 1s: contagem de 3s + segundos do convite/querendo.
   // (O prune que retransmite é do RoomView — ver README/integração.)
@@ -476,28 +492,30 @@ export function LudoLobbyView({
             return (
               <button
                 key={seat}
-                onClick={() => (mine ? onLeaveSeat() : !occupant ? onSit(seat) : undefined)}
-                disabled={Boolean(occupant) && !mine}
+                onClick={() => (mine ? onLeaveSeat() : !occupant || occupant.bot ? onSit(seat) : undefined)}
+                disabled={Boolean(occupant) && !mine && !occupant?.bot}
                 className={`flex ${compact ? 'min-h-[92px]' : 'min-h-[104px]'} flex-col items-center justify-start rounded-2xl px-1 py-2 ring-1 transition active:scale-95 disabled:active:scale-100`}
                 style={{
                   background: `linear-gradient(180deg, ${color}2e, ${color}12)`,
                   ['--tw-ring-color' as string]: mine ? '#f5c451' : `${color}55`,
                 }}
                 aria-label={occupant
-                  ? mine ? `Sua cadeirinha (${occupant.name}) — tocar para levantar` : `${occupant.name} na cadeirinha ${seat + 1}`
+                  ? mine ? `Sua cadeirinha (${occupant.name}) — tocar para levantar`
+                    : occupant.bot ? `${occupant.name} (BOT) na cadeirinha ${seat + 1} — tocar para entrar no lugar do bot`
+                    : `${occupant.name} na cadeirinha ${seat + 1}`
                   : `Cadeirinha ${seat + 1} vaga — tocar para descer`}
               >
                 <span className="relative block pb-1.5">
-                  <ChairBack seat={seat} info={info} vaga={!occupant} />
-                  {occupant && <MicBadge info={info} />}
+                  <ChairBack seat={seat} info={occupant?.bot ? undefined : info} vaga={!occupant} />
+                  {occupant && !occupant.bot && <MicBadge info={info} />}
                 </span>
                 <span className="mt-1.5 w-full truncate text-center text-xs font-bold text-paper">
                   {occupant ? occupant.name : 'Vaga'}
                 </span>
                 <span className="text-[11px] font-semibold" style={{ color: mine ? '#f5c451' : color }}>
-                  {mine ? (compact ? 'Você' : 'Você · levantar') : occupant ? (info?.speaking ? 'Falando' : 'Sentado') : 'Descer'}
+                  {mine ? (compact ? 'Você' : 'Você · levantar') : occupant?.bot ? 'Parceiro BOT' : occupant ? (info?.speaking ? 'Falando' : 'Sentado') : 'Descer'}
                 </span>
-                {occupant && <LudoStatusSeal status="querendo" />}
+                {occupant?.bot ? <BotSeal /> : occupant && <LudoStatusSeal status="querendo" />}
                 {info?.speaking && <span className="ludo-eq mt-0.5" aria-hidden="true"><span /><span /><span /></span>}
               </button>
             );
@@ -513,6 +531,34 @@ export function LudoLobbyView({
               {left}
             </span>
             <span className="mt-1.5 block text-xs font-medium text-faint/80">As 4 cadeirinhas completaram — o jogo vai começar</span>
+          </div>
+        )}
+
+        {botOffer?.phase === 'waiting' && left === null && (
+          <p className="mt-3 rounded-2xl bg-paper/5 px-3 py-2 text-center text-xs font-medium text-faint/80 ring-1 ring-paper/10" role="status">
+            Esperando gente entrar… se ninguém entrar em {botOffer.secondsLeft}s, ofereço completar com bots.
+          </p>
+        )}
+        {botOffer?.phase === 'offer' && left === null && (
+          <div className="mt-3 rounded-2xl bg-[#f5c451]/15 px-3 py-3 ring-1 ring-[#f5c451]/50" role="status">
+            <p className="text-sm font-semibold text-paper">
+              Quer jogar com bots? Faltam {botOffer.emptyCount} {botOffer.emptyCount === 1 ? 'jogador' : 'jogadores'}.
+            </p>
+            <p className="mt-0.5 text-xs leading-relaxed text-faint/80">
+              Os bots entram identificados como BOT, sem microfone, só para completar a mesa nesta fase de teste. Se uma pessoa entrar, ela toma o lugar do bot.
+            </p>
+            {isHost ? (
+              <div className="mt-2 flex gap-2">
+                <button onClick={onAcceptBots} className="min-h-11 flex-1 rounded-full bg-gradient-to-b from-[#ffdf8e] to-[#f5c451] px-4 text-sm font-extrabold text-[#4a3200] active:scale-95">
+                  Jogar com bots
+                </button>
+                <button onClick={onDeclineBots} className="min-h-11 flex-1 rounded-full bg-paper/10 px-4 text-sm font-medium text-paper active:scale-95">
+                  Esperar gente
+                </button>
+              </div>
+            ) : (
+              <p className="mt-1 text-xs font-medium text-faint/70">Quem decide é o dono da mesa.</p>
+            )}
           </div>
         )}
 
@@ -721,7 +767,7 @@ function LudoBoard({ state, myTurn, movableTokens, onMove }: {
 export default function RoomLudo({
   state, myUid, isHost, canManage, turnLeft, spectator, playerInfo, micOn,
   onStart, onRoll, onMove, onClose, onEnd, onQuit, onToggleMic, onEmoji,
-  compact = false, diceSource = 'local',
+  compact = false, diceSource = 'local', inPopup = false,
 }: {
   state: LudoState;
   myUid: string;
@@ -749,6 +795,8 @@ export default function RoomLudo({
   /** Proveniência do dado. 'servidor' SÓ com SQL corrigido e
    * aprovado; padrão honesto é 'local' rotulado (092 inativo). */
   diceSource?: DiceSource;
+  /** Dentro da janela pop-up: minimizar/fechar são da janela. */
+  inPopup?: boolean;
 }) {
   const [soundOn, setSoundOn] = useState(diceSoundOn);
   const myTurn = state.players[state.turn]?.uid === myUid;
@@ -780,9 +828,11 @@ export default function RoomLudo({
           >
             <Icon name={soundOn ? 'volume' : 'volumeOff'} size={18} />
           </button>
-          <button onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label={spectator ? 'Voltar para a sala' : 'Minimizar o Ludo (a partida continua)'}>
-            <Icon name="close" size={18} />
-          </button>
+          {!inPopup && (
+            <button onClick={onClose} className="flex h-11 w-11 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label={spectator ? 'Voltar para a sala' : 'Minimizar o Ludo (a partida continua)'}>
+              <Icon name="close" size={18} />
+            </button>
+          )}
         </div>
       </div>
 
@@ -857,21 +907,22 @@ export default function RoomLudo({
               }}
             >
               <span className="relative mx-auto block w-fit pb-1.5">
-                <ChairBack seat={i} info={info} />
+                <ChairBack seat={i} info={p.bot ? undefined : info} />
                 {!p.bot && !p.quit && <MicBadge info={info} />}
                 <span className="absolute -left-2 -top-1 z-10 rounded-full bg-[#241b5e] px-1.5 text-[11px] font-bold text-white ring-1 ring-white/30">
                   {state.tokens[i].filter((t) => t === LUDO_FINISH).length}/4
                 </span>
               </span>
-              <span className="mt-1.5 block truncate text-[11px] font-bold text-paper">
-                {p.name}{p.uid === myUid ? ' · você' : ''}
+              <span className="mt-1.5 flex items-center justify-center gap-1 truncate text-[11px] font-bold text-paper">
+                <span className="truncate">{p.name}{p.uid === myUid ? ' · você' : ''}</span>
+                {p.bot && <BotSeal />}
               </span>
               {!compact && (
                 <span className="block text-[9px] font-bold uppercase tracking-wide text-[#b9b3e6]">{team}</span>
               )}
               <span className="flex items-center justify-center gap-1 text-[11px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
-                {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'Parceiro jogando' : 'Jogando') : p.bot ? 'Parceiro' : info?.speaking ? 'Falando' : 'Aguardando'}
-                {info?.speaking && <span className="ludo-eq" aria-hidden="true"><span /><span /><span /></span>}
+                {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'BOT jogando' : 'Jogando') : p.bot ? 'BOT' : info?.speaking ? 'Falando' : 'Aguardando'}
+                {!p.bot && info?.speaking && <span className="ludo-eq" aria-hidden="true"><span /><span /><span /></span>}
               </span>
               {active && <LudoStatusSeal status="jogando" />}
             </div>

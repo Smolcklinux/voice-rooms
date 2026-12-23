@@ -35,7 +35,20 @@ export const LUDO_WANTING_TTL_MS = 60_000;
 export interface LudoLobbySeat {
   uid: string;
   name: string;
+  /** Parceiro BOT completando vaga (Gabriel, 2026-12-23): só entra
+   * após 10s de espera + oferta aceita pelo dono da mesa, é
+   * identificado BOT na tela, não tem microfone e nunca fica
+   * sozinho na mesa sem humano real. */
+  bot?: boolean;
 }
+
+/** UIDs do pool de bots (LUDO_BOTS na engine). Só estes podem
+ * carregar `bot: true` vindo pelo fio. */
+export const LUDO_BOT_UIDS = new Set([
+  '20000001', '20000002', '20000003', '20000004', '20000005', '20000006',
+]);
+export const isLudoBotUid = (uid: unknown): boolean =>
+  typeof uid === 'string' && LUDO_BOT_UIDS.has(uid);
 
 export interface LudoLobbyInvite {
   uid: string;
@@ -92,8 +105,51 @@ export const lobbySeatOf = (s: LudoLobbyState, uid: string): number =>
 
 export function lobbyPlayers(s: LudoLobbyState): LudoLobbySeat[] | null {
   if (!lobbyIsFull(s)) return null;
-  return s.seats.map((x) => ({ uid: x!.uid, name: x!.name }));
+  // Sem humano real não há partida: bot nunca joga sozinho.
+  if (lobbyHumanCount(s) === 0) return null;
+  return s.seats.map((x) => ({ uid: x!.uid, name: x!.name, bot: x!.bot === true }));
 }
+
+export const lobbyHumanCount = (s: LudoLobbyState): number =>
+  s.seats.filter((x) => x && !x.bot).length;
+
+export const lobbyBotCount = (s: LudoLobbyState): number =>
+  s.seats.filter((x) => x?.bot).length;
+
+/**
+ * Dono aceitou a oferta (10s de espera, ninguém entrou): bots do
+ * pool completam as vagas e a contagem de 3s arma em seguida
+ * (applyLobby/lobbyStartCountdown). Sem humano sentado ou sem
+ * vaga devolve a MESMA referência — bot não inicia mesa sozinho.
+ */
+export function lobbyFillWithBots(
+  s: LudoLobbyState,
+  botPool: { uid: string; name: string }[],
+): LudoLobbyState {
+  if (lobbyHumanCount(s) === 0 || lobbyIsFull(s)) return s;
+  const used = new Set(s.seats.filter(Boolean).map((x) => x!.uid));
+  const available = botPool.filter((b) => isLudoBotUid(b.uid) && !used.has(b.uid));
+  if (available.length === 0) return s;
+  let next = 0;
+  const seats = s.seats.map((x) => {
+    if (x) return x;
+    const bot = available[next];
+    if (!bot) return null;
+    next += 1;
+    return { uid: bot.uid, name: cleanName(bot.name), bot: true };
+  });
+  return bump(s, { seats, invited: [], wanting: [] });
+}
+
+/** Tira os bots das cadeirinhas (humano chegou/quer esperar gente). */
+export function lobbyRemoveBots(s: LudoLobbyState): LudoLobbyState {
+  if (lobbyBotCount(s) === 0) return s;
+  return bump(s, { seats: s.seats.map((x) => (x?.bot ? null : x)) });
+}
+
+/** Bot nunca fica sozinho: sem humano sentado, bots saem. */
+const stripBotsIfNoHuman = (seats: (LudoLobbySeat | null)[]): (LudoLobbySeat | null)[] =>
+  seats.some((x) => x && !x.bot) ? seats : seats.map((x) => (x?.bot ? null : x));
 
 const alive = (list: LudoLobbyInvite[], now: number) =>
   list.filter((i) => i.expiresAt > now);
@@ -151,10 +207,12 @@ export function lobbySit(
 ): LudoLobbyState {
   if (!isLudoUid(uid) || !Number.isInteger(seat) || seat < 0 || seat >= LUDO_LOBBY_SEATS) return s;
   const occupant = s.seats[seat];
-  if (occupant && occupant.uid !== uid) return s;
+  // Humano chegando entra no lugar do bot (bot cede a vaga).
+  if (occupant && occupant.uid !== uid && !occupant.bot) return s;
+  if (isLudoBotUid(uid)) return s; // bot só entra via lobbyFillWithBots
   const current = lobbySeatOf(s, uid);
   if (current === seat) return s;
-  if (current === -1 && lobbyIsFull(s)) return s;
+  if (current === -1 && lobbyIsFull(s) && !occupant?.bot) return s;
   const seats = s.seats.map((x) => (x?.uid === uid ? null : x));
   seats[seat] = { uid, name: cleanName(name) };
   return bump(s, {
@@ -282,7 +340,9 @@ export function lobbyHostLeft(
   if (presentUids.includes(s.hostUid)) return s;
   const successor = lobbySuccessor(s, presentUids, moderatorUids, now);
   if (!successor) return null;
-  const seats = s.seats.map((x) => (x?.uid === s.hostUid ? null : x));
+  const seats = stripBotsIfNoHuman(
+    s.seats.map((x) => (x?.uid === s.hostUid ? null : x)),
+  );
   return bump(s, {
     hostUid: successor,
     hostEpoch: s.hostEpoch + 1,
@@ -299,7 +359,9 @@ export function lobbyPruneAbsent(
   now: number = Date.now(),
 ): LudoLobbyState {
   const present = new Set(presentUids);
-  const seats = s.seats.map((x) => (x && !present.has(x.uid) ? null : x));
+  const seats = stripBotsIfNoHuman(
+    s.seats.map((x) => (x && !x.bot && !present.has(x.uid) ? null : x)),
+  );
   const invited = alive(s.invited, now).filter((i) => present.has(i.uid));
   const wanting = alive(s.wanting, now).filter((i) => present.has(i.uid));
   const changed =
@@ -368,8 +430,15 @@ export function sanitizeLudoLobby(
     const e = entry as Record<string, unknown>;
     if (!isLudoUid(e.uid) || seen.has(e.uid)) return null;
     seen.add(e.uid);
-    seats.push({ uid: e.uid, name: cleanName(e.name) });
+    seats.push({
+      uid: e.uid,
+      name: cleanName(e.name),
+      // `bot: true` forjado em UID humano é ignorado.
+      bot: e.bot === true && isLudoBotUid(e.uid),
+    });
   }
+  // Mesa só de bots (sem humano real) não existe pelo fio.
+  if (seats.some((x) => x?.bot) && !seats.some((x) => x && !x.bot)) return null;
   const invited = sanitizeInvites(m.invited, seen, now, LUDO_INVITE_TTL_MS);
   const wanting = sanitizeInvites(m.wanting, seen, now, LUDO_WANTING_TTL_MS);
   if (!invited || !wanting) return null;

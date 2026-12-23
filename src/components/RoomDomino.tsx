@@ -20,6 +20,7 @@ import {
   type DominoApiResult,
 } from '../lib/dominoApi';
 import { PETS } from '../lib/personality';
+import { declineBotOffer, nextBotOffer, type BotOfferTracker } from '../lib/gameBots';
 import {
   DOMINO_PRESENCE_LABEL,
   dominoCanFireStart,
@@ -143,6 +144,9 @@ export default function RoomDomino({
   // Fluxo Gabriel: contagem de 3 s ao completar 4 ou ao optar por
   // bots (2-3 humanos). Bots só entram no start, depois da contagem.
   const [botsOptedIn, setBotsOptedIn] = useState(false);
+  // Gabriel 2026-12-23: bot só é OFERECIDO após 10s esperando ninguém
+  // entrar (mesma regra do Ludo); recusar não repete p/ esta mesa.
+  const [botOfferTracker, setBotOfferTracker] = useState<BotOfferTracker | null>(null);
   const [countdownStartedAt, setCountdownStartedAt] = useState<number | null>(null);
   const firedStartRef = useRef<string | null>(null);
   const [chatDraft, setChatDraft] = useState('');
@@ -223,6 +227,18 @@ export default function RoomDomino({
   }, [lobbyState?.status, onLiveChange]);
   const lobbyHumans = lobbyState?.status === 'lobby'
     ? lobbyState.seats.filter((x) => x.uid).length : 0;
+  const lobbyHumanUids = lobbyState?.status === 'lobby'
+    ? lobbyState.seats.flatMap((x) => (x.uid ? [x.uid] : [])) : [];
+  const lobbyHumanKey = lobbyHumanUids.slice().sort().join(',');
+  useEffect(() => {
+    if (!lobbyState || lobbyState.status !== 'lobby') { setBotOfferTracker(null); return; }
+    setBotOfferTracker((prev) => nextBotOffer(prev, {
+      humanUids: lobbyHumanKey ? lobbyHumanKey.split(',') : [],
+      emptyCount: Math.max(0, 4 - lobbyHumans),
+      now: Date.now(),
+    }).tracker);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lobbyState?.status, lobbyHumanKey, lobbyHumans]);
   useEffect(() => {
     if (!lobbyState || lobbyState.status !== 'lobby') {
       setCountdownStartedAt(null);
@@ -622,6 +638,11 @@ export default function RoomDomino({
       myUid, creatorUid: state.creatorUid, mySeat: state.mySeat,
       creatorSeated: state.seats.some((x) => x.uid === state.creatorUid),
     });
+    const botOffer = nextBotOffer(botOfferTracker, {
+      humanUids: state.seats.flatMap((x) => (x.uid ? [x.uid] : [])),
+      emptyCount: Math.max(0, 4 - humans),
+      now,
+    });
     const queueUids = new Set(state.queue.map((q) => q.uid));
     const presenceOf = (uid: string) => dominoPresence({
       uid, seatedUids, queueUids, invitedUids,
@@ -794,12 +815,23 @@ export default function RoomDomino({
           {notice && <p className="mt-2 text-sm font-semibold" role="alert">{notice}</p>}
 
           <div className="mt-3 flex flex-col gap-2">
-            {flow.canOfferBots && !botsOptedIn && canFire && (
-              <button type="button" disabled={busy} className="domino-btn domino-btn-main w-full"
-                onClick={() => setBotsOptedIn(true)}>
-                Completar com {flow.botsToEnter === 1 ? '1 bot identificado' : `${flow.botsToEnter} bots identificados`}
-                {' '}(entram após contagem de 3 s)
-              </button>
+            {flow.canOfferBots && !botsOptedIn && canFire && botOffer.phase === 'waiting' && (
+              <p className="text-xs font-semibold opacity-90" role="status">
+                Esperando gente entrar… se ninguém entrar, ofereço bots em {botOffer.secondsLeft}s.
+              </p>
+            )}
+            {flow.canOfferBots && !botsOptedIn && canFire && botOffer.phase === 'offer' && (
+              <div className="flex flex-col gap-2">
+                <p className="text-sm font-bold">Quer jogar com bots?</p>
+                <button type="button" disabled={busy} className="domino-btn domino-btn-main w-full"
+                  onClick={() => setBotsOptedIn(true)}>
+                  Jogar com bots ({flow.botsToEnter === 1 ? '1 bot identificado' : `${flow.botsToEnter} bots identificados`}, após contagem de 3 s)
+                </button>
+                <button type="button" disabled={busy} className="domino-btn domino-btn-ghost w-full"
+                  onClick={() => setBotOfferTracker((prev) => (prev ? declineBotOffer(prev) : prev))}>
+                  Esperar gente
+                </button>
+              </div>
             )}
             {humans < 2 && (
               <p className="text-xs font-semibold opacity-90">

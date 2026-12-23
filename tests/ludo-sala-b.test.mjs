@@ -91,14 +91,14 @@ const room = readFileSync(new URL('../src/components/RoomView.tsx', import.meta.
 const view = readFileSync(new URL('../src/components/RoomLudo.tsx', import.meta.url), 'utf8');
 const guard = readFileSync(new URL('../src/lib/wireGuard.ts', import.meta.url), 'utf8');
 assert.ok(!room.includes('Aguardando jogadores'), 'sem mensagem de espera/carregando');
-assert.ok(!room.includes('LUDO_BOTS'), 'sem parceiro completando a mesa');
+assert.ok(room.includes('LUDO_BOTS'), 'bots do pool completam só após oferta de 10s (Gabriel 2026-12-23)');
 assert.ok(room.includes('ludo-lobby-state') && room.includes('ludo-lobby-sit'));
 assert.ok(room.includes('AO VIVO'), 'bolinha para assistir');
 assert.ok(!room.includes('requestServerDice('), '092/ludoDiceServer NÃO ativado');
 assert.ok(room.includes('diceSource="local"'), 'dado local rotulado na tela');
 assert.ok(room.includes('planLobbyPruneTick') && room.includes('planLobbyHostSuccession'), 'tick prune/sucessão ligados');
 assert.ok(room.includes('ludo-lobby-want') && room.includes('frameId: peer.meta.frame'), 'querer + moldura real');
-assert.ok(room.includes('sendChat') && room.includes('setShowEmojiSheet(true)'),
+assert.ok(room.includes('sendChat') && room.includes('setShowEmojiSheet((v) => !v)'),
   'chat e emoji da sala continuam');
 assert.ok(view.includes('Sem captura') && view.includes('Cadeirinhas do Ludo'));
 assert.ok(view.includes('Dice3D') && view.includes('DICE_SOUND_KEY'), 'dado 3D neutro + som opcional');

@@ -110,8 +110,12 @@ import ReportSheet from './ReportSheet';
 import { KebabButton, KebabMenu } from './KebabMenu';
 import { roomKebabVisibility } from '../lib/kebabMenu';
 import RoomDomino from './RoomDomino';
-import RoomLudo, { LudoBolinha, LudoLobbyView, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRollWithSource, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState, type LudoPlayerInfo } from './RoomLudo';
-import { createLudoLobby, lobbyAccept, lobbyDecline, lobbyInvite, lobbyLeave, lobbyPlayers, lobbySeatOf, lobbySit, lobbyStartCountdown, lobbySuccessor, lobbyUnwant, lobbyWant, sanitizeLudoLobby, type LudoLobbyState } from '../lib/ludoLobby';
+import RoomLudo, { LudoBolinha, LudoLobbyView, LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRollWithSource, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState, type LudoPlayerInfo } from './RoomLudo';
+import { createLudoLobby, lobbyAccept, lobbyDecline, lobbyFillWithBots, lobbyInvite, lobbyLeave, lobbyPlayers, lobbySeatOf, lobbySit, lobbyStartCountdown, lobbySuccessor, lobbyUnwant, lobbyWant, sanitizeLudoLobby, type LudoLobbyState } from '../lib/ludoLobby';
+import GamePopup from './GamePopup';
+import { botsMayPlay, declineBotOffer, nextBotOffer, type BotOfferStatus, type BotOfferTracker } from '../lib/gameBots';
+import { filterGameSeatNotices, isSeatSystemNotice, seatToastVisible } from '../lib/gameNotices';
+import { collapseSeatNotices } from '../lib/gamePopup'; // fusão: 2ª camada (B) fora do jogo
 import { planLobbyHostSuccession, planLobbyPruneTick } from '../lib/ludoRoomIntegration';
 // Dado do servidor (092/ludoDiceServer) NÃO ativado: inseguro como
 // está (fiscal 85, bloqueador 5). Dado local da autoridade, rotulado.
@@ -634,6 +638,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // Dominó em duplas (090): folha sobre a sala real; ping pelo fio só
   // manda reler o estado redigido do servidor (nenhum dado da mesa).
   const [showDomino, setShowDomino] = useState(false);
+  const [dominoMinimized, setDominoMinimized] = useState(false);
   // Bolinha do Dominó embaixo: quem não joga fica na sala normal e
   // só assiste se tocar nela (sem ocupar cadeira, sem ver mãos).
   const [dominoLive, setDominoLive] = useState(false);
@@ -770,6 +775,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   ludoLobbyRef.current = ludoLobby;
   const ludoRef = useRef<LudoState | null>(null);
   ludoRef.current = ludo;
+  // Fluxo do jogo aberto (lobby ou partida): avisos de sistema de
+  // subiu/desceu de cadeira somem (Gabriel, 2026-12-23); chat de
+  // gente e erro real continuam. Ref p/ callbacks criados 1x.
+  const gameFlowActive = Boolean(
+    ludoLobby || (ludo && !ludo.finished && ludo.winner === null)
+    || showDomino || dominoLive,
+  );
+  const gameFlowActiveRef = useRef(false);
+  gameFlowActiveRef.current = gameFlowActive;
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
 
@@ -865,6 +879,48 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     broadcastLobby(null);
     showToast('Mesa do Ludo cancelada.', { kind: 'info' });
   };
+  // Bots (Gabriel, 2026-12-23): só após 10s esperando e ninguém
+  // entrar, e como OFERTA — nunca de surpresa. Humano entrou/saiu
+  // muda a configuração de vagas e a contagem recomeça; recusou,
+  // não oferece de novo p/ a mesma configuração. Sem humano real
+  // sentado não oferece nada (bot nunca joga sozinho).
+  const botOfferTrackerRef = useRef<BotOfferTracker | null>(null);
+  const [botOffer, setBotOffer] = useState<BotOfferStatus | null>(null);
+  useEffect(() => {
+    if (!ludoLobby || ludoLobby.phase !== 'lobby') {
+      botOfferTrackerRef.current = null;
+      setBotOffer(null);
+      return;
+    }
+    const tick = () => {
+      const cur = ludoLobbyRef.current;
+      if (!cur || cur.phase !== 'lobby') return;
+      const status = nextBotOffer(botOfferTrackerRef.current, {
+        humanUids: cur.seats.filter((x) => x && !x.bot).map((x) => x!.uid),
+        emptyCount: cur.seats.filter((x) => x === null).length,
+        now: Date.now(),
+      });
+      botOfferTrackerRef.current = status.tracker;
+      setBotOffer(
+        status.phase === 'waiting' || status.phase === 'offer' ? status : null,
+      );
+    };
+    tick();
+    const id = window.setInterval(tick, 500);
+    return () => window.clearInterval(id);
+  }, [ludoLobby]);
+  const acceptLudoBots = () => {
+    const cur = ludoLobbyRef.current;
+    if (!cur || !ludoLobbyMine(cur)) return;
+    // applyLobby arma a contagem de 3s com a mesa completa.
+    applyLobby(lobbyFillWithBots(cur, LUDO_BOTS));
+  };
+  const declineLudoBots = () => {
+    if (botOfferTrackerRef.current) {
+      botOfferTrackerRef.current = declineBotOffer(botOfferTrackerRef.current);
+    }
+    setBotOffer(null);
+  };
   // Completou 4 -> contagem de 3s -> jogo (só o dono cria a
   // partida, com os 4 humanos na ordem das cadeirinhas; duplas
   // 0+2 x 1+3). Alguém levantar na contagem cancela (engine do
@@ -955,14 +1011,28 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Bots jogam pelo aparelho da autoridade, dado justo, sem falar nada.
+  // Bots jogam pelo aparelho da autoridade, sem falar nada — mas
+  // NUNCA sozinhos (Gabriel, 2026-12-23): sem humano real na
+  // partida presente na sala, o bot não joga; passada a folga de
+  // ausência, a partida encerra e os bots saem.
   useEffect(() => {
     if (!ludoAuthorityMine(ludo) || !ludo || ludo.finished || ludo.winner !== null) return;
+    const present = [...presentUidsNow(), profile.uid];
+    if (!botsMayPlay(ludo.players, present)) {
+      const t = window.setTimeout(() => {
+        const cur = ludoRef.current;
+        if (!cur || cur.finished || cur.winner !== null) return;
+        if (botsMayPlay(cur.players, [...presentUidsNow(), profile.uid])) return;
+        broadcastLudo(finishLudo(cur, 'sem jogador real na sala — os bots saíram.'));
+      }, LUDO_ABSENT_SKIP_SECONDS * 1000);
+      return () => window.clearTimeout(t);
+    }
     const current = ludo.players[ludo.turn];
     if (!current?.bot) return;
     const t = window.setTimeout(() => {
       const cur = ludoRef.current;
       if (!cur || cur.finished || cur.winner !== null || !cur.players[cur.turn]?.bot) return;
+      if (!botsMayPlay(cur.players, [...presentUidsNow(), profile.uid])) return;
       if (cur.rolled) broadcastLudo(ludoMove(cur, botToken(cur)));
       else rollLudoAsAuthority();
     }, 1100);
@@ -1677,7 +1747,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }
           ludoLobbyRef.current = cleanLobby;
           setLudoLobby(cleanLobby);
-          setLudoLobbyHidden(false);
+          // Só mesa NOVA abre a janela; atualização da mesma mesa
+          // não desfaz o minimizar de quem voltou pra sala.
+          if (!curLobby || curLobby.id !== cleanLobby.id) setLudoLobbyHidden(false);
         } else if (msg.kind === 'ludo-lobby-sit' || msg.kind === 'ludo-lobby-leave'
           || msg.kind === 'ludo-lobby-accept' || msg.kind === 'ludo-lobby-decline'
           || msg.kind === 'ludo-lobby-want' || msg.kind === 'ludo-lobby-unwant') {
@@ -2142,6 +2214,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
       },
       onNotice: (msg) => {
+        // Durante o jogo, aviso de subiu/desceu de cadeira não
+        // aparece; qualquer outro aviso continua.
+        if (gameFlowActiveRef.current && isSeatSystemNotice(msg)) return;
         showToast(msg, { kind: 'warning' });
       },
       },
@@ -2233,11 +2308,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         system: true,
       }
     : null;
-  const chat = [
-    ...(chatNotice ? [chatNotice] : []),
-    ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid)),
-    ...(giftChatNotice ? [giftChatNotice] : []),
-  ];
+  // Fusão: dentro do jogo o gameNotices (A) suprime aviso de cadeira;
+  // fora dele o collapseSeatNotices (B) colapsa repetidas em 60s.
+  const chat = collapseSeatNotices(filterGameSeatNotices(
+    [
+      ...(chatNotice ? [chatNotice] : []),
+      ...chatRaw.filter((m) => !m.uid || !blockedUids.has(m.uid)),
+      ...(giftChatNotice ? [giftChatNotice] : []),
+    ],
+    gameFlowActive,
+  ));
   const peersRaw = snap?.peers ?? [];
   const peersFiltered = peersRaw.filter((p) => !blockedUids.has(p.meta.uid));
   // Dono dentro da sala nunca conta 0: se o snapshot do motor ainda não
@@ -2264,7 +2344,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   ): Promise<boolean> => {
     try {
       const ok = action ? await withTimeout(action, 12000) : false;
-      showToast(ok ? successMsg : failMsg, { kind: ok ? 'success' : 'error' });
+      if (!ok || seatToastVisible(successMsg, 'success', gameFlowActiveRef.current)) {
+        showToast(ok ? successMsg : failMsg, { kind: ok ? 'success' : 'error' });
+      }
       return ok;
     } catch {
       showToast(failMsg, { kind: 'error' });
@@ -4825,10 +4907,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
         </div>
 
-        {/* Ludo B na própria sala: cadeirinhas embaixo da gente,
-            banner vira tabuleiro, chat continua logo abaixo e a
-            barra de baixo (chat/mic/emoji) não muda. Quem não joga
-            fica na sala normal e assiste pela bolinha AO VIVO. */}
+        {/* Ludo em JANELA POP-UP na frente da sala (Gabriel,
+            2026-12-23): não fica embaixo da sala. Minimizar/fechar
+            volta pra sala e a bolinha reabre; a sala não desmonta,
+            então voz e chat continuam. Quem não joga assiste pela
+            bolinha AO VIVO quando quiser. */}
         {(() => {
           const playerInfo: Record<string, LudoPlayerInfo> = {};
           for (const peer of peers) {
@@ -4847,7 +4930,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           if (ludoLobby && !ludoLobbyHidden) {
             const lobbyMine = ludoLobby.hostUid === profile.uid;
             return (
-              <div className="mt-3">
+              <GamePopup
+                title="Ludo em duplas"
+                subtitle="Janela na frente da sala · mic e chat livres"
+                onMinimize={() => setLudoLobbyHidden(true)}
+                onClose={() => setLudoLobbyHidden(true)}
+              >
                 <LudoLobbyView
                   compact
                   lobby={ludoLobby}
@@ -4891,15 +4979,26 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   }}
                   onCancel={cancelLudoLobby}
                   onMinimize={() => setLudoLobbyHidden(true)}
+                  botOffer={botOffer && (botOffer.phase === 'waiting' || botOffer.phase === 'offer')
+                    ? { phase: botOffer.phase, secondsLeft: botOffer.secondsLeft, emptyCount: botOffer.emptyCount }
+                    : null}
+                  onAcceptBots={acceptLudoBots}
+                  onDeclineBots={declineLudoBots}
                 />
-              </div>
+              </GamePopup>
             );
           }
           if (ludo && showGames) {
             return (
-              <div className="mt-3">
+              <GamePopup
+                title="Ludo em duplas"
+                subtitle="Janela na frente da sala · mic e chat livres"
+                onMinimize={() => setShowGames(false)}
+                onClose={() => setShowGames(false)}
+              >
                 <RoomLudo
                   compact
+                  inPopup
                   diceSource="local"
                   state={ludo}
                   myUid={profile.uid}
@@ -4935,7 +5034,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   onToggleMic={toggleMic}
                   onEmoji={() => setShowEmojiSheet((v) => !v)}
                 />
-              </div>
+              </GamePopup>
             );
           }
           return null;
@@ -5561,7 +5660,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             }
             if (engineRef.current) {
               engineRef.current.removeFromStage(peerId);
-              showToast('Desceu do palco', { kind: 'success' });
+              if (seatToastVisible('Desceu do palco', 'success', gameFlowActiveRef.current)) {
+                showToast('Desceu do palco', { kind: 'success' });
+              }
             } else {
               showToast('Não consegui descer do palco agora. Tente de novo.', { kind: 'error' });
             }
@@ -6459,14 +6560,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   setShowGamesCard(false);
                   setShowGames(false);
                   setLudoLobbyHidden(true);
-                  setShowDomino(true);
+                  setDominoMinimized(false); setShowDomino(true);
                 }}
                 className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
               >
                 <Icon name="dice" size={22} className="text-mist" />
                 <span className="flex-1">
                   <span className="block text-sm font-medium text-paper">Dominó em duplas</span>
-                  <span className="block text-xs text-faint/70">Dono da sala abre e escolhe a meta. Sem aposta; bots completam com 2+ humanos.</span>
+                  <span className="block text-xs text-faint/70">Dono da sala abre e escolhe a meta. Sem aposta; bots só após 10s esperando, com 2+ humanos.</span>
                 </span>
                 <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">Abrir mesa</span>
               </button>
@@ -6509,8 +6610,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           sala e barra original continuam; fechar não encerra a
           partida (servidor guarda a mesa e o bot segura a cadeira). */}
       {showDomino && (
-        <div className="pointer-events-none fixed inset-x-0 bottom-24 z-40 flex justify-center p-3">
-          <div className="pointer-events-auto max-h-[76vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px]">
+        <GamePopup
+          title="Dominó em duplas"
+          subtitle="Janela na frente da sala — mic e chat continuam livres"
+          onMinimize={() => { setShowDomino(false); setDominoMinimized(true); }}
+          onClose={() => { setShowDomino(false); setDominoMinimized(true); }}
+        >
             <RoomDomino
               roomCode={room.code}
               myUid={profile.uid}
@@ -6535,8 +6640,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               onSendRoomChat={sendChatText}
               onLiveChange={setDominoLive}
             />
-          </div>
-        </div>
+        </GamePopup>
       )}
 
 
@@ -6545,10 +6649,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           para a tela do jogo; os outros ficam na sala normal e, se
           quiserem, tocam na bolinha para assistir sem ocupar cadeira
           e sem ver mão alheia. */}
-      {dominoLive && !showDomino && (
+      {(dominoLive || dominoMinimized) && !showDomino && (
         <button
           type="button"
-          onClick={() => setShowDomino(true)}
+          onClick={() => { setDominoMinimized(false); setShowDomino(true); }}
           aria-label="Dominó acontecendo na sala — tocar para assistir ao jogo sem ocupar cadeira"
           className="fixed bottom-28 right-4 z-40 flex h-16 w-16 animate-pop-in flex-col items-center justify-center rounded-full bg-[#0d3b34] text-[#f4f1e8] shadow-xl ring-2 ring-[#e8d5a3] active:scale-95"
         >
