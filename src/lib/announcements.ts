@@ -2,11 +2,16 @@ import { listActiveAnnouncements, type GlobalAnnouncement } from './db';
 import { getSupabase } from './supabase';
 
 export type { GlobalAnnouncement };
+export {
+  expectedAnnouncementSignature,
+  isOfficialAnnouncementSignature,
+} from './announcementSignature';
 
 /**
  * Aviso global do painel (Gabriel, 2026-12-16): bolha para todo o app,
- * em qualquer tela ou sala. A verdade é o servidor (active_announcements,
- * migração 069): o cliente confere ao abrir, a cada 30s, ao voltar para
+ * em qualquer tela ou sala, só pós-login. A verdade é o servidor
+ * (active_announcements, migração 069; assinatura do servidor na
+ * ponte 095): o cliente confere ao abrir, a cada 30s, ao voltar para
  * a aba e quando chega o ping Realtime de um aviso novo — o ping só
  * manda reconferir, o texto nunca vem do broadcast (não dá para forjar
  * aviso sem passar pela RPC do painel). Fechar a bolha guarda só neste
@@ -97,7 +102,11 @@ export const ANNOUNCEMENT_KIND_LABEL: Record<GlobalAnnouncement['kind'], string>
   general: 'Aviso geral',
 };
 
-/** Assinatura da bolha: UID 1 é o Fallou Oficial; UID 2/3 assinam equipe. */
+/**
+ * Assinatura da bolha: a `signature` do servidor já conferida contra
+ * o autor na leitura (db.ts / announcementSignature.ts) — UID 1 é o
+ * Fallou Oficial puro; UID 2/3 assinam Equipe Fallou com o UID.
+ */
 export function announcementSignature(a: GlobalAnnouncement): string {
-  return a.createdBy === '1' ? 'Fallou Oficial' : `Equipe Fallou · UID ${a.createdBy}`;
+  return a.signature;
 }

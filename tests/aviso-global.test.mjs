@@ -84,7 +84,7 @@ assert.match(bubble, /visibilitychange/, 'reconferência ao voltar para a aba');
 assert.match(bubble, /subscribeAnnouncementPings/, 'ping Realtime manda reler');
 assert.match(lib, /o texto nunca vem do broadcast|nunca vem do broadcast/, 'ping forjado não injeta texto de aviso');
 assert.match(bubble, /current\.expiresAt - Date\.now\(\)/, 'some na hora da expiração sem esperar polling');
-assert.match(lib, /createdBy === '1' \? 'Fallou Oficial'/, 'assinatura: UID 1 oficial, 2/3 equipe com UID');
+assert.match(lib, /return a\.signature;/, 'assinatura exibida é a signature do servidor já conferida (095)');
 
 // --- Painel: horário/duração, confirmação e cancelamento confirmado ---
 assert.match(panel, /announcementWindow/, 'janela início+duração montada no painel');

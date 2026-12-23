@@ -77,6 +77,7 @@ import {
 import {
   ANNOUNCEMENT_KIND_LABEL,
   announcementSignature,
+  expectedAnnouncementSignature,
   pingAnnouncementsChanged,
 } from '../lib/announcements';
 import { AvatarBadge, Icon, type IconName } from './icons';
@@ -2665,7 +2666,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 </span>
                 <span className="min-w-0">
                   <span className="block text-[11px] font-semibold uppercase tracking-wide text-violet-200/80">
-                    {ANNOUNCEMENT_KIND_LABEL[annKind]} · {me.uid === '1' ? 'Fallou Oficial' : `Equipe Fallou · UID ${me.uid}`}
+                    {ANNOUNCEMENT_KIND_LABEL[annKind]} · {expectedAnnouncementSignature(me.uid) ?? `Equipe Fallou · UID ${me.uid}`}
                   </span>
                   <span className="block font-bold text-paper">{annTitle.trim() || 'Título do aviso'}</span>
                   <span className="block text-sm leading-relaxed text-mist">{annBody.trim() || 'Texto do aviso para todo o app.'}</span>

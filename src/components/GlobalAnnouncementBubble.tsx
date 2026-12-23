@@ -4,6 +4,7 @@ import {
   announcementSignature,
   dismissAnnouncement,
   fetchActiveAnnouncements,
+  isOfficialAnnouncementSignature,
   loadDismissedAnnouncements,
   subscribeAnnouncementPings,
   type GlobalAnnouncement,
@@ -79,14 +80,16 @@ export default function GlobalAnnouncementBubble({ uid }: { uid: string }) {
           </span>
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wide text-violet-200/80">
-              {/* Selo pela assinatura do servidor (createdBy da RPC do
-                  painel): UID 1 = canal oficial; UID 2/3 = equipe.
-                  Outro createdBy não ganha selo. */}
-              {current.createdBy === '1' ? (
+              {/* Selo pela assinatura do servidor já conferida contra
+                  o autor (095): só a assinatura oficial (UID 1) ganha
+                  o selo oficial; UID 2/3 ganham o selo de equipe.
+                  Autor/assinatura inválidos nem chegam aqui — o aviso
+                  é descartado na leitura (db.ts). */}
+              {isOfficialAnnouncementSignature(current.signature) ? (
                 <SealBadge kind="oficial" label="Fallou Oficial" aria="Canal oficial do Fallou" size={14} showLabel={false} />
-              ) : current.createdBy === '2' || current.createdBy === '3' ? (
+              ) : (
                 <SealBadge kind="equipe" label="Equipe Fallou" aria="Equipe Fallou verificada" size={14} showLabel={false} />
-              ) : null}
+              )}
               <span>{ANNOUNCEMENT_KIND_LABEL[current.kind]} · {announcementSignature(current)}</span>
             </span>
             <span className="mt-0.5 block text-[15px] font-bold leading-snug text-paper">

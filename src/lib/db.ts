@@ -18,6 +18,7 @@ import {
   roomPanelDecision,
   type RoomPanelAction,
 } from './roomPanelRules';
+import { resolveAnnouncementSignature } from './announcementSignature';
 import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
@@ -7926,6 +7927,13 @@ export interface GlobalAnnouncement {
   startsAt: number;
   expiresAt: number;
   createdBy: string;
+  /**
+   * Assinatura resolvida (095): a `signature` do servidor conferida
+   * contra o autor — UID 1 "Fallou Oficial" puro, UID 2/3
+   * "Equipe Fallou · UID n". Servidor pré-095 não manda a coluna e
+   * ela é derivada de `createdBy` (ver announcementSignature.ts).
+   */
+  signature: string;
   createdAt: number;
   cancelledAt?: number;
   cancelledBy?: string;
@@ -7939,12 +7947,25 @@ interface DbAnnouncementRow {
   starts_at: string;
   expires_at: string;
   created_by: number;
+  /** Assinatura do servidor (095); ausente no servidor pré-095 e na
+   * resposta de `admin_create_announcement` (linha crua sem a coluna
+   * calculada) — nesses casos deriva do autor. */
+  signature?: string | null;
   created_at: string;
   cancelled_at?: string | null;
   cancelled_by?: number | null;
 }
 
-function toAnnouncement(r: DbAnnouncementRow): GlobalAnnouncement {
+/**
+ * Linha da RPC → aviso exibível. Autor fora de UID 1–3 ou
+ * `signature` divergente do autor devolve null e o aviso é
+ * descartado inteiro (fail-closed: nada se exibe como
+ * "Fallou Oficial" sem UID 1 por trás).
+ */
+function toAnnouncement(r: DbAnnouncementRow): GlobalAnnouncement | null {
+  const createdBy = String(r.created_by);
+  const signature = resolveAnnouncementSignature(createdBy, r.signature);
+  if (!signature) return null;
   return {
     id: r.id,
     kind: r.kind === 'maintenance' || r.kind === 'activity' ? r.kind : 'general',
@@ -7952,11 +7973,19 @@ function toAnnouncement(r: DbAnnouncementRow): GlobalAnnouncement {
     body: cleanText(r.body, 280),
     startsAt: Date.parse(r.starts_at) || Date.now(),
     expiresAt: Date.parse(r.expires_at) || Date.now(),
-    createdBy: String(r.created_by),
+    createdBy,
+    signature,
     createdAt: Date.parse(r.created_at) || Date.now(),
     cancelledAt: r.cancelled_at ? Date.parse(r.cancelled_at) || undefined : undefined,
     cancelledBy: r.cancelled_by != null ? String(r.cancelled_by) : undefined,
   };
+}
+
+function toAnnouncements(rows: DbAnnouncementRow[]): GlobalAnnouncement[] {
+  return rows.flatMap((r) => {
+    const ann = toAnnouncement(r);
+    return ann ? [ann] : [];
+  });
 }
 
 /** Avisos ativos agora (bolha global). Null = sem servidor/falha. */
@@ -7967,8 +7996,7 @@ export async function listActiveAnnouncements(): Promise<GlobalAnnouncement[] | 
     const rpc = await sb.rpc('active_announcements');
     if (rpc.error || !Array.isArray(rpc.data)) return null;
     const now = Date.now();
-    return (rpc.data as DbAnnouncementRow[])
-      .map(toAnnouncement)
+    return toAnnouncements(rpc.data as DbAnnouncementRow[])
       .filter((a) => a.startsAt <= now && a.expiresAt > now && !a.cancelledAt);
   } catch {
     return null;
@@ -7999,7 +8027,7 @@ export async function listAdminAnnouncements(
     }
     return {
       ok: true,
-      announcements: ((Array.isArray(rpc.data) ? rpc.data : []) as DbAnnouncementRow[]).map(toAnnouncement),
+      announcements: toAnnouncements((Array.isArray(rpc.data) ? rpc.data : []) as DbAnnouncementRow[]),
     };
   } catch {
     return { ok: false, error: 'Não consegui carregar os avisos (sem rede?).' };
@@ -8049,8 +8077,9 @@ export async function createGlobalAnnouncement(input: {
       };
     }
     const row = rpc.data as { already?: boolean; announcement?: DbAnnouncementRow } | null;
-    return row?.announcement
-      ? { ok: true, announcement: toAnnouncement(row.announcement), already: row.already === true }
+    const announcement = row?.announcement ? toAnnouncement(row.announcement) : null;
+    return announcement
+      ? { ok: true, announcement, already: row?.already === true }
       : { ok: false, error: 'O servidor não confirmou o aviso. Confira a lista antes de repetir.' };
   } catch {
     return { ok: false, error: 'Não consegui enviar o aviso (sem rede?). Nada foi enviado; tente de novo.' };
