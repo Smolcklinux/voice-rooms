@@ -13,7 +13,7 @@ import {
 } from '../lib/reports';
 import { blockUser } from '../lib/social';
 import { isAppOwner } from '../lib/staff';
-import { resolveAdminPanelAccess, useAdminPanelAccess } from '../lib/admin';
+import { adminPanelAccess, resolveAdminPanelAccess, useAdminPanelAccess } from '../lib/admin';
 import { AvatarBadge, Icon } from './icons';
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -43,9 +43,9 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'moderacao');
   // Painel retirado (migração 024): moderação de denúncias também para.
   const panelAccess = useAdminPanelAccess(me.uid);
-  const [reports, setReports] = useState<Report[]>(
-    () => mergeReportsWithoutDecided(loadReportsLocal(), null),
-  );
+  // Nada carrega antes de confirmar staff: usuário comum (ou painel
+  // retirado) nem busca a fila na nuvem, nem vê a cópia local.
+  const [reports, setReports] = useState<Report[]>([]);
   const [cloudOk, setCloudOk] = useState<boolean | null>(null);
   const [filter, setFilter] = useState<Filter>('pendente');
   const [confirmBlockId, setConfirmBlockId] = useState<string | null>(null);
@@ -55,13 +55,15 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
   const [, showToast] = useToast();
 
   useEffect(() => {
+    if (!panelAccess.access) return;
+    setReports(mergeReportsWithoutDecided(loadReportsLocal(), null));
     void listReportsFromCloud().then((cloud) => {
       setCloudOk(cloud !== null);
       if (!cloud) return;
       setReports(mergeReportsWithoutDecided(loadReportsLocal(), cloud));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [panelAccess.access]);
 
 
   const refreshLocal = (decidedId?: string) => {
@@ -134,12 +136,18 @@ export default function ModerationPanel({ me, onClose }: { me: Profile; onClose:
       <div className="fixed inset-0 z-50 overflow-y-auto bg-ink pb-24">
         <main className="mx-auto max-w-3xl px-4 pt-16 text-center">
           <p className="text-base font-semibold text-paper">
-            {panelAccess.checking ? 'Conferindo seu acesso...' : 'Acesso ao painel retirado'}
+            {panelAccess.checking
+              ? 'Conferindo seu acesso...'
+              : adminPanelAccess(me.uid)
+                ? 'Acesso ao painel retirado'
+                : 'Moderação é só para oficiais e staff'}
           </p>
           <p className="mx-auto mt-2 max-w-xs text-sm leading-relaxed text-faint/70">
             {panelAccess.checking
               ? 'Um instante.'
-              : 'Seu acesso às ferramentas de moderação foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'}
+              : adminPanelAccess(me.uid)
+                ? 'Seu acesso às ferramentas de moderação foi retirado. Sua conta, seu UID e sua TAG continuam os mesmos.'
+                : 'Esta área é só para contas oficiais e staff do Fallou.'}
           </p>
           <button
             onClick={onClose}

@@ -44,7 +44,7 @@ import {
   SvipPanel,
 } from './EuPanels';
 import { accountDeletionBlockReason, deleteAccount } from '../lib/account';
-import { useAdminPanelAccess } from '../lib/admin';
+import { adminPanelAccess, useAdminPanelAccess } from '../lib/admin';
 import { isExpiringSoon, isTimedCategory } from '../lib/accessories';
 import { CountryFlag } from './CountryFlag';
 import { PETS } from '../lib/personality';
@@ -194,8 +194,12 @@ export default function EuTab({
   const [hideAgeSaving, setHideAgeSaving] = useState(false);
   const profileRef = useRef(profile);
   profileRef.current = profile;
-  // Moderação (denúncias) é ação de staff: painel retirado some com ela.
-  const panelAccess = useAdminPanelAccess(profile.uid, Boolean(profile.isAdmin));
+  // Moderação (denúncias) é só de oficiais/staff (UID 1–50), nunca de
+  // usuário comum: quem manda é o UID + painel ativo conferido na
+  // nuvem, não a flag isAdmin do perfil (cache/wire podia esconder de
+  // staff de verdade ou tentar mostrar para comum). Painel retirado
+  // some com ela.
+  const panelAccess = useAdminPanelAccess(profile.uid, Boolean(adminPanelAccess(profile.uid)));
   useBackClose(
     panel === 'settings' ||
       panel === 'invite' || panel === 'feedback' || panel === 'cp',
@@ -914,9 +918,10 @@ export default function EuTab({
                 </span>
               </span>
             </button>
-            {profile.isAdmin && panelAccess.access && (
+            {panelAccess.access && (
               <button
                 onClick={() => openPanelFrom('settings', 'moderation')}
+                data-testid="eu-moderation-btn"
                 className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
               >
                 <Icon name="flag" size={20} className="text-mist" />

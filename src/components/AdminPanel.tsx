@@ -555,6 +555,15 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
     void loadReports();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [access]);
+  // Recarrega ao entrar na fila: denúncia que chegou (ou foi decidida
+  // na engrenagem) com o painel já aberto aparecia/sumia só na
+  // engrenagem, que monta de novo a cada abertura — no /pn a fila
+  // ficava velha e o Descartar "não aparecia".
+  useEffect(() => {
+    if (view !== 'reports' || access !== 'full') return;
+    void loadReports();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view, access]);
 
   const loadAudit = async () => {
     setAudit(null);
@@ -1961,7 +1970,8 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
           <div className="pn-section">
             <h1 className="pn-h1">Denúncias</h1>
             <p className="pn-lead">
-              Fila dentro do painel: olhe a prova, puna de verdade ou descarte —
+              Fila dentro do painel: Punir e Descartar ficam no cartão de cada
+              denúncia pendente. Toque num deles, confira a prova e confirme —
               sempre com motivo obrigatório.
             </p>
             {reportsError && (
@@ -1988,6 +1998,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       onClick={() => {
                         setSelectedReportId(selected ? '' : r.id);
                         setReportProof(null);
+                        setReportDecisionReason('');
                         setConfirmReport('');
                       }}
                       data-testid={`pn-report-${r.id}`}
@@ -2020,6 +2031,36 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                       </span>
                       <Icon name={selected ? 'check' : 'chevronLeft'} size={18} />
                     </button>
+                    {!selected && r.status === 'pendente' && (
+                      <div className="mt-3 flex gap-2">
+                        <button
+                          onClick={() => {
+                            setSelectedReportId(r.id);
+                            setReportProof(null);
+                            setReportDecisionReason('');
+                            setConfirmReport('');
+                          }}
+                          disabled={acting || r.targetUid === '1' || r.targetUid === me.uid || (me.uid !== '1' && Number(r.targetUid) <= 3) || r.pendingSync || r.targetType === 'room'}
+                          className="pn-btn-danger flex-1"
+                          data-testid={`pn-report-punish-open-${r.id}`}
+                        >
+                          Punir
+                        </button>
+                        <button
+                          onClick={() => {
+                            setSelectedReportId(r.id);
+                            setReportProof(null);
+                            setReportDecisionReason('');
+                            setConfirmReport('');
+                          }}
+                          disabled={acting || r.targetUid === me.uid || (me.uid !== '1' && Number(r.targetUid) <= 3) || r.pendingSync}
+                          className="pn-btn-secondary flex-1"
+                          data-testid={`pn-report-dismiss-open-${r.id}`}
+                        >
+                          Descartar
+                        </button>
+                      </div>
+                    )}
                     {selected && r.status === 'pendente' && (
                       <div className="mt-4 border-t border-paper/10 pt-4">
                         <p className="pn-label">Prova</p>
