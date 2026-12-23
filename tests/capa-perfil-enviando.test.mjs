@@ -37,7 +37,7 @@ assert.doesNotMatch(cloud, /await new Promise<Blob \| null>\(\(resolve\) =>\s*ca
 
 // Capa: prévia imediata, erro fixo na tela, botão sempre liberado.
 assert.match(profile, /URL\.createObjectURL\(file\)/, 'prévia local imediata da foto escolhida');
-assert.match(profile, /\(isMe && coverPreview\) \|\| safeImageUrl\(cover as string\)/,
+assert.match(profile, /\(isMe && coverPreview\) \|\| optimizedImageUrl\(safeImageUrl\(cover as string\)\)/,
   'prévia aparece no palco enquanto sobe');
 assert.match(profile, /Foto de capa escolhida, enviando/, 'miniatura da prévia nomeada');
 assert.match(profile, /uploadImageDetailed\(file, 'cover'\)/,

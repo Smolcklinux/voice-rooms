@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { wallpaperPresetId, wallpaperStyle } from '../lib/wallpapers';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
 import { roomCoverThumbUrl } from '../lib/roomListPerf';
+import { optimizedImageUrl } from '../lib/imageDelivery';
 
 /**
  * Capa da sala sem nunca mostrar imagem quebrada.
@@ -48,7 +49,7 @@ export function RoomCover({
     <div className={`relative overflow-hidden ${className}`} style={{ ...fallbackBg, ...style }}>
       {isUrl && (
         <img
-          src={thumbWidth ? roomCoverThumbUrl(safeImageUrl(coverUrl), thumbWidth) : safeImageUrl(coverUrl)}
+          src={thumbWidth ? roomCoverThumbUrl(safeImageUrl(coverUrl), thumbWidth) : optimizedImageUrl(safeImageUrl(coverUrl))}
           alt=""
           loading="lazy"
           decoding="async"

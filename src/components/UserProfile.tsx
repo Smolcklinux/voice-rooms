@@ -43,6 +43,7 @@ import { isPendingDuplicatedInCloud } from '../lib/momentSync';
 import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
+import { optimizedImageUrl } from '../lib/imageDelivery';
 import { PETS, ageFromBirthDate } from '../lib/personality';
 import {
   partyPillLabel,
@@ -1015,7 +1016,7 @@ export default function UserProfile({
         >
           {((isMe && coverPreview) || cover) && (
             <img
-              src={(isMe && coverPreview) || safeImageUrl(cover as string)}
+              src={(isMe && coverPreview) || optimizedImageUrl(safeImageUrl(cover as string))}
               alt=""
               aria-hidden
               onError={() => coverPreview && setCoverPreview('')}
@@ -1107,7 +1108,7 @@ export default function UserProfile({
             <div className="relative mt-2 flex flex-wrap gap-2">
               {covers.map((c, i) => (
                 <div key={c} className="relative h-14 w-14 overflow-hidden rounded-xl ring-2 ring-paper/60">
-                  <img src={safeImageUrl(c)} alt="" className="h-full w-full object-cover" />
+                  <img src={optimizedImageUrl(safeImageUrl(c))} alt="" className="h-full w-full object-cover" />
                   <button
                     onClick={() => removeCover(i)}
                     aria-label="Remover foto de capa"

@@ -3,6 +3,7 @@ import { Gift3DIcon } from './Gift3D';
 import type { CSSProperties, ReactElement } from 'react';
 import { findAccessory, frameClassFor, frameColorFor, loadFrameImage } from '../lib/accessories';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
+import { optimizedImageUrl } from '../lib/imageDelivery';
 
 /** Ícones SVG em linha (traço, currentColor) — nenhum emoji na interface. */
 export type IconName =
@@ -637,7 +638,7 @@ export const AvatarBadge = memo(function AvatarBadge({
   // Cor sempre válida (hex): cor forjada via wire/banco não vira CSS livre.
   const bg = safeColor(color);
   // Foto só de host esperado; blob: é prévia local do próprio aparelho.
-  const safeImage = imageUrl?.startsWith('blob:') ? imageUrl : safeImageUrl(imageUrl);
+  const safeImage = imageUrl?.startsWith('blob:') ? imageUrl : optimizedImageUrl(safeImageUrl(imageUrl));
   // Se a foto não carregar (URL expirada, sem rede), a foto some e fica o
   // círculo colorido com a inicial — nunca um círculo invisível. Antes, o
   // ramo com foto não tinha a inicial por baixo: foto quebrada + cor vazia
