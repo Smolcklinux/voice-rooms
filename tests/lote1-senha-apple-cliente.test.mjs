@@ -206,11 +206,13 @@ assert.match(festa, /A senha não foi ativada agora/, 'PIN ignorado avisa na cri
 const joinRoomSrc = app.slice(app.indexOf('const joinRoom ='), app.indexOf('const joinRoomGate ='));
 // Só o trecho da conferência fresca (dono/UID 1/senha já conferida
 // seguem diretos fora dele, como antes).
-const freshCheckSrc = joinRoomSrc.match(/fetchRoomByCode\(room\.code\)[\s\S]*?\}\);\n      return;/)?.[0] ?? '';
+const freshCheckSrc = joinRoomSrc.slice(joinRoomSrc.indexOf('// check-fresh'));
 assert.ok(freshCheckSrc, 'trecho da conferência fresca encontrado');
 assert.ok(!freshCheckSrc.includes('joinRoomGate(room,'), 'sem confirmação não entra com objeto velho');
-assert.match(joinRoomSrc, /joinRoomGate\(fresh,/, 'só entra com sala fresca');
-assert.equal((joinRoomSrc.match(/Não consegui conferir esta sala agora/g) ?? []).length, 2, 'erro honesto nos dois caminhos de falha (null e exceção)');
+assert.match(freshCheckSrc, /joinRoomGate\(fresh,/, 'só entra com sala fresca');
+assert.match(joinRoomSrc, /decideRoomEntry/, 'visitante decide pelo entry_info fresco (093)');
+assert.ok((joinRoomSrc.match(/Não consegui conferir esta sala agora/g) ?? []).length >= 2, 'erro honesto nos caminhos de falha (visitante e dono/UID 1)');
+assert.match(joinRoomSrc, /fetchRoomFreshForEntry/, 'dono/UID 1 também conferem sala fresca');
 
 // 3) País obrigatório visível e escolhido pela pessoa: sem
 // pré-preenchimento e fora da seção recolhida (foto idem).

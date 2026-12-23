@@ -1423,19 +1423,21 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
 }
 
 
-/* ---------------- senha da sala (4 dígitos, migração 057) ---------------- */
+/* ---------------- PIN da sala (4–6 dígitos, ponte 093) ---------------- */
 
 export type RoomPasswordResult =
-  | { status: 'ok' }
+  | { status: 'ok'; expiresAt?: string | null }
   | { status: 'wrong' }
   | { status: 'locked'; retryAfterSeconds?: number }
+  | { status: 'denied' }
   | { status: 'missing' }
   | { status: 'error'; message?: string };
 
 /**
- * Dono define/troca (pin de 4 dígitos) ou remove (pin null) a senha da
- * própria sala. O hash mora só no servidor; sem a migração 057 devolve
+ * Dono define/troca (PIN de 4 a 6 dígitos) ou remove (pin null) o PIN
+ * da própria sala. O hash mora só no servidor; sem a ponte, devolve
  * 'missing' para a tela avisar honestamente em vez de fingir proteção.
+ * Moderador/painel nunca definem nem veem o PIN (painel só remove).
  */
 export async function setRoomPassword(
   code: string,
@@ -1457,9 +1459,10 @@ export async function setRoomPassword(
 }
 
 /**
- * Confere a senha digitada no servidor (só sim/não volta). Tentativas
- * erradas são limitadas no banco; sem a 057, 'missing' e a entrada
- * continua barrada — nunca entra fingindo que conferiu.
+ * Confere o PIN digitado no servidor (só estado volta, PIN/hash
+ * nunca). Tentativas erradas travam no banco por usuário/IP/sala;
+ * banido/lista negra/bloqueado volta 'denied' genérico, nem com PIN
+ * certo. Sem a ponte, 'missing' e a entrada continua barrada.
  */
 export async function verifyRoomPassword(
   code: string,
@@ -1477,15 +1480,111 @@ export async function verifyRoomPassword(
       return { status: 'error', message: error.message };
     }
     const row = (Array.isArray(data) ? data[0] : data) as
-      | { ok?: boolean; locked_seconds?: number }
+      | { ok?: boolean; locked_seconds?: number; status?: string;
+          expires_at?: string | null }
       | null;
-    if (row?.ok) return { status: 'ok' };
-    if ((row?.locked_seconds ?? 0) > 0) {
+    if (row?.ok) return { status: 'ok', expiresAt: row.expires_at ?? null };
+    if (row?.status === 'denied') return { status: 'denied' };
+    if ((row?.locked_seconds ?? 0) > 0 || row?.status === 'locked') {
       return { status: 'locked', retryAfterSeconds: row?.locked_seconds };
     }
     return { status: 'wrong' };
   } catch {
     return { status: 'error' };
+  }
+}
+
+/**
+ * "Estou em festa" do perfil (ponte 093): o servidor só devolve
+ * para quem segue a pessoa (ou ela mesma/UID 1) e não vaza nome
+ * nem dono de sala trancada/privada. Sem a ponte, null e o perfil
+ * segue como antes — nada de festa inventada no cliente.
+ */
+export interface PartyStatusRow {
+  inParty: boolean;
+  roomCode: string | null;
+  roomName: string | null;
+  hostUid: string | null;
+  hasPassword: boolean;
+  isPrivate: boolean;
+  canEnter: boolean;
+}
+
+export async function getPartyStatus(
+  targetUid: string,
+): Promise<PartyStatusRow | null> {
+  const sb = getSupabase();
+  if (!sb || !/^\d+$/.test(targetUid)) return null;
+  try {
+    const { data, error } = await sb.rpc('profile_party_status', {
+      p_target_uid: Number(targetUid),
+    });
+    if (error) return null;
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { in_party?: boolean; room_code?: string | null;
+          room_name?: string | null; host_uid?: number | null;
+          has_password?: boolean; is_private?: boolean;
+          can_enter?: boolean }
+      | null;
+    if (!row) return null;
+    return {
+      inParty: row.in_party === true,
+      roomCode: row.room_code ?? null,
+      roomName: row.room_name ?? null,
+      hostUid: row.host_uid != null ? String(row.host_uid) : null,
+      hasPassword: row.has_password === true,
+      isPrivate: row.is_private === true,
+      canEnter: row.can_enter === true,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Porta mínima da sala trancada (ponte 093): sem passe devolve só
+ * código + bandeiras para a tela do PIN abrir (convite não fura
+ * PIN); autorizado devolve nome, dono e o id da sala (roomId) —
+ * sem o id a privada autorizada entrava num stub sem membros/
+ * heartbeat/chat/cadeiras do servidor. Null sem a ponte.
+ */
+export async function getRoomEntryInfo(code: string): Promise<{
+  code: string; name: string | null; hostUid: string | null;
+  hostName: string | null; isPrivate: boolean; hasPassword: boolean;
+  authorized: boolean; canEnter: boolean; roomId: string | null;
+} | null> {
+  const sb = getSupabase();
+  if (!sb) return null;
+  try {
+    const { data, error } = await sb.rpc('room_entry_info', {
+      p_code: code.trim().toUpperCase(),
+    });
+    if (error) return null;
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { code?: string; name?: string | null; host_uid?: number | null;
+          host_name?: string | null; is_private?: boolean;
+          has_password?: boolean; authorized?: boolean;
+          can_enter?: boolean; room_id?: string | null }
+      | null;
+    if (!row?.code) return null;
+    return {
+      code: row.code,
+      name: row.name ?? null,
+      hostUid: row.host_uid != null ? String(row.host_uid) : null,
+      hostName: row.host_name ?? null,
+      isPrivate: row.is_private === true,
+      hasPassword: row.has_password === true,
+      authorized: row.authorized === true,
+      canEnter: row.can_enter === true,
+      // Id só vale autorizado; sem autorização o cliente nem
+      // guarda o que viesse (defesa em profundidade).
+      roomId: row.authorized === true &&
+        typeof row.room_id === 'string' && row.room_id
+        ? row.room_id
+        : null,
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -8711,6 +8810,58 @@ export async function adminUnbanRoom(
     return { ok: true };
   } catch {
     return { ok: false, error: 'Não consegui desbanir a sala. Nada foi feito; tente de novo.' };
+  }
+}
+
+/**
+ * Painel: remover o PIN da sala do usuário (ponte 093,
+ * admin_room_pin_clear). Só painel completo (UID 1–3 verificado
+ * no servidor); UID 2/3 nunca em sala de UID 1–3; motivo
+ * obrigatório e auditoria no servidor. O painel nunca vê nem
+ * define o PIN — só remove. Sem a ponte, erro honesto.
+ */
+export async function adminClearRoomPin(
+  roomCode: string,
+  reason: string,
+  actorUid?: string,
+): Promise<{ ok: boolean; error?: string }> {
+  const sb = getSupabase();
+  if (!sb) return { ok: false, error: 'Sem conexão com a nuvem neste aparelho. Nada foi feito.' };
+  const code = roomCode.trim().toUpperCase();
+  if (!code) return { ok: false, error: 'Sala sem código confirmado. Nada foi feito.' };
+  if (reason.trim().length < 3) {
+    return { ok: false, error: 'Motivo obrigatório para remover o PIN pelo painel. Nada foi feito.' };
+  }
+  const actor = await fullPanelActor(actorUid);
+  if (!actor) {
+    return { ok: false, error: 'Seu acesso ao painel completo não foi confirmado. Nada foi feito.' };
+  }
+  try {
+    const { data, error } = await sb.rpc('admin_room_pin_clear', {
+      p_code: code,
+      p_reason: reason.trim().slice(0, 300),
+    });
+    if (error && rpcMissing(error)) {
+      return { ok: false, error: 'Remover PIN pelo painel ainda não está ativo no servidor (ponte 093 pendente). Nada foi feito.' };
+    }
+    if (error) {
+      return {
+        ok: false,
+        error: panelRpcErrorMessage(
+          (error as { message?: string }).message ?? '',
+          'Não consegui remover o PIN desta sala. Nada foi feito; tente de novo.',
+        ),
+      };
+    }
+    const row = (Array.isArray(data) ? data[0] : data) as
+      | { has_password?: boolean }
+      | null;
+    if (!row || row.has_password !== false) {
+      return { ok: false, error: 'O servidor não confirmou a remoção do PIN. Confira a sala antes de avisar o dono.' };
+    }
+    return { ok: true };
+  } catch {
+    return { ok: false, error: 'Não consegui remover o PIN desta sala. Nada foi feito; tente de novo.' };
   }
 }
 

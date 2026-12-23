@@ -49,13 +49,13 @@ assert.match(gate, /inputMode="numeric"/);
 assert.match(gate, /room-pin-shake/);
 assert.match(gate, /Conferindo/);
 assert.match(gate, /min-h-11/);
-assert.match(gate, /Senha incorreta/);
+assert.match(gate, /PIN incorreto/);
 assert.doesNotMatch(gate, /[\u{1F300}-\u{1FAFF}]/u, 'sem emoji na janela');
 
 // Dono define na criação e na edição; cadeado na lista.
-assert.match(festa, /Senha da sala \(opcional, 4 dígitos\)/);
+assert.match(festa, /PIN da sala \(opcional, 4 a 6 dígitos\)/);
 assert.match(festa, /room\.isPrivate \|\| room\.hasPassword/);
-assert.match(edit, /Ativar senha/);
+assert.match(edit, /Ativar PIN/);
 assert.match(edit, /Remover/);
 
 // Segurança: hash no servidor, bandeira sem hash, RPCs, rate limit.
@@ -70,7 +70,7 @@ assert.match(db, /'missing'/, 'fallback honesto sem a 057');
 
 // Token de voz amarrado ao passe da senha.
 assert.match(token, /room_password_grants/);
-assert.match(token, /'password_required', 'Sala protegida por senha\.'/,
+assert.match(token, /'password_required', 'Sala protegida por PIN\.'/,
   'token sem passe é recusado com código próprio');
 
 console.log('senha-sala-4-digitos: ok');

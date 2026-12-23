@@ -58,7 +58,8 @@ assert.match(profile, /unfollowUser\(person\.uid, me\.uid\)/, 'desseguir real');
 assert.doesNotMatch(profile, /userprofile-wallet-btn|WalletPanel/, 'carteira fora do perfil, só no Eu');
 assert.match(profile, /fallou:join-room/, 'entrar pede o portão do App quando não há handler');
 assert.match(profile, /cloud.isPrivate && !isMe/, 'sala privada de outra pessoa não vaza');
-assert.match(profile, /Sala com senha/, 'sala com senha avisada sem ocupantes');
+assert.doesNotMatch(profile, /Sala com PIN|Entrar com PIN|aria-label="com senha"/,
+  'perfil não anuncia PIN/senha; PIN só na tela de entrada (Gabriel, 2026-12-22)');
 
 // Hierarquia do servidor
 assert.match(profile, /CEO · DONO DO FALLOU/, 'faixa do dono');

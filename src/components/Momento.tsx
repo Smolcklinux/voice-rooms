@@ -2399,7 +2399,7 @@ export default function Momento({
         />
       )}
       {selected && (
-        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => refresh()} />
+        <UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => refresh()} onJoinRoom={onJoinRoom} />
       )}
     </div>
   );

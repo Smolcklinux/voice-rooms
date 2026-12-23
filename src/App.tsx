@@ -18,8 +18,8 @@ import {
 import { KEYS, store } from './lib/store';
 import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProfile } from './lib/profile';
 import { remapLocalUid } from './lib/uidAdoption';
-import { fetchRoomByCode, fetchRoomFreshForEntry, syncProfile } from './lib/roomsApi';
-import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatusResult, getPhotoRemovalStatus, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { fetchRoomByCode, fetchRoomFreshForEntry, fetchRoomOrEntryStub, syncProfile } from './lib/roomsApi';
+import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatusResult, getPhotoRemovalStatus, getRoomEntryInfo, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
 import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
@@ -27,7 +27,7 @@ import { STARTING_GOLD } from './lib/gifts';
 import { notifyUser, refreshPushSubscription } from './lib/push';
 import RoomInviteModal from './components/RoomInviteModal';
 import RoomPasswordGate from './components/RoomPasswordGate';
-import { canOpenRoomFromBalloon, needsRoomPassword } from './lib/roomPassword';
+import { canOpenRoomFromBalloon, decideRoomEntry, entryInfoRoom, gateRoomForDisplay, needsRoomPassword } from './lib/roomPassword';
 import GiftAnnounceBalloon from './components/GiftAnnounceBalloon';
 import GlobalAnnouncementBubble from './components/GlobalAnnouncementBubble';
 import { listPendingRoomInvites, respondRoomInvite, subscribeRoomInvites, type RoomInvite } from './lib/roomInvites';
@@ -708,7 +708,7 @@ export default function App() {
     } catch {
       // segue mesmo assim
     }
-    void fetchRoomByCode(code).then((room) => {
+    void fetchRoomOrEntryStub(code).then((room) => {
       if (!room) {
         toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
@@ -996,20 +996,15 @@ export default function App() {
   /** Entrar numa sala — barrado quando há bloqueio entre mim e o dono,
    * e quando estou banido (checagem na hora, além do vigia de 1 min). */
   const joinRoom = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
-    // Lista velha/fallback sem cadeado não furam a senha (lote 1):
-    // antes de entrar como visitante, confere a sala fresca no
-    // servidor (hasPassword/isPrivate/dono atuais). Vale para Festa,
-    // Planeta/matchmaking, código, convite, link e balão — todos
-    // passam por aqui. Dono e UID 1 entram direto, sem espera.
-    // Dono/UID 1 também conferem a sala fresca (2026-12-18):
-    // pular esta etapa era o caminho da sala fantasma só-local
-    // abrir a tela e só quebrar no token de voz, com erro de
-    // sessão. Sala só-local tenta reparar aguardado; sem reparo,
-    // erro real aqui, sem entrar.
-    if (
-      profile &&
-      (isHost || profile.uid === '1' || room.hostUid === profile.uid || !room.dbId)
-    ) {
+    if (!profile) return;
+    // Dono preservado por qualquer caminho (pill do próprio perfil
+    // inclusive): isHost de quem chamou OU hostUid batendo. Dono e
+    // UID 1 nunca caem na tela do PIN da sala.
+    const iAmHost = isHost || room.hostUid === profile.uid;
+    if (iAmHost || profile.uid === '1' || !room.dbId && iAmHost) {
+      // Dono/UID 1 também conferem a sala fresca (2026-12-18):
+      // pular esta etapa era o caminho da sala fantasma só-local
+      // abrir a tela e só quebrar no token de voz.
       void fetchRoomFreshForEntry(room, profile).then(({ room: fresh, error }) => {
         if (!fresh) {
           toast.error(error ?? 'Não consegui conferir esta sala agora. Tente de novo.');
@@ -1021,25 +1016,88 @@ export default function App() {
       });
       return;
     }
-    if (!passwordOk && profile && profile.uid !== '1' && room.hostUid !== profile.uid) {
-      void fetchRoomByCode(room.code).then((fresh) => {
-        if (!fresh) {
-          // Sem confirmação, a tela da sala NÃO abre (fail-closed),
-          // mesmo que a lista velha diga "pública": ela pode ter
-          // ganhado senha/ficado privada depois da lista, e abrir com
-          // o objeto velho expunha chat/tela sem passe. Erro honesto
-          // e a pessoa toca de novo para tentar outra vez.
-          toast.error('Não consegui conferir esta sala agora. Tente de novo.');
+    // Visitante (inclusive logo após desbloquear): a porta mínima
+    // do servidor decide com dado fresco — passe de 45 min entra
+    // sem PIN de novo, seguidor em privada sem PIN entra, com PIN
+    // sem passe abre a tela sanitizada, banido recusa genérica.
+    // Objeto velho de quem chamou nunca entra: autorizada, a sala
+    // é a do entry_info/busca fresca; sem confirmação, erro honesto.
+    void (async () => {
+      const entry = await getRoomEntryInfo(room.code).catch(() => null);
+      const decision = decideRoomEntry(room, entry, profile.uid, passwordOk);
+      if (decision.action === 'denied') {
+        toast.warning('Você não pode entrar nesta sala agora.');
+        return;
+      }
+      if (decision.action === 'gate') {
+        if (passwordOk) {
+          // PIN acabou de conferir mas o servidor não autoriza:
+          // não entra com objeto velho nem reabre o PIN em loop.
+          toast.error('Não consegui confirmar sua entrada nesta sala agora. Toque de novo para tentar.');
           return;
         }
-        joinRoomGate(fresh, fresh.hostUid === profile.uid, passwordOk);
-      }).catch(() => {
-        toast.error('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
-      });
-      return;
-    }
-    joinRoomGate(room, isHost, passwordOk);
+        setPasswordRoom({ room: decision.room, isHost: false });
+        return;
+      }
+      if (decision.action === 'private-no-pin') {
+        toast.warning('Esta sala é privada. Siga o dono da sala ou peça um convite para entrar.');
+        return;
+      }
+      if (decision.action === 'enter-authorized' && entry) {
+        // Sala fresca completa: a busca comum esconde a privada
+        // alheia mesmo de quem tem passe/é seguidor, então o
+        // entry_info autorizado traz nome/dono/id do servidor —
+        // é esse dbId que liga membros/heartbeat/chat/cadeiras.
+        // Sem dbId em sala privada não entra em stub quebrado:
+        // erro honesto e toque de novo.
+        const fresh = await fetchRoomByCode(room.code).catch(() => null);
+        const target = fresh && fresh.code === entry.code
+          ? { ...fresh, name: entry.name ?? fresh.name,
+              hostUid: entry.hostUid ?? fresh.hostUid,
+              hostName: entry.hostName ?? fresh.hostName,
+              isPrivate: entry.isPrivate, hasPassword: entry.hasPassword,
+              dbId: entry.roomId ?? fresh.dbId }
+          : entryInfoRoom(entry, room);
+        if (target.isPrivate && !target.dbId) {
+          toast.error('Não consegui confirmar sua entrada nesta sala agora. Toque de novo para tentar.');
+          return;
+        }
+        joinRoomGate(target, target.hostUid === profile.uid, true);
+        return;
+      }
+      // check-fresh: pública sem PIN (ou ponte ausente) — sala
+      // fresca da busca; sem confirmação não entra (fail-closed).
+      const fresh = await fetchRoomByCode(room.code).catch(() => null);
+      if (!fresh) {
+        if (room.hasPassword && !passwordOk) {
+          setPasswordRoom({ room: gateRoomForDisplay(room, profile.uid), isHost: false });
+          return;
+        }
+        toast.error('Não consegui conferir esta sala agora. Tente de novo.');
+        return;
+      }
+      joinRoomGate(fresh, fresh.hostUid === profile.uid, passwordOk);
+    })().catch(() => {
+      toast.error('Não consegui conferir esta sala agora. Confira a internet e tente de novo.');
+    });
   };
+
+  // Pill "estou em festa" de superfície sem onJoinRoom (perfil
+  // aberto de Mensagens/Momentos/FollowList/RoomView/deep-link):
+  // o App escuta o evento, confirma com ack e entra pelo mesmo
+  // portão. Sem isto a pill era fantasma nessas superfícies.
+  const joinRoomRef = useRef(joinRoom);
+  joinRoomRef.current = joinRoom;
+  useEffect(() => {
+    const onJoinRequest = (event: Event) => {
+      const room = (event as CustomEvent<{ room?: RoomInfo }>).detail?.room;
+      if (!room?.code) return;
+      window.dispatchEvent(new CustomEvent('fallou:join-room-ack'));
+      joinRoomRef.current(room, room.hostUid === profileRef.current?.uid);
+    };
+    window.addEventListener('fallou:join-room', onJoinRequest);
+    return () => window.removeEventListener('fallou:join-room', onJoinRequest);
+  }, []);
 
   const joinRoomGate = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
     // Banimento só da sala (074): sala suspensa não abre para ninguém,
@@ -1052,10 +1110,10 @@ export default function App() {
         : 'Esta sala está suspensa pela moderação.');
       return;
     }
-    // Senha da sala (4 dígitos do dono): vale para qualquer usuário
+    // PIN da sala (4 a 6 dígitos do dono): vale para qualquer usuário
     // comum, por qualquer caminho (Festa, Planeta, código, convite,
     // balão, perfil) — todos passam por aqui. Dono e UID 1 entram
-    // direto; os demais só com a senha conferida no servidor.
+    // direto; os demais só com o PIN conferido no servidor.
     if (!passwordOk && needsRoomPassword(room, profile?.uid)) {
       setPasswordRoom({ room, isHost });
       return;
@@ -1144,7 +1202,7 @@ export default function App() {
     if (!inv) return;
     setRoomInvites((cur) => cur.slice(1));
     void respondRoomInvite(inv.id, true);
-    void fetchRoomByCode(inv.roomCode).then((room) => {
+    void fetchRoomOrEntryStub(inv.roomCode).then((room) => {
       if (!room) {
         toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
@@ -1630,6 +1688,7 @@ export default function App() {
             me={profile}
             onBack={() => setDeepProfileUid('')}
             onFollowChange={() => undefined}
+            onJoinRoom={(room) => joinRoom(room, room.hostUid === profile.uid)}
           />
         </Suspense>
       )}

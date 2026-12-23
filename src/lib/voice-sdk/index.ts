@@ -252,7 +252,7 @@ class FallouVoiceSdk implements VoiceSdk {
           // Terminal (V27): sem passe de senha não há voz nem
           // fallback PeerJS — o portão de senha é o caminho.
           this.opts.cb.onError(
-            'Esta sala é protegida por senha. Saia e entre de novo digitando a senha de 4 dígitos do dono da sala.',
+            'Esta sala é protegida por senha. Saia e entre de novo digitando o PIN do dono da sala.',
           );
           return 'auth-error';
         }

@@ -14,7 +14,7 @@ import { coverImageUrl, isCloudinaryConfigured, uploadImageDetailed, uploadFailu
 import { Icon } from './icons';
 import CoverCropSheet from './CoverCropSheet';
 import { setRoomPassword } from '../lib/db';
-import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
+import { isValidRoomPin, isWeakRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 
 interface RoomEditProps {
   room: RoomInfo;
@@ -92,7 +92,11 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
 
   const applyPin = async (pin: string | null) => {
     if (pin !== null && !isValidRoomPin(pin)) {
-      setPinMessage('A senha precisa ter 4 dígitos numéricos.');
+      setPinMessage('O PIN precisa ter de 4 a 6 dígitos numéricos.');
+      return;
+    }
+    if (pin !== null && isWeakRoomPin(pin)) {
+      setPinMessage('PIN fraco demais: evite repetição e sequência (ex.: 1111, 1234).');
       return;
     }
     setPinBusy(true);
@@ -102,14 +106,14 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     if (result.status === 'ok') {
       setHasPassword(pin !== null);
       setPinDraft('');
-      setPinMessage(pin ? 'Senha ativada. Outro usuário só entra com os 4 dígitos.' : 'Senha removida. A sala volta a abrir sem senha.');
+      setPinMessage(pin ? 'PIN ativado. Outro usuário só entra com o PIN; quem já tinha passe precisa digitar de novo.' : 'PIN removido. A sala volta a abrir sem PIN.');
       onSaved({ ...room, hasPassword: pin !== null });
       return;
     }
     setPinMessage(
       result.status === 'missing'
-        ? 'A senha só ativa após a atualização do servidor (migração 057). Nada foi alterado.'
-        : 'Não consegui alterar a senha agora. Confira a conexão e tente de novo.',
+        ? 'O PIN só ativa após a atualização do servidor. Nada foi alterado.'
+        : 'Não consegui alterar o PIN agora. Confira a conexão e tente de novo.',
     );
   };
 
@@ -323,30 +327,32 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
         <div className="mt-5 border-t border-paper/10 pt-4">
           <label className="flex items-center gap-2 text-xs font-medium text-faint/70">
             <Icon name="lock" size={14} />
-            Senha da sala (4 dígitos)
+            PIN da sala (4 a 6 dígitos)
           </label>
           <p className="mt-1 text-xs leading-relaxed text-faint/60">
             {hasPassword
-              ? 'Sua sala está protegida: outro usuário só entra com a senha. Você entra direto.'
-              : 'Sem senha: qualquer usuário pode entrar. Defina 4 dígitos para proteger.'}
+              ? 'Sua sala está protegida: outro usuário só entra com o PIN. Você entra direto. O PIN atual não aparece para ninguém.'
+              : 'Sem PIN: qualquer usuário pode entrar. Defina de 4 a 6 dígitos para proteger.'}
           </p>
           <div className="mt-2 flex gap-2">
             <input
               value={pinDraft}
               onChange={(e) => setPinDraft(sanitizeRoomPin(e.target.value))}
+              type="password"
               inputMode="numeric"
+              autoComplete="off"
               pattern="[0-9]*"
-              maxLength={4}
-              placeholder={hasPassword ? 'Nova senha' : 'Ex.: 1234'}
-              aria-label="Senha da sala, 4 dígitos"
+              maxLength={6}
+              placeholder={hasPassword ? 'Novo PIN' : '4 a 6 dígitos'}
+              aria-label="PIN da sala, de 4 a 6 dígitos"
               className="min-h-11 w-32 rounded-xl bg-panel px-3 py-3 text-center text-lg font-bold tracking-[0.4em] outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
             <button
               onClick={() => void applyPin(pinDraft)}
-              disabled={pinBusy || !isValidRoomPin(pinDraft)}
+              disabled={pinBusy || !isValidRoomPin(pinDraft) || isWeakRoomPin(pinDraft)}
               className="min-h-11 flex-1 rounded-xl bg-brand py-3 text-sm font-semibold text-white active:scale-95 disabled:opacity-50"
             >
-              {pinBusy ? 'Salvando…' : hasPassword ? 'Trocar senha' : 'Ativar senha'}
+              {pinBusy ? 'Salvando…' : hasPassword ? 'Trocar PIN' : 'Ativar PIN'}
             </button>
             {hasPassword && (
               <button

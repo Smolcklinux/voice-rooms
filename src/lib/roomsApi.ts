@@ -5,6 +5,7 @@ import * as db from './db';
 import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
 import { getSupabase } from './supabase';
 import { fetchWithTimeout, withTimeout } from './withTimeout';
+import { entryInfoRoom } from './roomPassword';
 
 /**
  * Chamada autenticada às rotas /api (rooms): o servidor exige sessão
@@ -117,6 +118,21 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
   return all.find((r) => r.code.toUpperCase() === wanted) ?? null;
 }
 
+/**
+ * Código/convite/deep-link: sala privada (com ou sem PIN) some da
+ * busca comum, mas a porta mínima (room_entry_info) devolve o stub
+ * sanitizado para a tela do PIN abrir — ou a sala autorizada
+ * completa com dbId (passe, seguidor/convite sem PIN; convite
+ * não fura PIN). Sem entry_info, null como antes.
+ */
+export async function fetchRoomOrEntryStub(code: string): Promise<RoomInfo | null> {
+  const found = await fetchRoomByCode(code).catch(() => null);
+  if (found) return found;
+  const entry = await db.getRoomEntryInfo(code).catch(() => null);
+  if (!entry) return null;
+  return entryInfoRoom(entry);
+}
+
 /** Sala que este usuário já tem (limite de 1 sala por usuário). */
 export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
   if (db.isSupabaseConfigured()) {
@@ -160,6 +176,25 @@ export async function fetchRoomFreshForEntry(
     () => ({ status: 'unavailable' as const }),
   );
   if (result.status === 'found') return { room: result.room };
+  // Ponte 093: autorizado, a porta mínima devolve a sala
+  // completa (nome/dono/id) mesmo quando a leitura comum
+  // esconde a privada. Sem id fresco nem id conhecido da mesma
+  // sala, não finge sala completa: cai para reparo/erro abaixo.
+  const entry = await db.getRoomEntryInfo(room.code).catch(() => null);
+  if (entry?.authorized && entry.name && (entry.roomId || room.dbId)) {
+    return {
+      room: normalizeRoom({
+        ...room,
+        code: entry.code,
+        name: entry.name,
+        hostUid: entry.hostUid ?? room.hostUid,
+        hostName: entry.hostName ?? room.hostName,
+        isPrivate: entry.isPrivate,
+        hasPassword: entry.hasPassword,
+        dbId: entry.roomId ?? room.dbId,
+      }),
+    };
+  }
   const ownRoom = room.hostUid === profile.uid;
   if (result.status === 'not-found') {
     if (ownRoom) {

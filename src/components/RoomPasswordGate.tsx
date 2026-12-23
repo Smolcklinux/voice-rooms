@@ -6,9 +6,10 @@ import { Icon } from './icons';
 import { safeColor, safeImageUrl } from '../lib/wireGuard';
 
 /**
- * Janela da senha da sala (4 dígitos): estrutura quieta, momento alto
- * no cadeado e nas casas dos dígitos. A conferência é no servidor
- * (migração 057); aqui nunca existe a senha certa para comparar.
+ * Janela do PIN da sala (4 a 6 dígitos, ponte 093): estrutura
+ * quieta, momento alto no cadeado e nas casas dos dígitos, sempre
+ * mascarados. A conferência é no servidor; aqui nunca existe o
+ * PIN certo para comparar, e banido recebe recusa genérica.
  */
 export default function RoomPasswordGate({
   room,
@@ -19,7 +20,7 @@ export default function RoomPasswordGate({
   onCancel: () => void;
   onUnlocked: () => void;
 }) {
-  const [digits, setDigits] = useState<string[]>(['', '', '', '']);
+  const [digits, setDigits] = useState<string[]>(['', '', '', '', '', '']);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState('');
   const [shake, setShake] = useState(0);
@@ -31,15 +32,22 @@ export default function RoomPasswordGate({
   }, []);
 
   const pin = digits.join('');
+  // Sala privada nunca exibe nome/dono/capa antes do PIN,
+  // independente de quem chamou (Festa, código, convite, perfil,
+  // deep-link): a sanitização mora aqui, não só no chamador.
+  // Dono e UID 1 nunca veem esta tela. Pública com PIN já é
+  // listada com nome e mantém a identidade.
+  const shownName = room.isPrivate ? 'Sala protegida' : room.name;
+  const shownHost = room.isPrivate ? '' : room.hostName;
   // Capa/cor vêm da sala (dado de outro usuário): só URL da cloud do
   // app e cor hex válida entram na tela (V32).
-  const coverUrl = safeImageUrl(room.coverUrl);
-  const coverColor = safeColor(room.cover ?? room.color, '#8b5cf6');
+  const coverUrl = room.isPrivate ? undefined : safeImageUrl(room.coverUrl);
+  const coverColor = safeColor(room.isPrivate ? undefined : (room.cover ?? room.color), '#8b5cf6');
 
   const fail = (message: string) => {
     setError(message);
     setShake((n) => n + 1);
-    setDigits(['', '', '', '']);
+    setDigits(['', '', '', '', '', '']);
     window.setTimeout(() => inputs.current[0]?.focus(), 60);
   };
 
@@ -58,15 +66,19 @@ export default function RoomPasswordGate({
       fail(`Muitas tentativas. Aguarde ${min} min para tentar de novo.`);
       return;
     }
+    if (result.status === 'denied') {
+      fail('Você não pode entrar nesta sala agora.');
+      return;
+    }
     if (result.status === 'missing') {
-      fail('A senha desta sala ainda não pode ser conferida (servidor em atualização). Tente mais tarde.');
+      fail('O PIN desta sala ainda não pode ser conferido (servidor em atualização). Tente mais tarde.');
       return;
     }
     if (result.status === 'error') {
-      fail('Não consegui conferir a senha agora. Confira a internet e tente de novo.');
+      fail('Não consegui conferir o PIN agora. Confira a internet e tente de novo.');
       return;
     }
-    fail('Senha incorreta. Confira os 4 dígitos com o dono da sala.');
+    fail('PIN incorreto. Confira os dígitos com o dono da sala.');
   };
 
   const setDigit = (index: number, raw: string) => {
@@ -76,17 +88,21 @@ export default function RoomPasswordGate({
       setDigits((cur) => cur.map((d, i) => (i === index ? '' : d)));
       return;
     }
-    // Colar/autopreencher os 4 de uma vez preenche todas as casas.
+    // Colar/autopreencher de uma vez preenche as casas a partir daqui.
     if (clean.length > 1) {
-      const next = [0, 1, 2, 3].map((i) => clean[i] ?? '');
+      const next = digits.map((d, i) =>
+        i >= index && i < index + clean.length ? clean[i - index] : d);
       setDigits(next);
-      inputs.current[Math.min(3, clean.length)]?.focus();
-      if (clean.length === 4) void submit(clean);
+      inputs.current[Math.min(5, index + clean.length)]?.focus();
+      const joined = next.join('');
+      if (joined.length === 6) void submit(joined);
       return;
     }
     const next = digits.map((d, i) => (i === index ? clean : d));
     setDigits(next);
-    if (index < 3) inputs.current[index + 1]?.focus();
+    if (index < 5) inputs.current[index + 1]?.focus();
+    // 6 dígitos confere sozinho; 4–5 conferem no botão Entrar
+    // (o tamanho do PIN é do dono, a tela não o revela).
     if (next.every(Boolean)) void submit(next.join(''));
   };
 
@@ -95,7 +111,7 @@ export default function RoomPasswordGate({
       className="fixed inset-0 z-[80] flex items-center justify-center bg-inkdeep/85 p-4 backdrop-blur-sm"
       role="dialog"
       aria-modal="true"
-      aria-label={`Senha da sala ${room.name}`}
+      aria-label={`PIN da sala ${shownName}`}
       onClick={onCancel}
     >
       <div
@@ -120,25 +136,25 @@ export default function RoomPasswordGate({
               className="flex h-16 w-16 items-center justify-center rounded-2xl text-3xl font-bold text-white ring-1 ring-paper/20"
               style={{ background: `linear-gradient(135deg, ${coverColor}, #141a24)` }}
             >
-              {(room.name.trim().charAt(0) || 'F').toUpperCase()}
+              {(shownName.trim().charAt(0) || 'F').toUpperCase()}
             </span>
           )}
           <span className="room-lock-badge absolute left-1/2 top-[74px] flex h-9 w-9 -translate-x-1/2 items-center justify-center rounded-full bg-brand text-white ring-4 ring-panel2">
             <Icon name="lock" size={16} />
           </span>
-          <h3 className="mt-7 max-w-full truncate text-lg font-bold text-paper">{room.name}</h3>
+          <h3 className="mt-7 max-w-full truncate text-lg font-bold text-paper">{shownName}</h3>
           <p className="mt-0.5 text-sm text-faint/70">
-            Sala de {room.hostName} · protegida por senha
+            {shownHost ? `Sala de ${shownHost} · protegida por PIN` : 'Sala protegida por PIN'}
           </p>
           <p className="mt-2 text-sm leading-relaxed text-mist">
-            Digite a senha de 4 dígitos que o dono da sala criou para entrar.
+            Digite o PIN de 4 a 6 dígitos que o dono da sala criou para entrar.
           </p>
         </div>
 
         <div className="px-5 pb-5">
           <div
             key={shake}
-            className={`flex justify-center gap-3 ${shake > 0 ? 'room-pin-shake' : ''}`}
+            className={`flex justify-center gap-2 ${shake > 0 ? 'room-pin-shake' : ''}`}
           >
             {digits.map((digit, i) => (
               <input
@@ -155,13 +171,14 @@ export default function RoomPasswordGate({
                   if (e.key === 'Enter') void submit(pin);
                   if (e.key === 'Escape') onCancel();
                 }}
+                type="password"
                 inputMode="numeric"
-                autoComplete={i === 0 ? 'one-time-code' : 'off'}
+                autoComplete="off"
                 pattern="[0-9]*"
-                maxLength={4}
+                maxLength={6}
                 disabled={checking}
-                aria-label={`Dígito ${i + 1} da senha`}
-                className={`h-16 w-14 rounded-2xl bg-panel text-center text-3xl font-bold text-paper outline-none ring-2 transition disabled:opacity-60 ${
+                aria-label={`Dígito ${i + 1} do PIN`}
+                className={`h-14 w-11 rounded-2xl bg-panel text-center text-3xl font-bold text-paper outline-none ring-2 transition disabled:opacity-60 ${
                   digit ? 'room-pin-pop ring-brand/70' : 'ring-paper/15 focus:ring-brand'
                 } ${error ? 'ring-red-400/70' : ''}`}
               />
@@ -170,11 +187,11 @@ export default function RoomPasswordGate({
 
           <div className="mt-3 min-h-6 text-center" aria-live="polite">
             {checking ? (
-              <p className="text-sm font-medium text-mist">Conferindo a senha…</p>
+              <p className="text-sm font-medium text-mist">Conferindo o PIN…</p>
             ) : error ? (
               <p className="text-sm font-medium leading-relaxed text-red-300">{error}</p>
             ) : (
-              <p className="text-xs text-faint/50">Peça a senha ao dono da sala se não tiver.</p>
+              <p className="text-xs text-faint/50">Peça o PIN ao dono da sala se não tiver.</p>
             )}
           </div>
 

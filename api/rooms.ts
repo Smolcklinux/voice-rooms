@@ -11,8 +11,11 @@ import {
 // com código e dono iguais ao ator; isPrivate/hasPassword saem do
 // banco e nunca são rebaixados pelo corpo. GET exige sessão com
 // token SÓ em Authorization: Bearer (nunca query string, que vaza
-// em log/histórico — B7) e privada só para dono/membro com
-// presença viva (5 min)/convidado válido (7 dias)/passe. Banco
+// em log/histórico — B7) e privada só para dono/passe, ou — só
+// em sala SEM PIN — convidado (aceito sem prazo, pendente 7
+// dias) ou seguidor do dono; presença NÃO autoriza (linha
+// auto-inserível). Convite não fura PIN
+// (mesma regra do room_entry_info e do token de voz). Banco
 // indisponível: falha fechado.
 
 const ROOM_CODE_RE = /^[A-Z0-9]{6}$/; // numérico novo ou código antigo na transição
@@ -32,6 +35,8 @@ interface RoomRow {
 
 function toRoomInfo(r: RoomRow, hostName: string) {
   return {
+    // Id só sai para sala visível/autorizada nesta resposta.
+    dbId: r.id,
     code: r.code,
     name: r.title,
     topic: r.theme ?? 'Bate-papo',
@@ -90,22 +95,48 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         visible.push(row);
         continue;
       }
-      const { data: member } = await admin.from('room_members')
-        .select('uid').eq('room_id', row.id).eq('uid', actor.uid)
-        .gt('last_seen_at', new Date(Date.now() - 5 * 60_000).toISOString())
-        .limit(1);
+      // Presença NÃO autoriza: room_members é inserido pelo
+      // próprio cliente; presença forjada abriria a privada.
       const { data: invite } = await admin.from('room_invites')
         .select('id').eq('room_code', row.code).eq('to_uid', actor.uid)
-        .in('status', ['pending', 'accepted'])
-        .gt('created_at', new Date(Date.now() - 7 * 24 * 3600_000).toISOString())
+        .or(`status.eq.accepted,and(status.eq.pending,created_at.gt.${new Date(Date.now() - 7 * 24 * 3600_000).toISOString()})`)
         .limit(1);
-      const { data: grant } = await admin.from('room_password_grants')
-        .select('expires_at').eq('room_code', row.code)
+      let { data: grant, error: grantError } = await admin
+        .from('room_password_grants')
+        .select('expires_at,pin_version').eq('room_code', row.code)
         .eq('uid', actor.uid).maybeSingle();
-      const grantOk = typeof (grant as { expires_at?: unknown } | null)?.expires_at === 'string' &&
+      const legacyNoVersionColumn = Boolean(grantError);
+      if (grantError) {
+        const fb = await admin.from('room_password_grants')
+          .select('expires_at').eq('room_code', row.code)
+          .eq('uid', actor.uid).maybeSingle();
+        grant = fb.data as typeof grant;
+      }
+      let grantOk = typeof (grant as { expires_at?: unknown } | null)?.expires_at === 'string' &&
         Date.parse((grant as { expires_at: string }).expires_at) > Date.now();
-      if ((Array.isArray(member) && member.length > 0) ||
-          (Array.isArray(invite) && invite.length > 0) || grantOk) {
+      const grantVersion = (grant as { pin_version?: unknown } | null)?.pin_version;
+      // Pós-093 passe sem versão não autoriza (derrubado na ponte).
+      if (grantOk && !legacyNoVersionColumn && typeof grantVersion !== 'number') {
+        grantOk = false;
+      }
+      if (grantOk && typeof grantVersion === 'number') {
+        const { data: pinRow } = await admin.from('room_passwords')
+          .select('pin_version').eq('room_code', row.code).maybeSingle();
+        grantOk = (pinRow as { pin_version?: unknown } | null)?.pin_version
+          === grantVersion;
+      }
+      // Privada sem PIN: seguidor do dono vê/entrar (estou em festa).
+      let followerOk = false;
+      if (!row.has_password) {
+        const { data: follow } = await admin.from('follows')
+          .select('follower_uid').eq('follower_uid', actor.uid)
+          .eq('following_uid', row.owner_uid).limit(1);
+        followerOk = Array.isArray(follow) && follow.length > 0;
+      }
+      // Convite/seguidor só abrem sala SEM PIN; com PIN, só o
+      // passe válido mostra a sala completa.
+      if (grantOk || (!row.has_password &&
+          ((Array.isArray(invite) && invite.length > 0) || followerOk))) {
         visible.push(row);
       }
     }

@@ -6766,6 +6766,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           me={profile}
           onBack={() => setProfilePeer(null)}
           onFollowChange={() => undefined}
+          onJoinRoom={(r) => {
+            setProfilePeer(null);
+            if (onJoinRoom) onJoinRoom(r, r.hostUid === profile.uid);
+            else showToast('Saia desta sala para entrar em outra.', { kind: 'warning' });
+          }}
           onBlockChange={(uid) => {
             setBlockedTick((t) => t + 1);
             // Bloqueei o host: saio da sala dele.

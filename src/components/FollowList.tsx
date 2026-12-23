@@ -1,6 +1,6 @@
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { Profile } from '../lib/types';
+import type { Profile, RoomInfo } from '../lib/types';
 import type { Contact } from '../lib/social';
 import {
   followUser,
@@ -39,7 +39,7 @@ const TABS: { id: Tab; label: string }[] = [
  * - Seguir / Deixar de seguir funciona na hora (local + Supabase).
  * - Tocar numa pessoa abre o perfil dela (UserProfile).
  */
-export default function FollowList({ me, onClose }: { me: Profile; onClose: () => void }) {
+export default function FollowList({ me, onClose, onJoinRoom }: { me: Profile; onClose: () => void; onJoinRoom?: (room: RoomInfo) => void }) {
   useBackClose(true, onClose, BACK_PRIORITY.screen, 'seguir-seguidores');
   const [tab, setTab] = useState<Tab>('following');
   const [follows, setFollows] = useState<FollowState>(() => loadFollows());
@@ -267,6 +267,7 @@ export default function FollowList({ me, onClose }: { me: Profile; onClose: () =
           onBack={() => setSelected(null)}
           onFollowChange={() => setFollows(loadFollows())}
           onBlockChange={() => setFollows(loadFollows())}
+          onJoinRoom={onJoinRoom}
         />
       )}
     </div>

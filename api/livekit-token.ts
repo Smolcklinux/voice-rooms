@@ -116,28 +116,84 @@ async function checkEntry(
     if (Array.isArray(blocks) && blocks.length > 0) {
       return { error: [403, 'blocked_by_owner', 'Você não pode entrar nesta sala.'], seated, muted: false };
     }
+    // PIN (ponte 093): passe curto (45 min) amarrado à versão do
+    // PIN. Trocar/remover o PIN apaga passes e sobe a versão —
+    // passe velho não emite token. Quem está dentro com presença
+    // viva renova o passe na renovação do token; saiu e esfriou
+    // (presença > 5 min), digita o PIN de novo. Banido/lista
+    // negra/bloqueado já barraram acima, antes de qualquer passe.
+    const memberFresh = typeof lastSeen === 'string' &&
+      Date.now() - Date.parse(lastSeen) < 5 * 60_000;
+    let pinGrantOk = false;
     if (room.has_password) {
-      const { data: grant } = await admin.from('room_password_grants')
-        .select('expires_at').eq('uid', uid).eq('room_code', roomCode)
-        .maybeSingle();
-      const expiresAt = (grant as { expires_at?: unknown } | null)?.expires_at;
-      if (typeof expiresAt !== 'string' || Date.parse(expiresAt) <= Date.now()) {
-        return { error: [403, 'password_required', 'Sala protegida por senha.'], seated, muted: false };
+      let { data: grant, error: grantError } = await admin
+        .from('room_password_grants')
+        .select('expires_at,pin_version').eq('uid', uid)
+        .eq('room_code', roomCode).maybeSingle();
+      // Coluna pin_version ausente = servidor pré-093 (057): só aí
+      // o passe legado vale pela expiração. Pós-093, passe sem
+      // versão foi derrubado na ponte e nunca emite token.
+      const legacyNoVersionColumn = Boolean(grantError);
+      if (grantError) {
+        const fb = await admin.from('room_password_grants')
+          .select('expires_at').eq('uid', uid)
+          .eq('room_code', roomCode).maybeSingle();
+        grant = fb.data as typeof grant;
       }
+      const expiresAt = (grant as { expires_at?: unknown } | null)?.expires_at;
+      const grantVersion = (grant as { pin_version?: unknown } | null)?.pin_version;
+      let versionOk = legacyNoVersionColumn;
+      if (typeof grantVersion === 'number') {
+        const { data: pinRow } = await admin.from('room_passwords')
+          .select('pin_version').eq('room_code', roomCode).maybeSingle();
+        versionOk = (pinRow as { pin_version?: unknown } | null)?.pin_version
+          === grantVersion;
+      }
+      const grantAlive = typeof expiresAt === 'string' &&
+        Date.parse(expiresAt) > Date.now();
+      if (!versionOk || !grant) {
+        return { error: [403, 'password_required', 'Sala protegida por PIN.'], seated, muted: false };
+      }
+      // Renovação só com presença viva E passe vencido há pouco
+      // (graça de 15 min): passe velho + presença forjada não
+      // ressuscita entrada sem digitar o PIN de novo.
+      const grantGrace = typeof expiresAt === 'string' &&
+        Date.now() - Date.parse(expiresAt) < 15 * 60_000;
+      if (!grantAlive && !(memberFresh && grantGrace)) {
+        return { error: [403, 'password_required', 'Sala protegida por PIN.'], seated, muted: false };
+      }
+      if (!grantAlive && memberFresh && grantGrace) {
+        await admin.from('room_password_grants')
+          .update({ expires_at: new Date(Date.now() + 45 * 60_000).toISOString() })
+          .eq('uid', uid).eq('room_code', roomCode);
+      }
+      pinGrantOk = true;
     }
     // Presença velha expira sem cron (B7): membro só vale por
     // 5 minutos; convite vale 7 dias — mesma validade do banco
     // (falou_room_invited, 063), sem divergência API x banco.
-    const memberFresh = typeof lastSeen === 'string' &&
-      Date.now() - Date.parse(lastSeen) < 5 * 60_000;
-    if (!room.is_public && !memberFresh) {
+    // Sala privada com PIN: o passe do PIN é a entrada (toque no
+    // "estou em festa" do perfil), convite não é exigido junto.
+    // Presença NÃO autoriza sala privada (linha auto-inserível);
+    // convite aceito vale sem prazo, pendente por 7 dias.
+    if (!room.is_public && !pinGrantOk) {
       const { data: invite } = await admin.from('room_invites').select('id')
         .eq('room_code', roomCode).eq('to_uid', uid)
-        .in('status', ['pending', 'accepted'])
-        .gt('created_at', new Date(Date.now() - 7 * 24 * 3600_000).toISOString())
+        .or(`status.eq.accepted,and(status.eq.pending,created_at.gt.${new Date(Date.now() - 7 * 24 * 3600_000).toISOString()})`)
         .limit(1);
-      if (!Array.isArray(invite) || invite.length === 0) {
-        return { error: [403, 'private_room', 'Sala privada: só com convite.'], seated, muted: false };
+      let allowed = Array.isArray(invite) && invite.length > 0;
+      // Privada SEM PIN: seguidor do dono entra pelo "estou em
+      // festa" (mesma regra do room_entry_info). Com PIN, só o
+      // passe: convite NÃO fura PIN e seguidor digita o PIN —
+      // o passe já foi exigido acima, antes desta checagem.
+      if (!allowed && !room.has_password) {
+        const { data: follow } = await admin.from('follows')
+          .select('follower_uid').eq('follower_uid', uid)
+          .eq('following_uid', room.owner_uid).limit(1);
+        allowed = Array.isArray(follow) && follow.length > 0;
+      }
+      if (!allowed) {
+        return { error: [403, 'private_room', 'Sala privada: só com convite, PIN ou seguindo o dono.'], seated, muted: false };
       }
     }
   }

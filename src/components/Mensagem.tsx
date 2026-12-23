@@ -764,7 +764,7 @@ export default function Mensagem({
                 {t.kind === 'room' && t.room && online && typeof t.room.participants === 'number' && t.room.participants > 0 && (
                   <span className="flex items-center gap-1 text-xs text-voicecyan">
                     <Icon name="mic" size={13} /> {t.room.participants} {t.room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora
-                    {t.room.hasPassword ? ' · pede senha de 4 dígitos' : ''}
+                    {t.room.hasPassword ? ' · pede PIN' : ''}
                   </span>
                 )}
               </span>
@@ -839,7 +839,7 @@ export default function Mensagem({
         />
       )}
       {selected && (
-        <Suspense fallback={null}><UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => setFollowTick((t) => t + 1)} /></Suspense>
+        <Suspense fallback={null}><UserProfile contact={selected} me={profile} onBack={() => setSelected(null)} onFollowChange={() => setFollowTick((t) => t + 1)} onJoinRoom={(room) => onJoinRoom(room, room.hostUid === profile.uid)} /></Suspense>
       )}
     </div>
   );

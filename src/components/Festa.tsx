@@ -4,7 +4,7 @@ import { useToast } from '../lib/useToast';
 import { safeColor } from '../lib/wireGuard';
 import type { Language, Profile, RoomInfo } from '../lib/types';
 import { AVATAR_COLORS, LANGUAGES, ROOM_THEMES, VIBES, avatarInitial, randomRoomCode } from '../lib/types';
-import { fetchMyRoom, fetchRoomByCode, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
+import { fetchMyRoom, fetchRoomOrEntryStub, registerRoom, repairMyRoom, resetRoom, syncProfile } from '../lib/roomsApi';
 import { isSupabaseConfigured, setRoomPassword } from '../lib/db';
 import { fetchRoomPage, subscribeRoomListChanges } from '../lib/roomListApi';
 import {
@@ -18,7 +18,7 @@ import {
   writeRoomListCache,
   type RoomListQuery,
 } from '../lib/roomListPerf';
-import { isValidRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
+import { isValidRoomPin, isWeakRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
 import { listKnownContacts, loadAccessories, loadBlockedUids } from '../lib/social';
 import '../festa.css';
 import { filterGameCinemaRooms, isRoomSuspended, roomGameCinemaKind } from '../lib/festaGames';
@@ -627,8 +627,8 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       setShowMyRoom(myRoom());
       return;
     }
-    if (roomPin && !isValidRoomPin(roomPin)) {
-      showToast('A senha da sala precisa ter 4 dígitos numéricos.', { kind: 'warning' });
+    if (roomPin && (!isValidRoomPin(roomPin) || isWeakRoomPin(roomPin))) {
+      showToast('O PIN da sala precisa ter de 4 a 6 dígitos, sem repetição nem sequência.', { kind: 'warning' });
       return;
     }
     const name = roomName.trim() || `${profile.name} — Sala de ${roomTopic}`;
@@ -707,7 +707,9 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       return;
     }
     setJoinError('');
-    const found = await fetchRoomByCode(c).catch(() => null);
+    // Privada+PIN some da busca: a porta mínima devolve o stub
+    // sanitizado e a tela do PIN abre pelo portão do App.
+    const found = await fetchRoomOrEntryStub(c).catch(() => null);
     if (!found) {
       setJoinError('Sala não encontrada. Confira o ID numérico e tente de novo.');
       return;
@@ -1313,19 +1315,21 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
               />
             </label>
             <label className="mt-4 block text-xs font-medium text-faint/70">
-              Senha da sala (opcional, 4 dígitos)
+              PIN da sala (opcional, 4 a 6 dígitos)
             </label>
             <input
               value={roomPin}
               onChange={(e) => setRoomPin(sanitizeRoomPin(e.target.value))}
+              type="password"
               inputMode="numeric"
+              autoComplete="off"
               pattern="[0-9]*"
-              maxLength={4}
-              placeholder="Ex.: 1234 — vazio entra sem senha"
+              maxLength={6}
+              placeholder="4 a 6 dígitos — vazio entra sem PIN"
               className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-center text-lg font-bold tracking-[0.5em] outline-none ring-1 ring-paper/10 focus:ring-paper/40"
             />
             <p className="mt-1 text-xs leading-relaxed text-faint/60">
-              Com senha, outro usuário só entra digitando esses 4 dígitos. Você, dono, entra direto.
+              Com PIN, outro usuário só entra digitando o PIN. Você, dono, entra direto.
             </p>
             <div className="mt-5 flex gap-2">
               <button

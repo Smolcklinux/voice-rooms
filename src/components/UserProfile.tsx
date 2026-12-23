@@ -7,6 +7,7 @@ import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
 import {
   getBanStatus,
   getMyRoom,
+  getPartyStatus,
   listReceivedGiftsOnCloud,
   listVisibleMomentsByUserOnCloud,
   syncProfileFields,
@@ -32,6 +33,7 @@ import {
   loadReceivedGifts,
   loadWallet,
   recordGiftSent,
+  requestDm,
   spendCrystals,
   toggleMomentLike,
   unblockUser,
@@ -42,6 +44,13 @@ import { getRemark } from '../lib/remarks';
 import { formatLastSeen, isOnline, useFriendPresence } from '../lib/presence';
 import { uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import { PETS, ageFromBirthDate } from '../lib/personality';
+import {
+  partyPillLabel,
+  partyRoomStub,
+  requestRoomJoin,
+  shouldPollParty,
+  type PartyStatus,
+} from '../lib/roomPassword';
 import { levelFromXp } from '../lib/level';
 import { DISPLAY_TAG_OPTIONS, canonicalUid, isAppOwner, profileTagFor, type DisplayTagId } from '../lib/staff';
 import { findAccessory, sanitizeFrameForUid } from '../lib/accessories';
@@ -175,6 +184,9 @@ export default function UserProfile({
   const [loaded, setLoaded] = useState(false);
   const [momentsError, setMomentsError] = useState(false);
   const [room, setRoom] = useState<RoomInfo | null>(null);
+  // "Estou em festa" (ponte 093): vem do servidor, só para quem
+  // segue a pessoa; sala trancada não vaza nome/dono aqui.
+  const [party, setParty] = useState<PartyStatus | null>(null);
   // Busca da sala: só afirma "não tem sala" depois de procurar de
   // verdade (check-up 2026-12-16, item 59); falha vira texto honesto.
   const [roomCheck, setRoomCheck] = useState<'loading' | 'done' | 'error'>('loading');
@@ -385,12 +397,21 @@ export default function UserProfile({
       setLoaded(true);
     })();
     void loadGifts(); void loadRoom();
+    const loadParty = () => {
+      // Poll pausa com a aba oculta; voltar relê na hora (onVisible).
+      if (!shouldPollParty(document.hidden)) return;
+      void getPartyStatus(contact.uid)
+        .then((st) => { if (alive) setParty(st); })
+        .catch(() => undefined);
+    };
+    loadParty();
+    const partyTimer = window.setInterval(loadParty, 30_000);
     // Sem precisar recarregar: voltar para a aba relê perfil,
     // contagens, presentes e sala; nível acompanha o evento da carteira.
     const onVisible = () => {
       if (!document.hidden) {
         void refreshSocial();
-        void loadGifts(); void loadRoom();
+        void loadGifts(); void loadRoom(); loadParty();
       }
     };
     const onWallet = () => setWalletTick((t) => t + 1);
@@ -398,6 +419,7 @@ export default function UserProfile({
     window.addEventListener(WALLET_CHANGED_EVENT, onWallet);
     return () => {
       alive = false;
+      window.clearInterval(partyTimer);
       document.removeEventListener('visibilitychange', onVisible);
       window.removeEventListener(WALLET_CHANGED_EVENT, onWallet);
     };
@@ -506,30 +528,55 @@ export default function UserProfile({
     showToast(ok ? 'Perfil copiado para compartilhar.' : 'Não consegui compartilhar agora. Tente de novo.', { kind: ok ? 'success' : 'error' });
   };
 
-  const joinRoom = () => {
-    if (!room) return;
-    if (onJoinRoom) {
-      onJoinRoom(room);
+  // Entrada pela pill ou pelo cartão da sala: handler do App
+  // quando a superfície passa; senão evento com ack para o App;
+  // sem ack, fallback visível (copia código + aviso). Nunca
+  // fantasma em Mensagens/Momentos/FollowList/RoomView/deep-link.
+  const requestJoin = (target: RoomInfo) => {
+    void requestRoomJoin(target, {
+      onJoinRoom,
+      dispatch: (r) =>
+        window.dispatchEvent(new CustomEvent('fallou:join-room', { detail: { room: r } })),
+      // requestRoomJoin chama waitAck ANTES do dispatch: o ack
+      // do App é síncrono e se perdia se o listener registrasse
+      // depois. Ack resolve na hora; sem ack em 350 ms, fallback.
+      waitAck: () =>
+        new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (value: boolean) => {
+            if (settled) return;
+            settled = true;
+            window.removeEventListener('fallou:join-room-ack', ack);
+            window.clearTimeout(timer);
+            resolve(value);
+          };
+          const ack = () => finish(true);
+          const timer = window.setTimeout(() => finish(false), 350);
+          window.addEventListener('fallou:join-room-ack', ack, { once: true });
+        }),
+      copyCode: copyText,
+      notify: (message) => showToast(message, { kind: 'info' }),
+    });
+  };
+
+  const joinParty = () => {
+    if (!party) return;
+    if (!party.canEnter && !isMe && !isAppOwner(me.uid)) {
+      showToast('Você não pode entrar nesta sala agora.', { kind: 'warning' });
       return;
     }
-    // Mesmo portão do App (senha de 4 dígitos, ban, lista negra):
-    // o App escuta e entra pelo joinRoom dele. Sem App escutando
-    // (ex.: harness), o código vai para a área de transferência e
-    // o aviso diz o caminho — botão nunca morto nem silencioso.
-    let handled = false;
-    const ack = () => { handled = true; };
-    window.addEventListener('fallou:join-room-ack', ack, { once: true });
-    window.dispatchEvent(new CustomEvent('fallou:join-room', { detail: { room } }));
-    window.setTimeout(() => {
-      window.removeEventListener('fallou:join-room-ack', ack);
-      if (!handled) {
-        void copyText(room.code).then((ok) =>
-          showToast(ok
-            ? `Código da sala copiado (${room.code}). Entre pela aba Salas com esse código.`
-            : `Entre pela aba Salas com o código ${room.code}.`, { kind: 'info' }),
-        );
-      }
-    }, 350);
+    const stub = partyRoomStub(party, {
+      meUid: me.uid,
+      targetUid: contact.uid,
+      myRoomCode: room?.code ?? null,
+    });
+    if (!stub) return;
+    requestJoin(stub);
+  };
+
+  const joinRoom = () => {
+    if (!room) return;
+    requestJoin(room);
   };
 
   /**
@@ -1137,6 +1184,19 @@ export default function UserProfile({
           {getRemark(contact.uid) && (
             <p className="mt-0.5 text-xs text-faint/70">Nome original: {person.name}</p>
           )}
+          {party?.inParty && !banned && (
+            <button
+              onClick={joinParty}
+              data-testid="userprofile-party-pill"
+              aria-label="Em festa. Tocar para entrar na sala."
+              className="relative mt-0.5 inline-flex min-h-[44px] items-center px-1 active:opacity-70"
+            >
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-paper/5 px-2.5 py-1 text-xs leading-none text-faint ring-1 ring-paper/15">
+                <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+                {partyPillLabel(party, isMe)}
+              </span>
+            </button>
+          )}
           <p className="mt-1 text-sm text-faint/80">
             UID: <span className="font-bold text-paper">{person.uid}</span>
           </p>
@@ -1320,9 +1380,18 @@ export default function UserProfile({
                   }`}
                 >
                   <Icon name={following ? 'check' : 'plus'} size={16} />
-                  {followBusy ? 'Aguarde...' : following ? 'Seguindo' : 'Seguir'}
+                  {followBusy ? 'Aguarde...' : following ? 'Parar de seguir' : 'Seguir'}
                 </button>
-                {tier !== 'dono' ? (
+                {following ? (
+                  <button
+                    onClick={() => requestDm(person)}
+                    data-testid="userprofile-message-btn"
+                    className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-brand px-2 text-sm font-semibold text-paper active:scale-95"
+                  >
+                    <Icon name="chat" size={16} />
+                    Mandar mensagem
+                  </button>
+                ) : tier !== 'dono' ? (
                   <button
                     onClick={() => setShowMenu('report')}
                     data-testid="userprofile-report-btn"
@@ -1337,6 +1406,16 @@ export default function UserProfile({
                   </span>
                 )}
               </div>
+              {following && tier !== 'dono' && (
+                <button
+                  onClick={() => setShowMenu('report')}
+                  data-testid="userprofile-report-btn-following"
+                  className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-red-300 ring-1 ring-paper/15 active:scale-95"
+                >
+                  <Icon name="flag" size={15} />
+                  Denunciar
+                </button>
+              )}
             </>
           )
         ) : (
@@ -1378,18 +1457,15 @@ export default function UserProfile({
                 <p className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide text-[#67e8f9]">
                   <span className={`perfil-presenca-ponto ${roomLive ? 'perfil-presenca-sala' : 'perfil-presenca-off'}`} aria-hidden />
                   {roomLive ? 'Sala ao vivo agora' : isMe ? 'Minha sala' : 'Sala'}
-                  {room.hasPassword && <Icon name="lock" size={12} aria-label="com senha" />}
                   {room.isPrivate && <Icon name="eyeOff" size={12} aria-label="privada" />}
                 </p>
                 <p className="mt-0.5 truncate font-bold text-paper">{room.name}</p>
                 <p className="truncate text-xs text-faint/85">
                   {room.isPrivate
                     ? 'Sala privada'
-                    : room.hasPassword
-                      ? 'Sala com senha — os 4 dígitos são pedidos ao entrar'
-                      : roomLive
-                        ? `${room.participants} ${room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora`
-                        : `Código: ${room.code}`}
+                    : roomLive && !room.hasPassword
+                      ? `${room.participants} ${room.participants === 1 ? 'pessoa' : 'pessoas'} na sala agora`
+                      : `Código: ${room.code}`}
                 </p>
               </div>
             </div>
@@ -1399,7 +1475,7 @@ export default function UserProfile({
               className="flex min-h-[48px] w-full items-center justify-center gap-2 bg-voicecyan/20 px-4 text-sm font-bold text-[#a5f3fc] active:scale-[0.99]"
             >
               <Icon name="armchair" size={17} />
-              {room.hasPassword && !isMe && !isAppOwner(me.uid) ? 'Entrar com senha' : 'Entrar na sala'}
+              Entrar na sala
             </button>
           </section>
         ) : roomCheck === 'error' ? (
