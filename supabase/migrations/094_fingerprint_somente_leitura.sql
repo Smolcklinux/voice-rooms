@@ -184,22 +184,37 @@ select
     where n.nspname='public' and p.proname in
       ('exchange_crystal_gold','gold_claim','gift_send_server','wallet_statement')
       and not (
-        (p.proname || '(' || pg_get_function_identity_arguments(p.oid) || ')') in
-          ('wallet_statement(p_limit integer)','gold_claim(p_source text, p_ref text)',
-           'exchange_crystal_gold(p_key text)',
-           'gift_send_server(p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text)')
-        and l.lanname='plpgsql' and p.prosecdef
-        and coalesce(array_to_string(p.proconfig,','),'') like '%search_path=public, auth%'
+        l.lanname='plpgsql' and p.prosecdef
+        and p.proconfig = array['search_path=public, auth']
+        and pg_get_userbyid(p.proowner) in ('postgres','supabase_admin')
         and not has_function_privilege('anon', p.oid, 'execute')
-         and not exists (select 1 from aclexplode(p.proacl) x
-                         where x.grantee=0 and x.privilege_type='EXECUTE')
-        and pg_get_function_result(p.oid) in (
-          'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)',
-          'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)',
-          'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)',
-          'TABLE(crystals bigint, gold bigint, duplicate boolean)',
-          'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)',
-          'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean, event_id uuid, room_code text, room_is_public boolean, room_has_password boolean)')))
+        and not exists (select 1 from aclexplode(p.proacl) x
+                         left join pg_roles ro on ro.oid=x.grantee
+                         where x.privilege_type='EXECUTE'
+                           and (x.grantee=0 or x.is_grantable
+                             or ro.rolname not in ('postgres','supabase_admin','authenticated')))
+        and (has_function_privilege('authenticated', p.oid, 'execute')
+             or pg_get_function_result(p.oid) in (
+               'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)',
+               'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)',
+               'TABLE(crystals bigint, gold bigint, duplicate boolean)',
+               'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)'))
+        and (p.proname, pg_get_function_identity_arguments(p.oid),
+             pg_get_function_result(p.oid), p.provolatile) in (
+          ('wallet_statement','p_limit integer',
+           'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','v'),
+          ('wallet_statement','p_limit integer',
+           'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)','s'),
+          ('gold_claim','p_source text, p_ref text',
+           'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)','v'),
+          ('exchange_crystal_gold','p_key text',
+           'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)','v'),
+          ('exchange_crystal_gold','p_key text',
+           'TABLE(crystals bigint, gold bigint, duplicate boolean)','v'),
+          ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
+           'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)','v'),
+          ('gift_send_server','p_room_id uuid, p_gift_id text, p_qty integer, p_to_uids bigint[], p_key text',
+           'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean, event_id uuid, room_code text, room_is_public boolean, room_has_password boolean)','v'))))
     as rpcs_legadas_094_ok,
   (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
     where n.nspname='public' and p.proname in
