@@ -337,6 +337,51 @@ begin
      or pg_get_function_result('public.falou_verified_actor_uid(bigint)'::regprocedure) <> 'bigint' then
     raise exception '094 aborta: return type divergente (snapshot/helpers). Fingerprint 094 confere.';
   end if;
+  -- RPCs legadas pré-existentes (054/055/065 em produção):
+  -- exchange_crystal_gold, gold_claim, gift_send_server e
+  -- wallet_statement podem já existir. Só são substituídas se a
+  -- assinatura (overload acima), o return type forem EXATAMENTE um
+  -- dos conhecidos (legado ou o da própria 094, p/ reaplicação),
+  -- language plpgsql, security definer, search_path public/auth e
+  -- grants fechados (anon/PUBLIC sem execute, authenticated com).
+  -- Qualquer variante fora disso aborta nomeando a função.
+  select string_agg(p.proname, ', ') into v_bad
+    from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    join pg_language l on l.oid=p.prolang
+   where n.nspname='public'
+     and p.proname in ('exchange_crystal_gold','gold_claim',
+       'gift_send_server','wallet_statement')
+     and not (
+       l.lanname='plpgsql' and p.prosecdef
+       and coalesce(array_to_string(p.proconfig,','),'')
+           like '%search_path=public, auth%'
+       and not has_function_privilege('anon', p.oid, 'execute')
+       and not exists (select 1 from aclexplode(p.proacl) x
+                        where x.grantee=0 and x.privilege_type='EXECUTE')
+       and pg_get_function_result(p.oid) in (
+         'TABLE(id uuid, currency text, delta bigint, reason text, balance_after bigint, created_at timestamp with time zone)',
+         'TABLE(status text, credited bigint, requested bigint, streak integer, crystals bigint, gold bigint, earned_today bigint, duplicate boolean)',
+         'TABLE(crystals bigint, gold bigint, exchanged_today bigint, duplicate boolean)',
+         'TABLE(crystals bigint, gold bigint, duplicate boolean)',
+         'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)',
+         'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean, event_id uuid, room_code text, room_is_public boolean, room_has_password boolean)'));
+  if v_bad is not null then
+    raise exception '094 aborta: RPC legada em variante desconhecida (return/definer/search_path/grants): %.', v_bad;
+  end if;
+  -- Dependência de objeto sobre RPC legada: DROP sem CASCADE tem de
+  -- ser limpo; dependente desconhecido aborta antes de qualquer escrita.
+  select string_agg(distinct p.proname, ', ') into v_bad
+    from pg_depend d
+    join pg_proc p on p.oid=d.refobjid
+    join pg_namespace n on n.oid=p.pronamespace
+   where n.nspname='public' and d.refclassid='pg_proc'::regclass
+     and p.proname in ('exchange_crystal_gold','gold_claim',
+       'gift_send_server','wallet_statement')
+     and d.deptype in ('n','a')
+     and not (d.classid='pg_proc'::regclass and d.objid=p.oid);
+  if v_bad is not null then
+    raise exception '094 aborta: objeto dependente de RPC legada: %.', v_bad;
+  end if;
   -- Policies: só as conhecidas em admin_grants/gifts_log; nenhuma nas
   -- tabelas da carteira (reaplicação inclusive).
   select string_agg(tablename || ':' || policyname, ', ') into v_bad
@@ -1836,6 +1881,7 @@ grant execute on function public.wallet_migration_claim(text, bigint, bigint, te
   to authenticated;
 
 -- ============ E. Extrato, débito e crédito provado ============
+drop function if exists public.wallet_statement(integer);
 create or replace function public.wallet_statement(p_limit integer default 50)
 returns table (
   id uuid, currency text, delta bigint, reason text,
@@ -2210,6 +2256,7 @@ grant execute on function public.wallet_credit_server(text, text) to authenticat
 -- Catálogo/preço/trava são DO SERVIDOR (espelho de gifts.ts em
 -- 2026-12-22; presente novo no cliente sem entrar aqui é recusado).
 -- Destinatário não ganha cristal: presente é gasto (regra atual).
+drop function if exists public.gift_send_server(uuid, text, integer, bigint[], text);
 create or replace function public.gift_send_server(
   p_room_id uuid, p_gift_id text, p_qty integer,
   p_to_uids bigint[], p_key text
@@ -2418,6 +2465,7 @@ end;
 $$;
 
 -- ============ G. Ouro ganho, troca e dia ============
+drop function if exists public.gold_claim(text, text);
 create or replace function public.gold_claim(
   p_source text, p_ref text default ''
 )
@@ -2578,6 +2626,7 @@ grant execute on function public.gold_claim(text, text) to authenticated;
 
 -- Troca cristal->ouro: 100 = 70, teto 500 cristais/dia (SP),
 -- débito+crédito na mesma transação; ouro no teto recusa ANTES.
+drop function if exists public.exchange_crystal_gold(text);
 create or replace function public.exchange_crystal_gold(p_key text)
 returns table (crystals bigint, gold bigint, duplicate boolean)
 language plpgsql

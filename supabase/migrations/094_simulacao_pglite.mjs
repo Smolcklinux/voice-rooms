@@ -719,6 +719,8 @@ const poisonCases = [
   ['policy escrita invites', `create policy "forja" on public.invites for all to authenticated using (true) with check (true)`],
   ['policy escrita invite_chests', `create policy "forja" on public.invite_chests for update to public using (true) with check (true)`],
   ['RLS desligada welcome_claims', `alter table public.welcome_claims disable row level security`],
+  ['RPC legada return desconhecido', `create function public.exchange_crystal_gold(p_key text) returns table(x bigint) language plpgsql security definer set search_path=public,auth as $$ begin return; end $$; revoke all on function public.exchange_crystal_gold(text) from public,anon; grant execute on function public.exchange_crystal_gold(text) to authenticated`],
+  ['RPC legada anon execute', `create function public.gold_claim(p_source text,p_ref text default '') returns table(status text,credited bigint,requested bigint,streak integer,crystals bigint,gold bigint,earned_today bigint,duplicate boolean) language plpgsql security definer set search_path=public,auth as $$ begin return; end $$; grant execute on function public.gold_claim(text,text) to anon, authenticated`],
   ['grant coluna escrita welcome_claims', `grant insert (uid) on public.welcome_claims to authenticated`],
 ];
 for (const [nome, poison] of poisonCases) {
@@ -747,6 +749,45 @@ for (const [nome, poison] of poisonCases) {
   const dm = (await db3.query(`select * from public.gift_send_server(null,'rose',1,array[100001],'gift-dm-00001')`)).rows[0];
   ok('sem tabelas de sala: presente DM ok', Number(dm.total) === 10);
   await db3.close();
+}
+
+
+// RPCs legadas 054/055/065 pré-existentes: substituídas com segurança
+{
+  const db4 = new PGlite();
+  await db4.exec(BASE);
+  await db4.exec(`
+create function public.wallet_statement(p_limit integer default 50)
+returns table(id uuid,currency text,delta bigint,reason text,balance_after bigint,created_at timestamptz)
+language plpgsql security definer set search_path=public,auth as $$ begin return; end $$;
+create function public.gold_claim(p_source text,p_ref text default '')
+returns table(status text,credited bigint,requested bigint,streak integer,crystals bigint,gold bigint,earned_today bigint,duplicate boolean)
+language plpgsql security definer set search_path=public,auth as $$ begin return; end $$;
+create function public.exchange_crystal_gold(p_key text)
+returns table(crystals bigint,gold bigint,exchanged_today bigint,duplicate boolean)
+language plpgsql security definer set search_path=public,auth as $$ begin return; end $$;
+create function public.gift_send_server(p_room_id uuid,p_gift_id text,p_qty integer,p_to_uids bigint[],p_key text)
+returns table(total bigint,crystals bigint,lucky_paid bigint,lucky_pending bigint,lucky_milestone integer,duplicate boolean,event_id uuid,room_code text,room_is_public boolean,room_has_password boolean)
+language plpgsql security definer set search_path=public,auth as $$ begin return; end $$;
+revoke all on function public.wallet_statement(integer),public.gold_claim(text,text),
+  public.exchange_crystal_gold(text),public.gift_send_server(uuid,text,integer,bigint[],text)
+  from public, anon;
+grant execute on function public.wallet_statement(integer),public.gold_claim(text,text),
+  public.exchange_crystal_gold(text),public.gift_send_server(uuid,text,integer,bigint[],text)
+  to authenticated;`);
+  await db4.exec(fingerprint);
+  ok('fingerprint roda com RPCs legadas conhecidas', true);
+  await db4.exec(sql094);
+  const rets = (await db4.query(`select proname, pg_get_function_result(oid) r from pg_proc
+    where pronamespace='public'::regnamespace and proname in
+    ('exchange_crystal_gold','gift_send_server') order by proname`)).rows;
+  ok('legadas substituídas: exchange 3 colunas, gift 6 colunas',
+    rets[0].r === 'TABLE(crystals bigint, gold bigint, duplicate boolean)' &&
+    rets[1].r === 'TABLE(total bigint, crystals bigint, lucky_paid bigint, lucky_pending bigint, lucky_milestone integer, duplicate boolean)',
+    JSON.stringify(rets));
+  await db4.exec(sql094);
+  ok('094 reaplica sobre as próprias RPCs', true);
+  await db4.close();
 }
 
 // rollback de contenção: RPCs revogadas, dados intactos
