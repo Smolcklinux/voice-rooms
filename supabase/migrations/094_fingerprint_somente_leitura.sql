@@ -56,6 +56,15 @@ select
   -- identidade / 091 / 092
   to_regprocedure('public.falou_my_uid()') is not null as falou_my_uid_ok,
   to_regprocedure('public.falou_verified_actor_uid(bigint)') is not null as verified_actor_ok,
+  -- nome REAL do argumento pós-087: p_max_uid (allowlist da 094 já
+  -- errou p_max e abortava com o helper certo; identity_arguments
+  -- inclui o nome). Único overload, exatamente essa assinatura.
+  (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname='falou_verified_actor_uid'
+      and pg_get_function_identity_arguments(p.oid)='p_max_uid bigint') = 1
+   and (select count(*) from pg_proc p join pg_namespace n on n.oid=p.pronamespace
+    where n.nspname='public' and p.proname='falou_verified_actor_uid') = 1
+    as verified_actor_p_max_uid_ok,
   to_regprocedure('public.falou_is_verified_owner()') is not null as verified_owner_ok,
   to_regprocedure('public.falou_valid_uid(bigint)') is not null as valid_uid_ok,
   to_regclass('public.admin_audit_log') is not null as obj_091_audit_ok,

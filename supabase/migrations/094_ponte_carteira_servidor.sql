@@ -326,7 +326,11 @@ begin
        'falou_domino_gold_import_trigger()',
        'admin_domino_gold_void(p_match_id uuid, p_epoch integer, p_uid bigint, p_reason text)',
        'falou_my_uid()','falou_valid_uid(p_uid bigint)',
-       'falou_is_verified_owner()','falou_verified_actor_uid(p_max bigint)');
+       'falou_is_verified_owner()',
+       -- nome REAL do argumento pós-087 é p_max_uid (não p_max):
+       -- identity_arguments inclui o nome, allowlist errada abortava
+       -- a 094 em produção mesmo com o helper certo de pé.
+       'falou_verified_actor_uid(p_max_uid bigint)');
   if v_bad is not null then
     raise exception '094 aborta: overload desconhecido em função da carteira/painel: %.', v_bad;
   end if;

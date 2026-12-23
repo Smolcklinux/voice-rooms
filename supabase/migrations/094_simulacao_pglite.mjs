@@ -38,10 +38,10 @@ grant execute on function public.falou_my_uid() to authenticated;
 create function public.falou_is_verified_owner() returns boolean language sql stable as $$
   select nullif(current_setting('test.uid',true),'')::bigint = 1 $$;
 revoke all on function public.falou_is_verified_owner() from public, anon, authenticated;
-create function public.falou_verified_actor_uid(p_max bigint) returns bigint language plpgsql stable security definer set search_path=public,auth as $$
+create function public.falou_verified_actor_uid(p_max_uid bigint) returns bigint language plpgsql stable security definer set search_path=public,auth as $$
 declare v bigint := public.falou_my_uid(); e text := public.falou_confirmed_auth_email();
 begin
-  if v is null or e is null or v > p_max then return null; end if;
+  if v is null or e is null or v > p_max_uid then return null; end if;
   if v = 1 and not public.falou_is_verified_owner() then return null; end if;
   if exists(select 1 from public.profiles p where p.uid=v and (p.panel_revoked_at is not null
      or (p.banned_at is not null and (p.banned_until is null or p.banned_until > now())))) then return null; end if;
@@ -782,6 +782,8 @@ grant execute on function public.gift_send_server(uuid,uuid,text,uuid),
   to service_role;`);
   const fp = await db4.query(fingerprint.replace(/begin transaction read only;|set local statement_timeout = '30s';|commit;/g,'').split(';\n\n-- 2.')[0]);
   ok('fingerprint legadas reais ok', fp.rows[0].rpcs_legadas_094_ok === true && fp.rows[0].sem_outras_rpcs_carteira_ok === true && fp.rows[0].sem_wallet_transactions_ok === true, JSON.stringify(fp.rows[0]));
+  ok('fingerprint verified_actor p_max_uid ok (nome real pós-087)',
+    fp.rows[0].verified_actor_p_max_uid_ok === true, JSON.stringify(fp.rows[0]));
   await db4.exec(sql094);
   const rets = (await db4.query(`select proname, pg_get_function_result(oid) r from pg_proc
     where pronamespace='public'::regnamespace and proname in
@@ -795,6 +797,24 @@ grant execute on function public.gift_send_server(uuid,uuid,text,uuid),
   await db4.exec(sql094);
   ok('094 reaplica sobre as próprias RPCs', true);
   await db4.close();
+}
+
+// regressão p_max_uid: helper com argumento p_max (nome errado, como
+// a allowlist antiga esperava) NÃO é a forma de produção — fingerprint
+// reprova e a 094 aborta nomeando o overload, sem criar carteira.
+{
+  const db5 = new PGlite();
+  await db5.exec(BASE.replaceAll('p_max_uid', 'p_max'));
+  const fp5 = await db5.query(fingerprint.replace(/begin transaction read only;|set local statement_timeout = '30s';|commit;/g,'').split(';\n\n-- 2.')[0]);
+  ok('fingerprint reprova verified_actor(p_max) sem _uid',
+    fp5.rows[0].verified_actor_p_max_uid_ok === false, JSON.stringify(fp5.rows[0]));
+  let msg5 = '';
+  try { await db5.exec(sql094); } catch (e) { msg5 = e.message; try { await db5.exec('rollback'); } catch {} }
+  ok('094 aborta overload falou_verified_actor_uid(p_max bigint)',
+    /overload desconhecido/.test(msg5) && /falou_verified_actor_uid\(p_max bigint\)/.test(msg5), msg5);
+  ok('p_max errado: nenhuma carteira criada',
+    (await db5.query(`select to_regclass('public.wallets') as w`)).rows[0].w === null);
+  await db5.close();
 }
 
 // rollback de contenção: RPCs revogadas, dados intactos
