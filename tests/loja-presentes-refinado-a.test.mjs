@@ -26,7 +26,8 @@ assert.ok(previewAt > 0 && gridAt > previewAt, 'prévia grande vem antes da grad
 assert.doesNotMatch(sheet, /h-\[68px\]|Mini Prévia \(Silenciosa\)/, 'mini prévia de 68px saiu');
 assert.match(sheet, /previewDesc/, 'descrição fiel na prévia');
 assert.match(sheet, /Voa de você até \$\{destLabel\} com luz e impacto na cadeira/, 'descrição do voo');
-assert.match(sheet, /abre em tela cheia na sala, com som/, 'descrição fiel do presente com vídeo');
+assert.match(sheet, /abre em tela cheia na sala, com o som original completo/, 'descrição fiel do vídeo do topo (999+)');
+assert.match(sheet, /abre numa mini-cena na sala/, 'descrição fiel do vídeo barato (mini-cena)');
 assert.match(sheet, /gift\.price\.toLocaleString\('pt-BR'\)[\s\S]*?cristais/, 'preço na prévia');
 assert.match(sheet, /poster=\{GIFT_ART\[gift\.id\]\}/, 'prévia de vídeo com pôster (nunca preta)');
 assert.match(sheet, /h-\[116px\] w-\[116px\]/, 'palco grande da prévia');
@@ -37,7 +38,9 @@ assert.match(css, /\.gift-pedestal::after/, 'pedestal elíptico');
 assert.match(sheet, /gift-pedestal h-\[84px\]/, 'pedestal na grade');
 assert.match(combo, /gift-pedestal/, 'pedestal no cartão de combo');
 assert.match(fly, /gift-art-dissolve/, 'presente voando sem quadrado');
-assert.doesNotMatch(sheet, /object-cover/, 'grade/prévia sem arte quadrada recortada');
+// Arte da grade continua sem recorte quadrado; object-cover só no
+// vídeo da prévia fiel em miniatura (forma da faixa, 2026-12-26).
+assert.match(sheet, /h-\[80px\] w-\[80px\] object-contain/, 'arte da grade sem recorte');
 
 // Destinatários nas cadeiras.
 assert.match(sheet, /Para quem\?/, 'rótulo Para quem?');
@@ -63,7 +66,9 @@ assert.match(room, /pricePerTap=\{[\s\S]*?floatCombo\.qty[\s\S]*?recipientUids\.
 assert.match(room, /nowMs=\{comboNow\}/, 'barra lê do relógio real do prazo');
 
 // Regras mantidas.
-assert.match(sheet, /onSend\(gift\.id, fromBag \? 1 : qty, fromBag, false\)[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'fecha ao enviar');
+// Mochila fantasma removida (2026-12-26): envio sempre pago (fromBag=false).
+assert.match(sheet, /onSend\(gift\.id, qty, false, false\)[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'fecha ao enviar');
+assert.doesNotMatch(sheet, /fromBag \? 1/, 'sem envio de bolsa na loja');
 assert.match(room, /if \(!comboTap && !gift\.video\) \{\s*setFloatCombo\(/, 'combo só sem vídeo');
 assert.match(room, /else if \(!comboTap && gift\.video\) \{\s*setFloatCombo\(null\);/, 'vídeo limpa combo (tela cheia limpa)');
 assert.match(room, /if \(comboTap && gift\.video\) return false;/, 'combo proibido em vídeo');

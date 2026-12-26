@@ -12,10 +12,11 @@ export { ANNOUNCE_GLOBAL_PER_MINUTE, ANNOUNCE_SENDER_COOLDOWN_MS, GiftAnnounceGu
  * mandou, "mandou um {presente} para", foto + nome de quem recebeu — e o
  * clique leva para a sala onde o presente foi mandado.
  *
- * Critério de "animação maior": os presentes em VÍDEO (Castelo, Alianças,
- * Buquê, Pet DJ) e qualquer presente cujo total enviado seja 499+ cristais
- * (Super Foguete, combos grandes). Presente comum não anuncia — é o que
- * mantém o balão raro e especial, sem virar spam.
+ * Critério de "animação maior" (escada cena x preço, lib/giftScene):
+ * total enviado de 499+ cristais (cena grande/topo). Vídeo barato
+ * (Buquê 40, Pet DJ 60) NÃO anuncia mais — antes tomava o balão
+ * global e a tela cheia, invertendo a escada. Presente comum não
+ * anuncia — é o que mantém o balão raro, sem virar spam.
  *
  * Transporte: Supabase Realtime BROADCAST num canal global próprio
  * (fallou-gift-announce), sem tabela nova. O tópico é o MESMO para todos
@@ -50,7 +51,7 @@ export interface GiftAnnouncement {
   at: number;
 }
 
-export const GIFT_ANNOUNCE_MIN_TOTAL = 499;
+export const GIFT_ANNOUNCE_MIN_TOTAL = 499; // = GIFT_FULLSCREEN_MIN_TOTAL (giftScene)
 const CHANNEL_TOPIC = 'fallou-gift-announce';
 const EVENT_NAME = 'gift-announce';
 export const LOCAL_ANNOUNCE_EVENT = 'fallou:gift-announce-local';
@@ -59,7 +60,6 @@ export const LOCAL_ANNOUNCE_EVENT = 'fallou:gift-announce-local';
 export function isBigGiftAnnouncement(giftId: string, qty = 1): boolean {
   const def = GIFT_CATALOG.find((g) => g.id === giftId);
   if (!def) return false;
-  if (def.video) return true;
   const count = Math.max(1, Math.min(100, Math.floor(qty) || 1));
   return def.price * count >= GIFT_ANNOUNCE_MIN_TOTAL;
 }

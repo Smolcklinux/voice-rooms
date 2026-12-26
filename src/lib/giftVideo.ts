@@ -42,6 +42,44 @@ function dataUriToBlobUrl(dataUri: string): string {
  * mostra o erro) e sai do cache, para a próxima tentativa recarregar
  * em vez de repetir a falha guardada.
  */
+/** Presentes com vídeo hoje (2 do topo + 2 baratos em mini-cena). */
+export const GIFT_VIDEO_IDS = Object.keys(LOADERS);
+
+/**
+ * Pré-download ao abrir o painel de presentes (frente presentes,
+ * 2026-12-26): aquece os chunks de vídeo em segundo plano, um por
+ * vez e fora do caminho do toque, para a cena abrir tocando em vez
+ * de esperar o download depois do envio pago. Falha aqui é
+ * silenciosa de propósito: quem mostra erro é a cena, se o vídeo
+ * realmente não carregar na hora de tocar. Devolve função para
+ * cancelar o aquecimento ainda não iniciado (painel fechou rápido).
+ */
+export function preloadGiftVideos(): () => void {
+  let cancelled = false;
+  const timers: number[] = [];
+  GIFT_VIDEO_IDS.forEach((giftId, i) => {
+    const start = () => {
+      if (cancelled) return;
+      void loadGiftVideo(giftId)?.catch(() => undefined);
+    };
+    // Escalonado: não compete com a abertura da folha nem com a voz.
+    if (typeof window !== 'undefined' && 'requestIdleCallback' in window) {
+      const id = window.requestIdleCallback(start, { timeout: 4000 + i * 1500 });
+      timers.push(id);
+    } else if (typeof window !== 'undefined') {
+      timers.push((window as Window).setTimeout(start, 600 + i * 900));
+    }
+  });
+  return () => {
+    cancelled = true;
+    if (typeof window === 'undefined') return;
+    for (const id of timers) {
+      window.clearTimeout(id);
+      if ('cancelIdleCallback' in window) window.cancelIdleCallback(id);
+    }
+  };
+}
+
 export function loadGiftVideo(giftId: string): Promise<string> | null {
   const load = LOADERS[giftId];
   if (!load) return null;

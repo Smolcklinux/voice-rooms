@@ -67,7 +67,7 @@ import { PresenceDot, PresenceLabel } from './Presence';
 import VoicePlayer, { formatVoiceDuration } from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
 import { DmBlockedBanner, DmSafetyMenuButton } from './DmCallBlock';
-import { DmGiftSceneCard, DmOwnerAntiImitationCard } from './DmGiftOwner';
+import { DmOwnerAntiImitationCard } from './DmGiftOwner';
 import { canonicalUid } from '../lib/staff';
 import { isDmPeerBlocked } from '../lib/dmCallBlock';
 import { PET_IMAGES } from '../assets/pets';
@@ -939,6 +939,30 @@ function ThreadView({
   const [viewportH, setViewportH] = useState<number | undefined>(undefined);
   useEffect(() => { const vv = window.visualViewport; if (!vv) return; const update = () => setViewportH(vv.height); update(); vv.addEventListener('resize', update); vv.addEventListener('scroll', update); return () => { vv.removeEventListener('resize', update); vv.removeEventListener('scroll', update); }; }, []);
   const [showGift, setShowGift] = useState(false);
+  // Presente na DM (frente presentes): não existe débito de presente
+  // fora de sala no servidor, então o botão leva de verdade para a
+  // sala pública da pessoa, onde o presente é enviado com débito
+  // provado. Sem sala pública, diz isso — sem prévia fantasma.
+  const [dmGiftRoom, setDmGiftRoom] = useState<
+    | { status: 'loading' }
+    | { status: 'found'; room: RoomInfo }
+    | { status: 'none' }
+    | { status: 'error' }
+  >({ status: 'loading' });
+  const openDmGift = () => {
+    setShowGift(true);
+    if (thread.kind !== 'dm' || !thread.contact) return;
+    const peerUid = thread.contact.uid;
+    setDmGiftRoom({ status: 'loading' });
+    void fetchRooms()
+      .then((all) => {
+        // Sala privada de outra pessoa não vaza nem aqui (mesma
+        // regra do perfil): só sala pública entra no caminho.
+        const found = all.find((r) => r.hostUid === peerUid && !r.isPrivate);
+        setDmGiftRoom(found ? { status: 'found', room: found } : { status: 'none' });
+      })
+      .catch(() => setDmGiftRoom({ status: 'error' }));
+  };
   // Excluir SÓ esta conversa (DM): confirmação antes de apagar.
   const [showDeleteOneConfirm, setShowDeleteOneConfirm] = useState(false);
   const [peerBlocked, setPeerBlocked] = useState(() => thread.kind === 'dm' && thread.contact ? isDmPeerBlocked(thread.contact.uid) : false);
@@ -1733,13 +1757,13 @@ function ThreadView({
               )}
               {!voiceActive && (
                 <>
-                  {/* Presente no privado: botão honesto. Ainda não há
-                      débito de cristal no servidor para presente fora
-                      de sala (gift_send_server exige sala), então a
-                      folha mostra a prévia da cena e diz isso — sem
-                      fingir envio nem cobrar nada. */}
+                  {/* Presente no privado: botão real. Não há débito
+                      de cristal no servidor fora de sala
+                      (gift_send_server exige sala), então a folha
+                      leva para a sala pública da pessoa para
+                      presentear lá — sem prévia fantasma. */}
                   <button
-                    onClick={() => setShowGift(true)}
+                    onClick={openDmGift}
                     data-testid="dm-gift-btn"
                     aria-expanded={showGift}
                     aria-label="Presente nesta conversa"
@@ -1824,29 +1848,57 @@ function ThreadView({
           >
             <p className="text-base font-semibold text-paper">Presente para {displayName(thread.contact.uid, thread.title)}</p>
             <p className="mt-1 text-sm leading-relaxed text-faint/90">
-              Ainda não dá para enviar presente no privado: o débito de
-              cristais no servidor hoje só existe dentro da sala de voz.
-              Nada é cobrado aqui. Esta é a prévia de como a cena vai
-              aparecer nesta conversa quando o envio no privado abrir.
+              Presente se envia na sala de voz, com débito confirmado
+              no servidor. Aqui na conversa nada é cobrado.
             </p>
-            <div className="mt-3 flex justify-center">
-              <DmGiftSceneCard
-                giftId="pet-cake"
-                senderName={profile.name}
-                recipientName={displayName(thread.contact.uid, thread.title)}
-                direction="sent"
-                autoPlay={false}
-                preview
-              />
-            </div>
-            <p className="mt-3 text-center text-xs leading-relaxed text-faint/70">
-              Prévia da cena — nenhum presente foi enviado e nenhum cristal saiu da sua carteira.
-            </p>
+            {dmGiftRoom.status === 'loading' && (
+              <p className="mt-4 text-center text-sm font-medium text-faint/90" role="status">
+                Procurando a sala de {displayName(thread.contact.uid, thread.title)}…
+              </p>
+            )}
+            {dmGiftRoom.status === 'found' && (
+              <>
+                <p className="mt-3 rounded-2xl bg-panel px-4 py-3 text-sm leading-relaxed text-paper ring-1 ring-[var(--fallou-border)]">
+                  Sala de {displayName(thread.contact.uid, thread.title)}: <b>{dmGiftRoom.room.name}</b>
+                  {dmGiftRoom.room.hasPassword ? ' · pede senha para entrar' : ''}
+                </p>
+                <button
+                  onClick={() => {
+                    setShowGift(false);
+                    onJoinRoom(dmGiftRoom.room, dmGiftRoom.room.hostUid === profile.uid);
+                  }}
+                  data-testid="dm-gift-join-room"
+                  className="mt-4 min-h-11 w-full rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                >
+                  Entrar na sala para presentear
+                </button>
+              </>
+            )}
+            {dmGiftRoom.status === 'none' && (
+              <p className="mt-4 text-center text-sm leading-relaxed text-faint/90" role="status">
+                {displayName(thread.contact.uid, thread.title)} não tem sala pública agora.
+                Quando a pessoa estiver numa sala, o presente sai por lá —
+                ou combine aqui e vocês se encontram numa sala.
+              </p>
+            )}
+            {dmGiftRoom.status === 'error' && (
+              <>
+                <p className="mt-4 text-center text-sm leading-relaxed text-faint/90" role="alert">
+                  Não consegui procurar a sala agora. Confira a internet e tente de novo.
+                </p>
+                <button
+                  onClick={openDmGift}
+                  className="mt-4 min-h-11 w-full rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+                >
+                  Procurar de novo
+                </button>
+              </>
+            )}
             <button
               onClick={() => setShowGift(false)}
-              className="mt-4 min-h-11 w-full rounded-full bg-brand py-3 text-sm font-semibold text-paper active:scale-95"
+              className="mt-3 min-h-11 w-full rounded-full bg-panel py-3 text-sm font-semibold text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
             >
-              Entendi
+              Voltar para a conversa
             </button>
           </div>
         </div>

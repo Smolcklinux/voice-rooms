@@ -82,11 +82,12 @@ assert.doesNotMatch(msg, /ux-snap-x/, 'fileira de abas antiga saiu');
 assert.match(msg, /OFFICIAL_PET_AVATAR = PET_IMAGES\.carismatico/);
 assert.match(msg, /em-oficial-card/);
 
-// Presente honesto: botão no composer + cena existente, sem fingir envio.
+// Presente real (2026-12-26): botão no composer leva para a sala
+// pública da pessoa para presentear lá; sem prévia fantasma.
 assert.match(msg, /data-testid="dm-gift-btn"/);
-assert.match(msg, /<DmGiftSceneCard/);
-assert.match(msg, /Ainda não dá para enviar presente no privado/);
-assert.match(msg, /nenhum cristal saiu da sua carteira/);
+assert.match(msg, /data-testid="dm-gift-join-room"/);
+assert.doesNotMatch(msg, /<DmGiftSceneCard/, 'sem prévia fantasma na DM');
+assert.match(msg, /Aqui na conversa nada é cobrado/);
 assert.doesNotMatch(msg, /sendGiftOnServer/, 'sem débito fingido no privado');
 
 console.log('eu-mensagens-visual: ok');

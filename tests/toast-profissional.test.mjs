@@ -397,7 +397,8 @@ assert.match(viewport, /onLostPointerCapture/, 'perda de capture solta a pausa d
 assert.match(viewport, /window\.addEventListener\('pointerup'/, 'soltar fora (botão) solta o toque pela janela');
 assert.match(viewport, /clearInteractionPauses/, 'blur da janela/unmount/aba oculta limpam a interação');
 assert.match(viewport, /pause\('hover', display\.id\)/, 'pausa registrada com o toast dono');
-assert.match(overlay, /data-fallou-fullscreen-gift=\{def\?\.video/, 'sinal de vídeo só no presente em vídeo');
+// Escada 2026-12-26: sinal (toast segura) só no vídeo em tela cheia do topo;\n// mini-cena de vídeo barato não segura o toast.
+assert.match(overlay, /data-fallou-fullscreen-gift=\{plan\.fullscreenVideo/, 'sinal só no vídeo em tela cheia');
 assert.match(css, /z-index: 84/, 'z único documentado (abaixo aviso global 85/balão 90/update 96)');
 assert.match(css, /min\(448px, calc\(100vw - 24px\)\)/, 'largura do design vencedor');
 assert.match(css, /96px \+ env\(safe-area-inset-bottom/, 'acima da barra inferior + safe-area');

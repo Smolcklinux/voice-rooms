@@ -160,9 +160,14 @@ assert.match(room, /recordGiftPopularity\(profile\.uid, gift\.id/, 'envio alimen
 // Presente grande SEM vídeo também abre a cena em tela cheia depois do
 // voo (exclusivos novos 799..4.999 não podem só voar pequenininhos) e
 // a cena usa a arte real, nunca ícone genérico trocado.
-assert.match(room, /def\?\.video \|\| event\.price \* \(event\.qty \?\? 1\) >= 499/, 'grande sem vídeo abre tela cheia');
+// Escada 2026-12-26: total decide a cena (grande 499+/topo 999+ tela
+// cheia; vídeo barato em mini-cena, nunca tela cheia pelo vídeo).
+assert.match(room, /giftScenePlan\(\{/, 'sala usa a escada cena x preço');
+const scene = read('src/lib/giftScene.ts');
+assert.match(scene, /fullscreen = tier === 'grande' \|\| tier === 'topo'/, 'grande sem vídeo abre tela cheia');
+assert.match(scene, /fullscreenVideo: video && tier === 'topo'/, 'vídeo tela cheia+som só no topo');
 const anim = read('src/components/GiftAnimation.tsx');
 assert.match(anim, /GIFT_ART\[def\.id\]/, 'cena grande usa a arte real do presente');
-assert.match(sheet, /\[tab, myUid, bagTotal, crystals\]/, 'Popular reordena ao mandar');
+assert.match(sheet, /\[tab, myUid, crystals\]/, 'Popular reordena ao mandar (sem bolsa fantasma)');
 
 console.log('gift-review: OK');

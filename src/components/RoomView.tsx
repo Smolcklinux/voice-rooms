@@ -24,6 +24,7 @@ import {
 import { GIFT_ART } from '../assets/giftArt';
 import { announceBigGift, isBigGiftAnnouncement } from '../lib/giftAnnounce';
 import { loadGiftVideo } from '../lib/giftVideo';
+import { enqueueGiftScene, giftScenePlan, giftSceneQueued, queuedSceneCount } from '../lib/giftScene';
 import { XP_PER_GIFT, XP_PER_ROOM_JOIN, levelFromXp } from '../lib/level';
 import type { PeerState } from '../lib/voice';
 import { createVoiceSdk } from '../lib/voice-sdk';
@@ -497,6 +498,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // combo — espera na fila e toca em seguida (B10).
   const bigGiftRef = useRef<BigGift | null>(null);
   const bigGiftQueueRef = useRef<BigGift[]>([]);
+  // Contador honesto da fila de cenas pagas esperando (giftScene).
+  const [bigGiftQueued, setBigGiftQueued] = useState(0);
   // Combo flutuante: para TODO presente SEM vídeo (Gabriel,
   // 2026-12-15) — ao enviar, a loja fecha sozinha e sobra este botão
   // pequeno no canto para mandar vários em combo. Presente com vídeo
@@ -2268,9 +2271,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           c.count = event.qty ?? 1;
         }
         c.at = now;
-        // Presente em vídeo: a música toca junto com o vídeo em tela
-        // cheia (GiftOverlay), pelo vídeo inteiro — sem som curto dobrado.
-        if (!def?.video) playGiftSound(event.giftId);
+        // Escada cena x preço: só o vídeo do topo (999+) toca com o
+        // som original em tela cheia; todo o resto — inclusive vídeo
+        // barato em mini-cena muda — usa o som curto do presente.
+        const scenePlan = giftScenePlan({
+          price: def?.price ?? event.price,
+          qty: event.qty,
+          total: event.total,
+          video: def?.video,
+        });
+        if (!scenePlan.fullscreenVideo) playGiftSound(event.giftId);
         // Aquece o vídeo já na chegada do evento: o chunk carrega
         // durante o voo do presente e o overlay abre tocando, sem
         // esperar (nem tela preta) — o loader guarda em cache.
@@ -2321,34 +2331,34 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           toY: toPos.y,
         };
         setGiftFlies((cur) => [...cur.slice(-5), fly]);
-        // Presente GRANDE abre a animação em tela cheia limpa depois do
-        // voo (Gabriel, 2026-12-13/14): os de vídeo e qualquer envio de
-        // 499+ cristais — inclusive os exclusivos novos sem vídeo
-        // (Iate 799 ... Planeta Fallou 4.999), que antes só voavam
-        // pequenininhos e nunca ganhavam a cena grande.
-        // Item 42 (check-up 2026-12-16): a cena ESPERA o voo terminar
-        // (1,15s no CSS) — antes abria aos 900ms e o voo sumia atrás
-        // dela. O voo NÃO sobe acima da cena: presente grande continua
-        // limpo, só com o balão no topo. Com movimento reduzido não há
-        // voo visível, então a cena abre quase na hora.
-        if (def?.video || event.price * (event.qty ?? 1) >= 499) {
+        // Cena pela escada (giftScene): voo sem vídeo não enfileira;
+        // palco/mini, grande e topo abrem depois do voo. Item 42: a
+        // cena ESPERA o voo terminar (1,15s no CSS) — antes abria aos
+        // 900ms e o voo sumia atrás dela. Com movimento reduzido não
+        // há voo visível, então a cena abre quase na hora.
+        if (giftSceneQueued(scenePlan)) {
           const comboCount = c.count;
           window.setTimeout(() => {
             // Chave única por cena: dois envios no mesmo milissegundo
             // não podem colidir (o vídeo remontaria com a mesma key).
-            const next: BigGift = { event, combo: comboCount, key: now + Math.random() };
+            const next: BigGift = {
+              event,
+              combo: comboCount,
+              key: now + Math.random(),
+              mergedScenes: 1,
+              mergedTotal: scenePlan.total,
+            };
             const playing = bigGiftRef.current;
             if (!playing) {
               bigGiftRef.current = next;
               setBigGift(next);
             } else {
-              // Fila de verdade (caça-bugs B10): presente grande em
-              // vídeo NÃO tem combo — o segundo envio do MESMO
-              // presente também é cena paga e toca em seguida, sem
-              // cortar a atual. Teto de 10 esperando para uma
-              // enxurrada não virar minutos de tela cheia; acima
-              // disso o mais antigo da fila cai (limite registrado).
-              bigGiftQueueRef.current = [...bigGiftQueueRef.current.slice(-9), next];
+              // Fila sem descartar pago (frente presentes): mesma
+              // cena funde somando, topo passa na frente do menor
+              // que espera, e o contador honesto aparece na cena.
+              // A cena que já toca nunca é cortada.
+              bigGiftQueueRef.current = enqueueGiftScene(bigGiftQueueRef.current, next);
+              setBigGiftQueued(queuedSceneCount(bigGiftQueueRef.current));
             }
           }, window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 150 : 1200);
         }
@@ -4198,6 +4208,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // central, nenhum caminho (galeria, aba Presentes, flutuante)
     // envia toque de combo nele.
     if (comboTap && gift.video) return false;
+    // Mochila de presentes é fantasma (frente presentes): ninguém
+    // ganha presente de bolsa e a bolsa local editada enviaria sem
+    // débito no servidor. Fail-closed aqui, na porta única de envio:
+    // sem débito provado no servidor, não envia — a aba Mochila saiu
+    // da loja e este bloqueio cobre qualquer caminho antigo/combo.
+    if (fromBag) {
+      const message = 'Presente de mochila ainda não existe no servidor — nada foi enviado nem debitado. Envie pela loja de presentes da sala.';
+      showToast(message, { kind: 'warning' });
+      return { ok: false, message };
+    }
     // Gesto do envio desbloqueia o áudio para a música do presente tocar.
     unlockFxAudio();
     const count = fromBag ? 1 : Math.max(1, Math.min(100, Math.floor(qty) || 1));
@@ -5826,10 +5846,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       {bigGift && (
         <GiftOverlay
           gift={bigGift}
+          queuedCount={bigGiftQueued}
           onClose={() => {
             const queued = bigGiftQueueRef.current.shift() ?? null;
             bigGiftRef.current = queued;
             setBigGift(queued);
+            setBigGiftQueued(queuedSceneCount(bigGiftQueueRef.current));
           }}
         />
       )}

@@ -128,8 +128,12 @@ export const STARTING_GOLD = 1000;
 export const RECHARGE_OPTIONS = [100, 500, 1000, 5000];
 
 /**
- * Bolsa de presentes: presentes ganhos em eventos do app caem aqui e são
- * enviados de graça (consome 1 da bolsa). Guardada neste aparelho por conta.
+ * Bolsa de presentes LOCAL — DESLIGADA (frente presentes, 2026-12-26).
+ * Ninguém ganha presente de bolsa e esta lista vive no aparelho:
+ * editá-la enviaria presente sem débito no servidor. A aba Mochila
+ * saiu da loja e o envio fromBag é bloqueado na porta única
+ * (RoomView, fail-closed). As funções ficam só para não quebrar
+ * leitura antiga; bolsa de verdade nasce no servidor, com prova.
  */
 export interface BagGift {
   giftId: string;

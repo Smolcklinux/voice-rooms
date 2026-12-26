@@ -4,13 +4,14 @@ import {
   GIFT_CATALOG,
   giftLockLevel,
   isGiftLocked,
-  loadGiftBag,
   loadGiftSendCounts,
   sortByPopularity,
   visibleGiftBadge,
 } from '../lib/gifts';
 import { GIFT_ART } from '../assets/giftArt';
-import { loadGiftVideo } from '../lib/giftVideo';
+import { loadGiftVideo, preloadGiftVideos } from '../lib/giftVideo';
+import { giftScenePlan } from '../lib/giftScene';
+import { GiftAnimation } from './GiftAnimation';
 import { loadWallet } from '../lib/social';
 import { levelFromXp } from '../lib/level';
 import type { GiftDef } from '../lib/types';
@@ -31,14 +32,22 @@ import './gift-refinado.css';
  * folha alta com a sala visível em cima, destinatários nas cadeiras
  * (foto + nome, seleção de várias pessoas), barra de nível real, abas
  * Popular (todos, mais mandados primeiro)/Exclusivo/Sorte/Interação/
- * VIP/Fã-Clube/Mochila, prévia GRANDE fiel ao selecionar (arte sem
- * quadrado sobre pedestal com luz, nome, descrição e preço) antes da
+ * VIP/Fã-Clube, prévia fiel em miniatura ao selecionar (a cena de
+ * verdade em tamanho pequeno: vídeo mudo ou cena animada, nunca
+ * arte parada fingindo o efeito; nome, descrição honesta da faixa
+ * e preço) antes da
  * grade de 3 por linha, rodapé com saldo,
  * Recarregar, quantidade x1/x10/x100 e Enviar. Ao enviar, a loja
  * FECHA sozinha sempre (Gabriel, 2026-12-15): presente sem vídeo
  * deixa o botão flutuante de combo na sala para mandar vários;
  * presente com vídeo fecha e roda completo em tela cheia limpa, sem
  * combo. Combo só em presente SEM vídeo (Gabriel, 2026-12-14).
+ *
+ * Sem aba Mochila (frente presentes, 2026-12-26): a bolsa de
+ * presentes era fantasma — ninguém ganha presente nela e a bolsa
+ * local editada enviaria sem débito no servidor. A aba saiu e o
+ * envio de bolsa é bloqueado na porta única (RoomView, fail-closed)
+ * até existir bolsa de verdade no servidor.
  */
 export interface GiftTarget {
   peerId: string;
@@ -66,7 +75,7 @@ interface GiftShopSheetProps {
   onClose: () => void;
 }
 
-type TabId = 'popular' | 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube' | 'mochila';
+type TabId = 'popular' | 'exclusivo' | 'sorte' | 'interacao' | 'vip' | 'fa-clube';
 
 const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
   // Popular (Gabriel, 2026-12-14): TODOS os presentes, mais mandados
@@ -82,7 +91,6 @@ const TABS: { id: TabId; label: string; match: (g: GiftDef) => boolean }[] = [
     match: (g) => g.categories.includes('vip') || g.categories.includes('aristocracia'),
   },
   { id: 'fa-clube', label: 'Fã-Clube', match: (g) => g.categories.includes('pet') },
-  { id: 'mochila', label: 'Mochila', match: () => false },
 ];
 
 const QUANTITIES = [1, 10, 100];
@@ -123,22 +131,17 @@ export default function GiftShopSheet({
   const markArtFailed = (id: string) =>
     setFailedArt((cur) => (cur.has(id) ? cur : new Set(cur).add(id)));
 
-  const bag = loadGiftBag(myUid);
-  const bagTotal = bag.reduce((a, b) => a + b.qty, 0);
   const level = levelFromXp(xp);
   const wealthLevel = levelFromXp(loadWallet().totalGiftSpent).level;
-  const fromBag = tab === 'mochila';
   const gift = GIFT_CATALOG.find((g) => g.id === selectedGift) ?? null;
-  const bagQty = gift ? (bag.find((b) => b.giftId === gift.id)?.qty ?? 0) : 0;
   // Quem saiu da sala com a loja aberta não recebe nem é cobrado:
   // seleção com ausente barra o envio antes de qualquer débito.
   const recipientCheck = checkGiftRecipients(selectedIds, stagePeers.map((p) => p.peerId));
   const recipients = recipientCheck.presentIds.length;
-  const locked = !!gift && !fromBag && isGiftLocked(gift, wealthLevel);
-  const total = gift && !fromBag ? gift.price * qty * Math.max(1, recipients) : 0;
+  const locked = !!gift && isGiftLocked(gift, wealthLevel);
+  const total = gift ? gift.price * qty * Math.max(1, recipients) : 0;
   const canSend =
-    !!gift && recipientCheck.ok && !locked && !sending &&
-    (fromBag ? bagQty >= recipients : crystals >= total);
+    !!gift && recipientCheck.ok && !locked && !sending && crystals >= total;
   const recipientNames = stagePeers
     .filter((p) => selectedIds.includes(p.peerId))
     .map((p) => p.name);
@@ -148,38 +151,48 @@ export default function GiftShopSheet({
       : recipientNames.length === 1
         ? recipientNames[0]
         : `${recipientNames[0]} e mais ${recipientNames.length - 1}`;
-  // Descrição fiel da prévia grande: o que acontece na sala ao enviar,
-  // sem selo de vídeo e sem palavra de raridade.
-  const previewDesc = !gift
+  // Descrição fiel da prévia: o que acontece na sala ao enviar,
+  // pela escada cena x preço (quantidade conta: x10 de presente
+  // barato sobe de faixa). Sem selo de vídeo, sem raridade.
+  const previewPlan = gift
+    ? giftScenePlan({ price: gift.price, qty, video: gift.video })
+    : null;
+  const previewDesc = !gift || !previewPlan
     ? ''
     : locked
       ? `Exclusivo da Aristocracia nível ${giftLockLevel(gift)} — você está no nível ${wealthLevel}. Envie presentes para subir e desbloquear.`
       : gift.lucky
         ? `Voa até ${destLabel} e, no combo, o retorno cai de surpresa para você.`
-        : gift.video
-          ? `Voa até ${destLabel} e abre em tela cheia na sala, com som.`
-          : fromBag
-            ? `Da sua mochila, sem custo — voa de você até ${destLabel} com luz e impacto na cadeira.`
-            : `Voa de você até ${destLabel} com luz e impacto na cadeira.`;
+        : previewPlan.fullscreenVideo
+          ? `Voa até ${destLabel} e abre em tela cheia na sala, com o som original completo.`
+          : previewPlan.miniVideo
+            ? `Voa até ${destLabel} e abre numa mini-cena na sala, sem tomar a tela — som curto na chegada.`
+            : previewPlan.tier === 'topo'
+              ? `Voa até ${destLabel} e toma a tela cheia da sala com a cena completa, a mais longa.`
+              : previewPlan.tier === 'grande'
+                ? `Voa até ${destLabel} e abre a cena em tela cheia na sala.`
+                : previewPlan.tier === 'palco'
+                  ? `Voa até ${destLabel} e abre a cena num cartão no centro da sala.`
+                  : `Voa de você até ${destLabel} com luz e impacto na cadeira.`;
 
   const shown = useMemo(() => {
-    if (tab === 'mochila') {
-      return bag
-        .map((b) => ({ def: GIFT_CATALOG.find((g) => g.id === b.giftId), bagQty: b.qty }))
-        .filter((b): b is { def: GiftDef; bagQty: number } => !!b.def);
-    }
     const def = TABS.find((t) => t.id === tab);
     const inTab = GIFT_CATALOG.filter((g) => def?.match(g));
     const ordered =
       tab === 'popular'
         ? sortByPopularity(inTab, loadGiftSendCounts(myUid))
         : inTab.sort((a, b) => a.price - b.price);
-    return ordered.map((g) => ({ def: g, bagQty: 0 }));
+    return ordered.map((g) => ({ def: g }));
     // crystals entra nas dependências: mandar um presente muda o saldo
     // e a Popular reordena na hora (mais mandados primeiro), sem
     // precisar fechar e reabrir a galeria.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, myUid, bagTotal, crystals]);
+  }, [tab, myUid, crystals]);
+
+  // Pré-download ao abrir o painel: os vídeos aquecem em segundo
+  // plano (escalonado, fora do toque) para a cena paga abrir
+  // tocando, sem esperar download depois do envio.
+  useEffect(() => preloadGiftVideos(), []);
 
   // Prévia grande abre empurrando a grade: mantém o cartão selecionado
   // visível (rolagem mínima dentro da grade, sem mexer na sala).
@@ -228,12 +241,8 @@ export default function GiftShopSheet({
       setNotice(`Presente exclusivo: libera na Aristocracia nível ${giftLockLevel(gift)} (você está no nível ${wealthLevel}). Envie presentes para subir de nível e desbloquear — ele aparece para todo mundo, só o envio é travado.`);
       return;
     }
-    if (!fromBag && crystals < total) {
+    if (crystals < total) {
       setNotice(`Cristais insuficientes: precisa de ${total.toLocaleString('pt-BR')} e você tem ${crystals.toLocaleString('pt-BR')}.`);
-      return;
-    }
-    if (fromBag && bagQty < recipients) {
-      setNotice(`Sua mochila tem ${bagQty} deste presente e você escolheu ${recipients} pessoas.`);
       return;
     }
     setSending(true);
@@ -244,7 +253,7 @@ export default function GiftShopSheet({
     const slowTimer = window.setTimeout(() => setNotice(GIFT_SEND_SLOW_NOTICE), 15000);
     try {
       const outcome = normalizeGiftSendOutcome(
-        await onSend(gift.id, fromBag ? 1 : qty, fromBag, false),
+        await onSend(gift.id, qty, false, false),
       );
       const ok = outcome.ok;
       if (ok) {
@@ -373,11 +382,7 @@ export default function GiftShopSheet({
                 tab === t.id ? 'text-paper' : 'text-mist'
               }`}
             >
-              {t.id === 'mochila' && <Icon name="gift" size={15} />}
               {t.label}
-              {t.id === 'mochila' && bagTotal > 0 && (
-                <span className="rounded-full bg-brand px-1.5 py-px text-[11px] font-bold text-white">{bagTotal}</span>
-              )}
               {tab === t.id && (
                 <span className="absolute inset-x-0 -bottom-px h-[3px] rounded-full bg-gradient-to-r from-brand to-voicecyan" />
               )}
@@ -393,6 +398,10 @@ export default function GiftShopSheet({
           <div className="gift-preview-card relative mx-4 mt-2 grid shrink-0 animate-pop-in grid-cols-[116px_minmax(0,1fr)] items-center gap-2 overflow-hidden rounded-[20px] py-2 pl-1 pr-3">
             <span className="gift-pedestal h-[116px] w-[116px]">
               {gift.video && previewVideo ? (
+                // Vídeo em miniatura muda, na forma da faixa: topo
+                // preenche o quadro (tela cheia na sala); barato
+                // fica em cartão menor (mini-cena na sala). O som
+                // nunca toca na prévia.
                 <video
                   src={previewVideo}
                   poster={GIFT_ART[gift.id]}
@@ -401,9 +410,20 @@ export default function GiftShopSheet({
                   loop
                   playsInline
                   onError={() => setPreviewVideo('')}
-                  className="gift-art-dissolve h-[110px] w-[110px] object-contain"
+                  className={
+                    previewPlan?.fullscreenVideo
+                      ? 'h-[110px] w-[110px] rounded-2xl object-cover'
+                      : 'h-[82px] w-[104px] rounded-2xl object-cover ring-1 ring-white/20'
+                  }
                   aria-label={`Prévia silenciosa de ${gift.name}`}
                 />
+              ) : !gift.video ? (
+                // Sem vídeo: a cena animada de verdade em miniatura
+                // (partículas/órbita/arte do GiftAnimation), não arte
+                // parada fingindo o efeito da sala.
+                <span className="relative block h-[110px] w-[110px] overflow-hidden rounded-2xl">
+                  <GiftAnimation giftId={gift.id} preview />
+                </span>
               ) : GIFT_ART[gift.id] && !failedArt.has(gift.id) ? (
                 <img
                   src={GIFT_ART[gift.id]}
@@ -416,7 +436,6 @@ export default function GiftShopSheet({
                   <GiftIcon icon={gift.icon} color={gift.color} size={84} />
                 </span>
               )}
-              <span className="gift-preview-sparkles" aria-hidden="true" />
             </span>
             <span className="min-w-0 py-1">
               <span className="block truncate pr-8 text-xl font-bold leading-tight text-paper">{gift.name}</span>
@@ -424,15 +443,9 @@ export default function GiftShopSheet({
                 {previewDesc}
               </span>
               <span className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[15px] font-bold text-paper">
-                {fromBag ? (
-                  <>×{bagQty} na mochila <span className="text-xs font-semibold text-cyan-300">· sem custo</span></>
-                ) : (
-                  <>
-                    <CurrencyIcon kind="crystal" size={20} />
-                    {gift.price.toLocaleString('pt-BR')}
-                    <span className="text-xs font-semibold text-mist">cristais</span>
-                  </>
-                )}
+                <CurrencyIcon kind="crystal" size={20} />
+                {gift.price.toLocaleString('pt-BR')}
+                <span className="text-xs font-semibold text-mist">cristais</span>
               </span>
               {!gift.video && !locked && (
                 <span className="mt-1 block text-[11px] font-semibold leading-snug text-cyan-300">
@@ -465,16 +478,14 @@ export default function GiftShopSheet({
             <div className="flex flex-col items-center gap-2 py-8 text-center">
               <Pet size={72} />
               <p className="max-w-[260px] text-sm font-medium leading-relaxed text-mist">
-                {tab === 'mochila'
-                  ? 'Sua mochila está vazia por enquanto — nenhum evento está entregando presentes nela agora. Quando houver, enviar da mochila é de graça.'
-                  : 'Nenhum presente nesta aba ainda. O pet está preparando novidades.'}
+                Nenhum presente nesta aba ainda. O pet está preparando novidades.
               </p>
             </div>
           ) : (
             <div className="grid auto-rows-fr grid-cols-3 items-stretch gap-2.5">
-              {shown.map(({ def: g, bagQty: bq }) => {
+              {shown.map(({ def: g }) => {
                 const selected = selectedGift === g.id;
-                const isLocked = !fromBag && isGiftLocked(g, wealthLevel);
+                const isLocked = isGiftLocked(g, wealthLevel);
                 return (
                   <button
                     key={g.id}
@@ -520,9 +531,7 @@ export default function GiftShopSheet({
                       {g.name}
                     </span>
                     <span className="shop-price shop-price-crystal mt-auto pt-1">
-                      {fromBag ? (
-                        <>×{bq} na mochila</>
-                      ) : isLocked ? (
+                      {isLocked ? (
                         <span className="flex items-center gap-1 text-[11px] font-semibold text-cyan-300">
                           <Icon name="lock" size={11} /> Lv.{giftLockLevel(g)}+
                         </span>
@@ -541,7 +550,7 @@ export default function GiftShopSheet({
         </div>
 
         {/* aviso fora da grade rolável: dentro dela, o motivo (saldo,
-            trava, mochila) nascia abaixo da dobra e ninguém via */}
+            trava) nascia abaixo da dobra e ninguém via */}
         {!notice && recipientCheck.missingIds.length > 0 && (
           <p className="mx-4 mb-2 shrink-0 rounded-xl bg-red-500/15 px-3 py-2 text-center text-xs font-medium text-red-200 ring-1 ring-red-400/30" role="alert">
             Alguém selecionado saiu da sala. Confira quem vai receber antes de enviar — nada foi debitado.
@@ -563,8 +572,7 @@ export default function GiftShopSheet({
           <button onClick={onRecharge} className="flex min-h-11 items-center gap-0.5 rounded-full bg-brand px-3.5 text-sm font-bold text-white active:scale-95">
             Recarregar <Icon name="chevronLeft" size={14} className="rotate-180" />
           </button>
-          {!fromBag && (
-            <span className="ml-auto flex items-center gap-0.5 rounded-xl bg-inkdeep/80 p-0.5 ring-1 ring-[var(--fallou-border)]">
+          <span className="ml-auto flex items-center gap-0.5 rounded-xl bg-inkdeep/80 p-0.5 ring-1 ring-[var(--fallou-border)]">
               {QUANTITIES.map((q) => (
                 <button
                   key={q}
@@ -578,13 +586,12 @@ export default function GiftShopSheet({
                   x{q}
                 </button>
               ))}
-            </span>
-          )}
+          </span>
           <button
             onClick={() => void doSend()}
             // Desabilitado só sem seleção (ou enviando): com presente
             // selecionado, tocar explica o motivo no aviso (saldo,
-            // trava de nível, mochila, ninguém escolhido) em vez de
+            // trava de nível, ninguém escolhido) em vez de
             // um botão cinza mudo no celular.
             disabled={!gift || sending}
             className={`min-h-11 flex-1 rounded-full bg-gradient-to-r from-branddeep to-brand px-6 py-2.5 text-[15px] font-bold text-white shadow-[0_8px_22px_rgba(139,92,246,0.45)] active:scale-95 disabled:opacity-40 sm:flex-none ${canSend ? '' : 'opacity-70'}`}
@@ -593,11 +600,7 @@ export default function GiftShopSheet({
           </button>
           {gift && (
             <span className="w-full text-center text-xs font-semibold text-mist" role="status">
-              {fromBag
-                ? recipients > 0
-                  ? `Da mochila: sem custo — usa 1 ${gift.name} para cada uma das ${recipients} ${recipients === 1 ? 'pessoa' : 'pessoas'}.`
-                  : `Da mochila: sem custo — escolha quem recebe.`
-                : recipients > 0
+              {recipients > 0
                   ? `Total antes de enviar: ${gift.price.toLocaleString('pt-BR')} × ${qty} × ${recipients} ${recipients === 1 ? 'pessoa' : 'pessoas'} = ${total.toLocaleString('pt-BR')} cristais.`
                   : `${gift.price.toLocaleString('pt-BR')} cristais cada — escolha quem recebe para ver o total.`}
             </span>

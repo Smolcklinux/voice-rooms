@@ -9,8 +9,9 @@ const app = read('src/App.tsx');
 const room = read('src/components/RoomView.tsx');
 const css = read('src/index.css');
 
-// Critério: vídeo ou total 499+ anuncia; presente comum não
-assert.match(lib, /if \(def\.video\) return true/, 'presente em vídeo anuncia');
+// Critério (escada 2026-12-26): só total 499+ anuncia; vídeo barato
+// (Buquê 40/Pet DJ 60) não toma mais o balão global nem a tela cheia
+assert.doesNotMatch(lib, /if \(def\.video\) return true/, 'vídeo barato não anuncia');
 assert.match(lib, /GIFT_ANNOUNCE_MIN_TOTAL = 499/, 'presente caro anuncia');
 assert.match(lib, /isBigGiftAnnouncement\(giftId, qty\)/, 'sanitização revalida o critério');
 
@@ -53,7 +54,7 @@ assert.match(room, /announceBigGift\(/, 'anúncio disparado no envio');
 // presente sem vídeo). Vídeo roda por completo (onEnded, sem loop)
 // com o SOM ORIGINAL dele, sem música inventada.
 assert.match(overlay, /fixed inset-0 z-\[70\] bg-black/, 'tela cheia de verdade');
-assert.match(overlay, /onEnded=\{onClose\}/, 'vídeo roda por completo');
+assert.match(overlay, /onEnded=\{plan\.fullscreenVideo \? onClose : undefined\}/, 'vídeo do topo roda por completo');
 assert.doesNotMatch(overlay, /\bloop\b/, 'sem loop cortando o vídeo');
 assert.doesNotMatch(overlay, /playGiftVideoSound/, 'sem música inventada no vídeo');
 assert.doesNotMatch(overlay, /^\s+muted$/m, 'vídeo não nasce mudo');

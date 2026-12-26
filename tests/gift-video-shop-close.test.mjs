@@ -55,7 +55,7 @@ assert.match(giftPart, /Não consegui carregar o vídeo de/, 'erro escrito na te
 assert.match(giftPart, /role="alert"/, 'erro anunciado');
 assert.match(giftPart, /VIDEO_START_TIMEOUT_MS/, 'vídeo que nunca começa vira erro visível');
 assert.match(giftPart, /v\.duration - v\.currentTime/, 'teto conta da duração real depois de começar');
-assert.match(giftPart, /onEnded=\{onClose\}/, 'fecha no fim do vídeo completo');
+assert.match(giftPart, /onEnded=\{plan\.fullscreenVideo \? onClose : undefined\}/, 'vídeo do topo fecha no fim completo; mini-cena fecha pela duração');
 assert.match(giftPart, /v\.muted = false;/, 'som original do vídeo');
 assert.doesNotMatch(giftPart, /épico|raro|lendário/i, 'sem raridade');
 assert.doesNotMatch(giftPart, /badge.*Vídeo|'Vídeo'/, 'sem selo Vídeo');
@@ -70,7 +70,7 @@ const room = read('src/components/RoomView.tsx');
 assert.match(room, /if \(def\?\.video\) void loadGiftVideo\(event\.giftId\)/, 'vídeo aquecido na chegada');
 
 // --- (2) Loja fecha ao enviar + combo flutuante ---------------------
-assert.match(sheet, /onSend\(gift\.id, fromBag \? 1 : qty, fromBag, false\)[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'enviou com sucesso, a loja fecha sozinha');
+assert.match(sheet, /onSend\(gift\.id, qty, false, false\)[\s\S]*?if \(ok\) \{[\s\S]*?onClose\(\);/, 'enviou com sucesso, a loja fecha sozinha');
 assert.doesNotMatch(sheet, /gift\.video \|\| gift\.price/, 'fechamento não depende mais de vídeo/preço');
 assert.doesNotMatch(sheet, /COMBO_WINDOW_MS|gift-combo-btn/, 'combo não mora mais dentro da loja');
 assert.match(room, /if \(!comboTap && !gift\.video\) \{\s*setFloatCombo\(/, 'combo flutuante para todo presente sem vídeo');
