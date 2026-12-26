@@ -844,40 +844,61 @@ export class SeatStore {
     }
     let failed = rpc.status === 'refused';
     if (rpc.status === 'legacy') {
-      const sb = getSupabase();
-      const roomId = this.opts.roomDbId;
-      if (!sb || !roomId) return false;
-      try {
-        // last_seen_at junto: é o frescor que o servidor confere para
-        // liberar o microfone. Banco ainda sem a coluna (063 pendente)
-        // recusa o update inteiro — aí repete sem ela na hora.
-        const { error } = await sb
-          .from('room_members')
-          .update({ seat, is_speaker: seat !== null, last_seen_at: new Date().toISOString() })
-          .eq('room_id', roomId)
-          .eq('uid', Number(this.opts.profile.uid));
-        if (error) {
-          const retry = await sb
-            .from('room_members')
-            .update({ seat, is_speaker: seat !== null })
-            .eq('room_id', roomId)
-            .eq('uid', Number(this.opts.profile.uid));
-          failed = Boolean(retry.error);
-        }
-      } catch {
-        failed = true;
-      }
+      failed = !(await this.legacyMirrorMySeat(seat));
     }
     // Só repete se a cadeira continua sendo esta (troca/descida nova
     // manda o próprio espelho e cancela a retentativa velha).
     const delays = [700, 1800, 4000];
-    if (failed && generation === this.mirrorGeneration) {
-      this.lastMirrorRefused = true;
+    if (generation === this.mirrorGeneration) {
+      this.lastMirrorRefused = failed;
     }
     if (failed && attempt < delays.length && !this.stopped && this.mySeat === seat && generation === this.mirrorGeneration) {
       window.setTimeout(() => void this.mirrorMySeat(seat, attempt + 1, generation), delays[attempt]);
     }
     return !failed;
+  }
+
+  /**
+   * Espelho legado (pré-063) da minha cadeira: UPSERT + SELECT de
+   * confirmação. O UPDATE antigo afetava 0 linhas SEM erro quando a
+   * linha de presença ainda não existia (joinRoom atrasado/falho) —
+   * a cadeira parecia espelhada, o stage-grant não achava assento no
+   * banco e o microfone nunca publicava, em silêncio. Upsert cria a
+   * linha se faltar; o select confirma que o banco gravou ESTA
+   * cadeira (trigger que zera seat fora da faixa também vira falha
+   * visível para a retentativa, não sucesso falso).
+   */
+  private async legacyMirrorMySeat(seat: number | null): Promise<boolean> {
+    const sb = getSupabase();
+    const roomId = this.opts.roomDbId;
+    if (!sb || !roomId) return false;
+    const base = {
+      room_id: roomId,
+      uid: Number(this.opts.profile.uid),
+      display_name: this.opts.profile.name,
+      seat,
+      is_speaker: seat !== null,
+    };
+    try {
+      // last_seen_at junto: é o frescor que o servidor confere para
+      // liberar o microfone. Banco ainda sem a coluna (063 pendente)
+      // recusa a escrita inteira — aí repete sem ela na hora.
+      let res = await sb
+        .from('room_members')
+        .upsert({ ...base, last_seen_at: new Date().toISOString() }, { onConflict: 'room_id,uid' })
+        .select('seat');
+      if (res.error) {
+        res = await sb
+          .from('room_members')
+          .upsert(base, { onConflict: 'room_id,uid' })
+          .select('seat');
+      }
+      if (res.error) return false;
+      const rows = res.data as { seat: number | null }[] | null;
+      return rows?.length === 1 && rows[0].seat === seat;
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -903,15 +924,9 @@ export class SeatStore {
         p_seat: seat,
       });
       if (rpc.status === 'legacy') {
-        const sb = getSupabase();
-        const roomId = this.opts.roomDbId;
-        if (sb && roomId) {
-          await sb
-            .from('room_members')
-            .update({ seat, is_speaker: true })
-            .eq('room_id', roomId)
-            .eq('uid', Number(this.opts.profile.uid));
-        }
+        // Mesmo upsert+confirmação do espelho: reparo em linha que
+        // sumiu recria a presença em vez de update de 0 linhas.
+        await this.legacyMirrorMySeat(seat);
       }
       // Recusa: cadeira local continua valendo; teto/backoff acima
       // impedem loop contra o servidor.

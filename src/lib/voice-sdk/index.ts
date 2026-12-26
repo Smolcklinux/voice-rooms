@@ -436,10 +436,15 @@ class FallouVoiceSdk implements VoiceSdk {
       if (delay > 0) await new Promise((r) => window.setTimeout(r, delay));
       if (this.destroyed || this.seats.mySeat === null) return;
       if (!this.media || this.switchingEngine) continue;
-      // Espelho recusado/atrasado = stage-grant sem cadeira no
-      // banco = mic não publica. Reespelha antes de cada
-      // tentativa de publicação (presença pode ter pousado).
-      if (this.seats.lastMirrorRefused) await this.seats.retryMirror().catch(() => false);
+      // Re-espelha ANTES DE CADA tentativa, sem depender de
+      // lastMirrorRefused: o espelho pode ter "dado certo" e a
+      // cadeira ter sido apagada depois (joinRoom atrasado de
+      // cliente antigo, limpeza de sessão anterior) sem nenhuma
+      // recusa registrada — aí o stage-grant não acha cadeira no
+      // banco e o mic não publica. Espelho confirmado de novo é
+      // barato (uma RPC) e fecha a corrida em qualquer ordem.
+      await this.seats.retryMirror().catch(() => false);
+      if (this.destroyed || this.seats.mySeat === null || !this.media) return;
       ok = await this.media.enterStage().catch(() => false);
       if (ok) break;
     }
@@ -924,16 +929,13 @@ class FallouVoiceSdk implements VoiceSdk {
    * câmera neste momento). Sem mídia, volto para a plateia.
    */
   private async enterStageAfterGrant(): Promise<void> {
+    // Sem motor ainda: cadeira fica e o guardMySeat sobe a mídia
+    // quando o primeiro snapshot chegar (nada de descer por isso).
     if (!this.media) return;
-    const ok = await this.media.enterStage();
-    if (!ok) {
-      this.opts.cb.onNotice?.(
-        'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
-      );
-      void this.seats.leaveSeat();
-      return;
-    }
-    this.applyForceMute();
+    // Mesmo caminho da subida direta: re-espelha a cadeira antes de
+    // cada tentativa e só desce/avisa no esgotamento — aprovação do
+    // dono não pode cair numa tentativa única sem espelho.
+    await this.enterStageOrRollback();
   }
 
   private seatRecoveryAt = 0;
@@ -958,8 +960,12 @@ class FallouVoiceSdk implements VoiceSdk {
     if (this.seatRecovering || now - this.seatRecoveryAt < 5000) return;
     this.seatRecovering = true;
     this.seatRecoveryAt = now;
-    void this.media
-      .enterStage()
+    // Re-espelha antes de republicar: se a cadeira sumiu do banco,
+    // o stage-grant recusaria a recuperação em silêncio a cada 5 s.
+    void this.seats
+      .retryMirror()
+      .catch(() => false)
+      .then(() => this.media?.enterStage() ?? false)
       .catch(() => false)
       .then(() => this.applyForceMute())
       .finally(() => {
@@ -1082,19 +1088,48 @@ class FallouVoiceSdk implements VoiceSdk {
       const score = (x: typeof p) => (x.meta.peerId === base.selfId ? 2 : 0) + (x.meta.onStage ? 1 : 0);
       if (score(p) > score(cur)) byUid.set(p.meta.uid, p);
     }
-    const peers = [...byUid.values()].map((p) => {
-      const copy = { ...p, meta: { ...p.meta } };
-      if (!this.seats.hasSeatEntry(copy.meta.uid)) return copy;
+    const peers = [...byUid.values()].map((p) => ({ ...p, meta: { ...p.meta } }));
+    // 1ª passada: cadeira conhecida do SeatStore (banco/sinais) manda.
+    const taken = new Set<number>();
+    for (const copy of peers) {
+      if (!this.seats.hasSeatEntry(copy.meta.uid)) {
+        if (copy.meta.onStage && isStageSeat(copy.meta.seat)) taken.add(copy.meta.seat);
+        continue;
+      }
       const seat = this.seats.seatFor(copy.meta.uid);
-      if (seat === null) {
-        copy.meta.onStage = false;
-        copy.meta.seat = 100;
-      } else {
+      if (seat !== null) {
         copy.meta.onStage = true;
         copy.meta.seat = seat;
+        taken.add(seat);
       }
-      return copy;
-    });
+    }
+    // 2ª passada: linha null no SeatStore NÃO rebaixa quem tem áudio
+    // publicado no motor (LiveKit: onStage = publication de microfone
+    // existe, mesmo mutada; PeerJS: estado de palco do peer). A linha
+    // pode estar atrasada/apagada (joinRoom de cliente antigo, espelho
+    // que ainda não pousou) — quem está falando continua na cadeira
+    // para todo mundo. Descida/remoção de verdade despublica o mic,
+    // aí sim a plateia vale. Sem cadeira do motor livre, ganha a
+    // primeira livre destrancada só para exibição.
+    for (const copy of peers) {
+      if (!this.seats.hasSeatEntry(copy.meta.uid)) continue;
+      if (this.seats.seatFor(copy.meta.uid) !== null) continue;
+      if (!copy.meta.onStage) {
+        copy.meta.seat = 100;
+        continue;
+      }
+      if (!(isStageSeat(copy.meta.seat) && !taken.has(copy.meta.seat))) {
+        const isRoomOwner = copy.meta.uid === (this.opts.hostUid ?? this.learnedHostUid);
+        const free = isRoomOwner && !taken.has(0)
+          ? 0
+          : firstFreeSeat([...taken], [...this.locked], this.maxSeat) ??
+            firstFreeSeat([...taken], [], this.maxSeat);
+        if (free !== null) copy.meta.seat = free;
+        // Palco cheio no papel: mantém o assento do motor (corrida
+        // de cadeira resolve e move o perdedor) em vez de plateia.
+      }
+      if (isStageSeat(copy.meta.seat)) taken.add(copy.meta.seat);
+    }
     // Renumera a plateia (8+) e ordena por assento.
     let audienceSeat = 100;
     for (const p of peers) {

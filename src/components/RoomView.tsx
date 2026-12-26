@@ -3485,7 +3485,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   useEffect(() => {
     if (!room.dbId || !db.isSupabaseConfigured()) return;
     const roomId = room.dbId;
-    void db.joinRoom(roomId, profile.uid, profile.name, isHost);
+    void db.joinRoom(roomId, profile.uid, profile.name);
     // Presença viva (063): sem heartbeat, a contagem do lobby
     // (90 s) zera e a cadeira de quem está sentado vira "velha"
     // para o room_seat_take de outra pessoa. 15 s, silencioso.

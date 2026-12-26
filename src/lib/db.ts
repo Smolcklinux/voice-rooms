@@ -1826,7 +1826,6 @@ export async function joinRoom(
   roomId: string,
   uid: string,
   displayName: string,
-  isSpeaker: boolean,
 ): Promise<void> {
   roomPresenceJoins.set(`${roomId}:${uid}`, Date.now());
   const sb = getSupabase();
@@ -1854,11 +1853,16 @@ export async function joinRoom(
         }
       }
     }
-    // Entrada sempre como ouvinte: o assento começa vazio (limpa assento
-    // velho de sessão anterior — sem isso, o usuário reentrava "no palco"
-    // sem microfone e o pedido de subida era ignorado em silêncio).
+    // Presença NÃO toca seat/is_speaker: o upsert antigo gravava
+    // seat=null por cima e, pousando depois do espelho da cadeira
+    // (entrada e subida em paralelo), apagava a cadeira recém-tomada
+    // no banco — sentado na tela, sem publicação no LiveKit e
+    // plateia para os outros. Sem os campos, linha nova nasce
+    // ouvinte (default null/false) e linha existente preserva a
+    // cadeira. Assento velho de sessão anterior quem limpa é o
+    // SeatStore.start (só quando ainda não sentei nesta sessão).
     const { error } = await sb.from('room_members').upsert(
-      { room_id: roomId, uid: Number(uid), display_name: displayName, is_speaker: isSpeaker, seat: null, joined_at: new Date().toISOString() },
+      { room_id: roomId, uid: Number(uid), display_name: displayName, joined_at: new Date().toISOString() },
       { onConflict: 'room_id,uid' },
     );
     // Presença é secundária (a sala continua), mas a falha fica registrada.
