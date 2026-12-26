@@ -5,6 +5,7 @@ import {
   rateLimited,
   requireActor,
 } from './_server.js';
+import { youtubeSearchHandler } from './_youtube.js';
 
 // Salas a partir do banco (Lote 6 — V30). A memória forjável foi
 // aposentada: POST exige sessão e a sala precisa existir no banco
@@ -110,6 +111,8 @@ function toRoomInfo(r: RoomRow, hostName: string, description?: string | null) {
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  // Vercel Hobby: max 12 functions. Cinema catalog consolidated here (was api/youtube-search.ts, 13th function).
+  if (req.query?.action === 'youtube-search') { await youtubeSearchHandler(req,res); return; }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   if (req.method === 'OPTIONS') { res.status(204).end(); return; }

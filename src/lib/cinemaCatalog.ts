@@ -1,6 +1,6 @@
 import { getSupabase } from './supabase';
 
-/** Catálogo do Cinema: busca no servidor (api/youtube-search), nunca
+/** Catálogo do Cinema: busca no servidor (api/_youtube via api/rooms), nunca
  *  chave do YouTube no aparelho e nunca sair do app para copiar link. */
 export interface CinemaCatalogItem {
   videoId: string;
@@ -39,7 +39,7 @@ export async function fetchCinemaCatalog(opts: {
     const ctrl = new AbortController();
     const timer = window.setTimeout(() => ctrl.abort(), 12_000);
     try {
-      const res = await fetch('/api/youtube-search', {
+      const res = await fetch('/api/rooms?action=youtube-search', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ accessToken, query: opts.query ?? '', category: opts.category ?? 'filmes', pageToken: opts.pageToken ?? '' }),

@@ -4,7 +4,7 @@ import assert from 'node:assert';
 const read = (p) => readFileSync(p, 'utf8');
 const room = read('src/components/RoomView.tsx');
 const css = read('src/index.css');
-const api = read('api/youtube-search.ts');
+const api = read('api/_youtube.ts');
 const momento = read('src/components/Momento.tsx');
 const social = read('src/lib/social.ts');
 const emoji = read('src/components/RoomEmojiSheet.tsx');
