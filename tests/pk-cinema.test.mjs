@@ -28,7 +28,7 @@ assert.match(player, /youtube-nocookie\.com\/embed/, 'embed nocookie');
 assert.match(player, /enablejsapi=1/, 'postMessage habilitado');
 assert.match(player, /Math\.abs\(info\.currentTime - expected\) > 2\.5/, 'correção de deriva');
 assert.match(logic, /expectedCinemaPosition/, 'posição pelo relógio do controlador');
-assert.match(room, /addToCinemaQueue/, 'fila de próximos vídeos');
+assert.match(room, /queueCinemaVideo/, 'fila de próximos vídeos');
 assert.match(room, /cinemaNext/, 'avança para o próximo');
 console.log('pk-cinema: OK');
 
@@ -41,7 +41,7 @@ assert.match(room, /if \(!msg\.on\) \{ cinemaRef\.current = null; setCinema\(nul
 assert.match(room, /if \(msg\.state\) setCinemaMode\(true\)/, 'quem entra no meio cai no Cinema');
 assert.match(room, /controllerHere/, 'admin assume se o controlador sair');
 assert.match(room, /isAppOwner\(profile\.uid\)/, 'UID 1 controla o Cinema em qualquer sala');
-assert.match(room, /ytError/, 'link inválido com erro claro na tela');
+assert.match(read('src/components/CinemaCatalogSheet.tsx'), /linkError/, 'link inválido com erro claro na tela');
 assert.match(player, /mute=1/, 'entra mutado para o autoplay não travar');
 assert.match(player, /Ativar som/, 'botão de ativar som');
 assert.match(player, /onError/, 'vídeo não incorporável avisa');
@@ -81,6 +81,6 @@ assert.match(room, /engineRef\.current\?\.inviteToSeat\(/, 'convite pela folha d
 // Menores: erro pula a fila sem loop; scrub não trava no cancel/blur.
 assert.match(room, /const cinemaPlayerError/, 'erro do player tratado por quem controla');
 assert.match(room, /cinemaErrorHandledRef/, 'erro repetido não queima a fila');
-assert.match(room, /onPointerCancel=\{commitCinemaScrub\}/, 'scrub confirma no cancel');
+assert.match(room, /onPointerCancel=\{\(\) => setCinemaScrub\(null\)\}/, 'scrub cancelado não pula');
 assert.match(room, /onBlur=\{commitCinemaScrub\}/, 'scrub confirma no blur');
 console.log('cinema-auditoria: OK');

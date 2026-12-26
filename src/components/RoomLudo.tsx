@@ -924,7 +924,7 @@ export default function RoomLudo({
                 <span className="block text-[9px] font-bold uppercase tracking-wide text-[#b9b3e6]">{team}</span>
               )}
               <span className="flex items-center justify-center gap-1 text-[11px] font-bold" style={{ color: active ? LUDO_COLORS[i] : '#93a1b5' }}>
-                {p.quit ? 'Saiu' : state.winner === i ? 'Venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'BOT jogando' : 'Jogando') : p.bot ? 'BOT' : info?.speaking ? 'Falando' : 'Aguardando'}
+                {p.quit ? 'Saiu' : state.winner !== null && i % 2 === state.winner % 2 ? 'Dupla venceu' : active ? (p.uid === myUid ? 'Sua vez' : p.bot ? 'BOT jogando' : 'Jogando') : p.bot ? 'BOT' : info?.speaking ? 'Falando' : 'Aguardando'}
                 {!p.bot && info?.speaking && <span className="ludo-eq" aria-hidden="true"><span /><span /><span /></span>}
               </span>
               {active && <LudoStatusSeal status="jogando" />}

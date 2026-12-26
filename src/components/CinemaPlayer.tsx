@@ -40,6 +40,15 @@ export default function CinemaPlayer({
   const callbacksRef = useRef({ onInfo, onEnded, onError });
   callbacksRef.current = { onInfo, onEnded, onError };
   const [soundOn, setSoundOn] = useState(cinemaSoundChoice);
+  // Cortininha de abertura: abre sozinha por cima do telão e some —
+  // nunca segura o filme (pointer-events-none, ~1,6s, só transform).
+  const [curtainFor, setCurtainFor] = useState(state.videoId);
+  const [curtain, setCurtain] = useState(true);
+  if (curtainFor !== state.videoId) { setCurtainFor(state.videoId); setCurtain(true); }
+  useEffect(() => {
+    const t = window.setTimeout(() => setCurtain(false), 1700);
+    return () => window.clearTimeout(t);
+  }, [state.videoId]);
   const soundRef = useRef(cinemaSoundChoice);
 
   const command = (func: string, args: unknown[] = []) => {
@@ -140,11 +149,22 @@ export default function CinemaPlayer({
     return () => window.clearInterval(id);
   }, []);
 
-  const playingRef = useRef(state.playing);
+  // Sincronia imediata (Gabriel 2026-12-22): dono pausa/toca/avança
+  // ou volta e TODOS refletem na hora — não espera o ciclo de deriva.
+  // Estado novo do controlador: se a posição esperada fugiu >1,2s da
+  // minha (seek do dono ou deriva), busca já; play/pause acompanha.
+  // Quem entra tarde monta o iframe já no start esperado e este
+  // efeito confirma o tempo certo assim que o player responde.
+  const appliedRef = useRef('');
   useEffect(() => {
-    if (playingRef.current === state.playing) return;
-    playingRef.current = state.playing;
-    commandRef.current('seekTo', [expectedCinemaPosition(state, Date.now()), true]);
+    const key = `${state.videoId}:${state.updatedAt}:${state.playing ? 1 : 0}`;
+    if (appliedRef.current === key) return;
+    appliedRef.current = key;
+    const expected = expectedCinemaPosition(state, Date.now());
+    const info = infoRef.current;
+    if (info.playerState !== 3 && Math.abs(info.currentTime - expected) > 1.2) {
+      commandRef.current('seekTo', [expected, true]);
+    }
     commandRef.current(state.playing ? 'playVideo' : 'pauseVideo');
   }, [state]);
 
@@ -190,6 +210,13 @@ export default function CinemaPlayer({
       />
       {/* Escudo: toque no telão não pausa localmente nem dessincroniza. */}
       <div className="absolute inset-0" aria-hidden="true" />
+      {curtain && (
+        <div className="cinema-curtain pointer-events-none absolute inset-0 z-[5] overflow-hidden" aria-hidden="true">
+          <div className="cinema-curtain-left absolute inset-y-0 left-0 w-1/2" />
+          <div className="cinema-curtain-right absolute inset-y-0 right-0 w-1/2" />
+          <div className="cinema-curtain-valance absolute inset-x-0 top-0 h-[12%]" />
+        </div>
+      )}
       {!soundOn && (
         <button
           onClick={() => {

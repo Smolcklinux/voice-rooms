@@ -146,6 +146,22 @@ export function expectedCinemaPosition(state: CinemaState, now: number): number 
   return Math.max(0, state.positionSec + (now - state.updatedAt) / 1000);
 }
 
+/** Avançar/voltar do dono vale para TODOS: alvo calculado da posição
+ *  esperada agora (não da posição velha do estado), preso entre 0 e o
+ *  fim. Perto do fim, +10 para 2s antes de acabar — nunca pula o fim
+ *  nem volta para trás sem querer. */
+export function cinemaSeekTarget(state: CinemaState, deltaSec: number, durationSec: number, now: number): number {
+  const cur = expectedCinemaPosition(state, now);
+  const max = durationSec > 4 ? durationSec - 2 : Number.POSITIVE_INFINITY;
+  return Math.max(0, Math.min(cur + deltaSec, max));
+}
+
+/** Barra de posição: soltar confirma preso ao vídeo (0..fim-2). */
+export function cinemaScrubTarget(valueSec: number, durationSec: number): number {
+  const max = durationSec > 4 ? durationSec - 2 : Math.max(0, valueSec);
+  return Math.max(0, Math.min(valueSec, max));
+}
+
 export function formatClock(totalSec: number): string {
   const s = Math.max(0, Math.floor(totalSec));
   const h = Math.floor(s / 3600);

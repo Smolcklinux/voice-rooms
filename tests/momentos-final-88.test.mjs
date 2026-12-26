@@ -32,7 +32,7 @@ for (const label of ['na sala agora', 'online ·', 'popular ·', 'seguindo ·', 
 assert.match(momento, /story-motivo-/, 'rótulo do story na tela');
 assert.match(momento, /mom-story-online-dot/, 'ponto verde online/na sala');
 assert.match(momento, /24 \* 3600000/, 'tempo restante das 24h');
-assert.match(momento, /accept=\{destino === 'hoje' \? 'image\/\*'/, 'story continua só foto');
+assert.match(momento, /accept="image\/jpeg,image\/png,image\/webp"/, 'story e diário só foto');
 assert.match(momento, /story-responder-texto/, 'responder story continua texto');
 assert.doesNotMatch(momento, /Responder por voz|sendDmVoice/, 'sem responder por voz');
 

@@ -1,0 +1,2 @@
+-- Rollback 106 (renumerada de 105 em 2026-12-26): reaplicar domino_advance da 090 (sem a trava).
+-- Extrair a funcao de 090_domino_duplas.sql e executar em transacao.

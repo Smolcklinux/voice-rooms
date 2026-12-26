@@ -126,7 +126,8 @@ import { ShopPanel } from './EuPanels';
 import TasksPanel from './TasksPanel';
 import AccessoriesPanel from './AccessoriesPanel';
 import CinemaPlayer from './CinemaPlayer';
-import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, parseYoutubeId, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
+import CinemaCatalogSheet from './CinemaCatalogSheet';
+import { PK_DURATIONS, PK_PUNISHMENTS, applyGiftToPk, assumePk, cinemaAfterEnd, cinemaScrubTarget, cinemaSeekTarget, cinemaStateFromSender, createPkState, expectedCinemaPosition, finishPk, formatClock, pkLegacyDowngradeBlocked, pkLuckyActive, pkServerReplacementAllowed, pkStateAcceptable, pkStateFromSender, pkStateFromServerTruth, pkTakeoverDecision } from '../lib/pkCinema';
 import { fetchPkScoreOnServer, finishPkOnServer, isPkServerRpcKnownPresent, startPkOnServer, type ServerPk } from '../lib/pkServer';
 
 /** Copiar com reserva: clipboard pode nem existir (WebView antiga,
@@ -764,8 +765,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // queimar a fila inteira se o onError repetir para o mesmo vídeo).
   const cinemaErrorHandledRef = useRef('');
   const [cinemaInfo, setCinemaInfo] = useState({ currentTime: 0, duration: 0, playerState: -1 });
-  const [ytQueueLink, setYtQueueLink] = useState('');
-  const [ytError, setYtError] = useState('');
   const [cinemaScrub, setCinemaScrub] = useState<number | null>(null);
   // Mutados pelo dono/admin persistem neste aparelho: descer/subir e
   // sair/reentrar não furam o mute (o estado também é retransmitido
@@ -1125,7 +1124,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
-  const [ytLink, setYtLink] = useState('');
   const [showTrumpet, setShowTrumpet] = useState(false);
   const [trumpetSending, setTrumpetSending] = useState(false);
   const [trumpetText, setTrumpetText] = useState('');
@@ -3372,25 +3370,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       { kind: 'error' },
     );
   };
-  const startYoutube = async () => {
-    const videoId = parseYoutubeId(ytLink);
-    if (!videoId) { setYtError('Link inválido. Cole o link do vídeo do YouTube (watch, youtu.be, shorts ou live).'); return; }
-    setYtError('');
+  const playCinemaVideo = async (video: { videoId: string; title: string }) => {
     if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala controla o Cinema', { kind: 'warning' }); return; }
-    if (!(await officialGate('cinema', null, { enabled: true, videoId, playing: true }))) return;
-    broadcastCinema({
-      videoId,
-      title: 'Vídeo da sala',
-      playing: true,
-      positionSec: 0,
-      updatedAt: Date.now(),
-      queue: cinemaRef.current?.queue ?? [],
-      controllerUid: profile.uid,
-    });
+    if (!(await officialGate('cinema', null, { enabled: true, videoId: video.videoId, playing: true }))) return;
+    broadcastCinema({ videoId: video.videoId, title: video.title || 'Vídeo da sala', playing: true, positionSec: 0, updatedAt: Date.now(), queue: cinemaRef.current?.queue ?? [], controllerUid: profile.uid });
     setCinemaMode(true);
     engineRef.current?.sendCustom({ kind: 'cinema', on: true });
     setShowYoutube(false);
-    setYtLink('');
+  };
+  const queueCinemaVideo = async (video: { videoId: string; title: string }) => {
+    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala monta a fila', { kind: 'warning' }); return; }
+    const cur = cinemaRef.current;
+    if (!cur) { void playCinemaVideo(video); return; }
+    if (cur.queue.length >= 20) { showToast('A lista já está cheia (20 filmes). Tire algum para pôr outro.', { kind: 'warning' }); return; }
+    if (!(await officialGate('cinema', null, { enabled: true, videoId: video.videoId, playing: cur.playing }))) return;
+    broadcastCinema({ ...cur, queue: [...cur.queue, { videoId: video.videoId, title: video.title || 'Vídeo da sala' }].slice(0, 20), controllerUid: profile.uid, positionSec: expectedCinemaPosition(cur, Date.now()), updatedAt: Date.now() });
+    showToast('Pronto! Este filme entra sozinho quando o atual acabar.', { kind: 'success' });
   };
   const cinemaControl = (patch: Partial<CinemaState>) => {
     const cur = cinemaRef.current;
@@ -3406,7 +3401,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   /** Soltar/cancelar/perder o foco da barra de busca confirma a
    *  posição uma vez — sem travar a barra no valor arrastado. */
   const commitCinemaScrub = () => {
-    if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrub });
+    if (cinemaScrub !== null) cinemaControl({ positionSec: cinemaScrubTarget(cinemaScrub, cinemaInfoRef.current.duration) });
     setCinemaScrub(null);
   };
   const cinemaNext = () => {
@@ -3424,26 +3419,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     });
     showToast('Próximo vídeo da fila do Cinema', { kind: 'success' });
   };
-  const addToCinemaQueue = () => {
-    const videoId = parseYoutubeId(ytQueueLink);
-    if (!videoId) { setYtError('Link da fila inválido. Cole o link do vídeo do YouTube.'); return; }
-    setYtError('');
-    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala monta a fila', { kind: 'warning' }); return; }
-    const cur = cinemaRef.current;
-    if (!cur) {
-      // Sem vídeo tocando, o link da fila entra tocando na hora.
-      broadcastCinema({ videoId, title: 'Vídeo da sala', playing: true, positionSec: 0, updatedAt: Date.now(), queue: [], controllerUid: profile.uid });
-      setCinemaMode(true);
-      engineRef.current?.sendCustom({ kind: 'cinema', on: true });
-      setYtQueueLink('');
-      setShowYoutube(false);
-      return;
-    }
-    broadcastCinema({ ...cur, queue: [...cur.queue, { videoId, title: `Vídeo ${cur.queue.length + 1} da fila` }].slice(0, 20), controllerUid: profile.uid, positionSec: expectedCinemaPosition(cur, Date.now()), updatedAt: Date.now() });
-    setYtQueueLink('');
-    showToast('Vídeo adicionado à fila do Cinema', { kind: 'success' });
-  };
-
   /** Baú do tesouro: +50 ouros, 1x por dia nesta sala, dentro do teto anti-farm. */
   const claimTreasure = async () => {
     if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.', { kind: 'warning' }); return; }
@@ -4943,7 +4918,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   >
                     <Icon name={cinema.playing ? 'pause' : 'play'} size={18} />
                   </button>
-                  <button onClick={() => cinemaControl({ positionSec: Math.max(0, expectedCinemaPosition(cinema, Date.now()) - 10) })} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95">-10s</button>
+                  <button onClick={() => cinemaControl({ positionSec: cinemaSeekTarget(cinemaRef.current ?? cinema, -10, cinemaInfo.duration, Date.now()) })} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95" aria-label="Voltar 10 segundos para todos">‹‹ 10s</button>
                   <input
                     type="range"
                     min={0}
@@ -4951,13 +4926,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     value={cinemaScrub ?? Math.min(Math.floor(cinemaInfo.currentTime), Math.max(1, Math.floor(cinemaInfo.duration)))}
                     onChange={(e) => setCinemaScrub(Number(e.target.value))}
                     onPointerUp={commitCinemaScrub}
-                    onPointerCancel={commitCinemaScrub}
+                    onPointerCancel={() => setCinemaScrub(null)}
                     onBlur={commitCinemaScrub}
                     onKeyUp={commitCinemaScrub}
                     className="min-w-0 flex-1 accent-[#8b5cf6]"
                     aria-label="Posição do vídeo do Cinema para todos"
                   />
-                  <button onClick={() => cinemaControl({ positionSec: expectedCinemaPosition(cinema, Date.now()) + 10 })} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95">+10s</button>
+                  <button onClick={() => cinemaControl({ positionSec: cinemaSeekTarget(cinemaRef.current ?? cinema, 10, cinemaInfo.duration, Date.now()) })} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-2 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95" aria-label="Avançar 10 segundos para todos">10s ››</button>
                   <button
                     onClick={cinemaNext}
                     disabled={cinema.queue.length === 0}
@@ -6571,47 +6546,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
       {showYoutube && (
-        <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
-          <div className="max-h-[88vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-[24px] bg-panel2 p-5 ring-1 ring-paper/15">
-            <h3 className="text-lg font-semibold text-paper">Cinema sincronizado</h3>
-            <p className="mt-1 text-sm text-faint/70">
-              Cole o link do vídeo. Você controla play, pausa e busca e todo mundo assiste no mesmo segundo.
-            </p>
-            <input value={ytLink} onChange={(e) => { setYtLink(e.target.value); setYtError(''); }} placeholder="Cole o link: youtube.com/watch, youtu.be, shorts ou live" className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
-            {ytError && <p className="mt-2 rounded-xl bg-hotrose/15 px-3 py-2 text-sm font-medium text-hotrose ring-1 ring-hotrose/30">{ytError}</p>}
-            <div className="mt-3 flex gap-2">
-              <a
-                href={`https://www.youtube.com/results?search_query=${encodeURIComponent(ytLink.trim() && !parseYoutubeId(ytLink) ? ytLink.trim() : 'filme')}`}
-                target="_blank"
-                rel="noreferrer"
-                className="flex flex-1 items-center justify-center gap-2 rounded-full bg-paper/10 py-2.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95"
-              >
-                <Icon name="search" size={15} /> Buscar no YouTube
-              </a>
-              <button onClick={startYoutube} className="flex-1 rounded-full bg-brand py-2.5 text-sm font-semibold text-white active:scale-95">Tocar agora</button>
-            </div>
-            <p className="mt-2 text-xs text-faint/60">Busque pelo nome, copie o link do vídeo e cole aqui — sem chave de API, a busca abre no YouTube.</p>
-            <div className="mt-5 border-t border-paper/10 pt-4">
-              <p className="text-sm font-semibold text-paper">Fila de próximos vídeos</p>
-              {cinema && cinema.queue.length > 0 ? (
-                <div className="mt-2 space-y-1">
-                  {cinema.queue.map((v, i) => (
-                    <p key={`${v.videoId}-${i}`} className="rounded-xl bg-panel px-3 py-2 text-xs font-medium text-paper ring-1 ring-paper/10">
-                      {i + 1}. {v.title}
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="mt-1 text-xs text-faint/60">Fila vazia. Ao terminar o vídeo, o próximo entra sozinho.</p>
-              )}
-              <input value={ytQueueLink} onChange={(e) => setYtQueueLink(e.target.value)} placeholder="Link do próximo vídeo..." className="mt-3 w-full rounded-xl bg-panel px-4 py-3 text-sm text-paper outline-none ring-1 ring-paper/15 placeholder:text-faint/40" />
-              <button onClick={addToCinemaQueue} className="mt-2 w-full rounded-full bg-solargold/20 py-2.5 text-sm font-semibold text-solargoldsoft ring-1 ring-solargold/40 active:scale-95">
-                Adicionar à fila
-              </button>
-            </div>
-            <button onClick={() => setShowYoutube(false)} className="mt-4 w-full rounded-2xl bg-paper/10 py-3 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">Fechar</button>
-          </div>
-        </div>
+        <CinemaCatalogSheet
+          cinema={cinema}
+          onPlay={playCinemaVideo}
+          onQueue={queueCinemaVideo}
+          onRemoveQueue={(i) => cinema && cinemaControl({ queue: cinema.queue.filter((_, qi) => qi !== i) })}
+          onClose={() => setShowYoutube(false)}
+        />
       )}
       {showTrumpet && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">

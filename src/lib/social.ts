@@ -939,6 +939,7 @@ export async function createMoment(
   opts?: { mediaType?: 'image' | 'video' | 'audio' | 'text' },
 ): Promise<MomentPost> {
   const mediaType = opts?.mediaType ?? (imageUrl ? 'image' : 'text');
+  if (mediaType !== 'image' || !imageUrl) throw new Error('momento-so-foto');
   // Dispatch pelo tipo declarado ANTES de nascer o pendente
   // (ponte 087): image = foto estrita, video = vídeo, audio =
   // voz, text = sem mídia — sem fallback entre gates. Vídeo,

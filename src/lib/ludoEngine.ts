@@ -290,7 +290,7 @@ export function applyMove(s: LudoState, token: number, now?: number): LudoState 
     moves: (s.moves ?? 0) + 1,
     turnDeadlineAt: winner !== null ? undefined : deadlineFor(now),
     log: winner !== null
-      ? `${s.players[p].name} venceu o Ludo!`
+      ? `Dupla vencedora do Ludo: ${s.players[p].name} e ${s.players[(p + 2) % s.players.length].name}!`
       : extra
         ? `${s.players[p].name} joga de novo.`
         : `Vez de ${s.players[turn].name}.`,

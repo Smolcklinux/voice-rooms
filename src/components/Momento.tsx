@@ -30,10 +30,8 @@ import {
   cloudinaryTransform,
   isCloudinaryConfigured,
   momentImageUrl,
-  uploadAudioDetailed,
   uploadFailureMessage,
   uploadImageDetailed,
-  uploadVideoDetailed,
 } from '../lib/cloudinary';
 import {
   getFollowerCountsOnCloud,
@@ -68,7 +66,6 @@ import { canonicalUid } from '../lib/staff';
 import { isOfficialRoom, isOfficialRoomOpen } from '../lib/officialRooms';
 import { submitReport, type ReportReason } from '../lib/reports';
 import VoicePlayer from './VoicePlayer';
-import VoiceRecorder from './VoiceRecorder';
 import { displayName, getRemark } from '../lib/remarks';
 import { AvatarBadge, Icon } from './icons';
 import { SkeletonList } from './Ux';
@@ -1529,11 +1526,10 @@ export default function Momento({
     const looksVideo = f.type.startsWith('video/') || ['mp4', 'mov', 'webm', 'mkv'].includes(ext);
     const looksAudio = f.type.startsWith('audio/') || ['mp3', 'm4a', 'ogg', 'wav', 'opus'].includes(ext);
     const isGif = f.type === 'image/gif' || ext === 'gif';
-    if (destino === 'hoje' && (looksVideo || looksAudio || isGif)) { showToast('Story é só foto.', { kind: 'warning' }); return; }
+    if (looksVideo || looksAudio || isGif) { showToast(destino === 'hoje' ? 'Story é só foto.' : 'Momentos é só foto — vídeo, voz e GIF não entram.', { kind: 'warning' }); return; }
     // Tipo vazio/genérico (galeria Android) é tratado como foto e
     // passa pelo editor — nunca sobe inteiro sem enquadrar.
-    if (!looksVideo && !looksAudio && !isGif) { setEditingPhoto(f); return; }
-    setPickedFile(f, looksVideo ? 'video' : looksAudio ? 'audio' : 'image');
+    setEditingPhoto(f);
   };
 
   const myPostIdsRef = useRef<Set<string>>(new Set());
@@ -1886,21 +1882,18 @@ export default function Momento({
       showToast('Story é só foto. Escolha uma foto para publicar só hoje.', { kind: 'warning' });
       return;
     }
-    if (destino === 'diario' && !body && !file) return;
+    if (destino === 'diario' && (!file || fileKind !== 'image')) { showToast('Momentos é só foto. Escolha uma foto para guardar no diário.', { kind: 'warning' }); return; }
     setPublishing(true);
     let mediaUrl: string | undefined;
-    let mediaType: 'image' | 'video' | 'audio' | 'text' = 'text';
-    if (file && fileKind) {
-      const result = fileKind === 'video' ? await uploadVideoDetailed(file as File, 'moment')
-        : fileKind === 'audio' ? await uploadAudioDetailed(file, 'moment')
-        : await uploadImageDetailed(file, destino === 'hoje' ? 'story' : 'moment');
+    const mediaType: 'image' = 'image';
+    if (file && fileKind === 'image') {
+      const result = await uploadImageDetailed(file, destino === 'hoje' ? 'story' : 'moment');
       if (!result.ok) {
         setPublishing(false);
         showToast(`${uploadFailureMessage(result.reason, result.detail)} Nada foi publicado — sua foto continua aqui, tente de novo.`, { kind: 'error' });
         return;
       }
-      mediaUrl = fileKind === 'image' ? momentImageUrl(result.url) : result.url;
-      mediaType = fileKind;
+      mediaUrl = momentImageUrl(result.url);
     }
     try {
       if (destino === 'hoje') {
@@ -1917,7 +1910,7 @@ export default function Momento({
           { kind: post.cloudSaved ? 'success' : 'warning' });
         }
       } else {
-        // Diário (foto, vídeo, voz ou texto) por um caminho só: post
+        // Diário só foto (legenda opcional) por um caminho só: post
         // local pendente persistido + insert idempotente com a trava
         // de foto removida. Vídeo/voz não inserem mais direto na tela
         // engolindo o erro nem furando a trava do avatar.
@@ -1957,7 +1950,8 @@ export default function Momento({
   );
 
   const visiblePosts = useMemo(
-    () => posts.filter((p) => !hiddenIds.has(p.id)),
+    // Momentos só foto: diário antigo de vídeo/voz/texto não exibe.
+    () => posts.filter((p) => !hiddenIds.has(p.id) && inferMediaType(p) === 'image' && Boolean(safeStoryPhotoUrl(p.imageUrl))),
     [posts, hiddenIds],
   );
   const pinnedPost = useMemo(
@@ -2274,7 +2268,7 @@ export default function Momento({
               onChange={(e) => setText(e.target.value.slice(0, 500))}
               rows={3}
               maxLength={500}
-              placeholder="O que está acontecendo?"
+              placeholder="Legenda da foto (opcional)"
               data-testid="momento-text"
               className="mt-3 w-full resize-none rounded-2xl bg-panel2 px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/50 focus:ring-paper/40"
             />}
@@ -2292,40 +2286,22 @@ export default function Momento({
               />
             )}
             {preview && fileKind === 'image' && <img src={preview} alt="Pré-visualização" className="mt-3 max-h-72 w-full rounded-2xl object-cover" />}
-            {destino === 'diario' && preview && fileKind === 'video' && <video src={preview} className="mt-3 max-h-72 w-full rounded-2xl object-cover" controls playsInline />}
-            {destino === 'diario' && preview && fileKind === 'audio' && (
-              <div className="mt-3 flex items-center gap-3 rounded-2xl bg-panel2 px-3 py-2 ring-1 ring-paper/10">
-                <Pet size={40} petId={profile.petId} />
-                <VoicePlayer url={preview} />
-              </div>
-            )}
             <div className="mt-3 flex flex-wrap items-center gap-2">
               {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
-                <Icon name="camera" size={17} /> Câmera
-                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*'} capture="environment" className="hidden"
-                  onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; pickMedia(f); }} />
-              </label>}
-              {cloudConfigured && <label className="flex min-h-[44px] cursor-pointer items-center gap-1.5 rounded-full bg-paper/10 px-3.5 text-sm font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                 <Icon name="image" size={17} /> Galeria
-                <input type="file" accept={destino === 'hoje' ? 'image/*' : 'image/*,video/*,audio/*'} className="hidden"
+                <input type="file" accept="image/jpeg,image/png,image/webp" className="hidden"
                   onChange={(e) => { const f = e.target.files?.[0] ?? null; e.target.value = ''; pickMedia(f); }} />
               </label>}
-              {cloudConfigured && destino === 'diario' && <span className="flex min-h-[44px] items-center rounded-full bg-paper/10 px-2 ring-1 ring-paper/20" aria-label="Gravar voz para publicar">
-                <VoiceRecorder
-                  disabled={publishing}
-                  onSend={(blob) => setPickedFile(new File([blob], 'voz.webm', { type: blob.type || 'audio/webm' }), 'audio')}
-                />
-              </span>}
               {file && (
                 <button onClick={() => setPickedFile(null, null)} className="min-h-[44px] rounded-full bg-paper/10 px-3 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                   Tirar mídia
                 </button>
               )}
-              {!cloudConfigured && <span className="text-xs text-faint">{destino === 'hoje' ? 'Foto precisa do envio de mídia configurado.' : 'Foto, vídeo e voz precisam do envio de mídia configurado.'}</span>}
+              {!cloudConfigured && <span className="text-xs text-faint">Foto precisa do envio de mídia configurado.</span>}
               {destino === 'diario' && <span className="flex-1 text-right text-xs text-faint">{text.length}/500</span>}
               <button
                 onClick={() => void publish()}
-                disabled={publishing || (destino === 'hoje' ? (!file || fileKind !== 'image') : (!text.trim() && !file))}
+                disabled={publishing || !file || fileKind !== 'image'}
                 data-testid="momento-publish"
                 className="min-h-[48px] rounded-full bg-brand px-5 text-sm font-bold text-paper disabled:opacity-50 active:scale-95"
               >

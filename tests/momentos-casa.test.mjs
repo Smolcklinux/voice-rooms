@@ -24,10 +24,10 @@ for (const pet of ['astuto', 'carismatico', 'apaixonado', 'energetico', 'misteri
   assert.match(mig, new RegExp(`'${pet}'`), `migração aceita ${pet}`);
 }
 
-// Publicar foto/vídeo/voz num gesto; comentar/responder só texto e reação.
-assert.match(momento, /uploadVideoDetailed/);
-assert.match(momento, /uploadAudioDetailed/);
-assert.match(momento, /VoiceRecorder/, 'gravar voz para PUBLICAR continua');
+// Gabriel 2026-12-25/26: Momentos (diário também) SÓ foto.
+assert.doesNotMatch(momento, /uploadVideoDetailed|uploadAudioDetailed/, 'sem vídeo/voz no diário');
+assert.doesNotMatch(momento, /Gravar voz para publicar/, 'sem gravar voz para publicar');
+assert.match(momento, /Momentos é só foto/);
 assert.match(momento, /story-responder-texto/, 'responder story é texto');
 assert.doesNotMatch(momento, /Responder por voz|responder por voz|comentar por voz/i, 'sem responder por voz nos Momentos');
 assert.doesNotMatch(momento, /sendDmVoice/, 'resposta de story não usa voz');
