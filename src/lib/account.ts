@@ -51,6 +51,7 @@ const LOCAL_USER_DATA_KEYS: string[] = [
   KEYS.myRoom,
   KEYS.legacyMyRooms,
   KEYS.localRooms,
+  KEYS.roomQuarantine,
   KEYS.roomExtras,
   KEYS.favorites,
   KEYS.roomFollowers,

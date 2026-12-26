@@ -77,23 +77,59 @@ function saveLocalRooms(rooms: RoomInfo[]): void {
 }
 
 /**
- * Salas só-locais que podem aparecer: com Supabase configurado, só a
- * MINHA (aguardando reparo para a nuvem) — sala local de outra conta
- * neste aparelho é fantasma (não existe no banco, entrar dá "não
- * encontrada"). Sem Supabase, o modo local é o próprio produto e a
- * lista local inteira vale. Vale para TODOS os caminhos de
- * fetchRooms, inclusive fallback de falha: antes o caminho de erro
- * ressuscitava as fantasmas que o caminho bom já escondia.
+ * Salas só-locais que podem aparecer (Gabriel 2026-12-26: sala é só
+ * do servidor, sem fantasma local): com Supabase configurado,
+ * NENHUMA sala só-local lista — nem a minha. A minha antiga fica em
+ * quarentena aguardando reparo (repairMyRoom) e só aparece depois
+ * que o servidor confirma a gravação; listar antes era o fantasma
+ * que não existia em outro aparelho e dava "não encontrada".
+ * Sem Supabase, o modo local é o próprio produto e a lista local
+ * inteira vale. Vale p/ TODOS os caminhos de fetchRooms, inclusive
+ * fallback de falha de rede/API.
  */
-function visibleLocalRooms(local: RoomInfo[]): RoomInfo[] {
-  if (!db.isSupabaseConfigured()) return local;
-  const myCode = loadMyRoom();
-  return local.filter((r) => r.code === myCode);
+export function visibleLocalRoomsFor(
+  supabaseConfigured: boolean,
+  local: RoomInfo[],
+): RoomInfo[] {
+  if (supabaseConfigured) return [];
+  return local;
 }
 
-/** Remove a sala do registro local (usado ao excluir a própria sala). */
+function visibleLocalRooms(local: RoomInfo[]): RoomInfo[] {
+  return visibleLocalRoomsFor(db.isSupabaseConfigured(), local);
+}
+
+/** Rascunhos em quarentena: guardados p/ reparo, nunca listados. */
+function quarantinedRooms(): RoomInfo[] {
+  return store.getJson<RoomInfo[]>(KEYS.roomQuarantine, []).map(normalizeRoom);
+}
+
+function saveQuarantinedRooms(rooms: RoomInfo[]): void {
+  store.setJson(KEYS.roomQuarantine, rooms);
+}
+
+/**
+ * Move uma sala só-local p/ a quarentena e tira da lista local.
+ * Não apaga o rascunho (nome/código p/ o reparo tentar de novo),
+ * mas ela não lista, não entra e não finge existir no servidor.
+ */
+export function quarantineLocalRoom(room: RoomInfo): void {
+  if (room.officialKind) return; // oficial nunca é rascunho local
+  const rest = quarantinedRooms().filter(
+    (r) => !(r.code === room.code && r.hostUid === room.hostUid),
+  );
+  saveQuarantinedRooms([normalizeRoom(room), ...rest]);
+  saveLocalRooms(localRooms().filter((r) => r.code !== room.code));
+}
+
+function clearQuarantineFor(uid: string): void {
+  saveQuarantinedRooms(quarantinedRooms().filter((r) => r.hostUid !== uid));
+}
+
+/** Remove a sala do registro local e da quarentena. */
 export function deleteLocalRoom(code: string): void {
   saveLocalRooms(localRooms().filter((r) => r.code !== code));
+  saveQuarantinedRooms(quarantinedRooms().filter((r) => r.code !== code));
 }
 
 /**
@@ -207,8 +243,22 @@ export async function fetchMyRoom(uid: string): Promise<RoomInfo | null> {
       } else if (!localCode) {
         saveMyRoom(mine.code);
       }
+      // Servidor confirmou a minha sala: rascunho em quarentena
+      // desta conta está superado e sai (não ressuscita depois).
+      clearQuarantineFor(uid);
       return mine;
     }
+    // Com servidor, sem sala confirmada não há "minha sala" local:
+    // o rascunho antigo espera reparo em quarentena, fora da lista.
+    // Exceção: cache de sala JÁ confirmada antes (tem dbId) em falha
+    // de rede — ela existe no servidor, não é fantasma.
+    const cachedCode = store.getString(KEYS.myRoom);
+    const cached = cachedCode
+      ? localRooms().find(
+          (r) => r.code === cachedCode && r.hostUid === uid && r.dbId,
+        )
+      : undefined;
+    return cached ?? null;
   }
   const code = store.getString(KEYS.myRoom);
   if (!code) return null;
@@ -290,15 +340,15 @@ export async function fetchRoomFreshForEntry(
 }
 
 /**
- * Registra a sala. Com Supabase, a sala nasce no banco (e volta a sala
- * existente se o usuário já tiver uma). Sem ele, usa a API da Vercel +
- * fallback local como antes.
- * `cloudSaved` diz se a sala está de fato na nuvem: quando o Supabase está
- * configurado mas a gravação falha, a sala fica só neste aparelho — o
- * chamador precisa avisar o usuário em vez de fingir que deu tudo certo.
- * (O POST /api/rooms antigo foi removido: o servidor só validava
- * existência/dono sem gravar nada, a resposta era ignorada e, neste
- * caminho, a sala não estava no banco — chamada morta.)
+ * Registra a sala SÓ no servidor (Gabriel 2026-12-26). Com Supabase
+ * configurado, a sala só existe depois que o banco confirma: se a
+ * gravação falha, NADA entra na lista local nem na tela — o rascunho
+ * vai p/ a quarentena (reparo tenta depois) e esta função LANÇA o
+ * erro honesto p/ quem chamou avisar, sem entrar em sala fantasma.
+ * Sem Supabase (modo local de desenvolvimento), a lista local é o
+ * próprio produto e o comportamento antigo vale.
+ * `cloudSaved` continua no retorno por compatibilidade: sucesso
+ * aqui sempre significa gravado (servidor ou modo local).
  */
 export async function registerRoom(
   room: RoomInfo,
@@ -306,14 +356,19 @@ export async function registerRoom(
 ): Promise<{ room: RoomInfo; existing: boolean; cloudSaved: boolean }> {
   if (db.isSupabaseConfigured()) {
     const created = await db.createRoom(room, profile);
-    if (created) {
-      saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
-      return { ...created, cloudSaved: true };
+    if (!created) {
+      quarantineLocalRoom({ ...room, hostUid: profile.uid });
+      throw new Error(
+        'A sala não foi criada no servidor agora, então ela não entrou na lista. Confira a internet e tente criar de novo.',
+      );
     }
-    // Supabase falhou — cai para o caminho antigo (só local).
+    // Confirmada no servidor: cache local é espelho, quarentena sai.
+    clearQuarantineFor(profile.uid);
+    saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
+    return { ...created, cloudSaved: true };
   }
   saveLocalRooms([room, ...localRooms().filter((r) => r.code !== room.code)]);
-  return { room, existing: false, cloudSaved: !db.isSupabaseConfigured() };
+  return { room, existing: false, cloudSaved: true };
 }
 
 /**
@@ -328,14 +383,29 @@ export async function repairMyRoom(uid: string): Promise<RoomInfo | null> {
   if (!db.isSupabaseConfigured()) return null;
   try {
     const mine = await db.getMyRoom(uid);
-    if (mine) return mine;
+    if (mine) {
+      clearQuarantineFor(uid);
+      return mine;
+    }
+    // Candidata: quarentena primeiro, depois o registro local antigo
+    // (pré-quarentena). Só a do próprio dono; oficial nunca repara.
     const code = loadMyRoom();
-    if (!code) return null;
-    const local = localRooms().find((r) => r.code === code && r.hostUid === uid);
+    const candidates = [...quarantinedRooms(), ...localRooms()].filter(
+      (r) => r.hostUid === uid && !r.officialKind && !r.dbId,
+    );
+    const local =
+      candidates.find((r) => code !== null && r.code === code) ?? candidates[0];
     if (!local) return null;
     const created = await db.createRoom(local, { uid, name: local.hostName } as Profile);
-    if (!created) return null;
+    if (!created) {
+      // Não gravou: fica em quarentena, fora da lista, p/ tentar de
+      // novo — nunca volta como fantasma listável/entrável.
+      quarantineLocalRoom(local);
+      return null;
+    }
+    clearQuarantineFor(uid);
     saveLocalRooms([created.room, ...localRooms().filter((r) => r.code !== created.room.code)]);
+    saveMyRoom(created.room.code);
     return created.room;
   } catch {
     return null;
@@ -363,11 +433,16 @@ export async function resetRoom(
     participants: 0,
     // isPrivate e code ficam como estão — de propósito.
   };
-  saveLocalRooms([reset, ...localRooms().filter((r) => r.code !== reset.code)]);
   if (db.isSupabaseConfigured()) {
+    // Servidor primeiro: cache local só espelha reset confirmado —
+    // gravar antes ressuscitava sala/reset que a nuvem recusou.
     const ok = await db.deleteRoomByCode(room.code, uid);
+    if (ok) {
+      saveLocalRooms([reset, ...localRooms().filter((r) => r.code !== reset.code)]);
+    }
     return { room: normalizeRoom(reset), cloudSaved: ok };
   }
+  saveLocalRooms([reset, ...localRooms().filter((r) => r.code !== reset.code)]);
   return { room: normalizeRoom(reset), cloudSaved: true };
 }
 

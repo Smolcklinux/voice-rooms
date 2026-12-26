@@ -44,6 +44,9 @@ export const KEYS = {
   legacyMyRooms: 'fallou.myrooms.v1',
   /** Salas criadas neste navegador (fallback local da API). */
   localRooms: 'fallou.rooms.local.v1',
+  /** Sala só-local antiga aguardando reparo p/ o servidor: quarentena,
+   * nunca lista nem entra (fantasma) até a gravação ser confirmada. */
+  roomQuarantine: 'fallou.rooms.quarantine.v1',
   /** Extras da sala (capa, anúncio, etiquetas) por código — local. */
   roomExtras: 'fallou.rooms.extras.v1',
   /** Códigos das salas favoritadas por este usuário. */
@@ -134,6 +137,7 @@ const SCOPED_KEYS = new Set<string>([
   KEYS.myRoom,
   KEYS.legacyMyRooms,
   KEYS.localRooms,
+  KEYS.roomQuarantine,
   KEYS.roomExtras,
   KEYS.favorites,
   KEYS.roomFollowers,

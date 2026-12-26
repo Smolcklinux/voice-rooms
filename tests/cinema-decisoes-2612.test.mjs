@@ -18,7 +18,7 @@ assert.match(room, /officialGate\('cinema', null, \{ enabled: true, videoId: vid
 assert.match(room, /officialGate\('cinema', null, \{ enabled: false \}\)/);
 assert.match(room, /CinemaCatalogSheet/);
 // Sem chave: 503 honesto + link continua na folha
-assert.match(api, /res\.status\(503\)[\s\S]*youtube_not_configured/);
+assert.match(api, /youtubeError\(res, 503, 'youtube_not_configured'/);
 assert.doesNotMatch(read('src/components/CinemaCatalogSheet.tsx') + read('src/lib/cinemaCatalog.ts'), /YOUTUBE_API_KEY/);
 // Cortina sem dourado/laranja: violeta/ciano
 const curtain = css.slice(css.indexOf('.cinema-curtain-left,.cinema-curtain-right'));

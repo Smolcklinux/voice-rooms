@@ -316,10 +316,10 @@ test('cache vencido abre lista na hora, recarregar lê do aparelho, vazio apaga'
   try {
     const query = { mode: 'popularidade', sort: 'calor', search: '', viewerUid: '100000' };
     const admin = {
-      code: '123456', name: 'Admin', topic: 'Bate-papo', color: '#8b5cf6',
+      code: '123456', dbId: 'room-admin', name: 'Admin', topic: 'Bate-papo', color: '#8b5cf6',
       isPrivate: false, hostName: 'PUDIM', hostUid: '1', createdAt: clock, participants: 2,
     };
-    const minePrivate = { ...admin, code: '654321', name: 'Minha privada', isPrivate: true, hostUid: '100000' };
+    const minePrivate = { ...admin, code: '654321', dbId: 'room-mine', name: 'Minha privada', isPrivate: true, hostUid: '100000' };
     const page = { rooms: [admin, minePrivate], giftTotals: new Map(), nextCursor: null, hasMore: false, source: 'legacy', fetchedAt: clock };
     writeRoomListCache('100000', query, page);
 

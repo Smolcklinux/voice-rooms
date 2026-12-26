@@ -3,10 +3,15 @@
 //
 // Regras (V01/V05/V21/V30): toda rota que age em nome de alguém
 // exige accessToken do Supabase, deriva o ator do perfil vinculado
-// à sessão (auth_id + e-mail confirmado igual), exige cadastro
-// completo e falha FECHADO sem chave de servidor — nunca cai para
-// anon key em leitura privilegiada, nunca aceita UID/nome/foto
-// declarados no corpo como prova.
+// à sessão (auth_id + e-mail igual), exige cadastro completo e
+// falha FECHADO sem chave de servidor — nunca cai para anon key em
+// leitura privilegiada, nunca aceita UID/nome/foto declarados no
+// corpo como prova. E-mail confirmado é exigido de staff (UID
+// 1–50, painel 1–3); conta comum (UID > 50) já vinculada pelo
+// auth_id entra mesmo sem confirmação, igual à regra estreita da
+// migração 082/086 (Confirm email desligado na fase de teste) —
+// antes a API divergia do banco: vinculava, mas toda rota devolvia
+// 401 e o comum não entrava em voz/sala/Cinema.
 import type { VercelRequest } from '@vercel/node';
 import { createClient, type SupabaseClient } from '@supabase/supabase-js';
 
@@ -72,6 +77,20 @@ export function isBanned(p: {
 }
 
 /**
+ * Portão do e-mail confirmado (082/086): staff UID 1–50 só entra
+ * confirmado (UID 1 intocável, painel 1–3); comum UID > 50 já
+ * vinculado por auth_id + e-mail igual entra sem confirmação na
+ * fase de teste. Função pura p/ teste de comportamento.
+ */
+export function emailConfirmationGateOk(
+  uid: number,
+  emailConfirmedAt: string | null | undefined,
+): boolean {
+  if (emailConfirmedAt) return true;
+  return Number.isInteger(uid) && uid > 50;
+}
+
+/**
  * Deriva o ator da sessão. Erros são terminais (code estável) para o
  * cliente NÃO cair para caminho sem prova (PeerJS/unsigned) em
  * recusa de senha/bloqueio/ban/cadastro (V27).
@@ -96,10 +115,12 @@ export async function requireActor(
   const { data: userData, error: userError } =
     await admin.auth.getUser(accessToken);
   const user = userData?.user;
-  if (userError || !user || !user.email || !user.email_confirmed_at) {
+  // Sem confirmação NÃO barra aqui: quem decide é o perfil vinculado
+  // (comum >50 entra, staff 1–50 não) — ver emailConfirmationGateOk.
+  if (userError || !user || !user.email) {
     return {
       ok: false, status: 401, code: 'session_invalid',
-      error: 'Sessão inválida ou e-mail não confirmado.',
+      error: 'Sessão inválida. Entre na sua conta de novo.',
     };
   }
   const { data: profile, error: profileError } = await admin
@@ -131,6 +152,12 @@ export async function requireActor(
     return {
       ok: false, status: 403, code: 'email_mismatch',
       error: 'E-mail da sessão não bate com o do perfil.',
+    };
+  }
+  if (!emailConfirmationGateOk(actor.uid, user.email_confirmed_at)) {
+    return {
+      ok: false, status: 401, code: 'email_unconfirmed_staff',
+      error: 'Conta da equipe precisa de e-mail confirmado para entrar.',
     };
   }
   if (opts.expectedUid !== undefined && actor.uid !== opts.expectedUid) {

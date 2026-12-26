@@ -58,6 +58,42 @@ function cleanText(v: unknown, max: number): string {
   return String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
 }
 
+/** Miniatura só do CDN do YouTube (upstream forjado não injeta URL). */
+export function safeThumbnail(raw: unknown): string {
+  if (typeof raw !== 'string' || raw.length > 500) return '';
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' && url.hostname === 'i.ytimg.com'
+      ? raw
+      : '';
+  } catch {
+    return '';
+  }
+}
+
+const QUOTA_REASONS = new Set([
+  'quotaExceeded',
+  'dailyLimitExceeded',
+  'rateLimitExceeded',
+  'userRateLimitExceeded',
+]);
+
+/**
+ * Erro do YouTube p/ o cliente: texto FIXO nosso, nunca o corpo do
+ * upstream (que pode ecoar projeto/chave/detalhe interno) e nunca a
+ * chave — ela vai só no header X-Goog-Api-Key, fora da URL (URL
+ * vaza em log/proxy/erro; header não entra na resposta).
+ */
+function youtubeError(
+  res: VercelResponse,
+  status: number,
+  code: string,
+  error: string,
+): void {
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(status).json({ ok: false, code, error });
+}
+
 export async function youtubeSearchHandler(req: VercelRequest, res: VercelResponse) {
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
@@ -92,15 +128,12 @@ export async function youtubeSearchHandler(req: VercelRequest, res: VercelRespon
   const today = new Date().toISOString().slice(0, 10);
   if (searchDay !== today) { searchDay = today; searchesToday = 0; }
   if (searchesToday >= DAILY_SEARCH_BUDGET) {
-    res.status(429).json({ ok: false, code: 'youtube_quota', error: 'O catálogo atingiu o limite de buscas de hoje. Cole o link do vídeo por enquanto.' });
+    youtubeError(res, 429, 'youtube_quota', 'O catálogo atingiu o limite de buscas de hoje. Cole o link do vídeo por enquanto.');
     return;
   }
   const key = process.env.YOUTUBE_API_KEY;
   if (!key) {
-    res.status(503).json({
-      ok: false, code: 'youtube_not_configured',
-      error: 'O catálogo ainda não foi ligado no servidor. Por enquanto, cole o link do vídeo.',
-    });
+    youtubeError(res, 503, 'youtube_not_configured', 'O catálogo ainda não foi ligado no servidor. Por enquanto, cole o link do vídeo.');
     return;
   }
 
@@ -117,9 +150,11 @@ export async function youtubeSearchHandler(req: VercelRequest, res: VercelRespon
     search.searchParams.set('videoSyndicated', 'true');
     if (!typed && CINEMA_CATEGORIES[category].long) search.searchParams.set('videoDuration', 'long');
     if (pageToken) search.searchParams.set('pageToken', pageToken);
-    search.searchParams.set('key', key);
     searchesToday += 1;
-    const sRes = await fetch(search, { signal: AbortSignal.timeout(8000) });
+    const sRes = await fetch(search, {
+      signal: AbortSignal.timeout(8000),
+      headers: { 'X-Goog-Api-Key': key },
+    });
     const sData = (await sRes.json().catch(() => null)) as {
       items?: { id?: { videoId?: string }; snippet?: { title?: string; channelTitle?: string; thumbnails?: { medium?: { url?: string }; default?: { url?: string } } } }[];
       nextPageToken?: string;
@@ -127,13 +162,17 @@ export async function youtubeSearchHandler(req: VercelRequest, res: VercelRespon
     } | null;
     if (!sRes.ok || !sData) {
       const reason = sData?.error?.errors?.[0]?.reason ?? '';
-      const quota = reason === 'quotaExceeded' || reason === 'dailyLimitExceeded';
-      res.status(quota ? 429 : 502).json({
-        ok: false, code: quota ? 'youtube_quota' : 'youtube_failed',
-        error: quota
+      const quota = QUOTA_REASONS.has(reason);
+      // Só o reason vira quota/failed; message/details do upstream
+      // nunca são repassados (podem ecoar chave/projeto).
+      youtubeError(
+        res,
+        quota ? 429 : 502,
+        quota ? 'youtube_quota' : 'youtube_failed',
+        quota
           ? 'O catálogo atingiu o limite de buscas de hoje. Cole o link do vídeo por enquanto.'
           : 'Não consegui buscar no YouTube agora. Tente de novo ou cole o link.',
-      });
+      );
       return;
     }
     const found = (sData.items ?? [])
@@ -141,7 +180,7 @@ export async function youtubeSearchHandler(req: VercelRequest, res: VercelRespon
         videoId: String(it.id?.videoId ?? ''),
         title: cleanText(it.snippet?.title, 120),
         channel: cleanText(it.snippet?.channelTitle, 60),
-        thumbnail: String(it.snippet?.thumbnails?.medium?.url ?? it.snippet?.thumbnails?.default?.url ?? ''),
+        thumbnail: safeThumbnail(it.snippet?.thumbnails?.medium?.url ?? it.snippet?.thumbnails?.default?.url),
       }))
       .filter((it) => /^[A-Za-z0-9_-]{6,20}$/.test(it.videoId) && it.title);
     if (found.length === 0) {
@@ -152,25 +191,38 @@ export async function youtubeSearchHandler(req: VercelRequest, res: VercelRespon
     const videos = new URL('https://www.googleapis.com/youtube/v3/videos');
     videos.searchParams.set('part', 'contentDetails,status');
     videos.searchParams.set('id', found.map((f) => f.videoId).join(','));
-    videos.searchParams.set('key', key);
-    const vRes = await fetch(videos, { signal: AbortSignal.timeout(8000) });
+    const vRes = await fetch(videos, {
+      signal: AbortSignal.timeout(8000),
+      headers: { 'X-Goog-Api-Key': key },
+    });
     const vData = (await vRes.json().catch(() => null)) as {
       items?: { id?: string; contentDetails?: { duration?: string }; status?: { embeddable?: boolean; privacyStatus?: string } }[];
     } | null;
-    const meta = new Map((vData?.items ?? []).map((v) => [String(v.id ?? ''), v]));
+    if (!vRes.ok || !vData || !Array.isArray(vData.items)) {
+      // Fail-closed: sem conferir incorporável/privado, não lista
+      // vídeo não conferido (antes meta vazia aprovava tudo).
+      youtubeError(res, 502, 'youtube_failed', 'Não consegui buscar no YouTube agora. Tente de novo ou cole o link.');
+      return;
+    }
+    const meta = new Map(vData.items.map((v) => [String(v.id ?? ''), v]));
     const items: CinemaCatalogItem[] = found
       .filter((f) => {
         const m = meta.get(f.videoId);
-        return !m || (m.status?.embeddable !== false && m.status?.privacyStatus !== 'private');
+        return Boolean(m) && m?.status?.embeddable !== false && m?.status?.privacyStatus !== 'private';
       })
       .map((f) => ({ ...f, durationSec: parseYoutubeDuration(meta.get(f.videoId)?.contentDetails?.duration) }));
-    const nextPageToken = cleanText(sData.nextPageToken, 64);
+    const nextPageToken =
+      typeof sData.nextPageToken === 'string' &&
+      /^[A-Za-z0-9_-]{1,64}$/.test(sData.nextPageToken)
+        ? sData.nextPageToken
+        : '';
     if (cache.size > 200) cache.clear();
     if (cache.size >= CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value as string);
     cache.set(cacheKey, { at: Date.now(), items, nextPageToken });
     res.setHeader('Cache-Control', 'private, max-age=300');
     res.status(200).json({ ok: true, items, nextPageToken });
   } catch {
-    res.status(502).json({ ok: false, code: 'youtube_failed', error: 'Não consegui buscar no YouTube agora. Tente de novo ou cole o link.' });
+    // Exceção pode carregar URL/header: descarta e responde fixo.
+    youtubeError(res, 502, 'youtube_failed', 'Não consegui buscar no YouTube agora. Tente de novo ou cole o link.');
   }
 }

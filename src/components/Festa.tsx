@@ -657,15 +657,22 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     };
     let created;
     try {
+      // Sala só do servidor: registerRoom só volta com gravação
+      // confirmada; falha lança e nada lista/entrou (sem fantasma).
       created = await registerRoom(room, profile);
-    } catch {
+    } catch (e) {
       setCreating(false);
-      showToast('Não consegui criar a sala agora. Confira a internet e tente de novo.', { kind: 'error' });
+      showToast(
+        e instanceof Error && e.message
+          ? e.message
+          : 'A sala não foi criada no servidor agora, então ela não entrou na lista. Confira a internet e tente criar de novo.',
+        { kind: 'error' },
+      );
       return;
     }
-    // Senha pedida mas não aplicada (sala só local ou já existente):
+    // Senha pedida mas não aplicada (sala já existente):
     // avisa em vez de ignorar o PIN em silêncio (lote 5).
-    if (roomPin && (!created.cloudSaved || created.existing)) {
+    if (roomPin && created.existing) {
       showToast('A senha não foi ativada agora. Defina a senha em Editar sala quando a sala estiver na nuvem.', { kind: 'warning' });
       setRoomPin('');
     }
@@ -685,19 +692,14 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       }
       setRoomPin('');
     }
+    // Só depois da gravação confirmada: ponteiro, lista e entrada.
     saveMyRoom(created.room.code);
-    if (created.existing) setMyRoomOnline(created.room);
+    setMyRoomOnline(created.room);
+    setRooms((cur) => [created.room, ...cur.filter((r) => r.code !== created.room.code)]);
     setCreating(false);
     setShowCreate(false);
     setRoomName('');
     setRoomCoverUrl(undefined); setRoomCoverPreview(''); setCoverError('');
-    if (!created.cloudSaved) {
-      // A sala existe só neste aparelho — antes o app fingia que estava
-      // tudo certo e o código não funcionava em nenhum outro aparelho.
-      showToast('Sala criada só neste aparelho — a nuvem não respondeu. Verifique a internet; ao reabrir o app ela tenta salvar de novo.', { kind: 'warning' });
-      onJoin(created.room, true);
-      return;
-    }
     if (created.existing) {
       setShowMyRoom(created.room);
       showToast('Você já tem uma sala — entre nela ou resete as configurações.', { kind: 'info' });

@@ -368,10 +368,13 @@ export function roomListCacheKey(uid: string, query: RoomListQuery): string {
 }
 
 function safeCachedRooms(rooms: readonly RoomInfo[], uid: string): RoomInfo[] {
-  // Cache nunca ressuscita sala privada de outra conta, suspensa
-  // nem oficial fechada (officialIsOpen velho não reabre a sala).
+  // Cache nunca ressuscita sala privada de outra conta, suspensa,
+  // oficial fechada (officialIsOpen velho não reabre a sala) nem
+  // fantasma só-local: sem dbId e sem ser oficial, não foi
+  // confirmada pelo servidor e não lista (2026-12-26).
   return rooms.filter(
     (room) => !isRoomSuspended(room)
+      && (Boolean(room.dbId) || isOfficialRoom(room))
       && (!isOfficialRoom(room) || isOfficialRoomOpen(room))
       && (!room.isPrivate || room.hostUid === uid),
   ).slice(0, ROOM_PAGE_SIZE);
