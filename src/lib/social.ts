@@ -1827,13 +1827,11 @@ export function addHearts(n: number): DayProgress {
   if (!isWalletAmount(n)) return p;
   p.hearts += n;
   if (p.hearts >= HEARTS_GOAL && !p.rewardsGranted) {
+    // P1: ciclo paga só os 50 cristais (creditados por quem chama,
+    // via fonte provada no servidor). Match de Voz não existe:
+    // nenhum vale novo é creditado e o saldo antigo de vales fica
+    // guardado como está, sem promessa na tela.
     p.rewardsGranted = true;
-    const w = loadWallet();
-    w.voiceMatchVouchers += 1;
-    saveWallet(w);
-    // Cristais pelo helper (teto + extrato do que entrou), não direto
-    // no saldo por fora dele.
-    addCrystals(50, 'Ciclo de tarefas completo');
   }
   saveDay(p);
   return p;

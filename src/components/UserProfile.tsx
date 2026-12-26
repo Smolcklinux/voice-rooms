@@ -1384,34 +1384,19 @@ export default function UserProfile({
                   <Icon name={following ? 'check' : 'plus'} size={16} />
                   {followBusy ? 'Aguarde...' : following ? 'Parar de seguir' : 'Seguir'}
                 </button>
-                {following ? (
-                  <button
-                    onClick={() => requestDm(person)}
-                    data-testid="userprofile-message-btn"
-                    className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-brand px-2 text-sm font-semibold text-paper active:scale-95"
-                  >
-                    <Icon name="chat" size={16} />
-                    Mandar mensagem
-                  </button>
-                ) : tier !== 'dono' ? (
-                  <button
-                    onClick={() => setShowMenu('report')}
-                    data-testid="userprofile-report-btn"
-                    className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-paper/10 px-2 text-sm font-semibold text-red-300 ring-1 ring-paper/20 active:scale-95"
-                  >
-                    <Icon name="flag" size={16} />
-                    Denunciar
-                  </button>
-                ) : (
-                  <span className="flex min-h-[48px] items-center justify-center rounded-xl bg-paper/5 px-2 text-sm font-semibold text-faint ring-1 ring-paper/15">
-                    Dono do Fallou
-                  </span>
-                )}
+                <button
+                  onClick={() => requestDm(person)}
+                  data-testid="userprofile-message-btn"
+                  className="flex min-h-[48px] items-center justify-center gap-1.5 rounded-xl bg-brand px-2 text-sm font-semibold text-paper active:scale-95"
+                >
+                  <Icon name="chat" size={16} />
+                  Mandar mensagem
+                </button>
               </div>
-              {following && tier !== 'dono' && (
+              {tier !== 'dono' && (
                 <button
                   onClick={() => setShowMenu('report')}
-                  data-testid="userprofile-report-btn-following"
+                  data-testid="userprofile-report-btn"
                   className="mt-2 flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-xl px-2 text-sm font-semibold text-red-300 ring-1 ring-paper/15 active:scale-95"
                 >
                   <Icon name="flag" size={15} />

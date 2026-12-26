@@ -755,6 +755,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [luckyBag, setLuckyBag] = useState<{ id: string; fromName: string; fromUid: string; total: number; parts: number; grabbed: boolean; expiresAt: number } | null>(null);
   const [showLucky, setShowLucky] = useState(false);
   const [cinemaMode, setCinemaMode] = useState(false);
+  const [cinemaCloseConfirm, setCinemaCloseConfirm] = useState(false);
   // Cinema sincronizado: estado autoritativo do controlador (dono/admin).
   const [cinema, setCinema] = useState<CinemaState | null>(null);
   const cinemaRef = useRef<CinemaState | null>(null);
@@ -3309,6 +3310,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
   };
   const closeCinema = async () => {
+    setCinemaCloseConfirm(false);
     if (!canRoomConfig) return;
     if (!(await officialGate('cinema', null, { enabled: false }))) return;
     setCinemaMode(false);
@@ -3321,7 +3323,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
    *  os de sempre, ninguem desce do palco (B4). */
   const toggleCinema = async () => {
     if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala liga o Modo Cinema', { kind: 'warning' }); return; }
-    if (cinemaMode) { void closeCinema(); return; }
+    if (cinemaMode) { setCinemaCloseConfirm(true); return; }
     if (!(await officialGate('cinema', null, { enabled: true }))) return;
     setCinemaMode(true);
     engineRef.current?.sendCustom({ kind: 'cinema', on: true });
@@ -4779,10 +4781,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
           <button
             onClick={onLeave}
-            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-95"
+            data-testid="room-leave-btn"
+            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper active:scale-95"
             aria-label="Sair da sala"
           >
-            <Icon name="chevronLeft" size={20} />
+            <Icon name="chevronLeft" size={18} />
+            Sair
           </button>
           <button onClick={() => setShowInfo(true)} className="min-h-11 min-w-[7rem] flex-1 text-left active:opacity-80">
             <p className="truncate font-bold text-paper">{roomState.name}</p>
@@ -4857,7 +4861,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
         {cinemaMode && canRoomConfig && (
           <button
-            onClick={closeCinema}
+            onClick={() => setCinemaCloseConfirm(true)}
             className="fixed left-3 top-1/3 z-40 flex flex-col items-center gap-1 rounded-2xl bg-panel2/95 px-3 py-3 text-paper shadow-xl ring-1 ring-paper/20 active:scale-95"
             aria-label="Fechar Modo Cinema"
           >
@@ -5231,12 +5235,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={toggleCinema}
+            disabled={!canRoomConfig}
+            data-testid="room-cinema-bar-btn"
             aria-pressed={cinemaMode}
-            aria-label={cinemaMode ? 'Cinema ligado — tocar para desligar' : 'Ligar o Cinema da sala'}
-            className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper active:scale-95 ${cinemaMode ? 'ring-2 ring-voicecyan' : 'ring-1 ring-[var(--fallou-border)]'}`}
+            aria-label={canRoomConfig ? (cinemaMode ? 'Cinema ligado — tocar para desligar' : 'Ligar o Cinema da sala') : (isOfficialRoomView ? 'Cinema — só os donos UID 1, 2 ou 3 ligam' : 'Cinema — só o dono ou admin da sala liga')}
+            className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper active:scale-95 disabled:opacity-60 ${cinemaMode ? 'ring-2 ring-voicecyan' : 'ring-1 ring-[var(--fallou-border)]'}`}
           >
             <Icon name="play" size={16} className="text-voicecyan" />
             Cinema
+            {!canRoomConfig && <span className="text-xs text-faint">{isOfficialRoomView ? 'só donos' : 'só dono/admin'}</span>}
             {cinemaMode && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
           </button>
           <button
@@ -5537,7 +5544,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {room.officialKind === 'support' && room.officialIsOpen && (
-          <OfficialRooms profile={profile} />
+          <OfficialRooms profile={profile} onJoinRoom={onJoinRoom} />
         )}
 
         {/* anúncio da sala (palavras do host) */}
@@ -6249,6 +6256,23 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         </div>
       )}
 
+      {cinemaCloseConfirm && canRoomConfig && (
+        <div className="fixed inset-0 z-[70] flex items-end justify-center bg-black/60 p-4 sm:items-center" role="dialog" aria-modal="true" aria-label="Desligar o Cinema?" data-testid="cinema-close-confirm">
+          <div className="w-full max-w-sm rounded-3xl bg-panel p-5 ring-1 ring-paper/15">
+            <p className="text-base font-semibold text-paper">Desligar o Cinema para todo mundo?</p>
+            <p className="mt-1 text-sm leading-relaxed text-faint/80">O filme para para a sala toda. A voz continua normal.</p>
+            <div className="mt-4 flex gap-2">
+              <button onClick={() => setCinemaCloseConfirm(false)} data-testid="cinema-close-keep" className="min-h-11 flex-1 rounded-xl bg-paper/10 px-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+                Continuar assistindo
+              </button>
+              <button onClick={() => void closeCinema()} data-testid="cinema-close-off" className="min-h-11 flex-1 rounded-xl bg-brand px-3 text-sm font-semibold text-paper active:scale-95">
+                Desligar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Kebab único da sala (3 pontinhos): funde a antiga engrenagem
           e o Centro de Diversão num menu só, agrupado (Gabriel,
           2026-12-19). Nenhuma função dos dois menus some: Sala,
@@ -6903,14 +6927,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   setShowGamesCard(false);
                   toggleCinema();
                 }}
-                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
+                disabled={!canRoomConfig}
+                data-testid="room-games-cinema-btn"
+                className="flex w-full items-center gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99] disabled:opacity-60"
               >
                 <Icon name="play" size={22} className="text-mist" />
                 <span className="flex-1">
                   <span className="block text-sm font-medium text-paper">Cinema</span>
-                  <span className="block text-xs text-faint/70">{cinemaMode ? 'Cinema ligado nesta sala.' : isRoomAdmin ? 'Filme do YouTube para todos assistirem juntos.' : 'Só o dono ou admin liga o Cinema.'}</span>
+                  <span className="block text-xs text-faint/70">{cinemaMode ? 'Cinema ligado nesta sala.' : canRoomConfig ? 'Filme do YouTube para todos assistirem juntos.' : isOfficialRoomView ? 'Só os donos UID 1, 2 ou 3 ligam o Cinema.' : 'Só o dono ou admin liga o Cinema.'}</span>
                 </span>
-                <span className="rounded-full bg-brand px-3 py-1 text-xs font-medium text-paper">{cinemaMode ? 'Ligado' : 'Abrir'}</span>
+                <span className={`rounded-full px-3 py-1 text-xs font-medium ${canRoomConfig ? 'bg-brand text-paper' : 'bg-paper/10 text-faint ring-1 ring-paper/20'}`}>{cinemaMode ? 'Ligado' : canRoomConfig ? 'Abrir' : isOfficialRoomView ? 'Só donos' : 'Só dono/admin'}</span>
               </button>
             </div>
           </div>

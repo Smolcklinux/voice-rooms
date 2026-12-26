@@ -1674,6 +1674,7 @@ function AppInner() {
           onJoinRoom={joinRoom}
           onLogout={logout}
           onGoMomento={() => navigateTab('momento')}
+          onGoTask={(taskId) => navigateTab(taskId === 'friends' ? 'mensagem' : 'festa')}
           onCreateRoom={() => {
             setFestaAutoCreate(true);
             setFestaTab('popularidade');

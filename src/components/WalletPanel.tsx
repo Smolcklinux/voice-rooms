@@ -381,11 +381,6 @@ export default function WalletPanel({
               Ouro guardado no servidor: check-in, tarefas, loja do pet e renovação contam aqui.
             </p>
           )}
-          {tab === 'crystals' && wallet.voiceMatchVouchers > 0 && (
-            <p className="mt-2 text-xs text-mist">
-              Vales de Match de Voz: {wallet.voiceMatchVouchers} (guardados na carteira — o Match de Voz ainda não abriu)
-            </p>
-          )}
         </div>
 
         {tab === 'crystals' && (

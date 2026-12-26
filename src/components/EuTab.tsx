@@ -22,6 +22,7 @@ import PrivacyPanel from './PrivacyPanel';
 import { loadNotifPrefs, pushStatus } from '../lib/push';
 // Perf: painel de moderação (só staff) carrega ao abrir.
 const ModerationPanel = lazy(() => import('./ModerationPanel'));
+const AdminPanel = lazy(() => import('./AdminPanel'));
 const InvitePanel = lazy(() => import('./InvitePanel'));
 // Ranking (Gabriel, 2026-12-22): página própria, carrega ao abrir.
 const RankingPanel = lazy(() => import('./RankingPanel'));
@@ -88,6 +89,8 @@ interface EuTabProps {
   onLogout: () => void;
   /** Vai para a aba Momento (atalho "Momento" da grade). */
   onGoMomento?: () => void;
+  /** Tarefas: leva ao lugar da tarefa (Mensagens/Festa). */
+  onGoTask?: (taskId: string) => void;
   /** Abre a criação de sala (atalho "Minha sala" quando ainda não há sala). */
   onCreateRoom?: () => void;
 }
@@ -109,6 +112,7 @@ type Panel =
   | 'notifications'
   | 'privacy'
   | 'moderation'
+  | 'admin-panel'
   | 'avatar'
   | 'settings'
   | 'invite'
@@ -146,6 +150,7 @@ export default function EuTab({
   onJoinRoom,
   onLogout,
   onGoMomento,
+  onGoTask,
   onCreateRoom,
 }: EuTabProps) {
   const [, showToast] = useToast();
@@ -964,6 +969,19 @@ export default function EuTab({
                 </span>
               </span>
             </button>
+            {panelAccess.access === 'full' && (
+              <button
+                onClick={() => openPanelFrom('settings', 'admin-panel')}
+                data-testid="eu-admin-panel-btn"
+                className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-paper/5"
+              >
+                <Icon name="shield" size={20} className="text-mist" />
+                <span className="flex-1">
+                  <span className="block font-medium text-paper">Painel do Fallou</span>
+                  <span className="block text-sm text-faint/70">Administração completa (UID 1, 2 e 3)</span>
+                </span>
+              </button>
+            )}
             {panelAccess.access && (
               <button
                 onClick={() => openPanelFrom('settings', 'moderation')}
@@ -1407,11 +1425,23 @@ export default function EuTab({
       {panel === 'privacy' && (
         <PrivacyPanel profile={profile} onClose={closePanel} />
       )}
+      {panel === 'admin-panel' && panelAccess.access === 'full' && (
+        <Suspense fallback={<PanelFallback text="Abrindo o Painel do Fallou…" />}><AdminPanel me={profile} onClose={closePanel} /></Suspense>
+      )}
       {panel === 'moderation' && panelAccess.access && (
         <Suspense fallback={<PanelFallback text="Abrindo a moderação…" />}><ModerationPanel me={profile} onClose={closePanel} /></Suspense>
       )}
       {panel === 'tasks' && (
-        <TasksPanel profile={profile} onAwardXp={onAwardXp} onClose={closePanel} />
+        <TasksPanel
+          profile={profile}
+          onAwardXp={onAwardXp}
+          onClose={closePanel}
+          onGo={onGoTask ? (taskId) => {
+            panelReturnRef.current = 'none';
+            setPanel('none');
+            onGoTask(taskId);
+          } : undefined}
+        />
       )}
       {panel === 'wealth' && (
         <WealthLevel profile={profile} onClose={closePanel} />

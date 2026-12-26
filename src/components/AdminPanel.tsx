@@ -16,6 +16,7 @@ import {
   adminBanRoom,
   adminNewRoomCode,
   adminUnbanRoom,
+  adminClearRoomPin,
   getAdminTargetRoomState,
   getRoomPanelCapabilities,
   type AdminTargetRoomState,
@@ -3295,6 +3296,31 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 Desbanir a sala
               </button>
               {reason(unbanRoom)}
+              <button
+                disabled={!target || acting || !(targetRoom?.known && targetRoom.exists && targetRoom.hasPassword && targetRoom.code)}
+                data-testid="pn-clear-room-pin"
+                onClick={async () => {
+                  if (!target || !targetRoom?.code || !(await ensureAccess('full'))) return;
+                  const reasonText = window.prompt(`Motivo para remover o PIN da sala de ${target.name} (UID ${target.uid})? Fica na auditoria do servidor. O PIN não aparece para ninguém.`);
+                  if (!reasonText || reasonText.trim().length < 3) {
+                    if (reasonText !== null) showNotice('Motivo obrigatório (mínimo 3 letras) para remover o PIN. Nada foi feito.');
+                    return;
+                  }
+                  if (!window.confirm(`Remover o PIN da sala ID ${targetRoom.code} de ${target.name}? A sala volta a abrir sem PIN.`)) return;
+                  if (!claimActing()) return;
+                  try {
+                    const r = await adminClearRoomPin(targetRoom.code, reasonText, me.uid);
+                    showNotice(r.ok ? `PIN da sala de ${target.name} removido. A auditoria é do servidor (Registro).` : (r.error ?? 'Não consegui remover o PIN. Nada foi feito.'));
+                    if (r.ok) await loadTargetRoom(target.uid);
+                  } finally { releaseActing(); }
+                }}
+                className="pn-btn-secondary"
+              >
+                Remover PIN da sala
+              </button>
+              {target && !(targetRoom?.known && targetRoom.exists && targetRoom.hasPassword) && (
+                <p className="text-xs leading-relaxed text-faint/70">Remover PIN só libera quando a sala conferida no servidor está com PIN.</p>
+              )}
               {!target && <p className="text-xs text-faint/60">Busque e escolha o usuário acima primeiro.</p>}
             </div>
           </div>

@@ -920,7 +920,24 @@ function ThreadView({
     return map;
   }, [messages]);
   const [loading, setLoading] = useState(thread.kind === 'room');
-  const [text, setText] = useState('');
+  // Rascunho local por conversa (P1): fica só neste aparelho,
+  // rotulado na tela; enviar limpa. Nunca sincroniza sozinho.
+  const draftKey = thread.kind === 'dm' && thread.contact
+    ? `fallou.dmDraft:${profile.uid}:${thread.contact.uid}`
+    : thread.kind === 'official'
+      ? `fallou.dmDraft:${profile.uid}:official`
+      : null;
+  const [text, setText] = useState(() => {
+    if (!draftKey) return '';
+    try { return (localStorage.getItem(draftKey) ?? '').slice(0, 500); } catch { return ''; }
+  });
+  useEffect(() => {
+    if (!draftKey) return;
+    try {
+      if (text) localStorage.setItem(draftKey, text.slice(0, 500));
+      else localStorage.removeItem(draftKey);
+    } catch { /* aparelho sem espaço: rascunho só na tela */ }
+  }, [draftKey, text]);
   const [sendingOfficial, setSendingOfficial] = useState(false);
   // Resultado da última transmissão oficial (quantos receberam).
   const [officialStatus, setOfficialStatus] = useState('');
@@ -1738,6 +1755,11 @@ function ThreadView({
               </p>
             </div>
           </div>
+        )}
+        {draftKey && text.trim() && (
+          <p className="mx-auto max-w-3xl px-4 pt-2 text-center text-[11px] font-medium text-faint/70" data-testid="dm-draft-local-note">
+            Rascunho salvo neste aparelho — só você vê, ele não foi enviado.
+          </p>
         )}
         <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 py-3">
           {thread.kind === 'dm' && peerBlocked && thread.contact ? (

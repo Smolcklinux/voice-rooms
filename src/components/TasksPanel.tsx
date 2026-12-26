@@ -10,8 +10,6 @@ import {
   addGold,
   claimTask,
   loadDayProgress,
-  loadWallet,
-  saveWallet,
   type DayProgress,
 } from '../lib/social';
 import { Icon } from './icons';
@@ -118,8 +116,8 @@ const BONUS: TaskDef[] = [
  * Tarefas diárias + Upgrade Tips (Parte 3).
  * Progresso real medido no app (mensagens, tempo no palco, partidas de
  * Ludo, tempo ao vivo, cristais gastos). Recompensas em corações: a meta
- * é 60 corações em 3 dias — ao completar, o ciclo concede 1 vale de
- * Match de Voz e 50 cristais. Reinicia à meia-noite.
+ * é 60 corações em 3 dias — ao completar, o ciclo concede
+ * 50 cristais. Reinicia à meia-noite.
  */
 export default function TasksPanel({
   profile,
@@ -200,21 +198,13 @@ export default function TasksPanel({
     let next = loadDayProgress();
     const goldReward = serverGold ?? cappedGoldReward(goldWanted);
     if (serverGold === null && goldReward > 0) addGold(goldReward, `Tarefa: ${t.title}`);
-    const crystalsBeforeHearts = loadWallet().crystals;
     const rewardsBefore = next.rewardsGranted;
     if (t.hearts > 0) next = addHearts(t.hearts);
-    // Ciclo completo: addHearts credita +50 só no aparelho. Em modo
-    // servidor isso é cristal fantasma (some na sincronização, A4):
-    // desfaz o crédito local e tenta a fonte provada; sem confirmação
-    // fica pendente guardado, sem aparecer no saldo.
+    // Ciclo completo paga só 50 cristais pela fonte provada no
+    // servidor; sem confirmação fica pendente guardado, sem
+    // cristal fantasma no saldo.
     let cycleCrystalNote = '';
     if (!rewardsBefore && next.rewardsGranted) {
-      const after = loadWallet();
-      const phantom = Math.min(
-        TASK_CYCLE_CRYSTALS,
-        Math.max(0, after.crystals - crystalsBeforeHearts),
-      );
-      if (phantom > 0) saveWallet({ ...after, crystals: after.crystals - phantom });
       const credit = await creditProvenSource(profile.uid, 'task_cycle', next.cycleStart);
       if (credit.status === 'server' && credit.credited > 0) {
         cycleCrystalNote = `+${credit.credited} cristais do ciclo na carteira.`;
@@ -248,7 +238,7 @@ export default function TasksPanel({
         cycleDone ? 'crystal' : goldReward > 0 ? 'gold' : 'heart',
         cycleDone ? 'Ciclo completo!' : 'Tarefa resgatada!',
         cycleDone
-          ? `Você ganhou 1 vale de Match de Voz. ${cycleCrystalNote}`
+          ? `Ciclo de corações completo. ${cycleCrystalNote}`
           : `${t.title}: ${parts.join(', ')}.${capNote}`,
       ),
     );
@@ -359,11 +349,11 @@ export default function TasksPanel({
           <p className="mt-2 text-xs text-faint/70">
             {progress.hearts} / {HEARTS_GOAL} corações
             {progress.rewardsGranted
-              ? ' — ciclo completo! Prêmio: 1 vale de Match de Voz e 50 cristais do ciclo.'
+              ? ' — ciclo completo! Prêmio: 50 cristais do ciclo.'
               : ''}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
-            {['Match de Voz ×1', '50 cristais'].map((r) => (
+            {['50 cristais'].map((r) => (
               <span
                 key={r}
                 className="rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-mist ring-1 ring-paper/20"

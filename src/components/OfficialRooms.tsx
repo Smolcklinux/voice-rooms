@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import type { Profile } from '../lib/types';
+import type { Profile, RoomInfo } from '../lib/types';
 import { PET_IMAGES } from '../assets/pets';
 import { Icon } from './icons';
 import {
   TICKET_STATUS_LABELS,
+  officialRoomInfo,
   clearLegacyOfficialLocalData,
   formatShiftGroup,
   groupOfficialSlots,
@@ -30,7 +31,7 @@ import '../official-rooms.css';
  * sala Suporte aberta: folha com horários e ticket privado via RPC
  * real. Sem servidor/101 ou com Suporte fechado, erro honesto.
  */
-export default function OfficialRooms({ profile }: { profile: Profile }) {
+export default function OfficialRooms({ profile, onJoinRoom }: { profile: Profile; onJoinRoom?: (room: RoomInfo, isHost: boolean) => void }) {
   const [support, setSupport] = useState<ServerOfficialRoom | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState(false);
@@ -82,9 +83,17 @@ export default function OfficialRooms({ profile }: { profile: Profile }) {
           profile={profile}
           now={now}
           onClose={() => setOpen(false)}
-          onJoin={() => setOpen(false)}
-          onOpenGames={() => setOpen(false)}
-          onOpenSupport={() => undefined}
+          onJoin={() => {
+            setOpen(false);
+            // Entrar de verdade pelo portão normal do App (sala
+            // oficial fechada barra comum no servidor).
+            onJoinRoom?.(officialRoomInfo(support), false);
+          }}
+          onOpenGames={() => {
+            setOpen(false);
+            onJoinRoom?.(officialRoomInfo(support), false);
+          }}
+          onOpenSupport={() => setOpen(false)}
         />
       )}
     </>
@@ -293,7 +302,7 @@ function OfficialRoomSheet({
                     <Icon name="gamepad" size={20} />
                     <span className="flex-1 text-[13px] text-mist">
                       <strong className="block text-paper">Dominó em duplas</strong>
-                      Em breve, na mesma sala e com voz contínua. Sem aposta.
+                      Na mesma sala, em duplas e com voz contínua. Sem aposta.
                     </span>
                   </div>
                 </div>
