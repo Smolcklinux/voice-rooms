@@ -197,7 +197,14 @@ export default function AuthScreen({
       .filter((a) => a.provider !== 'apple' && a.profile?.name)
       .sort((a, b) => b.createdAt - a.createdAt)[0] ?? null,
   );
-  const [portaView, setPortaView] = useState<'porta' | 'form'>('porta');
+  const [portaView, setPortaView] = useState<'porta' | 'form' | 'google-teste'>('porta');
+  // De onde a tela de aviso do Google foi aberta, para voltar ao
+  // mesmo lugar (porta ou formulário) sem perder o que foi digitado.
+  const [googleNoticeFrom, setGoogleNoticeFrom] = useState<'porta' | 'form'>('porta');
+  // Pedido de aprovação do e-mail Google (tela google-teste).
+  const [googleRequestEmail, setGoogleRequestEmail] = useState('');
+  const [googleRequestError, setGoogleRequestError] = useState('');
+  const [googleRequestOpened, setGoogleRequestOpened] = useState(false);
   const [switchedAccount, setSwitchedAccount] = useState(false);
   const [balloonSkipped, setBalloonSkipped] = useState(false);
   // Aceite explícito dos Termos no cadastro (conta nova). Quem já tem
@@ -478,6 +485,48 @@ export default function AuthScreen({
     }
   };
 
+  // Tela nossa antes do Google (Gabriel, 2026-12-25): o app está em
+  // fase de teste e o login com Google só funciona para e-mail
+  // aprovado pelo administrador. Quem ainda não foi aprovado pode
+  // cair na tela de bloqueio do Google — avisamos aqui, na nossa
+  // tela, antes de sair do Fallou. Sem notificação. Quem já tem
+  // conta Google neste aparelho (volta) entra direto, sem aviso.
+  const openGoogleTestNotice = (from: 'porta' | 'form') => {
+    if (busy) return;
+    setGoogleError('');
+    setGoogleRequestError('');
+    setGoogleRequestOpened(false);
+    setGoogleNoticeFrom(from);
+    setPortaView('google-teste');
+  };
+
+  // Envia o pedido de aprovação para a caixa do mini pudim
+  // (mini-pudim@muse.ai, decisão Gabriel 2026-12-25): abre o app
+  // de e-mail da pessoa com a mensagem pronta (mailto) — sem
+  // provedor de e-mail no servidor, nada de botão fantasma
+  // prometendo envio automático. O mini pudim lê a própria caixa,
+  // analisa o pedido e adiciona o e-mail como testador no Google.
+  // O e-mail digitado vai no assunto e no corpo.
+  const requestGoogleApproval = () => {
+    const em = googleRequestEmail.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
+      setGoogleRequestError('Digite o e-mail da sua conta Google para pedir a aprovação.');
+      setGoogleRequestOpened(false);
+      return;
+    }
+    setGoogleRequestError('');
+    const subject = `Fallou (teste) — pedir aprovação do Google: ${em}`;
+    const body = [
+      'Olá! Quero testar o Fallou Chat Voice entrando com o Google.',
+      '',
+      `Meu e-mail Google é: ${em}`,
+      '',
+      'Podem aprovar esse e-mail como testador, por favor?',
+    ].join('\n');
+    window.location.href = `mailto:mini-pudim@muse.ai?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+    setGoogleRequestOpened(true);
+  };
+
   const continueWithSocial = async (provider: AuthProvider) => {
     clearIntentionalLogout();
     // Apple saiu das telas (V06): nenhum caminho entra/cria conta
@@ -745,7 +794,7 @@ export default function AuthScreen({
   // de cada passo. Na tela principal (porta), voltar sai do app.
   // Durante envio (busy), veta em vez de perder a camada da pilha.
   useBackClose(
-    step !== 'main' || portaView === 'form',
+    step !== 'main' || portaView !== 'porta',
     () => {
       if (busy) return false;
       if (step === 'privacy' || step === 'terms') closeLegal();
@@ -754,6 +803,7 @@ export default function AuthScreen({
       else if (step === 'forgot') { setForgotSent(false); setEmailError(''); setStep('main'); }
       else if (step === 'onboarding') goBack();
       else if (step === 'link-apple') { setEmailError(''); setPassword(''); setStep('main'); }
+      else if (portaView === 'google-teste') setPortaView(googleNoticeFrom);
       else { setEmailError(''); setPassword(''); setPortaView('porta'); }
     },
     BACK_PRIORITY.step,
@@ -1273,6 +1323,156 @@ export default function AuthScreen({
     );
   }
 
+  if (portaView === 'google-teste') {
+    return (
+      <RegistrationShell>
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            data-testid="btn-google-teste-voltar"
+            disabled={busy}
+            onClick={() => setPortaView(googleNoticeFrom)}
+            className="flex min-h-[44px] items-center gap-1 rounded-full bg-ink px-3 text-sm font-medium text-faint ring-1 ring-paper/15 active:scale-95 disabled:opacity-50"
+          >
+            <Icon name="chevronLeft" size={16} /> Voltar
+          </button>
+          <p className="flex items-center gap-2 rounded-full bg-brand px-3 py-2 text-xs font-bold uppercase tracking-wide text-paper">
+            <span className="h-2 w-2 rounded-full bg-neonemerald" aria-hidden="true" />
+            Fase de teste
+          </p>
+        </div>
+        <div className="flex flex-col items-center text-center">
+          <div className="porta-balloon google-teste-rise google-teste-rise-1 mt-1" aria-hidden="true">
+            <span className="block text-base font-semibold">Psst… a festa ainda tá em teste!</span>
+          </div>
+          <div className="google-teste-rise google-teste-rise-2 relative mt-8 flex justify-center" aria-hidden="true">
+            {PETS.filter((pet) => pet.id !== hostPetId).map((pet, i) => {
+              const pos = [
+                'left-[2%] top-[38%]',
+                'left-[10%] top-[6%]',
+                'left-1/2 top-[-14%] -translate-x-1/2',
+                'right-[10%] top-[6%]',
+                'right-[2%] top-[38%]',
+              ][i];
+              return (
+                <img
+                  key={pet.id}
+                  src={PET_IMAGES[pet.id]}
+                  alt=""
+                  title={pet.name}
+                  className={`google-teste-pet absolute z-10 h-12 w-12 rounded-full object-cover ring-2 ${pos}`}
+                  style={{ animationDelay: `${i * 0.18}s`, ['--tw-ring-color' as string]: pet.color }}
+                />
+              );
+            })}
+            <div className="google-teste-door flex flex-col items-center pt-5">
+              <div className="google-teste-bars" aria-hidden="true">
+                {[18, 28, 34, 24, 30, 16].map((h, i) => (
+                  <span key={i} style={{ height: h, animationDelay: `${i * 0.12}s` }} />
+                ))}
+              </div>
+              <div className="google-teste-glow mt-2">
+                <img
+                  src={hostImage}
+                  alt="Pet do Fallou Chat Voice"
+                  data-testid="login-pet"
+                  className="porta-host relative h-28 w-28 rounded-full object-cover ring-2 ring-brand/60"
+                />
+              </div>
+            </div>
+          </div>
+          <p className="google-teste-rise google-teste-rise-3 mt-3 text-xs font-semibold" aria-hidden="true">
+            {PETS.map((pet, i) => (
+              <span key={pet.id}>
+                {i > 0 && <span className="text-faint/60"> · </span>}
+                <span style={{ color: pet.color }}>{pet.name}</span>
+              </span>
+            ))}
+          </p>
+          <h1 className="google-teste-rise google-teste-rise-3 mt-3 text-[28px] font-bold leading-tight text-paper">
+            A porta do Google
+            <span className="google-teste-title-grad block">está entreaberta</span>
+          </h1>
+          <p className="mt-3 max-w-sm text-base leading-relaxed text-faint">
+            O Fallou ainda está em <span className="font-semibold text-paper">fase de teste</span>. O login
+            com Google só funciona para quem já foi{' '}
+            <span className="font-semibold text-paper">aprovado pelo administrador</span>.
+          </p>
+          <p className="mt-2 max-w-sm text-sm leading-relaxed text-faint/80">
+            Sem aprovação, o Google pode mostrar uma tela de acesso bloqueado.
+          </p>
+        </div>
+        <section className="google-teste-card google-teste-rise google-teste-rise-4 mt-6 rounded-[24px] px-4 py-4 ring-1 ring-brand/35" aria-label="Pedir aprovação do e-mail Google">
+          <label htmlFor="google-request-email" className="block text-base font-semibold text-paper">
+            Ainda não foi aprovado?
+          </label>
+          <p className="mt-0.5 text-sm text-faint">Deixe seu e-mail Google e peça a liberação:</p>
+          <div className="mt-2 flex min-h-[52px] items-center gap-2 rounded-2xl bg-ink px-3 ring-1 ring-paper/10 focus-within:ring-brand/70">
+            <Icon name="mail" size={18} className="shrink-0 text-faint" />
+            <input
+              id="google-request-email"
+              data-testid="input-google-request-email"
+              type="email"
+              autoComplete="email"
+              inputMode="email"
+              value={googleRequestEmail}
+              onChange={(e) => { setGoogleRequestEmail(e.target.value); setGoogleRequestError(''); setGoogleRequestOpened(false); }}
+              onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); requestGoogleApproval(); } }}
+              placeholder="seuemail@gmail.com"
+              disabled={busy}
+              className="min-w-0 flex-1 bg-transparent text-base text-paper outline-none placeholder:text-faint/50"
+            />
+          </div>
+          {googleRequestError && <p role="alert" className="mt-2 text-sm font-medium text-rose-300">{googleRequestError}</p>}
+          {googleRequestOpened && (
+            <p role="status" className="mt-2 text-sm font-medium text-neonemerald">
+              Se abriu seu e-mail com o pedido pronto, é só enviar. A equipe analisa e libera seu e-mail como testador.
+            </p>
+          )}
+          <button
+            type="button"
+            data-testid="btn-google-teste-pedir"
+            disabled={busy}
+            onClick={requestGoogleApproval}
+            className="google-teste-cta google-teste-cta-grad mt-3 min-h-[54px] w-full rounded-2xl py-3.5 text-base font-semibold text-paper active:scale-[0.98]"
+          >
+            Pedir aprovação
+          </button>
+          <p className="mt-2 text-center text-xs leading-relaxed text-faint/70">
+            Abre seu e-mail com a mensagem pronta para a equipe do Fallou. É só tocar em enviar.
+          </p>
+        </section>
+        {googleError && <p role="alert" className="mt-4 rounded-xl bg-ink px-4 py-3 text-sm font-medium text-rose-300 ring-1 ring-rose-400/40">{googleError}</p>}
+        <button
+          type="button"
+          data-testid="btn-google-teste-continuar"
+          onClick={() => void continueWithSocial('google')}
+          disabled={busy}
+          className="mt-3 flex min-h-[58px] w-full items-center justify-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-base font-semibold text-paper ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]"
+        >
+          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-white"><GoogleMark /></span>
+          {busy ? 'Abrindo o Google...' : 'Entendi, continuar com o Google'}
+        </button>
+        <button
+          type="button"
+          data-testid="btn-google-teste-email"
+          disabled={busy}
+          onClick={() => { if (googleNoticeFrom === 'porta') setEmailMode('create'); setEmailError(''); setPortaView('form'); }}
+          className="mt-3 flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[24px] bg-ink px-4 py-3 text-base font-semibold text-paper ring-1 ring-paper/15 active:scale-[0.99]"
+        >
+          <Icon name="mail" size={20} className="shrink-0" />
+          <span className="flex-1 text-left">Criar conta com e-mail</span>
+          <span className="text-sm font-semibold text-neonemerald">já funciona</span>
+        </button>
+        <p className="mt-4 text-center text-xs leading-relaxed text-faint/70">
+          O pedido vai para mini-pudim@muse.ai — sem notificação.
+          Você só entra pelo Google quando o administrador liberar.
+        </p>
+        <div className="mt-3">{acceptanceLine}</div>
+      </RegistrationShell>
+    );
+  }
+
   if (portaView === 'porta') {
     return (
       <RegistrationShell>
@@ -1296,7 +1496,7 @@ export default function AuthScreen({
         <button
           type="button"
           data-testid="btn-google"
-          onClick={() => void continueWithSocial('google')}
+          onClick={() => openGoogleTestNotice('porta')}
           disabled={busy}
           className="mt-3 flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]"
         >
@@ -1370,7 +1570,7 @@ export default function AuthScreen({
       <div className="my-4 flex items-center gap-3" aria-hidden="true">
         <span className="h-px flex-1 bg-paper/15" /><span className="text-xs font-medium text-faint/70">ou</span><span className="h-px flex-1 bg-paper/15" />
       </div>
-      <button data-testid="btn-google" onClick={() => void continueWithSocial('google')} disabled={busy} className="flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]">
+      <button data-testid="btn-google" onClick={() => openGoogleTestNotice('form')} disabled={busy} className="flex min-h-[58px] w-full items-center gap-3 rounded-[24px] bg-ink px-4 py-3 text-left ring-1 ring-paper/15 disabled:opacity-50 active:scale-[0.99]">
         <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white"><GoogleMark /></span>
         <span className="min-w-0 flex-1">
           <span className="block text-base font-semibold text-paper">{googlePending ? 'Aguardando o Google...' : busy ? 'Abrindo o Google...' : 'Continuar com o Google'}</span>

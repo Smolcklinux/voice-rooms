@@ -113,7 +113,9 @@ assert.match(auth, /Continuar com o Google/);
 assert.match(auth, /btn-toggle-password/, 'olho de mostrar senha');
 assert.match(auth, /password-strength/, 'medidor de força');
 assert.match(auth, /Enviamos um link de confirmação/);
-assert.doesNotMatch(auth, /Google ainda|e-mail ainda|em modo de teste|login em teste/i, 'sem aviso de teste na tela');
+// Gabriel 2026-12-25: aviso de teste aprovado, escopado à tela
+// google-teste antes do login Google (não na porta/formulário).
+assert.match(auth, /google-teste[\s\S]*fase de teste/, 'aviso de teste só na google-teste');
 assert.doesNotMatch(auth, /Continuar com Apple|btn-apple/, 'Apple fora das telas');
 assert.equal((auth.match(/Baú no fim/g) ?? []).length, 1, 'baú prometido uma vez só');
 assert.match(auth, /Já tenho conta · Entrar/);
