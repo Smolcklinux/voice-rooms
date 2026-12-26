@@ -8,7 +8,6 @@ const room = read('src/components/RoomView.tsx');
 const sdk = read('src/lib/voice-sdk/index.ts');
 const seats = read('src/lib/voice-sdk/seats.ts');
 const lk = read('src/lib/voice-sdk/engine-livekit.ts');
-const peer = read('src/lib/voice.ts');
 
 // Tela: sem texto de conectando/aguardando, sem teto falso na subida.
 assert.doesNotMatch(room, /Entrando na sala|Conectando com os participantes|Aguardando o host aprovar/);
@@ -34,8 +33,9 @@ assert.match(api, /lastSeen === undefined/, 'banco sem a coluna não barra senta
 // Reconexão/troca de motor silenciosa; erro só final.
 assert.doesNotMatch(sdk, /Tentando voltar ao modo|Voltei ao modo|ainda não respondeu — continuo|conexão principal de voz caiu|ainda está conectando/);
 assert.doesNotMatch(sdk, /Continuo no modo compatível|modo de voz principal não está configurado/, 'sem notificação de modo (Gabriel 2026-12-17)');
-assert.match(peer, /peer\.on\('disconnected'/, 'PeerJS reconecta sozinho');
-assert.match(peer, /tryReconnect\(\)/, 'queda de rede tenta voltar antes de erro');
+// PeerJS aposentado: queda reconecta no LiveKit com backoff e teto.
+assert.match(sdk, /scheduleLiveKitRetry\(gen\)/, 'queda reconecta no LiveKit');
+assert.match(sdk, /fallbackRetryDelay\(this\.reconnectAttempt\)/, 'backoff com teto, sem loop');
 
 // LiveKit: liberação de publicação silenciosa com intervalos curtos.
 assert.match(lk, /delays = \[0, 250, 500, 900, 1400, 2200\]/);
@@ -44,7 +44,7 @@ assert.match(lk, /Segunda tentativa silenciosa|segunda tentativa silenciosa/);
 // Regras preservadas: dono/admin/convite/inviteOnly/UID 1/senha.
 assert.match(sdk, /inviteOnly && !this\.canBypassStageGate/); // porte 101
 assert.match(sdk, /seat === 0 && !\(this\.opts\.isHost && !this\.opts\.official\) && !isAppOwner/); // porte 101: cadeira 0 oficial só UID 1–3
-assert.match(sdk, /passwordLocked/);
+assert.ok(!sdk.includes('PeerJSEngine'), 'sem caminho sem token: voz só LiveKit, senha/oficial valem sempre');
 assert.match(seats, /canInvite\?\.\(\)/);
 
 console.log('cadeira-sem-aguardando: OK');

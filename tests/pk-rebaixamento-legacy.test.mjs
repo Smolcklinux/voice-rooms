@@ -15,7 +15,7 @@ const read = (p) => (existsSync(p) ? readFileSync(p, 'utf8') : '');
 const room = read('src/components/RoomView.tsx');
 const pkServer = read('src/lib/pkServer.ts');
 const serverRpc = read('src/lib/serverRpc.ts');
-const voice = read('src/lib/voice.ts');
+const voice = read('src/lib/voice-sdk/engine-livekit.ts'); // prova do presente no LiveKit
 const giftAnnounce = read('src/lib/giftAnnounce.ts');
 
 const base = {

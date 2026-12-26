@@ -17,7 +17,7 @@ const db = read('src/lib/db.ts');
 const auth = read('src/lib/auth.ts');
 const wallet = read('src/lib/walletServer.ts');
 const walletDecision = read('src/lib/walletDecision.ts');
-const voice = read('src/lib/voice.ts');
+const voice = read('src/lib/voice-sdk/engine-livekit.ts'); // prova do presente: motor LiveKit (PeerJS aposentado)
 const giftAnnounce = read('src/lib/giftAnnounce.ts');
 const wireGuard = read('src/lib/wireGuard.ts');
 const types = read('src/lib/types.ts');
@@ -113,7 +113,7 @@ assert.match(walletDecision, /eventId\?: string/);
 assert.match(roomView, /serverProof\?\.eventIds\?\.\[recipient\.meta\.uid\]/);
 assert.match(roomView, /serverProof\?\.eventIds\?\.\[recipients\[0\]\.meta\.uid\]/);
 assert.match(voice, /verifyGiftEventOnServer\(clean\.serverEventId/);
-assert.match(voice, /verdict === 'unproven'\) return/);
+assert.match(voice, /verdict === 'unproven' \|\| this\.destroyed\) return/); // unproven descarta (e motor destruído também)
 assert.match(giftAnnounce, /verifyGiftEventOnServer\(ann\.id/);
 assert.match(serverRpc, /giftProofMatches/);
 // Sala privada/com senha não anuncia nem pela prova do servidor.

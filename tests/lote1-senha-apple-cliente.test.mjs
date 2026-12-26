@@ -169,13 +169,15 @@ assert.match(auth, /clearSupabaseTokenKeys\(\);\n  const sb = getSupabase\(\);/,
 assert.match(auth, /provider === 'apple'/, 'criar conta Apple recusado');
 
 const tokens = read('src/lib/voice-sdk/tokens.ts');
-assert.match(tokens, /password-required/, '403 de senha mapeado');
+const voiceIdentity = read('src/lib/voiceIdentity.ts');
+assert.match(voiceIdentity, /password-required/, '403 de senha mapeado');
+assert.match(tokens, /voiceReasonForCode/, 'token usa o mapa de códigos');
 assert.match(tokens, /key\.startsWith\(prefix\)/, 'cache limpa a chave sala:uid');
 assert.ok(!tokens.includes('cache.delete(roomCode);'), 'chave errada do cache removida');
 
 const sdk = read('src/lib/voice-sdk/index.ts');
-assert.match(sdk, /reason === 'password-required'/, 'recusa de senha terminal no SDK');
-assert.match(sdk, /passwordLocked/, 'sala com senha nunca cai para PeerJS');
+assert.match(sdk, /isTerminalVoiceReason\(reason\)/, 'recusa de senha terminal no SDK');
+assert.ok(!sdk.includes('PeerJSEngine'), 'sem caminho sem token: senha vale sempre (PeerJS aposentado)');
 
 const cloudinary = read('src/lib/cloudinary.ts');
 assert.ok(!cloudinary.includes('file.size <= 1500'), 'sem exceção de EXIF por tamanho');

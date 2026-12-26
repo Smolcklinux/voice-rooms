@@ -70,7 +70,7 @@ assert.match(walletDecision, /eventIds\?: Record<string, string>/, 'prova parsei
 assert.match(room, /serverProof\?\.eventIds\?\.\[recipient\.meta\.uid\]/, 'cada evento carrega a prova do seu destinatário');
 assert.match(room, /serverProof\?\.eventIds\?\.\[recipients\[0\]\.meta\.uid\]/, 'balão anuncia com a prova do destinatário anunciado');
 assert.match(giftGuard, /srv:\$\{serverEventId\}/, 'anti-replay pelo event_id provado');
-assert.match(voice, /giftGuard\.accept\(clean\.id, fromId, Date\.now\(\), clean\.serverEventId\)/, 'PeerJS usa anti-replay provado');
+assert.ok(!voice.includes('class VoiceEngine'), 'motor PeerJS aposentado: só tipos em voice.ts');
 assert.match(livekit, /giftGuard\.accept\(clean\.id, sender\.identity, Date\.now\(\), clean\.serverEventId\)/, 'LiveKit usa anti-replay provado');
 assert.match(room, /const giftKey = event\.serverEventId/, 'PK local deduplica pelo event_id provado');
 

@@ -16,6 +16,7 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (p) => readFileSync(join(root, p), 'utf8');
 const api = read('api/livekit-token.ts');
 const tokens = read('src/lib/voice-sdk/tokens.ts');
+const voiceIdentity = read('src/lib/voiceIdentity.ts'); // mapa código->motivo (PeerJS aposentado)
 const sdk = read('src/lib/voice-sdk/index.ts');
 
 // Degraus de leitura da sala extraídos do código real.
@@ -59,23 +60,23 @@ assert.match(api, /fetchRoom\('legacy_code'\)/);
 assert.doesNotMatch(api, /\.eq\('legacy_code', roomCode\)\.maybeSingle\(\)/);
 
 // Cliente mapeia os códigos de vínculo/cadastro/leitura do
-// requireActor em vez de deixar tudo cair em 'blocked'.
+// requireActor em vez de deixar tudo cair em 'blocked' — cada
+// código com motivo próprio em voiceIdentity, tokens delegando.
 for (const code of [
   'profile_not_linked', 'email_mismatch',
   'registration_incomplete', 'lookup_failed',
-]) assert.ok(tokens.includes(`'${code}'`), `tokens mapeia ${code}`);
-assert.match(tokens, /registration_incomplete'\) \{[^}]*reason: 'incomplete'/);
+]) assert.ok(voiceIdentity.includes(`'${code}'`), `voiceIdentity mapeia ${code}`);
+assert.match(voiceIdentity, /case 'registration_incomplete':\s*\n\s*return 'registration-incomplete';/);
+assert.match(tokens, /voiceReasonForCode/, 'tokens usa o mapa de códigos');
 assert.match(tokens, /refreshSession/, 'token tenta refresh de sessão vencida');
 
-// Textos distintos por recusa; "sessão expirou" só para
-// unauthorized, e nenhuma recusa terminal cai para PeerJS.
-assert.match(sdk, /reason === 'invalid'[\s\S]{0,300}não foi encontrada no servidor/);
-assert.match(sdk, /reason === 'blocked'[\s\S]{0,300}recusou sua entrada nesta sala/);
-assert.match(sdk, /reason === 'incomplete'[\s\S]{0,200}Complete seu cadastro/);
-assert.match(sdk, /reason === 'unauthorized'[\s\S]{0,300}sua sessão expirou/);
-assert.doesNotMatch(
-  sdk,
-  /reason === 'invalid' \|\| reason === 'unauthorized' \|\| reason === 'blocked'/,
-);
+// Textos distintos por recusa, pela mensagem do motivo real;
+// nenhuma recusa terminal reconecta nem cai para caminho sem token.
+assert.match(sdk, /isTerminalVoiceReason\(reason\)/);
+assert.match(sdk, /voiceTokenErrorMessage\(reason, lk\.lastTokenDetail/);
+assert.match(voiceIdentity, /esta sala não existe no servidor/);
+assert.match(voiceIdentity, /complete seu cadastro/);
+assert.match(voiceIdentity, /sessão verificada expirou/);
+assert.ok(!sdk.includes('PeerJSEngine'), 'sem PeerJS');
 
 console.log('voz-sala-admin-pos087 ok');

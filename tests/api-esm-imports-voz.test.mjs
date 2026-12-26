@@ -15,8 +15,12 @@ for (const f of readdirSync(new URL('../api', import.meta.url))) {
 }
 
 const tokens = readFileSync(new URL('../src/lib/voice-sdk/tokens.ts', import.meta.url), 'utf8');
-assert.match(tokens, /livekit_not_configured/, 'cliente mapeia código do servidor');
-assert.match(tokens, /password_required/, 'senha terminal pelo código');
+// Mapa código->motivo mora em voiceIdentity (PeerJS aposentado);
+// tokens delega para ele.
+const voiceIdentity = readFileSync(new URL('../src/lib/voiceIdentity.ts', import.meta.url), 'utf8');
+assert.match(voiceIdentity, /livekit_not_configured/, 'cliente mapeia código do servidor');
+assert.match(voiceIdentity, /password_required/, 'senha terminal pelo código');
+assert.match(tokens, /voiceReasonForCode/, 'tokens usa o mapa de códigos');
 
 const sdk = readFileSync(new URL('../src/lib/voice-sdk/index.ts', import.meta.url), 'utf8');
 assert.ok(!sdk.includes('O modo de voz principal não está configurado'), 'sem aviso de modo principal');

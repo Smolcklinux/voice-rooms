@@ -85,5 +85,8 @@ console.log('bugs-baratos-criador-a: OK');
 
 // Enxertos B validados pelo fiscal
 assert(!roomView.includes('setMicOn(!mutedRef'), 'sem chute mic cadeira');
-assert(read('../src/lib/voice.ts').includes("track.readyState !== 'live'"), 'track live');
+// PeerJS aposentado: voice.ts é só tipos; mic honesto é o setMic
+// LiveKit conferindo a publicação real (pub não mutada) ao resolver.
+assert(!read('../src/lib/voice.ts').includes('class VoiceEngine'), 'sem motor PeerJS');
+assert(livekit.includes('const realOn = !!pub && !pub.isMuted;'), 'mic confere track/publicação real');
 assert(livekit.includes('metaFromParticipant(target).uid'), 'target participante real');

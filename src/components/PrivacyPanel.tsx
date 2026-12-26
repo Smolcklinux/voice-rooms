@@ -58,11 +58,6 @@ const SUBPROCESSORS: { name: string; role: string; data: string }[] = [
     role: 'Vídeo do Modo Cinema (quando a sala coloca um vídeo)',
     data: 'Dados técnicos da exibição (IP, navegador), conforme a política do YouTube',
   },
-  {
-    name: 'PeerJS (rede de sinalização pública)',
-    role: 'Conexão de reserva da voz das salas',
-    data: 'Identificação técnica da conexão; a voz vai direto entre os aparelhos',
-  },
 ];
 
 interface MarketingConsent {

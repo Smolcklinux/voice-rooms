@@ -124,7 +124,8 @@ for (const f of srcFiles) {
   if (hits > 0) uidRegexFiles.push(f);
 }
 // As demais frentes reusam isValidUid (wireGuard) em vez de redefinir a
-// regex — restam estas 7 definições locais. Lista explícita (não contagem
+// regex — restam estas 7 definições locais (voice.ts saiu com o PeerJS;
+// ludoLobby entrou no lote de jogos, com o mesmo piso). Lista explícita (não contagem
 // solta): se uma sumir ou nascer outra, o teste obriga a conferir o piso
 // naquele ponto em vez de passar com número menor.
 assert.deepEqual(
@@ -132,9 +133,9 @@ assert.deepEqual(
   [
     'src/lib/economy.ts',
     'src/lib/ludoEngine.ts',
+    'src/lib/ludoLobby.ts',
     'src/lib/social.ts',
     'src/lib/store.ts',
-    'src/lib/voice.ts',
     'src/lib/walletServer.ts',
     'src/lib/wireGuard.ts',
   ],
@@ -146,8 +147,8 @@ assert.equal(uidRegexCount, 7, `uma regex de UID por arquivo listado (${uidRegex
 // comportamento já prova UID 10000000 válido).
 assert.match(
   read('src/lib/types.ts'),
-  /export function isNumericRoomId\(code: string\): boolean \{\s*return \/\^\[0-9\]\{6\}\$\/\.test\(code\.trim\(\)\);\s*\}/,
-  'ID da sala continua exatamente 6 dígitos, separado do piso do UID',
+  /export function isNumericRoomId\(code: string\): boolean \{[\s\S]{0,200}return \/\^\[0-9\]\{6\}\$\/\.test\(code\.trim\(\)\) \|\| \['101', '102', '103'\]\.includes\(code\.trim\(\)\);/,
+  'ID da sala de usuário continua 6 dígitos (+ oficiais 101/102/103 do lote 101), separado do piso do UID',
 );
 assert.match(read('src/components/RoomView.tsx'), /n >= 100000\)/, 'RoomView valida presente a partir de 100000');
 assert.match(read('src/lib/registrationDecision.ts'), /export const FIRST_USER_UID = 100000;/, 'piso novo declarado na decisão única (auth reexporta)');

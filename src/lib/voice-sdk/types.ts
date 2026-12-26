@@ -4,9 +4,9 @@ import type { LeaderboardEntry, PeerState, RoomSnapshot } from '../voice';
 /**
  * SDK de voz próprio do Fallou Chat Voice — tipos e contrato.
  *
- * O app (RoomView) só fala com esta interface. Por dentro, o SDK tem duas
- * implementações do mesmo contrato: LiveKit (principal, SFU) e PeerJS
- * (fallback, P2P). Trocar o motor não toca na tela da sala.
+ * O app (RoomView) só fala com esta interface. Por dentro, o único
+ * motor é o LiveKit (SFU, identidade assinada pelo servidor) —
+ * o PeerJS foi aposentado em 2026-12-22.
  *
  * Arquitetura preparada para celular: nada aqui importa API só de web na
  * lógica de negócio — voz, assentos e token passam por esta camada, que é
@@ -14,7 +14,7 @@ import type { LeaderboardEntry, PeerState, RoomSnapshot } from '../voice';
  * muda de `livekit-client` web para o SDK do LiveKit para React Native).
  */
 
-export type EngineKind = 'livekit' | 'peerjs';
+export type EngineKind = 'livekit';
 
 /** Pedido de um ouvinte para subir no palco (lista do host). */
 export interface SeatRequest {
@@ -55,7 +55,7 @@ export interface ReactionEvent {
 }
 
 /**
- * Snapshot da sala para a tela: o mesmo RoomSnapshot do motor PeerJS
+ * Snapshot da sala para a tela: o RoomSnapshot do motor
  * (peers com stream, chat, presentes, ranking) + o estado do SDK
  * (motor ativo, pedidos de palco, pedido próprio pendente, assentos
  * trancados pelo host).
@@ -83,13 +83,13 @@ export interface SdkCallbacks {
   onCustom?: (msg: RoomCustomMessage, senderUid: string) => void;
   /** O host negou minha subida ao palco. */
   onStageDenied: () => void;
-  /** Aviso leve (toast) — ex.: caiu para o modo compatível. */
+  /** Aviso leve (toast) — ex.: voz reconectando. */
   onNotice?: (msg: string) => void;
 }
 
 export interface VoiceSdk {
   readonly engine: EngineKind;
-  /** Identidade do usuário local na sala (peerId no PeerJS, fallou-<uid> no LiveKit). */
+  /** Identidade do usuário local na sala (fallou-<uid>, do token do servidor). */
   readonly myPeerId: string;
   /** Stream local (microfone) — null quando ouvinte. */
   readonly stream: MediaStream | null;
@@ -169,8 +169,8 @@ export interface VoiceSdkOptions {
   roomDbId?: string;
   /** UID do host da sala (para o motor LiveKit marcar o trono/coroa). */
   hostUid?: string;
-  /** Sala protegida por senha: visitante sem passe nunca cai para
-   * PeerJS (V27) — RoomView passa room.hasPassword aqui. */
+  /** Sala protegida por senha. Mantido para compatibilidade da tela;
+   * a conferência do passe é sempre no token do servidor. */
   hasPassword?: boolean;
   /** Sala oficial 101–103: UID 1–3 agem como donos. */
   official?: boolean;
@@ -213,9 +213,9 @@ export interface MediaEngineCallbacks {
   onRemovedFromStage?: () => void;
   /** A sala LiveKit caiu depois de conectada (o SDK mostra o erro). */
   onDisconnected?: () => void;
-  /** (PeerJS) Um ouvinte pediu para subir — o host aprova/recusa. */
+  /** Um ouvinte pediu para subir — o host aprova/recusa. */
   onStageRequest?: (peerId: string) => void;
-  /** (PeerJS) O host aprovou minha subida; o assento é o número dado. */
+  /** O host aprovou minha subida; o assento é o número dado. */
   onSeatGranted?: (seat: number) => void;
   /** Sinal de assento recebido pelo canal de dados do motor. */
   onSeatSignal?: (msg: SeatSignal) => void;
@@ -258,6 +258,11 @@ export interface MediaEngine {
   setForceMuted?(on: boolean): void;
   /** Mic nasce mutado ao subir (dono direto é exceção no SDK). */
   setStartMuted?(on: boolean): void;
+  /** Mute próprio guardado pelo SDK: ao reconectar, o mic volta
+   * como estava antes da queda (F2) — falando se estava falando. */
+  setSelfMuted?(on: boolean): void;
+  /** Sala oficial 101: UID 1–3 donos, sem hostUid/admin nomeado. */
+  setOfficialRoom?(on: boolean): void;
   /** Dono da sala aprendido pelo snapshot (salas sem hostUid inicial). */
   setHostUid?(uid: string): void;
 }

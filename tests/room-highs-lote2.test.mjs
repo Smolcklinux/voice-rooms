@@ -10,7 +10,6 @@ const app = read('src/App.tsx');
 const sdk = read('src/lib/voice-sdk/index.ts');
 const seats = read('src/lib/voice-sdk/seats.ts');
 const lk = read('src/lib/voice-sdk/engine-livekit.ts');
-const peerEngine = read('src/lib/voice-sdk/engine-peerjs.ts');
 const voice = read('src/lib/voice.ts');
 const guard = read('src/lib/wireGuard.ts');
 const db = read('src/lib/db.ts');
@@ -53,11 +52,8 @@ assert.match(lk, /senderCanModerate\(senderUid\)/, 'LiveKit aceita ordem de admi
 assert.doesNotMatch(lk, /if \(!fromHost && senderUid !== '1'\) break;\s*\n\s*\/\/ Imunidade/, 'LiveKit sem trava só-host no mute');
 assert.match(lk, /case 'kick': \{\s*\n\s*if \(!this\.senderCanModerate\(senderUid\)\) break;/, 'kick de admin vale no LiveKit');
 assert.match(lk, /case 'stage-remove': \{\s*\n\s*if \(!this\.senderCanModerate\(senderUid\)\) break;/, 'descer de admin vale no LiveKit');
-// PeerJS: idem no recebimento e no envio (antes removeFromStage era só host).
-assert.match(voice, /senderCanModerate\(fromId\)/, 'PeerJS aceita ordem de admin');
-assert.match(voice, /removeFromStage\(peerId: string\): void \{\s*\n\s*if \(!this\.iCanModerate/, 'admin desce no PeerJS (envio)');
-assert.match(voice, /sendSeatInvite\(peerId: string, seat: number \| null, fromName: string\): void \{\s*\n\s*if \(!this\.iCanModerate\) return;/, 'admin convida no PeerJS');
-assert.doesNotMatch(voice, /if \(fromId !== this\.hostId && this\.peers\.get\(fromId\)\?\.meta\.uid !== '1'\) break;/, 'PeerJS sem trava só-host');
+// PeerJS aposentado: voice.ts é só tipos, sem motor nem ordem forjável.
+assert.ok(!voice.includes('class VoiceEngine'), 'sem motor PeerJS');
 // Trancar cadeira ocupada desce o ocupante (SDK + tela), exceto protegido.
 assert.match(sdk, /Trancar cadeira ocupada desce o ocupante/, 'lockSeat desce ocupante no SDK');
 assert.match(room, /Trancar cadeira ocupada desce o ocupante de verdade/, 'lock na tela desce ocupante');
@@ -76,7 +72,7 @@ assert.equal(canModerateTarget(ADMIN, ADMIN, auth), false, 'ninguém se modera p
 // Todas as camadas conferem o alvo protegido.
 assert.match(sdk, /canModerateTarget\(this\.opts\.profile\.uid, uid, this\.authority\(\)\)/, 'SDK confere alvo');
 assert.match(lk, /canModerateTarget\(senderUid, this\.profile\.uid, this\.authority\(\)\)/, 'LiveKit confere alvo no recebimento');
-assert.match(voice, /senderCanModerateTarget\(fromId, this\.profile\.uid\)/, 'PeerJS confere alvo no recebimento');
+assert.ok(!voice.includes('senderCanModerateTarget'), 'sem recebimento PeerJS para conferir');
 assert.match(guard, /hostProtected/, 'wireGuard protege o dono em mute/blacklist');
 assert.match(room, /canModerateUid\(p\.meta\.uid\)/, 'tela esconde ação contra protegido');
 assert.match(room, /Admin não bane o dono da sala; ninguém bane o UID 1/, 'banir protege dono/UID 1');
@@ -99,8 +95,7 @@ assert.match(sdk, /selfForceMuted/, 'SDK conhece o mute forçado');
 assert.match(sdk, /if \(on && this\.selfForceMuted\)/, 'SDK não desmuta quem está mutado');
 assert.match(lk, /setForceMuted/, 'LiveKit com mute forçado');
 assert.match(lk, /if \(on && this\.forceMuted\) on = false;/, 'LiveKit setMic não fura');
-assert.match(voice, /if \(on && this\.forceMuted\) on = false;/, 'PeerJS setMic não fura');
-assert.match(voice, /micOn = !this\.forceMuted/, 'subir de novo nasce mutado no PeerJS');
+assert.ok(!voice.includes('forceMuted'), 'sem motor PeerJS para furar mute');
 assert.match(room, /Você foi mutado\. Só o dono ou admin da sala pode te desmutar\./, 'usuário não se desmuta');
 
 /* ---------- 4) lista negra: barra na entrada, desbanir propaga ---------- */
@@ -130,7 +125,7 @@ assert.equal(KICK_COOLDOWN_MS, 5 * 60_000);
 assert.match(sdk, /clearSeatOf\(uid\)/, 'expulsar/descer limpa a cadeira para todos');
 assert.match(seats, /type: 'seat-cleared'|msg\.type === 'seat-cleared'/, 'sinal de cadeira limpa no SeatStore');
 assert.match(lk, /seat: -2/, 'LiveKit transmite cadeira limpa');
-assert.match(voice, /seat: -2/, 'PeerJS transmite cadeira limpa');
+assert.ok(!voice.includes('seat: -2'), 'sem transmissão PeerJS');
 
 /* ---------- 6) estado da sala chega a quem entra depois ---------- */
 
@@ -205,13 +200,13 @@ assert.match(seats, /seatClaimIsNewer/, 'limpeza velha não apaga presença nova
 assert.match(db, /roomPresenceJoins/, 'limpeza velha não apaga presença nova (banco)');
 assert.match(sdk, /await lastLeave/, 'troca de sala espera a saída anterior (preservado)');
 
-/* ---------- 9) fallback PeerJS avisa e volta com backoff ---------- */
+/* ---------- 9) reconexão LiveKit com backoff (PeerJS aposentado) ---------- */
 
 assert.deepEqual(FALLBACK_RETRY_DELAYS_MS, [20_000, 60_000, 180_000]);
 assert.equal(fallbackRetryDelay(0), 20_000);
 assert.equal(fallbackRetryDelay(2), 180_000);
 assert.equal(fallbackRetryDelay(3), null, 'teto de tentativas: sem loop');
-assert.match(sdk, /scheduleFallbackRetry/, 'volta ao LiveKit programada');
+assert.match(sdk, /scheduleLiveKitRetry/, 'reconexão ao LiveKit programada');
 // Gabriel 2026-12-17: reconexão/troca silenciosa, erro só real final.
 assert.doesNotMatch(sdk, /Tentando voltar ao modo de voz principal|Voltei ao modo|A conexão principal de voz caiu/, 'troca de motor silenciosa');
 assert.doesNotMatch(sdk, /Continuo no modo compatível|modo de voz principal não está configurado/, 'sem notificação de modo (Gabriel 2026-12-17)');

@@ -6,12 +6,12 @@ import assert from 'node:assert';
 const read=(p)=>readFileSync(p,'utf8');
 const room=read('src/components/RoomView.tsx'), seat=read('src/components/SeatSheet.tsx');
 const sdk=read('src/lib/voice-sdk/index.ts'), lk=read('src/lib/voice-sdk/engine-livekit.ts');
-const voice=read('src/lib/voice.ts'), planet=read('src/components/Planet.tsx');
+const voice=read('src/lib/voice.ts'), planet=read('src/components/Planet.tsx'); // voice.ts só tipos (PeerJS aposentado)
 const photo=read('src/components/PhotoSourceSheet.tsx'), avatar=read('src/components/AvatarPicker.tsx');
-assert.match(sdk,/setStartMuted\?\.\(!ownerDirect\)/,'SDK manda nascer mutado');
+assert.match(sdk,/setStartMuted\?\.\(!ownerDirect && !wasSpeaking\)/,'SDK manda nascer mutado (reconexão de quem falava é exceção F2)');
 assert.match(sdk,/this\.opts\.isHost/,'dono direto');
-assert.match(lk,/this\.forceMuted \|\| this\.startMuted/,'LiveKit nasce mutado');
-assert.match(voice,/!this\.forceMuted && !this\.startMuted/,'PeerJS nasce mutado');
+assert.match(lk,/this\.forceMuted \|\| this\.startMuted \|\| this\.selfMuted/,'LiveKit nasce mutado');
+assert.ok(!voice.includes('class VoiceEngine') && !voice.includes("from 'peerjs'"),'sem motor PeerJS: nasce-mutado vale no LiveKit, único motor');
 assert.match(room,/Mutado — toque para falar/,'botao grande');
 assert.match(room,/data-testid="room-go-up"[\s\S]{0,200}Subir/,'Subir plateia');
 for(const l of ['Conversar','Mudo','Presente','Emoji','Descer']) assert.ok(room.includes(`>${l}<`)||room.includes(`'${l}'`)||room.includes(l),l);

@@ -503,12 +503,12 @@ export function resolveSeatChoice(opts: {
   return { seat: null, moved: wanted !== null && wanted !== undefined };
 }
 
-/* ---------------- fallback PeerJS -> LiveKit ---------------- */
+/* ---------------- reconexão da voz (LiveKit) ---------------- */
 
 /**
- * Voltar do modo compatível (PeerJS) para o LiveKit: tentativas com
- * backoff e teto — nunca loop. Depois da última, fica no compatível
- * até sair e entrar de novo (com aviso, sem dividir em silêncio).
+ * Reconectar a voz após falha transitória/queda: tentativas com
+ * backoff e teto — nunca loop. Depois da última, erro final até
+ * sair e entrar de novo. (Nome mantido do tempo do fallback.)
  */
 export const FALLBACK_RETRY_DELAYS_MS = [20_000, 60_000, 180_000];
 

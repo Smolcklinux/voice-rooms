@@ -13,10 +13,13 @@ import { isAppOwner } from '../staff';
 import type { GiftEvent } from '../types';
 import type { RoomSnapshot } from '../voice';
 import { LiveKitEngine } from './engine-livekit';
-import { PeerJSEngine } from './engine-peerjs';
 import { SeatStore, firstFreeSeat, isStageSeat } from './seats';
-import { markQuotaWarned, quotaExhausted, quotaShouldWarn, recordLiveKitMinutes } from './quota';
+import { markQuotaWarned, quotaShouldWarn, recordLiveKitMinutes } from './quota';
 import { clearLiveKitToken } from './tokens';
+import {
+  isTerminalVoiceReason,
+  voiceTokenErrorMessage,
+} from '../voiceIdentity';
 import { playTestTone as playTone, unlockAudioContext } from './audio';
 import type {
   EngineKind,
@@ -32,24 +35,28 @@ import type {
  * SDK de voz próprio do Fallou Chat Voice — composição.
  *
  * O app (RoomView) só fala com `createVoiceSdk()`. Por dentro, o SDK
- * compõe um motor de mídia (LiveKit ou PeerJS) + o SeatStore (assentos
- * estilo ZEGOCLOUD, no Supabase quando a sala está no banco).
+ * compõe o motor LiveKit + o SeatStore (assentos estilo ZEGOCLOUD, no
+ * Supabase quando a sala está no banco).
  *
- * Ordem de entrada:
- * 1. Tenta o LiveKit (token de /api/livekit-token). Falha de sessão
- *    mostra o erro (nunca divide a sala). Falha transitória, falta de
- *    configuração ou cota acabada cai para o PeerJS COM aviso — nunca
- *    em silêncio — e a falha transitória programa volta ao LiveKit
- *    com backoff e teto (20s/60s/180s, sem loop).
- * 2. Se o LiveKit cair depois de conectado, avisa, usa o compatível
- *    e tenta voltar com o mesmo backoff, preservando cadeira e mute.
- * 3. O PeerJS nunca é removido — é o modo compatível e o motor de
- *    emergência (Fase 3 do plano só o tira depois de 1 semana estável).
+ * PeerJS aposentado (2026-12-22): não existe mais modo compatível.
+ * A identidade da voz é sempre a do token assinado pelo servidor
+ * (`fallou-<uid>`, api/livekit-token confere sessão, sala, senha/PIN,
+ * blacklist, privado, ban e cadeira antes de assinar). Falha
+ * transitória ou queda no meio da sala reconecta no próprio LiveKit
+ * com backoff e teto (20s/60s/180s, sem loop), preservando cadeira
+ * e mute; esgotadas as tentativas, o erro final é mostrado — nunca
+ * uma sala paralela sem identidade, que dividia quem ouve quem.
+ * Recusa terminal (senha/ban/bloqueio/sessão/sala inexistente)
+ * mostra a causa real e não reconecta.
+ *
+ * Cota: a contagem local de minutos é só estimativa para o aviso de
+ * 80% — ela NÃO barra a entrada (é por aparelho e não sabe o total
+ * da conta). Quem barra de verdade é o teto do plano no LiveKit
+ * Cloud; acompanhar o consumo é no painel do Cloud.
  *
  * Assentos: o SeatStore é a fonte de verdade quando sabe o assento do
  * usuário (Supabase ou sinais locais). Quando não sabe, vale o assento
- * do motor. No modo PeerJS, o motor é a fonte e o SeatStore espelha
- * (para a nuvem); no modo LiveKit, o SeatStore manda.
+ * do motor.
  *
  * Preparado para celular: nada aqui importa API só de web na lógica de
  * negócio — voz, assentos, token e cota passam por esta camada, que é
@@ -58,7 +65,7 @@ import type {
  */
 
 // Troca de sala: a saída do motor anterior termina antes de a próxima
-// sala conectar (mesma identidade nos dois motores = presença fantasma
+// sala conectar (mesma identidade = presença fantasma
 // e cadeiras da sala anterior vazando para a nova).
 let lastLeave: Promise<void> = Promise.resolve();
 
@@ -69,7 +76,7 @@ export function createVoiceSdk(opts: VoiceSdkOptions): VoiceSdk {
 export type { EngineKind, SdkSnapshot, SeatRequest, VoiceSdk, VoiceSdkOptions } from './types';
 
 class FallouVoiceSdk implements VoiceSdk {
-  engine: EngineKind = 'peerjs';
+  engine: EngineKind = 'livekit';
 
   private opts: VoiceSdkOptions;
   private media: MediaEngine | null = null;
@@ -87,9 +94,23 @@ class FallouVoiceSdk implements VoiceSdk {
   private learnedHostUid: string | undefined;
   private seatCount = 15;
   private roomMuted = new Set<string>();
-  private fallbackTimer: number | null = null;
-  private fallbackAttempt = 0;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempt = 0;
   private switchingEngine = false;
+  /** Mute próprio (F2): sobrevive à queda/reconexão do SDK. Quem se
+   * mutou na cadeira volta mutado (motor nasce desligado); quem
+   * estava falando volta falando. Descer da cadeira zera. */
+  private selfMuted = false;
+  /** Subida pedida sem motor (backoff/conexão inicial, F3): cadeira
+   * fica pendente e completa quando a voz voltar — sem limpar a
+   * cadeira nem culpar o microfone. */
+  private pendingSeatClimb = false;
+  /** Tentativa inicial de conexão em andamento (sem motor ainda). */
+  private voiceAttemptInFlight = false;
+  /** Motor vigente: callback de motor velho (já desligado) é ignorado. */
+  private activeEngine: MediaEngine | null = null;
+  /** Queda percebida durante a troca/conexão: tratada ao assentar. */
+  private disconnectDuringSwitch = false;
   private seatClaimInFlight = false;
   private resolvingSeatRace = false;
   /** Carga inicial das cadeiras (banco) rodando em paralelo à voz. */
@@ -183,7 +204,7 @@ class FallouVoiceSdk implements VoiceSdk {
       && !(this.opts.official && isOfficialOwnerUid(this.opts.profile.uid));
   }
 
-  /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
+  /** Mute do dono/admin e mute próprio não furam ao subir/reconectar. */
   private applyForceMute(): void {
     // Lote sala: quem sobe nasce mutado; dono da sala (oficial: UID
     // 1-3) e UID 1 falam direto. Troca de cadeira não reentra, então
@@ -192,9 +213,31 @@ class FallouVoiceSdk implements VoiceSdk {
       || (this.opts.official
         ? isOfficialOwnerUid(this.opts.profile.uid) && !this.selfRevokedOfficial
         : this.opts.isHost);
-    this.media?.setStartMuted?.(!ownerDirect);
+    // Quem já estava falando (snapshot: no palco, mic aberto) volta
+    // falando na reconexão/recuperação (F2) — o "nasce mutado" é só
+    // para subida nova. Snapshot velho da queda serve justamente
+    // para lembrar esse estado; subida pendente da plateia tem
+    // onStage=false e nasce mutada como manda o lote sala.
+    const snapSelf = (this.lastMerged ?? this.lastEngineSnap)?.peers.find(
+      (peer) => peer.meta.peerId === (this.lastMerged ?? this.lastEngineSnap)?.selfId,
+    );
+    const wasSpeaking = Boolean(snapSelf?.meta.onStage && snapSelf.meta.micOn)
+      && this.seats.mySeat !== null && !this.selfMuted;
+    this.media?.setStartMuted?.(!ownerDirect && !wasSpeaking);
     this.media?.setForceMuted?.(this.selfForceMuted);
-    if (this.selfForceMuted) void this.media?.setMic(false).catch(() => false);
+    this.media?.setSelfMuted?.(this.selfMuted);
+    if (this.selfForceMuted || this.selfMuted) {
+      void this.media?.setMic(false).catch(() => false);
+    }
+  }
+
+  /** Há reconexão/conexão a caminho? Sem motor, mas não é o fim. */
+  private get voiceReconnectPending(): boolean {
+    return (
+      this.reconnectTimer !== null ||
+      this.switchingEngine ||
+      this.voiceAttemptInFlight
+    );
   }
 
   async start(): Promise<void> {
@@ -208,124 +251,105 @@ class FallouVoiceSdk implements VoiceSdk {
     // (silencioso, sem aviso), para a carga não apagar a subida nova.
     this.seatsReady = this.seats.start().catch(() => undefined);
     void this.seatsReady.then(() => { if (!this.destroyed) this.emit(); });
-    // Sala com senha + visitante: PeerJS nunca é fallback (V27) —
-    // nem por cota, nem por falha transitória. Só o token do
-    // servidor (que confere o passe) abre a voz. Dono/UID 1 livres.
-    const passwordLocked =
-      this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1';
-    // Sala oficial também NUNCA cai para o PeerJS (como senha): o
-    // peer do host é previsível e a identidade lá é autodeclarada —
-    // dono/staff oficial só com token assinado do LiveKit. Sem
-    // LiveKit, erro honesto, sem dividir a sala num mundo forjável.
-    const officialLocked = this.opts.official === true;
-    const noPeerJsFallback = passwordLocked || officialLocked;
-    // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
-    if (!quotaExhausted() || noPeerJsFallback) {
-      const result = await this.tryLiveKit(gen);
-      if (result === 'connected' || result === 'aborted') return;
-      if (result === 'auth-error') return;
-      // Falha transitória ou LiveKit não configurado: modo compatível
-      // COM aviso (nunca divide a sala em silêncio) e, sendo
-      // transitória, volta programada com backoff e teto.
-      // Falha transitória: compatível + volta programada em SILÊNCIO
-      // (Gabriel, 2026-12-17: nada de aviso de conectando/aguardando;
-      // só o estado final, se a volta falhar de vez, é avisado).
-      // Sem aviso de modo: compatível entra em silêncio e a volta
-      // ao principal é programada (Gabriel, 2026-12-17).
-      if (noPeerJsFallback) {
-        this.opts.cb.onError(
-          officialLocked
-            ? 'Não consegui ligar a voz segura desta sala oficial agora. Confira a internet, saia e entre de novo.'
-            : 'Não consegui ligar a voz desta sala protegida por senha agora. Confira a internet, saia e entre de novo digitando a senha.',
-        );
-        return;
+    // Voz é só LiveKit, para toda sala (com ou sem senha): só o
+    // token do servidor abre a voz. A cota local não barra aqui.
+    this.voiceAttemptInFlight = true;
+    const result = await this.tryLiveKit(gen);
+    this.voiceAttemptInFlight = false;
+    if (result === 'connected') {
+      // Caiu durante a própria conexão: não fica preso num motor morto.
+      if (this.disconnectDuringSwitch) { this.handleDisconnect(gen); return; }
+      this.reconnectAttempt = 0;
+      // F3: cadeira pedida durante a conexão inicial completa agora.
+      if (this.pendingSeatClimb && this.seats.mySeat !== null) {
+        this.pendingSeatClimb = false;
+        await this.enterStageOrRollback();
+        if (this.disconnectDuringSwitch) this.handleDisconnect(gen);
       }
-      await this.startPeerJs(gen);
-      if (result === 'transient' || result === 'not-configured') this.scheduleFallbackRetry(gen);
       return;
     }
+    this.disconnectDuringSwitch = false;
+    if (result === 'aborted') return;
+    if (result === 'auth-error') { this.pendingSeatClimb = false; return; }
+    if (result === 'not-configured') {
+      this.pendingSeatClimb = false;
+      // Servidor sem LiveKit configurado é incidente de configuração,
+      // não falha da pessoa: erro honesto, sem reconexão em loop e
+      // sem sala paralela sem identidade.
+      this.opts.cb.onError(
+        'A voz não está configurada no servidor agora. Avise a equipe do Fallou e tente de novo mais tarde.',
+      );
+      return;
+    }
+    // Falha transitória: reconexão automática com backoff e teto.
+    // Um aviso curto, porque sem voz a pessoa precisa saber que é
+    // temporário; o erro final só aparece se as voltas esgotarem.
     this.opts.cb.onNotice?.(
-      'Os minutos gratuitos de voz deste mês acabaram — usando o modo compatível. Quem estiver no modo principal pode não te ouvir.',
+      'Não consegui ligar a voz agora — tentando de novo automaticamente.',
     );
-    await this.startPeerJs(gen);
+    this.scheduleLiveKitRetry(gen);
   }
 
   /**
-   * Tenta o LiveKit (2 tentativas curtas). 'auth-error' não cai para
-   * o PeerJS: sessão inválida no compatível dividia a sala em dois
-   * mundos — mostra o erro de verdade.
+   * Tenta o LiveKit (2 tentativas curtas). 'auth-error' é recusa
+   * terminal do servidor: mostra o erro de verdade, sem reconectar
+   * e sem caminho alternativo sem identidade.
    */
   private async tryLiveKit(
     gen: number,
   ): Promise<'connected' | 'transient' | 'not-configured' | 'auth-error' | 'aborted'> {
     for (let attempt = 0; attempt < 2; attempt++) {
+      let lkRef: LiveKitEngine | null = null;
       const lk = new LiveKitEngine(
         this.opts.roomCode,
         this.opts.profile,
         this.opts.isHost,
-        this.mediaCallbacks(),
+        this.mediaCallbacks(() => lkRef),
+        // Oficial não tem hostUid: dono é a plataforma (UID 1–3).
         { hostUid: this.opts.official ? undefined : this.opts.hostUid ?? this.learnedHostUid },
       );
+      lkRef = lk;
       lk.setOfficialRoom(Boolean(this.opts.official));
       lk.setAdminUids(this.adminUids, this.adminsKnown);
       lk.setRevokedUids(this.revokedUids);
+      // F2: motor novo já sabe o mute próprio antes de qualquer
+      // subida — na reconexão o mic nasce como estava.
+      lk.setSelfMuted(this.selfMuted);
+      lk.setForceMuted(this.selfForceMuted);
+      this.activeEngine = lk;
       try {
         await lk.start();
         if (this.destroyed || gen !== this.generation) {
           // Saiu durante a conexão: desconecta o motor que acabou de
           // ligar — nada de presença fantasma nem canal vazando.
+          if (this.activeEngine === lk) this.activeEngine = null;
           try { lk.leave(); } catch { /* ignora */ }
           return 'aborted';
         }
         this.media = lk;
         this.engine = 'livekit';
-        this.fallbackAttempt = 0;
         this.startQuotaTimer();
         this.applyForceMute();
         this.emit();
         return 'connected';
       } catch {
         const reason = lk.lastTokenReason;
+        if (this.activeEngine === lk) this.activeEngine = null;
         try {
           lk.leave();
         } catch {
           // ignora
         }
         if (this.destroyed || gen !== this.generation) return 'aborted';
-        if (reason === 'password-required') {
-          // Terminal (V27): sem passe de senha não há voz nem
-          // fallback PeerJS — o portão de senha é o caminho.
+        if (reason && isTerminalVoiceReason(reason)) {
+          // Terminal (V27): senha/PIN, ban, bloqueio, sala inexistente
+          // e vínculo/sessão recusados não reconectam — e cada causa
+          // mostra a mensagem real dela, sem o genérico que mandava
+          // sair e entrar de novo para tudo (relato Gabriel,
+          // 2026-12-18; sala Admin/Lago pós-087). O reparo de vínculo
+          // já foi tentado antes do token (tokens.ts).
           this.opts.cb.onError(
-            'Esta sala é protegida por senha. Saia e entre de novo digitando o PIN do dono da sala.',
-          );
-          return 'auth-error';
-        }
-        // Cada recusa terminal com o texto dela: antes sala não
-        // encontrada, sala privada/suspensa e bloqueio mostravam
-        // "sessão expirou" e a pessoa relogava em loop sem mudar
-        // nada (sala Admin/Lago pós-087, 2026-12-19). Nenhuma
-        // destas cai para o PeerJS.
-        if (reason === 'invalid') {
-          this.opts.cb.onError(
-            'Não consegui ligar a voz: esta sala não foi encontrada no servidor. Saia e entre de novo pela lista de salas.',
-          );
-          return 'auth-error';
-        }
-        if (reason === 'blocked') {
-          this.opts.cb.onError(
-            'Não consegui ligar a voz: o servidor recusou sua entrada nesta sala (sala privada, suspensa, bloqueio ou falha ao conferir). Tente de novo em instantes.',
-          );
-          return 'auth-error';
-        }
-        if (reason === 'incomplete') {
-          this.opts.cb.onError(
-            'Complete seu cadastro para entrar nas salas de voz.',
-          );
-          return 'auth-error';
-        }
-        if (reason === 'unauthorized') {
-          this.opts.cb.onError(
-            'Não consegui ligar a voz da sala: sua sessão expirou ou não vale para este usuário. Saia da conta e entre de novo, depois tente outra vez.',
+            voiceTokenErrorMessage(reason, lk.lastTokenDetail ?? undefined),
           );
           return 'auth-error';
         }
@@ -341,99 +365,113 @@ class FallouVoiceSdk implements VoiceSdk {
     return 'transient';
   }
 
-  private async startPeerJs(gen: number): Promise<boolean> {
-    // Trava central: oficial nunca instancia o motor PeerJS, nem
-    // por cota, queda ou retry — quem chamou mostra o erro honesto.
-    if (this.opts.official) return false;
-    const engine = new PeerJSEngine(
-      this.opts.roomCode,
-      this.opts.profile,
-      this.opts.isHost,
-      this.mediaCallbacks(),
-      this.opts.hostUid ?? this.learnedHostUid,
-    );
-    engine.setOfficialRoom(Boolean(this.opts.official));
-    engine.setAdminUids(this.adminUids, this.adminsKnown);
-    engine.setRevokedUids(this.revokedUids);
-    await engine.start();
-    if (this.destroyed || gen !== this.generation) {
-      try { engine.leave(); } catch { /* ignora */ }
-      return false;
-    }
-    this.media = engine;
-    this.engine = 'peerjs';
-    this.applyForceMute();
-    this.emit();
-    return true;
-  }
-
   /**
-   * No modo compatível por falha transitória: tenta voltar ao
-   * LiveKit com backoff (20s/60s/180s) e para — sem loop. A troca
-   * preserva a cadeira (SeatStore) e o mute do dono/admin; a tela é
-   * avisada antes e depois, nunca é troca silenciosa.
+   * Reconexão no próprio LiveKit após falha transitória ou queda:
+   * backoff 20s/60s/180s e para — sem loop. Preserva a cadeira
+   * (SeatStore) e o mute do dono/admin. Esgotadas as tentativas,
+   * erro final honesto (sair e entrar de novo recomeça o ciclo).
    */
-  private scheduleFallbackRetry(gen: number): void {
-    const delay = fallbackRetryDelay(this.fallbackAttempt);
-    if (delay === null) return; // fica no compatível em silêncio
-    if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
-    this.fallbackTimer = window.setTimeout(() => {
-      this.fallbackTimer = null;
+  private scheduleLiveKitRetry(gen: number): void {
+    const delay = fallbackRetryDelay(this.reconnectAttempt);
+    if (delay === null) {
+      this.pendingSeatClimb = false;
+      if (!this.destroyed && gen === this.generation && !this.media) {
+        this.opts.cb.onError(
+          'Não consegui ligar a voz desta sala. Confira sua internet, saia e entre de novo.',
+        );
+      }
+      return;
+    }
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
       void this.retryLiveKit(gen);
     }, delay);
   }
 
   private async retryLiveKit(gen: number): Promise<void> {
-    if (this.destroyed || gen !== this.generation || this.engine !== 'peerjs' || this.switchingEngine) return;
+    if (this.destroyed || gen !== this.generation || this.media || this.switchingEngine) return;
     this.switchingEngine = true;
-    // Troca de motor sempre libera a trava no finally (item 72):
-    // exceção no meio não deixa o SDK preso em "trocando" para sempre.
+    // A trava sempre libera no finally (item 72): exceção no meio
+    // não deixa o SDK preso em "reconectando" para sempre.
     try {
-      this.fallbackAttempt += 1;
+      this.reconnectAttempt += 1;
       const wasOnStage = this.seats.mySeat !== null;
-      const old = this.media;
-      this.media = null;
-      try { old?.leave(); } catch { /* ignora */ }
       await new Promise((r) => window.setTimeout(r, 350));
       const result = this.destroyed || gen !== this.generation ? 'aborted' : await this.tryLiveKit(gen);
       if (result === 'connected') {
-        if (wasOnStage && this.seats.mySeat !== null) {
+        if (this.disconnectDuringSwitch) {
+          // Caiu de novo durante a troca: agenda a próxima volta em
+          // vez de ficar num motor morto sem aviso (F4).
+          this.handleDisconnect(gen);
+          return;
+        }
+        if (this.pendingSeatClimb && this.seats.mySeat !== null) {
+          // F3: subida pedida durante o backoff completa agora, com
+          // as tentativas/avisos honestos de microfone de uma subida
+          // normal (só agora há motor para culpar, se for o caso).
+          this.pendingSeatClimb = false;
+          await this.enterStageOrRollback();
+        } else if (wasOnStage && this.seats.mySeat !== null) {
           await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
           // Cadeira fica: microfone recupera em silêncio (guardMySeat).
+          // Mute próprio/forçado reaplicado: volta como estava (F2).
           this.applyForceMute();
         }
+        if (this.disconnectDuringSwitch) { this.handleDisconnect(gen); return; }
+        // Assentou conectado: próximo ciclo de queda recomeça o teto.
+        // Queda imediata na troca não zera — o teto continua valendo.
+        this.reconnectAttempt = 0;
         return;
       }
+      this.disconnectDuringSwitch = false;
       if (result === 'aborted' || this.destroyed || gen !== this.generation) return;
-      if (result === 'auth-error') return;
-      const back = await this.startPeerJs(gen);
-      if (!back) {
-        if (this.opts.official && !this.destroyed && gen === this.generation) {
-          this.opts.cb.onError('A voz segura desta sala oficial caiu. Saia e entre de novo.');
-        }
+      if (result === 'auth-error') { this.pendingSeatClimb = false; return; }
+      if (result === 'not-configured') {
+        // F4: descoberto só na reconexão também avisa — silêncio aqui
+        // deixava a pessoa esperando uma voz que não vem.
+        this.pendingSeatClimb = false;
+        this.opts.cb.onError(
+          'A voz não está configurada no servidor agora. Avise a equipe do Fallou e tente de novo mais tarde.',
+        );
         return;
       }
-      if (wasOnStage && this.seats.mySeat !== null) {
-        await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
-        this.applyForceMute();
-      }
-      this.scheduleFallbackRetry(gen);
+      this.scheduleLiveKitRetry(gen);
     } catch (e) {
       console.warn(captureVoiceError('voice.engine-switch-failed', e));
       if (!this.destroyed && gen === this.generation && !this.media) {
-        this.opts.cb.onNotice?.('A troca do modo de voz falhou. Saia e entre de novo na sala para tentar outra vez.');
+        this.scheduleLiveKitRetry(gen);
       }
     } finally {
       this.switchingEngine = false;
     }
   }
 
+  /** Queda do motor vigente: preserva cadeira/mute e agenda a volta. */
+  private handleDisconnect(gen: number): void {
+    this.disconnectDuringSwitch = false;
+    // Guarda o mute próprio como estava no último snapshot (F2),
+    // além do que o setMic já registrou.
+    const snap = this.lastMerged ?? this.lastEngineSnap;
+    const self = snap?.peers.find((peer) => peer.meta.peerId === snap.selfId);
+    if (self?.meta.onStage && this.seats.mySeat !== null) this.selfMuted = !self.meta.micOn;
+    const old = this.media;
+    this.media = null;
+    this.activeEngine = null;
+    try { old?.leave(); } catch { /* ignora */ }
+    this.stopQuotaTimer();
+    this.opts.cb.onNotice?.('A voz caiu — reconectando automaticamente.');
+    this.scheduleLiveKitRetry(gen);
+  }
+
   leave(): void {
     this.destroyed = true;
+    this.activeEngine = null;
+    this.pendingSeatClimb = false;
     this.generation += 1;
-    if (this.fallbackTimer !== null) {
-      window.clearTimeout(this.fallbackTimer);
-      this.fallbackTimer = null;
+    if (this.reconnectTimer !== null) {
+      window.clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
     }
     const media = this.media;
     lastLeave = (async () => {
@@ -464,19 +502,39 @@ class FallouVoiceSdk implements VoiceSdk {
 
   /** Sobe no palco com a mídia; sem microfone, volta para a plateia. */
   private async enterStageOrRollback(): Promise<void> {
-    let ok = false;
-    // Tentativas silenciosas com respiro crescente: motor trocando,
-    // permissão propagando ou microfone piscando não derrubam a
-    // subida nem viram erro — só o esgotamento avisa e desce.
-    // Troca de motor em andamento não queima tentativa: espera ela
-    // assentar (teto ~25s) antes de contar falha de microfone.
-    for (let waited = 0; this.switchingEngine && waited < 25_000 && !this.destroyed && this.seats.mySeat !== null; waited += 500) {
-      await new Promise((r) => window.setTimeout(r, 500));
+    if (this.destroyed || this.seats.mySeat === null) return;
+    // R2 (fiscal 24/12): queda dupla — desconectou de novo durante
+    // a conclusão da subida pendente (retryLiveKit/start). O motor
+    // em this.media já morreu: não tentar nele, não culpar o
+    // microfone, não limpar a cadeira. Fica pendente e completa na
+    // próxima reconexão (quem chamou trata o disconnect em seguida).
+    if (this.disconnectDuringSwitch) { this.pendingSeatClimb = true; return; }
+    if (!this.media) {
+      // F3: sem motor não é falha de microfone. Com reconexão/
+      // conexão a caminho, a subida fica pendente na cadeira e
+      // completa no retryLiveKit; sem volta prevista (recusa
+      // terminal/esgotado), o erro honesto já foi mostrado. Nos
+      // dois casos: cadeira fica, nada de culpar o microfone.
+      if (this.voiceReconnectPending) this.pendingSeatClimb = true;
+      return;
     }
+    let ok = false;
+    // Tentativas silenciosas com respiro crescente: permissão
+    // propagando ou microfone piscando não derrubam a subida nem
+    // viram erro — só o esgotamento avisa e desce.
     for (const delay of [0, 700, 1500, 3000, 5000]) {
       if (delay > 0) await new Promise((r) => window.setTimeout(r, delay));
       if (this.destroyed || this.seats.mySeat === null) return;
-      if (!this.media || this.switchingEngine) continue;
+      // R2: caiu de novo no meio das tentativas (motor ainda em
+      // this.media, mas morto) — volta a pendente, sem aviso de mic.
+      if (this.disconnectDuringSwitch) { this.pendingSeatClimb = true; return; }
+      if (!this.media) {
+        // Caiu no meio das tentativas: volta a ser subida pendente
+        // (F3), não falha de microfone.
+        if (this.voiceReconnectPending) this.pendingSeatClimb = true;
+        return;
+      }
+      if (this.switchingEngine) continue;
       // Re-espelha ANTES DE CADA tentativa, sem depender de
       // lastMirrorRefused: o espelho pode ter "dado certo" e a
       // cadeira ter sido apagada depois (joinRoom atrasado de
@@ -485,20 +543,36 @@ class FallouVoiceSdk implements VoiceSdk {
       // banco e o mic não publica. Espelho confirmado de novo é
       // barato (uma RPC) e fecha a corrida em qualquer ordem.
       await this.seats.retryMirror().catch(() => false);
-      if (this.destroyed || this.seats.mySeat === null || !this.media) return;
+      if (this.destroyed || this.seats.mySeat === null) return;
+      if (this.disconnectDuringSwitch) { this.pendingSeatClimb = true; return; }
+      if (!this.media) {
+        if (this.voiceReconnectPending) this.pendingSeatClimb = true;
+        return;
+      }
       ok = await this.media.enterStage().catch(() => false);
       if (ok) break;
     }
     if (!ok) {
+      // R2: a queda dupla pode ter chegado durante a última
+      // tentativa, com this.media ainda não nulo — pendente, sem
+      // limpar cadeira nem culpar microfone.
+      if (this.disconnectDuringSwitch) { this.pendingSeatClimb = true; return; }
+      if (!this.media && this.voiceReconnectPending) {
+        this.pendingSeatClimb = true;
+        return;
+      }
       this.opts.cb.onNotice?.(
         this.seats.lastMirrorRefused
           ? 'O servidor não confirmou sua cadeira nesta sala, então o microfone não foi liberado. Saia e entre de novo na sala para tentar outra vez.'
           : 'Não consegui acessar o microfone. Permita o acesso e tente de novo.',
       );
+      this.pendingSeatClimb = false;
+      this.selfMuted = false;
       void this.seats.leaveSeat();
       this.media?.leaveStage();
       return;
     }
+    this.pendingSeatClimb = false;
     this.applyForceMute();
   }
 
@@ -675,6 +749,8 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   async leaveSeat(): Promise<boolean> {
+    this.pendingSeatClimb = false;
+    this.selfMuted = false;
     const ok = await this.seats.leaveSeat();
     this.media?.leaveStage();
     return ok;
@@ -794,8 +870,22 @@ class FallouVoiceSdk implements VoiceSdk {
       await this.media?.setMic(false).catch(() => false);
       return false;
     }
-    if (!this.media) return false;
-    return this.media.setMic(on).catch(() => false);
+    if (!this.media) {
+      // Na cadeira esperando a voz voltar (F2/F3): guarda a intenção
+      // e ela vale quando o motor nascer — ícone não mente, é o
+      // estado que a reconexão vai aplicar.
+      if (this.seats.mySeat !== null && this.voiceReconnectPending) {
+        this.selfMuted = !on;
+        return true;
+      }
+      return false;
+    }
+    const ok = await this.media.setMic(on).catch(() => false);
+    if (ok) {
+      this.selfMuted = !on;
+      this.media.setSelfMuted?.(this.selfMuted);
+    }
+    return ok;
   }
 
   // Sala só de voz (lote 3): sem setCam/switchCamera no SDK — o
@@ -898,7 +988,7 @@ class FallouVoiceSdk implements VoiceSdk {
 
   /**
    * Transmite meu visual equipado (moldura + balão) para todo mundo na
-   * sala, na hora — sem reentrar. O motor (LiveKit ou PeerJS) decide o
+   * sala, na hora — sem reentrar. O motor LiveKit decide o
    * transporte; a tela só chama quando o visual muda com a sala aberta.
    */
   broadcastLook(): void {
@@ -922,7 +1012,7 @@ class FallouVoiceSdk implements VoiceSdk {
 
   // ---------- internos ----------
 
-  private mediaCallbacks(): MediaEngineCallbacks {
+  private mediaCallbacks(owner: () => MediaEngine | null): MediaEngineCallbacks {
     return {
       onSnapshot: (snap) => {
         if (this.destroyed) return;
@@ -933,7 +1023,6 @@ class FallouVoiceSdk implements VoiceSdk {
           this.media?.setHostUid?.(hostPeer.meta.uid);
         }
         this.seats.pruneToPresent(new Set(snap.peers.map((p) => p.meta.uid)));
-        this.syncSeatsFromEngine(snap);
         this.guardMySeat(snap);
         this.emit();
         this.resolveSeatRace();
@@ -946,9 +1035,11 @@ class FallouVoiceSdk implements VoiceSdk {
         // continuar ouvindo/falando por trás da tela de erro.
         const media = this.media;
         this.media = null;
+        this.activeEngine = null;
+        this.pendingSeatClimb = false;
         this.destroyed = true;
         this.generation += 1;
-        if (this.fallbackTimer !== null) window.clearTimeout(this.fallbackTimer);
+        if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
         try { this.seats.stop(); } catch { /* ignora */ }
         try { media?.leave(); } catch { /* ignora */ }
         this.stopQuotaTimer();
@@ -963,6 +1054,8 @@ class FallouVoiceSdk implements VoiceSdk {
       },
       onRemovedFromStage: () => {
         if (isAppOwner(this.opts.profile.uid)) return;
+        this.pendingSeatClimb = false;
+        this.selfMuted = false;
         void this.seats.setMySeat(null);
       },
       onStageRequest: (peerId) => {
@@ -983,45 +1076,21 @@ class FallouVoiceSdk implements VoiceSdk {
         this.seats.handleSignal(msg);
       },
       onDisconnected: () => {
-        // LiveKit caiu no meio da sala: cai para o compatível COM aviso
-        // e volta programada com backoff — nunca divide em silêncio.
-        if (this.destroyed || this.switchingEngine || this.engine !== 'livekit') return;
-        // Sala com senha: sem fallback PeerJS nem na queda (V27).
-        if (this.opts.official) {
-          this.opts.cb.onError('A voz segura desta sala oficial caiu. Saia e entre de novo.');
+        // Callback de motor velho já desligado não derruba o novo.
+        if (owner() !== this.activeEngine) return;
+        if (this.destroyed) return;
+        // LiveKit caiu no meio da sala: reconecta no próprio LiveKit
+        // com backoff, preservando cadeira e mute (próprio e do
+        // dono). Sem sala paralela: quem cai volta para a mesma sala
+        // de todo mundo ou recebe o erro final.
+        if (this.switchingEngine || this.voiceAttemptInFlight || !this.media) {
+          // F4: queda durante a troca/conexão não é ignorada — é
+          // tratada assim que a tentativa assentar (start/retry),
+          // para não ficar preso num motor morto sem reconexão.
+          this.disconnectDuringSwitch = true;
           return;
         }
-        if (this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1') {
-          this.opts.cb.onError('A voz desta sala protegida por senha caiu. Saia e entre de novo digitando a senha.');
-          return;
-        }
-        const gen = this.generation;
-        // Queda no meio da sala: troca e volta em silêncio; só a
-        // falha final de todas as voltas vira aviso.
-        void (async () => {
-          this.switchingEngine = true;
-          try {
-            const wasOnStage = this.seats.mySeat !== null;
-            const old = this.media;
-            this.media = null;
-            try { old?.leave(); } catch { /* ignora */ }
-            this.stopQuotaTimer();
-            const ok = await this.startPeerJs(gen);
-            if (!ok || this.destroyed || gen !== this.generation) return;
-            if (wasOnStage && this.seats.mySeat !== null) {
-              await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
-              this.applyForceMute();
-            }
-            this.scheduleFallbackRetry(gen);
-          } catch (e) {
-            console.warn(captureVoiceError('voice.fallback-failed', e));
-            if (!this.destroyed && gen === this.generation) {
-              this.opts.cb.onNotice?.('Não consegui ligar o modo compatível. Saia e entre de novo na sala.');
-            }
-          } finally {
-            this.switchingEngine = false;
-          }
-        })();
+        this.handleDisconnect(this.generation);
       },
     };
   }
@@ -1031,12 +1100,26 @@ class FallouVoiceSdk implements VoiceSdk {
    * câmera neste momento). Sem mídia, volto para a plateia.
    */
   private async enterStageAfterGrant(): Promise<void> {
-    // Sem motor ainda: cadeira fica e o guardMySeat sobe a mídia
-    // quando o primeiro snapshot chegar (nada de descer por isso).
-    if (!this.media) return;
+    // R2 (fiscal 24/12): queda dupla durante a subida — motor em
+    // this.media já morto; pendente na cadeira, sem culpar o mic.
+    if (this.disconnectDuringSwitch && this.seats.mySeat !== null) {
+      this.pendingSeatClimb = true;
+      return;
+    }
+    if (!this.media) {
+      // F3: aprovado durante o backoff — cadeira fica pendente e a
+      // subida completa quando a voz voltar; sem culpar microfone.
+      // Sem reconexão a caminho, cadeira fica e o guardMySeat sobe
+      // a mídia quando o primeiro snapshot chegar.
+      if (this.voiceReconnectPending && this.seats.mySeat !== null) {
+        this.pendingSeatClimb = true;
+      }
+      return;
+    }
     // Mesmo caminho da subida direta: re-espelha a cadeira antes de
     // cada tentativa e só desce/avisa no esgotamento — aprovação do
-    // dono não pode cair numa tentativa única sem espelho.
+    // dono não pode cair numa tentativa única sem espelho. O R2/F3
+    // dentro dele cobre a queda durante as tentativas.
     await this.enterStageOrRollback();
   }
 
@@ -1073,26 +1156,6 @@ class FallouVoiceSdk implements VoiceSdk {
       .finally(() => {
         this.seatRecovering = false;
       });
-  }
-
-  /**
-   * No modo PeerJS, espelha no SeatStore (que persiste na nuvem) só os
-   * assentos POSITIVOS do motor. Snapshot dizendo "plateia" não limpa
-   * cadeira de ninguém — nem a minha, nem a dos outros: descida de
-   * verdade chega pelo caminho explícito (a própria pessoa escreve
-   * seat null ao descer; remoção idem). No modo LiveKit, o SeatStore
-   * manda — aqui não se faz nada.
-   */
-  private syncSeatsFromEngine(snap: RoomSnapshot): void {
-    if (this.engine !== 'peerjs') return;
-    const self = snap.peers.find((p) => p.meta.peerId === snap.selfId);
-    if (self?.meta.onStage) {
-      void this.seats.setMySeat(self.meta.seat);
-    }
-    for (const p of snap.peers) {
-      if (p.meta.peerId === snap.selfId || !p.meta.onStage) continue;
-      void this.seats.setSeatRemote(p.meta.uid, p.meta.seat);
-    }
   }
 
   private stageSeats(): number[] {
@@ -1160,7 +1223,7 @@ class FallouVoiceSdk implements VoiceSdk {
       if (quotaShouldWarn()) {
         markQuotaWarned();
         this.opts.cb.onNotice?.(
-          'Você já usou 80% dos minutos gratuitos de voz deste mês. Quando acabar, o app usa o modo compatível.',
+          'Você já usou 80% dos minutos gratuitos de voz deste mês neste aparelho.',
         );
       }
     }, 60_000);

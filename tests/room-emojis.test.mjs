@@ -10,7 +10,7 @@ const css = read('../src/index.css');
 const guard = read('../src/lib/roomEmojiGuard.ts');
 const wire = read('../src/lib/wireGuard.ts');
 const sdk = read('../src/lib/voice-sdk/index.ts');
-const peerjs = read('../src/lib/voice-sdk/engine-peerjs.ts');
+const livekit = read('../src/lib/voice-sdk/engine-livekit.ts'); // PeerJS aposentado: reação vai pelo LiveKit
 
 // 12 GIFs oficiais dos pets, com direção beijo/abraço.
 const officialBlock = emojis.slice(emojis.indexOf('PET_GIF_EMOJIS'), emojis.indexOf('PET_GIF_VARIANT_EMOJIS'));
@@ -90,7 +90,7 @@ assert.match(guard, /SEAT_EMOJI_MS = 1800/);
 assert.match(room, /seatEmojis\[p\.meta\.peerId\]/);
 assert.match(room, /sendReaction\(def\.emoji, `pet:\$\{def\.id\}`\)/);
 assert.match(sdk, /sendReaction\(emoji: string, animId\?: string\)/);
-assert.match(peerjs, /sendReaction\(emoji: string, animId\?: string\)/);
+assert.match(livekit, /sendReaction\(emoji: string, animId\?: string\)/);
 // Cooldown envio 1,2s + anti-spam recepção 0,9s por remetente.
 assert.match(guard, /EMOJI_SEND_COOLDOWN_MS = 1200/);
 assert.match(guard, /EMOJI_RECEIVE_MIN_INTERVAL_MS = 900/);

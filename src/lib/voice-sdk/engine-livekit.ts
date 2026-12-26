@@ -18,10 +18,10 @@ import { closeAudioContext, playTestTone as playTone, unlockAudioContext } from 
 import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
 
 /**
- * Motor LiveKit (principal, SFU) — implementa a mesma interface do motor
- * PeerJS. O app nunca importa `livekit-client` direto: só este arquivo
- * conhece o LiveKit. Se o LiveKit falhar, o SDK troca para o PeerJS
- * sem tocar na tela da sala.
+ * Motor LiveKit (único motor de voz, SFU). O app nunca importa
+ * `livekit-client` direto: só este arquivo conhece o LiveKit.
+ * Se a conexão cair, o SDK reconecta aqui mesmo, sem tocar na
+ * tela da sala e sem caminho alternativo sem identidade.
  *
  * Como funciona:
  * - Token JWT vem de /api/livekit-token (Fase 0) — o segredo nunca passa
@@ -32,8 +32,8 @@ import type { MediaEngine, MediaEngineCallbacks, SeatSignal } from './types';
  *   assento só viaja nos sinais do canal de dados e no mapa local
  *   `seatByUid`, para salas sem Supabase.
  * - Chat e presentes, em salas sem Supabase, trafegam pelo canal de
- *   dados do LiveKit (tópico `fallou-wire`), com o mesmo formato do
- *   PeerJS. Em salas com Supabase, o chat vai pelo banco (como hoje).
+ *   dados do LiveKit (tópico `fallou-wire`). Em salas com Supabase,
+ *   o chat vai pelo banco (como hoje).
  * - Quem fala vem de `isSpeaking` do LiveKit (sem AnalyserNode manual).
  * - O som vem do MediaStream de áudio que a sala usa na cadeira;
  *   track de câmera (cliente antigo/modificado) é ignorada.
@@ -75,6 +75,10 @@ export class LiveKitEngine implements MediaEngine {
   }
   private forceMuted = false;
   private startMuted = true;
+  private selfMuted = false;
+  setSelfMuted(on: boolean): void {
+    this.selfMuted = on;
+  }
   private officialRoom = false;
   setOfficialRoom(on: boolean): void {
     this.officialRoom = on;
@@ -246,8 +250,8 @@ export class LiveKitEngine implements MediaEngine {
     const res = await fetchLiveKitToken(this.roomCode, this.profile);
     if (!res.ok || !res.token) {
       this.lastTokenReason = res.reason ?? 'error';
-      this.lastTokenCode = null;
-      this.lastTokenDetail = null;
+      this.lastTokenCode = res.code ?? null;
+      this.lastTokenDetail = res.detail ?? null;
       throw new Error(`livekit-token:${this.lastTokenReason}`);
     }
     this.lastTokenReason = null;
@@ -332,9 +336,12 @@ export class LiveKitEngine implements MediaEngine {
         noiseSuppression: true,
       });
       if (!pub) return false;
-      // Mute do dono/admin: sobe na cadeira, mas o microfone já nasce
-      // desligado e só dono/admin desmuta.
-      if (this.forceMuted || this.startMuted) {
+      // Mute do dono/admin, mic mutado ao subir (lote sala) OU mute
+      // próprio guardado (F2, reconexão): sobe na cadeira, mas o
+      // microfone já nasce desligado. Na reconexão de quem estava
+      // falando o SDK desliga o startMuted (applyForceMute) e o
+      // selfMuted=false preserva a voz como estava.
+      if (this.forceMuted || this.startMuted || this.selfMuted) {
         await room.localParticipant.setMicrophoneEnabled(false).catch((e) => {
           console.warn(captureVoiceError('voice.livekit-force-mute-failed', e));
         });
@@ -453,6 +460,12 @@ export class LiveKitEngine implements MediaEngine {
     if (intent !== this.micIntent) return false;
     const pub = room.localParticipant.getTrackPublication(Track.Source.Microphone);
     const realOn = !!pub && !pub.isMuted;
+    if (realOn === on && on === wanted) {
+      this.selfMuted = !on;
+      // Abertura explícita do mic vence o "nasce mutado": uma
+      // republicação do guard não pode calar quem já estava falando.
+      if (on) this.startMuted = false;
+    }
     return realOn === on && on === wanted;
   }
 
@@ -742,7 +755,7 @@ export class LiveKitEngine implements MediaEngine {
         // num evento somado; replay/abuso caem no GiftWireGuard.
         const decision = this.giftGuard.accept(clean.id, sender.identity, Date.now(), clean.serverEventId);
         if (decision.action === 'duplicate' || decision.action === 'drop') break;
-        // Mesmo portão do PeerJS (065, V19): cena/PK/total só com
+        // Prova do servidor (065, V19): cena/PK/total só com
         // evento que o servidor confirma (gift_event_verify). Sem
         // prova, presente forjado no canal de dados do LiveKit não
         // toca cena, não pontua no PK e não entra no total. Servidor

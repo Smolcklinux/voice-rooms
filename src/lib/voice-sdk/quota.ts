@@ -6,10 +6,13 @@
  * localStorage, por mês — é uma estimativa honesta, não o medidor
  * oficial do LiveKit (que fica no painel do Cloud).
  *
- * Quando bate 80% (4.000 min), o SDK avisa uma vez no mês. Quando a
- * cota acaba, o SDK nem tenta o LiveKit: entra direto no modo
- * compatível (PeerJS). Nada aqui quebra o app se o localStorage
- * estiver indisponível.
+ * Desde a aposentadoria do PeerJS (2026-12-22) esta contagem NÃO
+ * barra a entrada: ela é por aparelho, zera ao limpar os dados e
+ * não sabe o consumo total da conta — barrar por ela derrubaria a
+ * voz de quem ainda tem cota. Ela só alimenta o aviso de 80%.
+ * Quem barra de verdade é o teto do plano no Cloud; o consumo
+ * oficial se acompanha no painel do LiveKit. Nada aqui quebra o
+ * app se o localStorage estiver indisponível.
  */
 
 export const LIVEKIT_FREE_MINUTES_PER_MONTH = 5000;
@@ -59,11 +62,6 @@ export function quotaUsedMinutes(): number {
 /** Minutos restantes da franquia gratuita neste mês (neste aparelho). */
 export function quotaRemainingMinutes(): number {
   return Math.max(0, LIVEKIT_FREE_MINUTES_PER_MONTH - load().minutes);
-}
-
-/** A cota gratuita deste mês acabou (pela nossa contagem local). */
-export function quotaExhausted(): boolean {
-  return load().minutes >= LIVEKIT_FREE_MINUTES_PER_MONTH;
 }
 
 /** Já bateu 80% e o aviso do mês ainda não foi mostrado. */

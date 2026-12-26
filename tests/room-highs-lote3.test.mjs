@@ -76,10 +76,10 @@ assert.match(room, /só debita com entrega confirmada|Megafone \(lote 3\): só d
 assert.match(room, /nada foi debitado/, 'ninguém recebeu = sem débito');
 assert.match(guardSrc, /shares.*reduce.*!== total|reduce\(\(a, b\) => a \+ b, 0\) !== total/, 'shares que não somam caem no wire');
 
-// 4) PeerJS identidade + nome oficial + chat nuvem
-assert.match(voice, /uidFromRoomPeerId/, 'peerId convidado com sufixo validado');
-assert.match(voice, /randomEventId\(\)\.replace/, 'sufixo aleatório por sessão');
-assert.match(voice, /identidade do dono desta sala não confere/, 'host forjado recusado');
+// 4) Identidade da voz + nome oficial (PeerJS aposentado: identidade
+// vem do token assinado, não de peerId autodeclarado)
+assert.ok(!voice.includes('uidFromRoomPeerId'), 'sem peerId forjável');
+assert.match(lk, /sender\.identity/, 'remetente é a identidade do token');
 assert.equal(isOfficialName('Fallou Oficial'), true);
 assert.equal(safeDisplayName('Fallou Oficial', '10000001'), 'Usuário');
 assert.equal(safeDisplayName('Fallou Oficial', '1'), 'Fallou Oficial');

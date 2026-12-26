@@ -11,7 +11,7 @@ const dm = read('src/components/Mensagem.tsx');
 const momento = read('src/components/Momento.tsx');
 const player = read('src/components/CinemaPlayer.tsx');
 const pk = read('src/lib/pkCinema.ts');
-const voice = read('src/lib/voice.ts');
+const voice = read('src/lib/voice-sdk/seats.ts'); // convite de cadeira: SeatStore (PeerJS aposentado)
 
 // ---- B4/B5: quem está no palco fora da grade continua audível ----
 // Simulação da seleção: Cinema mostra 1-4; dono(0), UID1 e 5+ fora.
@@ -70,8 +70,8 @@ assert.match(room, /key: now \+ Math\.random\(\)/, 'chave única por cena');
 assert.match(room, /!room\.isPrivate && !room\.hasPassword/, 'balão não anuncia sala privada/com senha (S3)');
 
 // ---- B12: convite de cadeira de admin/UID 1 responde certo ----
-assert.match(voice, /case 'seat-invite-reply': \{[\s\S]*?if \(!this\.iCanModerate \|\| fromId !== msg\.peerId\) break;/, 'resposta vale para dono/admin/UID 1 que convidou');
-assert.match(voice, /this\.broadcast\(\{ type: 'seat-invite-reply'/, 'resposta broadcast para moderadores');
+assert.match(voice, /msg\.type === 'seat-invite-accepted'[\s\S]*?if \(!msg\.senderUid \|\| msg\.senderUid !== msg\.uid\) return;/, 'aceite só do próprio convidado (identidade do token)');
+assert.match(voice, /senderHasKnownAuthority/, 'sinal com poder exige autoridade conhecida');
 
 // ---- V35 cliente: PK/Cinema autoridade = remetente ----
 assert.match(pk, /export function pkStateFromSender/, 'pk amarrado ao remetente');

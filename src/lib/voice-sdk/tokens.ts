@@ -1,7 +1,14 @@
 import { getSupabase } from '../supabase';
-import { fetchWithTimeout } from '../withTimeout';
+import { fetchWithTimeout, withTimeout } from '../withTimeout';
 import type { Profile } from '../types';
 import { loadAccessories } from '../social';
+import { KEYS, store } from '../store';
+import {
+  VOICE_REPAIRABLE_CODES,
+  identityPreflight,
+  voiceReasonForCode,
+  type VoiceTokenReason,
+} from '../voiceIdentity';
 
 /**
  * Token do LiveKit — o app nunca gera token no navegador.
@@ -9,7 +16,8 @@ import { loadAccessories } from '../social';
  * POST /api/livekit-token (função serverless, Fase 0) valida a sessão e a
  * sala e assina o JWT com o segredo que só existe no painel da Vercel.
  * A resposta traz o token E a URL do servidor — o app não precisa da
- * variável VITE_LIVEKIT_URL. Sem token válido, o SDK cai para o PeerJS.
+ * variável VITE_LIVEKIT_URL. Sem token válido, não há voz: o SDK
+ * mostra a causa ou reconecta — não existe caminho sem token.
  */
 
 export interface LiveKitToken {
@@ -21,20 +29,16 @@ export interface LiveKitToken {
   canPublish?: boolean;
 }
 
-export type TokenFailureReason =
-  | 'not-configured'
-  | 'invalid'
-  | 'unauthorized'
-  | 'blocked'
-  | 'incomplete'
-  | 'password-required'
-  | 'network'
-  | 'error';
+export type TokenFailureReason = VoiceTokenReason;
 
 export interface TokenResult {
   ok: boolean;
   token?: LiveKitToken;
   reason?: TokenFailureReason;
+  /** Código estável do servidor (room_not_found, uid_mismatch…). */
+  code?: string;
+  /** Motivo já escrito pelo servidor, quando houver. */
+  detail?: string;
 }
 
 interface TokenCacheEntry {
@@ -47,44 +51,117 @@ const cache = new Map<string, TokenCacheEntry>();
 function endpoint(): string {
   // Mesmo origem em produção; em dev, o Vite faz proxy de /api? Não —
   // o endpoint só existe na Vercel. Em dev local sem Vercel, o fetch
-  // falha e o SDK cai para o PeerJS (comportamento esperado).
+  // falha e a voz mostra erro/reconecta (sem caminho alternativo).
   return '/api/livekit-token';
 }
 
-async function supabaseAccessToken(): Promise<string | undefined> {
+interface SessionInfo {
+  accessToken?: string;
+  email?: string;
+}
+
+/**
+ * Sessão Supabase atual, com UMA tentativa de refresh quando ela
+ * falta ou já venceu: token vencido no aparelho era um caminho
+ * para "sessão expirou" sem a sessão ter morrido de verdade.
+ */
+async function currentSession(refreshOnce: boolean): Promise<SessionInfo> {
+  const sb = getSupabase();
+  if (!sb) return {};
   try {
-    const sb = getSupabase();
-    if (!sb) return undefined;
     let { data } = await sb.auth.getSession();
-    // Sessão vencida/ausente ganha UMA tentativa de refresh antes
-    // de mandar token morto (mesmo padrão do vínculo em auth.ts):
-    // sem isso o servidor recusava session_invalid e a tela
-    // mandava relogar sem necessidade.
-    if (!data.session || (data.session.expires_at ?? 0) * 1000 <= Date.now() + 30_000) {
+    const expiresAt = data.session?.expires_at ?? 0;
+    if (
+      refreshOnce &&
+      (!data.session || expiresAt * 1000 <= Date.now() + 30_000)
+    ) {
       const refreshed = await sb.auth.refreshSession().catch(() => null);
       if (refreshed?.data.session) data = refreshed.data;
     }
-    return data.session?.access_token ?? undefined;
+    return {
+      accessToken: data.session?.access_token ?? undefined,
+      email: data.session?.user?.email?.trim().toLowerCase() || undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
 /**
- * Busca um token (com cache: reutiliza enquanto faltar mais de 5 min
- * para vencer). Devolve ok:false com o motivo quando não conseguiu —
- * nunca lança exceção.
+ * Preflight de identidade ao entrar na sala: sessão de outro
+ * e-mail para SEM vincular (nunca mistura contas); mesmo e-mail
+ * chama link_my_auth_id AGUARDADO antes do token. Falha do link
+ * não bloqueia sozinha: o servidor também repara com prova
+ * forte no requireActor — quem decide é o código do token.
  */
-export async function fetchLiveKitToken(roomCode: string, profile: Profile): Promise<TokenResult> {
-  const cacheKey = `${roomCode}:${profile.uid}`;
-  const cached = cache.get(cacheKey);
-  // Cache curto (máx. 10 min, V09): reentrar/reconectar depois disso
-  // pede token novo e o servidor reconfere senha, bloqueio e ban —
-  // token velho não atravessa troca de senha/expulsão por ~55 min.
-  const cacheTtlMs = Math.min(Math.max(0, cached?.token.expiresIn ?? 0) - 300, 600) * 1000;
-  if (cached && cacheTtlMs > 0 && Date.now() - cached.fetchedAt < cacheTtlMs) {
-    return { ok: true, token: cached.token };
+async function repairLinkBeforeToken(
+  profile: Profile,
+): Promise<{ blocked?: TokenResult; session: SessionInfo }> {
+  // F4: reparo com teto curto — Supabase pendurado não pendura a voz
+  // sem erro nem reconexão. Estourou, segue para o token (o servidor
+  // também repara/confere e responde a causa honesta).
+  const session = await withTimeout(currentSession(true), 3000).catch(
+    () => null,
+  );
+  // R1 (fiscal 24/12): timeout da PRIMEIRA sessão (vencida + refresh
+  // lento em rede ruim) é falha transitória, não "sem sessão":
+  // seguir sem accessToken fazia o servidor responder 401
+  // session_required terminal e a voz morria pedindo Google em vez
+  // de reconectar. 'network' entra no backoff e tenta de novo.
+  // (O timeout do RPC abaixo seguir para o token está certo: a
+  // sessão vai junto e o servidor repara/confere.)
+  if (session === null) {
+    return {
+      session: {},
+      blocked: { ok: false, reason: 'network', code: 'session_timeout' },
+    };
   }
+  if (!getSupabase()) return { session };
+  // E-mail da conta local (perfil pode vir sem e-mail em conta
+  // antiga): é ele que confere com a sessão antes de vincular.
+  const accountEmail =
+    profile.email ||
+    store
+      .getJson<{ uid: string; email?: string }[]>(KEYS.accounts, [])
+      .find((a) => a.uid === profile.uid)?.email;
+  const preflight = identityPreflight({
+    uid: profile.uid,
+    accountEmail,
+    sessionEmail: session.email,
+  });
+  if (preflight.kind === 'no-session') {
+    return {
+      session,
+      blocked: { ok: false, reason: 'session-required', code: 'session_required' },
+    };
+  }
+  if (preflight.kind === 'email-mismatch') {
+    return {
+      session,
+      blocked: { ok: false, reason: 'email-mismatch', code: 'email_mismatch' },
+    };
+  }
+  try {
+    const sb = getSupabase();
+    if (sb) {
+      await withTimeout(
+        Promise.resolve(sb.rpc('link_my_auth_id', { p_uid: Number(profile.uid) })),
+        3000,
+      );
+    }
+  } catch { /* timeout/falha: servidor repara/confere no token */ }
+  return {
+    session: await withTimeout(currentSession(false), 3000).catch(
+      () => session,
+    ),
+  };
+}
+
+async function requestToken(
+  roomCode: string,
+  profile: Profile,
+  accessToken: string | undefined,
+): Promise<TokenResult> {
   let res: Response;
   try {
     res = await fetchWithTimeout(endpoint(), {
@@ -99,7 +176,7 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
         // Moldura de avatar vestida (loja, migração 015) — vai nos
         // metadados do token para os outros participantes verem na sala.
         frame: loadAccessories().equipped['frame'] ?? undefined,
-        accessToken: await supabaseAccessToken(),
+        accessToken,
       }),
     }, 10000);
   } catch {
@@ -111,69 +188,79 @@ export async function fetchLiveKitToken(roomCode: string, profile: Profile): Pro
   } catch {
     return { ok: false, reason: 'error' };
   }
-  const d = data as { ok?: boolean; token?: string; url?: string; room?: string; expiresIn?: number; canPublish?: boolean; reason?: string; code?: string; terminal?: boolean };
-  if (!d.ok || !d.token || !d.url) {
-    const reason = d.reason ?? 'error';
-    // Servidor novo responde código estável (api/livekit-token):
-    // mapear pelo código, não pelo texto — texto mudou e a recusa
-    // terminal virava falha transitória com aviso na tela.
-    const code = d.code ?? '';
-    if (code === 'livekit_not_configured' || reason === 'livekit não configurado no servidor') return { ok: false, reason: 'not-configured' };
-    // Servidor sem chave de serviço: autorização nem aconteceu —
-    // terminal, nunca PeerJS pulando senha/ban (validador 2026-12-17).
-    if (code === 'server_not_configured') { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
-    if (code === 'password_required') { cache.delete(cacheKey); return { ok: false, reason: 'password-required' }; }
-    if (['room_blacklisted','blocked_by_owner','room_banned','private_room','banned'].includes(code)) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
-    if (code.startsWith('session_') || code === 'uid_mismatch') return { ok: false, reason: 'unauthorized' };
-    // Vínculo auth_id/e-mail (api/_server requireActor): relogin é
-    // o caminho, então cai no texto de sessão — antes caía em
-    // 'blocked' pelo terminal:true e o texto culpava a sessão do
-    // mesmo jeito, sem distinguir nada.
-    if (code === 'profile_not_linked' || code === 'email_mismatch') return { ok: false, reason: 'unauthorized' };
-    if (code === 'registration_incomplete') { cache.delete(cacheKey); return { ok: false, reason: 'incomplete' }; }
-    // Erro de leitura no servidor: terminal (nunca PeerJS pulando
-    // senha/ban), mas NÃO é sessão expirada nem sala inexistente.
-    if (code === 'lookup_failed') { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
-    if (code === 'room_invalid' || code === 'room_not_found') return { ok: false, reason: 'invalid' };
-    if (res.status === 401) return { ok: false, reason: 'unauthorized' };
-    if (res.status === 404) return { ok: false, reason: 'invalid' };
-    if (d.terminal === true) { cache.delete(cacheKey); return { ok: false, reason: 'blocked' }; }
-    if (reason === 'código da sala ou UID inválido') return { ok: false, reason: 'invalid' };
-    if (
-      reason === 'sessão inválida' ||
-      reason === 'sessão não corresponde a este usuário' ||
-      reason === 'UID de administrador exige sessão do Google' ||
-      reason === 'não consegui verificar a sessão'
-    ) {
-      return { ok: false, reason: 'unauthorized' };
-    }
-    if (reason === 'usuário bloqueado nesta sala' || reason === 'conta suspensa') {
-      cache.delete(cacheKey);
-      return { ok: false, reason: 'blocked' };
-    }
-    // Recusa de senha é TERMINAL (V27): nunca vira erro transitório
-    // nem fallback PeerJS — sala com senha sem passe não abre voz.
-    if (reason === 'sala protegida por senha' || (res.status === 403 && /senha/.test(reason))) {
-      cache.delete(cacheKey);
-      return { ok: false, reason: 'password-required' };
-    }
-    // Qualquer outro 403 também é recusa do servidor, não falha
-    // transitória: cair para PeerJS furaria a decisão dele.
-    if (res.status === 403) {
-      cache.delete(cacheKey);
-      return { ok: false, reason: 'blocked' };
-    }
-    return { ok: false, reason: 'error' };
-  }
-  const token: LiveKitToken = {
-    token: d.token,
-    url: d.url,
-    room: d.room ?? `fallou-${roomCode}`,
-    expiresIn: d.expiresIn ?? 3600,
-    canPublish: d.canPublish === true,
+  const d = data as {
+    ok?: boolean; token?: string; url?: string; room?: string;
+    expiresIn?: number; canPublish?: boolean; reason?: string;
+    code?: string; terminal?: boolean;
   };
-  cache.set(cacheKey, { token, fetchedAt: Date.now() });
-  return { ok: true, token };
+  if (!d.ok || !d.token || !d.url) {
+    // Código estável do servidor manda no motivo — sala
+    // inexistente, sessão, vínculo e bloqueio NÃO colapsam mais
+    // na mesma frase (relato Gabriel, 2026-12-18).
+    const code = d.code ?? '';
+    const reason = voiceReasonForCode(code, res.status, d.terminal === true);
+    return { ok: false, reason, code: code || undefined, detail: d.reason };
+  }
+  return {
+    ok: true,
+    token: {
+      token: d.token,
+      url: d.url,
+      room: d.room ?? `fallou-${roomCode}`,
+      expiresIn: d.expiresIn ?? 3600,
+      canPublish: d.canPublish === true,
+    },
+  };
+}
+
+/**
+ * Busca um token (com cache: reutiliza enquanto faltar mais de 5 min
+ * para vencer). Devolve ok:false com o motivo quando não conseguiu —
+ * nunca lança exceção. Recusa reparável de vínculo ganha UMA
+ * tentativa de reparo (refresh + link aguardado) e UM retry;
+ * recusa terminal (senha/ban/bloqueio/sala inexistente) nunca
+ * vira caminho alternativo sem identidade.
+ */
+export async function fetchLiveKitToken(roomCode: string, profile: Profile): Promise<TokenResult> {
+  const cacheKey = `${roomCode}:${profile.uid}`;
+  const cached = cache.get(cacheKey);
+  // Cache curto (máx. 10 min, V09): reentrar/reconectar depois disso
+  // pede token novo e o servidor reconfere senha, bloqueio e ban —
+  // token velho não atravessa troca de senha/expulsão por ~55 min.
+  const cacheTtlMs = Math.min(Math.max(0, cached?.token.expiresIn ?? 0) - 300, 600) * 1000;
+  if (cached && cacheTtlMs > 0 && Date.now() - cached.fetchedAt < cacheTtlMs) {
+    return { ok: true, token: cached.token };
+  }
+  const preflight = await repairLinkBeforeToken(profile);
+  if (preflight.blocked) {
+    cache.delete(cacheKey);
+    return preflight.blocked;
+  }
+  let result = await requestToken(
+    roomCode, profile, preflight.session.accessToken,
+  );
+  if (
+    !result.ok &&
+    result.code &&
+    VOICE_REPAIRABLE_CODES.has(result.code)
+  ) {
+    const repaired = await repairLinkBeforeToken(profile);
+    if (!repaired.blocked) {
+      result = await requestToken(
+        roomCode, profile, repaired.session.accessToken,
+      );
+    } else if (repaired.blocked.reason !== 'session-required') {
+      result = repaired.blocked;
+    }
+  }
+  if (!result.ok || !result.token) {
+    if (result.reason !== 'network' && result.reason !== 'error') {
+      cache.delete(cacheKey);
+    }
+    return result;
+  }
+  cache.set(cacheKey, { token: result.token, fetchedAt: Date.now() });
+  return result;
 }
 
 /**
@@ -199,7 +286,7 @@ export async function requestStagePermission(
         roomCode,
         uid: profile.uid,
         action: grant ? 'stage-grant' : 'stage-revoke',
-        accessToken: await supabaseAccessToken(),
+        accessToken: (await currentSession(false)).accessToken,
       }),
     }, 4000);
     const d = (await res.json().catch(() => null)) as { ok?: boolean } | null;
