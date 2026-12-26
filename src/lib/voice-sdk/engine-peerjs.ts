@@ -21,12 +21,25 @@ export class PeerJSEngine implements MediaEngine {
   private cb: MediaEngineCallbacks;
   private profile: Profile;
   private lastSnap: RoomSnapshot | null = null;
+  private officialRoom = false;
   setAdminUids(uids: string[], known = true): void {
-    // UID 1 nunca entra como admin da sala (ele está acima da sala).
-    this.engine.setAdminUids(uids.filter((u) => u !== '1'), known);
+    // UID 1 nunca entra como admin da sala (ele está acima da sala);
+    // na oficial UID 1–3 são donos, nunca admin nomeado.
+    // Oficial não tem admin nomeado: lista sempre vazia.
+    this.engine.setAdminUids(this.officialRoom ? [] : uids.filter(
+      (u) => u !== '1',
+    ), known);
   }
   setForceMuted(on: boolean): void { this.engine.setForceMuted(on); }
-  setHostUid(uid: string): void { this.engine.setHostUid(uid); }
+  setRevokedUids(uids: string[]): void { this.engine.setRevokedUids(uids); }
+  setOfficialRoom(on: boolean): void {
+    this.officialRoom = on;
+    this.engine.setOfficialRoom(on);
+  }
+  setHostUid(uid: string): void {
+    if (this.officialRoom) return;
+    this.engine.setHostUid(uid);
+  }
 
   constructor(roomCode: string, profile: Profile, isHost: boolean, cb: MediaEngineCallbacks, hostUid?: string) {
     this.cb = cb;

@@ -20,6 +20,7 @@ import { forgetAvatarHistory, migrateCoinsToGold, migrateLegacyMyRooms, saveProf
 import { remapLocalUid } from './lib/uidAdoption';
 import { fetchRoomByCode, fetchRoomFreshForEntry, fetchRoomOrEntryStub, syncProfile } from './lib/roomsApi';
 import { OFFICIAL_UID, acknowledgePhotoRemoval, fetchRecentUidPromotions, getBanStatusResult, getPhotoRemovalStatus, getRoomEntryInfo, isBlockedByCloud, isPhotoRemovalActive, photoRemovalAcknowledged, subscribeDirectMessages, syncEquippedLook, syncGoldXp, type BanInfo } from './lib/db';
+import { canEnterClosedOfficialRoom, isOfficialRoom, isOfficialRoomOpen, isOfficialRoomOwner } from './lib/officialRooms';
 import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
 import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
@@ -716,7 +717,7 @@ function AppInner() {
     } catch {
       // segue mesmo assim
     }
-    void fetchRoomOrEntryStub(code).then((room) => {
+    void fetchRoomOrEntryStub(code, profile.uid).then((room) => {
       if (!room) {
         toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
@@ -1009,7 +1010,9 @@ function AppInner() {
     // inclusive): isHost de quem chamou OU hostUid batendo. Dono e
     // UID 1 nunca caem na tela do PIN da sala.
     const iAmHost = isHost || room.hostUid === profile.uid;
-    if (iAmHost || profile.uid === '1' || !room.dbId && iAmHost) {
+    const officialOwnerEntry = isOfficialRoom(room)
+      && canEnterClosedOfficialRoom(profile.uid, profile.panelRevokedAt);
+    if (iAmHost || profile.uid === '1' || officialOwnerEntry || !room.dbId && iAmHost) {
       // Dono/UID 1 também conferem a sala fresca (2026-12-18):
       // pular esta etapa era o caminho da sala fantasma só-local
       // abrir a tela e só quebrar no token de voz.
@@ -1058,7 +1061,11 @@ function AppInner() {
         // é esse dbId que liga membros/heartbeat/chat/cadeiras.
         // Sem dbId em sala privada não entra em stub quebrado:
         // erro honesto e toque de novo.
-        const fresh = await fetchRoomByCode(room.code).catch(() => null);
+        const fresh = await fetchRoomByCode(room.code, profile.uid).catch(() => null);
+        if (!fresh && isOfficialRoom(room) && !canEnterClosedOfficialRoom(profile.uid, profile.panelRevokedAt)) {
+          toast.warning('Esta sala oficial está fechada agora.');
+          return;
+        }
         const target = fresh && fresh.code === entry.code
           ? { ...fresh, name: entry.name ?? fresh.name,
               hostUid: entry.hostUid ?? fresh.hostUid,
@@ -1075,7 +1082,7 @@ function AppInner() {
       }
       // check-fresh: pública sem PIN (ou ponte ausente) — sala
       // fresca da busca; sem confirmação não entra (fail-closed).
-      const fresh = await fetchRoomByCode(room.code).catch(() => null);
+      const fresh = await fetchRoomByCode(room.code, profile.uid).catch(() => null);
       if (!fresh) {
         if (room.hasPassword && !passwordOk) {
           setPasswordRoom({ room: gateRoomForDisplay(room, profile.uid), isHost: false });
@@ -1107,7 +1114,18 @@ function AppInner() {
     return () => window.removeEventListener('fallou:join-room', onJoinRequest);
   }, []);
 
-  const joinRoomGate = (room: RoomInfo, isHost: boolean, passwordOk = false) => {
+  const joinRoomGate = (roomIn: RoomInfo, isHostIn: boolean, passwordOk = false) => {
+    if (!(isOfficialRoom(roomIn) && isOfficialRoomOwner(profile?.uid) && !(profile?.panelRevokedAt && profile?.uid !== '1')) && isOfficialRoom(roomIn) && !isOfficialRoomOpen(roomIn)) {
+      toast.warning('Esta sala oficial está fechada agora.');
+      return;
+    }
+    // Oficial entra sempre na forma da plataforma (pública, sem
+    // senha, 15 cadeiras, sem hostUid) e ninguém é "host" dela:
+    // UID 1–3 são donos na operação, o dono no banco é a plataforma.
+    const room = isOfficialRoom(roomIn)
+      ? { ...roomIn, isPrivate: false, hasPassword: false, seatCount: 15, hostUid: undefined, hostName: 'Fallou Oficial' }
+      : roomIn;
+    const isHost = isOfficialRoom(roomIn) ? false : isHostIn;
     // Banimento só da sala (074): sala suspensa não abre para ninguém,
     // nem o dono — mas o usuário dono continua normal no resto do app.
     // UID 1 entra para fiscalizar.
@@ -1150,7 +1168,7 @@ function AppInner() {
     // nem abre a sala; expulsão recente também espera o prazo. A lista
     // local veio da retransmissão do dono/admin; UID 1 e o dono da
     // própria sala nunca são barrados.
-    if (!isHost && !isAppOwner(profile?.uid) && profile) {
+    if (!isHost && !isAppOwner(profile?.uid) && !(isOfficialRoom(room) && isOfficialRoomOwner(profile?.uid)) && profile) {
       try {
         const raw = localStorage.getItem(`fallou.roomBlacklist.${room.code}`);
         const list = raw ? (JSON.parse(raw) as { uid: string; name: string; until: number }[]) : [];
@@ -1159,7 +1177,7 @@ function AppInner() {
         // retransmitido pelo dono/admin decide na hora.
         const listAt = Number(localStorage.getItem(`fallou.roomBlacklistAt.${room.code}`));
         const listFresh = listAt > 0 && Date.now() - listAt < 30 * 60_000;
-        if (listFresh && Array.isArray(list) && isBlacklisted(list, profile.uid)) {
+        if (listFresh && Array.isArray(list) && isBlacklisted(list, profile.uid, Date.now(), isOfficialRoom(room))) {
           toast.warning('Você está banido desta sala.');
           return;
         }
@@ -1211,7 +1229,7 @@ function AppInner() {
     if (!inv) return;
     setRoomInvites((cur) => cur.slice(1));
     void respondRoomInvite(inv.id, true);
-    void fetchRoomOrEntryStub(inv.roomCode).then((room) => {
+    void fetchRoomOrEntryStub(inv.roomCode, profile?.uid).then((room) => {
       if (!room) {
         toast.error('Sala do convite não encontrada. Confira o código e tente de novo.');
         return;
@@ -1231,7 +1249,7 @@ function AppInner() {
       toast.info('Você já está nesta sala.');
       return;
     }
-    void fetchRoomByCode(roomCode).then((room) => {
+    void fetchRoomByCode(roomCode, profile?.uid).then((room) => {
       if (!room) {
         toast.error('Sala do presente não encontrada.');
         return;

@@ -41,22 +41,104 @@ export interface RoomAuthority {
    * estado que ainda não chegou — convite não é recusado por isso.
    */
   adminsKnown?: boolean;
+  /** Sala oficial da plataforma (101): UID 1–3 agem como donos
+   *  (cadeira 0, estado/configuração e moderação); staff UID 4–50
+   *  modera só quem não é dono. UID 1 intocável e UID 2/3 não agem
+   *  um no outro. */
+  official?: boolean;
+  /**
+   * UIDs com painel retirado (panel_revoked_at) CONHECIDOS neste
+   * aparelho (perfil próprio ou remetente buscado na nuvem). Na
+   * sala oficial, revogado não modera, não configura e o estado
+   * dele não vale. UID 1 nunca é revogado. Sem dado conhecido,
+   * a lista vem vazia/ausente — o servidor continua autoridade.
+   */
+  revokedUids?: readonly string[];
 }
 
 function uidOf(uid: string | number | undefined | null): string {
   return uid === undefined || uid === null ? '' : String(uid);
 }
 
-/** Dono da sala, admin nomeado ou UID 1 podem moderar a sala. */
+/**
+ * UID canônico: só dígitos, sem zero à esquerda, sem sinal/espaço/
+ * notação. '01', '+1', ' 1', '1e0' e '0x1' NÃO são o UID 1 — sem
+ * isto, Number(actor) promovia autodeclaração torta a staff/dono.
+ */
+export function canonicalRoomUid(
+  uid: string | number | undefined | null,
+): string {
+  const s = uidOf(uid);
+  return /^[1-9]\d*$/.test(s) ? s : '';
+}
+
+/** Staff da plataforma UID 4–50 (modera na oficial, não configura). */
+export function isOfficialStaffUid(uid: string | number | undefined | null): boolean {
+  const s = canonicalRoomUid(uid);
+  if (!s) return false;
+  const n = Number(s);
+  return n >= 4 && n <= 50;
+}
+
+export function isOfficialOwnerUid(uid: string | number | undefined | null): boolean {
+  const s = uidOf(uid);
+  return /^[1-3]$/.test(s);
+}
+
+/** Painel retirado conhecido p/ este UID (UID 1 nunca). */
+export function isRevokedUid(
+  uid: string | number | undefined | null,
+  auth: RoomAuthority,
+): boolean {
+  const actor = canonicalRoomUid(uid);
+  if (!actor || isAppOwner(actor)) return false;
+  return (auth.revokedUids ?? []).some((u) => canonicalRoomUid(u) === actor);
+}
+
+/**
+ * Dono da sala, admin nomeado ou UID 1 podem moderar a sala.
+ * Na OFICIAL não existe admin nomeado: só donos UID 1–3 e staff
+ * UID 4–50 (adminUids é ignorado), e revogado conhecido não pode.
+ */
 export function canModerateRoom(
   actorUid: string | number | undefined | null,
   auth: RoomAuthority,
 ): boolean {
-  const actor = uidOf(actorUid);
+  const actor = canonicalRoomUid(actorUid);
   if (!actor) return false;
   if (isAppOwner(actor)) return true;
-  if (auth.hostUid && actor === String(auth.hostUid)) return true;
-  return auth.adminUids.includes(actor);
+  if (auth.official) {
+    if (isRevokedUid(actor, auth)) return false;
+    const n = Number(actor);
+    return n >= 1 && n <= 50;
+  }
+  if (auth.hostUid && actor === canonicalRoomUid(auth.hostUid)) return true;
+  return auth.adminUids.some((u) => canonicalRoomUid(u) === actor);
+}
+
+/**
+ * Hierarquia única da staff na sala oficial (alvo):
+ * UID 1 modera qualquer um (menos si/UID 1); UID 2/3 moderam
+ * staff/comum, nunca um ao outro nem o UID 1; UID 4–10 moderam
+ * alvo UID >= 11 (staff menor e comum); UID 11–50 só alvo comum
+ * (UID > 50). Revogado conhecido não modera ninguém.
+ */
+export function canOfficialModerateTarget(
+  actorUid: string | number | undefined | null,
+  targetUid: string | number | undefined | null,
+  auth: RoomAuthority,
+): boolean {
+  const actor = canonicalRoomUid(actorUid);
+  const target = canonicalRoomUid(targetUid);
+  if (!actor || !target || actor === target || isAppOwner(target)) return false;
+  if (isRevokedUid(actor, auth)) return false;
+  const a = Number(actor);
+  const t = Number(target);
+  if (a === 1) return true;
+  if (a === 2 || a === 3) return t >= 4;
+  if (a >= 4 && a <= 10) return t >= 11;
+  if (a >= 11 && a <= 50) return t > 50;
+  return false;
 }
 
 /**
@@ -72,11 +154,12 @@ export function canModerateTarget(
   targetUid: string | number | undefined | null,
   auth: RoomAuthority,
 ): boolean {
-  const actor = uidOf(actorUid);
-  const target = uidOf(targetUid);
+  const actor = canonicalRoomUid(actorUid);
+  const target = canonicalRoomUid(targetUid);
   if (!actor || !target || actor === target) return false;
   if (isAppOwner(target)) return false;
-  if (auth.hostUid && target === String(auth.hostUid) && !isAppOwner(actor)) return false;
+  if (auth.official) return canOfficialModerateTarget(actor, target, auth);
+  if (auth.hostUid && target === canonicalRoomUid(auth.hostUid) && !isAppOwner(actor)) return false;
   return canModerateRoom(actor, auth);
 }
 
@@ -86,10 +169,17 @@ export function isProtectedTarget(
   targetUid: string | number | undefined | null,
   auth: RoomAuthority,
 ): boolean {
-  const target = uidOf(targetUid);
+  const target = canonicalRoomUid(targetUid);
   if (isAppOwner(target)) return true;
+  if (auth.official) {
+    // Dono/staff é protegido contra quem está abaixo na hierarquia
+    // (UID 2/3 entre si, staff menor contra maior, revogado).
+    const t = Number(target);
+    return t >= 1 && t <= 50 && canonicalRoomUid(actorUid) !== target
+      && !canOfficialModerateTarget(actorUid, target, auth);
+  }
   return Boolean(
-    auth.hostUid && target === String(auth.hostUid) && !isAppOwner(actorUid),
+    auth.hostUid && target === canonicalRoomUid(auth.hostUid) && !isAppOwner(actorUid),
   );
 }
 
@@ -103,11 +193,29 @@ export function canInviteToSeat(
   seat: number | null | undefined,
   auth: RoomAuthority,
 ): boolean {
-  const actor = uidOf(actorUid);
+  const actor = canonicalRoomUid(actorUid);
   if (!canModerateRoom(actor, auth)) return false;
   if (seat === 0) {
-    return isAppOwner(actor) || Boolean(auth.hostUid && actor === String(auth.hostUid));
+    if (auth.official) return isOfficialOwnerUid(actor);
+    return isAppOwner(actor) || Boolean(auth.hostUid && actor === canonicalRoomUid(auth.hostUid));
   }
+  return true;
+}
+
+/**
+ * Convite para ESTA pessoa nesta cadeira: na sala oficial, a
+ * cadeira do dono (0) só é oferecida a UID 1–3, e só por UID 1–3.
+ * Staff/comum nunca é alvo da cadeira 0 oficial, mesmo convidado
+ * por um dono — e staff nunca convida ninguém para ela.
+ */
+export function canInviteTargetToSeat(
+  actorUid: string | number | undefined | null,
+  targetUid: string | number | undefined | null,
+  seat: number | null | undefined,
+  auth: RoomAuthority,
+): boolean {
+  if (!canInviteToSeat(actorUid, seat, auth)) return false;
+  if (auth.official && seat === 0) return isOfficialOwnerUid(targetUid);
   return true;
 }
 
@@ -124,10 +232,18 @@ export function inviteAuthorityOk(
   inviterUid: string | number | undefined | null,
   seat: number | null | undefined,
   auth: RoomAuthority,
+  targetUid?: string | number | null,
 ): boolean {
-  const inviter = uidOf(inviterUid);
+  const inviter = canonicalRoomUid(inviterUid);
   if (!inviter) return false;
-  if (seat === 0) return canInviteToSeat(inviter, 0, auth);
+  if (seat === 0) {
+    // Aceite da cadeira 0 oficial: quem convida E quem aceita são
+    // UID 1–3. Sem alvo conhecido, vale a regra do convidador;
+    // com alvo comum/staff, o convite não senta ninguém no 0.
+    if (auth.official && targetUid !== undefined && targetUid !== null
+      && !isOfficialOwnerUid(targetUid)) return false;
+    return canInviteToSeat(inviter, 0, auth);
+  }
   if (canModerateRoom(inviter, auth)) return true;
   // Dono conhecido e convidador fora de dono/admin/UID 1: sem poder,
   // mesmo que a lista de admins ainda não tenha chegado (admin de
@@ -174,15 +290,52 @@ export const ROOM_STATE_ADMIN_ONLY = [
  * estado forjado por comum (ou por admin no que é só do dono) é
  * descartado, nunca aplicado.
  */
+/**
+ * Na sala oficial, configuração/diversão da sala é só dos donos
+ * UID 1–3: staff UID 4–50 NÃO manda só-convidados,
+ * cadeado, Cinema/YouTube, PK nem roleta. Staff só modera:
+ * mute/desmute, lista negra e desbanir.
+ */
+export const ROOM_STATE_OFFICIAL_OWNER_ONLY = [
+  'youtube',
+  'cinema',
+  'cinema-state',
+  'pk-state',
+  'stage-mode',
+  'locked-seats',
+  'wheel',
+] as const;
+
+export const ROOM_STATE_OFFICIAL_MODERATION = [
+  'room-blacklist',
+  'room-unban',
+  'room-mute',
+  'room-mutes',
+] as const;
+
 export function isRoomStateSenderAuthorized(
   kind: string,
   senderUid: string | number | undefined | null,
   auth: RoomAuthority,
 ): boolean {
-  const sender = uidOf(senderUid);
+  const sender = canonicalRoomUid(senderUid);
   if (!sender) return false;
+  // Oficial: admin nomeado não existe — 'room-admins' não promete
+  // admin nenhum e não vale de ninguém (nem de dono).
+  if (auth.official && kind === 'room-admins') return false;
+  // Estado de staff/dono revogado conhecido não vale na oficial.
+  if (auth.official && isRevokedUid(sender, auth)
+    && ((ROOM_STATE_HOST_ONLY as readonly string[]).includes(kind)
+      || (ROOM_STATE_ADMIN_ONLY as readonly string[]).includes(kind))) {
+    return false;
+  }
   if ((ROOM_STATE_HOST_ONLY as readonly string[]).includes(kind)) {
-    return isAppOwner(sender) || Boolean(auth.hostUid && sender === String(auth.hostUid));
+    if (auth.official) return isOfficialOwnerUid(sender);
+    return isAppOwner(sender) || Boolean(auth.hostUid && sender === canonicalRoomUid(auth.hostUid));
+  }
+  if (auth.official
+    && (ROOM_STATE_OFFICIAL_OWNER_ONLY as readonly string[]).includes(kind)) {
+    return isOfficialOwnerUid(sender);
   }
   if ((ROOM_STATE_ADMIN_ONLY as readonly string[]).includes(kind)) {
     return canModerateRoom(sender, auth);
@@ -202,10 +355,12 @@ export interface BlacklistEntry {
 export function activeBlacklist(
   list: readonly BlacklistEntry[],
   now = Date.now(),
+  official = false,
 ): BlacklistEntry[] {
   const byUid = new Map<string, BlacklistEntry>();
   for (const b of list) {
     if (!b || typeof b.uid !== 'string' || isAppOwner(b.uid)) continue;
+    if (official && isOfficialOwnerUid(b.uid)) continue;
     if (typeof b.until !== 'number' || b.until <= now) continue;
     const cur = byUid.get(b.uid);
     if (!cur || b.until > cur.until) byUid.set(b.uid, b);
@@ -217,8 +372,10 @@ export function isBlacklisted(
   list: readonly BlacklistEntry[],
   uid: string | number | undefined | null,
   now = Date.now(),
+  official = false,
 ): boolean {
   if (isAppOwner(uid)) return false;
+  if (official && isOfficialOwnerUid(uid)) return false;
   const target = uidOf(uid);
   return list.some((b) => b.uid === target && b.until > now);
 }
@@ -234,9 +391,10 @@ export function mergeBlacklist(
   incoming: readonly BlacklistEntry[],
   fromHostOrOwner: boolean,
   now = Date.now(),
+  official = false,
 ): BlacklistEntry[] {
-  if (fromHostOrOwner) return activeBlacklist(incoming, now);
-  return activeBlacklist([...current, ...incoming], now);
+  if (fromHostOrOwner) return activeBlacklist(incoming, now, official);
+  return activeBlacklist([...current, ...incoming], now, official);
 }
 
 /* ---------------- mutados da sala ---------------- */
@@ -246,10 +404,12 @@ export function applyRoomMute(
   current: readonly string[],
   uid: string,
   muted: boolean,
+  official = false,
 ): string[] {
-  if (isAppOwner(uid)) return current.filter((u) => !isAppOwner(u));
+  const protectedUid = (u: string) => isAppOwner(u) || (official && isOfficialOwnerUid(u));
+  if (protectedUid(uid)) return current.filter((u) => !protectedUid(u));
   return muted
-    ? [...new Set([...current, uid])].filter((u) => !isAppOwner(u))
+    ? [...new Set([...current, uid])].filter((u) => !protectedUid(u))
     : current.filter((u) => u !== uid);
 }
 
@@ -263,10 +423,12 @@ export function mergeMutedUids(
   current: readonly string[],
   incoming: readonly string[],
   fromHostOrOwner: boolean,
+  official = false,
 ): string[] {
-  const clean = incoming.filter((u) => typeof u === 'string' && !isAppOwner(u));
+  const protectedUid = (u: string) => isAppOwner(u) || (official && isOfficialOwnerUid(u));
+  const clean = incoming.filter((u) => typeof u === 'string' && !protectedUid(u));
   if (fromHostOrOwner) return [...new Set(clean)].slice(0, 100);
-  return [...new Set([...current, ...clean])].filter((u) => !isAppOwner(u)).slice(0, 100);
+  return [...new Set([...current, ...clean])].filter((u) => !protectedUid(u)).slice(0, 100);
 }
 
 /* ---------------- corrida de cadeira ---------------- */
@@ -283,9 +445,19 @@ export function seatRaceLoser(
   uidB: string,
   seat: number,
   hostUid?: string | null,
+  official = false,
 ): string {
   if (isAppOwner(uidA)) return uidB;
   if (isAppOwner(uidB)) return uidA;
+  if (official && seat === 0) {
+    if (isOfficialOwnerUid(uidA) && !isOfficialOwnerUid(uidB)) return uidB;
+    if (isOfficialOwnerUid(uidB) && !isOfficialOwnerUid(uidA)) return uidA;
+    // Dois donos na cadeira 0: fica o menor UID (determinístico
+    // nos dois aparelhos); o outro vai para outra cadeira livre.
+    if (isOfficialOwnerUid(uidA) && isOfficialOwnerUid(uidB)) {
+      return Number(uidA) > Number(uidB) ? uidA : uidB;
+    }
+  }
   if (seat === 0 && hostUid) {
     if (uidA === String(hostUid)) return uidB;
     if (uidB === String(hostUid)) return uidA;

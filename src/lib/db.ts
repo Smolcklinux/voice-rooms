@@ -23,6 +23,13 @@ import { KEYS, store } from './store';
 import { getSupabase, isSupabaseConfigured, uniqueChannelTopic } from './supabase';
 import { MAX_WALLET_BALANCE } from './economy';
 import { captureDbError } from './errorMonitoring/monitor';
+import {
+  blockedByClosedOfficialRoom,
+  isOfficialRoom,
+  officialKindFromServerRow,
+  visibleRooms as visibleOfficialRooms,
+  withOfficialDescription,
+} from './officialRooms';
 import { COUNTRIES, ageFromBirthDate } from './personality';
 import {
   callServerRpc,
@@ -701,6 +708,15 @@ interface DbRoomRow {
   member_count?: number | null;
   owner_name?: string | null;
   can_enter?: boolean | null;
+  /** Sala oficial da plataforma (101): kind do servidor. */
+  official_kind?: string | null;
+  is_official?: boolean | null;
+  official_is_open?: boolean | null;
+  official_slug?: string | null;
+  seat_theme?: string | null;
+  /** Descrição oficial (official_rooms.description) quando a
+   * linha vem de RPC que a devolve: é o anúncio oficial. */
+  description?: string | null;
 }
 
 interface DbProfileRow {
@@ -810,25 +826,34 @@ function themeColor(topic: string): string {
 
 function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): RoomInfo {
   const topic = cleanText(row.theme, 30, 'Bate-papo');
+  // Oficial só com prova do servidor (kind ou dono plataforma 0);
+  // código 101 de usuário continua sala comum dele.
+  const officialKind = officialKindFromServerRow(row);
   return {
     code: cleanText(row.code, 6).toUpperCase(),
     name: cleanText(row.title, 60, 'Sala'),
     topic,
     color: themeColor(topic),
-    isPrivate: !row.is_public,
-    hasPassword: row.has_password === true,
-    seatCount: [4, 8, 12, 15].includes(row.seat_count ?? 0) ? (row.seat_count as number) : undefined,
+    isPrivate: officialKind ? false : !row.is_public,
+    hasPassword: officialKind ? false : row.has_password === true,
+    seatCount: officialKind ? 15 : [4, 8, 12, 15].includes(row.seat_count ?? 0) ? (row.seat_count as number) : undefined,
+    // Só-convidados é configuração dos donos UID 1–3 também na
+    // oficial: o valor do servidor vale (não força aberta).
     stageInviteOnly: typeof row.stage_invite_only === 'boolean' ? row.stage_invite_only : undefined,
     canEnter: typeof row.can_enter === 'boolean' ? row.can_enter : undefined,
-    hostName: cleanText(hostName, 20, 'Host'),
-    hostUid: String(row.owner_uid),
+    hostName: officialKind ? 'Fallou Oficial' : cleanText(hostName, 20, 'Host'),
+    hostUid: officialKind ? undefined : String(row.owner_uid),
     createdAt: Date.parse(row.created_at) || Date.now(),
     participants: Math.min(10000, Math.max(0, Math.floor(participants) || 0)),
     language: langCode(row.language),
     vibe: ['Descontraída', 'Romântica', 'Festa', 'Calma'].includes(row.vibe) ? row.vibe : 'Descontraída',
     dbId: row.id,
     legacyCode: row.legacy_code ? cleanText(row.legacy_code, 6).toUpperCase() : undefined,
-    roomBannedUntil: row.banned_until ?? null,
+    roomBannedUntil: officialKind ? null : row.banned_until ?? null,
+    officialKind,
+    officialIsOpen: officialKind ? row.official_is_open === true : undefined,
+    officialSlug: officialKind ? cleanText(row.official_slug, 60) || undefined : undefined,
+    seatTheme: cleanText(row.seat_theme, 30) || undefined,
     roomBanReason: row.ban_reason ? cleanText(row.ban_reason, 160) : null,
     // Só os três valores conhecidos viajam; o frescor quem julga é
     // lib/festaGames.ts (sinal velho não vira "rolando").
@@ -839,7 +864,11 @@ function toRoomInfo(row: DbRoomRow, hostName: string, participants: number): Roo
     liveActivityAt: row.live_activity_at ? Date.parse(row.live_activity_at) || undefined : undefined,
     coverUrl: safeRoomCoverUrl(row.cover_url),
     welcomeMessage: row.welcome_message ? cleanText(row.welcome_message, 200) : undefined,
-    announcement: row.announcement ? cleanText(row.announcement, 100) : undefined,
+    // Anúncio oficial usa description; rooms.announcement é só
+    // espelho/reserva quando a description não veio na linha.
+    announcement: officialKind && typeof row.description === 'string'
+      ? cleanText(row.description, 500) || undefined
+      : row.announcement ? cleanText(row.announcement, officialKind ? 500 : 100) : undefined,
   };
 }
 
@@ -987,27 +1016,94 @@ async function publicRoomExtras(ids: string[]): Promise<Map<string, DbRoomRow>> 
   const sb = getSupabase();
   const map = new Map<string, DbRoomRow>();
   if (!sb || ids.length === 0) return map;
+  // Escada por era do schema real: pré-101 não há seat_count/
+  // announcement/official_*; live_activity nunca existiu neste
+  // fingerprint (a 101 não a cria) — um degrau só com ela
+  // derrubava TODOS os extras, inclusive o selo oficial que
+  // esconde a fechada. Cada degrau tira só a coluna que falta.
+  const RUNGS = [
+    'id,announcement,legacy_code,banned_until,ban_reason,live_activity,live_activity_at,seat_count,is_official,official_kind,official_is_open',
+    'id,announcement,legacy_code,banned_until,ban_reason,seat_count,is_official,official_kind,official_is_open',
+    'id,announcement,is_official,official_kind,official_is_open',
+    'id,is_official,official_kind,official_is_open',
+    'id,announcement,legacy_code,banned_until,ban_reason',
+    'id,announcement',
+    'id',
+  ];
   try {
-    let res = await sb
-      .from('rooms')
-      .select('id,announcement,legacy_code,banned_until,ban_reason,live_activity,live_activity_at')
-      .in('id', ids);
-    if (res.error) {
-      // Coluna de migração ainda não aplicada: tenta o básico.
-      res = (await sb.from('rooms').select('id,announcement').in('id', ids)) as typeof res;
+    for (const cols of RUNGS) {
+      const res = await sb.from('rooms').select(cols).in('id', ids);
+      if (!res.error) {
+        for (const row of (res.data ?? []) as unknown as DbRoomRow[]) {
+          map.set(row.id, row);
+        }
+        return map;
+      }
     }
-    for (const row of (res.data ?? []) as DbRoomRow[]) map.set(row.id, row);
   } catch {
     // sem extras
   }
   return map;
 }
 
+/**
+ * Description oficial (fonte do anúncio) por código, via
+ * official_rooms_list — só quando há oficial na lista/busca.
+ * A lista pública só traz oficial ABERTA; fechada de dono
+ * UID 1–3 mantém rooms.announcement até o live_state da sala.
+ * Falha/101 pendente: mapa vazio, sem inventar texto.
+ */
+async function officialDescriptions(
+  rooms: readonly RoomInfo[],
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const sb = getSupabase();
+  if (!sb || !rooms.some((r) => isOfficialRoom(r))) return out;
+  try {
+    const { data, error } = await sb.rpc('official_rooms_list');
+    if (error || !Array.isArray(data)) return out;
+    for (const row of data as { code?: unknown; description?: unknown }[]) {
+      if (typeof row.code === 'string' && typeof row.description === 'string') {
+        out.set(row.code.toUpperCase(), row.description);
+      }
+    }
+  } catch {
+    // sem description: vale rooms.announcement
+  }
+  return out;
+}
+
+async function withOfficialDescriptions(
+  rooms: RoomInfo[],
+): Promise<RoomInfo[]> {
+  const descriptions = await officialDescriptions(rooms);
+  if (descriptions.size === 0) return rooms;
+  return rooms.map((r) => withOfficialDescription(r, descriptions.get(r.code)));
+}
+
 function mergeRoomExtras(info: RoomInfo, extra: DbRoomRow | undefined): RoomInfo {
   if (!extra) return info;
+  // Selo oficial dos extras manda quando a linha da RPC veio sem
+  // ele: é o que esconde a oficial fechada mesmo via RPC antiga.
+  const extraKind = officialKindFromServerRow({
+    code: info.code,
+    owner_uid: info.officialKind || info.hostUid === '0' ? 0 : undefined,
+    official_kind: extra.official_kind,
+    is_official: extra.is_official,
+  });
+  const officialKind = info.officialKind ?? extraKind;
   return {
     ...info,
-    announcement: extra.announcement ? cleanText(extra.announcement, 100) : info.announcement,
+    officialKind,
+    officialIsOpen: officialKind
+      ? (typeof extra.official_is_open === 'boolean'
+        ? extra.official_is_open
+        : info.officialIsOpen === true)
+      : undefined,
+    seatCount: officialKind ? 15 : info.seatCount,
+    announcement: officialKind && typeof extra.description === 'string'
+      ? cleanText(extra.description, 500) || undefined
+      : extra.announcement ? cleanText(extra.announcement, officialKind ? 500 : 100) : info.announcement,
     legacyCode: extra.legacy_code ? cleanText(extra.legacy_code, 6).toUpperCase() : info.legacyCode,
     roomBannedUntil: extra.banned_until ?? info.roomBannedUntil,
     roomBanReason: extra.ban_reason ? cleanText(extra.ban_reason, 160) : info.roomBanReason,
@@ -1041,7 +1137,11 @@ export async function listRooms(): Promise<RoomInfo[] | null> {
     if (rpc.status === 'ok') {
       const rows = Array.isArray(rpc.data) ? rpc.data : [];
       const extras = await publicRoomExtras(rows.map((r) => r.id));
-      return rows.map((r) => mergeRoomExtras(rpcRoomToInfo(r), extras.get(r.id)));
+      // Oficial fechada some da lista mesmo se a RPC/select a
+      // devolver (Festa/Planeta/Momentos consomem daqui).
+      return withOfficialDescriptions(visibleOfficialRooms(
+        rows.map((r) => mergeRoomExtras(rpcRoomToInfo(r), extras.get(r.id))),
+      ));
     }
     if (rpc.status === 'refused') {
       logDbError('lista de salas recusada pelo servidor', rpc.error);
@@ -1059,9 +1159,11 @@ export async function listRooms(): Promise<RoomInfo[] | null> {
       rows.map((r) => r.id),
       rows.map((r) => r.owner_uid),
     );
-    return rows.map((r) =>
+    // Select direto pré/pós-101: select('*') traz o que existe;
+    // fechada some aqui, não só na tela.
+    return withOfficialDescriptions(visibleOfficialRooms(rows.map((r) =>
       toRoomInfo(r, names.get(r.owner_uid) ?? 'Host', counts.get(r.id) ?? 0),
-    );
+    )));
   } catch {
     return null;
   }
@@ -1164,17 +1266,31 @@ export type RoomByCodeResult =
  * aí o chamador decide (o portão de entrada continua
  * fail-closed sem sala fresca).
  */
-export async function getRoomByCodeDetailed(code: string): Promise<RoomByCodeResult> {
+export async function getRoomByCodeDetailed(
+  code: string,
+  viewerUid?: string,
+): Promise<RoomByCodeResult> {
   const sb = getSupabase();
   if (!sb) return { status: 'unavailable' };
   const wanted = code.trim().toUpperCase();
+  // Oficial fechada: comum/staff nem por código (not-found
+  // definitivo, sem ressuscitar por fallback); UID 1–3 inspeciona.
+  // Sem viewer declarado vale a sessão deste aparelho.
+  const viewer = viewerUid ?? sessionActorUid() ?? undefined;
+  const gate = async (room: RoomInfo): Promise<RoomByCodeResult> => {
+    if (blockedByClosedOfficialRoom(room, viewer)) {
+      return { status: 'not-found' };
+    }
+    const [withDescription] = await withOfficialDescriptions([room]);
+    return { status: 'found', room: withDescription };
+  };
   try {
     const rpc = await callServerRpc<DbRoomRow[]>('room_get_by_code', { p_code: wanted });
     if (rpc.status === 'ok') {
       const row = Array.isArray(rpc.data) ? rpc.data[0] : undefined;
       if (!row) return { status: 'not-found' };
       const extras = await publicRoomExtras([row.id]);
-      return { status: 'found', room: mergeRoomExtras(rpcRoomToInfo(row), extras.get(row.id)) };
+      return gate(mergeRoomExtras(rpcRoomToInfo(row), extras.get(row.id)));
     }
     if (rpc.status === 'refused') {
       logDbError('busca de sala por código recusada pelo servidor', rpc.error);
@@ -1195,18 +1311,20 @@ export async function getRoomByCodeDetailed(code: string): Promise<RoomByCodeRes
     if (!data) return { status: 'not-found' };
     const row = data as DbRoomRow;
     const { names, counts } = await hostNamesAndCounts([row.id], [row.owner_uid]);
-    return {
-      status: 'found',
-      room: toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0),
-    };
+    return gate(
+      toRoomInfo(row, names.get(row.owner_uid) ?? 'Host', counts.get(row.id) ?? 0),
+    );
   } catch {
     return { status: 'unavailable' };
   }
 }
 
 /** Busca uma sala pelo código de 6 letras. */
-export async function getRoomByCode(code: string): Promise<RoomInfo | null> {
-  const result = await getRoomByCodeDetailed(code);
+export async function getRoomByCode(
+  code: string,
+  viewerUid?: string,
+): Promise<RoomInfo | null> {
+  const result = await getRoomByCodeDetailed(code, viewerUid);
   return result.status === 'found' ? result.room : null;
 }
 
@@ -1416,12 +1534,23 @@ export async function deleteRoomByCode(code: string, uid: string): Promise<boole
     // Resetar sala apaga só as configurações: o ID fica vinculado ao
     // usuário para sempre (1 sala por usuário, mesmo código) e a
     // privacidade é MANTIDA — sala privada não vira pública no reset.
-    const { error } = await sb
-      .from('rooms')
-      .update({ title: 'Minha sala', theme: null, cover_url: null, welcome_message: null, announcement: null })
-      .eq('code', code.trim().toUpperCase())
-      .eq('owner_uid', Number(uid));
-    return !error;
+    // Pré-101 não há announcement: sem escada o reset inteiro
+    // falhava por uma coluna que ainda não existe.
+    const bodies: Record<string, unknown>[] = [
+      { title: 'Minha sala', theme: null, cover_url: null, welcome_message: null, announcement: null },
+      { title: 'Minha sala', theme: null, cover_url: null, welcome_message: null },
+      { title: 'Minha sala', theme: null, cover_url: null },
+    ];
+    for (const body of bodies) {
+      const { error } = await sb
+        .from('rooms')
+        .update(body)
+        .eq('code', code.trim().toUpperCase())
+        .eq('owner_uid', Number(uid));
+      if (!error) return true;
+      if (!columnMissing(error)) return false;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -1636,28 +1765,46 @@ export async function updateRoomDetailed(
         .eq('code', targetCode)
         .eq('owner_uid', Number(uid))
         .select('code, cover_url');
-    let { data, error } = await run(payload);
-    if (error && /welcome_message|announcement/i.test(error.message ?? '')) {
-      // Colunas novas (013/076): sem elas, salva o resto sem falhar tudo.
-      const { welcome_message: _omit, announcement: _omit2, ...legacy } = payload;
-      ({ data, error } = await run(legacy));
+    // Escada pré-101: announcement só nasce na 101 e
+    // welcome_message pode faltar sozinha — tira só a coluna
+    // que o erro nomeia, sem perder a outra em silêncio.
+    const { welcome_message: _w, announcement: _a, ...base } = payload;
+    const variants: Record<string, unknown>[] = [
+      payload,
+      { ...base, welcome_message: payload.welcome_message },
+      { ...base, announcement: payload.announcement },
+      base,
+    ];
+    let data: { code: string; cover_url: string | null }[] | null = null;
+    let error: { message?: string; code?: string } | null = null;
+    // (tipos largos p/ escada de variantes abaixo)
+    for (const body of variants) {
+      const res = await run(body);
+      data = res.data as { code: string; cover_url: string | null }[] | null;
+      error = res.error as { message?: string; code?: string } | null;
+      if (!error || !columnMissing(error)) break;
     }
     if (error) return { ok: false, error: detail(error) };
     if (!data || data.length === 0) {
       // Nenhuma sala do dono na nuvem: cria agora com o que ele editou,
       // em vez de falhar para sempre numa sala só-local.
-      const ins = await sb.from('rooms').insert({
-        owner_uid: Number(uid),
-        code: targetCode,
-        title: payload.title,
-        theme: payload.theme,
-        language: payload.language,
-        vibe: payload.vibe,
-        is_public: payload.is_public,
-        cover_url: payload.cover_url,
-        welcome_message: payload.welcome_message,
-        announcement: payload.announcement,
-      }).select('code, cover_url');
+      // Mesma escada do update: insert pré-101 sem announcement.
+      let ins: {
+        data: { code: string; cover_url: string | null }[] | null;
+        error: { message?: string; code?: string } | null;
+      } = { data: null, error: null };
+      for (const body of variants) {
+        const res = await sb.from('rooms').insert({
+          owner_uid: Number(uid),
+          code: targetCode,
+          ...body,
+        }).select('code, cover_url');
+        ins = {
+          data: res.data as { code: string; cover_url: string | null }[] | null,
+          error: res.error as { message?: string; code?: string } | null,
+        };
+        if (!ins.error || !columnMissing(ins.error)) break;
+      }
       if (ins.error || !ins.data?.length) {
         return { ok: false, error: `sala não encontrada na nuvem e não consegui criá-la: ${detail(ins.error)}` };
       }
@@ -1844,7 +1991,10 @@ export async function joinRoom(
           markRpcPresent('room_join');
           return;
         }
-        if (rpcMissing(rpc.error)) {
+        if (rpcMissing(rpc.error) || columnMissing(rpc.error)) {
+          // Ausente (fingerprint real) ou quebrada por coluna que
+          // não existe neste schema: presença direta de hoje,
+          // entrada comum e oficial não quebram por isso.
           markRpcMissing('room_join');
         } else if (!isUnverifiedSessionError(rpc.error)) {
           markRpcPresent('room_join');
@@ -3284,6 +3434,8 @@ export interface OwnCloudProfile {
   termsAcceptedAt?: number;
   termsVersion?: string;
   createdAt?: number;
+  /** Painel retirado (panel_revoked_at) do próprio perfil, epoch ms. */
+  panelRevokedAt?: number;
 }
 
 export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile | null> {
@@ -3309,7 +3461,7 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       const full = await sb
         .from('profiles')
         .select(
-          'uid,display_name,avatar_color,avatar_url,provider,gender,age,birth_date,country,hide_age,bio,pet_id,interests,language,vibe,cover_photos,tags,equipped_frame,equipped_bubble,xp,terms_accepted_at,terms_version',
+          'uid,display_name,avatar_color,avatar_url,provider,gender,age,birth_date,country,hide_age,bio,pet_id,interests,language,vibe,cover_photos,tags,equipped_frame,equipped_bubble,xp,terms_accepted_at,terms_version,panel_revoked_at',
         )
         .eq('email', norm)
         .maybeSingle();
@@ -3362,6 +3514,9 @@ export async function getOwnCloudProfile(email: string): Promise<OwnCloudProfile
       termsAcceptedAt: row.terms_accepted_at ? Date.parse(row.terms_accepted_at as string) || undefined : undefined,
       termsVersion: str(row.terms_version),
       createdAt: row.created_at ? Date.parse(row.created_at as string) || undefined : undefined,
+      panelRevokedAt: row.panel_revoked_at
+        ? Date.parse(row.panel_revoked_at as string) || undefined
+        : undefined,
     };
   } catch {
     return null;
@@ -5426,14 +5581,27 @@ export async function getProfilesOnCloud(uids: string[]): Promise<Map<string, Cl
     // Em lotes: lista grande de conhecidos não pode truncar no
     // PostgREST e virar "ausência" falsa de gente real (a
     // conferência anti-fantasma do Planeta usa este mapa).
+    // panel_revoked_at junto (101): quem recebe estado de staff na
+    // sala oficial precisa saber se o remetente foi revogado;
+    // servidor sem a coluna cai para a consulta antiga.
     const out = new Map<string, CloudContact>();
+    let withRevoked = true;
     for (let i = 0; i < ids.length; i += 500) {
-      const { data, error } = await sb
+      let res: { data: unknown; error: unknown } = await sb
         .from('profiles')
-        .select('uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
+        .select(withRevoked
+          ? 'uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble,panel_revoked_at'
+          : 'uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
         .in('uid', ids.slice(i, i + 500));
-      if (error || !data) return null;
-      for (const r of data as DbProfileRow[]) out.set(String(r.uid), toCloudContact(r));
+      if (res.error && withRevoked && columnMissing(res.error)) {
+        withRevoked = false;
+        res = await sb
+          .from('profiles')
+          .select('uid,display_name,avatar_color,avatar_url,cover_photos,photo_removed_at,is_admin,equipped_frame,equipped_bubble')
+          .in('uid', ids.slice(i, i + 500));
+      }
+      if (res.error || !res.data) return null;
+      for (const r of res.data as DbProfileRow[]) out.set(String(r.uid), toCloudContact(r));
     }
     return out;
   } catch {
@@ -5460,7 +5628,7 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
   if (!sb) return null;
   try {
     const since = new Date(Date.now() - PLANET_ONLINE_WINDOW_MS).toISOString();
-    const [profilesRes, membersRes, roomsRes] = await Promise.all([
+    const [profilesRes, membersRes, roomsResInitial] = await Promise.all([
       runProfileQuery<DbProfileRow[]>((variant) =>
         variant.lastSeenColumn === 'last_seen_at'
           ? sb.from('profiles').select(variant.columns)
@@ -5473,8 +5641,24 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
               .limit(100),
       ),
       sb.from('room_members').select('room_id,uid,joined_at').limit(500),
-      sb.from('rooms').select('id,code,title,theme,owner_uid,is_public').eq('is_public', true).limit(100),
+      // official_kind/is_open: presença em oficial FECHADA não é
+      // revelada no Planeta (nem nome/código). Pré-101 sem as
+      // colunas cai para a consulta antiga logo abaixo.
+      sb.from('rooms').select('id,code,title,theme,owner_uid,is_public,is_official,official_kind,official_is_open').eq('is_public', true).limit(100),
     ]);
+    let roomsRes = roomsResInitial;
+    if (roomsRes.error && columnMissing(roomsRes.error)) {
+      // Degrau sem is_official (kind/is_open bastam p/ esconder
+      // a fechada) antes do legado pré-101 sem selo nenhum.
+      roomsRes = await sb.from('rooms')
+        .select('id,code,title,theme,owner_uid,is_public,official_kind,official_is_open')
+        .eq('is_public', true).limit(100) as typeof roomsRes;
+    }
+    if (roomsRes.error && columnMissing(roomsRes.error)) {
+      roomsRes = await sb.from('rooms')
+        .select('id,code,title,theme,owner_uid,is_public')
+        .eq('is_public', true).limit(100) as typeof roomsRes;
+    }
     if (profilesRes.error) return null;
     const now = Date.now();
     const contacts = ((profilesRes.data ?? []) as DbProfileRow[]).map(toCloudContact);
@@ -5489,8 +5673,17 @@ export async function listOnlineUsers(): Promise<GlobeUser[] | null> {
     // Quem está em sala pública ganha o atalho da sala no globo;
     // sala privada nunca é revelada aqui.
     if (!membersRes.error && !roomsRes.error) {
-      const rooms = (roomsRes.data ?? []) as { id: string; code: string; title: string; theme: string }[];
-      const roomById = new Map(rooms.map((r) => [r.id, r]));
+      const rooms = (roomsRes.data ?? []) as {
+        id: string; code: string; title: string; theme: string;
+        owner_uid?: number | string | null;
+        is_official?: boolean | null;
+        official_kind?: string | null; official_is_open?: boolean | null;
+      }[];
+      // Oficial fechada (official_is_open !== true) não anexa
+      // presença: a pessoa segue online, sem sala revelada.
+      const roomById = new Map(rooms
+        .filter((r) => !officialKindFromServerRow(r) || r.official_is_open === true)
+        .map((r) => [r.id, r]));
       const members = (membersRes.data ?? []) as { room_id: string; uid: number; joined_at?: string | null }[];
       for (const m of members) {
         const room = roomById.get(m.room_id);
@@ -6158,7 +6351,7 @@ async function listMomentCommentsMap(
   try {
     const { data, error } = await sb
       .from('moment_comments')
-      .select('id,post_id,uid,display_name,body,created_at')
+      .select('*')
       .in('post_id', postIds)
       .order('created_at', { ascending: true })
       .limit(1000);

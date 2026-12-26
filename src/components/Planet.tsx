@@ -4,6 +4,7 @@ import type { Profile, RoomInfo } from '../lib/types';
 import { fetchRoomByCode } from '../lib/roomsApi';
 import { fetchRoomPage } from '../lib/roomListApi';
 import { readRoomListCache, writeRoomListCache } from '../lib/roomListPerf';
+import { isOfficialRoom, isOfficialRoomOpen } from '../lib/officialRooms';
 import { RoomCardSkeleton } from './RoomCardSkeleton';
 import { getProfilesOnCloud, listOnlineUsers, listRecentProfiles } from '../lib/db';
 import {
@@ -524,7 +525,12 @@ export default function Planet({
 
 
   /** Salas públicas abertas (matchmaking nunca entra em sala privada nem em sala de quem eu bloqueei). */
-  const publicRooms = rooms.filter((r) => !r.isPrivate && !blockedUids.has(r.hostUid ?? ''));
+  // Oficial fechada não aparece no Planeta (popular/matchmaking/
+  // palco): só aberta entra na lista normal, como na Festa.
+  const publicRooms = rooms.filter(
+    (r) => !r.isPrivate && !blockedUids.has(r.hostUid ?? '')
+      && (!isOfficialRoom(r) || isOfficialRoomOpen(r)),
+  );
   // Matchmaking só manda para sala pública com gente agora — nunca para
   // sala privada, vazia ou antiga sem ninguém.
   const liveRooms = publicRooms.filter((r) => (r.participants ?? 0) > 0);
@@ -613,8 +619,8 @@ export default function Planet({
     }
     // Confere na hora: a sala pode ter fechado/ficado privada/esvaziado
     // desde que a lista carregou.
-    const fresh = await fetchRoomByCode(pick.code).catch(() => null);
-    if (!fresh || fresh.isPrivate || (fresh.participants ?? 0) === 0) {
+    const fresh = await fetchRoomByCode(pick.code, profile.uid).catch(() => null);
+    if (!fresh || fresh.isPrivate || (isOfficialRoom(fresh) && !isOfficialRoomOpen(fresh)) || (fresh.participants ?? 0) === 0) {
       setNotice('Essa sala acabou de fechar ou esvaziar. Toque de novo para achar outra com gente.');
       setRooms((cur) => cur.filter((r) => r.code !== pick.code));
       window.setTimeout(() => noticeRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);

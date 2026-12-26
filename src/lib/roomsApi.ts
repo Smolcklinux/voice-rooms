@@ -3,6 +3,13 @@ import { KEYS, store } from './store';
 import { loadMyRoom, saveMyRoom } from './profile';
 import * as db from './db';
 import { applyExtras, saveRoomExtras, type RoomExtras } from './roomExtras';
+import {
+  OFFICIAL_SEAT_COUNT,
+  blockedByClosedOfficialRoom,
+  canEnterClosedOfficialRoom,
+  isClosedOfficialRoom,
+  visibleRooms as filterVisibleRooms,
+} from './officialRooms';
 import { getSupabase } from './supabase';
 import { fetchWithTimeout, withTimeout } from './withTimeout';
 import { entryInfoRoom } from './roomPassword';
@@ -34,11 +41,31 @@ async function authedApiFetch(path: string): Promise<Response | null> {
 
 /** Salas antigas sem idioma/vibe ganham os valores padrão. */
 export function normalizeRoom(r: RoomInfo): RoomInfo {
-  return applyExtras({
+  const base = applyExtras({
     ...r,
     language: r.language ?? 'pt-BR',
     vibe: r.vibe ?? 'Descontraída',
   });
+  // Oficial normalizada em qualquer fonte (banco/API/local):
+  // pública, sem senha, 15 cadeiras, sem host de usuário.
+  if (!base.officialKind) return base;
+  return {
+    ...base,
+    isPrivate: false,
+    hasPassword: false,
+    seatCount: OFFICIAL_SEAT_COUNT,
+    hostUid: undefined,
+    hostName: 'Fallou Oficial',
+  };
+}
+
+/**
+ * Lista visível da Festa: sala comum SEMPRE permanece; oficial só
+ * quando aberta pelo comando (fechada some, não é fixada).
+ * Helper puro exportado p/ teste de comportamento do fetchRooms.
+ */
+export function visibleRooms(rooms: RoomInfo[]): RoomInfo[] {
+  return filterVisibleRooms(rooms.map(normalizeRoom));
 }
 
 function localRooms(): RoomInfo[] {
@@ -84,7 +111,7 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
       // na lista mas não existe no banco e entrar dá "não encontrada"
       // (teste real 2026-12-17, sala Admin). Só a MINHA sala local
       // (aguardando reparo para a nuvem) continua visível.
-      return [...online, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))].sort(
+      return visibleRooms([...online, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))]).sort(
         (a, b) => b.createdAt - a.createdAt,
       );
     }
@@ -96,18 +123,21 @@ export async function fetchRooms(): Promise<RoomInfo[]> {
     const data = (await res.json()) as { rooms: RoomInfo[] };
     const apiRooms = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom);
     const seen = new Set(apiRooms.map((r) => r.code));
-    return [...apiRooms, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))].sort(
+    return visibleRooms([...apiRooms, ...visibleLocalRooms(local).filter((r) => !seen.has(r.code))]).sort(
       (a, b) => b.createdAt - a.createdAt,
     );
   } catch {
-    return [...visibleLocalRooms(local)].sort((a, b) => b.createdAt - a.createdAt);
+    return visibleRooms(visibleLocalRooms(local)).sort((a, b) => b.createdAt - a.createdAt);
   }
 }
 
 /** Busca uma sala pelo código (no Supabase quando configurado). */
-export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
+export async function fetchRoomByCode(
+  code: string,
+  viewerUid?: string,
+): Promise<RoomInfo | null> {
   if (db.isSupabaseConfigured()) {
-    const result = await db.getRoomByCodeDetailed(code);
+    const result = await db.getRoomByCodeDetailed(code, viewerUid);
     if (result.status === 'found') return result.room;
     // not-found da RPC (063/064) é definitivo — sala privada
     // alheia ou código inexistente. Cair para API/lista local
@@ -123,13 +153,15 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
     if (res?.ok) {
       const data = (await res.json()) as { rooms: RoomInfo[] };
       const hit = (Array.isArray(data.rooms) ? data.rooms : []).map(normalizeRoom)[0];
-      if (hit) return hit;
+      if (hit && !blockedByClosedOfficialRoom(hit, viewerUid)) return hit;
+      if (hit) return null;
     }
   } catch {
     // segue para a lista local
   }
   const all = await fetchRooms();
-  return all.find((r) => r.code.toUpperCase() === wanted) ?? null;
+  const local = all.find((r) => r.code.toUpperCase() === wanted) ?? null;
+  return local && !blockedByClosedOfficialRoom(local, viewerUid) ? local : null;
 }
 
 /**
@@ -139,11 +171,22 @@ export async function fetchRoomByCode(code: string): Promise<RoomInfo | null> {
  * completa com dbId (passe, seguidor/convite sem PIN; convite
  * não fura PIN). Sem entry_info, null como antes.
  */
-export async function fetchRoomOrEntryStub(code: string): Promise<RoomInfo | null> {
-  const found = await fetchRoomByCode(code).catch(() => null);
+export async function fetchRoomOrEntryStub(
+  code: string,
+  viewerUid?: string,
+): Promise<RoomInfo | null> {
+  const found = await fetchRoomByCode(code, viewerUid).catch(() => null);
   if (found) return found;
   const entry = await db.getRoomEntryInfo(code).catch(() => null);
   if (!entry) return null;
+  // Stub não ressuscita oficial fechada: código reservado com
+  // dono plataforma (0/sem dono) só volta p/ UID 1–3. Sala de
+  // usuário pré-101 com dono conhecido segue o caminho do PIN.
+  const reserved = ['101', '102', '103'].includes(entry.code.toUpperCase());
+  if (reserved && (entry.hostUid === '0' || entry.hostUid === null)
+      && !canEnterClosedOfficialRoom(viewerUid)) {
+    return null;
+  }
   return entryInfoRoom(entry);
 }
 
@@ -186,10 +229,21 @@ export async function fetchRoomFreshForEntry(
   profile: Profile,
 ): Promise<{ room: RoomInfo | null; error?: string }> {
   if (!db.isSupabaseConfigured()) return { room };
-  const result = await db.getRoomByCodeDetailed(room.code).catch(
+  const result = await db.getRoomByCodeDetailed(room.code, profile.uid).catch(
     () => ({ status: 'unavailable' as const }),
   );
-  if (result.status === 'found') return { room: result.room };
+  if (result.status === 'found') {
+    if (blockedByClosedOfficialRoom(result.room, profile.uid, profile.panelRevokedAt)) {
+      return { room: null, error: 'Esta sala oficial está fechada agora.' };
+    }
+    return { room: result.room };
+  }
+  // Fechada conhecida não cai p/ entry_info/reparo: comum barra
+  // aqui, dono UID 1–3 já voltou no found acima.
+  if (isClosedOfficialRoom(room)
+      && blockedByClosedOfficialRoom(room, profile.uid, profile.panelRevokedAt)) {
+    return { room: null, error: 'Esta sala oficial está fechada agora.' };
+  }
   // Ponte 093: autorizado, a porta mínima devolve a sala
   // completa (nome/dono/id) mesmo quando a leitura comum
   // esconde a privada. Sem id fresco nem id conhecido da mesma

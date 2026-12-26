@@ -15,6 +15,8 @@ import { Icon } from './icons';
 import PhotoEditorSheet from './PhotoEditorSheet';
 import { setRoomPassword } from '../lib/db';
 import { isValidRoomPin, isWeakRoomPin, sanitizeRoomPin } from '../lib/roomPassword';
+import { isOfficialRoomOwner, officialCatalog } from '../lib/officialRooms';
+import { listOfficialRoomsAdmin, updateOfficialRoomDescription } from '../lib/officialRoomsApi';
 
 interface RoomEditProps {
   room: RoomInfo;
@@ -50,6 +52,11 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
   const [pinDraft, setPinDraft] = useState('');
   const [pinBusy, setPinBusy] = useState(false);
   const [pinMessage, setPinMessage] = useState('');
+  const [officialDescriptionLoaded, setOfficialDescriptionLoaded] = useState(false);
+  // Versão da descrição carregada do servidor: salvar manda esta
+  // versão e o servidor recusa conflito sem sobrescrever outro dono.
+  const [officialDescriptionVersion, setOfficialDescriptionVersion] =
+    useState<number | null>(null);
   const cloudConfigured = isCloudinaryConfigured();
 
   const pickCover = async (f: File | null) => {
@@ -117,7 +124,85 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     );
   };
 
+  const official = Boolean(room.officialKind);
+
+  // Descrição oficial mora em official_rooms.description; o anúncio
+  // que veio na RoomInfo pode ser catálogo/rooms.announcement. Busca
+  // a fonte real antes de liberar salvar, p/ não sobrescrever com
+  // texto de catálogo sem o dono perceber.
+  useEffect(() => {
+    if (!room.officialKind || !isOfficialRoomOwner(profile.uid)) return;
+    let alive = true;
+    const slug = officialCatalog(room.officialKind).slug;
+    void listOfficialRoomsAdmin().then((res) => {
+      if (!alive) return;
+      const serverRoom = res.data?.find((r) => r.slug === slug);
+      if (res.error || !serverRoom) {
+        setSaveError(`Não consegui carregar a descrição oficial do servidor${res.error ? `: ${res.error}` : ''}. Nada foi alterado.`);
+        return;
+      }
+      setAnnouncement((serverRoom.description ?? '').slice(0, 500));
+      setOfficialDescriptionVersion(
+        (serverRoom as typeof serverRoom & {
+          description_version?: number;
+        }).description_version ?? null,
+      );
+      setOfficialDescriptionLoaded(true);
+    });
+    return () => { alive = false; };
+  }, [room.officialKind, profile.uid]);
+
+  const saveOfficial = async () => {
+    if (!room.officialKind || !isOfficialRoomOwner(profile.uid)) {
+      setSaveError('Só UID 1, 2 e 3, donos da sala oficial, configuram esta sala.');
+      return;
+    }
+    if (!officialDescriptionLoaded) {
+      setSaveError('A descrição oficial ainda não carregou do servidor. Aguarde e tente de novo; nada foi alterado.');
+      return;
+    }
+    // Limite oficial é 500 (descrição sincronizada em
+    // rooms.announcement); acima disso o servidor recusa, sem
+    // truncar em silêncio nem cair p/ o limite comum de 100.
+    if (announcement.trim().length > 500) {
+      setSaveError('Descrição oficial tem no máximo 500 caracteres. Nada foi alterado.');
+      return;
+    }
+    setSaving(true);
+    setSaveError('');
+    const res = await updateOfficialRoomDescription(
+      officialCatalog(room.officialKind).slug,
+      announcement.trim(),
+      officialDescriptionVersion,
+    );
+    setSaving(false);
+    if (res.error) {
+      if (/conflito/i.test(res.error)) {
+        // Outro dono salvou no meio: nada foi sobrescrito. Trava
+        // salvar com a versão velha; dono copia o rascunho, fecha
+        // e reabre p/ rever o texto atual antes de salvar de novo.
+        setOfficialDescriptionLoaded(false);
+        setSaveError(
+          `${res.error} Copie seu texto se quiser mantê-lo, feche e reabra esta tela para ver a descrição atual.`,
+        );
+        return;
+      }
+      setSaveError(`Não consegui salvar no servidor: ${res.error}`);
+      return;
+    }
+    // Rascunho vira o texto que o servidor gravou (trim/versão).
+    const savedText = res.data?.description ?? announcement.trim();
+    if (typeof res.data?.description_version === 'number') {
+      setOfficialDescriptionVersion(res.data.description_version);
+    }
+    setAnnouncement(savedText);
+    setSaved(true);
+    onSaved({ ...room, announcement: savedText });
+    window.setTimeout(onClose, 900);
+  };
+
   const save = async () => {
+    if (official) { await saveOfficial(); return; }
     // Não salva enquanto a foto da capa ainda está subindo: antes, salvar
     // nesse intervalo gravava a capa ANTIGA e mostrava "Salvo!" — a foto
     // nova aparecia na prévia mas nunca era persistida.
@@ -166,6 +251,29 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           </button>
         </div>
 
+        {official ? (
+          <>
+            <p className="mt-4 text-sm leading-relaxed text-mist">
+              Sala oficial: UID 1, 2 e 3 são os donos. Título, código, capa,
+              15 cadeiras e sala pública sem senha são fixos. Aqui você
+              configura a descrição/anúncio; horários e escala ficam no
+              painel, e abrir/fechar é pelo comando no chat oficial.
+            </p>
+            <label className="mt-4 flex items-center justify-between text-xs font-medium text-faint/70">
+              <span>Descrição / anúncio da sala oficial</span>
+              <span>{announcement.length}/500</span>
+            </label>
+            <textarea
+              value={announcement}
+              onChange={(e) => setAnnouncement(e.target.value.slice(0, 500))}
+              maxLength={500}
+              disabled={!officialDescriptionLoaded}
+              placeholder={officialDescriptionLoaded ? '' : 'Carregando descrição do servidor...'}
+              rows={5}
+              className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
+            />
+          </>
+        ) : (<>
         <label className="mt-4 block text-xs font-medium text-faint/70">Capa da sala</label>
         {(coverPreview || (coverUrl && coverUrl.startsWith('http'))) && (
           <img
@@ -371,9 +479,10 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           )}
         </div>
 
+        </>)}
         <button
           onClick={() => void save()}
-          disabled={saving || uploadingCover}
+          disabled={saving || uploadingCover || (official && !officialDescriptionLoaded)}
           className="mt-5 w-full rounded-xl bg-brand py-3 text-sm font-semibold text-paper disabled:opacity-50 active:scale-95"
         >
           {uploadingCover ? 'Enviando foto...' : saving ? 'Salvando...' : saved ? 'Salvo!' : 'Salvar'}
@@ -383,10 +492,12 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             {saveError}
           </p>
         )}
-        <p className="mt-2 text-center text-xs text-faint/50">
-          Título, tema, capa, template, boas-vindas e anúncio salvam na nuvem; etiquetas ficam neste aparelho. O anúncio passa a cada 1 minuto e quando um usuário novo chega. A foto da
-          capa vai para o Cloudinary e só a URL é guardada.
-        </p>
+        {!official && (
+          <p className="mt-2 text-center text-xs text-faint/50">
+            Título, tema, capa, template, boas-vindas e anúncio salvam na nuvem; etiquetas ficam neste aparelho. O anúncio passa a cada 1 minuto e quando um usuário novo chega. A foto da
+            capa vai para o Cloudinary e só a URL é guardada.
+          </p>
+        )}
       </div>
       {editingCover && (
         <PhotoEditorSheet file={editingCover} title="Enquadre a capa da sala" ratio={16 / 9} outputWidth={1200} outputHeight={675}

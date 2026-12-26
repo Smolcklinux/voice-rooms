@@ -86,9 +86,10 @@ import { safeImageUrl } from '../lib/wireGuard';
 import AdminFeedbackQueue from './AdminFeedbackQueue';
 import AdminWalletQuarantine from './AdminWalletQuarantine';
 import AdminShopFrames from './AdminShopFrames';
+import OfficialRoomsPanel from './OfficialRoomsPanel';
 import '../admin-panel.css';
 
-type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link';
+type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link' | 'official';
 type PanelView = 'today' | 'reports' | 'feedback' | 'send' | 'people' | 'shop' | 'log' | 'announce';
 type SearchMode = 'id' | 'name' | 'email' | 'recent';
 type SendKind = 'frame' | 'crystals';
@@ -200,12 +201,16 @@ const FULL_TABS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'panel', label: 'Tirar painel', icon: 'shield' },
   { id: 'room', label: 'Sala do usuário', icon: 'home' },
   { id: 'link', label: 'Vínculo', icon: 'shield' },
+  { id: 'official', label: 'Salas oficiais', icon: 'home' },
 ];
 
 /** Painel limitado da staff (UID 4–50): SÓ foto e momentos, nada além. */
 const LIMITED_TABS: { id: Section; label: string; icon: IconName }[] = [
   { id: 'photo', label: 'Remover foto', icon: 'image' },
   { id: 'moments', label: 'Remover momentos', icon: 'camera' },
+  // Atendimento do Suporte (ticket) é da staff 1–50; horário/escala
+  // continua só UID 1–3 e o servidor esconde caso do acusado.
+  { id: 'official', label: 'Suporte oficial', icon: 'chat' },
 ];
 
 /** Título e explicação de cada aba, no topo da seção (design 2026-12-13). */
@@ -218,6 +223,7 @@ const SECTION_META: Record<Section, { title: string; desc: string }> = {
   panel: { title: 'Tirar painel', desc: 'Controle o acesso dos ADMs ao painel /pn.' },
   room: { title: 'Sala do usuário', desc: 'ID numérico permanente da sala, banir só a sala e reset.' },
   link: { title: 'Vínculo da conta', desc: 'Identificar sessão, UID e e-mail e reparar sem deletar nem resetar.' },
+  official: { title: 'Salas oficiais', desc: 'Bem-vindo ao Fallou, Sala de Jogos e Suporte Fallou: horários (Brasília), escala UID 1–50 e tickets privados. Só abre por comando no chat oficial; horário é do atendimento.' },
 };
 
 /**
@@ -2825,7 +2831,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 ? 'Buscar, banir, foto, Momentos, ID, painel e sala — na pessoa escolhida.'
                 : 'Seu painel é só remoção de foto e de Momentos.'}
             </p>
-            {section !== 'banned' && searchCard}
+            {section !== 'banned' && section !== 'official' && searchCard}
             <div className="pn-tabs ux-snap-x mt-4 flex gap-2 overflow-x-auto">
               {tabs.map((s) => (
                 <button
@@ -2916,6 +2922,12 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     ? 'Suspender usuário'
                     : 'Banir permanentemente'}
             </button>
+          </div>
+        )}
+
+        {section === 'official' && (
+          <div className="pn-card pn-section">
+            <OfficialRoomsPanel meUid={me.uid} />
           </div>
         )}
 

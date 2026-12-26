@@ -57,8 +57,11 @@ assert.equal(kebabItemHint({ id: 'cinema', hint: 'YouTube' }), 'YouTube');
 assert.deepEqual(roomKebabVisibility({ isHost: true, isRoomAdmin: true }), { configure: true, moderation: true });
 assert.deepEqual(roomKebabVisibility({ isHost: false, isRoomAdmin: true }), { configure: false, moderation: true });
 assert.deepEqual(roomKebabVisibility({ isHost: false, isRoomAdmin: false }), { configure: false, moderation: false });
-assert.match(room, /const isRoomAdmin = isHost \|\| roomAdmins\.includes\(profile\.uid\) \|\| isAppOwner\(profile\.uid\)/);
-assert.match(room, /roomKebabVisibility\(\{ isHost, isRoomAdmin \}\)/);
+// Porte 101: na oficial isRoomAdmin = staff UID 1–50 sem revogação;
+ // na comum continua dono/admin nomeado/UID 1 (isRoomOwner=isHost).
+assert.match(room, /const isRoomAdmin = isOfficialRoomView/);
+assert.match(room, /: isRoomOwner \|\| roomAdmins\.includes\(profile\.uid\) \|\| isAppOwner\(profile\.uid\)/);
+assert.match(room, /roomKebabVisibility\(\{ isHost: isRoomOwner, isRoomAdmin \}\)/); // porte 101: dono oficial configura
 // UID 1: sem denunciar, sem bloquear.
 assert.deepEqual(profileKebabVisibility({ isOwner: true }), { report: false, block: false });
 assert.deepEqual(profileKebabVisibility({ isOwner: false }), { report: true, block: true });
@@ -132,7 +135,7 @@ for (const handler of [
   assert.ok(room.includes(handler), `handler ${handler} ligado`);
 }
 // Cinema: comum vê o tile desativado com motivo; admin liga/desliga.
-assert.match(room, /disabled: !isRoomAdmin/, 'Cinema desativado para comum');
+assert.match(room, /disabled: !canRoomConfig/, 'Cinema desativado para comum (porte 101: oficial só donos)');
 assert.match(room, /'Só dono\/admin'/, 'motivo do Cinema visível para comum');
 // Configurar só dono, moderação dono/admin/UID 1.
 assert.match(room, /hidden: !kebabVisibility\.configure/, 'configurar só para o dono');
@@ -146,7 +149,7 @@ assert.doesNotMatch(room, /onClick=\{\(\) => banFromRoom\(/, 'banir não acontec
 assert.doesNotMatch(room, /<button onClick=\{muteAllOnStage\}/, 'mutar todos não acontece num toque só');
 // Denunciar sala: fluxo real, nunca a própria nem a do UID 1.
 assert.match(room, /targetType="room"/, 'denúncia de sala usa targetType room');
-assert.match(room, /hidden: isHost \|\|/, 'denúncia de sala some para o dono');
+assert.match(room, /hidden: isRoomOwner \|\| isOfficialRoomView \|\|/, 'denúncia de sala some para o dono (porte 101: oficial usa ticket)');
 // Alvos tocados na folha Gerenciar sobem para 44px.
 const manageSheet = room.slice(room.indexOf('gerenciar sala: admins'), room.indexOf('saco da sorte: escolher valor'));
 assert.ok(manageSheet.length > 0, 'folha Gerenciar localizada');

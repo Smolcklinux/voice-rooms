@@ -6,7 +6,7 @@ import type { ChatMessage, GiftEvent, Profile, RoomCustomMessage, WireMessage } 
 import { avatarInitial, randomUid } from '../types';
 import { levelFromXp } from '../level';
 import { loadAccessories } from '../social';
-import { canModerateRoom, canModerateTarget, type RoomAuthority } from '../roomModeration';
+import { canModerateRoom, canModerateTarget, isOfficialOwnerUid, type RoomAuthority } from '../roomModeration';
 import { isAppOwner, OWNER_UID } from '../staff';
 import { GiftComboAggregator, GiftWireGuard, isValidUid, safeColor, safeDisplayName, safeImageUrl, sanitizeChatMessage, sanitizeCustomMessage, sanitizeGiftEvent, sanitizeLook, sanitizeReaction } from '../wireGuard';
 import { sanitizeFrameForUid, sanitizeRemoteFrameForUid } from '../accessories';
@@ -69,37 +69,57 @@ export class LiveKitEngine implements MediaEngine {
   private hostUid?: string;
   private adminUids = new Set<string>();
   private adminsKnown = false;
+  private revokedUids = new Set<string>();
+  setRevokedUids(uids: string[]): void {
+    this.revokedUids = new Set(uids.filter((u) => u !== '1'));
+  }
   private forceMuted = false;
+  private officialRoom = false;
+  setOfficialRoom(on: boolean): void {
+    this.officialRoom = on;
+    if (on) {
+      // Oficial não tem hostUid aprendido/declarado.
+      this.hostUid = undefined;
+      this.adminUids = new Set(); // oficial não tem admin nomeado
+    }
+  }
   setAdminUids(uids: string[], known = true): void {
-    // UID 1 nunca entra como admin da sala (ele está acima da sala).
-    this.adminUids = new Set(uids.filter((u) => u !== '1'));
+    // UID 1 nunca entra como admin da sala (ele está acima da sala);
+    // na oficial UID 1–3 são donos, nunca admin nomeado.
+    this.adminUids = this.officialRoom
+      ? new Set()
+      : new Set(uids.filter((u) => u !== '1'));
     if (known) this.adminsKnown = true;
   }
   setForceMuted(on: boolean): void {
-    this.forceMuted = on && !isAppOwner(this.profile.uid);
+    this.forceMuted = on && !isAppOwner(this.profile.uid)
+      && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
     if (this.forceMuted) this.setMic(false);
   }
   setHostUid(uid: string): void {
+    if (this.officialRoom) return;
     if (!this.hostUid) this.hostUid = uid;
   }
 
   private authority(): RoomAuthority {
     return {
-      hostUid: this.hostUid ?? (this.isHost ? this.profile.uid : undefined),
-      adminUids: [...this.adminUids],
+      hostUid: this.officialRoom ? undefined : this.hostUid ?? (this.isHost ? this.profile.uid : undefined),
+      adminUids: this.officialRoom ? [] : [...this.adminUids],
       adminsKnown: this.adminsKnown,
+      official: this.officialRoom,
+      revokedUids: [...this.revokedUids],
     };
   }
 
   /** Quem mandou pode moderar a sala? (dono, admin nomeado ou UID 1) */
   private senderCanModerate(senderUid: string): boolean {
-    if (this.isHost && senderUid === this.profile.uid) return true;
+    if (this.isHost && !this.officialRoom && senderUid === this.profile.uid) return true;
     return canModerateRoom(senderUid, this.authority());
   }
 
   /** Eu posso moderar este alvo? (UID 1 nunca; dono só pelo UID 1) */
   private canModerateUid(targetUid: string): boolean {
-    if (this.isHost && !isAppOwner(targetUid) && targetUid !== this.profile.uid) return true;
+    if (this.isHost && !this.officialRoom && !isAppOwner(targetUid) && targetUid !== this.profile.uid) return true;
     return canModerateTarget(this.profile.uid, targetUid, this.authority());
   }
 
@@ -111,13 +131,23 @@ export class LiveKitEngine implements MediaEngine {
   private trackRoomState(msg: RoomCustomMessage, senderUid?: string): void {
     const mine = senderUid === undefined;
     const authorized = mine
-      ? this.isHost || this.adminUids.has(this.profile.uid) || isAppOwner(this.profile.uid)
+      ? canModerateRoom(this.profile.uid, this.authority())
+        || (this.isHost && !this.officialRoom)
       : this.senderCanModerate(senderUid);
     if (!authorized) return;
+    // Cadeado/tamanho na oficial é configuração de dono UID 1–3:
+    // staff não ensina estado de configuração a este aparelho.
+    if (this.officialRoom && (msg.kind === 'locked-seats' || msg.kind === 'seat-count')) {
+      const actor = mine ? this.profile.uid : senderUid;
+      if (!actor || !isOfficialOwnerUid(actor) || this.revokedUids.has(actor)) return;
+      if (msg.kind === 'seat-count') { this.knownSeatCount = 15; return; }
+    }
     if (msg.kind === 'locked-seats') {
       this.knownLockedSeats = new Set(msg.seats.filter((s) => s >= 0 && s <= 14));
     } else if (msg.kind === 'seat-count') {
-      const fromHost = mine ? this.isHost : senderUid === this.hostUid;
+      const fromHost = mine
+        ? this.isHost || (this.officialRoom && isOfficialOwnerUid(this.profile.uid))
+        : senderUid === this.hostUid || (this.officialRoom && isOfficialOwnerUid(senderUid));
       if (fromHost && [4, 8, 12, 15].includes(msg.count)) this.knownSeatCount = msg.count;
     }
   }
@@ -748,7 +778,7 @@ export class LiveKitEngine implements MediaEngine {
       }
       case 'custom': {
         const kind = (msg.data as { kind?: unknown })?.kind;
-        const stateKind = kind === 'pk-state' || kind === 'ludo-state' || kind === 'cinema-state';
+        const stateKind = kind === 'pk-state' || kind === 'ludo-state' || kind === 'ludo-lobby-state' || kind === 'cinema-state';
         if (!this.wireRateOk(sender.identity, stateKind ? 'custom-state' : 'custom', stateKind ? 120 : 30, 10_000)) break;
         const cleanCustom = sanitizeCustomMessage(msg.data, senderUid, senderMeta.name, this.authority());
         if (cleanCustom) {
@@ -800,6 +830,10 @@ export class LiveKitEngine implements MediaEngine {
           // cadeira ocupada): some do palco na tela de todo mundo.
           // UID 1 e dono protegido nunca são limpos por terceiro.
           if (isAppOwner(targetUid)) break;
+          // Staff/par não desce dono oficial; só UID 1 acima de 2/3.
+          if (this.officialRoom && isOfficialOwnerUid(targetUid) && senderUid !== OWNER_UID) break;
+          if (!canModerateTarget(senderUid, targetUid, this.authority())
+            && !(this.isHost && !this.officialRoom && senderUid === this.profile.uid)) break;
           if (this.hostUid && targetUid === this.hostUid && senderUid !== OWNER_UID) break;
           this.seatByUid.delete(msg.peerId);
           this.cb.onSeatSignal?.({ type: 'seat-cleared', uid: targetUid, senderUid });
@@ -822,10 +856,12 @@ export class LiveKitEngine implements MediaEngine {
         // Ninguém move o UID 1 nem o dono da sala de cadeira por
         // mensagem (só o UID 1 mexe no dono; o dono senta sozinho).
         if (isAppOwner(targetUid) && senderUid !== OWNER_UID) break;
+        if (this.officialRoom && isOfficialOwnerUid(targetUid)
+            && senderUid !== OWNER_UID && senderUid !== targetUid) break;
         if (this.hostUid && targetUid === this.hostUid && senderUid !== OWNER_UID && senderUid !== targetUid) break;
-        // Cadeira do dono só para o dono; cadeira livre, destrancada
-        // e dentro do tamanho conhecido da sala.
-        if (msg.seat === 0 && targetUid !== this.hostUid) break;
+        // Cadeira do dono só para o dono; na oficial, UID 1–3.
+        if (msg.seat === 0 && targetUid !== this.hostUid
+            && !(this.officialRoom && isOfficialOwnerUid(targetUid))) break;
         if (!this.stageSeatGrantOk(msg.seat, msg.peerId)) break;
         this.seatByUid.set(msg.peerId, msg.seat);
         if (msg.peerId === this.selfIdentity) {
@@ -840,7 +876,10 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'stage-request': {
-        if ((!this.isHost && !this.adminUids.has(this.profile.uid)) || msg.peerId !== sender.identity) break;
+        // Pedido de palco chega a dono UID 1–3 e staff UID 4–50 na
+        // oficial (e admin nomeado), não só ao host.
+        if ((!this.isHost && !canModerateRoom(this.profile.uid, this.authority()))
+            || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         this.cb.onSeatSignal?.({
           type: 'seat-request',
@@ -855,7 +894,9 @@ export class LiveKitEngine implements MediaEngine {
       case 'seat-invite': {
         if (!this.senderCanModerate(senderUid)) break;
         // Cadeira do dono só o dono/UID 1 oferece.
-        if (msg.seat === 0 && !fromHost && senderUid !== '1') break;
+        if (msg.seat === 0 && !fromHost && senderUid !== '1'
+            && !(this.officialRoom && isOfficialOwnerUid(senderUid))) break;
+        if (this.officialRoom && msg.seat === 0 && (!isOfficialOwnerUid(this.profile.uid) || this.revokedUids.has(this.profile.uid))) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId !== this.selfIdentity) break;
         if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat >= this.knownSeatCount)) break;
@@ -874,8 +915,10 @@ export class LiveKitEngine implements MediaEngine {
         break;
       }
       case 'seat-invite-reply': {
-        // Dono/admin recebe a resposta do convidado, dita por ele mesmo.
-        if ((!this.isHost && !this.adminUids.has(this.profile.uid) && !isAppOwner(this.profile.uid)) || msg.peerId !== sender.identity) break;
+        // Dono/admin/staff oficial recebe a resposta do convidado,
+        // dita por ele mesmo (SeatStore confere convite meu).
+        if ((!this.isHost && !canModerateRoom(this.profile.uid, this.authority()))
+            || msg.peerId !== sender.identity) break;
         const meta = this.metaFromParticipant(sender);
         if (msg.accepted) {
           this.cb.onSeatSignal?.({ type: 'seat-invite-accepted', uid: meta.uid, seat: null, senderUid: meta.uid });

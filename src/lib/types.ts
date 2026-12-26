@@ -65,6 +65,10 @@ export interface Profile {
   hideAge?: boolean;
   /** Tags do perfil (ex.: interesses em destaque). */
   tags?: string[];
+  /** Painel de ADM retirado (profiles.panel_revoked_at, epoch ms).
+   * Na sala oficial desliga dono/staff operacional deste perfil.
+   * Ausente = não conhecido neste aparelho (servidor decide). */
+  panelRevokedAt?: number;
 }
 
 /** UID de administrador: 1–50 (o Gabriel é o UID 1). Só visual — quem é admin é definido pelo UID. */
@@ -122,6 +126,16 @@ export interface RoomInfo {
   welcomeMessage?: string;
   /** Etiquetas da sala (temas), no máximo 3. */
   tags?: string[];
+  /** Sala oficial da plataforma (Gabriel, 2026-12-22): sem dono
+   * (hostUid ausente), NÃO fixada; só aparece aberta por comando
+   * no chat oficial. Ver lib/officialRooms.ts. */
+  officialKind?: 'welcome' | 'games' | 'support';
+  /** Oficial aberta pelo comando; fechada some e não é entrável. */
+  officialIsOpen?: boolean;
+  /** Slug oficial no servidor (configuração via RPC oficial). */
+  officialSlug?: string;
+  /** Tema das cadeiras vindo do servidor (oficial: config dos donos). */
+  seatTheme?: string;
 }
 
 export interface PeerMeta {
@@ -402,5 +416,7 @@ export function randomRoomCode(): string {
 }
 
 export function isNumericRoomId(code: string): boolean {
-  return /^[0-9]{6}$/.test(code.trim());
+  // 101/102/103 são os IDs reservados das salas oficiais (101);
+  // sala de usuário continua 6 dígitos (randomRoomCode/painel).
+  return /^[0-9]{6}$/.test(code.trim()) || ['101', '102', '103'].includes(code.trim());
 }

@@ -20,14 +20,44 @@ import {
 //   Confirmar PRESENÇA (nunca valores) das variáveis na Vercel com
 //   o Gabriel antes de aplicar.
 // - Token curto (10 min); renovação reconfere tudo.
-// - canPublish: dono, UID 1, ou sentado válido e não mutado.
+// - canPublish: dono, UID 1, dono oficial UID 1–3 sentado, ou
+//   sentado válido e não mutado.
 // - Ações: stage-grant (próprio sentado), stage-revoke
 //   (próprio/dono/admin da sala/staff 1–3; UID 1 e o DONO da sala
 //   nunca são alvo de outro — admin não desce/expulsa/blacklista o
 //   dono, B7), remove-participant (expulsar/banir; limpa presença e
-//   passe), room-revoke-all (troca de senha derruba não-donos).
+//   passe), room-revoke-all (só dono; derruba não-donos),
+//   official-close-evict (contrato do fechamento oficial, abaixo).
 //   Remoção depende do plano LiveKit — confirmar com o Gabriel;
 //   erro é devolvido, nunca escondido.
+//
+// Salas oficiais (101): oficial SÓ com prova completa do servidor —
+// is_official=true + owner_uid=0 + official_kind casado com o código
+// (welcome=101, games=102, support=103). owner_uid=0 sozinho NÃO faz
+// oficial nem dá poder a ninguém. Donos UID 1–3 (cadeira 0, moderar,
+// abrir/fechar, configurar); UID 1 intocável; UID 2/3 não agem um no
+// outro; staff UID 4–50 modera não-donos, sem configurar nem virar
+// dono. Admin nomeado NÃO existe em oficial em nenhuma camada.
+// Hierarquia única API x SQL: UID 4–10 só alvo >=11; UID 11–50 e
+// nomeado só alvo >50. Dono oficial imune a mute/blacklist
+// inclusive contra UID 1 (só descer/expulsar/remover pelo UID 1).
+// Revogado perde poder operacional: dono UID 2/3 revogado não
+// entra em fechada, não senta/publica como dono (cadeira 0) nem
+// modera; staff/nomeado revogado não modera (UID 1 nunca perde
+// por revogação). E-mail confirmado p/ UID ≤50 já é exigido pelo
+// requireActor (sem confirmação só entra comum novo UID >50).
+// Fechada some p/ não-donos e dono revogado (sem token).
+//
+// CONTRATO fechar oficial (cliente chama NESTA ordem):
+// 1) RPC official_room_command('/f...') fecha no banco (evicta
+//    room_members não-donos) e devolve is_open=false/code;
+// 2) POST /api/livekit-token { roomCode: code,
+//    action: 'official-close-evict', accessToken } — só dono UID 1–3
+//    sem revogação, só com a sala JÁ fechada no banco (aberta = 409
+//    official_still_open, ninguém é derrubado). Derruba do LiveKit
+//    todos menos fallou-1/2/3 e limpa presença/passes não-donos.
+//    Resposta { ok, removed, failed, preserved:[1,2,3] };
+//    ok=false com failed>0 = repetir a chamada (idempotente).
 
 interface TokenBody {
   roomCode?: unknown;
@@ -38,7 +68,7 @@ interface TokenBody {
   blacklist?: unknown;
 }
 
-const ROOM_CODE_RE = /^[A-Z0-9]{6}$/; // numérico novo ou código antigo na transição
+const ROOM_CODE_RE = /^(101|102|103|[A-Z0-9]{6})$/; // oficiais 101-103 ou código comum
 const COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 const FRAME_RE = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
@@ -51,16 +81,100 @@ interface RoomRow {
   stage_invite_only: boolean | null;
   banned_until?: string | null;
   code?: string;
+  is_official?: boolean | null;
+  official_kind?: string | null;
+  official_is_open?: boolean | null;
+}
+
+const OFFICIAL_KIND_BY_CODE: Record<string, string> = {
+  '101': 'welcome', '102': 'games', '103': 'support',
+};
+
+/** Oficial só com prova completa; owner_uid=0 sozinho não basta. */
+function isOfficialRoom(room: RoomRow): boolean {
+  return room.is_official === true && room.owner_uid === 0 &&
+    typeof room.code === 'string' &&
+    OFFICIAL_KIND_BY_CODE[room.code] === room.official_kind;
+}
+
+function isOfficialOwner(room: RoomRow, uid: number): boolean {
+  return isOfficialRoom(room) && uid >= 1 && uid <= 3;
+}
+
+/** Dono com poder operacional: UID 1 sempre; UID 2/3 só sem
+ *  painel revogado. Imunidade de alvo continua p/ dono revogado;
+ *  entrada em fechada/cadeira 0/publicar como dono, não. */
+function canOperateOfficialOwner(room: RoomRow, actor: ActorProfile): boolean {
+  return isOfficialOwner(room, actor.uid) &&
+    (actor.uid === 1 || !actor.panel_revoked_at);
+}
+
+/** Poder de moderar oficial: dono 1–3 ou staff 4–50, sem revogação
+ *  (UID 1 intocável: revogação nunca tira o poder dele). */
+function canModerateOfficial(room: RoomRow, actor: ActorProfile): boolean {
+  if (!isOfficialRoom(room)) return false;
+  if (actor.uid === 1) return true;
+  return actor.uid >= 2 && actor.uid <= 50 && !actor.panel_revoked_at;
 }
 
 function fail(res: VercelResponse, status: number, code: string, reason: string) {
   res.status(status).json({ ok: false, code, reason, terminal: true });
 }
 
-async function isRoomAdmin(
+/** Auditoria oficial (101): ação de voz em sala oficial grava no
+ *  mesmo log append-only das RPCs. Pré-101 a tabela não existe e
+ *  o insert falha em silêncio — a ação em si já foi validada. */
+async function auditOfficial(
+  admin: SupabaseClient, room: RoomRow, actorUid: number,
+  action: string, targetUid: number | null,
+): Promise<void> {
+  if (!isOfficialRoom(room)) return;
+  try {
+    await admin.from('official_room_audit_log').insert({
+      actor_uid: actorUid, action, entity: 'official_rooms',
+      entity_id: room.official_kind ?? '',
+      details: { code: room.code, target_uid: targetUid, via: 'livekit-api' },
+    });
+  } catch { /* pré-101: sem log, sem travar a moderação */ }
+}
+
+/** Estado de moderação oficial gravado pela RPC de donos (101):
+ *  mute/ban/cooldown de expulsão valem no token, não só no fio. */
+async function officialModerationState(
   admin: SupabaseClient, room: RoomRow, uid: number,
+): Promise<{ muted: boolean; blacklisted: boolean; kicked: boolean }> {
+  const none = { muted: false, blacklisted: false, kicked: false };
+  if (!isOfficialRoom(room) || (uid >= 1 && uid <= 3)) return none;
+  const { data: official } = await admin.from('official_rooms')
+    .select('id').eq('code', room.code ?? '').maybeSingle();
+  if (!official) return none;
+  const { data } = await admin.from('official_room_moderation_state')
+    .select('muted,blacklisted_until,kicked_until')
+    .eq('official_room_id', (official as { id: string }).id)
+    .eq('target_uid', uid).maybeSingle();
+  if (!data) return none;
+  const row = data as { muted?: boolean; blacklisted_until?: string | null; kicked_until?: string | null };
+  const future = (v?: string | null) =>
+    typeof v === 'string' && Date.parse(v) > Date.now();
+  return {
+    muted: row.muted === true,
+    blacklisted: future(row.blacklisted_until),
+    kicked: future(row.kicked_until),
+  };
+}
+
+async function isRoomAdmin(
+  admin: SupabaseClient, room: RoomRow, actor: ActorProfile,
 ): Promise<boolean> {
-  if (uid === 1 || uid === room.owner_uid) return true;
+  const uid = actor.uid;
+  if (uid === 1) return true;
+  if (isOfficialRoom(room)) {
+    // Oficial: dono 2–3 / staff 4–50 sem revogação moderam
+    // não-donos. room_admins e nomeação antiga são ignorados:
+    // sala oficial não tem admin nomeado.
+    return canModerateOfficial(room, actor);
+  }
+  if (uid === room.owner_uid) return true;
   const { data } = await admin.from('room_admins').select('uid')
     .eq('room_id', room.id).eq('uid', uid).maybeSingle();
   return Boolean(data);
@@ -89,11 +203,21 @@ async function checkEntry(
   const lastSeen = (member as { last_seen_at?: unknown } | null)?.last_seen_at;
   const fresh = typeof lastSeen === 'string' &&
     Date.now() - Date.parse(lastSeen) < 90_000;
+  const operationalOwner = canOperateOfficialOwner(room, actor);
+  const seatLimit = isOfficialRoom(room) ? 15 : (room.seat_count ?? 15);
   const seated = seat !== null && seat >= 0 &&
-    seat < (room.seat_count ?? 15) &&
-    (fresh || lastSeen === undefined || uid === room.owner_uid || uid === 1);
+    seat < seatLimit &&
+    // Cadeira 0 oficial só publica p/ dono operacional; revogado
+    // sentado nela (linha velha) não ganha microfone de dono.
+    !(isOfficialRoom(room) && seat === 0 && !operationalOwner) &&
+    (fresh || lastSeen === undefined || uid === room.owner_uid || uid === 1
+      || operationalOwner);
 
-  if (uid !== 1 && uid !== room.owner_uid) {
+  const officialMod = await officialModerationState(admin, room, uid);
+  if (officialMod.blacklisted || officialMod.kicked) {
+    return { error: [403, 'room_blacklisted', 'Você foi removido desta sala.'], seated, muted: false };
+  }
+  if (uid !== 1 && uid !== room.owner_uid && !operationalOwner) {
     // Lista negra com prazo (063): vencido não barra. Pré-063 a
     // coluna/tabela não existe — relê só o uid e, sem tabela,
     // segue (a lista do fio/local é quem barra no cliente).
@@ -197,14 +321,14 @@ async function checkEntry(
       }
     }
   }
-  let muted = false;
-  if (uid !== 1) {
+  let muted = officialMod.muted;
+  if (uid !== 1 && !operationalOwner) {
     const { data: mute } = await admin.from('room_mutes')
       .select('muted_until').eq('room_id', room.id).eq('uid', uid)
       .maybeSingle();
     if (mute) {
       const until = (mute as { muted_until?: unknown }).muted_until;
-      muted = until === null ||
+      muted = muted || until === null ||
         (typeof until === 'string' && Date.parse(until) > Date.now());
     }
   }
@@ -234,7 +358,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     fail(res, 400, 'room_invalid', 'Código da sala inválido.');
     return;
   }
-  if (!['', 'stage-grant', 'stage-revoke', 'remove-participant', 'room-revoke-all'].includes(action)) {
+  if (!['', 'stage-grant', 'stage-revoke', 'remove-participant', 'room-revoke-all', 'official-close-evict'].includes(action)) {
     fail(res, 400, 'action_invalid', 'Ação inválida.');
     return;
   }
@@ -265,6 +389,18 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   // sem grants para conferir). Nenhum degrau afrouxa sessão,
   // vínculo, senha com passe, bloqueio ou UID 1.
   const ROOM_SELECTS = [
+    // 101: colunas oficiais primeiro; banco pré-101 erra e cai no
+    // degrau seguinte (nenhuma sala é oficial sem as colunas).
+    // Schema real: stage_invite_only/banned_until podem não
+    // existir mesmo pós-101 — degraus oficiais SEM elas vêm
+    // antes de qualquer degrau sem selo, senão a oficial
+    // fechada emitia token como sala comum.
+    'id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code,is_official,official_kind,official_is_open',
+    'id,owner_uid,is_public,has_password,seat_count,banned_until,code,is_official,official_kind,official_is_open',
+    'id,owner_uid,is_public,has_password,seat_count,code,is_official,official_kind,official_is_open',
+    'id,owner_uid,is_public,has_password,banned_until,code,is_official,official_kind,official_is_open',
+    'id,owner_uid,is_public,has_password,code,is_official,official_kind,official_is_open',
+    'id,owner_uid,is_public,code,is_official,official_kind,official_is_open',
     'id,owner_uid,is_public,has_password,seat_count,stage_invite_only,banned_until,code',
     'id,owner_uid,is_public,has_password,banned_until,code',
     'id,owner_uid,is_public,has_password,code',
@@ -301,7 +437,14 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   const room = roomData as RoomRow;
   const canonicalCode = room.code ?? roomCode;
-  if (actor.uid !== 1 && room.banned_until &&
+  // Oficial fechada: sem token/ação p/ não-donos e dono revogado;
+  // dono operacional inspeciona e chama official-close-evict.
+  if (isOfficialRoom(room) && room.official_is_open !== true
+      && !canOperateOfficialOwner(room, actor)) {
+    fail(res, 403, 'official_closed', 'Esta sala oficial está fechada agora.');
+    return;
+  }
+  if (actor.uid !== 1 && !canOperateOfficialOwner(room, actor) && room.banned_until &&
       (room.banned_until === 'infinity' || Date.parse(room.banned_until) > Date.now())) {
     fail(res, 403, 'room_banned', 'Esta sala está suspensa pela moderação.');
     return;
@@ -316,7 +459,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     apiKey, apiSecret,
   );
   const lkRoom = `fallou-${canonicalCode}`;
-  const staff13 = actor.uid >= 1 && actor.uid <= 3 && !actor.panel_revoked_at;
+  // Staff 1–3 verificado e sem revogação (UID 1 nunca perde).
+  const staff13 = actor.uid === 1 ||
+    (actor.uid >= 2 && actor.uid <= 3 && !actor.panel_revoked_at);
 
   if (action === 'stage-grant') {
     const publish = actor.uid === 1 || actor.uid === room.owner_uid ||
@@ -349,20 +494,48 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       fail(res, 403, 'uid1_immune', 'O UID 1 nunca é descido nem expulso.');
       return;
     }
-    // Dono da sala: admin/staff 2–3 não descem, expulsam nem
+    const self = targetUid === actor.uid;
+    if (isOfficialRoom(room) && !self && targetUid >= 1 && targetUid <= 3
+        && actor.uid !== 1) {
+      // Oficial: UID 1 intocável (acima), UID 2↔3 bloqueado,
+      // staff/comum nunca modera dono. Só UID 1 age em UID 2/3.
+      await auditOfficial(admin, room, actor.uid,
+        `official_owner_${action}_rejected`, targetUid);
+      fail(res, 403, 'official_owner_immune', 'Dono da sala oficial não é descido nem expulso por outro dono/staff.');
+      return;
+    }
+    if (isOfficialRoom(room) && !self &&
+        ((targetUid >= 4 && targetUid <= 10 &&
+          actor.uid >= 4 && actor.uid <= 50) ||
+         (targetUid >= 11 && targetUid <= 50 &&
+          (actor.uid >= 11 && actor.uid <= 50 || actor.uid > 50)) ||
+         (targetUid >= 4 && targetUid <= 50 && actor.uid > 50))) {
+      // Hierarquia única: 4–10 só alvo >=11; 11–50/nomeado só >50.
+      await auditOfficial(admin, room, actor.uid,
+        `official_owner_${action}_rejected`, targetUid);
+      fail(res, 403, 'staff_hierarchy', 'Hierarquia da equipe: você não modera este administrador.');
+      return;
+    }
+    // Dono da sala comum: admin/staff 2–3 não descem, expulsam nem
     // blacklistam o dono (B7) — só ele mesmo ou o UID 1.
-    if (targetUid === room.owner_uid && actor.uid !== targetUid &&
+    if (!isOfficialRoom(room) && targetUid === room.owner_uid && !self &&
         actor.uid !== 1) {
       fail(res, 403, 'owner_immune', 'O dono não pode ser descido nem expulso da própria sala.');
       return;
     }
-    const self = targetUid === actor.uid;
-    if (!self && !(await isRoomAdmin(admin, room, actor.uid)) && !staff13) {
+    if (!self && !(await isRoomAdmin(admin, room, actor)) &&
+        !(staff13 && !isOfficialRoom(room))) {
+      // Em oficial, staff13 revogado/comum nomeado não entra por
+      // esta porta: só canModerateOfficial (isRoomAdmin acima).
       fail(res, 403, 'not_room_admin', 'Só dono/admin da sala faz isso.');
       return;
     }
     if (action === 'stage-revoke') {
-      const keepPublish = targetUid === room.owner_uid;
+      // Só o próprio dono descendo mantém publicação; moderação de
+      // outro (ex.: UID 1 em UID 2/3) revoga de verdade.
+      const keepPublish = self &&
+        (targetUid === room.owner_uid ||
+         canOperateOfficialOwner(room, actor));
       try {
         await svc.updateParticipant(lkRoom, `fallou-${targetUid}`, {
           permission: {
@@ -371,6 +544,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
             canPublishSources: keepPublish ? [TrackSource.MICROPHONE] : [],
           },
         });
+        await auditOfficial(admin, room, actor.uid,
+          'official_owner_stage_remove', targetUid);
         res.status(200).json({ ok: true, canPublish: keepPublish });
       } catch {
         res.status(502).json({ ok: false, code: 'stage_update_failed', reason: 'Não consegui ajustar o palco agora.' });
@@ -381,7 +556,11 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       .eq('room_id', room.id).eq('uid', targetUid);
     await admin.from('room_password_grants').delete()
       .eq('room_code', roomCode).eq('uid', targetUid);
-    if (body.blacklist === true && !self) {
+    // Dono oficial imune a blacklist inclusive contra UID 1:
+    // expulsa/desce, mas nenhuma linha de blacklist nasce.
+    const blacklisted = body.blacklist === true && !self &&
+      !(isOfficialRoom(room) && targetUid >= 1 && targetUid <= 3);
+    if (blacklisted) {
       await admin.from('room_blacklist').upsert(
         { room_id: room.id, uid: targetUid, banned_by: actor.uid },
         { onConflict: 'room_id,uid' },
@@ -389,6 +568,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     }
     try {
       await svc.removeParticipant(lkRoom, `fallou-${targetUid}`);
+      await auditOfficial(admin, room, actor.uid,
+        blacklisted ? 'official_owner_blacklist' : 'official_owner_kick',
+        targetUid);
       res.status(200).json({ ok: true, removed: true });
     } catch {
       res.status(502).json({
@@ -399,9 +581,25 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
 
-  if (action === 'room-revoke-all') {
-    if (actor.uid !== room.owner_uid && !staff13) {
-      fail(res, 403, 'not_room_owner', 'Só o dono ou staff 1–3 faz isso.');
+  if (action === 'room-revoke-all' || action === 'official-close-evict') {
+    const official = isOfficialRoom(room);
+    if (action === 'official-close-evict' && !official) {
+      fail(res, 400, 'not_official_room', 'Esta sala não é oficial.');
+      return;
+    }
+    // Só dono: oficial = UID 1–3 sem revogação; comum = dono ou
+    // UID 1. Staff 2–50 não derruba sala alheia/oficial.
+    const isOwner = official
+      ? canOperateOfficialOwner(room, actor)
+      : actor.uid === room.owner_uid || actor.uid === 1;
+    if (!isOwner) {
+      fail(res, 403, 'not_room_owner', 'Só o dono faz isso.');
+      return;
+    }
+    if (action === 'official-close-evict' && room.official_is_open === true) {
+      // Fechar é primeiro no banco (comando oficial); evict com a
+      // sala aberta derrubaria usuário legítimo — não faz.
+      fail(res, 409, 'official_still_open', 'Feche a sala pelo comando oficial antes de derrubar a voz.');
       return;
     }
     let removed = 0;
@@ -410,7 +608,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       const participants = await svc.listParticipants(lkRoom);
       for (const p of participants) {
         if (p.identity === `fallou-${room.owner_uid}` ||
-            p.identity === 'fallou-1') continue;
+            p.identity === 'fallou-1' ||
+            (official &&
+              ['fallou-2', 'fallou-3'].includes(p.identity))) continue;
         try {
           await svc.removeParticipant(lkRoom, p.identity);
           removed += 1;
@@ -420,9 +620,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       res.status(502).json({ ok: false, code: 'revoke_failed', reason: 'Não consegui listar/derrubar participantes.' });
       return;
     }
+    if (action === 'official-close-evict') {
+      // Presença/passe de não-dono também saem (comando já evictou
+      // room_members; aqui é idempotente p/ quem entrou no meio).
+      await admin.from('room_members').delete()
+        .eq('room_id', room.id).not('uid', 'in', '(1,2,3)');
+      await admin.from('room_password_grants').delete()
+        .eq('room_code', canonicalCode);
+      await auditOfficial(admin, room, actor.uid,
+        'official_owner_close_evict', null);
+      res.status(200).json({
+        ok: failed === 0, removed, failed, preserved: [1, 2, 3],
+      });
+      return;
+    }
     res.status(200).json({ ok: failed === 0, removed, failed });
     return;
   }
+
 
   const publish = actor.uid === 1 || actor.uid === room.owner_uid ||
     (entry.seated && !entry.muted);

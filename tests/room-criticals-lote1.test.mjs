@@ -64,7 +64,7 @@ assert.match(seats, /if \(now < this\.repairNextAt\) return;/, 'reparo respeita 
 assert.match(seats, /rowSeat === this\.mySeat\) this\.resetSeatRepair\(\)/, 'confirmação do banco zera o reparo');
 // Cadeira trancada e convite preservados.
 assert.match(seats, /Cadeira convidada vale mesmo trancada/, 'convite preservado');
-assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canModerate/, 'cadeira trancada preservada');
+assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canBypassStageGate/, 'cadeira trancada preservada (porte 101)');
 
 /* ---------- 3) saco da sorte forjado ---------- */
 

@@ -1,5 +1,6 @@
 import type { RoomInfo } from './types';
 import { filterGameCinemaRooms, isRoomSuspended } from './festaGames.ts';
+import { isOfficialRoom, isOfficialRoomOpen } from './officialRooms.ts';
 
 /**
  * Desempenho da lista de salas (Festa/Planeta).
@@ -198,6 +199,10 @@ export function pageRoomsLocally(
   let visible = privacySafe.filter(
     (room) =>
       !isRoomSuspended(room, now) &&
+      // Oficial fechada some de toda lista (Festa/Planeta/Jogos),
+      // inclusive para donos: aberta ela entra na lista normal,
+      // fechada só se inspeciona pelo comando/painel.
+      (!isOfficialRoom(room) || isOfficialRoomOpen(room)) &&
       !blocked.has(room.hostUid ?? '') &&
       (!room.isPrivate || room.hostUid === query.viewerUid),
   );
@@ -264,6 +269,8 @@ function sameRoom(a: RoomInfo, b: RoomInfo): boolean {
     a.stageInviteOnly === b.stageInviteOnly &&
     a.canEnter === b.canEnter &&
     a.legacyCode === b.legacyCode &&
+    a.officialKind === b.officialKind &&
+    a.officialIsOpen === b.officialIsOpen &&
     a.welcomeMessage === b.welcomeMessage &&
     JSON.stringify(a.tags ?? []) === JSON.stringify(b.tags ?? [])
   );
@@ -274,11 +281,27 @@ function sameRoom(a: RoomInfo, b: RoomInfo): boolean {
  * da sala que não mudou — cartão memoizado não redesenha à toa.
  */
 export function mergeRoomPages(
-  current: readonly RoomInfo[],
-  incoming: readonly RoomInfo[],
+  currentIn: readonly RoomInfo[],
+  incomingIn: readonly RoomInfo[],
   replaceFirstPage = false,
   incomingHasMore = true,
 ): RoomInfo[] {
+  // Oficial fechada nunca volta pela cauda/cache da lista: se a
+  // página fresca não traz a oficial (fechou), a cópia velha com
+  // officialIsOpen=true da cauda também sai.
+  const notClosedOfficial = (room: RoomInfo) =>
+    !isOfficialRoom(room) || isOfficialRoomOpen(room);
+  const incoming = incomingIn.filter(notClosedOfficial);
+  const incomingOfficialCodes = new Set(
+    incomingIn.filter((room) => isOfficialRoom(room)).map((room) => room.code),
+  );
+  // Na reconciliação da 1ª página, oficial que a página fresca não
+  // traz sai da cauda: ela pode ter fechado (a cópia velha dizia
+  // aberta). Aberta além da 1ª página volta ao rolar para ela.
+  const current = currentIn.filter(
+    (room) => notClosedOfficial(room)
+      && !(replaceFirstPage && isOfficialRoom(room) && !incomingOfficialCodes.has(room.code)),
+  );
   if (!replaceFirstPage) {
     const byCode = new Map(current.map((room) => [room.code, room]));
     const out = [...current];
@@ -345,9 +368,12 @@ export function roomListCacheKey(uid: string, query: RoomListQuery): string {
 }
 
 function safeCachedRooms(rooms: readonly RoomInfo[], uid: string): RoomInfo[] {
-  // Cache nunca ressuscita sala privada de outra conta nem suspensa.
+  // Cache nunca ressuscita sala privada de outra conta, suspensa
+  // nem oficial fechada (officialIsOpen velho não reabre a sala).
   return rooms.filter(
-    (room) => !isRoomSuspended(room) && (!room.isPrivate || room.hostUid === uid),
+    (room) => !isRoomSuspended(room)
+      && (!isOfficialRoom(room) || isOfficialRoomOpen(room))
+      && (!room.isPrivate || room.hostUid === uid),
   ).slice(0, ROOM_PAGE_SIZE);
 }
 

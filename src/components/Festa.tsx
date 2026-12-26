@@ -30,6 +30,7 @@ import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges, RoomSealBadge } from './AdminBadge';
 import Pet from './Pet';
 import { RoomCardSkeleton } from './RoomCardSkeleton';
+import { isOfficialRoom, isOfficialRoomOpen, isOfficialRoomOwner } from '../lib/officialRooms';
 import { coverImageUrl, uploadFailureMessage, uploadImageDetailed } from '../lib/cloudinary';
 import PhotoEditorSheet from './PhotoEditorSheet';
 
@@ -176,6 +177,12 @@ const RoomCard = memo(function RoomCard({ room, profileUid, known, heat, testId,
               {room.topic}
             </span>
           )}
+          {room.officialKind && (
+            <span className="flex items-center gap-1 rounded-full bg-brand px-2 py-0.5 text-[11px] font-bold text-white">
+              <Icon name="shield" size={11} />
+              Oficial
+            </span>
+          )}
           {locked && (
             <span className="flex items-center gap-1 text-[11px] font-semibold text-solargoldsoft">
               <Icon name="lock" size={11} />
@@ -190,7 +197,7 @@ const RoomCard = memo(function RoomCard({ room, profileUid, known, heat, testId,
         <span className="mt-1 block truncate font-bold text-paper">{room.name}</span>
         <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-faint/60">
           <span className="flex items-center gap-1">
-            Host: {room.hostName}
+            {room.officialKind ? room.hostName : `Host: ${room.hostName}`}
             <AdminBadges uid={room.hostUid ?? ''} size={14} />
             {room.hostUid && <RoomSealBadge role="owner" size={14} showLabel={false} />}
           </span>
@@ -709,9 +716,18 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
     setJoinError('');
     // Privada+PIN some da busca: a porta mínima devolve o stub
     // sanitizado e a tela do PIN abre pelo portão do App.
-    const found = await fetchRoomOrEntryStub(c).catch(() => null);
+    const found = await fetchRoomOrEntryStub(c, profile.uid).catch(() => null);
+    if (found && isOfficialRoom(found) && !isOfficialRoomOpen(found) && !(isOfficialRoomOwner(profile.uid) && !(profile.panelRevokedAt && profile.uid !== '1'))) {
+      setJoinError('Esta sala oficial está fechada agora.');
+      return;
+    }
     if (!found) {
-      setJoinError('Sala não encontrada. Confira o ID numérico e tente de novo.');
+      // Código reservado p/ comum: fechada não volta nem por
+      // código (fetchRoomByCode barra); mensagem honesta.
+      setJoinError(['101', '102', '103'].includes(c)
+        && !(isOfficialRoomOwner(profile.uid) && !(profile.panelRevokedAt && profile.uid !== '1'))
+        ? 'Esta sala oficial está fechada agora.'
+        : 'Sala não encontrada. Confira o ID numérico e tente de novo.');
       return;
     }
     // Quem entra na própria sala pelo código continua sendo o host (antes
@@ -730,6 +746,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
       ? { ...r, domino: dominoByRoom.get(r.code) ?? null } : r));
   const pagedVisibleRooms = roomsWithDomino.filter(
     (r) =>
+      (!isOfficialRoom(r) || isOfficialRoomOpen(r)) &&
       !isRoomSuspended(r) &&
       !blockedUids.has(r.hostUid ?? '') &&
       (!r.isPrivate || r.hostUid === profile.uid),
@@ -926,6 +943,10 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           </div>
         </div>
         {joinError && <p className="mt-2 text-sm text-paper" role="alert">{joinError}</p>}
+
+        {/* Salas oficiais NÃO são fixadas (Gabriel, 2026-12-22):
+            fechadas somem; abertas por comando no chat oficial
+            aparecem na lista normal abaixo, como qualquer sala. */}
 
         {/* filtros numa fileira só: Em Alta/Riqueza/Popular/Novatos
             ordenam a Popularidade; Jogos (ponto verde) lista só

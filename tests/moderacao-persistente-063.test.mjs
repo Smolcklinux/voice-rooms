@@ -71,11 +71,11 @@ for (const table of ['room_admins', 'room_mutes', 'room_blacklist']) {
 assert.match(roomView, /db\.fetchRoomModeration\(roomId\)/);
 assert.match(roomView, /db\.subscribeRoomModeration\(roomId/);
 // União, nunca substituição: vazio pré-064 não apaga estado conhecido.
-assert.match(roomView, /mergeBlacklist\(blacklistRef\.current, mod\.blacklist, false\)/);
-assert.match(roomView, /mergeMutedUids\(mutedRef\.current, mod\.mutedUids, false\)/);
+assert.match(roomView, /mergeBlacklist\(blacklistRef\.current, mod\.blacklist, false, Date\.now\(\), Boolean\(room\.officialKind\)\)/); // porte 101: parâmetro official
+assert.match(roomView, /mergeMutedUids\(mutedRef\.current, mod\.mutedUids, false, Boolean\(room\.officialKind\)\)/); // porte 101
 assert.match(roomView, /\[\.\.\.new Set\(\[\.\.\.cur, \.\.\.mod\.adminUids\]\)\]/);
 // Banido no servidor é barrado ao sincronizar (outro aparelho/sem dono).
-assert.match(roomView, /isBlacklisted\(next, profile\.uid\) && !isHostRef\.current && !isAppOwner\(profile\.uid\)/);
+assert.match(roomView, /isBlacklisted\(next, profile\.uid, Date\.now\(\), Boolean\(room\.officialKind\)\)\s+&& !isRoomOwnerRef\.current && !isAppOwner\(profile\.uid\)/); // porte 101
 
 // --- semântica do silenciar: só microfone, sem derrubar ---
 const muteSet = m063.slice(m063.indexOf('create or replace function public.room_mute_set'), m063.indexOf('create or replace function public.room_blacklist_set'));

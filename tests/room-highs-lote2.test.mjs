@@ -116,7 +116,7 @@ assert.equal(mergeBlacklist(banList, [], true, now).length, 0, 'lista do dono de
 assert.match(app, /Lista negra da sala barra na entrada/, 'app barra banido na porta');
 assert.match(room, /Lista negra barra na entrada \(e expulsão recente também\)/, 'sala barra banido sem conectar motor');
 assert.match(room, /kind: 'room-unban', uid \}/, 'desbanir propaga para os outros aparelhos');
-assert.match(room, /onClick=\{\(\) => unbanFromRoom\(b\.uid, b\.name\)\}/, 'botão Desbanir usa a propagação');
+assert.match(room, /onClick=\{\(\) => void unbanFromRoom\(b\.uid, b\.name\)\}/, 'botão Desbanir usa a propagação (porte 101: gate oficial async)');
 assert.match(types, /kind: 'room-unban'/, 'tipo room-unban existe');
 assert.match(guard, /case 'room-unban'/, 'wireGuard valida room-unban');
 assert.match(room, /Lista negra barra a volta/, 'banido que volta é expulso de novo');
@@ -165,9 +165,9 @@ assert.equal(inviteAuthorityOk(COMMON, 3, auth), false, 'aceite barra convite de
 assert.equal(inviteAuthorityOk(ADMIN, 3, auth), true);
 assert.equal(inviteAuthorityOk(HOST, 0, auth), true);
 assert.match(seats, /conferido no aceite/, 'aceite confere poder/validade/cadeira');
-assert.match(seats, /inviteAuthorityOk\(inv\.fromUid, inv\.seat, this\.authority\(\)\)/, 'SeatStore confere quem convidou');
+assert.match(seats, /inviteAuthorityOk\(inv\.fromUid, inv\.seat, this\.authority\(\), this\.opts\.profile\.uid\)/, 'SeatStore confere quem convidou (porte 101: alvo na conferência)');
 assert.match(sdk, /A cadeira do dono só o dono da sala pode oferecer/, 'SDK barra oferta da cadeira do dono por admin');
-assert.match(room, /canInviteToThisSeat=\{seatSheet\.seat !== 0 \|\| isHost \|\| isAppOwner\(profile\.uid\)\}/, 'tela não oferece cadeira do dono para admin');
+assert.match(room, /canInviteToThisSeat=\{seatSheet\.seat !== 0 \|\| isRoomOwner \|\| isAppOwner\(profile\.uid\)\}/, 'tela não oferece cadeira do dono para admin (porte 101: dono oficial oferece)');
 // Cadeira convidada trancada vale; ocupada/inválida move com aviso.
 assert.deepEqual(
   resolveSeatChoice({ wanted: 3, occupied: [], locked: [3], seatCount: 8, explicitInvite: true }),
@@ -223,6 +223,6 @@ assert.match(room, /giftSendingRef = useRef\(false\)/, 'trava de presente do lot
 assert.match(seats, /SEAT_REPAIR_MAX_ATTEMPTS = 6/, 'reparo com teto do lote 1 preservado');
 assert.match(guard, /const total = boundedInt\(m\.total, 1, 1000\);/, 'saco da sorte do lote 1 preservado');
 assert.match(room, /if \(comboTap && gift\.video\) return false;/, 'combo só sem vídeo');
-assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canModerate/, 'cadeira trancada barra comum');
+assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canBypassStageGate/, 'cadeira trancada barra comum');
 
 console.log('room-highs-lote2: OK');

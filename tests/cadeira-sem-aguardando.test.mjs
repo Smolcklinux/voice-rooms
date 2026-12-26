@@ -42,8 +42,8 @@ assert.match(lk, /delays = \[0, 250, 500, 900, 1400, 2200\]/);
 assert.match(lk, /Segunda tentativa silenciosa|segunda tentativa silenciosa/);
 
 // Regras preservadas: dono/admin/convite/inviteOnly/UID 1/senha.
-assert.match(sdk, /inviteOnly && !this\.canModerate/);
-assert.match(sdk, /seat === 0 && !this\.opts\.isHost && !isAppOwner/);
+assert.match(sdk, /inviteOnly && !this\.canBypassStageGate/); // porte 101
+assert.match(sdk, /seat === 0 && !\(this\.opts\.isHost && !this\.opts\.official\) && !isAppOwner/); // porte 101: cadeira 0 oficial só UID 1–3
 assert.match(sdk, /passwordLocked/);
 assert.match(seats, /canInvite\?\.\(\)/);
 

@@ -41,7 +41,7 @@ assert.match(css, /prefers-reduced-motion: reduce/, 'movimento reduzido respeita
 assert.ok((app.match(/<GiftAnnounceBalloon/g) ?? []).length >= 2, 'balão no lobby e na sala');
 assert.match(app, /canOpenRoomFromBalloon\(room, profile\?\.uid\)/, 'balão fail-closed: sala privada/com senha de outro não abre nem oferece senha (lote 1)');
 assert.match(lib, /roomPublic/, 'anúncio exige prova de sala pública (fail-closed)');
-assert.match(app, /fetchRoomByCode\(roomCode\)/, 'clique busca a sala pelo código');
+assert.match(app, /fetchRoomByCode\(roomCode, profile\?\.uid\)/, 'clique busca a sala pelo código');
 
 // Sala: anuncia só presente grande, um anúncio por envio
 assert.match(room, /isBigGiftAnnouncement\(gift\.id, count\)/, 'só presente grande anuncia');

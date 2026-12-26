@@ -16,7 +16,7 @@ assert.match(moderation, /ROOM_STATE_ADMIN_ONLY = \[[^\]]*'locked-seats'/, 'lock
 assert.match(room, /isCustomSenderAuthorized\(msg\.kind, senderUid/, 'tela valida remetente do estado');
 assert.match(room, /kind: 'locked-seats', seats:/, 'trancar transmite para a sala');
 assert.match(sdk, /setLockedSeats\(seats: number\[\]\)/);
-assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canModerate/, 'comum não sobe em trancada; dono/admin/UID 1 sim');
+assert.match(sdk, /this\.locked\.has\(seat\) && !this\.canBypassStageGate/, 'comum não sobe em trancada; dono/admin/UID 1 sim (porte 101: staff oficial modera mas não fura cadeado)');
 
 // Bug 2: convite chega (admin convida, cadeira até Nº15, modal por cima).
 assert.match(seats, /canInvite\?\.\(\)/, 'admin da sala pode convidar');

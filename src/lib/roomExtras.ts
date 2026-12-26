@@ -54,7 +54,9 @@ export function applyExtras(room: RoomInfo): RoomInfo {
     ...room,
     cover: e.cover ?? room.cover,
     coverUrl: room.coverUrl ?? e.coverUrl,
-    announcement: room.announcement ?? e.announcement,
+    // Oficial: anúncio é a description do servidor, nunca o
+    // extra local (100) gravado neste aparelho.
+    announcement: room.officialKind ? room.announcement : room.announcement ?? e.announcement,
     tags: e.tags ?? room.tags,
   };
 }

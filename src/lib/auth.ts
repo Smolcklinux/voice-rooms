@@ -641,6 +641,9 @@ export async function restoreEmailAccountFromCloud(
     frameId: cloud.frameId,
     bubbleId: cloud.bubbleId,
     xp: cloud.xp ?? existing?.profile.xp,
+    // Revogação vem da nuvem quando conhecida; sem dado, mantém o
+    // conhecido local (nunca inventa nem apaga por ausência).
+    panelRevokedAt: cloud.panelRevokedAt ?? existing?.profile.panelRevokedAt,
     isAdmin: Number(cloud.uid) >= 1 && Number(cloud.uid) <= 50 ? true : undefined,
   };
   let passwordHash = existing?.passwordHash ?? '';
@@ -1913,6 +1916,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           vibe: account.profile.vibe ?? cloud?.vibe,
           avatarUrl: photoRemoved ? undefined : (account.profile.avatarUrl ?? cloud?.avatarUrl ?? avatarUrl),
           coverPhotos: photoRemoved ? [] : (account.profile.coverPhotos ?? cloud?.coverPhotos),
+          panelRevokedAt: cloud?.panelRevokedAt ?? account.profile.panelRevokedAt,
           isAdmin: isAdmin || undefined,
         },
       };
@@ -1959,6 +1963,7 @@ export async function loadGoogleSessionProfile(): Promise<Profile | null> {
           coverPhotos: photoRemoved ? [] : cloud?.coverPhotos,
           tags: cloud?.tags,
           xp: cloud?.xp,
+          panelRevokedAt: cloud?.panelRevokedAt,
           isAdmin: isAdmin || undefined,
         },
       };
@@ -2137,6 +2142,12 @@ export function clearIntentionalLogout(): void {
  * curto. Fechar/reabrir sem rede cai na tela de acesso.
  */
 export function logoutEverywhere(): void {
+  // Ticket/config fantasma do modelo local antigo das salas oficiais
+  // nunca fica no aparelho depois do logout (fusão 101).
+  try {
+    localStorage.removeItem('fallou.officialRooms.config.v1');
+    localStorage.removeItem('fallou.supportTickets.v1');
+  } catch { /* ignora */ }
   try {
     localStorage.setItem(INTENTIONAL_LOGOUT_KEY, new Date().toISOString());
   } catch { /* ignora */ }

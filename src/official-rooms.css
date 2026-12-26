@@ -1,0 +1,148 @@
+/* Salas oficiais da plataforma (Criador A, 2026-12-22).
+   Android primeiro; no computador os 3 cartões ficam lado a lado e a
+   folha de detalhes vira janela central em duas colunas.
+   Cores do app (violeta/ciano/azul), sem laranja, sem emoji. */
+
+.official-rooms { margin-top: 1.25rem; }
+.official-rooms-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem;
+}
+.official-rooms-grid {
+  display: grid; grid-template-columns: 1fr; gap: 0.75rem; margin-top: 0.75rem;
+}
+@media (min-width: 720px) {
+  .official-rooms-grid { grid-template-columns: repeat(3, 1fr); }
+}
+
+.official-card {
+  border: 1px solid var(--fallou-border);
+  border-radius: 24px;
+  background: var(--fallou-surface);
+  padding: 1rem;
+  display: flex; flex-direction: column; gap: 0.625rem;
+  text-align: left;
+}
+.official-card-top { display: flex; align-items: flex-start; gap: 0.75rem; }
+.official-card-pet {
+  width: 56px; height: 56px; border-radius: 18px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  overflow: hidden;
+}
+.official-card-pet img { width: 100%; height: 100%; object-fit: cover; }
+.official-badge {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  border-radius: 999px; padding: 0.15rem 0.55rem;
+  font-size: 11px; font-weight: 700; letter-spacing: 0.02em;
+  color: #fff; background: var(--fallou-violet-deep);
+}
+.official-status {
+  display: inline-flex; align-items: center; gap: 0.4rem;
+  font-size: 12px; font-weight: 600;
+}
+.official-status-dot { width: 8px; height: 8px; border-radius: 999px; flex-shrink: 0; }
+.official-status-open { color: var(--fallou-online); }
+.official-status-open .official-status-dot { background: var(--fallou-online); }
+.official-status-closed { color: #94a3b8; }
+.official-status-closed .official-status-dot { background: #64748b; }
+.official-card-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: auto; }
+.official-btn-primary {
+  min-height: 44px; border-radius: 999px; padding: 0.6rem 1.1rem;
+  background: var(--fallou-violet); color: #fff;
+  font-size: 14px; font-weight: 700;
+  display: inline-flex; align-items: center; gap: 0.4rem;
+}
+.official-btn-primary:active { transform: scale(0.97); }
+.official-btn-ghost {
+  min-height: 44px; border-radius: 999px; padding: 0.6rem 1rem;
+  background: rgba(255, 255, 255, 0.06); color: #e2e8f0;
+  border: 1px solid var(--fallou-border);
+  font-size: 13px; font-weight: 600;
+  display: inline-flex; align-items: center; gap: 0.4rem;
+}
+.official-btn-ghost:active { transform: scale(0.97); }
+.official-btn-ghost:disabled { opacity: 0.45; }
+
+/* Folha de detalhes: sobe de baixo no celular, central no computador. */
+.official-sheet-backdrop {
+  position: fixed; inset: 0; z-index: 60;
+  background: rgba(7, 10, 16, 0.78);
+  display: flex; align-items: flex-end; justify-content: center;
+  padding: 0;
+}
+.official-sheet {
+  width: 100%; max-height: calc(100dvh - 2rem); overflow-y: auto;
+  overscroll-behavior: contain;
+  background: #171f2e; border: 1px solid var(--fallou-border);
+  border-radius: 24px 24px 0 0; padding: 1.25rem;
+}
+@media (min-width: 720px) {
+  .official-sheet-backdrop { align-items: center; padding: 1.5rem; }
+  .official-sheet { max-width: 760px; border-radius: 24px; }
+  .official-sheet-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 1.5rem; }
+}
+.official-shift-row {
+  display: flex; justify-content: space-between; gap: 0.75rem;
+  padding: 0.55rem 0; border-bottom: 1px solid var(--fallou-border);
+  font-size: 13px;
+}
+.official-shift-row:last-child { border-bottom: none; }
+.official-input {
+  width: 100%; border-radius: 14px; padding: 0.7rem 0.9rem;
+  background: var(--fallou-surface); color: #f1f5f9;
+  border: 1px solid var(--fallou-border); font-size: 14px; outline: none;
+}
+.official-input:focus { border-color: var(--fallou-violet); }
+.official-ticket {
+  border: 1px solid var(--fallou-border); border-radius: 16px;
+  padding: 0.75rem 0.9rem; background: var(--fallou-surface);
+}
+/* Salas oficiais no /pn — desktop primeiro (Gabriel gerencia no computador),
+   empilha sem quebrar no celular. */
+.ofr-wrap { display: grid; gap: 16px; }
+.ofr-error {
+  border: 1px solid rgba(255, 90, 90, .45); border-radius: 12px;
+  padding: 12px 14px; font-size: 14px;
+}
+.ofr-grid { display: grid; gap: 16px; grid-template-columns: 1fr; }
+@media (min-width: 900px) { .ofr-grid { grid-template-columns: repeat(3, 1fr); } }
+.ofr-card {
+  border: 1px solid rgba(255,255,255,.12); border-radius: 16px;
+  padding: 16px; display: grid; gap: 10px; align-content: start;
+}
+.ofr-card h3 { margin: 0; font-size: 18px; }
+.ofr-desc { margin: 0; opacity: .8; font-size: 14px; }
+.ofr-badge {
+  display: inline-block; padding: 2px 10px; border-radius: 999px;
+  font-size: 12px; font-weight: 700;
+}
+.ofr-open { background: rgba(46, 204, 113, .2); }
+.ofr-closed { background: rgba(255,255,255,.12); }
+.ofr-table-wrap { overflow-x: auto; }
+.ofr-table { width: 100%; border-collapse: collapse; font-size: 14px; }
+.ofr-table th, .ofr-table td {
+  text-align: left; padding: 8px; border-bottom: 1px solid rgba(255,255,255,.08);
+  vertical-align: top;
+}
+.ofr-form {
+  display: grid; gap: 8px; grid-template-columns: 1fr;
+}
+@media (min-width: 900px) {
+  .ofr-form { grid-template-columns: 2fr 1fr 1fr 1fr 2fr auto; align-items: end; }
+}
+.ofr-form label { display: grid; gap: 4px; font-size: 13px; }
+.ofr-chip {
+  display: inline-flex; gap: 6px; align-items: center;
+  border: 1px solid rgba(255,255,255,.18); border-radius: 999px;
+  padding: 2px 8px; margin: 2px 4px 2px 0; font-size: 13px;
+}
+.ofr-chip button { background: none; border: 0; color: inherit; cursor: pointer; }
+
+/* Fusão: edição de horário e conversa do ticket no painel. */
+.ofr-input {
+  width: 100%; border-radius: 10px; padding: 8px 10px;
+  background: rgba(255,255,255,.06); color: inherit;
+  border: 1px solid rgba(255,255,255,.16); font-size: 14px;
+}
+.ofr-msg { border-bottom: 1px solid rgba(255,255,255,.08); padding: 8px 0; font-size: 14px; }
+.ofr-note { opacity: .85; font-style: italic; }
+.ofr-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }

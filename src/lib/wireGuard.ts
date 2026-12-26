@@ -1,6 +1,6 @@
 import { findAccessory, sanitizeFrameForUid } from './accessories';
 import { GIFT_CATALOG } from './gifts';
-import { isRoomStateSenderAuthorized, type RoomAuthority } from './roomModeration';
+import { canModerateTarget, isOfficialOwnerUid, isRoomStateSenderAuthorized, type RoomAuthority } from './roomModeration';
 import { appCloudinaryCloudName } from './cloudinary';
 import { decodeUrlForMediaGate, hasDangerousMediaTransform, isAudioUrlString, isStoryPhotoUrlString, isVideoUrlString } from './momentSync';
 import { avatarInitial, randomUid, type ChatMessage, type CinemaState, type GiftEvent, type PeerMeta, type PkState, type RoomCustomMessage } from './types';
@@ -545,7 +545,7 @@ export function sanitizeCustomMessage(
   // autoridade conhecida, a tela ainda confere no recebimento.
   if (
     auth &&
-    (auth.hostUid || auth.adminsKnown) &&
+    (auth.hostUid || auth.adminsKnown || auth.official) &&
     typeof m.kind === 'string' &&
     !isRoomStateSenderAuthorized(m.kind, senderUid, auth)
   ) {
@@ -553,17 +553,31 @@ export function sanitizeCustomMessage(
   }
   // Dono da sala protegido: admin não muta/bane o dono (só UID 1).
   const hostProtected = (uid: unknown): boolean =>
-    Boolean(auth?.hostUid) && uid === String(auth?.hostUid) && senderUid !== '1';
+    (Boolean(auth?.hostUid) && uid === String(auth?.hostUid) && senderUid !== '1')
+    || Boolean(auth?.official && isOfficialOwnerUid(uid as string) && senderUid !== '1');
+  // Oficial: mute/ban/desmute/desbanir só vale no alvo que o
+  // remetente pode moderar pela hierarquia (4–10 alvo >=11;
+  // 11–50 alvo >50; 2/3 nunca um no outro; revogado conhecido
+  // já caiu em isRoomStateSenderAuthorized acima). Entrada fora
+  // da hierarquia é descartada, o resto da lista continua.
+  const targetOk = (uid: unknown): boolean =>
+    !auth?.official
+    || (typeof uid === 'string' && canModerateTarget(senderUid, uid, auth));
   switch (m.kind) {
     case 'room-admins': {
+      // Sala oficial não tem admin nomeado: a mensagem não promete
+      // admin nenhum e é descartada inteira.
+      if (auth?.official) return null;
       if (!Array.isArray(m.uids)) return null;
       // UID 1 nunca é "admin da sala": ele é o dono do app, acima da
       // sala — entrar na lista o rebaixaria a admin comum e abriria
       // caminho para mutar/descer o UID 1 pela lista.
-      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1'))].slice(0, 20);
+      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1' && !(auth?.official && isOfficialOwnerUid(u))))].slice(0, 20);
       return { kind: 'room-admins', uids };
     }
     case 'seat-count': {
+      // Oficial é sempre 15: contagem menor vinda do fio não encolhe a sala.
+      if (auth?.official) return { kind: 'seat-count', count: 15 };
       const count = boundedInt(m.count, 1, 15);
       return count !== null && [4, 8, 12, 15].includes(count) ? { kind: 'seat-count', count } : null;
     }
@@ -611,7 +625,7 @@ export function sanitizeCustomMessage(
       const now = Date.now();
       const list = m.list
         .filter((b): b is Record<string, unknown> => !!b && typeof b === 'object')
-        .filter((b) => isValidUid(b.uid) && b.uid !== '1' && !hostProtected(b.uid))
+        .filter((b) => isValidUid(b.uid) && b.uid !== '1' && !hostProtected(b.uid) && targetOk(b.uid))
         .map((b) => ({
           uid: b.uid as string,
           name: cleanText(b.name, 20, 'Usuário'),
@@ -627,14 +641,14 @@ export function sanitizeCustomMessage(
       return { kind: 'locked-seats', seats };
     }
     case 'room-unban':
-      return isValidUid(m.uid) && m.uid !== '1' ? { kind: 'room-unban', uid: m.uid } : null;
+      return isValidUid(m.uid) && m.uid !== '1' && !hostProtected(m.uid) && targetOk(m.uid) ? { kind: 'room-unban', uid: m.uid } : null;
     case 'room-mute':
-      return isValidUid(m.uid) && m.uid !== '1' && !hostProtected(m.uid) && typeof m.muted === 'boolean'
+      return isValidUid(m.uid) && m.uid !== '1' && !hostProtected(m.uid) && targetOk(m.uid) && typeof m.muted === 'boolean'
         ? { kind: 'room-mute', uid: m.uid, muted: m.muted }
         : null;
     case 'room-mutes': {
       if (!Array.isArray(m.uids)) return null;
-      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1' && !hostProtected(u)))].slice(0, 100);
+      const uids = [...new Set(m.uids.filter((u): u is string => isValidUid(u) && u !== '1' && !hostProtected(u) && targetOk(u)))].slice(0, 100);
       return { kind: 'room-mutes', uids };
     }
     case 'stage-mode':

@@ -4,7 +4,7 @@ import type { ChatMessage, GiftEvent, PeerMeta, Profile, RoomCustomMessage, Wire
 import { randomEventId, randomUid } from './types';
 import { levelFromXp } from './level';
 import { loadAccessories } from './social';
-import { canModerateTarget, type RoomAuthority } from './roomModeration';
+import { canModerateTarget, isOfficialOwnerUid, isOfficialStaffUid, type RoomAuthority } from './roomModeration';
 import { isAppOwner } from './staff';
 import { sanitizeRemoteFrameForUid } from './accessories';
 import { GiftComboAggregator, GiftWireGuard, safeDisplayName, sanitizeChatMessage, sanitizeGiftEvent, sanitizeLook, sanitizePeerMeta, sanitizeReaction, sanitizeCustomMessage } from './wireGuard';
@@ -127,8 +127,23 @@ export class VoiceEngine {
   private destroyed = false;
   private adminUids = new Set<string>();
   private adminsKnown = false;
+  private revokedUids = new Set<string>();
+  setRevokedUids(uids: string[]): void {
+    this.revokedUids = new Set(uids.filter((u) => u !== '1'));
+  }
   private hostUid: string | undefined;
   private forceMuted = false;
+  private officialRoom = false;
+  setOfficialRoom(on: boolean): void {
+    this.officialRoom = on;
+    if (on) {
+      // Oficial no PeerJS é só fail-safe (o SDK nem cai para cá):
+      // sem hostUid aprendido, sem dono na lista de admins, 15 cadeiras.
+      this.hostUid = undefined;
+      this.adminUids = new Set(); // oficial não tem admin nomeado
+      this.knownSeatCount = 15;
+    }
+  }
   /**
    * Estado local conhecido da sala (check-up 2026-12-16 item 4):
    * cadeiras trancadas, nº de cadeiras e só-convidados aprendidos das
@@ -144,23 +159,31 @@ export class VoiceEngine {
   /** Eu pedi palco (requestStage) e aguardo aprovação do dono/admin. */
   private mySeatRequestPending = false;
   setAdminUids(uids: string[], known = true): void {
-    this.adminUids = new Set(uids);
+    this.adminUids = this.officialRoom
+      ? new Set()
+      : new Set(uids.filter((u) => !isAppOwner(u)));
     if (known) this.adminsKnown = true;
   }
   setForceMuted(on: boolean): void {
-    this.forceMuted = on && !isAppOwner(this.profile.uid);
+    this.forceMuted = on && !isAppOwner(this.profile.uid)
+      && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
     if (this.forceMuted) this.setMic(false);
   }
   setHostUid(uid: string): void {
+    if (this.officialRoom) return;
     if (!this.hostUid) this.hostUid = uid;
   }
 
   private authority(): RoomAuthority {
     const hostPeer = this.peers.get(this.hostId);
     return {
-      hostUid: this.hostUid ?? hostPeer?.meta.uid ?? (this.isHost ? this.profile.uid : undefined),
-      adminUids: [...this.adminUids],
+      hostUid: this.officialRoom
+        ? undefined
+        : this.hostUid ?? hostPeer?.meta.uid ?? (this.isHost ? this.profile.uid : undefined),
+      adminUids: this.officialRoom ? [] : [...this.adminUids],
       adminsKnown: this.adminsKnown,
+      official: this.officialRoom,
+      revokedUids: [...this.revokedUids],
     };
   }
 
@@ -199,6 +222,12 @@ export class VoiceEngine {
   private hasKnownRoomAuthority(fromId: string): boolean {
     const uid = this.senderUid(fromId);
     if (!uid) return false;
+    if (this.officialRoom) {
+      // Oficial não tem admin nomeado e PeerJS não prova staff:
+      // ninguém modera pelo fio PeerJS na oficial. Dono/staff de
+      // verdade age pelo LiveKit (token assinado), não por aqui.
+      return false;
+    }
     if (fromId === this.hostId) {
       // Peer do host: autoridade de dono da sala, não de staff. Com
       // dono conhecido, o UID declarado precisa fechar com ele.
@@ -226,6 +255,9 @@ export class VoiceEngine {
     if (!uid || !targetUid || uid === targetUid) return false;
     if (isAppOwner(targetUid)) return false;
     if (!this.senderCanModerate(fromId)) return false;
+    if (this.officialRoom && isOfficialOwnerUid(targetUid) && !isAppOwner(uid)) return false;
+    if (!canModerateTarget(uid, targetUid, this.authority())
+      && !(fromId === this.hostId && !this.officialRoom)) return false;
     const hostUid = this.authority().hostUid;
     if (hostUid && targetUid === hostUid && fromId !== this.hostId) return false;
     return true;
@@ -280,7 +312,10 @@ export class VoiceEngine {
    */
   private stageGrantOk(seat: number, targetPeerId: string): boolean {
     if (!Number.isInteger(seat) || seat < 0 || seat >= this.knownSeatCount) return false;
-    if (seat === 0 && targetPeerId !== this.hostId) return false;
+    if (seat === 0 && this.officialRoom) {
+      const target = this.peers.get(targetPeerId);
+      if (!target || !isOfficialOwnerUid(target.meta.uid)) return false;
+    } else if (seat === 0 && targetPeerId !== this.hostId) return false;
     if (this.knownLockedSeats.has(seat)) return false;
     if (!this.stageSeatFree(seat, targetPeerId)) return false;
     const target = this.peers.get(targetPeerId);
@@ -298,6 +333,13 @@ export class VoiceEngine {
     const mine = fromId === undefined;
     if (!mine && !this.senderCanModerate(fromId)) return;
     if (mine && !this.iCanModerate) return;
+    if (this.officialRoom
+      && (msg.kind === 'locked-seats' || msg.kind === 'stage-mode' || msg.kind === 'seat-count')) {
+      // Configuração oficial só do dono local UID 1–3; remoto
+      // autodeclarado nunca ensina cadeado/palco/tamanho aqui.
+      if (!mine || !isOfficialOwnerUid(this.profile.uid)) return;
+      if (msg.kind === 'seat-count') { this.knownSeatCount = 15; return; }
+    }
     if (msg.kind === 'locked-seats') {
       this.knownLockedSeats = new Set(msg.seats.filter((s) => s >= 0 && s <= 14));
     } else if (msg.kind === 'stage-mode') {
@@ -312,11 +354,19 @@ export class VoiceEngine {
 
   private canModerateUid(targetUid: string | undefined): boolean {
     if (!targetUid) return false;
-    if (this.isHost && !isAppOwner(targetUid) && targetUid !== this.profile.uid) return true;
+    if (this.isHost && !this.officialRoom && !isAppOwner(targetUid) && targetUid !== this.profile.uid) return true;
     return canModerateTarget(this.profile.uid, targetUid, this.authority());
   }
 
   private get iCanModerate(): boolean {
+    if (this.officialRoom) {
+      // Autoridade LOCAL coerente: dono UID 1–3 e staff UID 4–50
+      // moderam na própria tela; ser o peer previsível do host não
+      // dá poder a conta comum.
+      return isOfficialOwnerUid(this.profile.uid)
+        || isOfficialStaffUid(this.profile.uid)
+        || this.adminUids.has(this.profile.uid);
+    }
     return this.isHost || this.adminUids.has(this.profile.uid) || isAppOwner(this.profile.uid);
   }
   /**
@@ -375,7 +425,9 @@ export class VoiceEngine {
    * só é pedido quando o usuário decide subir no palco (ver goOnStage).
    */
   async start(): Promise<void> {
-    this.selfId = this.isHost ? hostPeerId(this.roomCode) : makePeerId(this.roomCode, this.profile.uid);
+    this.selfId = this.isHost && !this.officialRoom
+      ? hostPeerId(this.roomCode)
+      : makePeerId(this.roomCode, this.profile.uid);
     this.hostId = hostPeerId(this.roomCode);
 
     const selfMeta = this.makeMeta(8, false);
@@ -395,7 +447,7 @@ export class VoiceEngine {
 
     this.peer.on('open', () => {
       if (this.destroyed) return;
-      if (this.isHost) {
+      if (this.isHost && !this.officialRoom) {
         this.pushSystem(`${this.profile.name} criou a sala`);
       } else {
         this.connectTo(this.hostId);
@@ -477,7 +529,7 @@ export class VoiceEngine {
       avatar: this.profile.avatar,
       avatarUrl: this.profile.avatarUrl,
       color: this.profile.color,
-      isHost: this.isHost,
+      isHost: this.isHost && !this.officialRoom,
       seat,
       onStage,
       micOn: onStage,
@@ -634,13 +686,13 @@ export class VoiceEngine {
         // pelo assento conferido do SeatStore/banco na tela.
         const meta = {
           ...this.neutralizeRemoteMeta(clean, fromId),
-          isHost: fromId === this.hostId,
+          isHost: !this.officialRoom && fromId === this.hostId,
           onStage: false,
           micOn: false,
         };
-        if (fromId === this.hostId && !this.hostUid) this.hostUid = meta.uid;
+        if (!this.officialRoom && fromId === this.hostId && !this.hostUid) this.hostUid = meta.uid;
         if (!this.peers.has(fromId)) {
-          if (this.isHost) {
+          if (this.isHost && !this.officialRoom) {
             meta.seat = this.assignSeat(false);
             this.peers.set(fromId, { meta, stream: null, speaking: false, audioLevel: 0 });
             this.pushSystem(`${meta.name} entrou na sala`);
@@ -659,6 +711,8 @@ export class VoiceEngine {
         break;
       }
       case 'roster': {
+        // Roster do peer previsível não é autoridade na oficial.
+        if (this.officialRoom) break;
         if (fromId !== this.hostId) break;
         if (!Array.isArray(msg.peers)) break;
         // Roster de host com UID diferente do dono conhecido não vale.
@@ -722,6 +776,7 @@ export class VoiceEngine {
         break;
       }
       case 'peer-joined': {
+        if (this.officialRoom) break;
         if (fromId !== this.hostId) break;
         const peerId = (msg.meta as { peerId?: unknown })?.peerId;
         if (typeof peerId !== 'string' || peerId === this.selfId) break;
@@ -868,7 +923,7 @@ export class VoiceEngine {
         // com o combo: orçamento maior, senão o placar/estado sumia
         // no limite. O resto continua no teto anti-spam comum.
         const kind = (msg.data as { kind?: unknown })?.kind;
-        const stateKind = kind === 'pk-state' || kind === 'ludo-state' || kind === 'cinema-state';
+        const stateKind = kind === 'pk-state' || kind === 'ludo-state' || kind === 'ludo-lobby-state' || kind === 'cinema-state';
         if (!this.wireRateOk(fromId, stateKind ? 'custom-state' : 'custom', stateKind ? 120 : 30, 10_000)) break;
         const senderMeta = this.peers.get(fromId)?.meta;
         if (!senderMeta) break;
@@ -993,7 +1048,9 @@ export class VoiceEngine {
         if (!this.senderCanModerate(fromId)) break;
         // Cadeira do dono só o peer do dono oferece (UID 1
         // autodeclarado fora dele não oferece nada).
-        if (msg.seat === 0 && fromId !== this.hostId) break;
+        if (msg.seat === 0 && fromId !== this.hostId
+          && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid))) break;
+        if (this.officialRoom && msg.seat === 0 && !isOfficialOwnerUid(this.profile.uid)) break;
         if (msg.seat !== null && (!Number.isInteger(msg.seat) || msg.seat < 0 || msg.seat >= this.knownSeatCount)) break;
         // O host me convidou para uma cadeira — eu decido se subo ou não.
         if (msg.peerId === this.selfId) {
@@ -1059,6 +1116,7 @@ export class VoiceEngine {
   }
 
   private broadcastRoster(): void {
+    if (this.officialRoom) return;
     const peers = [...this.peers.values()].map((p) => p.meta);
     this.broadcast({ type: 'roster', peers, hostId: this.hostId });
   }
@@ -1073,7 +1131,7 @@ export class VoiceEngine {
     this.calls.delete(peerId);
     this.analysers.delete(peerId);
     this.pushSystem(`${p.meta.name} saiu da sala`);
-    if (this.isHost) {
+    if (this.isHost && !this.officialRoom) {
       this.reseat();
       this.broadcastRoster();
     }
@@ -1081,7 +1139,7 @@ export class VoiceEngine {
   }
 
   private handlePeerGone(peerId: string): void {
-    if (peerId === this.hostId && !this.isHost) {
+    if (peerId === this.hostId && !this.isHost && !this.officialRoom) {
       this.cb.onError('O host saiu — a sala foi encerrada.');
       return;
     }
@@ -1217,7 +1275,7 @@ export class VoiceEngine {
     const track = this.localStream?.getAudioTracks()[0];
     if (track) track.enabled = !this.forceMuted;
     this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: !this.forceMuted, onStage: true });
-    if (this.isHost) {
+    if (this.isHost && !this.officialRoom) {
       this.reseat();
       this.broadcastRoster();
     } else {
@@ -1271,6 +1329,8 @@ export class VoiceEngine {
     if (!this.iCanModerate) return;
     const p = this.peers.get(peerId);
     if (!p || p.meta.onStage) return;
+    if (this.officialRoom && isOfficialOwnerUid(p.meta.uid)
+      && p.meta.uid !== this.profile.uid && !isAppOwner(this.profile.uid)) return;
     if (this.stageCount() >= 15) {
       this.denyStageRequest(peerId);
       return;
@@ -1284,6 +1344,8 @@ export class VoiceEngine {
   denyStageRequest(peerId: string): void {
     if (!this.iCanModerate) return;
     if (isAppOwner(this.peers.get(peerId)?.meta.uid)) return; // UID 1 nunca é negado
+    if (this.officialRoom && isOfficialOwnerUid(this.peers.get(peerId)?.meta.uid)
+      && !isAppOwner(this.profile.uid)) return;
     this.sendTo(peerId, { type: 'seat', peerId, seat: -1 });
   }
 
@@ -1291,7 +1353,9 @@ export class VoiceEngine {
   sendSeatInvite(peerId: string, seat: number | null, fromName: string): void {
     if (!this.iCanModerate) return;
     // Cadeira do dono só o dono/UID 1 oferece.
-    if (seat === 0 && !this.isHost && !isAppOwner(this.profile.uid)) seat = null;
+    if (seat === 0 && !this.isHost && !isAppOwner(this.profile.uid) && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid))) seat = null;
+    if (this.officialRoom && seat === 0
+      && !isOfficialOwnerUid(this.peers.get(peerId)?.meta.uid)) return;
     this.sendTo(peerId, { type: 'seat-invite', peerId, seat, fromName });
   }
 
@@ -1315,9 +1379,12 @@ export class VoiceEngine {
    */
   assignSeatTo(peerId: string, seat: number): void {
     if (!this.iCanModerate) return;
-    if (seat === 0 && !this.isHost && !isAppOwner(this.profile.uid)) return;
+    if (seat === 0 && !this.isHost && !isAppOwner(this.profile.uid) && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid))) return;
     const p = this.peers.get(peerId);
     if (!p) return;
+    if (this.officialRoom && seat === 0 && !isOfficialOwnerUid(p.meta.uid)) return;
+    if (this.officialRoom && isOfficialOwnerUid(p.meta.uid)
+      && p.meta.uid !== this.profile.uid && !isAppOwner(this.profile.uid)) return;
     // Dar cadeira de palco ao UID 1 pode; jogá-lo para a plateia, nunca.
     if (isAppOwner(p.meta.uid) && (seat < 0 || seat >= 15)) return;
     p.meta.seat = seat;
@@ -1391,7 +1458,7 @@ export class VoiceEngine {
     this.emit();
     this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: false, onStage: false });
     this.broadcast({ type: 'seat', peerId: this.selfId, seat: self.meta.seat });
-    if (this.isHost) {
+    if (this.isHost && !this.officialRoom) {
       this.reseat();
       this.broadcastRoster();
     }
@@ -1415,6 +1482,7 @@ export class VoiceEngine {
   /** Avisa todo mundo que a cadeira de alguém limpou (desceu/expulso). */
   broadcastSeatCleared(peerId: string): void {
     const p = this.peers.get(peerId);
+    if (p && peerId !== this.selfId && !this.canModerateUid(p.meta.uid)) return;
     if (p) {
       p.meta.onStage = false;
       p.meta.micOn = false;

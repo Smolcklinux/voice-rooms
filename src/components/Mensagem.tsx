@@ -30,6 +30,11 @@ import {
   setUnread,
 } from '../lib/social';
 import { fetchMyRoom, fetchRooms } from '../lib/roomsApi';
+import {
+  canRunOfficialRoomCommand, canSeeOfficialHelp, officialHelpText,
+  parseOfficialCommand,
+} from '../lib/officialRooms';
+import { evictOfficialRoomVoice, runOfficialRoomCommand } from '../lib/officialRoomsApi';
 import { displayName, loadRemarks } from '../lib/remarks';
 import {
   OFFICIAL_UID,
@@ -1236,6 +1241,80 @@ function ThreadView({
           if (access) setShowAdminPanel(true);
           else setOfficialStatus('Seu acesso ao painel de administração foi retirado.');
         }).catch(() => setOfficialStatus('Não consegui conferir seu acesso agora. Tente de novo.'));
+        return;
+      }
+      // Comandos das salas oficiais (Gabriel, 2026-12-22): só no
+      // chat oficial, nunca transmitidos. Abrir/fechar UID 1–3;
+      // /help ADM/dono/staff UID 1–50. Servidor reconfere tudo.
+      const officialCommand = parseOfficialCommand(body);
+      if (officialCommand) {
+        setText('');
+        if (officialCommand.action === 'help') {
+          if (!canSeeOfficialHelp(profile.uid)) {
+            setOfficialStatus('O /help é só para ADM/dono no chat oficial.');
+            return;
+          }
+          setSendingOfficial(true);
+          void runOfficialRoomCommand('/help').then((res) => {
+            setMessages((cur) => [...cur, {
+              id: `official-help-${Date.now()}`, fromUid: OFFICIAL_UID,
+              from: 'Fallou Oficial', text: res.data?.help ?? officialHelpText(), at: Date.now(),
+            }]);
+            setOfficialStatus('Comandos listados acima. Nada foi transmitido.');
+          }).catch(() => setOfficialStatus('Comandos: ' + officialHelpText()))
+            .finally(() => setSendingOfficial(false));
+          return;
+        }
+        if (!canRunOfficialRoomCommand(profile.uid)) {
+          setOfficialStatus('Só ADM/dono (UID 1–3) abre ou fecha sala oficial por comando.');
+          return;
+        }
+        setSendingOfficial(true);
+        setOfficialStatus('Executando comando da sala oficial...');
+        void runOfficialRoomCommand(officialCommand.command).then(async (res) => {
+          if (res.error || !res.data) {
+            setOfficialStatus(res.error ?? 'Não consegui executar o comando agora.');
+            return;
+          }
+          let message = res.data.message;
+          // Fechar no banco não derruba quem já está no LiveKit:
+          // a API oficial-close-evict remove não-donos e preserva
+          // UID 1–3. Falha aqui é mostrada, nunca sucesso fingido.
+          if (res.data.action === 'close' && res.data.code) {
+            // Evict idempotente: tenta até 3x com pequena espera
+            // enquanto houver erro ou failed>0. Status honesto no
+            // fim — nunca "voz encerrada" se ainda ficou gente.
+            let evict = await evictOfficialRoomVoice(res.data.code)
+              .catch(() => null);
+            for (let attempt = 1; attempt < 3
+              && (!evict || evict.error || (evict.data?.failed ?? 0) > 0); attempt += 1) {
+              setOfficialStatus(`${message} Derrubando a voz de quem ficou (tentativa ${attempt + 1} de 3)...`);
+              await new Promise((r) => window.setTimeout(r, 1200 * attempt));
+              evict = await evictOfficialRoomVoice(res.data.code)
+                .catch(() => null);
+            }
+            if (!evict || evict.error || (evict.data?.failed ?? 0) > 0) {
+              const failed = evict?.data?.failed ?? 0;
+              message += failed > 0
+                ? ` A sala fechou, mas ${failed} participante(s) ainda estão na voz depois de 3 tentativas. Feche de novo para tentar derrubar o resto.`
+                : ` A sala fechou, mas a voz não caiu para todos: ${evict?.error ?? 'sem resposta do servidor'} (3 tentativas). Feche de novo para tentar de novo.`;
+            } else if ((evict.data?.removed ?? 0) > 0) {
+              message += ` Voz encerrada para ${evict.data?.removed} participante(s); donos UID 1–3 preservados.`;
+            } else {
+              message += ' Ninguém além dos donos UID 1–3 estava na voz.';
+            }
+          }
+          setOfficialStatus(message);
+          window.dispatchEvent(new CustomEvent('fallou:official-rooms-changed'));
+        }).catch(() => setOfficialStatus('Não consegui executar o comando. Confira a conexão.'))
+          .finally(() => setSendingOfficial(false));
+        return;
+      }
+      if (body.startsWith('/')) {
+        setText('');
+        setOfficialStatus(canSeeOfficialHelp(profile.uid)
+          ? 'Comando não reconhecido. Digite /help para ver todos os comandos.'
+          : 'Comando não reconhecido no canal oficial.');
         return;
       }
       if (!asOfficial && !signedRole) {

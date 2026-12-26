@@ -133,7 +133,10 @@ export interface VoiceSdk {
   lockSeat(seat: number, locked: boolean): void;
   setLockedSeats(seats: number[]): void;
   setModerator(on: boolean): void;
+  setOfficialRoom?(on: boolean): void;
   setRoomAdmins(uids: string[], known?: boolean): void;
+  /** UIDs revogados conhecidos (panel_revoked_at): sem poder oficial. */
+  setRevokedUids(uids: string[]): void;
   setInviteOnly(on: boolean): void;
   /** Nº de cadeiras da sala (4/8/12/15) — trava toque/convite fora dela. */
   setSeatCount(count: number): void;
@@ -169,6 +172,8 @@ export interface VoiceSdkOptions {
   /** Sala protegida por senha: visitante sem passe nunca cai para
    * PeerJS (V27) — RoomView passa room.hasPassword aqui. */
   hasPassword?: boolean;
+  /** Sala oficial 101–103: UID 1–3 agem como donos. */
+  official?: boolean;
   profile: Profile;
   isHost: boolean;
   cb: SdkCallbacks;
@@ -248,6 +253,7 @@ export interface MediaEngine {
   /** Envia um sinal de assento pelo transporte do motor (salas só locais). */
   sendSeatSignal(msg: SeatSignal): void;
   setAdminUids?(uids: string[], known?: boolean): void;
+  setRevokedUids?(uids: string[]): void;
   /** Mute do dono/admin neste aparelho: setMic(true) não fura. */
   setForceMuted?(on: boolean): void;
   /** Dono da sala aprendido pelo snapshot (salas sem hostUid inicial). */

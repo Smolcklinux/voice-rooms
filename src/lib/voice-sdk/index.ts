@@ -2,7 +2,9 @@ import { isLegacyDefaultLockedSeats, loadLockedSeats, saveLockedSeats } from '..
 import { captureVoiceError } from '../errorMonitoring/monitor';
 import { mapVoiceSendLabel } from '../errorMonitoring/scrub';
 import {
+  canModerateRoom,
   canModerateTarget,
+  isOfficialOwnerUid,
   fallbackRetryDelay,
   seatRaceLoser,
   type RoomAuthority,
@@ -81,6 +83,7 @@ class FallouVoiceSdk implements VoiceSdk {
   private generation = 0;
   private adminUids: string[] = [];
   private adminsKnown = false;
+  private revokedUids: string[] = [];
   private learnedHostUid: string | undefined;
   private seatCount = 15;
   private roomMuted = new Set<string>();
@@ -94,6 +97,9 @@ class FallouVoiceSdk implements VoiceSdk {
 
   constructor(opts: VoiceSdkOptions) {
     this.opts = opts;
+    if (opts.profile.panelRevokedAt && !isAppOwner(opts.profile.uid)) {
+      this.revokedUids = [opts.profile.uid];
+    }
     this.locked = new Set(loadLockedSeats(opts.roomCode));
     this.seats = new SeatStore({
       roomCode: opts.roomCode,
@@ -117,8 +123,10 @@ class FallouVoiceSdk implements VoiceSdk {
       lockedSeats: () => [...this.locked],
       canInvite: () => this.canModerate,
       hostUid: opts.hostUid,
+      official: opts.official,
       roomAdminUids: () => this.adminUids,
       adminsKnown: () => this.adminsKnown,
+      revokedUids: () => this.revokedUids,
       seatCount: () => this.seatCount,
       canModerate: () => this.canModerate,
       // Trancas persistidas (063) fundem com as do fio/local:
@@ -160,14 +168,19 @@ class FallouVoiceSdk implements VoiceSdk {
 
   private authority(): RoomAuthority {
     return {
-      hostUid: this.opts.hostUid ?? this.learnedHostUid,
-      adminUids: this.adminUids,
+      // Oficial não tem hostUid: dono é a plataforma, UID 1–3 agem
+      // como donos. Host aprendido de snapshot nunca vira dono dela.
+      hostUid: this.opts.official ? undefined : this.opts.hostUid ?? this.learnedHostUid,
+      adminUids: this.opts.official ? [] : this.adminUids,
       adminsKnown: this.adminsKnown,
+      official: this.opts.official,
+      revokedUids: this.revokedUids,
     };
   }
 
   private get selfForceMuted(): boolean {
-    return this.roomMuted.has(this.opts.profile.uid) && !isAppOwner(this.opts.profile.uid);
+    return this.roomMuted.has(this.opts.profile.uid) && !isAppOwner(this.opts.profile.uid)
+      && !(this.opts.official && isOfficialOwnerUid(this.opts.profile.uid));
   }
 
   /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
@@ -192,8 +205,14 @@ class FallouVoiceSdk implements VoiceSdk {
     // servidor (que confere o passe) abre a voz. Dono/UID 1 livres.
     const passwordLocked =
       this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1';
+    // Sala oficial também NUNCA cai para o PeerJS (como senha): o
+    // peer do host é previsível e a identidade lá é autodeclarada —
+    // dono/staff oficial só com token assinado do LiveKit. Sem
+    // LiveKit, erro honesto, sem dividir a sala num mundo forjável.
+    const officialLocked = this.opts.official === true;
+    const noPeerJsFallback = passwordLocked || officialLocked;
     // 1) LiveKit primeiro (salvo se a cota gratuita acabou).
-    if (!quotaExhausted() || passwordLocked) {
+    if (!quotaExhausted() || noPeerJsFallback) {
       const result = await this.tryLiveKit(gen);
       if (result === 'connected' || result === 'aborted') return;
       if (result === 'auth-error') return;
@@ -205,9 +224,11 @@ class FallouVoiceSdk implements VoiceSdk {
       // só o estado final, se a volta falhar de vez, é avisado).
       // Sem aviso de modo: compatível entra em silêncio e a volta
       // ao principal é programada (Gabriel, 2026-12-17).
-      if (passwordLocked) {
+      if (noPeerJsFallback) {
         this.opts.cb.onError(
-          'Não consegui ligar a voz desta sala protegida por senha agora. Confira a internet, saia e entre de novo digitando a senha.',
+          officialLocked
+            ? 'Não consegui ligar a voz segura desta sala oficial agora. Confira a internet, saia e entre de novo.'
+            : 'Não consegui ligar a voz desta sala protegida por senha agora. Confira a internet, saia e entre de novo digitando a senha.',
         );
         return;
       }
@@ -235,9 +256,11 @@ class FallouVoiceSdk implements VoiceSdk {
         this.opts.profile,
         this.opts.isHost,
         this.mediaCallbacks(),
-        { hostUid: this.opts.hostUid ?? this.learnedHostUid },
+        { hostUid: this.opts.official ? undefined : this.opts.hostUid ?? this.learnedHostUid },
       );
+      lk.setOfficialRoom(Boolean(this.opts.official));
       lk.setAdminUids(this.adminUids, this.adminsKnown);
+      lk.setRevokedUids(this.revokedUids);
       try {
         await lk.start();
         if (this.destroyed || gen !== this.generation) {
@@ -311,6 +334,9 @@ class FallouVoiceSdk implements VoiceSdk {
   }
 
   private async startPeerJs(gen: number): Promise<boolean> {
+    // Trava central: oficial nunca instancia o motor PeerJS, nem
+    // por cota, queda ou retry — quem chamou mostra o erro honesto.
+    if (this.opts.official) return false;
     const engine = new PeerJSEngine(
       this.opts.roomCode,
       this.opts.profile,
@@ -318,7 +344,9 @@ class FallouVoiceSdk implements VoiceSdk {
       this.mediaCallbacks(),
       this.opts.hostUid ?? this.learnedHostUid,
     );
+    engine.setOfficialRoom(Boolean(this.opts.official));
     engine.setAdminUids(this.adminUids, this.adminsKnown);
+    engine.setRevokedUids(this.revokedUids);
     await engine.start();
     if (this.destroyed || gen !== this.generation) {
       try { engine.leave(); } catch { /* ignora */ }
@@ -371,7 +399,12 @@ class FallouVoiceSdk implements VoiceSdk {
       if (result === 'aborted' || this.destroyed || gen !== this.generation) return;
       if (result === 'auth-error') return;
       const back = await this.startPeerJs(gen);
-      if (!back) return;
+      if (!back) {
+        if (this.opts.official && !this.destroyed && gen === this.generation) {
+          this.opts.cb.onError('A voz segura desta sala oficial caiu. Saia e entre de novo.');
+        }
+        return;
+      }
       if (wasOnStage && this.seats.mySeat !== null) {
         await (this.media as MediaEngine | null)?.enterStage().catch(() => false);
         this.applyForceMute();
@@ -475,12 +508,16 @@ class FallouVoiceSdk implements VoiceSdk {
       await this.waitSeatsReady();
       // Imunidade do UID 1: sobe direto em qualquer sala, sem aprovação
       // e sem trava de cadeira (só não tira ninguém de cadeira ocupada).
-      if (this.opts.isHost || isAppOwner(this.opts.profile.uid)) {
+      if ((this.opts.isHost && !this.opts.official) || isAppOwner(this.opts.profile.uid)
+        || (this.opts.official && isOfficialOwnerUid(this.opts.profile.uid)
+          && !this.selfRevokedOfficial)) {
+        // Cadeira 0 ocupada (primeiro dono sentado fica): o outro
+        // dono senta em cadeira comum e publica do mesmo jeito.
         const seat = !this.stageSeats().includes(0)
           ? 0
           : firstFreeSeat(
               this.stageSeats(),
-              isAppOwner(this.opts.profile.uid) ? [] : [...this.locked],
+              this.canBypassStageGate ? [] : [...this.locked],
               this.maxSeat,
             );
         if (seat === null) {
@@ -491,13 +528,13 @@ class FallouVoiceSdk implements VoiceSdk {
         await this.enterStageOrRollback();
         return;
       }
-      if (this.inviteOnly && !this.canModerate) {
+      if (this.inviteOnly && !this.canBypassStageGate) {
         this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
         return;
       }
       const seat = firstFreeSeat(
         this.stageSeats(),
-        this.canModerate ? [] : [...this.locked],
+        this.canBypassStageGate ? [] : [...this.locked],
         this.maxSeat,
       );
       if (seat === null) { this.opts.cb.onStageDenied(); return; }
@@ -536,11 +573,12 @@ class FallouVoiceSdk implements VoiceSdk {
         return;
       }
     }
-    if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+    if (seat === 0 && !(this.opts.isHost && !this.opts.official) && !isAppOwner(this.opts.profile.uid)
+      && !(this.opts.official && isOfficialOwnerUid(this.opts.profile.uid) && !this.selfRevokedOfficial)) {
       this.opts.cb.onNotice?.('A cadeira do dono é só do dono da sala.');
       return;
     }
-    if (this.locked.has(seat) && !this.canModerate) {
+    if (this.locked.has(seat) && !this.canBypassStageGate) {
       this.opts.cb.onNotice?.('Este assento está trancado pelo dono ou admin da sala.');
       return;
     }
@@ -551,7 +589,7 @@ class FallouVoiceSdk implements VoiceSdk {
       // Conferência fresca depois da trava: outro toque/aparelho pode
       // ter sentado nesta cadeira enquanto eu decidia.
       if (this.stageSeats().includes(seat) && this.seats.mySeat !== seat) {
-        const alt = firstFreeSeat(this.stageSeats(), this.canModerate ? [] : [...this.locked], this.maxSeat);
+        const alt = firstFreeSeat(this.stageSeats(), this.canBypassStageGate ? [] : [...this.locked], this.maxSeat);
         if (alt === null) {
           this.opts.cb.onNotice?.('Alguém sentou nessa cadeira e o palco encheu. Você ficou na plateia.');
           return;
@@ -560,7 +598,7 @@ class FallouVoiceSdk implements VoiceSdk {
         seat = alt;
       }
       const wasOnStage = this.seats.mySeat !== null;
-      if (!wasOnStage && this.inviteOnly && !this.canModerate && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+      if (!wasOnStage && this.inviteOnly && !this.canBypassStageGate) {
         this.opts.cb.onNotice?.('Nesta sala só sobe quem for convidado pelo dono ou admin.');
         return;
       }
@@ -591,8 +629,13 @@ class FallouVoiceSdk implements VoiceSdk {
     target: { uid: string; name: string; avatarUrl?: string; color: string },
     seat?: number,
   ): Promise<boolean> {
-    if (seat === 0 && !this.opts.isHost && !isAppOwner(this.opts.profile.uid)) {
+    if (seat === 0 && !(this.opts.isHost && !this.opts.official) && !isAppOwner(this.opts.profile.uid)
+      && !(this.opts.official && isOfficialOwnerUid(this.opts.profile.uid) && !this.selfRevokedOfficial)) {
       this.opts.cb.onNotice?.('A cadeira do dono só o dono da sala pode oferecer.');
+      return Promise.resolve(false);
+    }
+    if (this.opts.official && seat === 0 && !isOfficialOwnerUid(target.uid)) {
+      this.opts.cb.onNotice?.('Na sala oficial, a cadeira do dono é só para UID 1, 2 ou 3.');
       return Promise.resolve(false);
     }
     return this.seats.invite(target, seat);
@@ -629,25 +672,70 @@ class FallouVoiceSdk implements VoiceSdk {
     return ok;
   }
 
-  private moderator = false;
-  setModerator(on: boolean): void { this.moderator = on; }
+  private explicitModerator = false;
+  setModerator(on: boolean): void { this.explicitModerator = on; }
   setRoomAdmins(uids: string[], known = true): void {
-    // UID 1 nunca é admin da sala (ele está acima da sala).
-    this.adminUids = uids.filter((u) => !isAppOwner(u));
+    // UID 1 nunca é admin da sala (ele está acima da sala); na
+    // oficial, UID 1–3 são donos, nunca "admin nomeado".
+    // Oficial não tem admin nomeado: lista sempre vazia.
+    this.adminUids = this.opts.official
+      ? []
+      : uids.filter((u) => !isAppOwner(u));
     if (known) this.adminsKnown = true;
-    this.moderator = this.adminUids.includes(this.opts.profile.uid);
+    // NÃO apaga o moderator explícito: staff oficial modera pelo
+    // papel (RoomView setModerator), mesmo sem estar na lista de
+    // admins nomeados — a lista nova não rebaixa a staff.
     this.media?.setAdminUids?.(this.adminUids, this.adminsKnown);
+  }
+  setRevokedUids(uids: string[]): void {
+    const next = new Set(uids.filter((u) => !isAppOwner(u)));
+    if (this.opts.profile.panelRevokedAt && !isAppOwner(this.opts.profile.uid)) {
+      next.add(this.opts.profile.uid);
+    }
+    this.revokedUids = [...next];
+    this.media?.setRevokedUids?.(this.revokedUids);
+  }
+  private get moderator(): boolean {
+    return this.explicitModerator || this.adminUids.includes(this.opts.profile.uid);
   }
   private inviteOnly = false;
   setInviteOnly(on: boolean): void { this.inviteOnly = on; }
   setSeatCount(count: number): void {
+    // Oficial é sempre 15 cadeiras, venha o que vier da tela/fio.
+    if (this.opts.official) { this.seatCount = 15; return; }
     if ([4, 8, 12, 15].includes(count)) this.seatCount = count;
   }
   setRoomMuted(uids: string[]): void {
-    this.roomMuted = new Set(uids.filter((u) => !isAppOwner(u)));
+    this.roomMuted = new Set(uids.filter((u) => !isAppOwner(u)
+      && !(this.opts.official && isOfficialOwnerUid(u))));
     this.applyForceMute();
   }
-  private get canModerate(): boolean { return this.opts.isHost || this.moderator || isAppOwner(this.opts.profile.uid); }
+  private get selfRevokedOfficial(): boolean {
+    return Boolean(this.opts.official)
+      && !isAppOwner(this.opts.profile.uid)
+      && this.revokedUids.includes(this.opts.profile.uid);
+  }
+
+  private get canModerate(): boolean {
+    if (this.selfRevokedOfficial) return false;
+    return (this.opts.isHost && !this.opts.official) || this.moderator
+      || isAppOwner(this.opts.profile.uid)
+      || canModerateRoom(this.opts.profile.uid, this.authority());
+  }
+
+  /**
+   * Fura só-convidados/cadeado sem convite: só dono/configuração
+   * (host, UID 1, dono oficial UID 1–3, admin nomeado da sala
+   * comum). Staff oficial UID 4–50 modera, mas NÃO fura o palco
+   * por canModerate — sobe por convite/aprovação como os demais.
+   */
+  private get canBypassStageGate(): boolean {
+    if (isAppOwner(this.opts.profile.uid)) return true;
+    if (this.opts.official) {
+      return isOfficialOwnerUid(this.opts.profile.uid) && !this.selfRevokedOfficial;
+    }
+    return this.opts.isHost || this.moderator;
+  }
 
   /** Cadeiras trancadas vindas do dono/admin (estado compartilhado). */
   setLockedSeats(seats: number[]): void {
@@ -669,6 +757,8 @@ class FallouVoiceSdk implements VoiceSdk {
 
   lockSeat(seat: number, locked: boolean): void {
     if (!this.canModerate || !isStageSeat(seat)) return;
+    // Trancar cadeira na oficial é configuração: só dono UID 1–3.
+    if (this.opts.official && !isOfficialOwnerUid(this.opts.profile.uid)) return;
     if (locked) {
       // Trancar cadeira ocupada desce o ocupante de verdade (exceto
       // UID 1, dono protegido e eu mesmo trancando minha cadeira).
@@ -720,7 +810,7 @@ class FallouVoiceSdk implements VoiceSdk {
   private canModeratePeer(peerId: string): boolean {
     const uid = this.targetUid(peerId);
     if (!uid) return false;
-    if (this.opts.isHost && !isAppOwner(uid) && uid !== this.opts.profile.uid) return true;
+    if (this.opts.isHost && !this.opts.official && !isAppOwner(uid) && uid !== this.opts.profile.uid) return true;
     return canModerateTarget(this.opts.profile.uid, uid, this.authority());
   }
 
@@ -830,7 +920,7 @@ class FallouVoiceSdk implements VoiceSdk {
         if (this.destroyed) return;
         this.lastEngineSnap = snap;
         const hostPeer = snap.peers.find((p) => p.meta.isHost);
-        if (hostPeer && !this.learnedHostUid) {
+        if (hostPeer && !this.learnedHostUid && !this.opts.official) {
           this.learnedHostUid = hostPeer.meta.uid;
           this.media?.setHostUid?.(hostPeer.meta.uid);
         }
@@ -889,6 +979,10 @@ class FallouVoiceSdk implements VoiceSdk {
         // e volta programada com backoff — nunca divide em silêncio.
         if (this.destroyed || this.switchingEngine || this.engine !== 'livekit') return;
         // Sala com senha: sem fallback PeerJS nem na queda (V27).
+        if (this.opts.official) {
+          this.opts.cb.onError('A voz segura desta sala oficial caiu. Saia e entre de novo.');
+          return;
+        }
         if (this.opts.hasPassword === true && !this.opts.isHost && this.opts.profile.uid !== '1') {
           this.opts.cb.onError('A voz desta sala protegida por senha caiu. Saia e entre de novo digitando a senha.');
           return;
@@ -1024,6 +1118,7 @@ class FallouVoiceSdk implements VoiceSdk {
       rival.meta.uid,
       mySeat,
       this.authority().hostUid,
+      Boolean(this.opts.official),
     );
     if (loser !== this.opts.profile.uid) return;
     this.resolvingSeatRace = true;
@@ -1032,7 +1127,7 @@ class FallouVoiceSdk implements VoiceSdk {
         const occupied = this.stageSeats().filter((seat) => seat !== mySeat);
         const alt = firstFreeSeat(
           [...occupied, mySeat],
-          this.canModerate ? [] : [...this.locked],
+          this.canBypassStageGate ? [] : [...this.locked],
           this.maxSeat,
         );
         if (alt === null) {

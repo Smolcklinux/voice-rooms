@@ -65,6 +65,7 @@ export type { ReactionPet };
 import { safeAudioUrl, safeMomentMediaUrl, safeStoryPhotoUrl, safeVideoUrl } from '../lib/wireGuard';
 import { PETS } from '../lib/personality';
 import { canonicalUid } from '../lib/staff';
+import { isOfficialRoom, isOfficialRoomOpen } from '../lib/officialRooms';
 import { submitReport, type ReportReason } from '../lib/reports';
 import VoicePlayer from './VoicePlayer';
 import VoiceRecorder from './VoiceRecorder';
@@ -241,7 +242,13 @@ async function fetchAuthorPresence(uids: string[]): Promise<Map<string, AuthorPr
       getPresenceOnCloud(numeric).catch(() => new Map<number, number>()),
     ]);
     if (!rooms || membersRes.error || !membersRes.data) return out;
-    const publicByDbId = new Map(rooms.filter((r) => r.dbId && !r.isPrivate).map((r) => [r.dbId as string, r]));
+    // Oficial fechada não vaza presença nos Momentos: nem nome da
+    // sala nem botão Entrar para sala que não está aberta.
+    const publicByDbId = new Map(
+      rooms
+        .filter((r) => r.dbId && !r.isPrivate && (!isOfficialRoom(r) || isOfficialRoomOpen(r)))
+        .map((r) => [r.dbId as string, r]),
+    );
     for (const m of membersRes.data as { room_id: string; uid: number; joined_at?: string | null }[]) {
       const room = publicByDbId.get(m.room_id);
       if (!room) continue; // privada ou fora da lista pública: silêncio total

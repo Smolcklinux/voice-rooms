@@ -83,6 +83,9 @@ import { checkGiftRecipients, giftSendFingerprint, type GiftSendOutcome } from '
 import CurrencyIcon from './CurrencyIcon';
 import { LUCKY_BAG_MAX_TOTAL, LUCKY_BAG_RESULT_GRACE_MS, LUCKY_BAG_TTL_MS, MEGAPHONE_COST_GOLD, cappedGoldReward, localDateKey, claimExpiredLuckyBagRefunds, claimLuckyBagCredit, claimPendingLuckyReturn, markLuckyBagRefunded, markLuckyBagShareClaimed, markMegaphoneSent, pendingLuckyBagsFor, markTreasureClaimed, megaphoneCooldownRemainingMs, recordLedger, registerLuckyGift, savePendingLuckyBag, splitLuckyBagShares, treasureClaimedToday } from '../lib/economy';
 import DmSheet from './DmSheet';
+import OfficialRooms from './OfficialRooms';
+import { getOfficialLiveState, listOfficialRooms, runOfficialOwnerAction, updateOfficialRoomSettings, type OfficialOwnerAction } from '../lib/officialRoomsApi';
+import { OFFICIAL_SEAT_COUNT, isOfficialRoomOwner, officialCatalog } from '../lib/officialRooms';
 import {
   claimGoldOnServer,
   clearUncertainGiftAttempt,
@@ -365,8 +368,13 @@ function roomRoleFor(
   roomOwnerUid: string | undefined,
   roomAdmins: string[],
   selfHostUid?: string,
+  official = false,
 ): RoomRole {
   if (!uid) return null;
+  if (official) {
+    // Oficial não tem admin nomeado: só selo de dono UID 1–3.
+    return isOfficialRoomOwner(uid) ? 'owner' : null;
+  }
   if ((roomOwnerUid && uid === roomOwnerUid) || (selfHostUid && uid === selfHostUid)) return 'owner';
   if (roomAdmins.includes(uid)) return 'admin';
   return null;
@@ -596,7 +604,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     let alive = true;
     const refresh = async () => {
       if (document.hidden) return;
-      const fresh = await fetchRoomByCode(room.code);
+      const fresh = await fetchRoomByCode(room.code, profile.uid);
       if (!alive || !fresh) return;
       setRoomState((cur) => {
         if (
@@ -708,7 +716,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // dono nomear alguém nesta sessão. Sem isso, retransmitir a lista
   // vazia inicial apagaria os admins de todo mundo (ver retransmissão).
   const [roomAdminsKnown, setRoomAdminsKnown] = useState(false);
+  // Revogados conhecidos (panel_revoked_at): próprio perfil + staff
+  // presente buscada na nuvem. Na oficial, revogado não é dono/
+  // staff operacional e o estado dele não vale. Sem dado remoto,
+  // lista só com o conhecido — servidor continua autoridade.
+  const [revokedUids, setRevokedUids] = useState<string[]>(() =>
+    profile.panelRevokedAt && profile.uid !== '1' ? [profile.uid] : []);
+  const revokedUidsRef = useRef<string[]>(revokedUids);
+  revokedUidsRef.current = revokedUids;
   const [seatCount, setSeatCount] = useState<number>(() => {
+    // Oficial é sempre 15 cadeiras: localStorage/tamanho velho da
+    // lista nunca encolhe a sala oficial.
+    if (room.officialKind) return OFFICIAL_SEAT_COUNT;
     try {
       const n = Number(localStorage.getItem(`fallou.seatCount.${room.code}`));
       const local = [4, 8, 12, 15].includes(n) ? n : 8; // padrão 8 no total: dono + 7
@@ -786,6 +805,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   gameFlowActiveRef.current = gameFlowActive;
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
+  const isRoomOwnerRef = useRef(false);
+  isRoomOwnerRef.current = room.officialKind
+    ? isOfficialRoomOwner(profile.uid) && !revokedUids.includes(profile.uid)
+    : isHost;
 
   const ludoTimerRef = useRef<number | null>(null);
   const ludoRollBusyRef = useRef(false);
@@ -793,11 +816,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const ludoAuthorityAbsentSinceRef = useRef<number | null>(null);
   const ludoLobbyHostAbsentRef = useRef<{ key: string; since: number } | null>(null);
   const ludoAttestedFinishRef = useRef<string | null>(null);
-  const moderatorUidsNow = () =>
-    [room.hostUid, ...roomAdminsRef.current, '1'].filter((u): u is string => Boolean(u));
+  const moderatorUidsNow = () => room.officialKind
+    // Oficial: sem admin nomeado — donos UID 1–3 (revogado fora).
+    ? ['1', '2', '3'].filter((u) => !revokedUidsRef.current.includes(u))
+    : [room.hostUid, ...roomAdminsRef.current, '1'].filter((u): u is string => Boolean(u));
   const presentUidsNow = () => peersRef.current.map((x) => x.meta.uid);
   const ludoAuthorityMine = (st: LudoState | null) =>
-    Boolean(st && (st.authorityUid ? st.authorityUid === profile.uid : isHostRef.current));
+    Boolean(st && (st.authorityUid ? st.authorityUid === profile.uid : isRoomOwnerRef.current));
   /**
    * Autoridade do Ludo publica estado novo. Ação ilegal devolve a
    * MESMA referência na engine: aqui ela não vira broadcast nem
@@ -858,7 +883,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     broadcastLobby(lobbyStartCountdown(next, Date.now()));
   };
   /** Dono abre as cadeirinhas (ou reabre depois da partida). */
-  const openLudoLobby = () => {
+  const openLudoLobby = async () => {
+    // Sala oficial: abrir jogo passa pelo servidor (dono 1-3, auditado).
+    if (!(await officialGate('games', null, { game: 'ludo', state: 'open' }))) return;
     setLudoLobbyHidden(false);
     if (ludoLobbyRef.current) {
       // Mesa vigente (minha ou do sucessor): só mostro; retransmito
@@ -868,14 +895,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       }
       return;
     }
-    if (!isHostRef.current) {
+    if (!isRoomOwnerRef.current) {
       showToast('Só o dono da sala abre o Ludo — quando ele abrir, desça numa cadeirinha.', { kind: 'info' });
       return;
     }
     broadcastLobby(createLudoLobby(randomEventId(), profile.uid, profile.name));
   };
-  const cancelLudoLobby = () => {
+  const cancelLudoLobby = async () => {
     if (!ludoLobbyMine()) return;
+    if (!(await officialGate('games', null, { game: 'ludo', state: 'close' }))) return;
     broadcastLobby(null);
     showToast('Mesa do Ludo cancelada.', { kind: 'info' });
   };
@@ -1106,7 +1134,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [bullets, setBullets] = useState<{ id: string; text: string; name: string; top: number }[]>([]);
   const [showBullet, setShowBullet] = useState(false);
   const [bulletText, setBulletText] = useState('');
-  const [seatTheme, setSeatTheme] = useState<string>(() => { try { return localStorage.getItem(`fallou.seatTheme.${room.code}`) ?? 'padrao'; } catch { return 'padrao'; } });
+  const [seatTheme, setSeatTheme] = useState<string>(() => {
+    // Oficial: tema vem do servidor (RoomInfo/live state), nunca
+    // do localStorage velho deste aparelho.
+    if (room.officialKind) return room.seatTheme ?? 'padrao';
+    try { return localStorage.getItem(`fallou.seatTheme.${room.code}`) ?? 'padrao'; } catch { return 'padrao'; }
+  });
   const [treasureClaimed, setTreasureClaimed] = useState(() => treasureClaimedToday(profile.uid, room.code));
   const [pkPunish, setPkPunish] = useState<string>(PK_PUNISHMENTS[0]);
   const [pkCustomPunish, setPkCustomPunish] = useState('');
@@ -1145,35 +1178,127 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // dono/UID 1 ou já recebeu/agiu neste estado. Sem isso, admin que
   // acabou de entrar retransmitia lista vazia/velha e apagava mute,
   // cadeado ou banimento de todo mundo.
-  const stateKnownRef = useRef({ locked: false, muted: false, blacklist: false, stageMode: false });
+  const stateKnownRef = useRef({ locked: false, muted: false, blacklist: false, stageMode: false, theme: false });
   const lastStateSendRef = useRef(0);
   const goldRef = useRef(gold);
   goldRef.current = gold;
-  const isRoomAdmin = isHost || roomAdmins.includes(profile.uid) || isAppOwner(profile.uid);
-  // Kebab: configurar é só do dono; moderação, dono/admin/UID 1.
-  const kebabVisibility = roomKebabVisibility({ isHost, isRoomAdmin });
+  const isOfficialRoomView = Boolean(room.officialKind);
+  const selfRevoked = isOfficialRoomView && profile.uid !== '1'
+    && (revokedUids.includes(profile.uid) || Boolean(profile.panelRevokedAt));
+  const isOfficialOwner = isOfficialRoomView && isOfficialRoomOwner(profile.uid) && !selfRevoked;
+  const isRoomOwner = isOfficialRoomView ? isOfficialOwner : isHost;
+  // Oficial: sem admin nomeado — dono UID 1–3 ou staff UID 4–50,
+  // revogado conhecido fora. Comum: dono/admin nomeado/UID 1.
+  const isRoomAdmin = isOfficialRoomView
+    ? !selfRevoked && /^[1-9]\d*$/.test(profile.uid)
+      && Number(profile.uid) >= 1 && Number(profile.uid) <= 50
+    : isRoomOwner || roomAdmins.includes(profile.uid) || isAppOwner(profile.uid);
+  // Configuração/diversão da sala (cadeado, só-convidados, Cinema,
+  // PK, roleta, tema/admins): na oficial só dono UID 1–3. Staff
+  // UID 4–50 e admin nomeado moderam (mute/ban/desbanir/descer
+  // quem não é dono), mas não configuram nem viram dono.
+  const canRoomConfig = isOfficialRoomView ? isOfficialOwner : isRoomAdmin;
+  const canRoomConfigRef = useRef(canRoomConfig);
+  canRoomConfigRef.current = canRoomConfig;
+  // Kebab: configurar é do dono; na oficial, UID 1–3 são donos.
+  const kebabVisibility = roomKebabVisibility({ isHost: isRoomOwner, isRoomAdmin });
   const roomAuthority = {
-    hostUid: room.hostUid ?? (isHost ? profile.uid : undefined),
-    adminUids: roomAdmins,
+    hostUid: isOfficialRoomView ? undefined : room.hostUid ?? (isHost ? profile.uid : undefined),
+    adminUids: isOfficialRoomView ? [] : roomAdmins,
     adminsKnown: roomAdminsKnown || isHost,
+    official: isOfficialRoomView,
+    revokedUids,
   };
   /** Posso moderar este alvo? UID 1 nunca; dono só pelo UID 1. */
   const canModerateUid = (uid: string) =>
-    (isHost && !isAppOwner(uid) && uid !== profile.uid) ||
+    (isHost && !isOfficialRoomView && !isAppOwner(uid) && uid !== profile.uid) ||
     canModerateTarget(profile.uid, uid, roomAuthority);
   const targetProtected = (uid: string) => isProtectedTarget(profile.uid, uid, roomAuthority);
+  /**
+   * Sala oficial: poder de dono/moderador só vale com ok do
+   * servidor (official_room_owner_action, auditado). Recusa ou
+   * erro = nada acontece no fio e a pessoa vê o motivo. Sala
+   * comum segue o caminho de sempre.
+   */
+  const officialGate = async (
+    action: OfficialOwnerAction,
+    targetUid?: string | null,
+    payload: Record<string, unknown> = {},
+  ): Promise<boolean> => {
+    if (!isOfficialRoomView) return true;
+    const res = await runOfficialOwnerAction(room.code, action, targetUid, payload)
+      .catch(() => null);
+    if (!res || res.error || !res.data?.ok) {
+      showToast(res?.error ?? 'O servidor não confirmou esta ação na sala oficial. Tente de novo.',
+        { kind: 'warning' });
+      return false;
+    }
+    return true;
+  };
+  // Config que já veio do servidor no RoomInfo é estado conhecido.
+  useEffect(() => {
+    if (!room.officialKind) return;
+    if (typeof room.stageInviteOnly === 'boolean') stateKnownRef.current.stageMode = true;
+    if (room.seatTheme) stateKnownRef.current.theme = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // Ao entrar na oficial, config/mutados/lista negra vêm
+  // do servidor (101), não só do fio de quem já estava.
+  useEffect(() => {
+    if (!room.officialKind) return;
+    let alive = true;
+    void getOfficialLiveState(room.code).then((res) => {
+      if (!alive || res.error || !res.data) return;
+      const live = res.data;
+      // Anúncio oficial usa description (live.announcement):
+      // limpa texto velho de rooms.announcement/catálogo.
+      if (typeof live.announcement === 'string') {
+        setRoomState((cur) => ({
+          ...cur,
+          announcement: live.announcement.trim().slice(0, 500) || undefined,
+        }));
+      }
+      // Oficial não tem admin nomeado: live.admins é ignorado.
+      setRoomAdmins([]);
+      setRoomAdminsKnown(true);
+      setMutedUids((cur) => mergeMutedUids(cur, live.muted.map(String), false, true));
+      setBlacklist((cur) => mergeBlacklist(cur,
+        live.blacklist.map((b) => ({ uid: String(b.uid), name: '', until: Date.parse(b.until) })),
+        false, Date.now(), true));
+      if (typeof live.config.inviteOnly === 'boolean') {
+        setInviteOnly(live.config.inviteOnly);
+        engineRef.current?.setInviteOnly(live.config.inviteOnly);
+        stateKnownRef.current.stageMode = true;
+      }
+      if (live.config.seatTheme) {
+        setSeatTheme(live.config.seatTheme);
+        stateKnownRef.current.theme = true;
+      }
+      if (Array.isArray(live.config.lockedSeats)) {
+        engineRef.current?.setLockedSeats(live.config.lockedSeats);
+        stateKnownRef.current.locked = true;
+      }
+    }).catch(() => { /* sem estado do servidor: vale o fio, sem fingir */ });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.officialKind, room.code]);
   useEffect(() => {
     engineRef.current?.setModerator(isRoomAdmin);
-    engineRef.current?.setRoomAdmins(roomAdmins, roomAdminsKnown || isHost);
-  }, [isRoomAdmin, roomAdmins, roomAdminsKnown, isHost]);
-  useEffect(() => { engineRef.current?.setSeatCount(seatCount); }, [seatCount]);
+    engineRef.current?.setRoomAdmins(
+      isOfficialRoomView ? [] : roomAdmins,
+      roomAdminsKnown || (isRoomOwner && !isOfficialRoomView),
+    );
+    engineRef.current?.setRevokedUids(revokedUids);
+  }, [isRoomAdmin, roomAdmins, roomAdminsKnown, isRoomOwner, isOfficialRoomView, revokedUids]);
+  useEffect(() => { engineRef.current?.setSeatCount(isOfficialRoomView ? OFFICIAL_SEAT_COUNT : seatCount); }, [seatCount, isOfficialRoomView]);
   // Dono sincroniza nº de cadeiras/só-convidados com o servidor
   // (063) ao entrar: o room_seat_take confere seat_count e
   // stage_invite_only do banco, e o default do banco (15/aberta)
   // não pode divergir da sala que o dono configurou neste
   // aparelho. Espelho em segundo plano, sem aguardar nada.
   useEffect(() => {
-    if (!isHost || !room.dbId || !db.isSupabaseConfigured()) return;
+    if (!isHost || room.officialKind || !room.dbId || !db.isSupabaseConfigured()) return;
     persistRoomSetting(
       db.roomSettingsSet(room.code, {
         seatCount: seatCountRef.current,
@@ -1211,7 +1336,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     pkBroadcastTimerRef.current = window.setTimeout(() => {
       pkBroadcastTimerRef.current = null;
       const cur = pkRef.current;
-      if (cur && pkAuthorityRef.current === cur.id) {
+      if (cur && pkAuthorityRef.current === cur.id && canRoomConfigRef.current) {
         engineRef.current?.sendCustom({ kind: 'pk-state', state: cur });
       }
     }, 250);
@@ -1235,7 +1360,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           ? 'pk'
           : null;
   useEffect(() => {
-    if (!isRoomAdmin) return;
+    if (!canRoomConfig) return;
     if (!liveActivity && !liveActivityReportedRef.current) return;
     liveActivityReportedRef.current = liveActivity;
     if (!liveActivity) {
@@ -1256,7 +1381,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       void db.setRoomLiveActivity(room.code, liveActivity);
     }, 30_000);
     return () => window.clearInterval(timer);
-  }, [isRoomAdmin, liveActivity, room.code]);
+  }, [canRoomConfig, liveActivity, room.code]);
   useEffect(
     () => () => {
       if (liveActivityReportedRef.current) {
@@ -1421,7 +1546,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     } catch { return false; }
   };
   useEffect(() => {
-    if (isAppOwner(profile.uid) || isHost) return;
+    if (isAppOwner(profile.uid) || isHost || isOfficialOwner) return;
     if (blacklistLocalFresh() && isBlacklisted(blacklistRef.current, profile.uid)) {
       setError('Você está banido desta sala. Volte quando o prazo acabar ou o dono/admin desbanir.');
       setJoining(false);
@@ -1441,7 +1566,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   useEffect(() => {
     if (startedRef.current) return;
     // Banido/expulso não conecta motor nenhum (barra na entrada).
-    if (!isAppOwner(profile.uid) && !isHost) {
+    if (!isAppOwner(profile.uid) && !isHost && !isOfficialOwner) {
       if (blacklistLocalFresh() && isBlacklisted(blacklistRef.current, profile.uid)) return;
       try {
         if (Number(localStorage.getItem(`fallou.kickCooldown.${room.code}`)) > Date.now()) return;
@@ -1454,6 +1579,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       hostUid: room.hostUid,
       // Sala com senha + visitante nunca cai para PeerJS (V27/lote 1).
       hasPassword: room.hasPassword,
+      official: Boolean(room.officialKind),
       profile,
       isHost,
       cb: {
@@ -1600,15 +1726,20 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         // Autorização por remetente real (auditoria 2026-12-13): antes
         // qualquer participante disparava cinema/YouTube/blacklist/mute/
         // admins na tela de todo mundo com cliente modificado.
-        const senderIsHost = senderUid === room.hostUid || (isHostRef.current && senderUid === profile.uid);
+        const senderIsHost = senderUid === room.hostUid
+          || (Boolean(room.officialKind) && isOfficialRoomOwner(senderUid)
+            && !revokedUidsRef.current.includes(senderUid))
+          || (isHostRef.current && senderUid === profile.uid);
         // Estado da sala validado por dono/admin/UID 1 (wireGuard +
         // roomModeration): só-convidados, mutados, lista negra e
         // cadeiras trancadas de dono/admin/UID 1; nº de cadeiras,
         // tema e admins só do dono/UID 1. Forjado por comum cai aqui.
         if (!isCustomSenderAuthorized(msg.kind, senderUid, {
-          hostUid: room.hostUid ?? (isHostRef.current ? profile.uid : undefined),
-          adminUids: roomAdminsRef.current,
+          hostUid: room.officialKind ? undefined : room.hostUid ?? (isHostRef.current ? profile.uid : undefined),
+          adminUids: room.officialKind ? [] : roomAdminsRef.current,
           adminsKnown: true,
+          official: Boolean(room.officialKind),
+          revokedUids: revokedUidsRef.current,
         })) return;
         if (msg.kind === 'domino-ping') {
           const nowPing = Date.now();
@@ -1623,7 +1754,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             showToast('O Dominó começou na sala — toque na bolinha do Dominó embaixo para assistir.', { kind: 'info' });
           }
         } else if (msg.kind === 'seat-count') {
-          if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
+          if (room.officialKind) setSeatCount(OFFICIAL_SEAT_COUNT);
+          else if ([4, 8, 12, 15].includes(msg.count)) setSeatCount(msg.count);
         } else if (msg.kind === 'ludo-state') {
           // Autoridade do Ludo (lote 3): partida nova só do dono/UID 1;
           // mesma partida só da autoridade atual, do dono/UID 1 ou do
@@ -1641,7 +1773,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           // Dono/UID 1 ou autoridade vigente do lobby (sucessor que
           // assumiu as cadeirinhas e completou a mesa).
           const senderIsHost = senderUid === room.hostUid || senderUid === '1'
-            || senderUid === ludoLobbyRef.current?.hostUid;
+            || senderUid === ludoLobbyRef.current?.hostUid
+            || (Boolean(room.officialKind) && isOfficialRoomOwner(senderUid)
+              && !revokedUidsRef.current.includes(senderUid));
           const sameGame = Boolean(cur && clean.id && cur.id === clean.id);
           if (!sameGame) {
             if (!clean.id) return;
@@ -1793,7 +1927,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }
         } else if (msg.kind === 'ludo-close') {
           const cur = ludoRef.current;
-          const canClose = senderUid === room.hostUid || senderUid === '1' || senderUid === cur?.authorityUid;
+          const canClose = senderUid === room.hostUid || senderUid === '1'
+            || (Boolean(room.officialKind) && isOfficialRoomOwner(senderUid))
+            || senderUid === cur?.authorityUid;
           if (!canClose) return;
           if (cur && !cur.finished && cur.winner === null) {
             // Fechar no meio nunca some sem resultado — e só conta
@@ -1810,10 +1946,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }
         } else if (msg.kind === 'room-mute') {
           // Dono protegido: admin não muta/desmuta o dono (só UID 1).
-          if (room.hostUid && msg.uid === room.hostUid && senderUid !== '1') return;
+          if (room.hostUid && msg.uid === room.hostUid && senderUid !== '1' && !(room.officialKind && isOfficialRoomOwner(senderUid))) return;
+          if (room.officialKind && !canModerateTarget(senderUid, msg.uid, {
+            adminUids: [], official: true, revokedUids: revokedUidsRef.current,
+          })) return;
           stateKnownRef.current.muted = true;
           const wasMuted = mutedRef.current.includes(msg.uid);
-          setMutedUids((cur) => applyRoomMute(cur, msg.uid, msg.muted));
+          setMutedUids((cur) => applyRoomMute(cur, msg.uid, msg.muted, Boolean(room.officialKind)));
           if (msg.uid === profile.uid && !isAppOwner(profile.uid) && wasMuted !== msg.muted) {
             if (msg.muted) { setMicOn(false); engineRef.current?.setMic(false); showToast('Você foi mutado pelo dono ou admin da sala', { kind: 'warning' }); }
             else showToast('Você foi desmutado, pode falar', { kind: 'success' });
@@ -1821,7 +1960,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         } else if (msg.kind === 'room-mutes') {
           stateKnownRef.current.muted = true;
           const wasMuted = mutedRef.current.includes(profile.uid);
-          const next = mergeMutedUids(mutedRef.current, msg.uids, senderIsHost || senderUid === '1');
+          // Oficial: lista de mutados só SOMA (desmute viaja como
+          // room-mute individual) — dono novo com lista parcial não
+          // apaga mute que outro dono/staff aplicou.
+          const next = mergeMutedUids(mutedRef.current, msg.uids, !room.officialKind && (senderIsHost || senderUid === '1'), Boolean(room.officialKind));
           setMutedUids(next);
           const nowMuted = next.includes(profile.uid);
           if (!isAppOwner(profile.uid) && wasMuted !== nowMuted) {
@@ -1842,19 +1984,26 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           stateKnownRef.current.blacklist = true;
           // Do dono/UID 1 a lista é a verdade (desbanir propaga); de
           // admin só soma banimentos (lista velha não desbane ninguém).
-          const next = mergeBlacklist(blacklistRef.current, msg.list, senderIsHost || senderUid === '1');
+          // Oficial: lista negra só SOMA pelo fio (desbanir viaja
+          // como room-unban) — dono novo não apaga ban alheio.
+          const next = mergeBlacklist(blacklistRef.current, msg.list, !room.officialKind && (senderIsHost || senderUid === '1'), Date.now(), Boolean(room.officialKind));
           setBlacklist(next);
           try {
             localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
             localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
           } catch { /* ignora */ }
-          if (isBlacklisted(next, profile.uid) && !isHostRef.current) {
+          if (isBlacklisted(next, profile.uid, Date.now(), Boolean(room.officialKind))
+              && !isHostRef.current
+              && !(room.officialKind && isOfficialRoomOwner(profile.uid))) {
             showToast('Você foi banido desta sala', { kind: 'error' });
             onLeave();
           }
         } else if (msg.kind === 'room-unban') {
           stateKnownRef.current.blacklist = true;
-          const next = activeBlacklist(blacklistRef.current.filter((b) => b.uid !== msg.uid));
+          const next = activeBlacklist(
+            blacklistRef.current.filter((b) => b.uid !== msg.uid),
+            Date.now(), Boolean(room.officialKind),
+          );
           setBlacklist(next);
           try {
             localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
@@ -1953,8 +2102,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           setBullets((cur) => [...cur.slice(-7), { id, text: msg.text.slice(0, 60), name: msg.name, top: 12 + Math.random() * 30 }]);
           window.setTimeout(() => setBullets((cur) => cur.filter((b) => b.id !== id)), 7000);
         } else if (msg.kind === 'seat-theme') {
+          stateKnownRef.current.theme = true;
           setSeatTheme(msg.theme);
         } else if (msg.kind === 'room-admins') {
+          // Oficial não tem admin nomeado: mensagem ignorada.
+          if (room.officialKind) return;
           // Só chega aqui de dono/UID 1 (hostOnly acima): admin forjado
           // não se nomeia nem nomeia ninguém.
           setRoomAdminsKnown(true);
@@ -2227,15 +2379,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     engine.setSeatCount(seatCountRef.current);
     engine.setInviteOnly(inviteOnlyRef.current);
     engine.setRoomMuted(mutedRef.current);
-    engine.setRoomAdmins(roomAdminsRef.current, isHost);
-    engine.setModerator(isHost || isAppOwner(profile.uid));
+    engine.setRoomAdmins(room.officialKind ? [] : roomAdminsRef.current, isRoomOwner && !room.officialKind);
+    engine.setRevokedUids(revokedUidsRef.current);
+    engine.setModerator(isRoomAdmin);
     recordJoinedRoom(room.code);
     roomSinceRef.current = Date.now();
     engine.start().then(() => {
-      // Dono entrando na própria sala senta na cadeira dele (teste
-      // real: cadeira do dono vazia e ele na plateia). Se o mic for
-      // negado, o motor desfaz e ele fica como ouvinte.
-      if (isHost) void engine.takeSeat(0).catch(() => {});
+      // Dono entrando senta na cadeira dele; na oficial, se outro
+      // dono já sentou na 0 (primeiro fica), requestSeat põe este
+      // em cadeira comum publicando. Mic negado desfaz p/ ouvinte.
+      if (isRoomOwner) void engine.requestSeat().catch(() => {});
     }).catch(() => {
       setError('Não consegui conectar à sala. Verifique sua internet e entre de novo.');
       setJoining(false);
@@ -2330,10 +2483,89 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     peersRef.current = peers;
   });
 
+  // Revogação de quem está na sala oficial: busca panel_revoked_at
+  // da staff presente (e de mim) na nuvem quando o conjunto muda e
+  // a cada minuto. Sem Supabase/sem dado, fica o conhecido local —
+  // nenhum dado remoto é inventado e o servidor segue autoridade.
+  const staffPresentKey = isOfficialRoomView
+    ? [...new Set([profile.uid, ...peers.map((x) => x.meta.uid)])]
+      .filter((u) => /^[1-9]\d*$/.test(u) && Number(u) <= 50)
+      .sort((a, b) => Number(a) - Number(b)).join(',')
+    : '';
+  useEffect(() => {
+    if (!staffPresentKey || !db.isSupabaseConfigured()) return;
+    let alive = true;
+    const check = () => {
+      void db.getProfilesOnCloud(staffPresentKey.split(',')).then((map) => {
+        if (!alive || !map) return;
+        const found = [...map.values()]
+          .filter((c) => c.panelRevokedAt && c.uid !== '1')
+          .map((c) => c.uid);
+        setRevokedUids((cur) => {
+          const next = [...new Set([...cur, ...found])];
+          return next.length === cur.length ? cur : next;
+        });
+      }).catch(() => { /* sem dado novo: vale o conhecido */ });
+    };
+    check();
+    const id = window.setInterval(check, 60_000);
+    return () => { alive = false; window.clearInterval(id); };
+  }, [staffPresentKey]);
+
   // Toast profissional: quem desenha é o viewport global único
   // (ToastViewport no main.tsx); aqui só classificamos o kind de cada
   // chamada pelo contexto real — sem render local duplicado.
   const [, showToast] = useToast();
+  useEffect(() => {
+    if (!room.officialKind || isOfficialRoomOwner(profile.uid)) return;
+    let alive = true;
+    let left = false;
+    // Fail-closed sem expulsar por piscada: fechada precisa de 2
+    // leituras seguidas do servidor (a 2ª é pedida em 2 s, sem
+    // esperar o poll de 15 s) e erro de leitura repetido 3x seguidas
+    // também sai — antes erro era fail-open para sempre e quem
+    // estava dentro ficava na sala fechada. Leitura aberta zera tudo.
+    let closedStreak = 0;
+    let errorStreak = 0;
+    let confirmTimer: number | undefined;
+    const leaveClosed = (message: string) => {
+      if (!alive || left) return;
+      left = true;
+      showToast(message, { kind: 'warning' });
+      onLeave();
+    };
+    const check = async () => {
+      const res = await listOfficialRooms().catch(() => null);
+      if (!alive || left) return;
+      if (!res || res.error || !res.data) {
+        errorStreak += 1;
+        if (errorStreak >= 3) {
+          leaveClosed('Não consegui confirmar se esta sala oficial continua aberta. Saia e entre de novo quando ela abrir.');
+        }
+        return;
+      }
+      errorStreak = 0;
+      if (res.data.some((r) => r.kind === room.officialKind && r.is_open)) {
+        closedStreak = 0;
+        return;
+      }
+      closedStreak += 1;
+      if (closedStreak >= 2) {
+        leaveClosed('Esta sala oficial foi fechada pela equipe.');
+        return;
+      }
+      if (confirmTimer !== undefined) window.clearTimeout(confirmTimer);
+      confirmTimer = window.setTimeout(() => void check(), 2000);
+    };
+    void check();
+    const timer = window.setInterval(() => void check(), 15_000);
+    const onChanged = () => void check();
+    window.addEventListener('fallou:official-rooms-changed', onChanged);
+    return () => { alive = false; window.clearInterval(timer);
+      if (confirmTimer !== undefined) window.clearTimeout(confirmTimer);
+      window.removeEventListener('fallou:official-rooms-changed', onChanged); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.officialKind, profile.uid]);
 
   // Item 54: ação de cadeira só comemora depois do resultado — espera com
   // teto, falha vira aviso visível, nunca sucesso prometido antes.
@@ -2383,7 +2615,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       setPkNow(now);
       const cur = pkRef.current;
       if (cur && !cur.finished) {
-        if (pkAuthorityRef.current === cur.id) {
+        if (pkAuthorityRef.current === cur.id && canRoomConfig) {
           // PK do servidor encerra pelo room_pk_finish (efeito de
           // releitura acima); fim local só no PK legacy.
           if (now >= cur.endsAt && !cur.serverPkId) {
@@ -2404,7 +2636,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             now,
             silentMs: pkLastStateAtRef.current ? now - pkLastStateAtRef.current : 0,
           });
-          if (decision === 'assume') {
+          if (decision === 'assume' && canRoomConfig) {
             const assumed = assumePk(cur, profile.uid);
             pkAuthorityRef.current = assumed.id;
             pkRef.current = assumed;
@@ -2422,12 +2654,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     }, 500);
     const rebroadcast = window.setInterval(() => {
       const cur = pkRef.current;
-      if (cur && pkAuthorityRef.current === cur.id) {
+      if (cur && pkAuthorityRef.current === cur.id && canRoomConfigRef.current) {
         engineRef.current?.sendCustom({ kind: 'pk-state', state: cur });
       }
       const cine = cinemaRef.current;
       const controllerHere = cine ? peersRef.current.some((x) => x.meta.uid === cine.controllerUid) : false;
-      const iControl = cine && (cine.controllerUid === profile.uid || (!controllerHere && (isHostRef.current || roomAdminsRef.current.includes(profile.uid) || profile.uid === '1')));
+      const iControl = cine && canRoomConfigRef.current
+        && (cine.controllerUid === profile.uid || (!controllerHere && (isRoomOwnerRef.current || roomAdminsRef.current.includes(profile.uid) || profile.uid === '1')));
       if (cine && iControl) {
         const info = cinemaInfoRef.current;
         // Posse perto do fim: o controlador saiu e o onEnded dele
@@ -2487,7 +2720,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         return;
       }
       if (cur.finished || cur.winner !== null) return;
-      const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : isHostRef.current;
+      const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : isRoomOwnerRef.current;
       const silentMs = ludoLastStateAtRef.current ? Date.now() - ludoLastStateAtRef.current : 0;
       if (authorityHere && silentMs <= 25_000) {
         ludoAuthorityAbsentSinceRef.current = null;
@@ -2583,13 +2816,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const toggleSeatLock = (seat: number) => {
-    if (!isRoomAdmin) {
-      showToast('Só o dono ou admin da sala pode trancar cadeiras.', { kind: 'warning' });
+  const toggleSeatLock = async (seat: number) => {
+    if (!canRoomConfig) {
+      showToast(isOfficialRoomView
+        ? 'Na sala oficial, trancar cadeira é só dos donos UID 1, 2 ou 3.'
+        : 'Só o dono ou admin da sala pode trancar cadeiras.', { kind: 'warning' });
       return;
     }
     const locked = lockedSeats.includes(seat);
-    stateKnownRef.current.locked = true;
+    // Oficial: lista de cadeados só viaja se o estado já era
+    // conhecido; senão vale o espelho persistido no servidor e a
+    // retransmissão não apaga cadeado que este aparelho não viu.
+    const lockedKnownBefore = stateKnownRef.current.locked || lockedSeats.length > 0;
+    if (!isOfficialRoomView || lockedKnownBefore) stateKnownRef.current.locked = true;
     if (!locked) {
       const occupant = peers.find((x) => x.meta.onStage && x.meta.seat === seat);
       if (occupant && occupant.meta.peerId !== snap?.selfId) {
@@ -2602,22 +2841,34 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             : 'Você não pode descer esta pessoa.', { kind: 'warning' });
           return;
         }
+        if (!(await officialGate('config', null, {
+          lockedSeats: [...new Set([...lockedSeats, seat])],
+          removeUid: occupant.meta.uid,
+        }))) return;
         engineRef.current?.removeFromStage(occupant.meta.peerId);
         showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`, { kind: 'success' });
         persistRoomSetting(db.roomSeatLockSet(room.code, seat, true), 'A tranca da cadeira');
         engineRef.current?.lockSeat(seat, true);
-        engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
+        if (!isOfficialRoomView || lockedKnownBefore) {
+          engineRef.current?.sendCustom({ kind: 'locked-seats', seats: [...new Set([...lockedSeats, seat])] });
+        }
         return;
       }
     }
+    if (!(await officialGate('config', null, {
+      lockedSeats: locked ? lockedSeats.filter((x) => x !== seat)
+        : [...new Set([...lockedSeats, seat])],
+    }))) return;
     // Espelho persistido (063): o room_seat_take confere a tranca
     // no servidor; fio/local continuam mandando na tela na hora.
     persistRoomSetting(db.roomSeatLockSet(room.code, seat, !locked), 'A tranca da cadeira');
     engineRef.current?.lockSeat(seat, !locked);
-    engineRef.current?.sendCustom({
-      kind: 'locked-seats',
-      seats: locked ? lockedSeats.filter((s) => s !== seat) : [...new Set([...lockedSeats, seat])],
-    });
+    if (!isOfficialRoomView || lockedKnownBefore) {
+      engineRef.current?.sendCustom({
+        kind: 'locked-seats',
+        seats: locked ? lockedSeats.filter((s) => s !== seat) : [...new Set([...lockedSeats, seat])],
+      });
+    }
     showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`, { kind: 'success' });
   };
 
@@ -2640,7 +2891,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // admins): UID 1 de visita com estado local padrão não pode
     // resetar a sala dos outros. UID 1/admin retransmite o estado de
     // admin que já conhece nesta sessão.
-    if (!isHost && !isRoomAdmin) return;
+    if (!isRoomOwner && !isRoomAdmin) return;
     const send = () => {
       const engine = engineRef.current;
       if (!engine) return;
@@ -2651,7 +2902,30 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (now - lastStateSendRef.current < 3000) return;
       lastStateSendRef.current = now;
       const known = stateKnownRef.current;
-      if (isHost) {
+      if (isOfficialRoomView) {
+        if (isOfficialOwner) {
+          // TODOS os donos presentes retransmitem SÓ o estado que
+          // conhecem nesta sessão (recebido, agido ou sincronizado
+          // do servidor): dono recém-chegado sem estado conhecido
+          // não suprime nem apaga o estado de outro dono, e
+          // mute/lista negra mesclam de forma ADITIVA no receptor
+          // (desmute/desbanir viajam como ação explícita). Sem
+          // 'room-admins': oficial não tem admin nomeado.
+          // Cadeiras é sempre 15.
+          engine.sendCustom({ kind: 'seat-count', count: OFFICIAL_SEAT_COUNT });
+          if (known.theme) engine.sendCustom({ kind: 'seat-theme', theme: seatThemeRef.current });
+          if (known.stageMode) engine.sendCustom({ kind: 'stage-mode', inviteOnly: inviteOnlyRef.current });
+          if (known.locked) engine.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
+          if (known.muted) engine.sendCustom({ kind: 'room-mutes', uids: mutedRef.current });
+          if (known.blacklist) engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current, Date.now(), true) });
+        }
+        // Staff oficial NÃO retransmite mute/lista negra
+        // periodicamente: só a ação explícita dela viaja (mute/
+        // desmute/ban/desbanir na hora). Estado concorrente de
+        // staff velho não volta por cima do dono.
+        return;
+      }
+      if (isRoomOwner) {
         if (roomAdminsKnown || roomAdminsKey !== '') {
           engine.sendCustom({
             kind: 'room-admins',
@@ -2663,7 +2937,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         engine.sendCustom({ kind: 'stage-mode', inviteOnly: inviteOnlyRef.current });
         engine.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
         engine.sendCustom({ kind: 'room-mutes', uids: mutedRef.current });
-        engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
+        engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current, Date.now(), isOfficialRoomView) });
         return;
       }
       // Admin/UID 1 de visita: só o estado que já conhece nesta sessão.
@@ -2676,17 +2950,24 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (known.stageMode) engine.sendCustom({ kind: 'stage-mode', inviteOnly: inviteOnlyRef.current });
       if (known.locked) engine.sendCustom({ kind: 'locked-seats', seats: lockedKey ? lockedKey.split(',').map(Number) : [] });
       if (known.muted) engine.sendCustom({ kind: 'room-mutes', uids: mutedRef.current });
-      if (known.blacklist) engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
+      if (known.blacklist) engine.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current, Date.now(), isOfficialRoomView) });
     };
     send();
     const id = window.setInterval(send, 8000);
     return () => window.clearInterval(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isHost, isRoomAdmin, roomAdminsKnown, roomAdminsKey, lockedKey, mutedKey, blacklistKey, inviteOnly, seatCount, seatTheme, peerCount]);
+  }, [isRoomOwner, isOfficialOwner, isOfficialRoomView, isRoomAdmin, roomAdminsKnown, roomAdminsKey, lockedKey, mutedKey, blacklistKey, inviteOnly, seatCount, seatTheme, peerCount]);
 
   // Fatia 5 — "Convidar" abre a lista de amigos (a cópia do link continua
   // dentro da folha).
   const [showInviteFriends, setShowInviteFriends] = useState(false);
+
+  // Reação com emoji: viaja pelo canal de dados do motor para todo mundo na sala.
+  // (Botões rápidos de coração/fogo/raio: não abrem nem fecham o quadrado.)
+  const sendReaction = (emoji: string) => {
+    if (!emojiGate()) return;
+    engineRef.current?.sendReaction(emoji);
+  };
 
   /** Cooldown de envio (1,2s): grade desabilita e toque rápido não empilha. */
   const emojiGate = (): boolean => {
@@ -2696,13 +2977,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setEmojiCooldown(true);
     window.setTimeout(() => setEmojiCooldown(false), 1200);
     return true;
-  };
-
-  // Reação com emoji: viaja pelo canal de dados do motor para todo mundo na sala.
-  // (Botões rápidos de coração/fogo/raio: não abrem nem fecham o quadrado.)
-  const sendReaction = (emoji: string) => {
-    if (!emojiGate()) return;
-    engineRef.current?.sendReaction(emoji);
   };
 
   /** Seleção dentro do quadrado de emojis (Gabriel, 2026-12-22): clicar
@@ -2745,13 +3019,58 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
 
   /** Só convidados sobem no palco (dono): mesmo handler no switch
    *  do kebab e na folha Gerenciar. */
-  const toggleInviteOnly = () => {
+  const officialSlug = room.officialSlug
+    ?? (room.officialKind ? officialCatalog(room.officialKind).slug : '');
+  const toggleInviteOnly = async () => {
+    if (isOfficialRoomView ? !isOfficialOwner : !isRoomOwner) {
+      showToast(isOfficialRoomView
+        ? 'Na sala oficial, só os donos UID 1, 2 ou 3 mexem no palco.'
+        : 'Só o dono da sala mexe no palco.', { kind: 'warning' });
+      return;
+    }
     const next = !inviteOnly;
+    if (isOfficialRoomView) {
+      // Oficial: só vale com confirmação do servidor (RPC oficial
+      // via updateOfficialRoomSettings), nunca db.roomSettingsSet
+      // nem sucesso presumido.
+      const res = await updateOfficialRoomSettings(officialSlug, { stageInviteOnly: next })
+        .catch(() => null);
+      if (!res || res.error) {
+        showToast(res?.error ?? 'O servidor não confirmou a mudança do palco. Tente de novo.', { kind: 'error' });
+        return;
+      }
+    }
+    stateKnownRef.current.stageMode = true;
     setInviteOnly(next);
     engineRef.current?.setInviteOnly(next);
-    persistRoomSetting(db.roomSettingsSet(room.code, { stageInviteOnly: next }), 'A configuração da sala');
+    if (!isOfficialRoomView) persistRoomSetting(db.roomSettingsSet(room.code, { stageInviteOnly: next }), 'A configuração da sala');
     engineRef.current?.sendCustom({ kind: 'stage-mode', inviteOnly: next });
     showToast(next ? 'Só sobe quem for convidado' : 'Sala aberta: qualquer um pode subir', { kind: 'success' });
+  };
+
+  /** Tema das cadeiras: oficial só com confirmação do servidor. */
+  const changeSeatTheme = async (id: string) => {
+    if (isOfficialRoomView) {
+      if (!isOfficialOwner) {
+        showToast('Na sala oficial, só os donos UID 1, 2 ou 3 mudam o tema.', { kind: 'warning' });
+        return;
+      }
+      const res = await updateOfficialRoomSettings(officialSlug, { seatTheme: id })
+        .catch(() => null);
+      if (!res || res.error) {
+        showToast(res?.error ?? 'O servidor não confirmou o tema das cadeiras. Tente de novo.', { kind: 'error' });
+        return;
+      }
+      stateKnownRef.current.theme = true;
+      setSeatTheme(id);
+      engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id });
+      showToast('Tema das cadeiras atualizado', { kind: 'success' });
+      return;
+    }
+    stateKnownRef.current.theme = true;
+    setSeatTheme(id);
+    try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ }
+    engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id });
   };
 
   /**
@@ -2760,14 +3079,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
    * sair/reentrar não furam) e muta cada um pelo motor. UID 1 nunca;
    * dono da sala só pelo UID 1.
    */
-  const muteAllOnStage = () => {
+  const muteAllOnStage = async () => {
     if (!isRoomAdmin) return;
     stateKnownRef.current.muted = true;
-    const targets = stage.filter(
+    const candidates = stage.filter(
       (p) => p.meta.peerId !== snap?.selfId && canModerateUid(p.meta.uid),
     );
+    // Oficial: cada mute passa pelo servidor antes do fio.
+    const targets: typeof candidates = [];
+    for (const p of candidates) {
+      if (await officialGate('mute', p.meta.uid)) targets.push(p);
+    }
     const next = [...new Set([...mutedRef.current, ...targets.map((p) => p.meta.uid)])]
-      .filter((u) => !isAppOwner(u));
+      .filter((u) => !isAppOwner(u) && !(isOfficialRoomView && isOfficialRoomOwner(u)));
     setMutedUids(next);
     engineRef.current?.sendCustom({ kind: 'room-mutes', uids: next });
     for (const p of targets) engineRef.current?.hostMute(p.meta.peerId);
@@ -2808,8 +3132,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const persistRoomSetting = persistModeration;
 
   /** Administradores da sala (estilo SoulChill): o dono nomeia, todos veem. */
-  const toggleRoomAdmin = (uid: string, name: string) => {
-    if (!isHost) return;
+  const toggleRoomAdmin = async (uid: string, name: string) => {
+    // Sala oficial não tem admin nomeado: donos UID 1–3 e staff
+    // UID 4–50 moderam pelo cargo, ninguém é nomeado aqui.
+    if (isOfficialRoomView) {
+      showToast('Na sala oficial não há admin nomeado: donos UID 1–3 e staff UID 4–50 moderam pelo cargo.', { kind: 'warning' });
+      return;
+    }
+    if (!isRoomOwner) return;
     // UID 1 já pode tudo (não vira admin nomeado) e o dono não é
     // admin da própria sala — o servidor (063) barra os dois também.
     if (isAppOwner(uid) || uid === profile.uid) {
@@ -2828,14 +3158,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
 
   /** Lista negra da sala: expulsa agora e bloqueia a volta pelo tempo escolhido. */
-  const banFromRoom = (uid: string, name: string, peerId: string, hours: number) => {
+  const banFromRoom = async (uid: string, name: string, peerId: string, hours: number) => {
     // Admin não bane o dono da sala; ninguém bane o UID 1.
     if (!isRoomAdmin || !canModerateUid(uid)) return;
+    if (!(await officialGate('blacklist', uid, { hours }))) return;
     stateKnownRef.current.blacklist = true;
     const next = activeBlacklist([
       ...blacklistRef.current.filter((b) => b.uid !== uid),
       { uid, name, until: Date.now() + hours * 3600_000 },
-    ]);
+    ], Date.now(), isOfficialRoomView);
     setBlacklist(next);
     try {
       localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
@@ -2850,11 +3181,26 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showToast(`${name} foi banido desta sala por ${hours}h`, { kind: 'success' });
   };
 
+  /** Expulsar: sai agora, volta depois do cooldown (5 min na
+   *  oficial, gravado no servidor). Banir é o caminho com prazo. */
+  const kickFromRoom = async (uid: string, name: string, peerId: string) => {
+    if (!isRoomAdmin || !canModerateUid(uid)) return;
+    if (!(await officialGate('kick', uid))) return;
+    engineRef.current?.hostKick(peerId);
+    showToast(`${name} foi expulso desta sala`, { kind: 'success' });
+  };
+
   /** Desbanir propaga para os outros aparelhos na hora. */
-  const unbanFromRoom = (uid: string, name: string) => {
+  const unbanFromRoom = async (uid: string, name: string) => {
     if (!isRoomAdmin || isAppOwner(uid)) return;
+    // Desbanir explícito segue a hierarquia oficial (staff menor
+    // não desfaz banimento de staff maior/dono).
+    if (isOfficialRoomView && !canModerateUid(uid)) return;
+    if (!(await officialGate('unblacklist', uid))) return;
     stateKnownRef.current.blacklist = true;
-    const next = activeBlacklist(blacklistRef.current.filter((b) => b.uid !== uid));
+    const next = activeBlacklist(
+      blacklistRef.current.filter((b) => b.uid !== uid), Date.now(), isOfficialRoomView,
+    );
     setBlacklist(next);
     try {
       localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
@@ -2962,7 +3308,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     setCinema(next);
     engineRef.current?.sendCustom({ kind: 'cinema-state', state: next });
   };
-  const closeCinema = () => {
+  const closeCinema = async () => {
+    if (!canRoomConfig) return;
+    if (!(await officialGate('cinema', null, { enabled: false }))) return;
     setCinemaMode(false);
     broadcastCinema(null);
     engineRef.current?.sendCustom({ kind: 'cinema', on: false });
@@ -2971,9 +3319,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   /** Liga/desliga o Cinema: so dono/admin (regra de sempre). Ligar
    *  abre a folha do link do YouTube; o telao e as 4 cadeiras sao
    *  os de sempre, ninguem desce do palco (B4). */
-  const toggleCinema = () => {
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala liga o Modo Cinema', { kind: 'warning' }); return; }
-    if (cinemaMode) { closeCinema(); return; }
+  const toggleCinema = async () => {
+    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala liga o Modo Cinema', { kind: 'warning' }); return; }
+    if (cinemaMode) { void closeCinema(); return; }
+    if (!(await officialGate('cinema', null, { enabled: true }))) return;
     setCinemaMode(true);
     engineRef.current?.sendCustom({ kind: 'cinema', on: true });
     setShowYoutube(true);
@@ -2983,7 +3332,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const cinemaTakeover = (cur: CinemaState) => {
     if (cur.controllerUid === profile.uid) return true;
     const controllerHere = peersRef.current.some((x) => x.meta.uid === cur.controllerUid);
-    return !controllerHere && isRoomAdmin;
+    return !controllerHere && canRoomConfig;
   };
   const cinemaEnded = () => {
     const cur = cinemaRef.current;
@@ -3031,11 +3380,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       { kind: 'error' },
     );
   };
-  const startYoutube = () => {
+  const startYoutube = async () => {
     const videoId = parseYoutubeId(ytLink);
     if (!videoId) { setYtError('Link inválido. Cole o link do vídeo do YouTube (watch, youtu.be, shorts ou live).'); return; }
     setYtError('');
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala controla o Cinema', { kind: 'warning' }); return; }
+    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala controla o Cinema', { kind: 'warning' }); return; }
+    if (!(await officialGate('cinema', null, { enabled: true, videoId, playing: true }))) return;
     broadcastCinema({
       videoId,
       title: 'Vídeo da sala',
@@ -3052,7 +3402,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const cinemaControl = (patch: Partial<CinemaState>) => {
     const cur = cinemaRef.current;
-    if (!cur || !isRoomAdmin) return;
+    if (!cur || !canRoomConfig) return;
     broadcastCinema({
       ...cur,
       ...patch,
@@ -3069,7 +3419,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const cinemaNext = () => {
     const cur = cinemaRef.current;
-    if (!cur || cur.queue.length === 0) return;
+    if (!cur || cur.queue.length === 0 || !canRoomConfig) return;
     const [next, ...rest] = cur.queue;
     broadcastCinema({
       videoId: next.videoId,
@@ -3086,7 +3436,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const videoId = parseYoutubeId(ytQueueLink);
     if (!videoId) { setYtError('Link da fila inválido. Cole o link do vídeo do YouTube.'); return; }
     setYtError('');
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala monta a fila', { kind: 'warning' }); return; }
+    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o Cinema é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala monta a fila', { kind: 'warning' }); return; }
     const cur = cinemaRef.current;
     if (!cur) {
       // Sem vídeo tocando, o link da fila entra tocando na hora.
@@ -3327,7 +3677,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
 
   const startPk = async () => {
-    if (!isRoomAdmin) { showToast('Só o dono ou admin da sala inicia o PK', { kind: 'warning' }); return; }
+    if (!canRoomConfig) { showToast(isOfficialRoomView ? 'Na sala oficial, o PK é só dos donos UID 1, 2 ou 3.' : 'Só o dono ou admin da sala inicia o PK', { kind: 'warning' }); return; }
     const a = peers.find((x) => x.meta.uid === pkTeamA);
     const b = peers.find((x) => x.meta.uid === pkTeamB);
     if (!a || !b || a.meta.uid === b.meta.uid) { showToast('Escolha dois capitães diferentes no palco', { kind: 'warning' }); return; }
@@ -3377,7 +3727,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     // Autoridade encerra; moderador com autoridade ausente assume e encerra.
     const authorityHere = cur.authorityUid ? presentUidsNow().includes(cur.authorityUid) : false;
     const wasMine = pkAuthorityRef.current === cur.id;
-    if (!wasMine && !(isRoomAdmin && !authorityHere)) return;
+    if (!wasMine && !(canRoomConfig && !authorityHere)) return;
+    if (isOfficialRoomView && !isOfficialOwner) return;
     if (cur.serverPkId) {
       // Encerra no servidor e exibe o placar final derivado dele;
       // sem resposta, erro visível — fim local forjado não entra.
@@ -3402,7 +3753,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   };
   const clearPk = () => {
     if (pkRef.current && !pkRef.current.finished) { endPkNow(); return; }
-    if (pkRef.current && pkAuthorityRef.current === pkRef.current.id) {
+    if (pkRef.current && pkAuthorityRef.current === pkRef.current.id && canRoomConfig) {
       engineRef.current?.sendCustom({ kind: 'pk-state', state: null });
     }
     pkAuthorityRef.current = null;
@@ -3444,7 +3795,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const peerIdsKey = peers.map((p) => p.meta.peerId).join(',');
   const seenPeerIdsRef = useRef(new Set<string>());
   useEffect(() => {
-    if (!isHost) return;
+    if (!isRoomOwner) return;
+    if (isOfficialRoomView && profile.uid !== '1') return;
     const welcome = roomState.welcomeMessage?.trim();
     const seen = seenPeerIdsRef.current;
     const current = new Set(peers.map((p) => p.meta.peerId));
@@ -3576,7 +3928,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     const sync = () => {
       void db.fetchRoomModeration(roomId).then((mod) => {
         if (!alive || !mod) return;
-        if (mod.adminUids.length > 0) {
+        if (mod.adminUids.length > 0 && !room.officialKind) {
           setRoomAdminsKnown(true);
           setRoomAdmins((cur) =>
             [...new Set([...cur, ...mod.adminUids])]
@@ -3586,7 +3938,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         if (mod.mutedUids.length > 0) {
           stateKnownRef.current.muted = true;
           const wasMuted = mutedRef.current.includes(profile.uid);
-          const next = mergeMutedUids(mutedRef.current, mod.mutedUids, false);
+          const next = mergeMutedUids(mutedRef.current, mod.mutedUids, false, Boolean(room.officialKind));
           setMutedUids(next);
           if (!isAppOwner(profile.uid) && !wasMuted && next.includes(profile.uid)) {
             setMicOn(false);
@@ -3596,13 +3948,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         }
         if (mod.blacklist.length > 0) {
           stateKnownRef.current.blacklist = true;
-          const next = mergeBlacklist(blacklistRef.current, mod.blacklist, false);
+          const next = mergeBlacklist(blacklistRef.current, mod.blacklist, false, Date.now(), Boolean(room.officialKind));
           setBlacklist(next);
           try {
             localStorage.setItem(`fallou.roomBlacklist.${room.code}`, JSON.stringify(next));
             localStorage.setItem(`fallou.roomBlacklistAt.${room.code}`, String(Date.now()));
           } catch { /* ignora */ }
-          if (isBlacklisted(next, profile.uid) && !isHostRef.current && !isAppOwner(profile.uid)) {
+          if (isBlacklisted(next, profile.uid, Date.now(), Boolean(room.officialKind))
+              && !isRoomOwnerRef.current && !isAppOwner(profile.uid)) {
             showToast('Você foi banido desta sala', { kind: 'error' });
             onLeave();
           }
@@ -3638,7 +3991,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         if (Date.now() - last < 5000) continue;
         blacklistKickAtRef.current.set(p.meta.uid, Date.now());
         engineRef.current?.hostKick(p.meta.peerId);
-        engineRef.current?.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current) });
+        // Staff oficial não retransmite a lista periodicamente;
+        // dono (e admin de sala comum) reforça a lista no fio.
+        if (!isOfficialRoomView || isOfficialOwner) {
+          engineRef.current?.sendCustom({ kind: 'room-blacklist', list: activeBlacklist(blacklistRef.current, Date.now(), isOfficialRoomView) });
+        }
       }
     };
     sweep();
@@ -4110,6 +4467,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       !comboTap &&
       isBigGiftAnnouncement(gift.id, count) &&
       !room.isPrivate && !room.hasPassword &&
+      // Oficial fechada nunca anuncia (levaria código/nomes p/ todos).
+      (!room.officialKind || room.officialIsOpen === true) &&
       // Com prova do servidor (065), a publicidade da sala é a dele:
       // sala privada/com senha nunca anuncia, mesmo se a tela local
       // estiver desatualizada.
@@ -4484,6 +4843,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             ))}
           </div>
         )}
+        {/* Sala abre direto (fluxo B): sem mensagem de carregando;
+            palco, banner e cadeirinhas já nascem na tela. */}
 
         {/* aviso de áudio bloqueado pelo navegador */}
         {audioBlocked.size > 0 && (
@@ -4497,7 +4858,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {/* palco: 8 poltronas redondas, nome embaixo de cada uma */}
-        {cinemaMode && isRoomAdmin && (
+        {cinemaMode && canRoomConfig && (
           <button
             onClick={closeCinema}
             className="fixed left-3 top-1/3 z-40 flex flex-col items-center gap-1 rounded-2xl bg-panel2/95 px-3 py-3 text-paper shadow-xl ring-1 ring-paper/20 active:scale-95"
@@ -4542,7 +4903,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 bg-panel px-6 text-center">
                 <Icon name="play" size={44} className="text-paper/80" />
                 <p className="text-lg font-semibold text-paper">Cinema</p>
-                {isRoomAdmin ? (
+                {canRoomConfig ? (
                   <button onClick={() => setShowYoutube(true)} aria-label="Colocar o primeiro vídeo do YouTube no Cinema" className="min-h-11 rounded-full bg-brand px-5 py-2.5 text-sm font-semibold text-paper active:scale-95">
                     Colocar vídeo do YouTube
                   </button>
@@ -4552,7 +4913,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               </div>
             )}
             <div className="px-4 py-3">
-              {isRoomAdmin && (
+              {canRoomConfig && (
                 <button
                   onClick={() => setShowYoutube(true)}
                   className="mb-2.5 flex w-full items-center gap-2.5 rounded-2xl bg-panel px-4 py-3 text-left text-sm font-semibold text-faint ring-1 ring-[var(--fallou-border)] active:scale-[0.99]"
@@ -4571,7 +4932,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   </span>
                 )}
               </div>
-              {cinema && isRoomAdmin && (
+              {cinema && canRoomConfig && (
                 <div className="mt-2.5 flex items-center gap-2">
                   <button
                     onClick={() => cinemaControl({ playing: !cinema.playing })}
@@ -4604,7 +4965,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   </button>
                 </div>
               )}
-              {cinema && !isRoomAdmin && (
+              {cinema && !canRoomConfig && (
                 <p className="mt-1.5 text-xs text-faint/70">O dono/admin controla play, pausa e busca — seu vídeo acompanha sozinho.</p>
               )}
               {cinema && cinema.queue.length > 0 && (
@@ -4614,7 +4975,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <div key={`${v.videoId}-${i}`} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 text-xs text-paper ring-1 ring-paper/10">
                       <span className="font-semibold text-voicecyan">{i + 1}</span>
                       <span className="min-w-0 flex-1 truncate font-medium">{v.title}</span>
-                      {isRoomAdmin && (
+                      {canRoomConfig && (
                         <button
                           onClick={() => cinemaControl({ queue: cinema.queue.filter((_, qi) => qi !== i) })}
                           aria-label={`Tirar ${v.title} da fila do Cinema`}
@@ -4640,7 +5001,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     </button>
                   ))}
                 </div>
-                {isRoomAdmin && (
+                {canRoomConfig && (
                   <button
                     onClick={() => setShowYoutube(true)}
                     aria-label={cinema ? 'Trocar o vídeo do Cinema ou mexer na fila' : 'Colocar um vídeo no Cinema'}
@@ -4680,7 +5041,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <AvatarBadge name={p.meta.name} color={p.meta.color} size={22} fontSize={10} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
                 <span className="max-w-[7rem] truncate">{p.meta.name}</span>
                 {(() => {
-                  const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                  const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView);
                   return role ? <RoomSealBadge role={role} size={14} showLabel={false} /> : null;
                 })()}
                 <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} className={p.meta.micOn ? 'text-paper' : 'text-red-400'} />
@@ -4736,7 +5097,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             const seatOccupantIsOwner =
               !!p &&
               ((!!roomState.hostUid && p.meta.uid === roomState.hostUid) ||
-                (isHost && p.meta.peerId === snap?.selfId));
+                (isRoomOwner && p.meta.peerId === snap?.selfId)
+                || (isOfficialRoomView && isOfficialRoomOwner(p.meta.uid)));
             if (p) {
               const setting = audioFor(p.meta.peerId);
               return (
@@ -4810,7 +5172,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       <span className="min-w-0 break-words [overflow-wrap:anywhere] line-clamp-2">{p.meta.name}</span>
                     </span>
                     {(() => {
-                      const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                      const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView);
                       // Cadeira 0 do dono: o selo de sala já está no
                       // topo da cadeira; aqui só o cargo (sem repetir).
                       const showRoomSeal = role && !(seat === 0 && seatOccupantIsOwner);
@@ -4889,7 +5251,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </button>
           <button
             onClick={() => {
-              setShowDomino(false);
               if (ludo && !ludo.finished && ludo.winner === null) {
                 setShowGames(true);
               } else if (ludoLobby) {
@@ -5185,6 +5546,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
         )}
 
+        {room.officialKind === 'support' && room.officialIsOpen && (
+          <OfficialRooms profile={profile} />
+        )}
+
         {/* anúncio da sala (palavras do host) */}
         {roomState.announcement && announcementVisible && (
           <div className="mt-4 flex items-center gap-2 overflow-hidden rounded-full bg-inkdeep/70 py-2 pl-3 ring-1 ring-paper/10">
@@ -5212,7 +5577,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   Momento de sorte em {formatClock(pkLuckyIn)} (x2)
                 </span>
               ) : null}
-              {isRoomAdmin && (
+              {canRoomConfig && (
                 <button onClick={endPkNow} className="ml-auto text-xs font-medium text-mist underline">Encerrar</button>
               )}
             </p>
@@ -5353,7 +5718,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       />
                       <div className="min-w-0 break-words rounded-2xl rounded-tl-md bg-inkdeep/70 px-3 py-1.5 ring-1 ring-paper/10 [overflow-wrap:anywhere]">
                       {(() => {
-                        const role = roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
+                        const role = roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView);
                         return role ? <span className="mr-1.5 inline-flex align-middle"><RoomRoleSeal role={role} /></span> : null;
                       })()}
                       <span style={{ color: safeColor(m.color) }} className="font-bold">
@@ -5575,11 +5940,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           peerMuted={(() => { const occ = peers.find((x) => x.meta.peerId === seatSheet.peerId); return occ ? mutedUids.includes(occ.meta.uid) : false; })()}
           selfMuted={mutedUids.includes(profile.uid)}
           locked={lockedSeats.includes(seatSheet.seat)}
-          audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId)}
+          audience={audienceShown.filter((p) => p.meta.peerId !== snap?.selfId
+            && !(isOfficialRoomView && seatSheet.seat === 0 && !isOfficialRoomOwner(p.meta.uid)))}
           sentSeatInvites={sentSeatInvites}
           onClose={() => setSeatSheet(null)}
           onGoUp={(seat) => {
-            if (lockedSeats.includes(seat) && !isRoomAdmin && !isAppOwner(profile.uid)) {
+            if (isOfficialRoomView && seat === 0 && !isOfficialOwner) {
+              showToast('A cadeira do dono da sala oficial é só para UID 1, 2 ou 3.', { kind: 'warning' });
+              return;
+            }
+            if (lockedSeats.includes(seat) && !canRoomConfig && !isAppOwner(profile.uid)) {
               showToast('Esta cadeira está trancada pelo dono ou admin da sala.', { kind: 'warning' });
               return;
             }
@@ -5600,7 +5970,11 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               .finally(() => { seatClaimUiRef.current = false; });
           }}
           onInvite={(peer, seat) => {
-            if (seat === 0 && !isHost && !isAppOwner(profile.uid)) {
+            if (isOfficialRoomView && seat === 0 && !isOfficialRoomOwner(peer.meta.uid)) {
+              showToast('Na sala oficial, a cadeira do dono é só para UID 1, 2 ou 3.', { kind: 'warning' });
+              return;
+            }
+            if (seat === 0 && !isRoomOwner && !isAppOwner(profile.uid)) {
               showToast('A cadeira do dono só o dono da sala pode oferecer.', { kind: 'warning' });
               return;
             }
@@ -5620,7 +5994,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               'Não consegui cancelar o convite agora. Tente de novo.',
             );
           }}
-          onMute={(peerId) => {
+          onMute={async (peerId) => {
             const target = peers.find((x) => x.meta.peerId === peerId);
             if (target && !canModerateUid(target.meta.uid)) {
               showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser mutado pelo dono do app.', { kind: 'warning' });
@@ -5628,8 +6002,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             }
             if (target) {
               const muted = !mutedUids.includes(target.meta.uid);
+              if (!(await officialGate(muted ? 'mute' : 'unmute', target.meta.uid))) return;
               stateKnownRef.current.muted = true;
-              setMutedUids((cur) => applyRoomMute(cur, target.meta.uid, muted));
+              setMutedUids((cur) => applyRoomMute(cur, target.meta.uid, muted, isOfficialRoomView));
               engineRef.current?.sendCustom({ kind: 'room-mute', uid: target.meta.uid, muted });
               // Silenciar é só o microfone: a pessoa FICA na cadeira
               // (descer é o botão próprio). Persiste no servidor
@@ -5646,7 +6021,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           onMuteSelf={toggleMic}
           onMuteAll={() => setConfirmMuteAll(true)}
           onToggleLock={toggleSeatLock}
-          onTakeDown={(peerId) => {
+          canToggleLock={canRoomConfig}
+          onTakeDown={async (peerId) => {
             if (peerId === snap?.selfId) {
               void seatAction(
                 engineRef.current?.leaveSeat(),
@@ -5660,6 +6036,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               showToast(isAppOwner(target.meta.uid) ? OWNER_IMMUNITY_NOTICE : 'O dono da sala só pode ser descido pelo dono do app.', { kind: 'warning' });
               return;
             }
+            if (target && !(await officialGate('stage_remove', target.meta.uid))) return;
             if (engineRef.current) {
               engineRef.current.removeFromStage(peerId);
               if (seatToastVisible('Desceu do palco', 'success', gameFlowActiveRef.current)) {
@@ -5681,7 +6058,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             setReportPeer({ uid: peer.meta.uid, name: displayName(peer.meta.uid, peer.meta.name), color: peer.meta.color, avatarUrl: peer.meta.avatarUrl });
           }}
           onMuteLocal={togglePeerMuted}
-          canInviteToThisSeat={seatSheet.seat !== 0 || isHost || isAppOwner(profile.uid)}
+          canInviteToThisSeat={seatSheet.seat !== 0 || isRoomOwner || isAppOwner(profile.uid)}
+          canGoUpToThisSeat={!(isOfficialRoomView && seatSheet.seat === 0 && !isOfficialOwner)
+            && !(lockedSeats.includes(seatSheet.seat) && !canRoomConfig && !isAppOwner(profile.uid))}
           peerVolume={seatSheet.peerId ? audioFor(seatSheet.peerId) : undefined}
           onPeerVolume={setPeerVolume}
         />
@@ -5894,9 +6273,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               id: 'sala',
               label: 'Sala',
               items: [
-                { id: 'info', icon: 'info', label: 'Informações da sala', hint: 'Dono, administradores e membros', chevron: true, testId: 'room-kebab-info', onClick: () => setShowInfo(true) },
+                { id: 'info', icon: 'info', label: 'Informações da sala', hint: isOfficialRoomView ? 'Donos, equipe e membros' : 'Dono, administradores e membros', chevron: true, testId: 'room-kebab-info', onClick: () => setShowInfo(true) },
                 { id: 'convidar', icon: 'share', label: 'Convidar amigos', hint: 'Chame seus amigos para esta sala', chevron: true, testId: 'room-kebab-invite', onClick: () => setShowInviteFriends(true) },
-                { id: 'quem-esta', icon: 'users', label: 'Quem está na sala', hint: 'Online, membros e administradores', chevron: true, onClick: () => { setAudienceTab('online'); setShowAudience(true); } },
+                { id: 'quem-esta', icon: 'users', label: 'Quem está na sala', hint: isOfficialRoomView ? 'Online, membros, donos e equipe' : 'Online, membros e administradores', chevron: true, onClick: () => { setAudienceTab('online'); setShowAudience(true); } },
                 { id: 'rank', icon: 'flame', label: 'Rank da sala', hint: `Calor agora: ${heat.toLocaleString('pt-BR')}`, chevron: true, testId: 'room-kebab-rank', onClick: () => setShowRank(true) },
                 { id: 'copiar-id', icon: 'copy', label: 'Copiar ID da sala', hint: `ID ${roomState.code}`, testId: 'room-kebab-copy-id', onClick: () => { void copyRoomIdText(roomState.code).then((ok) => showToast(ok ? 'ID da sala copiado' : `Não consegui copiar. ID da sala: ${roomState.code}`, { kind: ok ? 'success' : 'error' })); } },
                 {
@@ -5907,7 +6286,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   chevron: true,
                   testId: 'room-kebab-report',
                   // Nunca a própria sala, nunca a sala do UID 1.
-                  hidden: isHost || !(roomState.hostUid ?? hostPeer?.meta.uid) || isAppOwner(roomState.hostUid ?? hostPeer?.meta.uid ?? ''),
+                  hidden: isRoomOwner || isOfficialRoomView || !(roomState.hostUid ?? hostPeer?.meta.uid) || isAppOwner(roomState.hostUid ?? hostPeer?.meta.uid ?? ''),
                   onClick: () => setShowReportRoom(true),
                 },
               ],
@@ -5923,17 +6302,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       icon: 'film' as const,
                       label: 'Cinema',
                       sub: cinemaMode
-                        ? isRoomAdmin
+                        ? canRoomConfig
                           ? 'Desligar'
                           : 'Ligado'
-                        : isRoomAdmin
+                        : canRoomConfig
                           ? 'YouTube'
-                          : 'Só dono/admin',
-                      disabled: !isRoomAdmin,
+                          : isOfficialRoomView ? 'Só donos' : 'Só dono/admin',
+                      disabled: !canRoomConfig,
                       testId: 'room-kebab-cinema',
                       fn: toggleCinema,
                     },
-                    ...(isRoomAdmin && cinemaMode
+                    ...(canRoomConfig && cinemaMode
                       ? [{ id: 'cinema-video', icon: 'play' as const, label: 'Vídeo e fila', sub: 'Trocar o filme', disabled: false, testId: 'room-kebab-cinema-video', fn: () => setShowYoutube(true) }]
                       : []),
                     { id: 'games', icon: 'dice' as const, label: 'Jogos', sub: 'Ludo e Dominó', disabled: false, testId: 'room-kebab-games', fn: () => setShowGamesCard(true) },
@@ -5993,9 +6372,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               label: 'Moderação',
               hidden: !kebabVisibility.moderation,
               items: [
-                { id: 'gerenciar', icon: 'shield', label: 'Gerenciar sala', hint: 'Administradores, lista negra e silenciar todos', chevron: true, testId: 'room-kebab-manage', onClick: () => setShowRoomManage(true) },
+                { id: 'gerenciar', icon: 'shield', label: 'Gerenciar sala', hint: isOfficialRoomView ? 'Lista negra e silenciar todos' : 'Administradores, lista negra e silenciar todos', chevron: true, testId: 'room-kebab-manage', onClick: () => setShowRoomManage(true) },
                 { id: 'mutar-todos', icon: 'micOff', label: 'Mutar todos no palco', hint: 'Pede confirmação antes de mutar', testId: 'room-kebab-mute-all', onClick: () => setConfirmMuteAll(true) },
-                { id: 'participantes', icon: 'users', label: 'Participantes e lista negra', hint: 'Virar admin, banir 24h e desbanir', chevron: true, testId: 'room-kebab-participants', onClick: () => setShowRoomManage(true) },
+                { id: 'participantes', icon: 'users', label: 'Participantes e lista negra', hint: isOfficialRoomView ? 'Banir 24h e desbanir' : 'Virar admin, banir 24h e desbanir', chevron: true, testId: 'room-kebab-participants', onClick: () => setShowRoomManage(true) },
               ],
             },
             {
@@ -6064,7 +6443,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <Icon name="micOff" size={18} className="text-mist" />
               <span className="text-sm font-medium text-paper">Mutar todos no palco</span>
             </button>
-            {isHost && (
+            {isRoomOwner && (
               <button
                 onClick={toggleInviteOnly}
                 className="mt-2 flex min-h-[52px] w-full items-center justify-between gap-3 rounded-xl bg-panel px-4 py-3 text-left ring-1 ring-paper/10 active:scale-[0.99]"
@@ -6078,7 +6457,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 </span>
               </button>
             )}
-            {isHost && (
+            {isHost && !isOfficialRoomView && (
               <>
                 <p className="mt-5 text-sm font-medium text-paper">Número de cadeiras</p>
                 <div className="mt-2 flex gap-2">
@@ -6093,12 +6472,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <p className="mt-1 text-xs text-faint/60">Padrão 8 no total: dono em cima + 4 + 3 centradas. Nível da sala libera 12 (Lv.3) e 15 (Lv.5). Quem já está no palco continua.</p>
               </>
             )}
-            {isHost && (
+            {isRoomOwner && (
               <>
                 <p className="mt-5 text-sm font-medium text-paper">Tema das cadeiras</p>
                 <div className="mt-2 flex gap-2">
                   {[['padrao','Padrão'],['ouro','Ouro'],['neon','Neon'],['rosa','Rosa']].map(([id,label]) => (
-                    <button key={id} onClick={() => { setSeatTheme(id); try { localStorage.setItem(`fallou.seatTheme.${room.code}`, id); } catch { /* ignora */ } engineRef.current?.sendCustom({ kind: 'seat-theme', theme: id }); }} className={`min-h-11 flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
+                    <button key={id} onClick={() => { void changeSeatTheme(id); }} className={`min-h-11 flex-1 rounded-full px-3 py-2 text-sm font-medium ring-1 active:scale-95 ${seatTheme === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
                   ))}
                 </div>
               </>
@@ -6110,11 +6489,16 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <AvatarBadge name={x.meta.name} color={x.meta.color} size={32} fontSize={14} imageUrl={x.meta.avatarUrl} />
                   <span className="flex min-w-0 flex-1 items-center gap-1.5 text-sm font-bold text-paper">
                     <span className="min-w-0 truncate">{x.meta.name}</span>
-                    <RoomRoleSeal role={roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
+                    <RoomRoleSeal role={roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView)} />
                   </span>
-                  {isHost && !isAppOwner(x.meta.uid) && (
+                  {!isOfficialRoomView && isRoomOwner && !isAppOwner(x.meta.uid) && (
                     <button onClick={() => toggleRoomAdmin(x.meta.uid, x.meta.name)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">
                       {roomAdmins.includes(x.meta.uid) ? 'Tirar admin' : 'Virar admin'}
+                    </button>
+                  )}
+                  {canModerateUid(x.meta.uid) && (
+                    <button onClick={() => void kickFromRoom(x.meta.uid, x.meta.name, x.meta.peerId)} data-testid="room-kick" className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95">
+                      Expulsar
                     </button>
                   )}
                   {canModerateUid(x.meta.uid) && (
@@ -6132,7 +6516,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 <div key={b.uid} className="flex items-center gap-2 rounded-xl bg-panel px-3 py-2 ring-1 ring-paper/10">
                   <span className="min-w-0 flex-1 truncate text-sm font-bold text-paper">{b.name}</span>
                   <span className="text-xs text-faint/60">até {new Date(b.until).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}</span>
-                  <button onClick={() => unbanFromRoom(b.uid, b.name)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                  {(!isOfficialRoomView || canModerateUid(b.uid)) && (
+                    <button onClick={() => void unbanFromRoom(b.uid, b.name)} className="min-h-11 shrink-0 rounded-full bg-paper/10 px-3 py-1.5 text-xs font-medium text-paper ring-1 ring-paper/20 active:scale-95">Desbanir</button>
+                  )}
                 </div>
               ))}
               {blacklist.filter((b) => b.until > Date.now()).length === 0 && <p className="text-sm text-faint/60">Ninguém banido desta sala.</p>}
@@ -6501,7 +6887,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           // Editar a sala é só do dono — admin abria a edição e o
           // servidor recusava com erro genérico (B15). Moderação do
           // admin continua nos outros caminhos (isRoomAdmin).
-          isHost={isHost}
+          isHost={isRoomOwner}
           onClose={() => setShowInfo(false)}
           onEdit={() => {
             setShowInfo(false);
@@ -6543,7 +6929,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               <button
                 onClick={() => {
                   setShowGamesCard(false);
-                  setShowDomino(false);
                   if (ludo && !ludo.finished && ludo.winner === null) setShowGames(true);
                   else if (ludoLobby) setLudoLobbyHidden(false);
                   else openLudoLobby();
@@ -6621,7 +7006,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <RoomDomino
               roomCode={room.code}
               myUid={profile.uid}
-              isRoomOwnerHint={room.hostUid ? room.hostUid === profile.uid : isHost}
+              isRoomOwnerHint={isOfficialRoomView ? isOfficialOwner : room.hostUid ? room.hostUid === profile.uid : isHost}
               peers={peers.map((x) => ({
                 uid: x.meta.uid,
                 name: x.meta.name,
@@ -6688,15 +7073,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                   <b className="text-hotrose">{pk.teamB.name}</b> — termina em {formatClock(pkLeft)}.
                 </p>
                 <p className="mt-1">Presente para um capitão pontua para o time dele. No momento de sorte, vale o dobro.</p>
-                {isRoomAdmin && (
+                {canRoomConfig && (
                   <button onClick={() => { endPkNow(); setShowPk(false); }} className="mt-4 w-full rounded-2xl bg-hotrose/20 py-3 text-sm font-semibold text-hotrose ring-1 ring-hotrose/50 active:scale-95">
                     Encerrar PK agora
                   </button>
                 )}
               </div>
-            ) : !isRoomAdmin ? (
+            ) : !canRoomConfig ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">
-                Só o dono ou admin da sala inicia o PK. Quando começar, envie presentes para o seu
+                {isOfficialRoomView ? 'Na sala oficial, só os donos UID 1, 2 ou 3 iniciam o PK.' : 'Só o dono ou admin da sala inicia o PK.'} Quando começar, envie presentes para o seu
                 capitão favorito: cada presente vira ponto para o time dele, e no momento de sorte vale o dobro.
               </p>
             ) : stage.length < 2 ? (
@@ -6783,7 +7168,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="users" size={20} />
-                {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size})` : 'Administradores'}
+                {audienceTab === 'online' ? `Online (${peers.length})` : audienceTab === 'membros' ? `Membros (${new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size})` : isOfficialRoomView ? 'Donos e equipe' : 'Administradores'}
               </h3>
               <button
                 onClick={() => setShowAudience(false)}
@@ -6794,7 +7179,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               </button>
             </div>
             <div className="mt-3 flex gap-2">
-              {([['online','Online'],['membros','Membros'],['admins','Administradores']] as const).map(([id,label]) => (
+              {([['online','Online'],['membros','Membros'],['admins', isOfficialRoomView ? 'Donos e equipe' : 'Administradores']] as const).map(([id,label]) => (
                 <button key={id} onClick={() => setAudienceTab(id)} className={`rounded-full px-3.5 py-1.5 text-xs font-medium ring-1 active:scale-95 ${audienceTab === id ? 'bg-brand text-paper ring-brand' : 'bg-panel text-mist ring-paper/15'}`}>{label}</button>
               ))}
             </div>
@@ -6806,17 +7191,17 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <AvatarBadge name={m.name} color={m.color} size={36} fontSize={15} imageUrl={m.avatarUrl} />
                     <span className="flex min-w-0 flex-1 items-center gap-1.5 font-bold text-paper">
                       <span className="min-w-0 truncate">{m.name}</span>
-                      <RoomRoleSeal role={roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
+                      <RoomRoleSeal role={roomRoleFor(m.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView)} />
                     </span>
                     <span className="text-xs font-semibold text-faint/60">UID {m.uid}</span>
                   </button>
                 ))}
               </div>
-            ) : (audienceTab === 'admins' ? peers.filter((x) => roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)) : peers).length === 0 ? (
+            ) : (audienceTab === 'admins' ? peers.filter((x) => isOfficialRoomView ? /^[1-9]\d*$/.test(x.meta.uid) && Number(x.meta.uid) <= 50 && !revokedUids.includes(x.meta.uid) : roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, false)) : peers).length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">Ninguém aqui agora.</p>
             ) : (
               <div className="mt-3 space-y-2">
-                {(audienceTab === 'admins' ? peers.filter((x) => roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)) : peers).map((p) => (
+                {(audienceTab === 'admins' ? peers.filter((x) => isOfficialRoomView ? /^[1-9]\d*$/.test(x.meta.uid) && Number(x.meta.uid) <= 50 && !revokedUids.includes(x.meta.uid) : roomRoleFor(x.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, false)) : peers).map((p) => (
                   <button
                     key={p.meta.peerId}
                     onClick={() => {
@@ -6837,7 +7222,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 font-medium text-paper">
                       <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>
                       <AdminBadges uid={canonicalStaffUid(p.meta.uid)} size={14} />
-                      <RoomRoleSeal role={roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined)} />
+                      <RoomRoleSeal role={roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined, isOfficialRoomView)} />
                     </span>
                     <span className="flex items-center gap-1 text-xs font-medium text-faint/60">
                       <Icon name={p.meta.micOn ? 'mic' : 'micOff'} size={13} />

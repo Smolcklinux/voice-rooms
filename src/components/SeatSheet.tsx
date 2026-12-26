@@ -48,6 +48,11 @@ interface SeatSheetProps {
    * o stream do participante para esse elemento). */
   /** Cadeira do dono só o dono (ou UID 1) oferece — admin nem vê Convidar nela. */
   canInviteToThisSeat?: boolean;
+  /** Posso subir NESTA cadeira? Staff oficial não vê Subir na
+   * cadeira 0 nem em cadeira trancada (só dono/config ou convite). */
+  canGoUpToThisSeat?: boolean;
+  /** Trancar/destrancar: na oficial só dono UID 1–3 (staff modera, não configura). */
+  canToggleLock?: boolean;
   /** Ocupante mutado pelo host: o botão vira "Desmutar" (antes sempre
    * "Mutar", e tocar desmutava sem o rótulo indicar). RoomView passa
    * `mutedUids.has(peer.meta.uid)`. */
@@ -199,7 +204,7 @@ export default function SeatSheet(props: SeatSheetProps) {
           <div className="mt-5 grid grid-cols-4 gap-3">
             {isHost && (
               <>
-                {!peer && (
+                {!peer && props.canGoUpToThisSeat !== false && (
                   <ActionButton
                     icon="mic"
                     label="Subir"
@@ -247,14 +252,16 @@ export default function SeatSheet(props: SeatSheetProps) {
                     />
                   </>
                 )}
-                <ActionButton
-                  icon={locked ? 'unlock' : 'lock'}
-                  label={locked ? 'Destrancar o assento' : 'Trancar o assento'}
-                  onClick={() => {
-                    props.onToggleLock(seat);
-                    props.onClose();
-                  }}
-                />
+                {props.canToggleLock !== false && (
+                  <ActionButton
+                    icon={locked ? 'unlock' : 'lock'}
+                    label={locked ? 'Destrancar o assento' : 'Trancar o assento'}
+                    onClick={() => {
+                      props.onToggleLock(seat);
+                      props.onClose();
+                    }}
+                  />
+                )}
                 <ActionButton
                   icon="volumeOff"
                   label="Mutar todos"
@@ -279,7 +286,7 @@ export default function SeatSheet(props: SeatSheetProps) {
             )}
             {!isHost && (
               <>
-                {!peer && (
+                {!peer && props.canGoUpToThisSeat !== false && (
                   <ActionButton
                     icon="mic"
                     label={lockedForMe ? 'Trancada' : 'Subir'}

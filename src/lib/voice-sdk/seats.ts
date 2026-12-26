@@ -1,6 +1,6 @@
 import { getSupabase, uniqueChannelTopic } from '../supabase';
 import { callServerRpc, isRpcKnownPresent, isUuid } from '../serverRpc';
-import { canInviteToSeat, canModerateRoom, inviteAuthorityOk, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
+import { canInviteTargetToSeat, canInviteToSeat, canModerateRoom, canModerateTarget, inviteAuthorityOk, isOfficialOwnerUid, resolveSeatChoice, type RoomAuthority } from '../roomModeration';
 import { isAppOwner } from '../staff';
 import { captureVoiceError } from '../errorMonitoring/monitor';
 import type { Profile } from '../types';
@@ -72,6 +72,10 @@ export interface SeatStoreOptions {
   seatCount?: () => number;
   /** Eu posso moderar (dono/admin/UID 1)? Aprovar/recusar/convite. */
   canModerate?: () => boolean;
+  /** Sala oficial: cadeira 0 e convite dela só UID 1–3. */
+  official?: boolean;
+  /** Revogados conhecidos (panel_revoked_at): sem poder oficial. */
+  revokedUids?: () => string[];
   /** Trancas persistidas no servidor (room_seat_locks, 063) chegaram:
    * o SDK funde com as trancas do fio/local. */
   onServerLocks?: (seats: number[]) => void;
@@ -206,14 +210,28 @@ export class SeatStore {
 
   private authority(): RoomAuthority {
     return {
-      hostUid: this.opts.hostUid,
-      adminUids: this.opts.roomAdminUids?.() ?? [],
+      hostUid: this.opts.official ? undefined : this.opts.hostUid,
+      // Oficial não tem admin nomeado.
+      adminUids: this.opts.official ? [] : this.opts.roomAdminUids?.() ?? [],
       adminsKnown: this.opts.adminsKnown?.() ?? false,
+      official: this.opts.official,
+      revokedUids: this.opts.revokedUids?.() ?? [],
     };
   }
 
+  private get selfRevokedOfficial(): boolean {
+    return Boolean(this.opts.official)
+      && !isAppOwner(this.opts.profile.uid)
+      && (Boolean(this.opts.profile.panelRevokedAt)
+        || (this.opts.revokedUids?.() ?? []).includes(this.opts.profile.uid));
+  }
+
   private canModerateNow(): boolean {
-    return this.opts.isHost || (this.opts.canModerate?.() ?? false) || isAppOwner(this.opts.profile.uid);
+    if (this.selfRevokedOfficial) return false;
+    return (this.opts.isHost && !this.opts.official)
+      || (this.opts.canModerate?.() ?? false)
+      || isAppOwner(this.opts.profile.uid)
+      || canModerateRoom(this.opts.profile.uid, this.authority());
   }
 
   /**
@@ -478,6 +496,9 @@ export class SeatStore {
    */
   async approve(uid: string, seatHint?: number): Promise<boolean> {
     if (!this.canModerateNow()) return false;
+    // Aprovar pedido de palco NÃO é moderar o alvo: outro dono ou
+    // staff pode aprovar o pedido de um dono (ele senta em cadeira
+    // comum; a 0 ocupada fica com quem sentou primeiro).
     const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
     const seat = (isStageSeat(seatHint) && seatHint > 0 && seatHint <= maxSeat ? seatHint : null) ?? firstFreeSeat(this.opts.occupiedSeats(), this.opts.lockedSeats(), maxSeat);
     if (seat === null) {
@@ -543,6 +564,7 @@ export class SeatStore {
   async reject(uid: string): Promise<boolean> {
     if (!this.canModerateNow()) return false;
     if (isAppOwner(uid)) return false; // pedido do UID 1 nunca é recusado (imunidade)
+    if (this.opts.official && isOfficialOwnerUid(uid) && !isAppOwner(this.opts.profile.uid)) return false;
     const req = this.requests.find((r) => r.uid === uid);
     this.requests = this.requests.filter((r) => r.uid !== uid);
     this.opts.onChange();
@@ -585,6 +607,12 @@ export class SeatStore {
     // do tamanho da sala não é oferecida (convite genérico no lugar).
     const maxSeat = Math.min(MAX_SEAT_INDEX, (this.opts.seatCount?.() ?? 15) - 1);
     let offeredSeat = isStageSeat(seat) && seat <= maxSeat ? seat : null;
+    if (offeredSeat === 0 && this.opts.official
+      && !canInviteTargetToSeat(this.opts.profile.uid, target.uid, 0, this.authority())) {
+      // Cadeira 0 oficial: quem convida e quem é convidado são
+      // UID 1–3. Staff/comum não recebe convite para ela.
+      return false;
+    }
     if (offeredSeat === 0 && !canInviteToSeat(this.opts.profile.uid, 0, this.authority()) && !this.opts.isHost) {
       offeredSeat = null;
     }
@@ -673,7 +701,7 @@ export class SeatStore {
       this.opts.onChange();
       return { ok: false, reason: 'invalid' };
     }
-    if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority()) && !(this.opts.isHost && inv.fromUid === this.opts.profile.uid)) {
+    if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority(), this.opts.profile.uid) && !(this.opts.isHost && !this.opts.official && inv.fromUid === this.opts.profile.uid)) {
       // Convite sem poder (comum forjado, admin na cadeira do dono):
       // não sobe, e o convite some para não ficar tentando.
       this.invites = this.invites.filter((v) => v.id !== id);
@@ -702,7 +730,8 @@ export class SeatStore {
         p_invite_id: id,
         p_accept: true,
       });
-      if (rpc.status === 'ok' && inv.seat !== null) {
+      if (rpc.status === 'ok' && inv.seat !== null
+        && !(this.opts.official && inv.seat === 0 && !isOfficialOwnerUid(this.opts.profile.uid))) {
         finalSeat = inv.seat;
         finalMoved = false;
       } else if (rpc.status === 'legacy') {
@@ -806,6 +835,10 @@ export class SeatStore {
    */
   async setMySeat(seat: number | null): Promise<void> {
     if (seat !== null && !isStageSeat(seat)) return;
+    // Comum/staff nunca senta localmente na cadeira 0 oficial,
+    // venha o pedido de convite, aprovação, snapshot ou corrida.
+    if (this.opts.official && seat === 0
+      && (!isOfficialOwnerUid(this.opts.profile.uid) || this.selfRevokedOfficial)) return;
     if (this.mySeat === seat) return;
     const wasPending = this.myPending;
     this.mySeat = seat;
@@ -878,6 +911,7 @@ export class SeatStore {
       display_name: this.opts.profile.name,
       seat,
       is_speaker: seat !== null,
+      joined_at: new Date().toISOString(),
     };
     try {
       // last_seen_at junto: é o frescor que o servidor confere para
@@ -945,6 +979,14 @@ export class SeatStore {
     // O assento do UID 1 só é escrito pelo aparelho dele: espelho de
     // terceiro nunca rebaixa/move o dono do app no banco.
     if (isAppOwner(uid)) return;
+    // Dono oficial UID 2/3: staff/par não desce nem move a cadeira
+    // dele; só o UID 1 (acima dos dois) ou ele mesmo.
+    if (this.opts.official && isOfficialOwnerUid(uid)
+      && uid !== this.opts.profile.uid && !isAppOwner(this.opts.profile.uid)) {
+      return;
+    }
+    // Cadeira 0 oficial não é espelhada para comum/staff.
+    if (this.opts.official && seat === 0 && !isOfficialOwnerUid(uid)) return;
     // Dono da sala protegido: admin não limpa/move a cadeira do dono
     // no banco (só o UID 1, ou o próprio dono pelo aparelho dele).
     if (
@@ -1054,6 +1096,10 @@ export class SeatStore {
     if (seat === 0 && opts?.invitedSeat !== 0 && !canInviteToSeat(senderUid, 0, this.authority())) {
       return false;
     }
+    if (this.opts.official && seat === 0 && opts?.subjectUid
+      && !isOfficialOwnerUid(opts.subjectUid)) {
+      return false;
+    }
     // Trancada só com convite explícito para aquela cadeira.
     if (this.opts.lockedSeats().includes(seat) && opts?.invitedSeat !== seat) return false;
     const subjectSeat = opts?.subjectUid ? this.seatByUid.get(opts.subjectUid) : undefined;
@@ -1066,7 +1112,9 @@ export class SeatStore {
   /** Sinal de assento recebido pelo motor (salas só locais). */
   handleSignal(msg: SeatSignal): void {
     if (msg.type === 'seat-request') {
-      if (!this.opts.isHost) return;
+      // Pedido chega a dono e staff oficial (moderação), não só ao
+      // host: na oficial ninguém é host e UID 2/3/staff aprovam.
+      if (!this.canModerateNow()) return;
       // Pedido é só pedido (quem decide é o dono), mas remetente
       // identificado diferente do pedinte é forja: descarta. Sem
       // senderUid, o motor montou o sinal a partir do peer da
@@ -1091,7 +1139,7 @@ export class SeatStore {
       if (msg.senderUid && msg.senderUid !== msg.fromUid) return;
       // Convite de quem comprovadamente não tem poder nem aparece
       // (a conferência final é no aceite, em acceptInvite).
-      if (!inviteAuthorityOk(msg.fromUid, msg.seat, this.authority())) return;
+      if (!inviteAuthorityOk(msg.fromUid, msg.seat, this.authority(), this.opts.profile.uid)) return;
       // O mesmo convite pode chegar pelo Realtime e pelo motor: 1 só por host.
       if (this.invites.some((v) => v.fromUid === msg.fromUid)) return;
       this.invites.push({
@@ -1151,6 +1199,11 @@ export class SeatStore {
       const selfDescent = msg.senderUid === msg.uid;
       if (!selfDescent && !this.senderHasKnownAuthority(msg.senderUid)) return;
       if (isAppOwner(msg.uid) && !selfDescent) return;
+      // Staff/par não desce dono oficial; só UID 1 acima de 2/3.
+      if (this.opts.official && isOfficialOwnerUid(msg.uid) && !selfDescent
+        && !isAppOwner(msg.senderUid)) return;
+      if (!selfDescent && !canModerateTarget(msg.senderUid, msg.uid, this.authority())
+        && !(this.opts.isHost && !this.opts.official)) return;
       if (
         this.opts.hostUid &&
         msg.uid === this.opts.hostUid &&
@@ -1238,7 +1291,7 @@ export class SeatStore {
       // troca o id pelo da linha, em vez de duplicar.
       const dup = this.invites.findIndex((v) => v.uid === inv.uid && v.fromUid === inv.fromUid);
       if (inv.uid === this.opts.profile.uid) {
-        if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority())) return;
+        if (!inviteAuthorityOk(inv.fromUid, inv.seat, this.authority(), this.opts.profile.uid)) return;
         if (dup >= 0) this.invites[dup] = { ...this.invites[dup], id: inv.id, seat: inv.seat };
         else this.invites.push(inv);
         this.opts.onChange();

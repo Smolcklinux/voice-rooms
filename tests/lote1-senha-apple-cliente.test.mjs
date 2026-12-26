@@ -152,7 +152,7 @@ const app = read('src/App.tsx');
 const lobby = app.slice(app.lastIndexOf('return (\n    <div className="min-h-full">'));
 assert.match(lobby, /<RoomPasswordGate/, 'portão de senha renderiza no lobby');
 assert.equal((app.match(/<RoomPasswordGate/g) ?? []).length, 2, 'um portão no lobby, um na sala');
-assert.match(app, /fetchRoomByCode\(room\.code\)/, 'entrada confere sala fresca (cadeado atual)');
+assert.match(app, /fetchRoomByCode\(room\.code, profile\.uid\)/, 'entrada confere sala fresca (cadeado atual)');
 assert.match(app, /canOpenRoomFromBalloon/, 'balão não abre sala fechada');
 assert.match(app, /logoutEverywhere\(\)/, 'logout de verdade no App');
 assert.match(app, /hasIntentionalLogout\(\)/, 'boot não reloga após logout');
