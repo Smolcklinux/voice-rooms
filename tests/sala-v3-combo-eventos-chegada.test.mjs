@@ -54,11 +54,11 @@ const bottom = room.slice(bottomStart, room.indexOf('modal recarga', bottomStart
 assert.doesNotMatch(bottom, /floatCombo|comboNow/, 'barra debaixo não muda durante o combo');
 assert.doesNotMatch(bottom, /bg-red-/, 'sem botão vermelho na barra debaixo');
 
-// --- Fileira de eventos: Baú, Roda, PK, Cinema e Ludo ---
+// --- Fileira de eventos: Baú, PK, Cinema e Ludo ---
 const rowStart = room.indexOf('barra de eventos (sala V3)');
 assert.ok(rowStart > 0, 'fileira de eventos localizada');
 const row = room.slice(rowStart, room.indexOf('plateia estilo SoulChill', rowStart));
-for (const label of ['Baú', 'Roda da Sorte', 'Desafio de presentes', 'Cinema', 'Ludo']) {
+for (const label of ['Baú', 'Desafio de presentes', 'Cinema', 'Ludo']) {
   assert.ok(row.includes(label), `fileira tem ${label}`);
 }
 assert.match(row, /onClick=\{toggleCinema\}/, 'Cinema da fileira liga na função existente');

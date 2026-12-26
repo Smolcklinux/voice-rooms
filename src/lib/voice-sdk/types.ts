@@ -256,6 +256,8 @@ export interface MediaEngine {
   setRevokedUids?(uids: string[]): void;
   /** Mute do dono/admin neste aparelho: setMic(true) não fura. */
   setForceMuted?(on: boolean): void;
+  /** Mic nasce mutado ao subir (dono direto é exceção no SDK). */
+  setStartMuted?(on: boolean): void;
   /** Dono da sala aprendido pelo snapshot (salas sem hostUid inicial). */
   setHostUid?(uid: string): void;
 }

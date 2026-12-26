@@ -38,6 +38,8 @@ interface SeatSheetProps {
   onMuteAll: () => void;
   onToggleLock: (seat: number) => void;
   onTakeDown: (peerId: string) => void;
+  /** Expulsar da sala (sem banir; volta após cooldown). Só dono/admin. */
+  onKick?: (peer: PeerState) => void;
   onOpenProfile: (peer: PeerState) => void;
   onGift: (peer: PeerState) => void;
   onReport: (peer: PeerState) => void;
@@ -278,6 +280,18 @@ export default function SeatSheet(props: SeatSheetProps) {
                     disabled={peerProtected}
                     onClick={() => {
                       props.onTakeDown(peer.meta.peerId);
+                      props.onClose();
+                    }}
+                  />
+                )}
+                {peer && !isSelf && props.onKick && (
+                  <ActionButton
+                    icon="shield"
+                    label="Expulsar da sala"
+                    danger
+                    disabled={peerProtected}
+                    onClick={() => {
+                      props.onKick?.(peer);
                       props.onClose();
                     }}
                   />

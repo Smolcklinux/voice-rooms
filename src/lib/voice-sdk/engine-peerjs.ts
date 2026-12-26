@@ -31,6 +31,7 @@ export class PeerJSEngine implements MediaEngine {
     ), known);
   }
   setForceMuted(on: boolean): void { this.engine.setForceMuted(on); }
+  setStartMuted(on: boolean): void { this.engine.setStartMuted(on); }
   setRevokedUids(uids: string[]): void { this.engine.setRevokedUids(uids); }
   setOfficialRoom(on: boolean): void {
     this.officialRoom = on;

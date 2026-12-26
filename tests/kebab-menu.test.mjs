@@ -112,11 +112,12 @@ assert.deepEqual([...groupOrder].sort((a, b) => a - b), groupOrder, 'grupos na o
 for (const label of ['Sala', 'Diversão', 'Minhas preferências', 'Configurar sala', 'Moderação']) {
   assert.ok(room.includes(`label: '${label}'`), `grupo ${label}`);
 }
-// Inventário função a função: nada dos dois menus antigos some.
+// Inventário função a função: nada dos dois menus antigos some
+// (roleta morta removida no lote sala 2026-12-26, decisão Gabriel).
 for (const id of [
   'info', 'convidar', 'quem-esta', 'rank', 'copiar-id',
   'cinema', 'games', 'pk', 'loja', 'mochila', 'tarefas', 'saco',
-  'roleta', 'megafone', 'comentario', 'efeitos', 'editar',
+  'megafone', 'comentario', 'efeitos', 'editar',
   'so-convidados', 'cadeiras', 'gerenciar', 'mutar-todos',
   'participantes', 'sair',
 ]) {
@@ -127,7 +128,7 @@ for (const handler of [
   'setShowInfo(true)', 'setShowInviteFriends(true)', 'setShowAudience(true)',
   'setShowRank(true)', 'toggleCinema', 'setShowGamesCard(true)',
   'setShowPk(true)', "setFunPanel('shop')", "setFunPanel('accessories')",
-  "setFunPanel('tasks')", 'setShowLucky(true)', 'spinWheel()',
+  "setFunPanel('tasks')", 'setShowLucky(true)',
   'setShowTrumpet(true)', 'setShowBullet(true)', 'setShowFxSettings(true)',
   'setShowRoomSettings(true)', 'toggleInviteOnly', 'setShowRoomManage(true)',
   'onLeave',

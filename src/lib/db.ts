@@ -2231,6 +2231,19 @@ export async function roomBlacklistSet(
   }, 'lista negra da sala recusada pelo servidor');
 }
 
+/** Expulsar (105 preparada): cooldown no servidor quando a RPC
+ * existir; sem ela, 'unavailable' silencioso — fio/cooldown local
+ * continuam valendo e nada de aviso falso na tela. */
+export async function roomKickSet(code: string, targetUid: string, minutes = 5): Promise<'ok' | 'unavailable'> {
+  if (isAppOwner(targetUid)) return 'unavailable';
+  const r = await roomModerationRpc('room_kick_set', {
+    p_code: code.trim().toUpperCase(),
+    p_target_uid: Number(targetUid),
+    p_minutes: minutes,
+  }, 'expulsao recusada pelo servidor').catch(() => 'unavailable' as const);
+  return r === 'server' ? 'ok' : 'unavailable';
+}
+
 export interface ServerRoomModeration {
   adminUids: string[];
   mutedUids: string[];

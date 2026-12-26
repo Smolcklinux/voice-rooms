@@ -26,11 +26,14 @@ export default function PhotoSourceSheet({
   profile,
   onPickExisting,
   onPickGallery,
+  onPickCamera,
   onClose,
 }: {
   profile: PhotoSourceProfile;
   onPickExisting: (url: string) => void;
   onPickGallery: () => void;
+  /** Câmera de verdade (capture) — nunca a galeria com outro nome. */
+  onPickCamera?: () => void;
   onClose: () => void;
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'fonte-foto');
@@ -118,7 +121,8 @@ export default function PhotoSourceSheet({
               <Icon name="chevronLeft" size={18} className="rotate-180 text-faint" />
             </button>
             <button
-              onClick={onPickGallery}
+              onClick={onPickCamera ?? onPickGallery}
+              data-testid="photo-camera"
               className="flex min-h-[64px] items-center gap-3 rounded-2xl bg-paper/10 px-4 py-4 text-left ring-1 ring-paper/20 active:scale-[0.99]"
             >
               <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-brand to-voicecyan text-paper">

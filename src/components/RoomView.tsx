@@ -102,7 +102,6 @@ import {
   megaphoneSendOnServer,
   sendGiftOnServer,
   attestLudoMatch,
-  verifyWheelSpin,
 } from '../lib/walletServer';
 import VoicePlayer from './VoicePlayer';
 import RechargeModal from './RechargeModal';
@@ -1127,7 +1126,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   }, [ludo]);
   const [showYoutube, setShowYoutube] = useState(false);
   const [ytLink, setYtLink] = useState('');
-  const [wheel, setWheel] = useState<{ names: string[]; winner: string; spinning: boolean } | null>(null);
   const [showTrumpet, setShowTrumpet] = useState(false);
   const [trumpetSending, setTrumpetSending] = useState(false);
   const [trumpetText, setTrumpetText] = useState('');
@@ -2089,14 +2087,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               }
             }
           }
-        } else if (msg.kind === 'wheel') {
-          // Vencedor so vale provado no servidor (072): o fio traz o
-          // spinId, nomes/vencedor exibidos vem da verificacao.
-          void verifyWheelSpin(msg.spinId).then((proof) => {
-            if (!proof) return;
-            setWheel({ names: proof.names, winner: proof.winner, spinning: true });
-            window.setTimeout(() => setWheel((w) => (w ? { ...w, spinning: false } : w)), 2600);
-          });
         } else if (msg.kind === 'bullet') {
           const id = `${Date.now()}-${Math.random()}`;
           setBullets((cur) => [...cur.slice(-7), { id, text: msg.text.slice(0, 60), name: msg.name, top: 12 + Math.random() * 30 }]);
@@ -3186,6 +3176,8 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const kickFromRoom = async (uid: string, name: string, peerId: string) => {
     if (!isRoomAdmin || !canModerateUid(uid)) return;
     if (!(await officialGate('kick', uid))) return;
+    // Cooldown no servidor (105 preparada; oficial ja grava na 101).
+    if (!isOfficialRoomView) void db.roomKickSet(room.code, uid).catch(() => undefined);
     engineRef.current?.hostKick(peerId);
     showToast(`${name} foi expulso desta sala`, { kind: 'success' });
   };
@@ -3452,7 +3444,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showToast('Vídeo adicionado à fila do Cinema', { kind: 'success' });
   };
 
-  /** Roleta da sorte: gira entre quem está no palco (sem aposta). */
   /** Baú do tesouro: +50 ouros, 1x por dia nesta sala, dentro do teto anti-farm. */
   const claimTreasure = async () => {
     if (treasureClaimed) { showToast('Baú já aberto hoje nesta sala.', { kind: 'warning' }); return; }
@@ -3497,15 +3488,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     showToast(`Baú do tesouro aberto: +${reward} ouros!`, { kind: 'success' });
   };
 
-  const spinWheel = async () => {
-    // Honestidade (fiscal funções mortas): room_wheel_spin (072)
-    // nunca foi aplicada — o botão sempre falhava. Até a ponte 102
-    // ligar o sorteio no servidor (spinWheelOnServer), estado
-    // honesto visível, sem fingir giro. Na janela da 102, voltar
-    // o corpo: exige 2+ no palco, gira no servidor e transmite
-    // { kind: 'wheel', names, winner, spinId }.
-    showToast('Roleta em breve — o sorteio no servidor ainda está sendo ligado.', { kind: 'warning' });
-  };
 
   /**
    * Megafone (lote 3): só debita com entrega confirmada. Destinatários
@@ -4156,6 +4138,32 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     else showToast('Suba no palco para falar — toque numa cadeira vazia.', { kind: 'warning' });
   };
 
+  // Lote sala: Subir na barra da plateia senta na primeira cadeira
+  // livre que a pessoa pode ocupar (nunca a 0 para comum, nunca
+  // trancada para comum). Mic nasce mutado, dono direto (SDK).
+  const goUpFirstFree = () => {
+    const total = isOfficialRoomView ? OFFICIAL_SEAT_COUNT : seatCount;
+    const taken = new Set(stage.map((x) => x.meta.seat));
+    const canSeat0 = isRoomOwner || isAppOwner(profile.uid);
+    const seat = Array.from({ length: total }, (_, i) => i).find(
+      (i) => !taken.has(i) && (i !== 0 || canSeat0)
+        && !(lockedSeats.includes(i) && !canRoomConfig && !isAppOwner(profile.uid)),
+    );
+    if (seat === undefined) {
+      showToast('Não há cadeira livre para você agora — espere alguém descer.', { kind: 'warning' });
+      return;
+    }
+    void (engineRef.current?.takeSeat(seat) ?? Promise.resolve())
+      .catch(() => showToast('Não consegui subir no palco agora. Tente de novo.', { kind: 'error' }));
+  };
+  const goDownStage = () => {
+    void seatAction(
+      engineRef.current?.leaveSeat(),
+      'Você desceu do palco',
+      'Não consegui descer do palco agora. Tente de novo.',
+    );
+  };
+
   const sendChat = () => sendChatText(chatText);
   // Mesmo envio do chat da sala, reutilizado dentro do Dominó
   // (chat durante o jogo, sem sair da mesa).
@@ -4676,12 +4684,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
     () => { if (pk) setPkResultDismissed(pk.id); },
     BACK_PRIORITY.modal,
     'resultado-pk',
-  );
-  useBackClose(
-    !!wheel,
-    () => (wheel?.spinning ? false : setWheel(null)),
-    BACK_PRIORITY.modal,
-    'roleta',
   );
   useBackClose(
     seatInvites.length > 0,
@@ -5213,7 +5215,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           })}
         </div>
 
-        {/* barra de eventos (sala V3): Baú, Roda da Sorte, PK, Cinema
+        {/* barra de eventos (sala V3): Baú, PK, Cinema
             e Ludo na mesma fileira, ligando nas funcoes que ja
             existem — Cinema so dono/admin controla, Ludo abre o
             card de jogos (ou a partida, se ja estiver rolando). */}
@@ -5224,13 +5226,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           >
             <Icon name="gift" size={16} className="text-solargoldsoft" />
             Baú{heat < 100 && !treasureClaimed ? <span className="text-solargoldsoft">: {heat}/100</span> : ''}
-          </button>
-          <button
-            onClick={spinWheel}
-            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
-          >
-            <Icon name="dice" size={16} className="text-[#c4b5fd]" />
-            Roda da Sorte
           </button>
           <button
             onClick={() => setShowPk(true)}
@@ -5945,8 +5940,10 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           sentSeatInvites={sentSeatInvites}
           onClose={() => setSeatSheet(null)}
           onGoUp={(seat) => {
-            if (isOfficialRoomView && seat === 0 && !isOfficialOwner) {
-              showToast('A cadeira do dono da sala oficial é só para UID 1, 2 ou 3.', { kind: 'warning' });
+            if (seat === 0 && !isRoomOwner && !isAppOwner(profile.uid)) {
+              showToast(isOfficialRoomView
+                ? 'A cadeira do dono da sala oficial é só para UID 1, 2 ou 3.'
+                : 'A cadeira do dono é só do dono da sala.', { kind: 'warning' });
               return;
             }
             if (lockedSeats.includes(seat) && !canRoomConfig && !isAppOwner(profile.uid)) {
@@ -6059,8 +6056,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           }}
           onMuteLocal={togglePeerMuted}
           canInviteToThisSeat={seatSheet.seat !== 0 || isRoomOwner || isAppOwner(profile.uid)}
-          canGoUpToThisSeat={!(isOfficialRoomView && seatSheet.seat === 0 && !isOfficialOwner)
+          canGoUpToThisSeat={!(seatSheet.seat === 0 && !isRoomOwner && !isAppOwner(profile.uid))
             && !(lockedSeats.includes(seatSheet.seat) && !canRoomConfig && !isAppOwner(profile.uid))}
+          onKick={(peer) => { void kickFromRoom(peer.meta.uid, peer.meta.name, peer.meta.peerId); }}
           peerVolume={seatSheet.peerId ? audioFor(seatSheet.peerId) : undefined}
           onPeerVolume={setPeerVolume}
         />
@@ -6321,7 +6319,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     { id: 'mochila', icon: 'sparkles' as const, label: 'Mochila', sub: 'Seus itens', disabled: false, testId: 'room-kebab-backpack', fn: () => setFunPanel('accessories') },
                     { id: 'tarefas', icon: 'calendar' as const, label: 'Tarefas', sub: 'Diárias', disabled: false, testId: 'room-kebab-tasks', fn: () => setFunPanel('tasks') },
                     { id: 'saco', icon: 'gift' as const, label: 'Saco da sorte', sub: 'Ouros p/ sala', disabled: false, testId: 'room-kebab-lucky', fn: () => setShowLucky(true) },
-                    { id: 'roleta', icon: 'dice' as const, label: 'Roleta', sub: 'Em breve', disabled: false, testId: 'room-kebab-wheel', fn: () => { void spinWheel(); } },
                     { id: 'megafone', icon: 'volume' as const, label: 'Megafone', sub: '500 ouros', disabled: false, testId: 'room-kebab-trumpet', fn: () => setShowTrumpet(true) },
                     { id: 'comentario', icon: 'chat' as const, label: 'Comentário', sub: 'Voador', disabled: false, testId: 'room-kebab-bullet', fn: () => setShowBullet(true) },
                   ].map((tile) => (
@@ -6616,17 +6613,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
         </div>
       )}
-      {wheel && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-inkdeep/80 p-4" onClick={() => !wheel.spinning && setWheel(null)}>
-          <div className="w-full max-w-xs animate-pop-in rounded-3xl bg-panel2 p-6 text-center ring-1 ring-paper/15">
-            <p className="text-sm font-medium text-mist">Roleta da sorte</p>
-            <div className={`mx-auto mt-4 flex h-36 w-36 items-center justify-center rounded-full bg-brand/20 ring-4 ring-brand ${wheel.spinning ? 'animate-spin' : ''}`} style={{ animationDuration: '0.7s' }}>
-              <span className="px-3 text-lg font-black text-paper">{wheel.spinning ? '...' : wheel.winner}</span>
-            </div>
-            <p className="mt-4 text-sm text-faint/70">{wheel.spinning ? `Girando entre ${wheel.names.join(', ')}` : `${wheel.winner} ganhou a roleta! Toque para fechar.`}</p>
-          </div>
-        </div>
-      )}
       {showTrumpet && (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
           <div className="w-full max-w-md animate-pop-in rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
@@ -6699,6 +6685,19 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           chat privado, PK, caixa de presentes. O campo de digitar não fica
           fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
       <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-ink via-ink/95 to-transparent pb-2 pt-4 backdrop-blur-sm">
+        {onStage && !micOn && (
+          <div className="mx-auto max-w-3xl px-3 pt-1">
+            <button
+              onClick={handleMicButton}
+              data-testid="room-muted-big"
+              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 py-3 text-base font-bold text-paper shadow-lg active:scale-[0.98]"
+              aria-label="Mutado — toque para falar"
+            >
+              <Icon name="micOff" size={22} />
+              Mutado — toque para falar
+            </button>
+          </div>
+        )}
         {onStage && showChatInput && (
           <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-3">
             <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">
@@ -6748,60 +6747,29 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           </div>
         )}
         {onStage ? (
-          <div className="mx-auto flex max-w-3xl items-center justify-between px-3 py-3">
-            <button
-              onClick={() => setShowChatInput((v) => !v)}
-              className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-full active:scale-90 ${
-                showChatInput ? 'bg-paper/10 text-mist' : 'text-paper'
-              }`}
-              aria-label="Escrever no chat"
-            >
-              <Icon name="chat" size={22} />
-            </button>
-            <button
-              onClick={() => setShowEmojiSheet((v) => !v)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="Emojis"
-              aria-expanded={showEmojiSheet}
-              aria-haspopup="dialog"
-            >
-              <Icon name="smile" size={22} />
-            </button>
-            <button
-              onClick={handleMicButton}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 active:scale-90"
-              aria-label={micOn ? 'Desligar microfone' : 'Ligar microfone'}
-            >
-              <Icon name={micOn ? 'mic' : 'micOff'} size={22} className={micOn ? 'text-paper' : 'text-red-400'} />
-            </button>
-            <button
-              onClick={() => setShowGamesCard(true)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="Jogos da sala: Ludo, Dominó e Cinema"
-            >
-              <Icon name="gamepad" size={24} />
-            </button>
-            <button
-              onClick={() => setShowDm(true)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="Mensagens privadas"
-            >
-              <Icon name="chatText" size={22} />
-            </button>
-            <button
-              onClick={() => setShowPk(true)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 text-paper active:scale-90"
-              aria-label="PK — desafio de presentes"
-            >
-              <span className="text-base font-semibold italic text-mist">PK</span>
-            </button>
-            <button
-              onClick={() => setShowGiftShop(true)}
-              className="gift-send-gold flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-90"
-              aria-label="Caixa de presentes"
-            >
-              <Icon name="gift" size={21} />
-            </button>
+          <div className="mx-auto max-w-3xl px-3 py-2">
+            <div className="flex items-stretch gap-1.5" data-testid="room-stage-bar">
+              <button onClick={() => setShowChatInput((v) => !v)} className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Conversar — escrever no chat">
+                <Icon name="chat" size={21} /><span className="text-[11px] font-semibold leading-none">Conversar</span>
+              </button>
+              <button onClick={handleMicButton} className={`flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 ring-1 active:scale-95 ${micOn ? 'bg-panel/80 text-paper ring-paper/10' : 'bg-paper/10 text-red-200 ring-red-400/40'}`} aria-label={micOn ? 'Falando — tocar para mutar' : 'Mudo — toque para falar'}>
+                <Icon name={micOn ? 'mic' : 'micOff'} size={21} /><span className="text-[11px] font-semibold leading-none">{micOn ? 'Falando' : 'Mudo'}</span>
+              </button>
+              <button onClick={() => setShowGiftShop(true)} className="gift-send-gold flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 ring-2 ring-solargoldsoft/70 active:scale-95" aria-label="Presente — caixa de presentes">
+                <Icon name="gift" size={21} /><span className="text-[11px] font-semibold leading-none">Presente</span>
+              </button>
+              <button onClick={() => setShowEmojiSheet((v) => !v)} className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Emoji" aria-expanded={showEmojiSheet} aria-haspopup="dialog">
+                <Icon name="smile" size={21} /><span className="text-[11px] font-semibold leading-none">Emoji</span>
+              </button>
+              <button onClick={goDownStage} data-testid="room-go-down" className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Descer do palco">
+                <Icon name="leave" size={21} /><span className="text-[11px] font-semibold leading-none">Descer</span>
+              </button>
+            </div>
+            <div className="mt-1.5 flex items-center justify-end gap-1.5">
+              <button onClick={() => setShowGamesCard(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 text-paper ring-1 ring-paper/10 active:scale-90" aria-label="Jogos da sala: Ludo, Dominó e Cinema"><Icon name="gamepad" size={19} /></button>
+              <button onClick={() => setShowDm(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 text-paper ring-1 ring-paper/10 active:scale-90" aria-label="Mensagens privadas"><Icon name="chatText" size={18} /></button>
+              <button onClick={() => setShowPk(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 active:scale-90" aria-label="PK — desafio de presentes"><span className="text-sm font-semibold italic text-mist">PK</span></button>
+            </div>
           </div>
         ) : (
           <div className="mx-auto flex max-w-3xl items-center gap-1 px-3 py-3">
@@ -6847,6 +6815,15 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               aria-label="PK — desafio de presentes"
             >
               <span className="text-sm font-semibold italic text-mist">PK</span>
+            </button>
+            <button
+              onClick={goUpFirstFree}
+              data-testid="room-go-up"
+              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-brand px-3 py-2 text-sm font-bold text-paper active:scale-95"
+              aria-label="Subir no palco"
+            >
+              <Icon name="mic" size={17} />
+              Subir
             </button>
             <button
               onClick={() => setShowGiftShop(true)}

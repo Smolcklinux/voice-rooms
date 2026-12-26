@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { BACK_PRIORITY, useBackClose } from '../lib/useBackClose';
 import type { Profile, RoomInfo } from '../lib/types';
-import { fetchRoomByCode } from '../lib/roomsApi';
+import { fetchMyRoom, fetchRoomByCode } from '../lib/roomsApi';
 import { fetchRoomPage } from '../lib/roomListApi';
 import { readRoomListCache, writeRoomListCache } from '../lib/roomListPerf';
 import { isOfficialRoom, isOfficialRoomOpen } from '../lib/officialRooms';
@@ -595,6 +595,15 @@ export default function Planet({
     onJoin(room, room.hostUid === profile.uid);
   };
 
+  // Lote sala: "Minha sala" abre a sala de verdade (antes só trocava
+  // para a aba Festa). Sem sala ainda, aí sim vai para a Festa criar.
+  const openMyRoom = async () => {
+    const mine = rooms.find((r) => r.hostUid === profile.uid)
+      ?? await fetchMyRoom(profile.uid).catch(() => null);
+    if (mine) { onJoin(mine, true); return; }
+    onGoFesta();
+  };
+
   /** Matchmaking simples e local: entra numa sala pública com gente. */
   const matchmakingRef = useRef(false);
   const matchmake = async (mode: 'voice' | 'soulmate') => {
@@ -1018,7 +1027,8 @@ export default function Planet({
                     </span>
                   </button>
                   <button
-                    onClick={onGoFesta}
+                    onClick={() => void openMyRoom()}
+                    data-testid="planet-my-room"
                     className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-panel2 px-3 py-3 text-sm font-semibold text-paper ring-1 ring-paper/15 active:scale-95"
                   >
                     <Icon name="home" size={17} />
@@ -1028,7 +1038,8 @@ export default function Planet({
               ) : (
                 <div className="mt-4 grid grid-cols-2 gap-3">
                   <button
-                    onClick={onGoFesta}
+                    onClick={() => void openMyRoom()}
+                    data-testid="planet-my-room"
                     className="flex min-h-[52px] items-center justify-center gap-2 rounded-2xl bg-brand px-3 py-3 text-sm font-bold text-paper active:scale-[0.98]"
                   >
                     <Icon name="home" size={17} />

@@ -74,6 +74,7 @@ export class LiveKitEngine implements MediaEngine {
     this.revokedUids = new Set(uids.filter((u) => u !== '1'));
   }
   private forceMuted = false;
+  private startMuted = true;
   private officialRoom = false;
   setOfficialRoom(on: boolean): void {
     this.officialRoom = on;
@@ -95,6 +96,10 @@ export class LiveKitEngine implements MediaEngine {
     this.forceMuted = on && !isAppOwner(this.profile.uid)
       && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
     if (this.forceMuted) this.setMic(false);
+  }
+  setStartMuted(on: boolean): void {
+    this.startMuted = on && !isAppOwner(this.profile.uid)
+      && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
   }
   setHostUid(uid: string): void {
     if (this.officialRoom) return;
@@ -329,7 +334,7 @@ export class LiveKitEngine implements MediaEngine {
       if (!pub) return false;
       // Mute do dono/admin: sobe na cadeira, mas o microfone já nasce
       // desligado e só dono/admin desmuta.
-      if (this.forceMuted) {
+      if (this.forceMuted || this.startMuted) {
         await room.localParticipant.setMicrophoneEnabled(false).catch((e) => {
           console.warn(captureVoiceError('voice.livekit-force-mute-failed', e));
         });

@@ -185,6 +185,14 @@ class FallouVoiceSdk implements VoiceSdk {
 
   /** Mute do dono/admin não fura ao subir/reconectar/trocar de motor. */
   private applyForceMute(): void {
+    // Lote sala: quem sobe nasce mutado; dono da sala (oficial: UID
+    // 1-3) e UID 1 falam direto. Troca de cadeira não reentra, então
+    // o estado do mic se preserva na troca.
+    const ownerDirect = isAppOwner(this.opts.profile.uid)
+      || (this.opts.official
+        ? isOfficialOwnerUid(this.opts.profile.uid) && !this.selfRevokedOfficial
+        : this.opts.isHost);
+    this.media?.setStartMuted?.(!ownerDirect);
     this.media?.setForceMuted?.(this.selfForceMuted);
     if (this.selfForceMuted) void this.media?.setMic(false).catch(() => false);
   }

@@ -17,10 +17,13 @@ export default function AvatarPicker({
   profile,
   onProfileChange,
   onClose,
+  autoOpen,
 }: {
   profile: Profile;
   onProfileChange: (p: Profile) => void;
   onClose: () => void;
+  /** Abre direto a fonte pedida: galeria sem capture, câmera com. */
+  autoOpen?: 'gallery' | 'camera';
 }) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'avatar-picker');
   const color = profile.color; // cor antiga preservada, sem seletor
@@ -32,6 +35,13 @@ export default function AvatarPicker({
   const [editingFile, setEditingFile] = useState<File | null>(null);
   const [, showToast] = useToast();
   const previewUrlRef = useRef('');
+  const galleryInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoOpen === 'camera') cameraInputRef.current?.click();
+    else if (autoOpen === 'gallery') galleryInputRef.current?.click();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => () => {
     if (previewUrlRef.current) URL.revokeObjectURL(previewUrlRef.current);
   }, []);
@@ -129,6 +139,7 @@ export default function AvatarPicker({
               <Icon name={src.icon} size={16} />
               {uploading ? 'Enviando...' : src.label}
               <input
+                ref={src.label === 'Câmera' ? cameraInputRef : galleryInputRef}
                 type="file"
                 accept="image/*"
                 capture={src.capture}

@@ -51,10 +51,9 @@ test.skip('ponte 102 traz as RPCs mortas reconciliadas, sem economia', () => {
 
 // Micro-correção de honestidade (fiscal): roleta morta e anúncio
 // da família só-local não fingem funcionar.
-test('roleta: estado honesto visível, sem fingir giro', () => {
+test('roleta: removida da interface (lote sala 2026-12-26)', () => {
   const room = read('src/components/RoomView.tsx');
-  assert.match(room, /label: 'Roleta', sub: 'Em breve'/);
-  assert.match(room, /Roleta em breve — o sorteio no servidor ainda está sendo ligado/);
+  assert.doesNotMatch(room, /label: 'Roleta'|Roda da Sorte|spinWheel/);
 });
 
 test('família: anúncio não promete alcance', () => {

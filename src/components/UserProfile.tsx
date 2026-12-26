@@ -211,6 +211,7 @@ export default function UserProfile({
   const [bioDraft, setBioDraft] = useState('');
   const [bioExpanded, setBioExpanded] = useState(false);
   const [showAvatarPicker, setShowAvatarPicker] = useState(false);
+  const [avatarAutoOpen, setAvatarAutoOpen] = useState<'gallery' | 'camera' | undefined>(undefined);
   const [showTagPicker, setShowTagPicker] = useState(false);
   const [showPhotoSource, setShowPhotoSource] = useState(false);
   const [showGiftShop, setShowGiftShop] = useState(false);
@@ -2120,6 +2121,7 @@ export default function UserProfile({
 
       {showAvatarPicker && isMe && (
         <AvatarPicker
+          autoOpen={avatarAutoOpen}
           profile={me}
           onProfileChange={(next) => {
             saveMyProfile(next);
@@ -2143,6 +2145,12 @@ export default function UserProfile({
           }}
           onPickGallery={() => {
             setShowPhotoSource(false);
+            setAvatarAutoOpen('gallery');
+            setShowAvatarPicker(true);
+          }}
+          onPickCamera={() => {
+            setShowPhotoSource(false);
+            setAvatarAutoOpen('camera');
             setShowAvatarPicker(true);
           }}
           onClose={() => setShowPhotoSource(false)}

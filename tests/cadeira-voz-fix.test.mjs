@@ -78,8 +78,8 @@ const take = sdk.slice(sdk.indexOf('async takeSeat'), sdk.indexOf('approveSeat(u
 assert.match(take, /const wasOnStage = this\.seats\.mySeat !== null;/, 'pulo detecta quem já está sentado');
 assert.match(take, /if \(!wasOnStage\) await this\.enterStageOrRollback\(\);/, 'pulo não republica nem desce');
 // Trancada barra comum (tela + SDK); dono/admin/UID 1 moderam.
-assert.match(take, /if \(this\.locked\.has\(seat\) && !this\.canModerate\)/, 'SDK barra trancada para comum');
-assert.match(room, /lockedSeats\.includes\(seat\) && !isRoomAdmin && !isAppOwner\(profile\.uid\)/, 'tela barra trancada para comum');
+assert.match(take, /if \(this\.locked\.has\(seat\) && !this\.canBypassStageGate\)/, 'SDK barra trancada para comum (canBypassStageGate, mais estrito que canModerate)');
+assert.match(room, /lockedSeats\.includes\(seat\) && !canRoomConfig && !isAppOwner\(profile\.uid\)/, 'tela barra trancada para comum');
 // Dono/admin remove (desce) e expulsa: SDK + tela + ban.
 assert.match(sdk, /removeFromStage\(peerId: string\): void \{\s*if \(!this\.canModeratePeer\(peerId\)\) return;/, 'remover do palco com moderação conferida');
 assert.match(sdk, /hostKick\(peerId: string\): void \{\s*if \(!this\.canModeratePeer\(peerId\)\) return;/, 'expulsar com moderação conferida');

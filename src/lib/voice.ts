@@ -133,6 +133,7 @@ export class VoiceEngine {
   }
   private hostUid: string | undefined;
   private forceMuted = false;
+  private startMuted = true;
   private officialRoom = false;
   setOfficialRoom(on: boolean): void {
     this.officialRoom = on;
@@ -168,6 +169,10 @@ export class VoiceEngine {
     this.forceMuted = on && !isAppOwner(this.profile.uid)
       && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
     if (this.forceMuted) this.setMic(false);
+  }
+  setStartMuted(on: boolean): void {
+    this.startMuted = on && !isAppOwner(this.profile.uid)
+      && !(this.officialRoom && isOfficialOwnerUid(this.profile.uid));
   }
   setHostUid(uid: string): void {
     if (this.officialRoom) return;
@@ -1258,7 +1263,7 @@ export class VoiceEngine {
     const self = this.peers.get(this.selfId);
     if (!self || self.meta.onStage) return true;
     self.meta.onStage = true;
-    self.meta.micOn = !this.forceMuted;
+    self.meta.micOn = !this.forceMuted && !this.startMuted;
     // Efeito de entrada pode ter sido equipado depois de entrar na sala.
     self.meta.entryEffect = loadAccessories().equipped['entry'];
     // Moldura também pode ter sido trocada depois de entrar na sala.
@@ -1273,8 +1278,8 @@ export class VoiceEngine {
     }
     self.stream = this.localStream;
     const track = this.localStream?.getAudioTracks()[0];
-    if (track) track.enabled = !this.forceMuted;
-    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: !this.forceMuted, onStage: true });
+    if (track) track.enabled = !this.forceMuted && !this.startMuted;
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: !this.forceMuted && !this.startMuted, onStage: true });
     if (this.isHost && !this.officialRoom) {
       this.reseat();
       this.broadcastRoster();
@@ -1419,15 +1424,15 @@ export class VoiceEngine {
     if (!self || self.meta.onStage) return;
     this.mySeatRequestPending = false;
     self.meta.onStage = true;
-    self.meta.micOn = !this.forceMuted;
+    self.meta.micOn = !this.forceMuted && !this.startMuted;
     self.meta.entryEffect = loadAccessories().equipped['entry'];
     self.meta.frame = loadAccessories().equipped['frame'];
     self.meta.bubble = loadAccessories().equipped['bubble'];
     self.stream = this.localStream;
     const audioTrack = this.localStream?.getAudioTracks()[0];
-    if (audioTrack) audioTrack.enabled = !this.forceMuted;
+    if (audioTrack) audioTrack.enabled = !this.forceMuted && !this.startMuted;
     this.emit();
-    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: !this.forceMuted, onStage: true });
+    this.broadcast({ type: 'peer-state', peerId: this.selfId, micOn: !this.forceMuted && !this.startMuted, onStage: true });
     // Reabre as chamadas de mídia com o stream: as antigas foram
     // respondidas sem mídia quando o usuário era só ouvinte.
     for (const call of this.calls.values()) call.close();
