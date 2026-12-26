@@ -963,7 +963,7 @@ export default function Planet({
                                 : '0 0 0 2px rgba(238,241,246,0.18)',
                             }}
                           >
-                            <AvatarBadge name={u.name} color={u.color} size={58} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                            <AvatarBadge name={u.name} color={u.color} size={58} imageUrl={u.avatarUrl} frameId={u.frameId} ownerUid={u.uid} />
                             {isOnline && (
                               <span
                                 className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-[18px] w-[18px] rounded-full bg-neonemerald ring-[3px] ring-[#131924]"
@@ -1088,7 +1088,7 @@ export default function Planet({
                       aria-label={`Ver perfil de ${u.name}`}
                       className="relative shrink-0 rounded-full active:scale-95"
                     >
-                      <AvatarBadge name={u.name} color={u.color} size={50} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                      <AvatarBadge name={u.name} color={u.color} size={50} imageUrl={u.avatarUrl} frameId={u.frameId} ownerUid={u.uid} />
                       {isOnline && (
                         <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />
                       )}
@@ -1353,7 +1353,7 @@ export default function Planet({
                       aria-label={`Ver perfil de ${u.name}`}
                       className="relative shrink-0 rounded-full active:scale-95"
                     >
-                      <AvatarBadge name={u.name} color={u.color} size={46} imageUrl={u.avatarUrl} frameId={u.frameId} />
+                      <AvatarBadge name={u.name} color={u.color} size={46} imageUrl={u.avatarUrl} frameId={u.frameId} ownerUid={u.uid} />
                       {isOnline && (
                         <span className="fallou-online-dot absolute -bottom-0.5 -left-0.5 h-4 w-4 rounded-full bg-neonemerald ring-[3px] ring-[#131924]" aria-hidden="true" />
                       )}

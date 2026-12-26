@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef, useState } from 'react';
 import { Gift3DIcon } from './Gift3D';
 import type { CSSProperties, ReactElement } from 'react';
-import { findAccessory, frameClassFor, frameColorFor, loadFrameImage } from '../lib/accessories';
+import { findAccessory, frameClassFor, frameColorFor, loadFrameImage, seatFrameCenter, seatFrameScaleFactor } from '../lib/accessories';
+import { onShopFramesCatalogChange, resolveOwnerFrameId } from '../lib/ownerFrameArt';
 import { cleanText, safeColor, safeImageUrl } from '../lib/wireGuard';
 import { optimizedImageUrl } from '../lib/imageDelivery';
 
@@ -601,6 +602,7 @@ export const AvatarBadge = memo(function AvatarBadge({
   fontSize,
   imageUrl,
   frameId,
+  ownerUid,
   petId: _petId,
   fill,
   frameScaleFactor = 1,
@@ -612,6 +614,13 @@ export const AvatarBadge = memo(function AvatarBadge({
   fontSize?: number;
   imageUrl?: string;
   frameId?: string;
+  /** Dono da moldura vestida (uid de quem está com ela). Com ele, a
+   * arte desenhada é a CONGELADA da compra do dono
+   * (shop_frame_art_owned), não a arte atual do slot: arte nova da
+   * loja não muda quem já comprou, nem na tela dos outros (sala,
+   * perfil alheio, listas). Sem ele, ou sem snapshot/erro, vale a
+   * arte atual do slot — o avatar nunca quebra por isso. */
+  ownerUid?: string | number;
   /** Pet oficial de quem veste (cor da Constelação do Pet). */
   petId?: string;
   /** Preenche o pai (ex.: a cadeira do palco) em vez de ter tamanho fixo. */
@@ -633,6 +642,10 @@ export const AvatarBadge = memo(function AvatarBadge({
    */
   frameCenterOverride?: [number, number];
 }) {
+  // Props da cadeira guardadas: dentro do desenho, arte congelada
+  // do dono usa a geometria da arte dela (ver wrapWithFrame).
+  const frameScaleFactorProp = frameScaleFactor;
+  const frameCenterOverrideProp = frameCenterOverride;
   const safeName = cleanText(name, 20, 'Usuário');
   const initial = (safeName.charAt(0) || 'F').toUpperCase();
   // Cor sempre válida (hex): cor forjada via wire/banco não vira CSS livre.
@@ -652,29 +665,55 @@ export const AvatarBadge = memo(function AvatarBadge({
   // Moldura guardada junto do id dela: ao trocar de moldura/avatar, a
   // antiga some na hora — nunca fica sobre a foto nova enquanto a
   // nova carrega ou se ela falhar (item 79).
+  // Arte congelada do dono (terceiros): resolve o snapshot do dono
+  // para este slot; enquanto resolve/falha, desenha o slot (arte
+  // atual). Guardado junto da chave dono+slot: trocar de pessoa ou
+  // de moldura nunca mostra a arte congelada da anterior. Re-decide
+  // quando a vitrine dinâmica (re)carrega (montagem antes do
+  // refreshShopFrames não fica presa na arte pré-vitrine).
+  const ownerKey = ownerUid !== undefined && frameId ? `${ownerUid}:${frameId}` : null;
+  const [resolvedOwnerFrame, setResolvedOwnerFrame] = useState<{ key: string; id: string } | undefined>(undefined);
+  useEffect(() => {
+    if (!ownerKey || !frameId) return;
+    let alive = true;
+    const run = () => {
+      void resolveOwnerFrameId(ownerUid, frameId).then((id) => {
+        if (alive && id) setResolvedOwnerFrame({ key: ownerKey, id });
+      }).catch(() => { /* fallback: arte atual do slot */ });
+    };
+    run();
+    const off = onShopFramesCatalogChange(run);
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [ownerKey, ownerUid, frameId]);
+  const effectiveFrameId = resolvedOwnerFrame && resolvedOwnerFrame.key === ownerKey
+    ? resolvedOwnerFrame.id
+    : frameId;
   const [loadedFrame, setLoadedFrame] = useState<{ id: string; img: string } | undefined>(undefined);
   const [failedFrameId, setFailedFrameId] = useState<string | undefined>(undefined);
   useEffect(() => {
     let alive = true;
-    if (!frameId) return;
-    void loadFrameImage(frameId)
+    if (!effectiveFrameId) return;
+    void loadFrameImage(effectiveFrameId)
       .then((img) => {
-        if (alive && img) setLoadedFrame({ id: frameId, img });
+        if (alive && img) setLoadedFrame({ id: effectiveFrameId, img });
       })
       .catch(() => {
-        if (alive) setFailedFrameId(frameId);
+        if (alive) setFailedFrameId(effectiveFrameId);
       });
     return () => {
       alive = false;
     };
-  }, [frameId]);
+  }, [effectiveFrameId]);
   const frameImage =
-    loadedFrame && loadedFrame.id === frameId && failedFrameId !== frameId
+    loadedFrame && loadedFrame.id === effectiveFrameId && failedFrameId !== effectiveFrameId
       ? loadedFrame.img
       : undefined;
   const showPhoto = !!safeImage && !imgFailed;
   // Só quem veste moldura paga o observador; avatar sem moldura, nada.
-  const frameCls = frameClassFor(frameId);
+  const frameCls = frameClassFor(effectiveFrameId);
   const hasFrame = !!frameImage || !!frameCls;
   const frameRef = useRef<HTMLSpanElement>(null);
   const [frameVisible, setFrameVisible] = useState(true);
@@ -704,10 +743,22 @@ export const AvatarBadge = memo(function AvatarBadge({
       // arte (ornamento no topo); centralizar pela imagem deslocava a
       // foto (Gabriel, 2026-12-14). left/top colocam o centro do furo
       // em 50%/50% do avatar, em qualquer tamanho.
-      const item = findAccessory('frame', frameId ?? '');
+      const item = findAccessory('frame', effectiveFrameId ?? '');
       // frameScaleFactor só encolhe a caixa da arte na cadeira; o
       // frameScale/frameCenter do catálogo ficam intactos e o centro
       // do furo continua em 50%/50% da foto (left/top recalculados).
+      // Arte congelada do dono na cadeira (fill): a geometria da
+      // cadeira é a da ARTE do snapshot (fonte/base), não a do slot
+      // atual que quem chamou conhecia.
+      const snapshotArtId = effectiveFrameId !== frameId
+        ? (item?.sourceFrameId ?? item?.baseFrameId)
+        : undefined;
+      const frameScaleFactor = fill && effectiveFrameId !== frameId
+        ? seatFrameScaleFactor(snapshotArtId)
+        : frameScaleFactorProp;
+      const frameCenterOverride = fill && effectiveFrameId !== frameId
+        ? seatFrameCenter(snapshotArtId)
+        : frameCenterOverrideProp;
       const scale = (item?.frameScale ?? 128) * frameScaleFactor;
       const [cx, cy] = frameCenterOverride ?? item?.frameCenter ?? [50, 50];
       const left = 50 - (cx * scale) / 100;
@@ -716,7 +767,7 @@ export const AvatarBadge = memo(function AvatarBadge({
       return (
         <span ref={frameRef} className={`avatar-frame avatar-frame-image${framePausedCls}${fillCls}`}>
           {badge}
-          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} onError={() => setFailedFrameId(frameId)} />
+          <img src={frameImage} alt="" aria-hidden="true" loading="lazy" decoding="async" className="avatar-frame-img" draggable={false} style={box} onError={() => setFailedFrameId(effectiveFrameId)} />
           {item?.animClass && (
             <span aria-hidden="true" className={`frame-fx ${item.animClass}`} style={box} />
           )}
@@ -724,7 +775,7 @@ export const AvatarBadge = memo(function AvatarBadge({
       );
     }
     if (!frameCls) return badge;
-    const frameColor = frameColorFor(frameId);
+    const frameColor = frameColorFor(effectiveFrameId);
     return (
       <span
         ref={frameRef}

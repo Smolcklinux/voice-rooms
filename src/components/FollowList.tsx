@@ -220,7 +220,7 @@ export default function FollowList({ me, onClose, onJoinRoom }: { me: Profile; o
                 className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
                 data-testid={`follow-user-${c.uid}`}
               >
-                <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={c.frameId} />
+                <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={c.frameId} ownerUid={c.uid} />
                 <span className="min-w-0">
                   <span className="flex items-center gap-1.5">
                     <span className="block truncate font-bold text-paper">{remark ?? c.name}</span>

@@ -495,6 +495,7 @@ export default function EuTab({
                 size={80}
                 fontSize={32}
                 imageUrl={profile.avatarUrl}
+                ownerUid={profile.uid}
                 frameId={myFrameId}
                 petId={profile.petId}
               />

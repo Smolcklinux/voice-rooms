@@ -240,7 +240,7 @@ function VideoTile({
         style={{ background: peer.meta.color + '33' }}
       >
         <span className="absolute inset-0">
-          <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} fill frameScaleFactor={seatFrameScaleFactor(peer.meta.frame)} frameCenterOverride={seatFrameCenter(peer.meta.frame)} />
+          <AvatarBadge name={peer.meta.name} color={peer.meta.color} imageUrl={peer.meta.avatarUrl} frameId={peer.meta.frame} ownerUid={peer.meta.uid} fill frameScaleFactor={seatFrameScaleFactor(peer.meta.frame)} frameCenterOverride={seatFrameCenter(peer.meta.frame)} />
         </span>
         {!isSelf && (
           <audio
@@ -4677,7 +4677,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 className="flex min-h-11 items-center gap-1.5 rounded-full bg-panel px-3 py-1.5 text-xs font-semibold text-paper ring-1 ring-paper/15 active:scale-95"
                 aria-label={`${p.meta.name} no palco, microfone ${p.meta.micOn ? 'ligado' : 'desligado'} — tocar para ações`}
               >
-                <AvatarBadge name={p.meta.name} color={p.meta.color} size={22} fontSize={10} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                <AvatarBadge name={p.meta.name} color={p.meta.color} size={22} fontSize={10} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
                 <span className="max-w-[7rem] truncate">{p.meta.name}</span>
                 {(() => {
                   const role = roomRoleFor(p.meta.uid, roomState.hostUid, roomAdmins, isHost ? profile.uid : undefined);
@@ -4924,6 +4924,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               muted: mutedUids.includes(peer.meta.uid),
               // Moldura real equipada (AvatarBadge na cadeirinha).
               frameId: peer.meta.frame,
+              uid: peer.meta.uid,
             };
           }
           const iPlayLudo = Boolean(ludo?.players.some((pl) => pl.uid === profile.uid && !pl.bot));
@@ -5059,7 +5060,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 {justArrived && (
                   <span aria-hidden="true" className="pointer-events-none absolute inset-0 animate-pulse rounded-full ring-2 ring-neonemerald shadow-[0_0_14px_rgba(16,185,129,0.75)]" />
                 )}
-                <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
                 <span aria-hidden="true" className="fallou-online-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
               </button>
               );
@@ -5348,6 +5349,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                         fontSize={12}
                         imageUrl={sender?.meta.avatarUrl}
                         frameId={sender?.meta.frame}
+                        ownerUid={sender?.meta.uid}
                       />
                       <div className="min-w-0 break-words rounded-2xl rounded-tl-md bg-inkdeep/70 px-3 py-1.5 ring-1 ring-paper/10 [overflow-wrap:anywhere]">
                       {(() => {
@@ -5391,7 +5393,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 Presente para:
                 {targetPeer && (
                   <span className="flex items-center gap-2 font-bold text-paper">
-                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} imageUrl={targetPeer.meta.avatarUrl} frameId={targetPeer.meta.frame} />
+                    <AvatarBadge name={targetPeer.meta.name} color={targetPeer.meta.color} size={24} fontSize={11} imageUrl={targetPeer.meta.avatarUrl} frameId={targetPeer.meta.frame} ownerUid={targetPeer.meta.uid} />
                     {targetPeer.meta.name}
                   </span>
                 )}
@@ -6719,7 +6721,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                             selected === p.meta.uid ? 'bg-paper/15 ring-paper/50' : 'bg-panel ring-paper/10'
                           }`}
                         >
-                          <AvatarBadge name={p.meta.name} color={p.meta.color} size={28} fontSize={12} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} />
+                          <AvatarBadge name={p.meta.name} color={p.meta.color} size={28} fontSize={12} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
                           <span className="max-w-24 truncate text-sm font-bold text-paper">{p.meta.name}</span>
                         </button>
                       ))}
@@ -6830,6 +6832,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       fontSize={15}
                       imageUrl={p.meta.avatarUrl}
                       frameId={p.meta.frame}
+                      ownerUid={p.meta.uid}
                     />
                     <span className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5 font-medium text-paper">
                       <span className="min-w-0 truncate">{displayName(p.meta.uid, p.meta.name)}</span>

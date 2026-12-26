@@ -850,7 +850,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
             className="shrink-0 rounded-full ring-2 ring-paper/20 active:scale-95"
             aria-label="Editar perfil"
           >
-            <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
+            <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} ownerUid={profile.uid} />
           </button>
         </div>
       </header>
@@ -982,7 +982,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
                   className="active:scale-95"
                 >
                   <span className="festa88-known-ring">
-                    <AvatarBadge name={contact.name} color={contact.color} size={52} imageUrl={contact.avatarUrl} frameId={contact.frameId} />
+                    <AvatarBadge name={contact.name} color={contact.color} size={52} imageUrl={contact.avatarUrl} frameId={contact.frameId} ownerUid={contact.uid} />
                   </span>
                   <span className="w-full truncate text-xs font-semibold text-paper">{contact.name}</span>
                   <span className="w-full truncate text-[11px] text-faint/60">
@@ -1356,7 +1356,7 @@ export default function Festa({ profile, onProfileChange, onJoin, onLogout, init
           <div className="max-h-[calc(100dvh-2rem)] w-full max-w-md animate-pop-in overflow-y-auto overscroll-contain rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
             <h3 className="text-lg font-semibold text-paper">Seu perfil</h3>
             <div className="mt-4 flex items-center gap-3">
-              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} />
+              <AvatarBadge name={profile.name} color={profile.color} size={56} fontSize={24} imageUrl={profile.avatarUrl} frameId={loadAccessories().equipped['frame']} ownerUid={profile.uid} />
               <div>
                 <p className="text-sm text-faint/70">
                   {profile.avatarUrl

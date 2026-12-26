@@ -286,6 +286,8 @@ export interface LudoPlayerInfo {
   /** Moldura equipada (peer.meta.frame): desenhada com o
    * AvatarBadge real por fora da foto (bloqueador 6 fechado). */
   frameId?: string;
+  /** Dono da moldura: arte congelada da compra dele (snapshot). */
+  uid?: string;
 }
 
 /** Selo de estado nas cores do A: Querendo/Convidado dourado
@@ -338,6 +340,7 @@ function ChairBack({ seat, info, vaga = false }: {
                 fontSize={13}
                 imageUrl={info.avatarUrl}
                 frameId={info.frameId}
+                ownerUid={info.uid}
               />
             </span>
           )

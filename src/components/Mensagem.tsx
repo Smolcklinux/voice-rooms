@@ -659,7 +659,7 @@ export default function Mensagem({
                     onClick={() => setSelected(c)}
                     className="flex min-w-0 flex-1 items-center gap-3 text-left active:opacity-70"
                   >
-                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} />
+                    <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} ownerUid={c.uid} />
                     <span className="min-w-0">
                       <span className="flex items-center gap-1.5">
                         <span className="block truncate font-bold text-paper">
@@ -726,7 +726,7 @@ export default function Mensagem({
               {isOfficial ? (
                 <OfficialPetAvatar size={52} />
               ) : (
-                <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} />
+                <AvatarBadge name={t.avatarName} color={t.avatarColor} size={52} imageUrl={t.avatarUrl} frameId={t.contact ? sanitizeFrameForUid(t.contact.uid, t.contact.frameId, { petId: t.contact.petId }) : undefined} ownerUid={t.contact?.uid} />
               )}
               <span className="min-w-0 flex-1">
                 <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -803,7 +803,7 @@ export default function Mensagem({
           })}
           {tab === 'friends' && friends.filter((c) => !shown.some((t) => t.contact?.uid === c.uid)).map((c) => (
             <div key={`friend-${c.uid}`} className="flex items-center gap-3 border-b border-paper/5 py-3">
-              <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} />
+              <AvatarBadge name={c.name} color={c.color} size={52} imageUrl={c.avatarUrl} frameId={sanitizeFrameForUid(c.uid, c.frameId, { petId: c.petId })} ownerUid={c.uid} />
               <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-1.5"><span className="truncate font-bold text-paper">{nameOf(c.uid, c.name)}</span><AdminBadges uid={c.uid} isAdmin={c.isAdmin} size={sealSizeForUid(c.uid)} /><OfficialBadge uid={c.uid} /></span>
                 <span className="block text-xs text-faint/70">Amigo · UID {c.uid} · toque para conversar</span>
@@ -1407,7 +1407,7 @@ function ThreadView({
               {thread.kind === 'official' ? (
                 <OfficialPetAvatar size={44} />
               ) : (
-                <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact ? sanitizeFrameForUid(thread.contact.uid, thread.contact.frameId, { petId: thread.contact.petId }) : undefined} />
+                <AvatarBadge name={thread.avatarName} color={thread.avatarColor} size={40} imageUrl={thread.avatarUrl} frameId={thread.contact ? sanitizeFrameForUid(thread.contact.uid, thread.contact.frameId, { petId: thread.contact.petId }) : undefined} ownerUid={thread.contact?.uid} />
               )}
               {online && <PresenceDot lastSeenAt={presence.lastSeenAt} now={presence.now} />}
             </span>

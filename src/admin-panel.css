@@ -610,7 +610,7 @@
 }
 .pn-bottom-nav {
   position: relative; z-index: 5;
-  display: grid; grid-template-columns: repeat(5, 1fr);
+  display: grid; grid-template-columns: repeat(6, 1fr);
   align-items: end;
   padding: 8px 6px calc(8px + env(safe-area-inset-bottom));
   background: rgba(9, 11, 17, 0.97);
@@ -618,7 +618,7 @@
 }
 .pn-nav-item {
   display: flex; flex-direction: column; align-items: center; gap: 3px;
-  padding: 6px 2px; font-size: 11.5px; font-weight: 600;
+  padding: 6px 1px; font-size: 10.5px; font-weight: 600; white-space: nowrap;
   color: rgba(184, 193, 209, 0.75); border-radius: 14px;
   transition: transform 0.15s ease, color 0.15s ease;
 }

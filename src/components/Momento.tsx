@@ -332,12 +332,12 @@ function OwnerAvatar({
 }) {
   const isOwner = canonicalUid(uid) === 1;
   if (!isOwner) {
-    return <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} />;
+    return <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} ownerUid={uid} />;
   }
   return (
     <span className="mom-owner-foil inline-block shrink-0 rounded-full p-[2.5px]" data-testid="momento-dono-anel">
       <span className="block rounded-full bg-ink p-[1.5px]">
-        <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} />
+        <AvatarBadge name={name} color={color} size={size} imageUrl={imageUrl} frameId={frameId} ownerUid={uid} />
       </span>
     </span>
   );
@@ -1042,7 +1042,7 @@ function StoriesRow({ profile, groups, presence, onlineUids, followingUids, foll
       <div className="flex gap-3">
         <button onClick={onAdd} data-testid="story-add" className="flex min-h-[44px] w-[68px] shrink-0 flex-col items-center gap-0.5 active:scale-95" aria-label="Publicar foto só hoje (story de 24h)">
           <span className="relative">
-            <AvatarBadge name={profile.name} color={profile.color} size={58} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
+            <AvatarBadge name={profile.name} color={profile.color} size={58} imageUrl={profile.avatarUrl} frameId={profile.frameId} ownerUid={profile.uid} />
             <span className="absolute -bottom-0.5 -right-0.5 flex h-6 w-6 items-center justify-center rounded-full bg-brand text-paper ring-2 ring-ink">
               <Icon name="plus" size={15} />
             </span>
@@ -1063,7 +1063,7 @@ function StoriesRow({ profile, groups, presence, onlineUids, followingUids, foll
                   : `conic-gradient(from 210deg, ${petColor(g.petId)}, #06b6d4, #ec4899, ${petColor(g.petId)})`,
               }}>
                 <span className="block rounded-full bg-ink p-[2px]">
-                  <AvatarBadge name={g.name} color={g.color} size={54} imageUrl={g.avatarUrl} frameId={g.frameId} />
+                  <AvatarBadge name={g.name} color={g.color} size={54} imageUrl={g.avatarUrl} frameId={g.frameId} ownerUid={g.uid} />
                 </span>
               </span>
               {reason.live && (
@@ -1436,7 +1436,7 @@ function MomentGrid({ list, reactions, presence, onOpenDetail }: {
               </span>
             )}
             <span className="absolute inset-x-0 bottom-0 flex items-center gap-1.5 bg-gradient-to-t from-black/80 to-transparent px-2.5 pb-2 pt-6">
-              <AvatarBadge name={p.authorName} color={p.authorColor} size={24} imageUrl={p.authorAvatarUrl} frameId={p.authorFrameId} />
+              <AvatarBadge name={p.authorName} color={p.authorColor} size={24} imageUrl={p.authorAvatarUrl} frameId={p.authorFrameId} ownerUid={p.uid} />
               <span className="min-w-0 flex-1 truncate text-xs font-bold text-paper">{displayName(p.uid, p.authorName)}</span>
               {presence.has(p.uid) && <span className="mom-presence-dot h-2 w-2 shrink-0 rounded-full" aria-label="Está numa sala agora" />}
               {total > 0 && <span className="flex shrink-0 items-center gap-0.5 text-xs font-semibold text-paper"><Pet size={16} petId={reactions[p.id]?.mine ?? 'carismatico'} />{total}</span>}
@@ -2233,7 +2233,7 @@ export default function Momento({
         {composing && (
           <section className="tab-card rounded-3xl p-4" data-testid="momento-compositor" aria-label="Publicar momento">
             <div className="flex items-center gap-2.5">
-              <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={profile.frameId} />
+              <AvatarBadge name={profile.name} color={profile.color} size={40} imageUrl={profile.avatarUrl} frameId={profile.frameId} ownerUid={profile.uid} />
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1.5 truncate font-bold text-paper">{profile.name}{profile.petId && <Pet size={24} petId={profile.petId} />}</p>
                 <p className="text-xs text-faint">Todo mundo no Fallou pode ver</p>

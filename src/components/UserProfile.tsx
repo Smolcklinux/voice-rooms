@@ -1043,6 +1043,7 @@ export default function UserProfile({
                   fontSize={42}
                   imageUrl={shownPhoto(person.avatarUrl)}
                   frameId={shownFrameId}
+                  ownerUid={person.uid}
                 />
                 {isMe && (
                   <span

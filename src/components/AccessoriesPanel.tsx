@@ -6,8 +6,11 @@ import {
   ACCESSORY_CATEGORIES,
   bubbleClassFor,
   bubbleStyleFor,
+  defaultDaysFor,
+  durationsFor,
   findAccessory,
-  FRAME_DURATIONS,
+  frameCatalogItems,
+  onDynamicShopFramesChange,
   isExpiringSoon,
   isNeverExpiringBubble,
   isTimedCategory,
@@ -127,15 +130,24 @@ export default function AccessoriesPanel({
   const [renewError, setRenewError] = useState('');
   const renewingRef = useRef(false);
 
+  const [, setShopFramesTick] = useState(0);
+  useEffect(() => onDynamicShopFramesChange(() => setShopFramesTick((n) => n + 1)), []);
   const ownedIn = (category: string) =>
-    (ACCESSORY_CATEGORIES.find((c) => c.id === category)?.items ?? [])
+    (category === 'frame'
+      ? frameCatalogItems()
+      : ACCESSORY_CATEGORIES.find((c) => c.id === category)?.items ?? [])
       .filter((item) => (state.owned[category] ?? []).includes(item.id));
   const countIn = (categories: string[]) =>
     categories.reduce((n, c) => n + ownedIn(c).length, 0);
 
   // Palco: mostra o selecionado (prévia) ou o vestido.
-  const stageFrameId =
+  const stageFrameRawId =
     (selected?.category === 'frame' ? selected.id : state.equipped['frame']) || undefined;
+  // Minha arte congelada da compra manda no meu palco (arte nova do
+  // slot é só para compra nova).
+  const stageFrameId = stageFrameRawId
+    ? (frameCatalogItems().find((i) => i.id === stageFrameRawId)?.ownedArtFrameId ?? stageFrameRawId)
+    : undefined;
   const stageBubbleId =
     (selected?.category === 'bubble' ? selected.id : state.equipped['bubble']) || undefined;
   const stageEntryId =
@@ -254,6 +266,8 @@ export default function AccessoriesPanel({
     return { text: validityLabel(expAt, nowMs), tone: 'text-mist' };
   };
 
+  // Arquivada (shopHidden) renova para quem já tem (Gabriel
+  // 2026-12-23): a mochila só lista item possuído, então aqui pode.
   const canRenew = (category: string, item: AccessoryItem) =>
     isTimedCategory(category) &&
     !(category === 'bubble' && isNeverExpiringBubble(item)) &&
@@ -299,12 +313,13 @@ export default function AccessoriesPanel({
           ) : category === 'frame' ? (
             <span className="flex h-24 w-full items-center justify-center rounded-xl bg-ink/40">
               <AvatarBadge
+                key={`${item.id}:${item.sourceFrameId ?? ''}:${item.dynamicImage ?? ''}:${item.ownedArtFrameId ?? ''}`}
                 name={profile.name}
                 color={profile.color}
                 size={52}
                 fontSize={22}
                 imageUrl={profile.avatarUrl}
-                frameId={item.id}
+                frameId={item.ownedArtFrameId ?? item.id}
                 petId={profile.petId}
               />
             </span>
@@ -330,15 +345,20 @@ export default function AccessoriesPanel({
         <span className={`mt-1 block text-center text-xs font-semibold ${validity.tone}`} role="status">
           {validity.text}
         </span>
+        {item.shopHidden && (
+          <span className="mt-0.5 block text-center text-[11px] font-semibold text-faint" role="status">
+            Arquivada na loja — sua, pode renovar
+          </span>
+        )}
         {expired ? (
           <button
             type="button"
-            onClick={() => { setRenewTarget({ category, item }); setRenewDays(7); setRenewError(''); }}
+            onClick={() => { setRenewTarget({ category, item }); setRenewDays(defaultDaysFor(item)); setRenewError(''); }}
             data-testid={`renew-${item.id}`}
             className="mt-2 flex min-h-11 w-full items-center justify-center gap-1.5 rounded-xl bg-solargold px-2 py-2.5 text-sm font-semibold text-inkdeep active:scale-95"
           >
             <CurrencyIcon kind="gold" size={17} />
-            Renovar · {renewalGoldFor(item, 7).toLocaleString('pt-BR')} ouros / 7 dias
+            Renovar · {renewalGoldFor(item, defaultDaysFor(item)).toLocaleString('pt-BR')} ouros / {defaultDaysFor(item)} dias
           </button>
         ) : (
           <button
@@ -354,7 +374,7 @@ export default function AccessoriesPanel({
         {!expired && canRenew(category, item) && (
           <button
             type="button"
-            onClick={() => { setRenewTarget({ category, item }); setRenewDays(7); setRenewError(''); }}
+            onClick={() => { setRenewTarget({ category, item }); setRenewDays(defaultDaysFor(item)); setRenewError(''); }}
             data-testid={`renew-early-${item.id}`}
             className="mt-2 min-h-11 w-full rounded-xl bg-paper/10 px-2 py-2 text-xs font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
           >
@@ -491,7 +511,8 @@ export default function AccessoriesPanel({
             <h2 className="mt-4 font-semibold text-paper">Venceu, e agora?</h2>
             <p className="mt-2 text-sm leading-relaxed text-faint/80">
               O item sai do vestido, mas continua na mochila. Renove com ouros pela metade do preço —
-              pode renovar antes de vencer, os dias somam — ou estenda com cristais na Loja. Quem já
+              pode renovar antes de vencer, os dias somam — ou estenda com cristais na Loja. Moldura
+              arquivada da loja continua sua e também renova. Quem já
               tinha bolha permanente ganhou 31 dias sem custo na mudança da regra, com a data no cartão.
             </p>
             <h2 className="mt-4 font-semibold text-paper">Onde consigo mais?</h2>
@@ -549,7 +570,7 @@ export default function AccessoriesPanel({
                 : `Vencida em ${new Date(renewCurrentExpiry).toLocaleDateString('pt-BR')}.`}
             </p>
             <div className="shop-duration mt-4" role="group" aria-label="Prazo da renovação">
-              {FRAME_DURATIONS.map((d) => (
+              {(renewTarget ? durationsFor(renewTarget.item) : []).map((d) => (
                 <button
                   key={d.days}
                   type="button"
@@ -564,6 +585,11 @@ export default function AccessoriesPanel({
                 </button>
               ))}
             </div>
+            {renewTarget.item.shopHidden && (
+              <p className="mt-2 text-sm text-faint" role="status">
+                Moldura arquivada: só quem já tem renova, pelo preço do servidor.
+              </p>
+            )}
             <p className="mt-3 text-sm text-faint" role="status">
               Custa {renewPrice.toLocaleString('pt-BR')} ouros (metade do preço em cristais).
               Seu saldo: {gold.toLocaleString('pt-BR')} → {(gold - renewPrice).toLocaleString('pt-BR')} ouros.

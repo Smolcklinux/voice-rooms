@@ -59,6 +59,7 @@ import {
   redeemPendingInvite,
 } from './lib/invite';
 import { syncWalletFromServer } from './lib/walletServer';
+import { refreshShopFrames } from './lib/shopFrames';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
 // quando o usuário entra numa sala — fora dela, o app inicial não paga
 // esse peso (otimização do bundle, fatia B).
@@ -151,6 +152,12 @@ function AppInner() {
   useEffect(() => {
     profileRef.current = profile;
   }, [profile]);
+  // Vitrine dinâmica de molduras (painel /pn > Loja, 097): sem a
+  // migração, volta 'missing' e o catálogo fixo manda, sem travar.
+  useEffect(() => {
+    void refreshShopFrames(profile?.uid ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
   // OUROS (moeda do jogo): saldo vive na carteira. Na primeira abertura
   // desta versão, as moedas antigas viram ouro (100 moedas = 10 ouros) e
   // conta realmente nova começa com STARTING_GOLD.

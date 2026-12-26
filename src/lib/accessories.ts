@@ -111,6 +111,30 @@ export interface AccessoryItem {
    * no topo), então centralizar pela imagem deslocava a foto. O
    * AvatarBadge posiciona a arte por este centro. Sem ele, [50, 50]. */
   frameCenter?: [number, number];
+  /** Loja dinâmica (painel /pn > Loja, migração 093): prazos ofertados
+   * (subconjunto de 1/3/7/31). Sem ele, valem os quatro. */
+  durations?: number[];
+  /** Arquivada pelo painel (excluir = arquivar): sai da vitrine para
+   * quem não tem; quem já comprou continua vendo, usando e RENOVANDO
+   * pelo preço do servidor (Gabriel, 2026-12-23). Nunca confiscar. */
+  shopHidden?: boolean;
+  /** Arte congelada da época da MINHA compra (regra 2026-12-23: arte
+   * nova do slot não muda quem já comprou). Id sintético no registro
+   * dinâmico; mochila/loja renderizam o dono por ele. Ausente quando
+   * minha arte é a mesma da vitrine. */
+  ownedArtFrameId?: string;
+  /** Entrada só da minha arte congelada: existe para o AvatarBadge
+   * resolver pelo id, fora do catálogo/vitrine/mochila como item. */
+  ownedArtOnly?: boolean;
+  /** Arte enviada pelo celular no painel (URL Cloudinary transparente). */
+  dynamicImage?: string;
+  /** Moldura do painel que substituiu a arte deste slot da loja. */
+  sourceFrameId?: string;
+  /** Arte ORIGINAL do catálogo base deste slot (snapshot 'base' de
+   * quem comprou antes da troca, ou slot sem arte nova): a imagem
+   * pintada resolve pelo item base, nunca pelo override atual —
+   * senão terceiro veria a arte nova no lugar da congelada. */
+  baseFrameId?: string;
 }
 
 export interface AccessoryCategory {
@@ -395,7 +419,9 @@ export function sanitizeFrameForUid(
   frameId?: string | null,
   options?: SanitizeFrameOptions,
 ): string | undefined {
-  if (!frameId) return undefined;
+  // Id sintético de arte congelada (#minha-arte/#dono-<uid>) é só
+  // desenho local: nunca é equipado nem aceito vindo de banco/wire.
+  if (!frameId || frameId.includes('#')) return undefined;
   const item = findAccessory('frame', frameId);
   if (!item) return undefined;
   if (options?.expiresAt !== undefined && options.expiresAt !== null) {
@@ -432,7 +458,7 @@ export function sanitizeRemoteFrameForUid(
   uid: string | number | undefined | null,
   frameId?: string | null,
 ): string | undefined {
-  if (!frameId) return undefined;
+  if (!frameId || frameId.includes('#')) return undefined;
   const item = findAccessory('frame', frameId);
   if (!item) return undefined;
   switch (item.unlock.type) {
@@ -458,26 +484,41 @@ let themedPromise: Promise<Record<string, string>> | null = null;
 let welcomeImages: Record<string, string> | null = null;
 let welcomePromise: Promise<Record<string, string>> | null = null;
 
-/** Carrega (uma vez, sob demanda) a imagem da moldura-imagem. */
-export function loadFrameImage(frameId?: string | null): Promise<string | undefined> {
-  const item = frameId ? findAccessory('frame', frameId) : null;
-  if (item?.image) return Promise.resolve(item.image);
-  if (!frameId || !item) return Promise.resolve(undefined);
+/** Item do catálogo fixo (sem override dinâmico): a arte original. */
+export function baseFrameItem(frameId?: string | null): AccessoryItem | null {
+  if (!frameId) return null;
+  const frames = ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? [];
+  return frames.find((i) => i.id === frameId) ?? null;
+}
+
+/** O item desenha arte pintada (imagem), não só anel CSS? Inclui a
+ * arte base quando o slot/snapshot aponta para ela. */
+function hasPaintedFrameArt(item: AccessoryItem): boolean {
+  if (item.lazyImage || item.themedImage || item.welcomeArt || item.image
+    || item.dynamicImage || item.sourceFrameId) return true;
+  const base = baseFrameItem(item.baseFrameId ?? item.id);
+  return Boolean(base && base !== item
+    && (base.lazyImage || base.themedImage || base.welcomeArt || base.image));
+}
+
+/** Arte pintada dos módulos lazy (temáticas/baú/Constelação), pela
+ * identidade do item que a carrega — item base, não o slot trocado. */
+function loadPaintedFrameImage(item: AccessoryItem): Promise<string | undefined> {
   if (item.themedImage) {
-    if (themedImages) return Promise.resolve(themedImages[frameId]);
+    if (themedImages) return Promise.resolve(themedImages[item.id]);
     themedPromise ??= import('../assets/themedFrames2026').then((m) => {
       themedImages = m.THEMED_FRAME_IMAGES;
       return themedImages;
     });
-    return themedPromise.then((imgs) => imgs[frameId]);
+    return themedPromise.then((imgs) => imgs[item.id]);
   }
   if (item.welcomeArt) {
-    if (welcomeImages) return Promise.resolve(welcomeImages[frameId]);
+    if (welcomeImages) return Promise.resolve(welcomeImages[item.id]);
     welcomePromise ??= import('../assets/welcomeArt').then((m) => {
       welcomeImages = m.WELCOME_ART;
       return welcomeImages;
     });
-    return welcomePromise.then((imgs) => imgs[frameId]);
+    return welcomePromise.then((imgs) => imgs[item.id]);
   }
   if (!item.lazyImage) return Promise.resolve(undefined);
   if (frameImageCache) return Promise.resolve(frameImageCache);
@@ -488,8 +529,113 @@ export function loadFrameImage(frameId?: string | null): Promise<string | undefi
   return frameImagePromise;
 }
 
-/** Acha um item do catálogo pela categoria e id. */
+/** Carrega (uma vez, sob demanda) a imagem da moldura-imagem. */
+export function loadFrameImage(frameId?: string | null): Promise<string | undefined> {
+  const item = frameId ? findAccessory('frame', frameId) : null;
+  // Arte subida do celular pelo painel (URL transparente validada).
+  if (item?.dynamicImage) return Promise.resolve(item.dynamicImage);
+  // Slot da loja trocado por moldura do painel: a arte é a da fonte.
+  if (item?.sourceFrameId && item.sourceFrameId !== frameId) {
+    return loadFrameImage(item.sourceFrameId);
+  }
+  // Arte original do catálogo (snapshot 'base' do dono, ou override
+  // sem imagem/fonte): resolve pelo item BASE, nunca pelo override
+  // atual do slot — é o que mantém a arte congelada para terceiros.
+  if (item && !item.image && !item.themedImage && !item.welcomeArt && !item.lazyImage) {
+    const base = baseFrameItem(item.baseFrameId ?? item.id);
+    if (base && base !== item) {
+      if (base.image) return Promise.resolve(base.image);
+      if (base.themedImage || base.welcomeArt || base.lazyImage) {
+        return loadPaintedFrameImage(base);
+      }
+    }
+  }
+  if (item?.image) return Promise.resolve(item.image);
+  if (!frameId || !item) return Promise.resolve(undefined);
+  return loadPaintedFrameImage(item);
+}
+
+/* ---------- loja dinâmica de molduras (painel /pn > Loja, 097) ----------
+ * O catálogo fixo acima é a base. O painel pode trocar a arte de um
+ * slot da loja (mesmo id — quem já comprou mantém posse, validade E
+ * a arte antiga; arte nova só para compra nova, Gabriel 2026-12-23),
+ * subir moldura pronta do celular (slot novo `frame-loja-*`), mudar
+ * preço/prazos e arquivar (some para quem não tem; dono renova).
+ * Essas linhas vivem no servidor (shop_frame_overrides + snapshot da
+ * compra) e chegam aqui já validadas por lib/shopFrames.ts; sem a
+ * migração aplicada, o registro fica vazio e o app é o de hoje. */
+let dynamicShopFrames: AccessoryItem[] = [];
+const shopFramesListeners = new Set<() => void>();
+
+/* Arte congelada de OUTROS donos (terceiros, lote complementar 097):
+ * registro separado do dinâmico da vitrine — reaplicar a vitrine
+ * (refreshShopFrames/prévia do painel) NÃO pode apagar o snapshot
+ * já resolvido de quem está na sala/perfil. Fora do catálogo/loja:
+ * só o AvatarBadge resolve `<slot>#dono-<uid>` por aqui. */
+const ownerFrameArtItems = new Map<string, AccessoryItem>();
+
+export function registerOwnerFrameArtItem(item: AccessoryItem): void {
+  ownerFrameArtItems.set(item.id, item);
+  // Teto simples: sala cheia + listas não acumulam sem limite.
+  while (ownerFrameArtItems.size > 512) {
+    const oldest = ownerFrameArtItems.keys().next().value as string;
+    ownerFrameArtItems.delete(oldest);
+  }
+}
+
+export function setDynamicShopFrames(items: AccessoryItem[]): void {
+  dynamicShopFrames = items;
+  for (const fn of shopFramesListeners) fn();
+}
+
+export function dynamicShopFrameItems(): AccessoryItem[] {
+  return dynamicShopFrames;
+}
+
+/** Avisa telas abertas (loja/mochila) quando o catálogo dinâmico muda. */
+export function onDynamicShopFramesChange(fn: () => void): () => void {
+  shopFramesListeners.add(fn);
+  return () => shopFramesListeners.delete(fn);
+}
+
+/** Molduras do catálogo já mescladas: override substitui o slot de
+ * mesmo id, moldura nova do painel entra no fim. Excluídas continuam
+ * aqui com `shopHidden` (mochila de quem já tem), fora da vitrine. */
+export function frameCatalogItems(): AccessoryItem[] {
+  const base = ACCESSORY_CATEGORIES.find((c) => c.id === 'frame')?.items ?? [];
+  if (dynamicShopFrames.length === 0) return base;
+  const catalog = dynamicShopFrames.filter((i) => !i.ownedArtOnly);
+  const byId = new Map(catalog.map((i) => [i.id, i]));
+  const merged = base.map((i) => byId.get(i.id) ?? i);
+  for (const item of catalog) {
+    if (!base.some((i) => i.id === item.id)) merged.push(item);
+  }
+  return merged;
+}
+
+/** Prazos ofertados de um item com prazo (loja dinâmica pode ofertar
+ * só parte de 1/3/7/31; nunca prazo fora da tabela de preços). */
+export function durationsFor(item: AccessoryItem): { days: number; mult: number }[] {
+  if (!item.durations?.length) return FRAME_DURATIONS;
+  const allowed = FRAME_DURATIONS.filter((d) => item.durations?.includes(d.days));
+  return allowed.length ? allowed : FRAME_DURATIONS;
+}
+
+/** Prazo padrão de compra: 7 dias se ofertado, senão o menor ofertado. */
+export function defaultDaysFor(item: AccessoryItem): number {
+  const allowed = durationsFor(item);
+  return allowed.some((d) => d.days === 7) ? 7 : allowed[0].days;
+}
+
+/** Acha um item do catálogo pela categoria e id. Moldura dinâmica do
+ * painel (override do slot ou slot novo) manda sobre a base. */
 export function findAccessory(category: string, id: string): AccessoryItem | null {
+  if (category === 'frame') {
+    const dynamic = dynamicShopFrames.find((i) => i.id === id);
+    if (dynamic) return dynamic;
+    const ownerArt = ownerFrameArtItems.get(id);
+    if (ownerArt) return ownerArt;
+  }
   return ACCESSORY_CATEGORIES.find((c) => c.id === category)?.items.find((i) => i.id === id) ?? null;
 }
 
@@ -520,7 +666,7 @@ export function bubbleStyleFor(bubbleId?: string | null): CSSProperties | undefi
 export function frameClassFor(frameId?: string | null): string {
   if (!frameId) return '';
   const item = findAccessory('frame', frameId);
-  if (!item || item.lazyImage || item.themedImage || item.welcomeArt || item.image) return '';
+  if (!item || hasPaintedFrameArt(item)) return '';
   // Oficial: o animClass do catálogo (frame-fx-selo) é camada de fx
   // para arte pintada, não anel — sem esta classe própria ela aparecia
   // sem o anel roxo/dourado (só o varrido). A classe própria desenha

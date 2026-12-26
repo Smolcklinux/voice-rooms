@@ -26,12 +26,16 @@ import {
   ACCESSORY_CATEGORIES,
   bubbleClassFor,
   bubbleStyleFor,
-  FRAME_DURATIONS,
+  defaultDaysFor,
+  durationsFor,
+  frameCatalogItems,
   framePriceFor,
   isTimedCategory,
+  onDynamicShopFramesChange,
   validityLabel,
   type AccessoryItem,
 } from '../lib/accessories';
+import { refreshShopFrames, shopFrameVisibleInStore } from '../lib/shopFrames';
 import { loadMyRoom } from '../lib/profile';
 import { KEYS, store } from '../lib/store';
 import { AvatarBadge, Icon } from './icons';
@@ -570,7 +574,14 @@ const SHOP_LABEL: Record<string, string> = {
 };
 
 export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet }: { onClose: () => void; profile?: Profile; initialTab?: string; onOpenWallet?: () => void }) {
+  const [, setShopFramesTick] = useState(0);
+  useEffect(() => {
+    void refreshShopFrames(profile?.uid ?? null);
+    return onDynamicShopFramesChange(() => setShopFramesTick((n) => n + 1));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
   const shopCategories = ACCESSORY_CATEGORIES
+    .map((c) => (c.id === 'frame' ? { ...c, items: frameCatalogItems() } : c))
     .filter((c) => SHOP_ORDER.includes(c.id) && c.items.some((i) => i.unlock.type === 'shop'))
     .sort((a, b) => SHOP_ORDER.indexOf(a.id) - SHOP_ORDER.indexOf(b.id));
   // Aba inicial inválida (ex.: categoria sem loja) cai em Molduras
@@ -580,9 +591,12 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
   const [expires, setExpires] = useState<Record<string, number>>(() => loadAccessories().expires ?? {});
   const [equipped, setEquipped] = useState<Record<string, string>>(() => loadAccessories().equipped);
   const [bought, setBought] = useState<string[]>(() =>
-    ACCESSORY_CATEGORIES.flatMap((c) =>
-      c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
-    ),
+    [
+      ...ACCESSORY_CATEGORIES.flatMap((c) =>
+        c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
+      ),
+      ...frameCatalogItems().filter((i) => isOwned('frame', i.id)).map((i) => i.id),
+    ],
   );
   const [selectedId, setSelectedId] = useState<string>('frame-luxo-dourada');
   const [daysByItem, setDaysByItem] = useState<Record<string, number>>({});
@@ -609,11 +623,12 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
       setSyncError('');
       setExpires(loadAccessories().expires ?? {});
       setEquipped(loadAccessories().equipped);
-      setBought(
-        ACCESSORY_CATEGORIES.flatMap((c) =>
+      setBought([
+        ...ACCESSORY_CATEGORIES.flatMap((c) =>
           c.items.filter((i) => i.unlock.type === 'shop' && isOwned(c.id, i.id)).map((i) => i.id),
         ),
-      );
+        ...frameCatalogItems().filter((i) => isOwned('frame', i.id)).map((i) => i.id),
+      ]);
       setWallet(loadWallet());
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -621,7 +636,9 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
 
   const category = shopCategories.find((c) => c.id === tab) ?? shopCategories[0];
   const query = search.trim().toLocaleLowerCase('pt-BR');
-  const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop')
+  const items = (category?.items ?? []).filter((i) => i.unlock.type === 'shop'
+    // Arquivada (hidden) só aparece para quem já comprou — e renova.
+    && (tab !== 'frame' ? !i.shopHidden : shopFrameVisibleInStore(i, bought)))
     .filter((i) => !query || `${i.name} ${i.desc}`.toLocaleLowerCase('pt-BR').includes(query))
     .slice()
     .sort((a, b) => (a.unlock.type === 'shop' ? a.unlock.price : 0) - (b.unlock.type === 'shop' ? b.unlock.price : 0));
@@ -654,7 +671,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
   const buy = async (item: AccessoryItem, equipAfter = true) => {
     if (item.unlock.type !== 'shop' || buyingRef.current) return;
     const timed = isTimedCategory(tab);
-    const days = daysByItem[item.id] ?? 7;
+    const days = durationsFor(item).some((d) => d.days === daysByItem[item.id]) ? daysByItem[item.id] : defaultDaysFor(item);
     const price = timed ? framePriceFor(item, days) : item.unlock.price;
     // Loja do pet é em OUROS; o resto da loja continua em cristais
     // (Gabriel, 2026-12-14).
@@ -880,12 +897,13 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
             <div className="shop-pedestal flex h-32 items-center justify-center">
               {profile ? (
                 <AvatarBadge
+                  key={`previa:${selected?.id ?? ''}:${selected?.sourceFrameId ?? ''}:${selected?.dynamicImage ?? ''}`}
                   name={profile.name}
                   color={profile.color}
                   size={88}
                   fontSize={34}
                   imageUrl={profile.avatarUrl}
-                  frameId={tab === 'frame' ? selected?.id : equipped['frame']} petId={profile.petId}
+                  frameId={tab === 'frame' ? (selected && bought.includes(selected.id) ? (selected.ownedArtFrameId ?? selected.id) : selected?.id) : (frameCatalogItems().find((i) => i.id === equipped['frame'])?.ownedArtFrameId ?? equipped['frame'])} petId={profile.petId}
                 />
               ) : (
                 <span className="text-sm font-medium text-faint">Seu avatar</span>
@@ -926,7 +944,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
           const owned = bought.includes(item.id);
           const isEquipped = equipped[tab] === item.id;
           const timed = isTimedCategory(tab);
-          const days = daysByItem[item.id] ?? 7;
+          const days = durationsFor(item).some((d) => d.days === daysByItem[item.id]) ? daysByItem[item.id] : defaultDaysFor(item);
           const price = item.unlock.type === 'shop'
             ? (timed ? framePriceFor(item, days) : item.unlock.price)
             : 0;
@@ -940,7 +958,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
               } ${glowId === item.id ? 'celebration-glow' : ''}`}
             >
               {owned && (
-                <span className="shop-badge shop-badge-owned">{expired ? 'Expirado' : isEquipped ? 'Vestido' : 'Comprado'}</span>
+                <span className="shop-badge shop-badge-owned">{item.shopHidden ? 'Arquivada · sua' : expired ? 'Expirado' : isEquipped ? 'Vestido' : 'Comprado'}</span>
               )}
               <button
                 type="button"
@@ -966,7 +984,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
                 </span>
               ) : tab === 'frame' && profile ? (
                 <span className="shop-pedestal flex h-28 w-full items-center justify-center">
-                  <AvatarBadge name={profile.name} color={profile.color} size={72} fontSize={28} imageUrl={profile.avatarUrl} frameId={item.id} petId={profile.petId} />
+                  <AvatarBadge key={`${item.id}:${item.sourceFrameId ?? ''}:${item.dynamicImage ?? ''}:${item.ownedArtFrameId ?? ''}`} name={profile.name} color={profile.color} size={72} fontSize={28} imageUrl={profile.avatarUrl} frameId={owned ? (item.ownedArtFrameId ?? item.id) : item.id} petId={profile.petId} />
                 </span>
               ) : tab === 'wave' ? (
                 <span className="relative flex h-28 w-full items-center justify-center">
@@ -989,12 +1007,17 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
                   Você já tem · {validityLabel(exp)}
                 </p>
               )}
+              {owned && item.shopHidden && (
+                <p className="mt-1 text-[11px] font-semibold text-mist" role="status">
+                  Saiu da vitrine, mas é sua: continua usando e pode renovar.
+                </p>
+              )}
               {owned && !timed && (
                 <p className="mt-1 text-[11px] font-semibold text-mist" role="status">Você já tem · Permanente</p>
               )}
               {timed && (
                 <div className="shop-duration mt-2.5">
-                  {FRAME_DURATIONS.map((d) => (
+                  {durationsFor(item).map((d) => (
                     <button
                       key={d.days}
                       type="button"
@@ -1061,7 +1084,7 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
       {confirmItem && (() => {
         const item = confirmItem;
         const timed = isTimedCategory(tab);
-        const days = daysByItem[item.id] ?? 7;
+        const days = durationsFor(item).some((d) => d.days === daysByItem[item.id]) ? daysByItem[item.id] : defaultDaysFor(item);
         const price = item.unlock.type === 'shop'
           ? (timed ? framePriceFor(item, days) : item.unlock.price)
           : 0;
@@ -1080,11 +1103,12 @@ export function ShopPanel({ onClose, profile, initialTab = 'frame', onOpenWallet
               {already && timed && currentExpiry > 0 && (
                 <p className="mt-1 text-sm text-faint" role="status">
                   Você já tem · {validityLabel(currentExpiry)}. Os dias somam, nunca encurtam.
+                  {item.shopHidden ? ' Moldura arquivada: só quem já tem renova, pelo preço do servidor.' : ''}
                 </p>
               )}
               {timed && (
                 <div className="shop-duration mt-4" role="group" aria-label="Prazo da compra">
-                  {FRAME_DURATIONS.map((d) => (
+                  {durationsFor(item).map((d) => (
                     <button
                       key={d.days}
                       type="button"

@@ -85,10 +85,11 @@ import { AdminBadges } from './AdminBadge';
 import { safeImageUrl } from '../lib/wireGuard';
 import AdminFeedbackQueue from './AdminFeedbackQueue';
 import AdminWalletQuarantine from './AdminWalletQuarantine';
+import AdminShopFrames from './AdminShopFrames';
 import '../admin-panel.css';
 
 type Section = 'ban' | 'banned' | 'photo' | 'moments' | 'promote' | 'panel' | 'room' | 'link';
-type PanelView = 'today' | 'reports' | 'feedback' | 'send' | 'people' | 'log' | 'announce';
+type PanelView = 'today' | 'reports' | 'feedback' | 'send' | 'people' | 'shop' | 'log' | 'announce';
 type SearchMode = 'id' | 'name' | 'email' | 'recent';
 type SendKind = 'frame' | 'crystals';
 
@@ -1649,7 +1650,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                 data-testid={`pn-result-${c.uid}`}
                 className={`pn-item ${target?.uid === c.uid ? 'pn-item-active' : ''} ${isOwnerCard ? 'pn-item-immune' : ''}`}
               >
-                <AvatarBadge name={c.name} color={c.color} size={40} imageUrl={safeImageUrl(c.avatarUrl)} frameId={c.frameId} />
+                <AvatarBadge name={c.name} color={c.color} size={40} imageUrl={safeImageUrl(c.avatarUrl)} frameId={c.frameId} ownerUid={c.uid} />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
                     <span className="min-w-0 truncate">{c.name}{c.uid === me.uid ? ' — você' : ''}</span>
@@ -1694,6 +1695,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             size={44}
             imageUrl={safeImageUrl(target.avatarUrl)}
             frameId={target.frameId}
+            ownerUid={target.uid}
           />
           <span className="min-w-0">
             <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
@@ -1905,6 +1907,17 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                   </span>
                   <span className="pn-badge pn-badge-cyan">Fila</span>
                 </button>
+                <button className="pn-menu-card" onClick={() => goView('shop')} data-testid="pn-today-shop">
+                  <span className="min-w-0 flex-1 text-left">
+                    <span className="block font-bold text-paper">Loja de molduras</span>
+                    <span className="block text-sm text-faint/80">
+                      {me.uid === '1'
+                        ? 'Trocar arte, subir do celular, preço, prazos e arquivar — rascunho no servidor, com prévia.'
+                        : 'Ver a vitrine e as prévias. Alterar é só do UID 1.'}
+                    </span>
+                  </span>
+                  <span className="pn-badge pn-badge-cyan">Loja</span>
+                </button>
                 <button className="pn-menu-card" onClick={() => goView('announce')} data-testid="pn-today-announce">
                   <span className="min-w-0 flex-1 text-left">
                     <span className="block font-bold text-paper">Anúncios</span>
@@ -1965,6 +1978,14 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
         {view === 'today' && me.uid === '1' && (
           <AdminWalletQuarantine meUid={me.uid} showNotice={showNotice} />
+        )}
+
+        {view === 'shop' && access !== 'full' && lockedCard(
+          'Loja trancada para a staff',
+          'A loja de molduras é do painel completo (UID 1, 2 ou 3) e alterar é só do UID 1. Seu painel (UID 4–50) é só remoção de foto e de Momentos, em Pessoas.',
+        )}
+        {view === 'shop' && access === 'full' && (
+          <AdminShopFrames me={me} showNotice={showNotice} />
         )}
 
         {view === 'feedback' && access !== 'full' && lockedCard(
@@ -2255,7 +2276,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
 
             {sendStep > 1 && target && (
               <div className="pn-target" style={{ marginTop: 0 }}>
-                <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} />
+                <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} ownerUid={target.uid} />
                 <span className="min-w-0 flex-1">
                   <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
                     <span className="min-w-0 truncate">{target.name}</span>
@@ -2972,6 +2993,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
                     size={72}
                     imageUrl={safeImageUrl(target.avatarUrl)}
                     frameId={target.frameId}
+                    ownerUid={target.uid}
                   />
                   <span className="min-w-0">
                     <span className="flex flex-wrap items-center gap-1.5 font-bold text-paper">
@@ -3562,7 +3584,7 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
             {target && (
               <>
                 <div className="pn-target mt-4">
-                  <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} />
+                  <AvatarBadge name={target.name} color={target.color} size={44} imageUrl={safeImageUrl(target.avatarUrl)} frameId={target.frameId} ownerUid={target.uid} />
                   <span className="min-w-0 flex-1">
                     <span className="block truncate font-bold text-paper">{target.name}</span>
                     <span className="block text-xs text-faint/70">UID {target.uid} · pet {petName(target.petId)}</span>
@@ -3763,6 +3785,17 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
         >
           <Icon name="users" size={21} />
           <span>Pessoas</span>
+        </button>
+        <button
+          className={`pn-nav-item ${view === 'shop' ? 'pn-nav-on' : ''}`}
+          onClick={() => goView('shop')}
+          data-testid="pn-nav-shop"
+        >
+          <span className="relative">
+            <Icon name="store" size={21} />
+            {access !== 'full' && <span className="pn-nav-lock"><Icon name="lock" size={10} /></span>}
+          </span>
+          <span>Loja</span>
         </button>
         <button
           className={`pn-nav-item ${view === 'log' ? 'pn-nav-on' : ''}`}
