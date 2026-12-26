@@ -93,6 +93,10 @@ export const KEYS = {
   notif: 'fallou.notif.prefs.v1',
   /** Inscrição push deste aparelho (item 10, espelho local da tabela push_subscriptions). */
   pushSub: 'fallou.notif.sub.v1',
+  /** Registro UnifiedPush aguardando login/ativação/migração (híbrido). */
+  pushPending: 'fallou.notif.pendingUnifiedPush.v1',
+  /** Prazo (ms) do estado "ativando" push nativo; vencido sem inscrição = rollback da chave. */
+  pushActivating: 'fallou.notif.activatingUntil.v1',
   /** Visitantes do perfil: 0 até existir dado real (só cresce com dado real). */
   visitors: 'fallou.social.visitors.v1',
   /** Feedbacks enviados neste aparelho (Perguntas & Feedback da aba Eu). */
@@ -154,6 +158,8 @@ const SCOPED_KEYS = new Set<string>([
   KEYS.roomFx,
   KEYS.notif,
   KEYS.pushSub,
+  KEYS.pushPending,
+  KEYS.pushActivating,
   KEYS.visitors,
   KEYS.feedback,
   KEYS.photoRemovalAck,

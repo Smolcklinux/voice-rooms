@@ -944,9 +944,11 @@ export default function EuTab({
                     ? 'Ativadas'
                     : pushStatus() === 'denied'
                       ? 'Permissão negada no navegador'
-                      : loadNotifPrefs().enabled
-                        ? 'Ativando — falta a chave do servidor'
-                        : 'Desativadas'}
+                      : pushStatus() === 'activating'
+                        ? 'Ativando neste aparelho…'
+                        : loadNotifPrefs().enabled
+                          ? 'Ativando — falta a chave do servidor'
+                          : 'Desativadas'}
                 </span>
               </span>
             </button>

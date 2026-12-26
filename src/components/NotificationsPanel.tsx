@@ -3,9 +3,11 @@ import { useState } from 'react';
 import type { Profile } from '../lib/types';
 import {
   NOTIF_TYPES,
-  disablePush,
-  enablePush,
+  disablePushBridge,
+  enablePushBridge,
+  hasNativePush,
   loadNotifPrefs,
+  pushChannel,
   pushStatus,
   saveNotifPrefs,
   sendTestNotification,
@@ -48,13 +50,23 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
     setBusy(true);
     try {
       if (prefs.enabled) {
-        await disablePush(me.uid);
+        const result = await disablePushBridge(me.uid);
         refresh();
-        showNotice('Notificações desligadas neste aparelho.');
+        // Honesto (fiscal item 2): se o servidor não confirmou a
+        // exclusão, não anuncia "desligadas" como fato consumado.
+        showNotice(
+          result.ok
+            ? 'Notificações desligadas neste aparelho.'
+            : 'Chave desligada aqui, mas o servidor não confirmou a exclusão — pode chegar aviso até confirmar. Tente ligar e desligar de novo com conexão.',
+        );
       } else {
-        const result = await enablePush(me.uid);
+        // Ponte híbrida: APK com distribuidor UnifiedPush registra
+        // pelo nativo; navegador cai para o Web Push.
+        const result = await enablePushBridge(me.uid);
         refresh();
-        if (result.ok) {
+        if (result.ok && result.reason === 'registration-pending') {
+          showNotice('Ativando pelo distribuidor de notificações do aparelho…');
+        } else if (result.ok) {
           showNotice('Notificações ativadas — você recebe mesmo com o app fechado.');
         } else if (result.reason === 'denied') {
           showNotice('Permissão negada no navegador — libere nas configurações do aparelho e tente de novo.');
@@ -62,6 +74,8 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
           showNotice('Preferência salva. A chave do servidor ainda não está configurada — a inscrição será criada sozinha quando ela estiver.');
         } else if (result.reason === 'unsupported') {
           showNotice('Este aparelho ou navegador não suporta notificações push.');
+        } else if (result.reason === 'unifiedpush-rejected' || result.reason === 'save-failed') {
+          showNotice('Não foi possível salvar a inscrição agora — tente de novo em instantes.');
         } else {
           showNotice('Não foi possível ativar agora — tente de novo.');
         }
@@ -107,7 +121,12 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
     denied:
       'A permissão está negada no navegador. Libere nas configurações do aparelho para ativar.',
     off: 'Desligadas — ligue a chave abaixo para receber avisos.',
-    on: 'Ativadas neste aparelho — você recebe mesmo com o app fechado.',
+    activating:
+      'Ativando pelo distribuidor de notificações do aparelho — se a permissão for negada ou nada responder, a chave volta sozinha para desligada.',
+    on:
+      pushChannel() === 'unifiedpush'
+        ? 'Ativadas neste aparelho pelo distribuidor de notificações — você recebe mesmo com o app fechado.'
+        : 'Ativadas neste aparelho — você recebe mesmo com o app fechado.',
   };
 
   return (
@@ -128,7 +147,7 @@ export default function NotificationsPanel({ me, onClose }: { me: Profile; onClo
 
       <main className="mx-auto max-w-3xl px-4 pt-4">
         <p className="text-sm leading-relaxed text-faint/70">{statusText[status]}</p>
-        {!vapidPublicKey() && status !== 'unsupported' && (
+        {!vapidPublicKey() && !hasNativePush() && status !== 'unsupported' && (
           <p className="mt-2 rounded-xl bg-panel px-3 py-2 text-xs leading-relaxed text-faint/70 ring-1 ring-paper/10">
             Falta só a chave pública do servidor (o administrador já gerou — ela entra nas
             variáveis da Vercel). Enquanto isso, nada é enviado.

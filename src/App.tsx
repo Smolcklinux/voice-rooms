@@ -25,7 +25,13 @@ import { redeemPendingGrants } from './lib/admin';
 import { subscribePanelEvents } from './lib/realtimeWatch';
 import { bumpUnread, dmPreviewText, getContact, isBlocked, isDmThreadOpen, loadAccessories, loadWallet, markAppOpen, migrateFramesWipe, migrateLegacyBubbleOwnership, migrateOldEntryEffects, receiveDm, recordContact, refreshBlockedFromCloud, saveWallet, setDmRequestHandler, setTasksOwner, totalUnread, WALLET_CHANGED_EVENT } from './lib/social';
 import { STARTING_GOLD } from './lib/gifts';
-import { notifyUser, refreshPushSubscription } from './lib/push';
+import {
+  flushPendingPushRegistration,
+  installFallouPushBridge,
+  notifyUser,
+  refreshPushSubscription,
+} from './lib/push';
+import { parseConversaUid } from './lib/pushBridge';
 import RoomInviteModal from './components/RoomInviteModal';
 import RoomPasswordGate from './components/RoomPasswordGate';
 import { canOpenRoomFromBalloon, decideRoomEntry, entryInfoRoom, gateRoomForDisplay, needsRoomPassword } from './lib/roomPassword';
@@ -804,6 +810,47 @@ function AppInner() {
       });
     }
   }, [profile, resetTabs]);
+
+  // Ponte híbrida window.FallouPush (APK/UnifiedPush): instalada já
+  // na abertura para o lado nativo poder entregar o registro do
+  // distribuidor; sem login/ativação ele fica pendente local e só
+  // salva depois (flush abaixo, com a sessão da pessoa).
+  useEffect(() => {
+    installFallouPushBridge();
+  }, []);
+  useEffect(() => {
+    if (!profile) return;
+    void flushPendingPushRegistration(profile.uid);
+  }, [profile?.uid]);
+
+  // Push de mensagem (botão Responder / toque): /?conversa=UID abre
+  // a DM com a pessoa na aba Mensagens. Sem este tratador o toque
+  // caía no lobby e a conversa nunca abria. Legado ?dm=UID idem.
+  const conversaHandledRef = useRef<string>('');
+  useEffect(() => {
+    if (!profile) return;
+    let target: string | null = null;
+    try {
+      target = parseConversaUid(window.location.search);
+    } catch {
+      target = null;
+    }
+    if (!target) return;
+    const key = `${profile.uid}:${target}`;
+    if (conversaHandledRef.current === key) return;
+    conversaHandledRef.current = key;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch {
+      // segue mesmo assim
+    }
+    if (target === profile.uid) return;
+    setPendingDmUid(target);
+    setView({ kind: 'lobby' });
+    navigateTab('mensagem');
+    // só na abertura/navegação do push, depois do login
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
 
   // Troca de ID no painel atualiza em tudo, sem reabrir o app: a cada
   // minuto (só com a aba visível) confere a lista de promoções — a

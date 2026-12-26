@@ -4030,14 +4030,42 @@ export async function syncRoomFx(
  * Pela RPC: a tabela não é mais acessível direto com a anon key, e a
  * inscrição de terceiro (endpoint/chaves) não é lida por cliente nenhum
  * — quem entrega é /api/push no servidor. Antes da 048, upsert direto. */
+let pushChannelRpcMissing = false;
+
 export async function savePushSubscription(
   uid: string,
   sub: { endpoint: string; p256dh: string; auth: string },
-  types: Record<string, boolean>,
-): Promise<void> {
+  types: Record<string, boolean | string>,
+): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
+  const channel =
+    types.channel === 'unifiedpush' || types.channel === 'web'
+      ? types.channel
+      : null;
   try {
+    // Híbrido: se o schema já tiver p_channel (migração
+    // 104), salva o canal em coluna própria; se a assinatura não
+    // existir (PGRST202), cai para a RPC atual, com o canal dentro
+    // de types (jsonb tolera). Recusa de regra (ex.: endpoint de
+    // distribuidor fora da allowlist web) NÃO cai para escrita
+    // direta: devolve false e a ponte decide o fallback web.
+    if (channel && !pushChannelRpcMissing) {
+      const withChannel = await sb.rpc('save_push_subscription', {
+        p_uid: Number(uid),
+        p_endpoint: sub.endpoint,
+        p_p256dh: sub.p256dh,
+        p_auth: sub.auth,
+        p_types: types,
+        p_channel: channel,
+      });
+      if (!withChannel.error) return true;
+      if (!rpcSignatureMissing(withChannel.error)) {
+        logDbError('inscrição push não salva', withChannel.error);
+        return false;
+      }
+      pushChannelRpcMissing = true;
+    }
     const rpc = await sb.rpc('save_push_subscription', {
       p_uid: Number(uid),
       p_endpoint: sub.endpoint,
@@ -4045,39 +4073,49 @@ export async function savePushSubscription(
       p_auth: sub.auth,
       p_types: types,
     });
-    if (!rpc.error) return;
+    if (!rpc.error) return true;
     if (!rpcMissing(rpc.error)) {
       logDbError('inscrição push não salva', rpc.error);
-      return;
+      return false;
     }
     const { error } = await sb.from('push_subscriptions').upsert(
       { uid: Number(uid), endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth, types },
       { onConflict: 'uid,endpoint' },
     );
-    if (error) logDbError('inscrição push não salva', error);
+    if (error) {
+      logDbError('inscrição push não salva', error);
+      return false;
+    }
+    return true;
   } catch (e) {
     logDbError('inscrição push não salva', e);
+    return false;
   }
 }
 
-/** Apaga a inscrição push deste aparelho. */
-export async function deletePushSubscription(uid: string, endpoint: string): Promise<void> {
+/** Apaga a inscrição push deste aparelho. Devolve se o servidor confirmou. */
+export async function deletePushSubscription(uid: string, endpoint: string): Promise<boolean> {
   const sb = getSupabase();
-  if (!sb) return;
+  if (!sb) return false;
   try {
     const rpc = await sb.rpc('delete_push_subscription', {
       p_uid: Number(uid),
       p_endpoint: endpoint,
     });
-    if (!rpc.error) return;
+    if (!rpc.error) return true;
     if (!rpcMissing(rpc.error)) {
       logDbError('inscrição push não apagada', rpc.error);
-      return;
+      return false;
     }
     const { error } = await sb.from('push_subscriptions').delete().eq('uid', Number(uid)).eq('endpoint', endpoint);
-    if (error) logDbError('inscrição push não apagada', error);
+    if (error) {
+      logDbError('inscrição push não apagada', error);
+      return false;
+    }
+    return true;
   } catch (e) {
     logDbError('inscrição push não apagada', e);
+    return false;
   }
 }
 

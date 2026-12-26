@@ -1,6 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import * as webpush from 'web-push';
 import { clientIp, rateLimited, requireActor } from './_server.js';
+import {
+  buildPushPayload,
+  inviteRoomUrl,
+  isDeliverablePushEndpoint,
+  validPetId,
+  validRoomCode,
+} from '../src/lib/pushBridge.js';
 
 // Push autenticado (Lote 6 — V21; validador lote4 S21 e lote5 #23).
 // - accessToken obrigatório; ator/nome saem do perfil da sessão.
@@ -21,26 +28,17 @@ import { clientIp, rateLimited, requireActor } from './_server.js';
 //   responsável): sem ela, erro honesto de não configurado —
 //   nenhum e-mail de suporte inventado no código.
 // - Sem chave de servidor: falha fechado (nunca anon).
+// - Híbrido: payload {type/tipo, pet, url, tag, actions} de modelo
+//   fechado (pushBridge), sem texto de DM; botão Entrar/Responder só
+//   para URL interna. Inscrição UnifiedPush (types.channel ou coluna
+//   channel, migração 104) recebe pelo mesmo Web Push
+//   (VAPID+criptografia) só no endpoint FCM do distribuidor
+//   embutido — distribuidor externo/credencial/porta arbitrária
+//   são recusados na entrega (anti-SSRF, lote 1 só-FCM).
 
 let vapidReady = false;
-const PUSH_HOSTS = new Set([
-  'fcm.googleapis.com',
-  'updates.push.services.mozilla.com',
-  'web.push.apple.com',
-]);
 
 type PushType = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry';
-
-function isKnownPushEndpoint(endpoint: string): boolean {
-  try {
-    const u = new URL(endpoint);
-    if (u.protocol !== 'https:') return false;
-    const host = u.hostname.toLowerCase();
-    return PUSH_HOSTS.has(host) || host.endsWith('.notify.windows.com');
-  } catch {
-    return false;
-  }
-}
 
 function setupVapid(): boolean {
   if (vapidReady) return true;
@@ -104,7 +102,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     return;
   }
   const { data: target } = await admin.from('profiles')
-    .select('uid,display_name,registration_complete,banned_at,banned_until')
+    .select('uid,display_name,pet_id,registration_complete,banned_at,banned_until')
     .eq('uid', targetUid).maybeSingle();
   if (!target || !(target as { registration_complete?: boolean }).registration_complete) {
     res.status(200).json({ ok: true, sent: 0 });
@@ -129,6 +127,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   let url = '/';
   let proven = false;
   let factKey: string | null = null;
+  let enteredUid: number | null = null;
+  let enteredPet: unknown = null;
 
   if (type === 'follow') {
     const { data } = await admin.from('follows').select('id')
@@ -148,8 +148,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     proven = Array.isArray(data) && data.length > 0;
     if (proven) factKey = `message:${(data as { id: string }[])[0].id}`;
     title = actorName;
+    // Sem prévia/texto da DM: só o aviso genérico. O toque e o botão
+    // Responder abrem a conversa (?conversa=UID, tratado no App).
     text = 'Te mandou uma mensagem.';
-    url = `/?dm=${actor.uid}`;
+    url = `/?conversa=${actor.uid}`;
   } else if (type === 'gift') {
     let query = admin.from('gifts_log')
       .select('id,gift_id,room_id,created_at')
@@ -178,7 +180,24 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       : 'uma sala';
     title = 'Convite para sala';
     text = `${actorName} te convidou para ${roomName}.`;
-    url = '/';
+    // Botão Entrar abre a sala do convite provado (código do banco,
+    // nunca o declarado pelo cliente) SÓ se a sala for pública e
+    // sem senha (fiscal item 5): privada/com senha não entrega o
+    // código no payload — url='/'. Sala não encontrada idem.
+    const inviteCode = proven
+      ? validRoomCode((data as { room_code?: unknown }[])[0].room_code)
+      : null;
+    if (inviteCode) {
+      const { data: inviteRoom } = await admin.from('rooms')
+        .select('is_public,has_password')
+        .eq('code', inviteCode).maybeSingle();
+      url = inviteRoomUrl(
+        inviteRoom as { is_public?: unknown; has_password?: unknown } | null,
+        inviteCode,
+      );
+    } else {
+      url = '/';
+    }
   } else if (type === 'room-entry') {
     // Quem chama de verdade é quem ENTROU, avisando o dono
     // (App.tsx): ator = visitante recente, alvo = dono da sala.
@@ -208,7 +227,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       }
       title = 'Alguém entrou na sua sala';
       text = `${actorName} entrou na sua sala.`;
-      url = '/';
+      enteredUid = actor.uid;
+      enteredPet = actor.pet_id;
+      const roomCode = validRoomCode((targetRoom as { code?: unknown }).code);
+      url = roomCode ? `/?sala=${roomCode}` : '/';
     }
     if (!proven) {
       const { data: myRoom } = await admin.from('rooms')
@@ -227,7 +249,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         }
         title = 'Alguém entrou na sua sala';
         text = `${(target as { display_name?: string }).display_name ?? 'Alguém'} entrou na sua sala.`;
-        url = '/';
+        enteredUid = targetUid;
+        enteredPet = (target as { pet_id?: unknown }).pet_id;
+        const myCode = validRoomCode((myRoom as { code?: unknown }).code);
+        url = myCode ? `/?sala=${myCode}` : '/';
       }
     }
   }
@@ -245,11 +270,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       target_uid: targetUid,
       push_type: type,
     });
-  // push_deliveries é da 066 (nunca aplicada): sem a tabela, o
-  // dedupe não existe — mas o fato já foi provado no banco, há
-  // rate-limit por ator/par e throttle no cliente. Enviar sem
-  // dedupe é melhor que push morto para sempre; a ponte 102 cria
-  // a tabela e o dedupe volta sozinho. Outro erro segue 503.
+  // push_deliveries é da 066/102: sem a tabela, o dedupe não existe
+  // — mas o fato já foi provado no banco, há rate-limit por ator/par
+  // e throttle no cliente. Enviar sem dedupe é melhor que push morto;
+  // a ponte 102 cria a tabela e o dedupe volta sozinho (head 3cd197e).
   let dedupeClaimed = !claimError;
   if (claimError) {
     const claimCode = (claimError as { code?: string }).code ?? '';
@@ -267,10 +291,39 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     dedupeClaimed = false;
   }
 
-  const { data: subs, error: subsError } = await admin
+  // Coluna channel só existe após a migração 104; antes
+  // dela o canal viaja em types.channel. Tenta com a coluna e, se o
+  // schema não a tiver, relê sem ela (nunca quebra a entrega web).
+  // Tipo explícito com channel opcional: a resposta do fallback
+  // (sem a coluna) é atribuível sem erro de tipo (fiscal item 6;
+  // conferido por `npm run typecheck:api`).
+  interface PushSubRow {
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    types?: Record<string, boolean | string> | null;
+    channel?: string | null;
+  }
+  type SubsQuery = {
+    data: PushSubRow[] | null;
+    error: { code?: string; message?: string } | null;
+  };
+  let subsQuery = (await admin
     .from('push_subscriptions')
-    .select('endpoint,p256dh,auth,types')
-    .eq('uid', targetUid);
+    .select('endpoint,p256dh,auth,types,channel')
+    .eq('uid', targetUid)) as unknown as SubsQuery;
+  const channelColumnMissing =
+    subsQuery.error &&
+    ((subsQuery.error as { code?: string }).code === '42703' ||
+      (subsQuery.error as { code?: string }).code === 'PGRST204' ||
+      /channel/.test(subsQuery.error.message ?? ''));
+  if (channelColumnMissing) {
+    subsQuery = (await admin
+      .from('push_subscriptions')
+      .select('endpoint,p256dh,auth,types')
+      .eq('uid', targetUid)) as unknown as SubsQuery;
+  }
+  const { data: subs, error: subsError } = subsQuery;
   if (subsError || !Array.isArray(subs) || subs.length === 0) {
     // Nada entregue: libera a reclamação para tentativa futura
     // legítima (ex.: alvo assina o push depois).
@@ -281,15 +334,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.status(200).json({ ok: true, sent: 0 });
     return;
   }
-  const payload = JSON.stringify({
-    title, body: text, url, tag: `fallou-${type}`,
-  });
+  // Pet de quem gerou o evento (room-entry: quem entrou). Tag por
+  // pessoa: DMs de remetentes diferentes não se apagam na barra.
+  const pet = validPetId(
+    type === 'room-entry' ? enteredPet : actor.pet_id,
+  );
+  const payload = JSON.stringify(buildPushPayload({
+    type,
+    pet,
+    title,
+    body: text,
+    url,
+    tag: `fallou-${type}-${type === 'room-entry' ? (enteredUid ?? targetUid) : actor.uid}`,
+  }));
   let sent = 0;
-  for (const sub of subs as {
-    endpoint: string; p256dh: string; auth: string;
-    types?: Record<string, boolean> | null;
-  }[]) {
-    if (!isKnownPushEndpoint(sub.endpoint)) continue;
+  for (const sub of subs) {
+    const channel = sub.channel ?? sub.types?.channel;
+    if (!isDeliverablePushEndpoint(sub.endpoint, channel)) continue;
     const prefKey = type === 'room-entry' ? 'invite' : type;
     if (sub.types && sub.types[prefKey] === false) continue;
     try {
