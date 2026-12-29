@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Baixar Fallou Chat Voice — Salas de voz ao vivo</title>
+<meta name="description" content="Baixe o Fallou Chat Voice para Android: salas de voz ao vivo, Cinema, jogos, presentes e Momentos. Fase de teste, só para maiores de 18 anos.">
+<meta name="theme-color" content="#0B0E14">
+<meta property="og:title" content="Fallou Chat Voice — Salas de voz ao vivo">
+<meta property="og:description" content="Baixe o Fallou para Android. Fase de teste, 18+.">
+<meta property="og:image" content="/icons/icon-512.png">
+<meta property="og:type" content="website">
+<link rel="icon" href="/favicon-pet.webp">
+<style>
+:root{--bg:#0B0E14;--card:#131924;--border:#1E273A;--violet:#8B5CF6;--violet2:#7C3AED;--cyan:#06B6D4;--text:#F4F6FB;--muted:#A7B0C2}
+*{box-sizing:border-box}html{scroll-behavior:smooth}
+body{margin:0;background:radial-gradient(720px 420px at 85% -60px,rgba(139,92,246,.34),transparent 62%),radial-gradient(620px 380px at -10% 240px,rgba(6,182,212,.20),transparent 60%),var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
+main{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:28px 18px 56px}
+/* Chuva dos 6 pets oficiais, reaproveitando o padrão aprovado do app
+   (src/index.css .pet-rain + RAIN em registration.tsx): poucos
+   elementos, só transform/opacity, sem blur/sombra animada. */
+.pet-rain{position:absolute;top:0;left:0;right:0;height:min(780px,100svh);overflow:hidden;pointer-events:none;z-index:0}
+.pet-rain img{position:absolute;top:-14%;border-radius:999px;object-fit:cover;opacity:0;animation:pet-rain-fall linear infinite;will-change:transform,opacity}
+@keyframes pet-rain-fall{0%{transform:translate3d(calc(var(--rain-sway,10px)*-1),-6vh,0) rotate(-6deg);opacity:0}10%{opacity:var(--rain-opacity,.4)}50%{transform:translate3d(var(--rain-sway,10px),52vh,0) rotate(5deg);opacity:var(--rain-opacity,.4)}90%{opacity:var(--rain-opacity,.4)}100%{transform:translate3d(calc(var(--rain-sway,10px)*-1),112vh,0) rotate(-4deg);opacity:0}}
+.hero{text-align:center;padding:14px 0 8px}
+.pet-wrap{position:relative;width:min(235px,66vw);margin:2px auto 2px}
+.pet-wrap::before{content:"";position:absolute;inset:12% 4%;border-radius:50%;background:radial-gradient(circle,rgba(139,92,246,.55),rgba(6,182,212,.18) 55%,transparent 72%);filter:blur(14px);animation:pulse 3.6s ease-in-out infinite}
+.pet{position:relative;width:100%;height:auto;display:block;animation:float 4.5s ease-in-out infinite;filter:drop-shadow(0 18px 26px rgba(124,58,237,.38))}
+@keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
+@keyframes pulse{0%,100%{opacity:.65;transform:scale(.96)}50%{opacity:1;transform:scale(1.05)}}
+h1{font-size:clamp(32px,8vw,48px);line-height:1.05;margin:8px 0 6px;letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:18px;margin:0 0 18px}
+.badges{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin:0 0 20px}
+.badge{border:1px solid var(--border);background:rgba(19,25,36,.85);border-radius:999px;padding:7px 12px;font-size:13px;color:var(--muted)}
+.badge strong{color:var(--text)}
+.download{position:relative;z-index:2;display:block;max-width:420px;margin:0 auto;background:linear-gradient(135deg,var(--violet),var(--violet2) 55%,#0E7490);color:#fff;text-decoration:none;font-weight:800;font-size:20px;padding:17px 22px;border-radius:18px;box-shadow:0 14px 34px rgba(124,58,237,.45);transition:transform .18s ease,box-shadow .18s ease}
+.download:focus-visible{outline:3px solid var(--cyan);outline-offset:3px}.download:active,.download:hover{transform:translateY(-2px) scale(1.01);box-shadow:0 18px 42px rgba(6,182,212,.38)}
+.note{color:var(--muted);font-size:13px;margin:12px auto 0;max-width:440px;line-height:1.5}
+section{margin-top:38px}
+.room-preview{background:linear-gradient(180deg,rgba(124,58,237,.16),rgba(19,25,36,.92) 42%);border:1px solid var(--border);border-radius:28px;padding:18px 16px 20px;overflow:hidden}
+.room-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px}
+.room-head strong{font-size:17px}.room-tag{font-size:12px;color:var(--muted);border:1px solid var(--border);border-radius:999px;padding:5px 9px;white-space:nowrap}
+.owner{display:flex;flex-direction:column;align-items:center;gap:6px;margin-bottom:18px}
+.seat-photo{position:relative;width:76px;height:76px;border-radius:50%;padding:3px;background:linear-gradient(135deg,var(--violet),var(--cyan))}
+.seat-photo img{width:100%;height:100%;display:block;border-radius:50%;object-fit:cover}
+.owner .seat-photo{width:92px;height:92px}
+.seat-name{font-weight:700;font-size:clamp(12px,3.4vw,14px);overflow-wrap:anywhere}.seat-role{color:var(--muted);font-size:12px;margin-top:-4px}
+.chairs{display:grid;grid-template-columns:repeat(4,1fr);gap:18px 10px}
+.chair{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center;min-width:0}
+.chair .seat-photo{width:min(76px,18vw);height:min(76px,18vw)}
+.chair.empty .seat-photo{background:rgba(30,39,58,.75);border:1px dashed #34415E}
+.chair.empty .seat-photo::after{content:"+";position:absolute;inset:0;display:grid;place-items:center;color:var(--muted);font-size:28px;font-weight:300}
+.chair.empty .seat-name{color:var(--muted);font-weight:600;font-size:12px}
+.speaking .seat-photo::before{content:"";position:absolute;inset:-7px;border-radius:50%;border:3px solid var(--cyan);opacity:.85;animation:speaking-ring 1.5s ease-out infinite}
+@keyframes speaking-ring{0%{transform:scale(.94);opacity:.9}70%{transform:scale(1.12);opacity:0}100%{transform:scale(1.12);opacity:0}}
+.mic-badge{position:absolute;right:-3px;bottom:-3px;width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:#1E273A;border:2px solid var(--bg);color:#FCA5A5}
+.mic-badge svg{width:15px;height:15px}
+.eq{display:flex;align-items:flex-end;gap:3px;height:14px;margin-top:-2px}
+.eq i{display:block;width:4px;border-radius:99px;background:var(--cyan);animation:eq-bounce .7s ease-in-out infinite alternate}
+.eq i:nth-child(1){height:6px}.eq i:nth-child(2){height:13px;animation-delay:-.25s}.eq i:nth-child(3){height:9px;animation-delay:-.45s}
+@keyframes eq-bounce{from{transform:scaleY(.45)}to{transform:scaleY(1)}}
+.room-note{color:var(--muted);font-size:13px;line-height:1.5;margin:18px 2px 0;text-align:center}
+h2{font-size:24px;margin:0 0 6px;letter-spacing:-.01em}
+.lead{color:var(--muted);margin:0 0 16px;line-height:1.55}
+.pets{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.pet-card{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:12px 8px 14px;text-align:center;transition:transform .2s ease,border-color .2s ease}
+.pet-card:hover,.pet-card:active{transform:translateY(-5px);border-color:var(--violet)}
+.pet-card img{width:100%;aspect-ratio:1;object-fit:contain;animation:float 5s ease-in-out infinite}
+.pet-card:nth-child(2n) img{animation-delay:-1.6s}.pet-card:nth-child(3n) img{animation-delay:-3s}
+.pet-card span{display:block;font-weight:700;margin-top:6px;font-size:15px}
+.features{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.feature{background:var(--card);border:1px solid var(--border);border-radius:20px;padding:16px}
+.feature h3{margin:0 0 6px;font-size:16px}
+.feature p{margin:0;color:var(--muted);line-height:1.5;font-size:14px}
+.steps{display:grid;gap:12px}
+.step{display:flex;gap:14px;background:var(--card);border:1px solid var(--border);border-radius:20px;padding:16px;align-items:flex-start}
+.num{flex:0 0 auto;width:34px;height:34px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:linear-gradient(135deg,var(--violet),var(--cyan));color:#fff}
+.step h3{margin:3px 0 4px;font-size:16px}.step p{margin:0;color:var(--muted);line-height:1.5;font-size:14px}
+.warning{border:1px solid rgba(139,92,246,.55);background:rgba(124,58,237,.12);border-radius:20px;padding:16px;color:#E7E0FF;line-height:1.55;font-size:14px}
+footer{text-align:center;color:var(--muted);font-size:13px;margin-top:42px;line-height:1.6}
+@media(max-width:520px){.pets{grid-template-columns:repeat(2,1fr)}.features{grid-template-columns:1fr}main{padding-top:20px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.pet-rain img{top:var(--rain-top,10%);opacity:calc(var(--rain-opacity,.4)*.55)}}
+</style>
+</head>
+<body>
+<div class="pet-rain" aria-hidden="true">
+  <img src="/pets/astuto.webp" alt="" width="30" height="30" style="left:4%;width:30px;height:30px;animation-duration:13s;animation-delay:-2s;--rain-opacity:.42;--rain-sway:10px;--rain-top:6%">
+  <img src="/pets/carismatico.webp" alt="" width="42" height="42" style="left:16%;width:42px;height:42px;animation-duration:11s;animation-delay:-7s;--rain-opacity:.48;--rain-sway:14px;--rain-top:18%">
+  <img src="/pets/apaixonado.webp" alt="" width="34" height="34" style="left:82%;width:34px;height:34px;animation-duration:14s;animation-delay:-4s;--rain-opacity:.44;--rain-sway:10px;--rain-top:10%">
+  <img src="/pets/energetico.webp" alt="" width="26" height="26" style="left:64%;width:26px;height:26px;animation-duration:10s;animation-delay:-1s;--rain-opacity:.38;--rain-sway:8px;--rain-top:30%">
+  <img src="/pets/misterioso.webp" alt="" width="46" height="46" style="left:90%;width:46px;height:46px;animation-duration:15s;animation-delay:-9s;--rain-opacity:.46;--rain-sway:12px;--rain-top:42%">
+  <img src="/pets/ousado.webp" alt="" width="28" height="28" style="left:38%;width:28px;height:28px;animation-duration:12s;animation-delay:-6s;--rain-opacity:.4;--rain-sway:9px;--rain-top:4%">
+  <img src="/pets/astuto.webp" alt="" width="38" height="38" style="left:55%;width:38px;height:38px;animation-duration:16s;animation-delay:-12s;--rain-opacity:.32;--rain-sway:16px;--rain-top:55%">
+  <img src="/pets/carismatico.webp" alt="" width="24" height="24" style="left:26%;width:24px;height:24px;animation-duration:9.5s;animation-delay:-3s;--rain-opacity:.38;--rain-sway:8px;--rain-top:66%">
+  <img src="/pets/apaixonado.webp" alt="" width="38" height="38" style="left:72%;width:38px;height:38px;animation-duration:12.5s;animation-delay:-10s;--rain-opacity:.42;--rain-sway:12px;--rain-top:74%">
+  <img src="/pets/energetico.webp" alt="" width="34" height="34" style="left:8%;width:34px;height:34px;animation-duration:14.5s;animation-delay:-8s;--rain-opacity:.38;--rain-sway:11px;--rain-top:82%">
+  <img src="/pets/misterioso.webp" alt="" width="24" height="24" style="left:46%;width:24px;height:24px;animation-duration:10.5s;animation-delay:-5s;--rain-opacity:.36;--rain-sway:8px;--rain-top:88%">
+  <img src="/pets/ousado.webp" alt="" width="28" height="28" style="left:94%;width:28px;height:28px;animation-duration:11.5s;animation-delay:-2.5s;--rain-opacity:.4;--rain-sway:9px;--rain-top:64%">
+</div>
+<main>
+  <header class="hero">
+    <div class="pet-wrap"><img class="pet" src="/pet-oficial-transparente.webp" alt="Pet oficial do Fallou" width="267" height="242"></div>
+    <h1>Fallou Chat Voice</h1>
+    <p class="sub">Salas de voz ao vivo</p>
+    <div class="badges">
+      <span class="badge">Versão de teste <strong>0.1.3</strong></span>
+      <span class="badge"><strong>Android 7</strong> ou superior</span>
+      <span class="badge">Cerca de <strong>0,9 MB</strong></span>
+      <span class="badge"><strong>18+</strong> · fase de teste</span>
+    </div>
+    <a class="download" href="/downloads/Fallou.apk" download="Fallou.apk">Baixar Fallou.apk</a>
+    <p class="note">Download direto do site oficial do Fallou. Se o Android pedir, permita instalar deste navegador só para concluir a instalação.</p>
+  </header>
+
+  <section aria-labelledby="room-title">
+    <h2 id="room-title">Assim é uma sala de voz</h2>
+    <p class="lead">Sente numa cadeira, fale com a galera e veja quem está falando pelo anel aceso.</p>
+    <div class="room-preview" role="img" aria-label="Prévia ilustrada de uma sala de voz do Fallou com dono, cadeiras ocupadas pelos pets oficiais, uma cadeira falando com anel animado, microfones mutados e cadeiras livres">
+      <div class="room-head"><strong>Sala de voz</strong><span class="room-tag">Prévia ilustrada</span></div>
+      <div class="owner">
+        <div class="seat-photo"><img src="/pets/misterioso.webp" alt="" loading="lazy"></div>
+        <span class="seat-name">Misterioso</span><span class="seat-role">Dono da sala</span>
+      </div>
+      <div class="chairs">
+        <div class="chair speaking"><div class="seat-photo"><img src="/pets/carismatico.webp" alt="" loading="lazy"></div><span class="seat-name">Carismático</span><span class="eq" aria-hidden="true"><i></i><i></i><i></i></span></div>
+        <div class="chair"><div class="seat-photo"><img src="/pets/astuto.webp" alt="" loading="lazy"><span class="mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg></span></div><span class="seat-name">Astuto</span><span class="seat-role">Mutado</span></div>
+        <div class="chair"><div class="seat-photo"><img src="/pets/apaixonado.webp" alt="" loading="lazy"><span class="mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg></span></div><span class="seat-name">Apaixonado</span><span class="seat-role">Mutado</span></div>
+        <div class="chair"><div class="seat-photo"><img src="/pets/energetico.webp" alt="" loading="lazy"><span class="mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg></span></div><span class="seat-name">Energético</span><span class="seat-role">Mutado</span></div>
+        <div class="chair"><div class="seat-photo"><img src="/pets/ousado.webp" alt="" loading="lazy"><span class="mic-badge" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3Z"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 4l16 16"/></svg></span></div><span class="seat-name">Ousado</span><span class="seat-role">Mutado</span></div>
+        <div class="chair empty"><div class="seat-photo"></div><span class="seat-name">Cadeira livre</span></div>
+        <div class="chair empty"><div class="seat-photo"></div><span class="seat-name">Cadeira livre</span></div>
+        <div class="chair empty"><div class="seat-photo"></div><span class="seat-name">Cadeira livre</span></div>
+      </div>
+      <p class="room-note">Ilustração com os pets oficiais, sem usuários reais. No app, a foto de cada pessoa preenche a cadeira.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="pets-title">
+    <h2 id="pets-title">Conheça seu pet</h2>
+    <p class="lead">No cadastro, o teste do pet revela qual dos seis oficiais combina com você.</p>
+    <div class="pets">
+      <div class="pet-card"><img src="/frames/constelacao-astuto-pintada.webp" alt="Pet Astuto em moldura Constelação" loading="lazy"><span>Astuto</span></div>
+      <div class="pet-card"><img src="/frames/constelacao-carismatico-pintada.webp" alt="Pet Carismático em moldura Constelação" loading="lazy"><span>Carismático</span></div>
+      <div class="pet-card"><img src="/frames/constelacao-apaixonado-pintada.webp" alt="Pet Apaixonado em moldura Constelação" loading="lazy"><span>Apaixonado</span></div>
+      <div class="pet-card"><img src="/frames/constelacao-energetico-pintada.webp" alt="Pet Energético em moldura Constelação" loading="lazy"><span>Energético</span></div>
+      <div class="pet-card"><img src="/frames/constelacao-misterioso-pintada.webp" alt="Pet Misterioso em moldura Constelação" loading="lazy"><span>Misterioso</span></div>
+      <div class="pet-card"><img src="/frames/constelacao-ousado-pintada.webp" alt="Pet Ousado em moldura Constelação" loading="lazy"><span>Ousado</span></div>
+    </div>
+  </section>
+
+  <section aria-labelledby="about-title">
+    <h2 id="about-title">O que é o Fallou</h2>
+    <p class="lead">Um app de conversa por voz feito para chegar, sentar numa cadeira e falar com gente de verdade.</p>
+    <div class="features">
+      <article class="feature"><h3>Salas de voz e cadeiras</h3><p>Entre como ouvinte, suba numa cadeira e fale quando quiser. Você controla seu microfone.</p></article>
+      <article class="feature"><h3>Cinema com YouTube</h3><p>Assista junto na sala, com o dono controlando play, pausa e avanço para todo mundo.</p></article>
+      <article class="feature"><h3>Jogos na sala</h3><p>Ludo e Dominó em janela sobre a sala, sem parar a conversa por voz.</p></article>
+      <article class="feature"><h3>Presentes e Momentos</h3><p>Presentes animados voando na sala e Momentos só com foto para mostrar seu dia.</p></article>
+    </div>
+  </section>
+
+  <section aria-labelledby="install-title">
+    <h2 id="install-title">Como instalar</h2>
+    <p class="lead">Três passos, direto no seu Android.</p>
+    <div class="steps">
+      <div class="step"><span class="num">1</span><div><h3>Baixe o Fallou.apk</h3><p>Toque no botão de download desta página e aguarde terminar.</p></div></div>
+      <div class="step"><span class="num">2</span><div><h3>Permita a instalação</h3><p>Abra o arquivo baixado. Se o Android pedir, permita instalar deste navegador.</p></div></div>
+      <div class="step"><span class="num">3</span><div><h3>Abra e entre</h3><p>Instale, abra o Fallou, faça seu cadastro 18+ e descubra seu pet.</p></div></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="warning"><strong>Fase de teste:</strong> o Fallou ainda está sendo testado e melhorado. Por enquanto é só voz: não há câmera nem vídeo ao vivo no app. Encontrou um problema? Conte para a equipe pelo suporte dentro do Fallou.</div>
+  </section>
+
+  <footer>Fallou Chat Voice · versão de teste 0.1.3 para Android<br>Só para maiores de 18 anos.</footer>
+</main>
+</body>
+</html>
