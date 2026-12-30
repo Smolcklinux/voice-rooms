@@ -6698,7 +6698,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           Presente todos h-12 na mesma linha de centro óptico;
           mic 60px elevado (base quase alinhada, topo escapando
           da barra) com a legenda em pílula absoluta sobreposta,
-          sem empurrar o botão; presente dourado gift-send-gold. */}
+          sem empurrar o botão; ícones Gemini em 80% (presente roxo), campo Conversar sem ícone. */}
       <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-6 [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_nav]:pointer-events-auto">
         <div className="mx-auto max-w-3xl px-3">
           {showActivityDrawer && (
@@ -6742,18 +6742,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           )}
           <div className="flex items-center gap-2 rounded-[36px] bg-black/60 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] ring-1 ring-paper/15 backdrop-blur-xl" data-testid="room-bottom-bar">
             <div className="flex h-12 min-w-0 flex-1 items-center gap-1 rounded-full bg-white/10 px-3 ring-1 ring-paper/10">
-              <Icon name="chat" size={18} className="shrink-0 text-faint" />
               <input value={chatText} onChange={(e) => setChatText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendChat(); }} placeholder="Conversar…" maxLength={200} className="h-full min-w-0 flex-1 bg-transparent px-1 text-[15px] text-paper outline-none placeholder:text-faint/70" aria-label="Conversar — escrever no chat da sala" />
               {chatText.trim() && (
                 <button onClick={sendChat} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-voicecyan active:scale-90" aria-label="Enviar mensagem"><Icon name="send" size={18} /></button>
               )}
             </div>
-            <button onClick={() => setShowActivityDrawer((v) => !v)} data-testid="room-activity-drawer-btn" aria-expanded={showActivityDrawer} aria-haspopup="dialog" className="relative flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-full bg-white/10 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Atividades da sala: Jogos, Cinema e PK">
-              <span aria-hidden="true" className="flex translate-y-[1px] flex-col items-center gap-[3px]">
-                <span className="grid grid-cols-2 gap-[3px]">
-                  <span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" /><span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" />
-                  <span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" /><span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" />
-                </span>
+            <button onClick={() => setShowActivityDrawer((v) => !v)} data-testid="room-activity-drawer-btn" aria-expanded={showActivityDrawer} aria-haspopup="dialog" className="relative flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-full text-paper active:scale-95" aria-label="Atividades da sala: Jogos, Cinema e PK">
+              <span aria-hidden="true" className="flex translate-y-[1px] flex-col items-center gap-[1px]">
+                <img src="/icons-barra/atividades.webp" alt="" draggable={false} className="h-8 w-8 opacity-80" />
                 <span className="text-[9px] font-semibold leading-[10px]">Atividades</span>
               </span>
               {(cinemaMode || (pk && !pk.finished) || dominoLive || (ludo && !ludo.finished && ludo.winner === null)) && (
@@ -6762,21 +6758,21 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             </button>
             <div className="relative h-12 w-[60px] shrink-0">
               {onStage ? (
-                <button onClick={handleMicButton} data-testid="room-mic-main" className={`absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full border-2 bg-[#062a33] shadow-[0_0_26px_rgba(6,182,212,0.65)] active:scale-95 ${micOn ? 'border-voicecyan text-voicecyan' : 'border-red-400 text-red-400 shadow-[0_0_22px_rgba(248,113,113,0.5)]'}`} aria-label={micOn ? 'Falando — tocar para mutar' : 'Mutado — toque para falar'} aria-pressed={micOn}>
-                  <Icon name={micOn ? 'mic' : 'micOff'} size={28} />
+                <button onClick={handleMicButton} data-testid="room-mic-main" className={`absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full shadow-[0_0_26px_rgba(6,182,212,0.45)] active:scale-95 ${micOn ? '' : 'ring-2 ring-red-400 shadow-[0_0_22px_rgba(248,113,113,0.5)]'}`} aria-label={micOn ? 'Falando — tocar para mutar' : 'Mutado — toque para falar'} aria-pressed={micOn}>
+                  <img src="/icons-barra/microfone.webp" alt="" draggable={false} className={`h-[60px] w-[60px] opacity-80 ${micOn ? '' : 'grayscale'}`} />
                 </button>
               ) : (
-                <button onClick={goUpFirstFree} data-testid="room-go-up" className="absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full border-2 border-voicecyan bg-[#062a33] text-voicecyan shadow-[0_0_26px_rgba(6,182,212,0.65)] active:scale-95" aria-label="Subir no palco para falar">
-                  <Icon name="mic" size={28} />
+                <button onClick={goUpFirstFree} data-testid="room-go-up" className="absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full shadow-[0_0_26px_rgba(6,182,212,0.45)] active:scale-95" aria-label="Subir no palco para falar">
+                  <img src="/icons-barra/microfone.webp" alt="" draggable={false} className="h-[60px] w-[60px] opacity-80" />
                 </button>
               )}
               <span data-testid="room-mic-legend" aria-hidden="true" className={`pointer-events-none absolute left-1/2 top-[40px] z-10 -translate-x-1/2 rounded-full bg-[#062a33] px-1.5 py-[3px] text-[9px] font-bold leading-none ring-1 ${onStage && !micOn ? 'text-red-400 ring-red-400/50' : 'text-voicecyan ring-voicecyan/40'}`}>{onStage ? (micOn ? 'Falando' : 'Mutado') : 'Subir'}</span>
             </div>
-            <button onClick={() => setShowEmojiSheet((v) => !v)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/10 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Emoji" aria-expanded={showEmojiSheet} aria-haspopup="dialog">
-              <Icon name="smile" size={24} />
+            <button onClick={() => setShowEmojiSheet((v) => !v)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:scale-95" aria-label="Emoji" aria-expanded={showEmojiSheet} aria-haspopup="dialog">
+              <img src="/icons-barra/emoji.webp" alt="" draggable={false} className="h-12 w-12 opacity-80" />
             </button>
-            <button onClick={() => setShowGiftShop(true)} className="gift-send-gold flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-95" aria-label="Presente — caixa de presentes">
-              <Icon name="gift" size={24} />
+            <button onClick={() => setShowGiftShop(true)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:scale-95" aria-label="Presente — caixa de presentes">
+              <img src="/icons-barra/presente.webp" alt="" draggable={false} className="h-12 w-12 opacity-80" />
             </button>
           </div>
         </div>

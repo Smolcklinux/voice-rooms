@@ -90,7 +90,7 @@ assert.match(room, /ring-amber-400\/70/, 'membros dourado');
    Correção 30/12 (ref. 98142): Conversar/Atividades/Emoji/
    Presente h-12 na mesma linha de centro, mic 60px elevado
    com legenda em pílula absoluta (não empurra o botão),
-   Atividades ícone+rótulo centrados, presente gift-send-gold. */
+   Atividades ícone+rótulo centrados, presente roxo Gemini 80%. */
 const drawer = room.slice(room.indexOf('room-activity-drawer'), room.indexOf('room-bottom-bar'));
 for (const label of ['Jogos', 'Cinema', 'DM', 'PK']) {
   assert.ok(drawer.includes(label), `gaveta ${label}`);
@@ -102,20 +102,23 @@ const bottom = room.slice(room.indexOf('room-bottom-bar') - 220, room.indexOf('m
 assert.match(bottom, /placeholder="Conversar…"/, 'Conversar… separado');
 assert.match(bottom, /backdrop-blur-xl/, 'blur flutuante');
 assert.match(bottom, /p-3/, 'padding interno 12px');
-assert.match(bottom, /border-voicecyan bg-\[#062a33\][\s\S]{0,200}shadow-\[0_0_26px_rgba\(6,182,212/, 'mic anel ciano elevado sobre fundo escuro (referencia)');
+assert.match(bottom, /shadow-\[0_0_26px_rgba\(6,182,212,0\.45\)\][\s\S]{0,200}icons-barra\/microfone\.webp/, 'mic Gemini elevado com sombra ciano suave');
 assert.match(bottom, /room-activity-drawer-btn[\s\S]{0,500}Atividades/, 'Atividades rotulado na barra principal');
 assert.ok(bottom.indexOf('placeholder="Conversar…"') < bottom.indexOf('room-activity-drawer-btn'), 'ordem da referencia: Conversar, Atividades, mic, emoji, presente');
 assert.match(bottom, /room-mic-legend[\s\S]{0,300}onStage \? \(micOn \? 'Falando' : 'Mutado'\) : 'Subir'/, 'legenda dinâmica Subir/Mutado/Falando');
 assert.ok(!bottom.includes('>Emoji<') && !bottom.includes('>Presente<'), 'emoji/presente só ícone');
-assert.match(bottom, /gift-send-gold flex h-12 w-12[\s\S]{0,120}ring-solargoldsoft\/70/, 'presente dourado antigo h-12 (gift-send-gold + ring solargoldsoft)');
-assert.ok(!bottom.includes('#9D6CFF'), 'sem presente roxo na barra');
+assert.match(bottom, /icons-barra\/presente\.webp[\s\S]{0,80}opacity-80/, 'presente roxo Gemini 80%');
+assert.match(bottom, /icons-barra\/microfone\.webp[\s\S]{0,80}opacity-80/, 'mic Gemini 80%');
+assert.doesNotMatch(bottom.slice(bottom.indexOf('placeholder="Conversar…"')-200,bottom.indexOf('placeholder="Conversar…"')), /Icon name="chat"/, 'campo Conversar sem icone');
+assert.match(bottom, /icons-barra\/emoji\.webp[\s\S]{0,80}opacity-80/, 'emoji Gemini 80%');
+assert.match(bottom, /icons-barra\/atividades\.webp[\s\S]{0,80}opacity-80/, 'atividades Gemini 80%');
 assert.match(bottom, /flex h-12 min-w-0 flex-1 items-center/, 'Conversar h-12');
 assert.match(bottom, /relative flex h-12 w-14 shrink-0 flex-col items-center justify-center/, 'Atividades h-12 centrada');
-assert.match(bottom, /translate-y-\[1px\] flex-col items-center gap-\[3px\]/, 'Atividades ícone+rótulo centrados opticamente');
+assert.match(bottom, /translate-y-\[1px\] flex-col items-center gap-\[1px\]/, 'Atividades ícone+rótulo centrados opticamente');
 assert.match(bottom, /relative h-12 w-\[60px\] shrink-0/, 'slot do mic h-12 (não empurra a barra)');
 assert.match(bottom, /absolute left-0 top-0 flex h-\[60px\] w-\[60px\] -translate-y-\[14px\]/, 'mic 60px elevado limpo');
 assert.match(bottom, /room-mic-legend[\s\S]{0,120}absolute left-1\/2 top-\[40px\]/, 'legenda pílula absoluta sobreposta');
-assert.match(bottom, /flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white\/10/, 'Emoji h-12 na mesma linha');
+assert.match(bottom, /flex h-12 w-12 shrink-0 items-center justify-center rounded-full active:scale-95/, 'Emoji/presente h-12 na mesma linha');
 
 /* nada some: sair no menu, baú no menu, calor/nível no rank do menu */
 assert.match(room, /room-kebab-leave/, 'sair continua no menu de pontinhos');
