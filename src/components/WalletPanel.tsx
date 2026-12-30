@@ -36,6 +36,7 @@ import {
   type MigrationNotice,
 } from '../lib/walletServer';
 import { performCheckin } from '../lib/checkinAction';
+import { PANEL_REWARD_EVENT, displayLedgerLabel } from '../lib/panelReward';
 
 type Currency = 'crystals' | 'gold';
 
@@ -159,6 +160,30 @@ export default function WalletPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.uid]);
 
+
+  // Carteira aberta relê quando uma recompensa do painel cai (evento
+  // do App após detectar no extrato e sincronizar o saldo) e ao
+  // voltar o foco/visibilidade — antes só relia após ação própria
+  // ou reabertura, e a recompensa "não aparecia" com ela aberta.
+  const refreshStatementRef = useRef(refreshStatement);
+  refreshStatementRef.current = refreshStatement;
+  useEffect(() => {
+    const refresh = () => {
+      setWallet(loadWallet());
+      void refreshStatementRef.current();
+    };
+    const onVisible = () => {
+      if (!document.hidden) refresh();
+    };
+    window.addEventListener(PANEL_REWARD_EVENT, refresh);
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      window.removeEventListener(PANEL_REWARD_EVENT, refresh);
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 
   const update = (w: WalletState) => {
     setWallet(w);
@@ -530,7 +555,7 @@ export default function WalletPanel({
               {ledger.slice(0, 30).map((e) => (
                 <p key={e.id} className="flex items-center justify-between gap-3 text-sm">
                   <span className="min-w-0">
-                    <span className="block truncate text-paper">{e.label}</span>
+                    <span className="block truncate text-paper">{displayLedgerLabel(e.label)}</span>
                     <span className="block text-xs text-faint/60">
                       {new Date(e.at).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}
                       {e.localOnly ? ' • neste aparelho' : ''}

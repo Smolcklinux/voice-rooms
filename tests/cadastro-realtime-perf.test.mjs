@@ -43,11 +43,14 @@ assert.match(app, /getBanStatusResult\(profile\.uid\)/);
 // Polling curto de reserva (15 s), não mais 60 s.
 assert.match(app, /\}, 15_000\);/);
 assert.doesNotMatch(app, /kick em até ~1 minuto/);
-// Celebração ao receber cristais do painel e do convite.
-assert.match(app, /received\.crystals > 0/);
+// Celebração ao receber cristais do painel e do convite. Fase A
+// (30/12): painel celebra pela detecção no extrato (celebrate),
+// não só pelo resgate de pendentes — conta migrada já creditou.
+assert.match(app, /detectNewPanelRewards\(/);
+assert.match(app, /if \(celebrate > 0\)/);
 assert.match(app, /makeCelebration\(\s*'crystal'/);
 assert.match(admin, /crystals \+= credited/); // só o que entrou de verdade (teto da carteira)
-assert.match(admin, /return \{ labels: received, crystals \}/);
+assert.match(admin, /return \{ labels: received, crystals, serverCrystals, localCrystals \}/);
 // 050 histórica (publication) + rollback, sem replica identity
 // full; a parte profiles dela é superada pela 087 acima, e
 // admin_grants continua na publication.

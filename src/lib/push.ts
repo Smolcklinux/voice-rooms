@@ -38,7 +38,7 @@ import {
 
 export type { PushChannel, PushRegistration };
 
-export type PushType = 'follow' | 'gift' | 'invite' | 'message';
+export type PushType = 'follow' | 'gift' | 'invite' | 'message' | 'reward';
 
 export interface NotifPrefs {
   /** Chave mestra — sem ela, nenhuma notificação é entregue. */
@@ -51,6 +51,8 @@ export interface NotifPrefs {
   invite: boolean;
   /** Nova mensagem direta. */
   message: boolean;
+  /** Recompensa de cristais do Fallou Oficial (painel, só UID 1). */
+  reward: boolean;
 }
 
 export const NOTIF_TYPES: { id: PushType; label: string; desc: string }[] = [
@@ -58,6 +60,7 @@ export const NOTIF_TYPES: { id: PushType; label: string; desc: string }[] = [
   { id: 'gift', label: 'Presentes recebidos', desc: 'Quando alguém te enviar um presente numa sala.' },
   { id: 'invite', label: 'Convites de sala', desc: 'Quando alguém entrar na sua sala.' },
   { id: 'message', label: 'Mensagens', desc: 'Quando alguém te mandar uma mensagem direta.' },
+  { id: 'reward', label: 'Recompensas', desc: 'Quando o Fallou Oficial te enviar cristais de recompensa.' },
 ];
 
 const DEFAULT_PREFS: NotifPrefs = {
@@ -66,6 +69,7 @@ const DEFAULT_PREFS: NotifPrefs = {
   gift: true,
   invite: true,
   message: true,
+  reward: true,
 };
 
 export function loadNotifPrefs(): NotifPrefs {
@@ -208,7 +212,7 @@ function subToPlain(sub: PushSubscription): PlainSub | null {
 }
 
 function pickTypes(prefs: NotifPrefs): Record<PushType, boolean> {
-  return { follow: prefs.follow, gift: prefs.gift, invite: prefs.invite, message: prefs.message };
+  return { follow: prefs.follow, gift: prefs.gift, invite: prefs.invite, message: prefs.message, reward: prefs.reward };
 }
 
 /** Tipos + canal: types é jsonb, então o canal viaja sem migração. */
@@ -421,6 +425,8 @@ export interface PushEventData {
   giftName?: string;
   count?: number;
   variant?: 'invited' | 'entered';
+  /** Entrega do painel (admin_grants) que prova a recompensa. */
+  grantId?: string;
 }
 
 /**
@@ -474,7 +480,7 @@ export async function notifyUser(
       const db = await import('./db').catch(() => null);
       if (db && (await db.isBlockedByCloud(targetUid, myUid).catch(() => null)) === true) return;
     }
-    const throttleKey = `${type}:${event.variant ?? ''}:${myUid ?? ''}->${targetUid}:${event.roomCode ?? ''}`;
+    const throttleKey = `${type}:${event.variant ?? ''}:${myUid ?? ''}->${targetUid}:${event.roomCode ?? ''}:${event.grantId ?? ''}`;
     if (pushThrottled(throttleKey)) return;
     // Contrato do servidor (api/push): accessToken da sessão + type +
     // targetUid; título/corpo/url/pet/tag/botões nascem lá, de fato
@@ -493,6 +499,7 @@ export async function notifyUser(
         type: serverType,
         targetUid: Number(targetUid),
         ...(event.roomCode ? { roomCode: event.roomCode } : {}),
+        ...(event.grantId ? { grantId: event.grantId } : {}),
       }),
     }).catch(() => undefined);
   } catch {

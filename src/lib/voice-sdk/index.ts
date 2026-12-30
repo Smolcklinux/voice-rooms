@@ -1277,14 +1277,22 @@ class FallouVoiceSdk implements VoiceSdk {
     // para todo mundo. Descida/remoção de verdade despublica o mic,
     // aí sim a plateia vale. Sem cadeira do motor livre, ganha a
     // primeira livre destrancada só para exibição.
+    const claimedVisual = new Set<number>();
     for (const copy of peers) {
-      if (!this.seats.hasSeatEntry(copy.meta.uid)) continue;
-      if (this.seats.seatFor(copy.meta.uid) !== null) continue;
+      // Sem entrada = null (30/12): quem está no palco sem cadeira
+      // conhecida ganha a primeira livre visível, nunca a faixa
+      // "Também no palco" com cadeiras vazias.
+      if (this.seats.hasSeatEntry(copy.meta.uid) && this.seats.seatFor(copy.meta.uid) !== null) continue;
       if (!copy.meta.onStage) {
         copy.meta.seat = 100;
         continue;
       }
-      if (!(isStageSeat(copy.meta.seat) && !taken.has(copy.meta.seat))) {
+      const seatUsable = isStageSeat(copy.meta.seat) && copy.meta.seat <= this.maxSeat
+        && !claimedVisual.has(copy.meta.seat)
+        && (!taken.has(copy.meta.seat)
+          || (!this.seats.hasSeatEntry(copy.meta.uid) && copy.meta.seat !== 100))
+        && (copy.meta.seat !== 0 || copy.meta.uid === (this.opts.hostUid ?? this.learnedHostUid));
+      if (!seatUsable) {
         const isRoomOwner = copy.meta.uid === (this.opts.hostUid ?? this.learnedHostUid);
         const free = isRoomOwner && !taken.has(0)
           ? 0
@@ -1294,7 +1302,7 @@ class FallouVoiceSdk implements VoiceSdk {
         // Palco cheio no papel: mantém o assento do motor (corrida
         // de cadeira resolve e move o perdedor) em vez de plateia.
       }
-      if (isStageSeat(copy.meta.seat)) taken.add(copy.meta.seat);
+      if (isStageSeat(copy.meta.seat)) { taken.add(copy.meta.seat); claimedVisual.add(copy.meta.seat); }
     }
     // Renumera a plateia (8+) e ordena por assento.
     let audienceSeat = 100;

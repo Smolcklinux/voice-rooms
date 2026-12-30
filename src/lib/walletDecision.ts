@@ -52,13 +52,27 @@ export type RpcErrorKind = 'missing' | 'insufficient' | 'definitive' | 'failed';
 /** Classifica o erro da RPC: sem a 054 = fallback local honesto;
  * saldo insuficiente e recusa de regra = definitivo (não repetir com
  * a mesma chave); rede/timeout = incerto (manter a chave pendente). */
-export function classifyWalletError(message: string): RpcErrorKind {
+export function classifyWalletError(message: string, code?: string): RpcErrorKind {
   if (/does not exist|schema cache|could not find|404/i.test(message)) return 'missing';
   if (/saldo insuficiente/i.test(message)) return 'insufficient';
-  if (/exclusivo|catálogo|inválid|sessão verificada|reutilizada|sem posse|sem prova|já expirou|todas as partes|limite de troca|espera anti-spam|reserva do megafone|quem mandou|só quem mandou|ainda está valendo|permanente não|compre na loja/i.test(message)) {
+  if (/exclusivo|catálogo|inválid|sessão verificada|reutilizada|sem posse|sem prova|já expirou|todas as partes|limite de troca|espera anti-spam|reserva do megafone|quem mandou|só quem mandou|ainda está valendo|permanente não|compre na loja|não está nesta sala|entre na sala|precisa estar na sala|precisa de uma sala|carteira não encontrada|row-level security|permission denied/i.test(message)) {
+    return 'definitive';
+  }
+  // Erro respondido pelo servidor com SQLSTATE = transação revertida,
+  // nada debitou (teste real 30/12: recusa de presença caía em incerto
+  // e travava todo presente). Incerto só sem resposta (rede/timeout,
+  // classe 08) ou cancelamento por timeout (57014).
+  if (code && /^[0-9A-Z]{5}$/.test(code) && !code.startsWith('08') && code !== '57014') {
     return 'definitive';
   }
   return 'failed';
+}
+
+/** Recusa de presença na sala (remetente/destinatário sem linha fresca
+ * em room_members): transação revertida, nada debitou — quem chama pode
+ * renovar a presença e repetir UMA vez com a MESMA chave idempotente. */
+export function isGiftPresenceRefusal(message: string): boolean {
+  return /não está nesta sala|entre na sala|precisa estar na sala|precisa de uma sala|presença.*(sala|expir|velha)|sala.*presença/i.test(message);
 }
 
 export interface GiftProof {

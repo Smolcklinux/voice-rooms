@@ -4,6 +4,7 @@ import type { PeerState } from '../lib/voice';
 import { AvatarBadge, Icon, type IconName } from './icons';
 import { AdminBadges } from './AdminBadge';
 import { isAppOwner, OWNER_IMMUNITY_NOTICE } from '../lib/staff';
+import { seatDisplayNumber } from '../lib/roomFinal';
 
 /**
  * Folha de ações da cadeira — abre ao tocar numa cadeira (como o print do
@@ -106,7 +107,7 @@ export default function SeatSheet(props: SeatSheetProps) {
   // "Convidar": o host escolhe quem da plateia convidar PARA ESTA cadeira.
   const [pickingInvite, setPickingInvite] = useState(false);
 
-  const title = peer ? peer.meta.name : seat === 0 ? 'Cadeira do dono' : `Assento Nº${seat}`;
+  const title = peer ? peer.meta.name : seat === 0 ? 'Cadeira do dono' : `Assento Nº${seatDisplayNumber(seat)}`;
   const subtitle = peer
     ? peer.meta.onStage
       ? 'No palco'
@@ -129,7 +130,7 @@ export default function SeatSheet(props: SeatSheetProps) {
           <div className="min-w-0 flex-1">
             <p className="truncate text-base font-semibold text-paper">{title}</p>
             <p className="text-xs text-faint/70">
-              {subtitle} • Cadeira Nº{seat}
+              {subtitle} • Cadeira Nº{seatDisplayNumber(seat)}
             </p>
           </div>
           <button
@@ -144,7 +145,7 @@ export default function SeatSheet(props: SeatSheetProps) {
         {pickingInvite ? (
           <div className="mt-5">
             <p className="text-sm font-medium text-paper">
-              Convidar alguém da plateia para a cadeira Nº{seat}
+              Convidar alguém da plateia para a cadeira Nº{seatDisplayNumber(seat)}
             </p>
             {audience.length === 0 ? (
               <p className="mt-3 text-sm leading-relaxed text-mist">

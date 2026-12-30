@@ -12,9 +12,9 @@ assert.match(sdk,/setStartMuted\?\.\(!ownerDirect && !wasSpeaking\)/,'SDK manda 
 assert.match(sdk,/this\.opts\.isHost/,'dono direto');
 assert.match(lk,/this\.forceMuted \|\| this\.startMuted \|\| this\.selfMuted/,'LiveKit nasce mutado');
 assert.ok(!voice.includes('class VoiceEngine') && !voice.includes("from 'peerjs'"),'sem motor PeerJS: nasce-mutado vale no LiveKit, único motor');
-assert.match(room,/Mutado — toque para falar/,'botao grande');
-assert.match(room,/data-testid="room-go-up"[\s\S]{0,200}Subir/,'Subir plateia');
-for(const l of ['Conversar','Mudo','Presente','Emoji','Descer']) assert.ok(room.includes(`>${l}<`)||room.includes(`'${l}'`)||room.includes(l),l);
+assert.match(room,/Mutado — toque para falar/,'mic V3 legenda Mutado, aria-label mutado');
+assert.match(room,/data-testid="room-go-up"[\s\S]{0,300}aria-label="Subir no palco para falar"/,'Subir só no mic da barra principal V3');
+for(const l of ['Conversar','Mutado','Presente','Emoji','Descer']) assert.ok(room.includes(`>${l}<`)||room.includes(`'${l}'`)||room.includes(l),l);
 assert.match(seat,/Expulsar da sala/,'expulsar na folha');
 assert.match(room,/onKick=\{\(peer\) => \{ void kickFromRoom/,'expulsar ligado sem banir');
 assert.doesNotMatch(room,/Roda da Sorte|spinWheel|label: 'Roleta'/,'roleta morta fora');

@@ -18,9 +18,12 @@ import {
 //   UID 1 é imune: bloqueio nunca barra push do UID 1.
 // - Evento só nasce de fato gravado recente: follow existente, DM
 //   recente ator→alvo, presente recente em gifts_log, convite de
-//   sala pendente/recente, ou presença recente do alvo na sala do
-//   ator (entrada). Nome da sala/presente derivados do banco; sala
-//   privada/com senha não vira anúncio clicável com código.
+//   sala pendente/recente, presença recente do alvo na sala do
+//   ator (entrada), ou entrega de cristais recente em admin_grants
+//   (recompensa — ator SÓ o UID 1, valor lido do banco, nunca do
+//   cliente; dedupe por reward:<id da entrega>). Nome da
+//   sala/presente derivados do banco; sala privada/com senha não
+//   vira anúncio clicável com código.
 // - Mesmo fato NÃO repete (B7): o fato é reclamado em
 //   push_deliveries (migração 066) antes de enviar; chamada
 //   repetida dentro da janela de prova devolve duplicate/sent:0.
@@ -38,7 +41,7 @@ import {
 
 let vapidReady = false;
 
-type PushType = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry';
+type PushType = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry' | 'reward';
 
 function setupVapid(): boolean {
   if (vapidReady) return true;
@@ -60,6 +63,7 @@ interface PushBody {
   type?: unknown;
   roomCode?: unknown;
   giftLogId?: unknown;
+  grantId?: unknown;
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
@@ -77,7 +81,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const body = (req.body ?? {}) as PushBody;
   const type = typeof body.type === 'string' ? (body.type as PushType) : null;
   const targetUid = Number(body.targetUid);
-  if (!type || !['follow', 'gift', 'invite', 'message', 'room-entry'].includes(type) ||
+  if (!type || !['follow', 'gift', 'invite', 'message', 'room-entry', 'reward'].includes(type) ||
       !Number.isInteger(targetUid) || targetUid <= 0) {
     res.status(400).json({ ok: false, code: 'push_invalid', error: 'Pedido de push inválido.' });
     return;
@@ -197,6 +201,35 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
       );
     } else {
       url = '/';
+    }
+  } else if (type === 'reward') {
+    // Recompensa do painel: distribuir diamantes é só do UID 1, e o
+    // push segue a mesma trava. Fato = entrega recente de cristais
+    // em admin_grants para o alvo, criada pelo UID 1; valor e texto
+    // nascem do banco (cliente só aponta a entrega, se apontar).
+    if (actor.uid === 1) {
+      let query = admin.from('admin_grants')
+        .select('id,amount,created_at')
+        .eq('to_uid', targetUid).eq('kind', 'crystals')
+        .eq('created_by', 1)
+        .gt('created_at', since)
+        .order('created_at', { ascending: false }).limit(1);
+      if (typeof body.grantId === 'string' &&
+          /^[0-9a-fA-F-]{36}$/.test(body.grantId)) {
+        query = query.eq('id', body.grantId);
+      }
+      const { data } = await query;
+      const grant = Array.isArray(data) && data.length > 0
+        ? (data as { id: string; amount?: unknown }[])[0]
+        : null;
+      const amount = grant ? Number(grant.amount) : NaN;
+      if (grant && Number.isInteger(amount) && amount >= 1 && amount <= 10_000_000) {
+        proven = true;
+        factKey = `reward:${grant.id}`;
+        title = 'Recompensa recebida';
+        text = `+${amount.toLocaleString('pt-BR')} cristais de recompensa do Fallou Oficial.`;
+        url = '/?carteira=1';
+      }
     }
   } else if (type === 'room-entry') {
     // Quem chama de verdade é quem ENTROU, avisando o dono
@@ -345,7 +378,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     title,
     body: text,
     url,
-    tag: `fallou-${type}-${type === 'room-entry' ? (enteredUid ?? targetUid) : actor.uid}`,
+    tag: type === 'reward' && factKey
+      ? `fallou-${factKey}`
+      : `fallou-${type}-${type === 'room-entry' ? (enteredUid ?? targetUid) : actor.uid}`,
   }));
   let sent = 0;
   for (const sub of subs) {

@@ -79,8 +79,9 @@ assert.match(room, /const closeEmojiSheetForPick = \(\): boolean => \{\s*setShow
 for (const handler of ['sendSheetReaction', 'sendAnimatedReaction', 'sendPetGifReaction', 'sendPetReaction']) {
   assert.match(room, new RegExp(`const ${handler}[\\s\\S]{0,120}closeEmojiSheetForPick\\(\\)`), handler);
 }
-assert.equal([...room.matchAll(/setShowEmojiSheet\(\(v\) => !v\)/g)].length, 3, '3 botões alternam');
-assert.equal([...room.matchAll(/aria-expanded=\{showEmojiSheet\}/g)].length, 2);
+// Final 96/100: um botão Emoji unificado (palco e plateia) + Dominó.
+assert.equal([...room.matchAll(/setShowEmojiSheet\(\(v\) => !v\)/g)].length, 2, 'botão Emoji unificado + Dominó alternam');
+assert.equal([...room.matchAll(/aria-expanded=\{showEmojiSheet\}/g)].length, 1);
 assert.doesNotMatch(room, /setShowEmojiSheet\(true\)/);
 assert.match(room, /useBackClose\(showEmojiSheet/);
 assert.match(room, /<RoomEmojiSheet[\s\S]*open=\{showEmojiSheet\}/);

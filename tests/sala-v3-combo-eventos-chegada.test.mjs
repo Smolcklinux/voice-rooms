@@ -48,23 +48,24 @@ assert.match(room, /\} else if \(!comboTap && gift\.video\) \{\s*setFloatCombo\(
 
 // --- Barra debaixo normal durante o combo, sem botão vermelho ---
 // A barra não lê floatCombo: nada muda de lugar nem some no combo.
-const bottomStart = room.indexOf('barra de baixo — dois estados');
+const bottomStart = room.indexOf('Barra inferior Versão 3');
 assert.ok(bottomStart > 0, 'barra debaixo localizada');
 const bottom = room.slice(bottomStart, room.indexOf('modal recarga', bottomStart));
 assert.doesNotMatch(bottom, /floatCombo|comboNow/, 'barra debaixo não muda durante o combo');
 assert.doesNotMatch(bottom, /bg-red-/, 'sem botão vermelho na barra debaixo');
 
-// --- Fileira de eventos: Baú, PK, Cinema e Ludo ---
-const rowStart = room.indexOf('barra de eventos (sala V3)');
-assert.ok(rowStart > 0, 'fileira de eventos localizada');
-const row = room.slice(rowStart, room.indexOf('plateia estilo SoulChill', rowStart));
-for (const label of ['Baú', 'Desafio de presentes', 'Cinema', 'Ludo']) {
+// --- Fileira inferior final 96/100: Jogos·Cinema·DM·PK·Descer ---
+// (a antiga fileira de eventos saiu; Baú foi para o menu.)
+const rowStart = room.indexOf('room-activity-drawer');
+assert.ok(rowStart > 0, 'fileira de utilidades localizada');
+const row = room.slice(rowStart, room.indexOf('room-bottom-bar', rowStart));
+for (const label of ['Jogos', 'Cinema', 'DM', 'PK']) {
   assert.ok(row.includes(label), `fileira tem ${label}`);
 }
-assert.match(row, /onClick=\{toggleCinema\}/, 'Cinema da fileira liga na função existente');
+assert.match(row, /toggleCinema\(\)/, 'Cinema da gaveta liga na função existente');
 assert.match(row, /aria-pressed=\{cinemaMode\}/, 'Cinema mostra ligado/desligado');
-assert.match(row, /setShowGamesCard\(true\)/, 'Ludo da fileira abre o card de jogos existente');
-assert.match(row, /setShowGames\(true\)/, 'Ludo rolando abre a partida direto');
+assert.match(row, /setShowGamesCard\(true\)/, 'Jogos abre o card existente (Ludo/Dominó)');
+assert.match(room, /room-kebab-bau/, 'Baú continua acessível no menu');
 
 // --- toggleCinema: mesma regra de sempre, uma função só ---
 assert.match(room, /const toggleCinema = async \(\) => \{/, 'toggleCinema existe (porte 101: gate oficial async)');
@@ -82,7 +83,7 @@ assert.match(room, /animate-pulse rounded-full ring-2 ring-neonemerald/, 'anel v
 assert.match(room, /acabou de chegar — ver perfil/, 'aria-label anuncia quem chegou');
 
 // --- Base antiga mantida (não regredir) ---
-assert.match(room, /Plateia • \{audienceShown\.length\} ouvintes/, 'barrinha de visitantes embaixo mantida');
+assert.match(room, /room-audience-strip/, 'faixa de visitantes mantida (só fotinhas, final 96)');
 assert.match(room, /cinema-seat-photo/, 'Cinema com cadeiras próprias mantido');
 assert.doesNotMatch(room.slice(rowStart, rowStart + 4000), /[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u, 'fileira sem emoji');
 

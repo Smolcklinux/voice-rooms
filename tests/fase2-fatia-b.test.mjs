@@ -107,6 +107,18 @@ assert.equal(classifyWalletError('function public.wallet_get() does not exist'),
 assert.equal(classifyWalletError('Saldo insuficiente.'), 'insufficient');
 assert.equal(classifyWalletError('Presente exclusivo: libera na Aristocracia nível 3.'), 'definitive');
 assert.equal(classifyWalletError('TypeError: Failed to fetch'), 'failed', 'rede é incerto, nunca fallback local');
+// Teste real 30/12: recusa de presença não debitou; tratar como incerto
+// travava todo presente seguinte no aparelho.
+for (const msg of [
+  'Você não está nesta sala.',
+  'Entre na sala antes de enviar presente.',
+  'Destinatário precisa estar na sala agora.',
+  'Presente precisa de uma sala.',
+  'Carteira não encontrada.',
+]) assert.equal(classifyWalletError(msg), 'definitive', msg);
+assert.equal(classifyWalletError('qualquer recusa nova do servidor', '42501'), 'definitive', 'SQLSTATE = revertido');
+assert.equal(classifyWalletError('connection failure', '08006'), 'failed', 'classe 08 é incerto');
+assert.equal(classifyWalletError('canceling statement due to statement timeout', '57014'), 'failed', 'timeout é incerto');
 
 const proof = parseGiftProof(
   { total: 200, crystals: 800, lucky_paid: 40, lucky_pending: 0, lucky_milestone: 10, duplicate: false },

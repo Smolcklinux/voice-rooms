@@ -1016,7 +1016,7 @@ export class LiveKitEngine implements MediaEngine {
       avatarUrl: safeImageUrl(meta.avatarUrl),
       color: safeColor(meta.color),
       isHost: this.hostUid !== undefined ? uid === this.hostUid : p.identity === this.selfIdentity && this.isHost,
-      seat: assigned ?? 8,
+      seat: assigned ?? 100, // sem cadeira conhecida: plateia, nunca seat 8 inventado (30/12)
       onStage,
       micOn: micPub !== undefined && !micPub.isMuted,
       entryEffect:

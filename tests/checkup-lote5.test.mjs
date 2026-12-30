@@ -31,7 +31,7 @@ assert.match(room, /deadline = Date\.now\(\) \+ 30000/, 'megafone: prazo total')
 assert.match(room, /Não consegui enviar o megafone agora — nada foi debitado/, 'megafone: catch com aviso');
 assert.match(followers, /if \(roomDbId && !\(await db\.followRoomOnCloud/, 'seguir: nuvem confirma antes do espelho local');
 assert.match(db, /followRoomOnCloud\(roomId: string, uid: string\): Promise<boolean>/, 'seguir: nuvem responde sucesso/falha');
-assert.match(room, /Não consegui seguir esta sala agora/, 'seguir: falha avisa sem mudar a tela');
+assert.match(room, /Não consegui curtir esta sala agora/, 'seguir: falha avisa sem mudar a tela');
 assert.match(room, /disabled=\{followBusy\}/, 'seguir: toque duplo travado');
 
 /* 54 — cadeira só comemora depois do resultado */

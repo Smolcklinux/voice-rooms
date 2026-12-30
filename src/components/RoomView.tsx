@@ -112,6 +112,7 @@ import UserProfile from './UserProfile';
 import ReportSheet from './ReportSheet';
 import { KebabButton, KebabMenu } from './KebabMenu';
 import { roomKebabVisibility } from '../lib/kebabMenu';
+import { audienceStrip, memberFeeGate, roomHeartState, seatDisplayNumber } from '../lib/roomFinal';
 import RoomDomino from './RoomDomino';
 import RoomLudo, { LudoBolinha, LudoLobbyView, LUDO_BOTS, LUDO_TURN_SECONDS, LUDO_ABSENT_SKIP_SECONDS, newLudoState, ludoRollWithSource, ludoMove, ludoQuit, ludoSkipTurn, botToken, assumeLudo, bumpLudo, finishLudo, ludoSuccessor, sanitizeLudoState, validateTransition, type LudoState, type LudoPlayerInfo } from './RoomLudo';
 import { createLudoLobby, lobbyAccept, lobbyDecline, lobbyFillWithBots, lobbyInvite, lobbyLeave, lobbyPlayers, lobbySeatOf, lobbySit, lobbyStartCountdown, lobbySuccessor, lobbyUnwant, lobbyWant, sanitizeLudoLobby, type LudoLobbyState } from '../lib/ludoLobby';
@@ -660,6 +661,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   showDominoRef.current = showDomino;
   // Card de jogos da sala (botão Jogos da barra de baixo): lista os jogos.
   const [showGamesCard, setShowGamesCard] = useState(false);
+  const [showActivityDrawer, setShowActivityDrawer] = useState(false);
   // Kebab (3 pontinhos) no topo: menu único da sala — unifica a antiga
   // engrenagem e o Centro de Diversão (pedido de Gabriel, 2026-12-19).
   const [showKebabMenu, setShowKebabMenu] = useState(false);
@@ -667,10 +669,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [confirmMuteAll, setConfirmMuteAll] = useState(false);
   const [confirmBan, setConfirmBan] = useState<{ uid: string; name: string; peerId: string } | null>(null);
   const [showReportRoom, setShowReportRoom] = useState(false);
-  // Faixa de digitar do palco: abre pelo botão de chat da barra de ícones
-  // (na plateia o campo já está na barra). Fechar o teclado esconde a faixa.
-  const [showChatInput, setShowChatInput] = useState(false);
-  const chatBlurTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [funPanel, setFunPanel] = useState<'none' | 'shop' | 'accessories' | 'tasks'>('none');
   const [funShopTab, setFunShopTab] = useState('frame');
   // Configuração da sala (tema, papel de parede, boas-vindas) — só o dono edita.
@@ -708,9 +706,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   const [reactionCount, setReactionCount] = useState(0);
   // Presentes recebidos nesta sessão (para a "Riqueza por hora" do rank).
   const [giftLog, setGiftLog] = useState<{ toUid: string; toName: string; fromName?: string; price: number; at: number }[]>([]);
-  // Seguir a sala: o usuário vira membro da sala (migração 014).
+  // Curtir/seguir a sala (migração 014): é o coração do topo.
+  // Membresia paga é outra coisa e depende da taxa (não definida).
   const [following, setFollowing] = useState(() => isFollowingRoom(room.code, profile.uid));
   const [followBusy, setFollowBusy] = useState(false);
+  // Folha do "+ Membro": explica que a taxa ainda não foi definida
+  // (sem cobrança falsa — ver lib/roomFinal.ts).
+  const [showMemberFee, setShowMemberFee] = useState(false);
   const [members, setMembers] = useState<Contact[]>(() => loadRoomFollowersLocal(room.code));
   // Funções estilo SoulChill: administradores da sala, lista negra da sala
   // e saco da sorte (lucky bag) — via canal custom da sala.
@@ -2845,7 +2847,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           removeUid: occupant.meta.uid,
         }))) return;
         engineRef.current?.removeFromStage(occupant.meta.peerId);
-        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seat} foi trancada`, { kind: 'success' });
+        showToast(`${occupant.meta.name} foi para a plateia e a cadeira Nº${seatDisplayNumber(seat)} foi trancada`, { kind: 'success' });
         persistRoomSetting(db.roomSeatLockSet(room.code, seat, true), 'A tranca da cadeira');
         engineRef.current?.lockSeat(seat, true);
         if (!isOfficialRoomView || lockedKnownBefore) {
@@ -2868,7 +2870,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         seats: locked ? lockedSeats.filter((s) => s !== seat) : [...new Set([...lockedSeats, seat])],
       });
     }
-    showToast(locked ? `Cadeira Nº${seat} destrancada` : `Cadeira Nº${seat} trancada`, { kind: 'success' });
+    showToast(locked ? `Cadeira Nº${seatDisplayNumber(seat)} destrancada` : `Cadeira Nº${seatDisplayNumber(seat)} trancada`, { kind: 'success' });
   };
 
   // Estado da SALA chega a quem entra depois (lote 2): só-convidados,
@@ -3615,12 +3617,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       if (following) {
         const ok = await withTimeout(unfollowRoom(room.code, room.dbId, profile.uid), 12000);
         if (!ok) {
-          showToast('Não consegui deixar de seguir agora. Confira sua internet e tente de novo.', { kind: 'error' });
+          showToast('Não consegui deixar de curtir agora. Confira sua internet e tente de novo.', { kind: 'error' });
           return;
         }
         setMembers((cur) => cur.filter((c) => c.uid !== profile.uid));
         setFollowing(false);
-        showToast('Você deixou de seguir esta sala', { kind: 'success' });
+        showToast('Você deixou de curtir esta sala', { kind: 'success' });
         return;
       }
       const me: Contact = {
@@ -3632,12 +3634,12 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       };
       const ok = await withTimeout(followRoom(room.code, room.dbId, me), 12000);
       if (!ok) {
-        showToast('Não consegui seguir esta sala agora. Confira sua internet e tente de novo.', { kind: 'error' });
+        showToast('Não consegui curtir esta sala agora. Confira sua internet e tente de novo.', { kind: 'error' });
         return;
       }
       setMembers((cur) => (cur.some((c) => c.uid === me.uid) ? cur : [...cur, me]));
       setFollowing(true);
-      showToast('Você agora é membro desta sala', { kind: 'success' });
+      showToast('Você curtiu esta sala', { kind: 'success' });
     } catch {
       showToast('Não consegui atualizar agora. Confira sua internet e tente de novo.', { kind: 'error' });
     } finally {
@@ -4334,6 +4336,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         qty: count,
         toUids: recipients.map((r) => r.meta.uid),
         expectedTotal: total,
+        // Recusa de presença: renova join (preserva cadeira) +
+        // heartbeat e o envio repete 1x com a mesma chave.
+        refreshPresence: room.dbId
+          ? async () => {
+              await db.joinRoom(room.dbId as string, profile.uid, profile.name);
+              await db.heartbeatRoom(room.dbId as string);
+            }
+          : undefined,
       });
       if (sent.status === 'insufficient') {
         showToast('Cristais insuficientes — recarregue para mandar esse presente', { kind: 'warning' });
@@ -4673,6 +4683,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   useBackClose(showTrumpet, () => setShowTrumpet(false), BACK_PRIORITY.sheet, 'megafone');
   useBackClose(showBullet, () => setShowBullet(false), BACK_PRIORITY.sheet, 'comentario-voador');
   useBackClose(showGamesCard, () => setShowGamesCard(false), BACK_PRIORITY.sheet, 'jogos-sala');
+  useBackClose(showActivityDrawer, () => setShowActivityDrawer(false), BACK_PRIORITY.sheet, 'atividades-sala');
   useBackClose(showDomino, () => setShowDomino(false), BACK_PRIORITY.sheet, 'domino');
   useBackClose(showPk, () => setShowPk(false), BACK_PRIORITY.sheet, 'pk');
   useBackClose(showAudience, () => setShowAudience(false), BACK_PRIORITY.sheet, 'plateia');
@@ -4746,13 +4757,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   // aparece na faixa "também no palco" — reduzir cadeira ou ligar
   // o Cinema nunca corta o áudio de quem já estava sentado.
   const roomLevel = roomLevelFromTotals(leaderboard.reduce((sum, e) => sum + e.total, 0)).level;
-  const seatColStart = (seat: number) => {
-    if (cinemaMode || seat === 0) return '';
-    const rem = (seatCount - 1) % 4;
-    const lastRowStart = seatCount - rem;
-    if (!rem || seat !== lastRowStart) return '';
-    return rem === 3 ? 'col-start-2' : rem === 2 ? 'col-start-3' : 'col-start-4';
-  };
   const visibleSeatNumbers = Array.from({ length: cinemaMode ? 5 : seatCount }, (_, seat) => seat).filter(
     (seat) => !cinemaMode || seat > 0,
   );
@@ -4768,7 +4772,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
   return (
     <div
       className="flex min-h-full flex-col bg-ink"
-      style={wallpaperStyle(roomState.coverUrl)}
+      style={wallpaperStyle(roomState.coverUrl) ?? { backgroundImage: 'radial-gradient(90px 90px at 18% 12%, rgba(255,255,255,0.10) 98%, transparent), radial-gradient(90px 90px at 42% 12%, rgba(255,255,255,0.08) 98%, transparent), radial-gradient(90px 90px at 66% 12%, rgba(255,255,255,0.08) 98%, transparent), radial-gradient(90px 90px at 88% 12%, rgba(255,255,255,0.10) 98%, transparent), linear-gradient(115deg, #4a3566 0%, #33315e 34%, #1d4e5e 72%, #14665f 100%)' }}
       onPointerDown={() => {
         // qualquer toque na sala serve de gesto para desbloquear o áudio
         unlockFxAudio();
@@ -4776,67 +4780,82 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         else engineRef.current?.unlockAudio();
       }}
     >
-      {/* topo da sala — toque para abrir as informações da sala */}
-      <header className="sticky top-0 z-30 border-b border-paper/10 bg-ink">
-        <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-1.5 px-3 py-2 sm:gap-2 sm:px-4">
-          <button
-            onClick={onLeave}
-            data-testid="room-leave-btn"
-            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-paper/10 px-3 text-sm font-semibold text-paper active:scale-95"
-            aria-label="Sair da sala"
-          >
-            <Icon name="chevronLeft" size={18} />
-            Sair
-          </button>
-          <button onClick={() => setShowInfo(true)} className="min-h-11 min-w-[7rem] flex-1 text-left active:opacity-80">
-            <p className="truncate font-bold text-paper">{roomState.name}</p>
-            <p className="truncate text-xs text-faint/60">
-              ID da sala: {roomState.code}
-            </p>
-          </button>
-          <button
-            onClick={() => void toggleFollow()}
-            disabled={followBusy}
-            className={`flex min-h-11 shrink-0 items-center gap-1 rounded-full px-3 text-xs font-medium ring-1 active:scale-95 disabled:opacity-50 ${
-              following ? 'bg-paper/10 text-paper ring-paper/20' : 'bg-brand text-paper ring-brand'
-            }`}
-            aria-label={following ? 'Deixar de seguir esta sala' : 'Seguir esta sala'}
-          >
-            <Icon name="heart" size={14} />
-            <span className="hidden min-[420px]:inline">{following ? 'Seguindo' : 'Seguir'}</span>
-          </button>
-          <button
-            onClick={() => setShowRank(true)}
-            className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-paper/10 px-2.5 text-xs font-medium text-mist ring-1 ring-paper/20 active:scale-95"
-            aria-label={`Calor da sala: ${heat} (${heatLabel}) — tocar para ver o rank`}
-          >
-            <Icon name="flame" size={14} className="text-orange-400" />
-            {heat.toLocaleString('pt-BR')}
-          </button>
-          <span className="hidden min-h-11 shrink-0 items-center gap-1 rounded-full bg-brand/20 px-2.5 text-xs font-semibold text-paper ring-1 ring-brand/50 min-[480px]:flex" title="Nível da sala">
-            Lv.{Math.min(10, 1 + Math.floor(giftCoinsSession / 500))}
-          </span>
-          {wealthHour[0] && (
-            <span className="hidden min-h-11 max-w-[9rem] shrink-0 items-center gap-1 rounded-full bg-amber-400/20 px-2.5 text-xs font-semibold text-amber-200 ring-1 ring-amber-400/50 md:flex" title="Top 1 da hora">
-              <Icon name="trophy" size={13} /> <span className="truncate">{wealthHour[0].name}</span>
-            </span>
-          )}
-          {heat >= 100 && !treasureClaimed && (
-            <button onClick={() => void claimTreasure()} className="flex min-h-11 shrink-0 items-center gap-1 rounded-full bg-amber-400 px-2.5 text-xs font-semibold text-inkdeep active:scale-95">
-              <Icon name="gift" size={13} /> Baú
+      {/* Topo da sala final 96/100 (Gabriel, 30/12): nome + ID à
+          esquerda (ID copia no toque), coração/"+ Membro" bem no
+          meio, três pontinhos por dentro e engrenagem sempre no
+          cantinho extremo. Sem Sair, sem Cinema e sem foguinho no
+          topo — sair fica no menu de pontinhos (e no voltar do
+          celular), Cinema na fileira inferior, calor no rank. */}
+      <header className="sticky top-0 z-30">
+        <div className="relative mx-auto flex min-h-[64px] max-w-3xl items-center gap-1.5 px-3 py-2 sm:px-4">
+          <div className="flex min-w-0 shrink items-center gap-2">
+            <button onClick={() => setShowInfo(true)} className="block min-h-6 max-w-full text-left active:opacity-80" aria-label={`Informações da sala ${roomState.name}`}>
+              <span className="block max-w-[7rem] truncate text-xl font-bold leading-tight text-paper">{roomState.name}</span>
             </button>
-          )}
-          <KebabButton
-            label="Menu da sala"
-            expanded={showKebabMenu}
-            controlsId="menu-sala"
-            onClick={() => setShowKebabMenu(true)}
-            testId="room-kebab-btn"
-          />
+            <button
+              onClick={() => { void copyRoomIdText(roomState.code).then((ok) => showToast(ok ? 'ID da sala copiado' : `Não consegui copiar. ID da sala: ${roomState.code}`, { kind: ok ? 'success' : 'error' })); }}
+              className="flex min-h-6 max-w-full items-center gap-1 border-l border-paper/30 pl-2 text-left text-[13px] text-paper/85 active:opacity-80"
+              aria-label={`Copiar ID da sala ${roomState.code}`}
+              data-testid="room-copy-id-btn"
+            >
+              <span className="truncate">ID da sala: {roomState.code}</span>
+              <Icon name="copy" size={12} className="shrink-0" />
+            </button>
+          </div>
+          {/* Meio do topo: coração -> "+ Membro" -> vazio (membro). */}
+          <div className="ml-auto flex shrink-0 items-center justify-center" data-testid="room-heart-slot">
+            {(() => {
+              const heartState = roomHeartState({ isOwner: isRoomOwner, liked: following });
+              if (heartState === 'membro') return null;
+              if (heartState === 'curtiu') {
+                return (
+                  <button
+                    onClick={() => setShowMemberFee(true)}
+                    className="pointer-events-auto flex min-h-12 shrink-0 items-center gap-1 rounded-full bg-brand px-4 text-sm font-bold text-paper shadow-[0_8px_24px_rgba(124,58,237,0.45)] ring-1 ring-brand active:scale-95"
+                    aria-label="Virar membro da sala"
+                    data-testid="room-member-btn"
+                  >
+                    + Membro
+                  </button>
+                );
+              }
+              return (
+                <button
+                  onClick={() => void toggleFollow()}
+                  disabled={followBusy}
+                  className="flex min-h-11 shrink-0 items-center justify-center gap-1.5 rounded-full bg-hotrose/25 px-3.5 text-hotrose ring-1 ring-hotrose/30 active:scale-95 disabled:opacity-50"
+                  aria-label="Curtir esta sala"
+                  data-testid="room-heart-btn"
+                >
+                  <Icon name="heart" size={18} />
+                  <span className="text-sm font-semibold leading-none">Curtir</span>
+                </button>
+              );
+            })()}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <KebabButton
+              label="Menu da sala"
+              expanded={showKebabMenu}
+              controlsId="menu-sala"
+              onClick={() => setShowKebabMenu(true)}
+              testId="room-kebab-btn"
+            />
+            {/* Engrenagem sempre no cantinho extremo: dono configura
+                a sala; quem não é dono abre os efeitos/sons dele. */}
+            <button
+              onClick={() => (isRoomOwner ? setShowRoomSettings(true) : setShowFxSettings(true))}
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/45 text-paper ring-1 ring-paper/10 active:scale-90"
+              aria-label={isRoomOwner ? 'Configurar a sala' : 'Efeitos e sons da sala'}
+              data-testid="room-gear-btn"
+            >
+              <Icon name="settings" size={20} />
+            </button>
+          </div>
         </div>
       </header>
 
-      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-40 pt-4">
+      <main className="mx-auto flex w-full max-w-3xl flex-1 flex-col px-4 pb-60 pt-4">
         {joining && (
           <div className="flex items-center justify-center gap-3 px-1 py-6" aria-hidden="true">
             {[0, 1, 2, 3].map((i) => (
@@ -5085,7 +5104,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             clip de propósito: o vazamento lateral cabe nas margens
             (px-2 da grade + px-4 do main) sem rolar a tela em
             360/390, e clip amputaria o ornamento das pontas. */}
-        <div className={`relative z-0 mt-4 grid gap-y-8 rounded-[24px] px-2 ${seatGridTopPad} ring-1 ${cinemaMode ? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-8 gap-x-1 gap-y-7 pb-6 bg-panel/80 ring-[var(--fallou-border)]'}`}>
+        <div className={`relative z-0 mt-4 grid gap-y-8 rounded-[28px] px-3 ${seatGridTopPad} ring-1 ${cinemaMode ? 'grid-cols-2 gap-x-3 pb-4 bg-transparent ring-transparent' : 'grid-cols-4 gap-x-1 gap-y-7 pb-6 bg-black/45 shadow-[0_18px_44px_rgba(0,0,0,0.35)] backdrop-blur-md ring-white/10'}`}>
           {/* seatCount é o TOTAL de cadeiras (4/8/12/15): dono no índice
               0 e as demais em 1..seatCount-1 (máx. 14). Antes era
               seatCount+1 e desenhava uma cadeira a mais (ex.: índice 15
@@ -5105,19 +5124,13 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               return (
                 <div
                   key={seat}
-                  className={seat === 0 ? 'relative col-span-8 mx-auto flex w-[88px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : `col-span-2 ${seatColStart(seat)} mx-auto flex w-[64px] max-w-full flex-col items-center`}
+                  className={cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'relative mx-auto flex w-[64px] max-w-full flex-col items-center'}
                   ref={(el) => {
                     seatElsRef.current[seat] = el;
                   }}
                 >
                   {seat === 0 && seatOccupantIsOwner && (
                     <>
-                      <span aria-hidden="true" className="fallou-eq absolute -left-16 top-8 hidden sm:inline-flex">
-                        <span className="h-3" /><span className="h-5" /><span className="h-7" /><span className="h-4" /><span className="h-6" />
-                      </span>
-                      <span aria-hidden="true" className="fallou-eq absolute -right-16 top-8 hidden sm:inline-flex">
-                        <span className="h-6" /><span className="h-4" /><span className="h-7" /><span className="h-5" /><span className="h-3" />
-                      </span>
                       {/* Selo de sala do dono (substitui a coroa):
                           fora da foto, acima da moldura (z-30), sem
                           roubar toque. É o único selo de sala dele
@@ -5135,7 +5148,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                       .cinema-seat-photo) centrada no card 2x2, com
                       pt-8 para o ornamento de cima (até ~27px) e o
                       mute ficarem dentro do card. */}
-                  <div className={cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[64px] shrink-0'}>
+                  <div className={cinemaMode && seat !== 0 ? 'cinema-seat-photo relative mx-auto shrink-0' : 'relative w-[64px] shrink-0'}>
                   <VideoTile
                     peer={p}
                     isSelf={p.meta.peerId === snap?.selfId}
@@ -5149,6 +5162,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     onAudioBlocked={handleAudioBlocked}
                     seatEmoji={seatEmojis[p.meta.peerId] ?? null}
                   />
+                    <span aria-hidden="true" className="pointer-events-none absolute -right-1 top-0 z-30 flex h-5 min-w-5 items-center justify-center rounded-full bg-inkdeep/90 px-1 text-[10px] font-bold text-paper ring-1 ring-paper/25">
+                      {seatDisplayNumber(seat)}
+                    </span>
                   </div>
                   {/* Nome acima do ornamento da moldura (z-20) com
                       fundo legível, a mt-4 da foto: o ornamento de
@@ -5190,79 +5206,30 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               );
             }
             return (
-              <div key={seat} className={seat === 0 ? 'relative col-span-8 mx-auto flex w-[88px] flex-col items-center' : cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : `relative col-span-2 ${seatColStart(seat)} mx-auto flex w-[64px] max-w-full flex-col items-center`}>
+              <div key={seat} className={cinemaMode ? 'relative flex w-full flex-col items-center rounded-[20px] bg-white/[0.05] px-2 pb-3 pt-8 shadow-[inset_0_1px_0_rgba(255,255,255,0.16),0_10px_24px_rgba(0,0,0,0.35)] ring-1 ring-white/10' : 'relative mx-auto flex w-[64px] max-w-full flex-col items-center'}>
                 <button
                   onClick={() => {
                     // Tocar numa cadeira vazia abre a folha de ações da cadeira.
                     setSeatSheet({ seat, peerId: null });
                   }}
-                  className={`relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 ? 'w-full' : 'w-[64px] shrink-0'} ${
+                  className={`relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 ${cinemaMode && seat !== 0 ? 'cinema-seat-photo mx-auto shrink-0' : 'w-[64px] shrink-0'} ${
                     locked
-                      ? 'border-paper/10 bg-inkdeep/60 text-faint/50'
-                      : 'border-brand/35 bg-white/[0.06] text-[#c4b5fd] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)]'
+                      ? 'border-paper/15 bg-black/30 text-faint/50'
+                      : 'border-white/35 bg-transparent text-[#c4b5fd]'
                   }`}
-                  aria-label={locked ? `Assento Nº${seat} trancado` : `Assento Nº${seat} livre — tocar para subir`}
+                  aria-label={locked ? `Assento Nº${seatDisplayNumber(seat)} trancado` : seat === 0 ? 'Assento Nº1 do dono — tocar para ações' : `Assento Nº${seatDisplayNumber(seat)} livre — tocar para sentar`}
                 >
-                  <Icon name={locked ? 'lock' : 'plus'} size={26} />
+                  {locked ? <Icon name="lock" size={24} /> : <Icon name="armchair" size={34} className="text-[#a78bfa] drop-shadow-[0_4px_10px_rgba(124,58,237,0.55)]" />}
+                  <span aria-hidden="true" className="pointer-events-none absolute left-1/2 top-1 z-30 -translate-x-1/2 text-[13px] font-semibold text-paper/90">
+                    {seatDisplayNumber(seat)}
+                  </span>
                 </button>
-                <span className="mt-4 flex min-h-[38px] w-full flex-col items-center justify-start text-center text-xs font-medium leading-tight text-faint/70">
-                  {seat === 0 ? 'Cadeira do dono' : locked ? 'Trancada' : `Cadeira ${seat}`}
-                  {seat !== 0 && !locked && <span className="block text-[11px] font-semibold text-faint/50">Subir</span>}
+                <span className={`mt-2.5 flex min-h-[38px] w-full flex-col items-center justify-start text-center text-[13px] leading-tight ${seat === 0 ? 'font-semibold text-paper' : 'font-medium text-faint/80'}`}>
+                  {seat === 0 ? 'Dono' : locked ? 'Trancada' : 'Sentar'}
                 </span>
               </div>
             );
           })}
-        </div>
-
-        {/* barra de eventos (sala V3): Baú, PK, Cinema
-            e Ludo na mesma fileira, ligando nas funcoes que ja
-            existem — Cinema so dono/admin controla, Ludo abre o
-            card de jogos (ou a partida, se ja estiver rolando). */}
-        <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-          <button
-            onClick={() => void claimTreasure()}
-            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-solargold/40 active:scale-95"
-          >
-            <Icon name="gift" size={16} className="text-solargoldsoft" />
-            Baú{heat < 100 && !treasureClaimed ? <span className="text-solargoldsoft">: {heat}/100</span> : ''}
-          </button>
-          <button
-            onClick={() => setShowPk(true)}
-            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
-          >
-            <span className="font-semibold italic text-voicecyan">PK</span>
-            Desafio de presentes
-          </button>
-          <button
-            onClick={toggleCinema}
-            disabled={!canRoomConfig}
-            data-testid="room-cinema-bar-btn"
-            aria-pressed={cinemaMode}
-            aria-label={canRoomConfig ? (cinemaMode ? 'Cinema ligado — tocar para desligar' : 'Ligar o Cinema da sala') : (isOfficialRoomView ? 'Cinema — só os donos UID 1, 2 ou 3 ligam' : 'Cinema — só o dono ou admin da sala liga')}
-            className={`flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper active:scale-95 disabled:opacity-60 ${cinemaMode ? 'ring-2 ring-voicecyan' : 'ring-1 ring-[var(--fallou-border)]'}`}
-          >
-            <Icon name="play" size={16} className="text-voicecyan" />
-            Cinema
-            {!canRoomConfig && <span className="text-xs text-faint">{isOfficialRoomView ? 'só donos' : 'só dono/admin'}</span>}
-            {cinemaMode && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
-          </button>
-          <button
-            onClick={() => {
-              if (ludo && !ludo.finished && ludo.winner === null) {
-                setShowGames(true);
-              } else if (ludoLobby) {
-                setLudoLobbyHidden(false);
-              } else {
-                setShowGamesCard(true);
-              }
-            }}
-            aria-label="Abrir o Ludo da sala"
-            className="flex min-h-11 shrink-0 items-center gap-1.5 rounded-2xl bg-panel px-3.5 py-2.5 text-sm font-medium text-paper ring-1 ring-[var(--fallou-border)] active:scale-95"
-          >
-            <Icon name="dice" size={16} className="text-[#c4b5fd]" />
-            Ludo
-            {ludo && !ludo.finished && ludo.winner === null && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
-          </button>
         </div>
 
         {/* Ludo em JANELA POP-UP na frente da sala (Gabriel,
@@ -5399,38 +5366,58 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           return null;
         })()}
 
-        {/* plateia estilo SoulChill: só a foto, clique abre o perfil;
-            contadores de online e membros à direita */}
-        <div className="mt-3 flex items-center gap-2 rounded-[20px] bg-panel/70 py-2.5 pl-3 pr-2 ring-1 ring-[var(--fallou-border)]">
-          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-x-auto px-1.5 py-1.5">
-            {audienceShown.length === 0 && <span className="text-xs font-medium text-faint/60">Plateia vazia</span>}
-            <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-mist">
-              <Icon name="users" size={15} className="text-voicecyan" />
-              Plateia • {audienceShown.length} ouvintes
-            </span>
-            {audienceShown.map((p) => {
-              const justArrived = (recentArrivals[p.meta.uid] ?? 0) > Date.now();
+        {/* Quem assiste (final 96/100): faixa sem texto, só as
+            fotinhas reais de quem está assistindo (5 + "+N"), e à
+            direita online/membros clicáveis. Tocar numa fotinha
+            abre o perfil; "+N"/online abrem quem está online;
+            membros abre a lista de membros. */}
+        <div className="mt-3 flex items-center gap-2 rounded-full bg-black/50 py-1.5 pl-2 pr-2 shadow-[0_12px_30px_rgba(0,0,0,0.30)] backdrop-blur-md ring-1 ring-white/10" data-testid="room-audience-strip">
+          <div className="flex min-w-0 flex-1 items-center py-0.5" aria-label={`${audienceShown.length} assistindo`}>
+            {(() => {
+              const strip = audienceStrip(audienceShown, 5);
               return (
-              <button key={p.meta.peerId} ref={(el) => { peerElsRef.current[p.meta.peerId] = el; }} onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })} className="relative flex min-h-11 min-w-11 shrink-0 items-center justify-center active:scale-90" aria-label={justArrived ? `${p.meta.name} acabou de chegar — ver perfil` : `Ver perfil de ${p.meta.name}`}>
-                {/* Anel de chegada (sala V3): verde pulsante em volta
-                    do visitante recem-chegado, por alguns segundos,
-                    sem cobrir a foto nem a moldura dele. */}
-                {justArrived && (
-                  <span aria-hidden="true" className="pointer-events-none absolute inset-0 animate-pulse rounded-full ring-2 ring-neonemerald shadow-[0_0_14px_rgba(16,185,129,0.75)]" />
-                )}
-                <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
-                <span aria-hidden="true" className="fallou-online-dot absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
-              </button>
+                <>
+                  {strip.visible.map((p, i) => {
+                    const justArrived = (recentArrivals[p.meta.uid] ?? 0) > Date.now();
+                    return (
+                      <button
+                        key={p.meta.peerId}
+                        ref={(el) => { peerElsRef.current[p.meta.peerId] = el; }}
+                        onClick={() => setProfilePeer({ uid: p.meta.uid, name: p.meta.name, color: p.meta.color, avatarUrl: p.meta.avatarUrl })}
+                        className={`relative flex min-h-11 min-w-11 shrink-0 items-center justify-center active:scale-90 ${i > 0 ? '-ml-3' : ''}`}
+                        style={{ zIndex: i + 1 }}
+                        aria-label={justArrived ? `${p.meta.name} acabou de chegar — ver perfil` : `Ver perfil de ${p.meta.name}`}
+                      >
+                        {justArrived && (
+                          <span aria-hidden="true" className="pointer-events-none absolute inset-0 animate-pulse rounded-full ring-2 ring-neonemerald shadow-[0_0_14px_rgba(16,185,129,0.75)]" />
+                        )}
+                        <span className="rounded-full ring-2 ring-ink">
+                          <AvatarBadge name={p.meta.name} color={p.meta.color} size={38} fontSize={15} imageUrl={p.meta.avatarUrl} frameId={p.meta.frame} ownerUid={p.meta.uid} />
+                        </span>
+                        <span aria-hidden="true" className="fallou-online-dot absolute right-0.5 top-0.5 h-2.5 w-2.5 rounded-full bg-neonemerald" />
+                      </button>
+                    );
+                  })}
+                  {strip.overflow > 0 && (
+                    <button
+                      onClick={() => { setAudienceTab('online'); setShowAudience(true); }}
+                      className="relative -ml-3 flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-full bg-panel px-2 text-sm font-bold text-paper ring-2 ring-ink active:scale-95"
+                      style={{ zIndex: strip.visible.length + 1 }}
+                      aria-label={`Mais ${strip.overflow} assistindo — ver quem está online`}
+                      data-testid="room-audience-overflow"
+                    >
+                      +{strip.overflow}
+                    </button>
+                  )}
+                </>
               );
-            })}
+            })()}
           </div>
-          <button onClick={() => { setAudienceTab('online'); setShowAudience(true); }} className="flex min-h-11 shrink-0 flex-col items-center justify-center rounded-full bg-panel px-3 py-1.5 ring-1 ring-paper/20 active:scale-95" aria-label="Quem está online">
-            <span className="text-sm font-bold leading-none text-paper">{peers.length}</span>
-            <span className="text-[11px] font-medium leading-none text-faint/70">online</span>
+          <button onClick={() => { setAudienceTab('online'); setShowAudience(true); }} className="flex min-h-11 shrink-0 items-center justify-center rounded-full bg-black/45 px-3.5 text-sm font-semibold text-neonemerald active:scale-95" aria-label={`Quem está online: ${peers.length}`}>
+            {peers.length} online
           </button>
-          <button onClick={() => { setAudienceTab('membros'); setShowAudience(true); }} className="flex min-h-11 shrink-0 flex-col items-center justify-center rounded-full bg-panel px-3 py-1.5 ring-2 ring-amber-400/70 active:scale-95" aria-label="Membros da sala">
-            <span className="text-sm font-bold leading-none text-amber-300">{new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size}</span>
-            <span className="text-[11px] font-medium leading-none text-faint/70">membros</span>
+          <button onClick={() => { setAudienceTab('membros'); setShowAudience(true); }} className="flex min-h-11 shrink-0 items-center justify-center rounded-full px-3.5 text-sm font-semibold text-amber-300 ring-2 ring-amber-400/70 active:scale-95" aria-label="Membros da sala">
+            {new Set([...members.map((m) => m.uid), room.hostUid, ...peers.map((p) => p.meta.uid)]).size} membros
           </button>
         </div>
 
@@ -5656,18 +5643,18 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         )}
 
         {/* abas: chat / presentes (o rank saiu daqui — agora é o calor no topo) */}
-        <div className="mt-5">
+        <div className="mt-4 rounded-[24px] bg-black/45 px-4 pb-2 shadow-[0_18px_44px_rgba(0,0,0,0.32)] backdrop-blur-md ring-1 ring-white/10">
           <div className="flex border-b border-paper/10">
             {(
               [
-                ['chat', 'Chat', 'chat'],
+                ['chat', 'Chat da sala', 'chat'],
                 ['gifts', 'Presentes', 'gift'],
               ] as [Tab, string, 'chat' | 'gift'][]
             ).map(([key, label, icon]) => (
               <button
                 key={key}
                 onClick={() => setTab(key)}
-                className={`flex min-h-11 flex-1 items-center justify-center gap-2 border-b-2 py-3 text-sm font-medium ${
+                className={`flex min-h-11 flex-1 items-center justify-center gap-2 border-b-2 py-3.5 text-base font-medium ${
                   tab === key ? 'border-paper text-paper' : 'border-transparent text-faint/60'
                 }`}
               >
@@ -5681,7 +5668,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <div className="flex h-64 flex-col">
               <div className="flex-1 overflow-y-auto py-3">
                 {chat.length === 0 && (
-                  <p className="text-center text-sm text-faint/50">
+                  <p className="py-10 text-center text-[15px] text-faint/70">
                     Ninguém falou nada ainda. Diga oi!
                   </p>
                 )}
@@ -5743,9 +5730,6 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 })}
                 <div ref={chatEndRef} />
               </div>
-              <p className="border-t border-paper/10 py-2 text-center text-xs text-faint/50">
-                Na plateia, digite na barra de baixo; no palco, toque no ícone de chat.
-              </p>
             </div>
           )}
 
@@ -5984,7 +5968,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 { uid: peer.meta.uid, name: peer.meta.name, avatarUrl: peer.meta.avatarUrl, color: peer.meta.color },
                 seat,
               ),
-              `Convite enviado para ${peer.meta.name} — cadeira Nº${seat}`,
+              `Convite enviado para ${peer.meta.name} — cadeira Nº${seatDisplayNumber(seat)}`,
               `Não consegui convidar ${peer.meta.name} agora. Tente de novo.`,
             );
           }}
@@ -6295,7 +6279,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                 { id: 'info', icon: 'info', label: 'Informações da sala', hint: isOfficialRoomView ? 'Donos, equipe e membros' : 'Dono, administradores e membros', chevron: true, testId: 'room-kebab-info', onClick: () => setShowInfo(true) },
                 { id: 'convidar', icon: 'share', label: 'Convidar amigos', hint: 'Chame seus amigos para esta sala', chevron: true, testId: 'room-kebab-invite', onClick: () => setShowInviteFriends(true) },
                 { id: 'quem-esta', icon: 'users', label: 'Quem está na sala', hint: isOfficialRoomView ? 'Online, membros, donos e equipe' : 'Online, membros e administradores', chevron: true, onClick: () => { setAudienceTab('online'); setShowAudience(true); } },
-                { id: 'rank', icon: 'flame', label: 'Rank da sala', hint: `Calor agora: ${heat.toLocaleString('pt-BR')}`, chevron: true, testId: 'room-kebab-rank', onClick: () => setShowRank(true) },
+                { id: 'rank', icon: 'flame', label: 'Rank da sala', hint: `Calor agora: ${heat.toLocaleString('pt-BR')} · Nível da sala Lv.${Math.min(10, 1 + Math.floor(giftCoinsSession / 500))}`, chevron: true, testId: 'room-kebab-rank', onClick: () => setShowRank(true) },
                 { id: 'copiar-id', icon: 'copy', label: 'Copiar ID da sala', hint: `ID ${roomState.code}`, testId: 'room-kebab-copy-id', onClick: () => { void copyRoomIdText(roomState.code).then((ok) => showToast(ok ? 'ID da sala copiado' : `Não consegui copiar. ID da sala: ${roomState.code}`, { kind: ok ? 'success' : 'error' })); } },
                 {
                   id: 'denunciar',
@@ -6339,6 +6323,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
                     { id: 'loja', icon: 'store' as const, label: 'Loja', sub: 'Presentes', disabled: false, testId: 'room-kebab-shop', fn: () => setFunPanel('shop') },
                     { id: 'mochila', icon: 'sparkles' as const, label: 'Mochila', sub: 'Seus itens', disabled: false, testId: 'room-kebab-backpack', fn: () => setFunPanel('accessories') },
                     { id: 'tarefas', icon: 'calendar' as const, label: 'Tarefas', sub: 'Diárias', disabled: false, testId: 'room-kebab-tasks', fn: () => setFunPanel('tasks') },
+                    { id: 'bau', icon: 'gift' as const, label: 'Baú', sub: heat >= 100 && !treasureClaimed ? 'Abrir agora' : treasureClaimed ? 'Já aberto' : `Calor ${heat}/100`, disabled: false, testId: 'room-kebab-bau', fn: () => void claimTreasure() },
                     { id: 'saco', icon: 'gift' as const, label: 'Saco da sorte', sub: 'Ouros p/ sala', disabled: false, testId: 'room-kebab-lucky', fn: () => setShowLucky(true) },
                     { id: 'megafone', icon: 'volume' as const, label: 'Megafone', sub: '500 ouros', disabled: false, testId: 'room-kebab-trumpet', fn: () => setShowTrumpet(true) },
                     { id: 'comentario', icon: 'chat' as const, label: 'Comentário', sub: 'Voador', disabled: false, testId: 'room-kebab-bullet', fn: () => setShowBullet(true) },
@@ -6406,6 +6391,46 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         />
       )}
 
+      {/* "+ Membro": a taxa ainda não foi definida (decisão de
+          Gabriel) — nada é cobrado, nada debita e ninguém vira
+          membro pago tocando aqui. Quando a taxa existir, valor e
+          moeda aparecem nesta folha antes de qualquer pagamento. */}
+      {showMemberFee && (
+        <div className="fixed inset-0 z-[68] flex items-end justify-center bg-inkdeep/80 p-4 pb-[calc(16px+env(safe-area-inset-bottom,0px))] sm:items-center" onClick={() => setShowMemberFee(false)}>
+          <div role="dialog" aria-modal="true" aria-label="Virar membro da sala" className="w-full max-w-md rounded-3xl bg-panel2 p-5 ring-1 ring-paper/15" onClick={(e) => e.stopPropagation()}>
+            <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
+              <Icon name="heart" size={20} className="text-hotrose" />
+              Membro de {roomState.name}
+            </h3>
+            <p className="mt-2 text-sm leading-relaxed text-faint/85">
+              Você já curtiu esta sala. Virar membro é o próximo passo, pagando a taxa da sala —
+              mas essa taxa ainda não foi definida, então <strong className="text-paper">nada será cobrado agora</strong> e
+              você ainda não virou membro pago.
+            </p>
+            <p className="mt-2 text-sm leading-relaxed text-faint/85">
+              Quando a taxa existir, o valor e a moeda aparecem aqui, com seu saldo, antes de
+              qualquer pagamento. Se o pagamento falhar, nada é debitado.
+            </p>
+            {!memberFeeGate().feeDefined && (
+              <p className="mt-3 rounded-2xl bg-paper/5 px-3 py-2 text-xs font-medium text-faint/80 ring-1 ring-paper/10">
+                Taxa de membro: ainda não definida.
+              </p>
+            )}
+            <div className="mt-4 flex gap-2">
+              <button
+                onClick={() => { setShowMemberFee(false); void toggleFollow(); }}
+                disabled={followBusy}
+                className="min-h-12 flex-1 rounded-full bg-paper/10 text-sm font-medium text-paper ring-1 ring-paper/15 active:scale-95 disabled:opacity-50"
+              >
+                Deixar de curtir
+              </button>
+              <button onClick={() => setShowMemberFee(false)} className="min-h-12 flex-1 rounded-full bg-brand text-sm font-semibold text-paper active:scale-95" data-testid="room-member-fee-close">
+                Entendi
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       {/* Confirmação nomeando o efeito: mutar todos / banir 24h.
           Antes os dois aconteciam num toque só, sem volta fácil. */}
       {confirmMuteAll && (
@@ -6663,171 +6688,98 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
         />
       )}
 
-      {/* barra de baixo — dois estados (pedido do Gabriel):
-          PLATEIA: a barra atual (emoji, campo "Diga..." com enviar, chat
-          privado, PK, presentes, jogos) + menu (≡) para o Menu da sala,
-          com botões menores para caber tudo sem espremer o campo.
-          PALCO: fileira só de ícones — chat (abre o campo de digitar),
-          emoji, microfone (sempre visível, muta/desmuta), menu, jogos,
-          chat privado, PK, caixa de presentes. O campo de digitar não fica
-          fixo na barra do palco: ele abre numa faixa acima dela, larga. */}
-      <div className="fixed bottom-0 left-0 right-0 z-30 bg-gradient-to-t from-ink via-ink/95 to-transparent pb-2 pt-4 backdrop-blur-sm">
-        {onStage && !micOn && (
-          <div className="mx-auto max-w-3xl px-3 pt-1">
-            <button
-              onClick={handleMicButton}
-              data-testid="room-muted-big"
-              className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl bg-brand px-4 py-3 text-base font-bold text-paper shadow-lg active:scale-[0.98]"
-              aria-label="Mutado — toque para falar"
-            >
-              <Icon name="micOff" size={22} />
-              Mutado — toque para falar
+      {/* Barra inferior Versão 3 lapidada (Gabriel, 30/12):
+          botão Atividades com ícone + rótulo visível DENTRO da
+          barra principal (um toque abre Jogos/Cinema/PK na
+          gaveta), sem Subir na linha de atividades — voz só no
+          mic central, com legenda dinâmica Subir/Mutado/Falando.
+          Atividade rodando vira micro-pílula contextual.
+          Alinhamento (ref. 98142): Conversar/Atividades/Emoji/
+          Presente todos h-12 na mesma linha de centro óptico;
+          mic 60px elevado (base quase alinhada, topo escapando
+          da barra) com a legenda em pílula absoluta sobreposta,
+          sem empurrar o botão; presente dourado gift-send-gold. */}
+      <div className="pointer-events-none fixed bottom-0 left-0 right-0 z-30 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-6 [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_nav]:pointer-events-auto">
+        <div className="mx-auto max-w-3xl px-3">
+          {showActivityDrawer && (
+            <nav className="mb-2 flex items-center gap-1 rounded-[24px] bg-black/60 p-3 ring-1 ring-paper/15 backdrop-blur-xl" aria-label="Atividades da sala" data-testid="room-activity-drawer">
+              <button onClick={() => { setShowActivityDrawer(false); setShowGamesCard(true); }} className="flex min-h-11 flex-1 items-center justify-center rounded-full px-2 text-sm font-semibold text-paper active:scale-95" aria-label="Jogos da sala: Ludo e Dominó">Jogos</button>
+              <button onClick={() => { setShowActivityDrawer(false); toggleCinema(); }} data-testid="room-cinema-bar-btn" aria-pressed={cinemaMode} aria-label={canRoomConfig ? (cinemaMode ? 'Cinema ligado — tocar para desligar' : 'Ligar o Cinema da sala') : (isOfficialRoomView ? 'Cinema — só os donos UID 1, 2 ou 3 ligam' : 'Cinema — só o dono ou admin da sala liga')} className={`flex min-h-11 flex-1 items-center justify-center gap-1 rounded-full px-2 text-sm font-semibold active:scale-95 ${cinemaMode ? 'bg-brand/25 text-paper ring-1 ring-voicecyan' : 'text-paper ring-1 ring-brand/60'}`}>
+                <Icon name="play" size={13} className="text-voicecyan" />
+                Cinema
+                {cinemaMode && <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />}
+              </button>
+              <button onClick={() => { setShowActivityDrawer(false); setShowDm(true); }} className="flex min-h-11 flex-1 items-center justify-center rounded-full px-2 text-sm font-semibold text-paper active:scale-95" aria-label="Mensagens privadas">DM</button>
+              <button onClick={() => { setShowActivityDrawer(false); setShowPk(true); }} className="flex min-h-11 flex-1 items-center justify-center rounded-full px-2 text-sm font-semibold text-paper active:scale-95" aria-label="PK — desafio de presentes">PK</button>
+            </nav>
+          )}
+          {/* Micro-pilulas ao vivo centradas acima da barra (referencia:
+              "Cinema • Ao vivo" com play ciano) + Descer no palco. */}
+          {(onStage || cinemaMode || (pk && !pk.finished) || ((ludo && !ludo.finished && ludo.winner === null) || dominoLive)) && (
+            <div className="mb-2 flex flex-wrap items-center justify-center gap-2">
+            {onStage && (
+              <button onClick={goDownStage} data-testid="room-go-down" className="flex min-h-9 items-center rounded-full bg-black/60 px-3.5 text-xs font-semibold text-red-400 ring-1 ring-red-400/40 backdrop-blur-md active:scale-95" aria-label="Descer do palco">Descer</button>
+            )}
+            {cinemaMode && (
+              <button onClick={() => setShowActivityDrawer(true)} data-testid="room-activity-live-pill" className="flex min-h-9 items-center gap-2 rounded-full bg-[#241b3a]/90 py-1 pl-4 pr-1.5 text-sm font-medium text-paper shadow-[0_10px_26px_rgba(0,0,0,0.4)] backdrop-blur-md active:scale-95" aria-label="Cinema ao vivo — abrir atividades">
+                Cinema • Ao vivo
+                <span aria-hidden="true" className="flex h-7 w-7 items-center justify-center rounded-full bg-voicecyan text-inkdeep"><Icon name="play" size={13} /></span>
+              </button>
+            )}
+            {pk && !pk.finished && (
+              <button onClick={() => setShowPk(true)} data-testid="room-activity-live-pill" className="flex min-h-9 items-center gap-2 rounded-full bg-[#241b3a]/90 px-4 text-sm font-medium text-paper backdrop-blur-md active:scale-95" aria-label="PK ao vivo — abrir desafio">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />
+                PK • Ao vivo
+              </button>
+            )}
+            {((ludo && !ludo.finished && ludo.winner === null) || dominoLive) && (
+              <button onClick={() => setShowGamesCard(true)} data-testid="room-activity-live-pill" className="flex min-h-9 items-center gap-2 rounded-full bg-[#241b3a]/90 px-4 text-sm font-medium text-paper backdrop-blur-md active:scale-95" aria-label="Jogo ao vivo — abrir jogos">
+                <span aria-hidden="true" className="h-2 w-2 rounded-full bg-neonemerald" />
+                Jogos • Ao vivo
+              </button>
+            )}
+            </div>
+          )}
+          <div className="flex items-center gap-2 rounded-[36px] bg-black/60 p-3 shadow-[0_16px_40px_rgba(0,0,0,0.5)] ring-1 ring-paper/15 backdrop-blur-xl" data-testid="room-bottom-bar">
+            <div className="flex h-12 min-w-0 flex-1 items-center gap-1 rounded-full bg-white/10 px-3 ring-1 ring-paper/10">
+              <Icon name="chat" size={18} className="shrink-0 text-faint" />
+              <input value={chatText} onChange={(e) => setChatText(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') sendChat(); }} placeholder="Conversar…" maxLength={200} className="h-full min-w-0 flex-1 bg-transparent px-1 text-[15px] text-paper outline-none placeholder:text-faint/70" aria-label="Conversar — escrever no chat da sala" />
+              {chatText.trim() && (
+                <button onClick={sendChat} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-voicecyan active:scale-90" aria-label="Enviar mensagem"><Icon name="send" size={18} /></button>
+              )}
+            </div>
+            <button onClick={() => setShowActivityDrawer((v) => !v)} data-testid="room-activity-drawer-btn" aria-expanded={showActivityDrawer} aria-haspopup="dialog" className="relative flex h-12 w-14 shrink-0 flex-col items-center justify-center rounded-full bg-white/10 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Atividades da sala: Jogos, Cinema e PK">
+              <span aria-hidden="true" className="flex translate-y-[1px] flex-col items-center gap-[3px]">
+                <span className="grid grid-cols-2 gap-[3px]">
+                  <span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" /><span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" />
+                  <span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" /><span className="h-[7px] w-[7px] rounded-[2px] bg-paper/85" />
+                </span>
+                <span className="text-[9px] font-semibold leading-[10px]">Atividades</span>
+              </span>
+              {(cinemaMode || (pk && !pk.finished) || dominoLive || (ludo && !ludo.finished && ludo.winner === null)) && (
+                <span aria-hidden="true" className="absolute right-1 top-1 h-2.5 w-2.5 rounded-full bg-voicecyan ring-2 ring-black/60" />
+              )}
+            </button>
+            <div className="relative h-12 w-[60px] shrink-0">
+              {onStage ? (
+                <button onClick={handleMicButton} data-testid="room-mic-main" className={`absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full border-2 bg-[#062a33] shadow-[0_0_26px_rgba(6,182,212,0.65)] active:scale-95 ${micOn ? 'border-voicecyan text-voicecyan' : 'border-red-400 text-red-400 shadow-[0_0_22px_rgba(248,113,113,0.5)]'}`} aria-label={micOn ? 'Falando — tocar para mutar' : 'Mutado — toque para falar'} aria-pressed={micOn}>
+                  <Icon name={micOn ? 'mic' : 'micOff'} size={28} />
+                </button>
+              ) : (
+                <button onClick={goUpFirstFree} data-testid="room-go-up" className="absolute left-0 top-0 flex h-[60px] w-[60px] -translate-y-[14px] items-center justify-center rounded-full border-2 border-voicecyan bg-[#062a33] text-voicecyan shadow-[0_0_26px_rgba(6,182,212,0.65)] active:scale-95" aria-label="Subir no palco para falar">
+                  <Icon name="mic" size={28} />
+                </button>
+              )}
+              <span data-testid="room-mic-legend" aria-hidden="true" className={`pointer-events-none absolute left-1/2 top-[40px] z-10 -translate-x-1/2 rounded-full bg-[#062a33] px-1.5 py-[3px] text-[9px] font-bold leading-none ring-1 ${onStage && !micOn ? 'text-red-400 ring-red-400/50' : 'text-voicecyan ring-voicecyan/40'}`}>{onStage ? (micOn ? 'Falando' : 'Mutado') : 'Subir'}</span>
+            </div>
+            <button onClick={() => setShowEmojiSheet((v) => !v)} className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-white/10 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Emoji" aria-expanded={showEmojiSheet} aria-haspopup="dialog">
+              <Icon name="smile" size={24} />
+            </button>
+            <button onClick={() => setShowGiftShop(true)} className="gift-send-gold flex h-12 w-12 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-95" aria-label="Presente — caixa de presentes">
+              <Icon name="gift" size={24} />
             </button>
           </div>
-        )}
-        {onStage && showChatInput && (
-          <div className="mx-auto flex max-w-3xl items-center gap-2 px-3 pt-3">
-            <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1.5 ring-1 ring-paper/10">
-              <input
-                autoFocus
-                value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    sendChat();
-                    setShowChatInput(false);
-                  }
-                }}
-                onFocus={() => {
-                  if (chatBlurTimer.current) {
-                    clearTimeout(chatBlurTimer.current);
-                    chatBlurTimer.current = null;
-                  }
-                }}
-                onBlur={() => {
-                  if (chatBlurTimer.current) clearTimeout(chatBlurTimer.current);
-                  chatBlurTimer.current = setTimeout(() => setShowChatInput(false), 200);
-                }}
-                placeholder="Diga algo..."
-                maxLength={200}
-                className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
-                aria-label="Escrever mensagem no chat da sala"
-              />
-              <button
-                onClick={() => {
-                  sendChat();
-                  setShowChatInput(false);
-                }}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
-                aria-label="Enviar mensagem"
-              >
-                <Icon name="send" size={17} />
-              </button>
-            </div>
-            <button
-              onClick={() => setShowChatInput(false)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="Fechar o campo de digitar"
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </div>
-        )}
-        {onStage ? (
-          <div className="mx-auto max-w-3xl px-3 py-2">
-            <div className="flex items-stretch gap-1.5" data-testid="room-stage-bar">
-              <button onClick={() => setShowChatInput((v) => !v)} className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Conversar — escrever no chat">
-                <Icon name="chat" size={21} /><span className="text-[11px] font-semibold leading-none">Conversar</span>
-              </button>
-              <button onClick={handleMicButton} className={`flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 ring-1 active:scale-95 ${micOn ? 'bg-panel/80 text-paper ring-paper/10' : 'bg-paper/10 text-red-200 ring-red-400/40'}`} aria-label={micOn ? 'Falando — tocar para mutar' : 'Mudo — toque para falar'}>
-                <Icon name={micOn ? 'mic' : 'micOff'} size={21} /><span className="text-[11px] font-semibold leading-none">{micOn ? 'Falando' : 'Mudo'}</span>
-              </button>
-              <button onClick={() => setShowGiftShop(true)} className="gift-send-gold flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-1.5 ring-2 ring-solargoldsoft/70 active:scale-95" aria-label="Presente — caixa de presentes">
-                <Icon name="gift" size={21} /><span className="text-[11px] font-semibold leading-none">Presente</span>
-              </button>
-              <button onClick={() => setShowEmojiSheet((v) => !v)} className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Emoji" aria-expanded={showEmojiSheet} aria-haspopup="dialog">
-                <Icon name="smile" size={21} /><span className="text-[11px] font-semibold leading-none">Emoji</span>
-              </button>
-              <button onClick={goDownStage} data-testid="room-go-down" className="flex min-h-[52px] flex-1 flex-col items-center justify-center gap-0.5 rounded-2xl bg-panel/80 px-1 py-1.5 text-paper ring-1 ring-paper/10 active:scale-95" aria-label="Descer do palco">
-                <Icon name="leave" size={21} /><span className="text-[11px] font-semibold leading-none">Descer</span>
-              </button>
-            </div>
-            <div className="mt-1.5 flex items-center justify-end gap-1.5">
-              <button onClick={() => setShowGamesCard(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 text-paper ring-1 ring-paper/10 active:scale-90" aria-label="Jogos da sala: Ludo, Dominó e Cinema"><Icon name="gamepad" size={19} /></button>
-              <button onClick={() => setShowDm(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 text-paper ring-1 ring-paper/10 active:scale-90" aria-label="Mensagens privadas"><Icon name="chatText" size={18} /></button>
-              <button onClick={() => setShowPk(true)} className="flex h-9 w-9 items-center justify-center rounded-full bg-panel/70 ring-1 ring-paper/10 active:scale-90" aria-label="PK — desafio de presentes"><span className="text-sm font-semibold italic text-mist">PK</span></button>
-            </div>
-          </div>
-        ) : (
-          <div className="mx-auto flex max-w-3xl items-center gap-1 px-3 py-3">
-            <button
-              onClick={() => setShowEmojiSheet((v) => !v)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-mist ring-1 ring-paper/15 active:scale-90"
-              aria-label="Emojis"
-              aria-expanded={showEmojiSheet}
-              aria-haspopup="dialog"
-            >
-              <Icon name="smile" size={19} />
-            </button>
-            <div className="flex min-w-0 flex-1 items-center gap-1 rounded-full bg-panel px-2 py-1 ring-1 ring-paper/10">
-              <input
-                value={chatText}
-                onChange={(e) => setChatText(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') sendChat();
-                }}
-                placeholder="Diga algo..."
-                maxLength={200}
-                className="min-w-0 flex-1 bg-transparent px-2 py-1 text-sm outline-none placeholder:text-faint/40"
-                aria-label="Escrever mensagem no chat da sala"
-              />
-              <button
-                onClick={sendChat}
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-mist active:scale-90"
-                aria-label="Enviar mensagem"
-              >
-                <Icon name="send" size={17} />
-              </button>
-            </div>
-            <button
-              onClick={() => setShowDm(true)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="Mensagens privadas"
-            >
-              <Icon name="chat" size={18} />
-            </button>
-            <button
-              onClick={() => setShowPk(true)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="PK — desafio de presentes"
-            >
-              <span className="text-sm font-semibold italic text-mist">PK</span>
-            </button>
-            <button
-              onClick={goUpFirstFree}
-              data-testid="room-go-up"
-              className="flex min-h-[44px] shrink-0 items-center gap-1 rounded-full bg-brand px-3 py-2 text-sm font-bold text-paper active:scale-95"
-              aria-label="Subir no palco"
-            >
-              <Icon name="mic" size={17} />
-              Subir
-            </button>
-            <button
-              onClick={() => setShowGiftShop(true)}
-              className="gift-send-gold flex h-10 w-10 shrink-0 items-center justify-center rounded-full ring-2 ring-solargoldsoft/70 active:scale-90"
-              aria-label="Caixa de presentes"
-            >
-              <Icon name="gift" size={18} />
-            </button>
-            <button
-              onClick={() => setShowGamesCard(true)}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-panel text-paper ring-1 ring-paper/15 active:scale-90"
-              aria-label="Jogos da sala: Ludo, Dominó e Cinema"
-            >
-              <Icon name="gamepad" size={20} />
-            </button>
-          </div>
-        )}
+        </div>
       </div>
 
       {/* modal recarga (tema próprio dourado) */}

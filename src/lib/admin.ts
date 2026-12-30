@@ -223,12 +223,22 @@ export interface RedeemedGrants {
   labels: string[];
   /** Total de cristais creditados neste resgate (para a celebração). */
   crystals: number;
+  /**
+   * Cristais creditados NO SERVIDOR neste resgate: já têm lançamento
+   * no extrato, então quem celebra é a detecção pelo extrato
+   * (panelReward) — celebrar aqui também duplicaria a festa.
+   */
+  serverCrystals: number;
+  /** Cristais creditados só neste aparelho (fallback sem servidor). */
+  localCrystals: number;
 }
 
 export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> {
   const pending = await listPendingGrants(uid);
   const received: string[] = [];
   let crystals = 0;
+  let serverCrystals = 0;
+  let localCrystals = 0;
   for (const grant of pending) {
     if (grant.kind === 'crystals') {
       // Carteira no servidor (054): a RPC consome a entrega e credita
@@ -237,6 +247,7 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
       if (credit.status === 'server') {
         if (credit.credited > 0) {
           crystals += credit.credited;
+          serverCrystals += credit.credited;
           received.push(`${credit.credited.toLocaleString('pt-BR')} cristais`);
         }
         continue;
@@ -254,6 +265,7 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
         const credited = addCrystals(amount);
         if (credited > 0) {
           crystals += credited;
+          localCrystals += credited;
           received.push(`${credited.toLocaleString('pt-BR')} cristais`);
         }
       }
@@ -295,5 +307,5 @@ export async function redeemPendingGrants(uid: string): Promise<RedeemedGrants> 
       received.push(`${item.name}${leftDays != null ? ` (${leftDays} ${leftDays === 1 ? 'dia restante' : 'dias restantes'})` : ' (permanente)'}`);
     }
   }
-  return { labels: received, crystals };
+  return { labels: received, crystals, serverCrystals, localCrystals };
 }

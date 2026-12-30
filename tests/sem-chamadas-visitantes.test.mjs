@@ -15,5 +15,5 @@ assert.doesNotMatch(db,/setMyPeerId|getPeerIdOnCloud/,'sem peer de chamada na nu
 // Sala de voz preservada: palco, mic, Cinema e barrinha de ouvintes.
 assert.match(room,/handleMicButton/,'mic da sala preservado');
 assert.match(room,/CinemaPlayer/,'Cinema preservado');
-assert.match(room,/Plateia •/,'ouvintes da sala preservados');
+assert.match(room,/room-audience-strip/,'ouvintes da sala preservados (faixa só fotinhas, final 96)');
 console.log('sem-chamadas-visitantes: ok');

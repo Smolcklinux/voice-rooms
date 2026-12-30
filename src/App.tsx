@@ -65,7 +65,14 @@ import {
   normalizeInviteCode,
   redeemPendingInvite,
 } from './lib/invite';
-import { syncWalletFromServer } from './lib/walletServer';
+import { fetchServerStatement, syncWalletFromServer } from './lib/walletServer';
+import {
+  PANEL_REWARD_EVENT,
+  detectNewPanelRewards,
+  loadSeenPanelRewardIds,
+  requestOpenWallet,
+  saveSeenPanelRewardIds,
+} from './lib/panelReward';
 import { refreshShopFrames } from './lib/shopFrames';
 // A sala (com o motor de voz LiveKit/PeerJS, Lottie e Ludo) só carrega
 // quando o usuário entra numa sala — fora dela, o app inicial não paga
@@ -436,19 +443,69 @@ function AppInner() {
             }
           }
           const received = await redeemPendingGrants(profile.uid);
-          if (!alive || received.labels.length === 0) continue;
-          // Saldo já subiu (saveWallet avisa a carteira): celebra os
-          // cristais e avisa o resto (moldura) no balão do Fallou Oficial.
-          if (received.crystals > 0) {
+          if (!alive) continue;
+          // Recompensa do painel (Fase A): com a carteira migrada, o
+          // servidor credita na inserção e marca claimed_at antes de
+          // o app olhar — pendentes volta vazio e a celebração pelo
+          // resgate nunca disparava. A detecção é pelo EXTRATO do
+          // servidor (valor provado no banco; Realtime/polling são só
+          // gatilho): lançamento novo celebra uma vez por conta neste
+          // aparelho, primeira leitura grava a base sem festa do
+          // passado. Cristal resgatado no servidor neste ciclo já
+          // está no extrato relido abaixo, então não soma de novo;
+          // cristal só-local (fallback) e base inicial celebram pelo
+          // resgate. Sem extrato (offline/sem RPC), vale o resgate.
+          const statement = await fetchServerStatement(profile.uid);
+          if (!alive) continue;
+          let celebrate = received.localCrystals;
+          let freshReward = false;
+          if (statement) {
+            const detection = detectNewPanelRewards(
+              statement,
+              loadSeenPanelRewardIds(profile.uid),
+            );
+            saveSeenPanelRewardIds(profile.uid, detection.seen);
+            freshReward = detection.freshTotal > 0;
+            celebrate += detection.baseline
+              ? received.serverCrystals
+              : detection.freshTotal;
+          } else {
+            celebrate += received.serverCrystals;
+          }
+          if (freshReward || received.serverCrystals > 0) {
+            // Saldo espelhado acompanha na hora (saveWallet avisa a
+            // tela) e a carteira aberta relê o extrato pelo evento.
+            await syncWalletFromServer(profile.uid);
+            if (!alive) continue;
+            window.dispatchEvent(
+              new CustomEvent(PANEL_REWARD_EVENT, {
+                detail: { uid: profile.uid },
+              }),
+            );
+          }
+          if (celebrate > 0) {
             setLevelParty(
               makeCelebration(
                 'crystal',
-                `+${received.crystals.toLocaleString('pt-BR')} cristais`,
-                'Você recebeu do Fallou Oficial.',
+                `+${celebrate.toLocaleString('pt-BR')} cristais`,
+                'Recompensa do Fallou Oficial — já está no seu saldo e no extrato da carteira.',
               ),
             );
           }
-          showGrantToast(`Você recebeu do Fallou Oficial: ${received.labels.join(', ')}.`);
+          const otherLabels = received.labels.filter(
+            (label) => !/^\d[\d.]* cristais$/.test(label),
+          );
+          if (celebrate > 0 && otherLabels.length > 0) {
+            showGrantToast(
+              `Você recebeu do Fallou Oficial: +${celebrate.toLocaleString('pt-BR')} cristais de recompensa e ${otherLabels.join(', ')}.`,
+            );
+          } else if (celebrate > 0) {
+            showGrantToast(
+              `+${celebrate.toLocaleString('pt-BR')} cristais — recompensa do Fallou Oficial. Veja em Eu → Minha carteira → Extrato.`,
+            );
+          } else if (otherLabels.length > 0) {
+            showGrantToast(`Você recebeu do Fallou Oficial: ${otherLabels.join(', ')}.`);
+          }
         } while (queued && alive);
       } catch {
         // Rede falhou: não trava o vigia; o próximo ciclo tenta de novo.
@@ -848,6 +905,35 @@ function AppInner() {
     setPendingDmUid(target);
     setView({ kind: 'lobby' });
     navigateTab('mensagem');
+    // só na abertura/navegação do push, depois do login
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile?.uid]);
+
+  // Push de recompensa (toque): /?carteira=1 abre Eu → Minha
+  // carteira, onde saldo e extrato mostram o lançamento. O pedido
+  // vai por sessionStorage escopado porque a aba Eu é lazy e pode
+  // ainda não estar montada quando o link é tratado.
+  const carteiraHandledRef = useRef<string>('');
+  useEffect(() => {
+    if (!profile) return;
+    let wantsWallet = false;
+    try {
+      wantsWallet =
+        new URLSearchParams(window.location.search).get('carteira') === '1';
+    } catch {
+      wantsWallet = false;
+    }
+    if (!wantsWallet) return;
+    if (carteiraHandledRef.current === profile.uid) return;
+    carteiraHandledRef.current = profile.uid;
+    try {
+      window.history.replaceState(window.history.state, '', window.location.pathname);
+    } catch {
+      // segue mesmo assim
+    }
+    requestOpenWallet(profile.uid);
+    setView({ kind: 'lobby' });
+    navigateTab('eu');
     // só na abertura/navegação do push, depois do login
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile?.uid]);

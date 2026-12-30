@@ -5,6 +5,7 @@ import { isAppOwner } from '../staff';
 import { captureVoiceError } from '../errorMonitoring/monitor';
 import type { Profile } from '../types';
 import type { SeatInvite, SeatSignal } from './types';
+import { planSeatPollMerge } from './seatPollDecision';
 
 /**
  * Assentos — regra de negócio do Fallou (não do motor de voz).
@@ -170,6 +171,8 @@ export class SeatStore {
   private deniedTimer: number | null = null;
   private repairTimer: number | null = null;
   private inviteTimer: number | null = null;
+  private seatPollTimer: number | null = null;
+  private seatPollInFlight = false;
   /** Limpeza externa de cadeira alheia aguardando confirmação (carência). */
   private pendingSeatClears = new Map<string, number>();
   private stopped = false;
@@ -363,6 +366,37 @@ export class SeatStore {
           (payload) => this.handleLockChange(payload),
         )
         .subscribe();
+      // Teste real 30/12: troca de cadeira alheia não chegava ao
+      // observador (só recarregando) — evento Realtime de
+      // room_members pode não ser entregue (RLS/publicação).
+      // Conferência leve a cada 4s funde pelo mesmo caminho do
+      // evento; sem mudança, nada redesenha.
+      this.seatPollTimer = window.setInterval(() => {
+        // Sem sobrepor polls nem gastar leitura com a tela oculta.
+        if (this.stopped || this.seatPollInFlight || document.hidden) return;
+        this.seatPollInFlight = true;
+        void sb.from('room_members').select('uid,seat').eq('room_id', roomId)
+          .then(({ data, error }) => {
+            if (this.stopped || error || !Array.isArray(data)) return;
+            // Troca/descida alheia pelo mesmo caminho do Realtime
+            // (carência de descida vale); poll sem linhas dos
+            // outros (RLS) não derruba cadeira conhecida.
+            for (const u of planSeatPollMerge(
+              this.opts.profile.uid,
+              this.seatByUid,
+              data as MemberRow[],
+            )) {
+              this.handleMemberChange({
+                eventType: 'UPDATE',
+                new: { uid: Number(u.uid), seat: u.seat },
+              });
+            }
+          })
+          .then(
+            () => { this.seatPollInFlight = false; },
+            () => { this.seatPollInFlight = false; },
+          );
+      }, 4000);
     } catch {
       // Supabase fora ou migração 009 ainda não aplicada: modo local.
       this.useSupabase = false;
@@ -374,6 +408,7 @@ export class SeatStore {
     if (this.deniedTimer !== null) window.clearTimeout(this.deniedTimer);
     if (this.repairTimer !== null) window.clearInterval(this.repairTimer);
     if (this.inviteTimer !== null) window.clearInterval(this.inviteTimer);
+    if (this.seatPollTimer !== null) window.clearInterval(this.seatPollTimer);
     // Sair da sala limpa minha cadeira/convites/pedido na origem: nada
     // de presença fantasma nem cadeira velha esperando na próxima sala.
     // A limpeza espera um respiro e desiste se eu já reentrei e sentei
@@ -1040,8 +1075,10 @@ export class SeatStore {
     let changed = false;
     for (const uid of [...this.seatByUid.keys()]) {
       if (uid !== this.opts.profile.uid && !uids.has(uid)) {
-        this.seatByUid.delete(uid);
-        changed = true;
+        // null, não delete: snapshot transitório não apaga o
+        // conhecimento da pessoa (30/12, Maria no palco sem cadeira).
+        if (this.seatByUid.get(uid) !== null) changed = true;
+        this.seatByUid.set(uid, null);
       }
     }
     if (changed) this.opts.onChange();

@@ -48,6 +48,7 @@ import { GIFT_CATALOG } from './gifts';
 import { giftSendFingerprint } from './giftGuard';
 import {
   classifyWalletError,
+  isGiftPresenceRefusal,
   decideAdoption,
   exchangeFitsGoldCap,
   mergeServerOwned,
@@ -628,7 +629,7 @@ export async function creditProvenSource(
       p_ref: ref ?? null,
     });
     if (error) {
-      return classifyWalletError(error.message ?? '') === 'missing' && crystalMissingIsLocal(uid)
+      return classifyWalletError(error.message ?? '', (error as {code?: string}).code) === 'missing' && crystalMissingIsLocal(uid)
         ? { status: 'local' }
         : { status: 'failed' };
     }
@@ -688,7 +689,7 @@ async function spendOnServer(
       p_key: key,
     });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing') {
         // Função inexistente não debitou nada: a chave pode sair.
         clearPendingKey(uid, fingerprint);
@@ -811,6 +812,9 @@ export async function sendGiftOnServer(
     qty: number;
     toUids: string[];
     expectedTotal: number;
+    /** Renova minha presença na sala (join+heartbeat) para o retry
+     * único após recusa de presença — mesma chave, sem novo débito. */
+    refreshPresence?: () => Promise<void>;
   },
 ): Promise<GiftSendResult> {
   const sb = getSupabase();
@@ -863,6 +867,13 @@ export async function sendGiftOnServer(
   }
   const key = pendingKey(uid, effectiveFingerprint);
   try {
+    // Retry idempotente de presença (correção sala de voz 30/12):
+    // recusa de presença = transação revertida, nada debitou. Renova
+    // join/heartbeat e repete UMA vez com a MESMA chave pendente —
+    // se a primeira tivesse debitado, o servidor devolveria a prova
+    // sem debitar de novo. Sem refreshPresence, comportamento antigo.
+    let presenceRetried = false;
+    for (;;) {
     const { data, error } = await sb.rpc('gift_send_server', {
       p_room_id: args.roomId ?? null,
       p_gift_id: args.giftId,
@@ -871,7 +882,17 @@ export async function sendGiftOnServer(
       p_key: key,
     });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      if (
+        !presenceRetried &&
+        args.roomId &&
+        args.refreshPresence &&
+        isGiftPresenceRefusal(error.message ?? '')
+      ) {
+        presenceRetried = true;
+        await args.refreshPresence().catch(() => undefined);
+        continue;
+      }
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && crystalMissingIsLocal(uid)) {
         clearPendingKey(uid, effectiveFingerprint);
         clearUncertainGiftAttempt(uid, effectiveFingerprint);
@@ -909,6 +930,7 @@ export async function sendGiftOnServer(
     });
     markServerMode(uid);
     return { status: 'server', proof };
+    }
   } catch {
     markUncertainGiftAttempt(uid, effectiveFingerprint);
     return { status: 'failed', uncertain: true, message: GIFT_UNCERTAIN_MESSAGE };
@@ -920,9 +942,19 @@ export async function sendGiftOnServer(
 export async function fetchServerStatement(uid: string): Promise<LedgerEntry[] | null> {
   const sb = getSupabase();
   if (!sb) return null;
+  // Recompensa do painel relê o extrato no polling do App: sem a RPC
+  // no servidor, não martela a cada ciclo — marca ausente e segue
+  // local honesto (a detecção volta sozinha quando a ponte existir).
+  if (isRpcKnownMissing('wallet_statement')) return null;
   try {
     const { data, error } = await sb.rpc('wallet_statement', { p_limit: 50 });
-    if (error || !Array.isArray(data)) return null;
+    if (error || !Array.isArray(data)) {
+      if (error && classifyWalletError(error.message ?? '', (error as { code?: string }).code) === 'missing') {
+        markRpcMissing('wallet_statement');
+      }
+      return null;
+    }
+    markRpcPresent('wallet_statement');
     markServerMode(uid);
     const entries: LedgerEntry[] = [];
     for (const row of data as Record<string, unknown>[]) {
@@ -995,7 +1027,7 @@ export async function syncOwnedFromServer(
     if (error) {
       // Posse de loja não entrou na ponte 094: sem a RPC, a posse
       // local continua sendo a verdade da mochila (nada some).
-      return classifyWalletError(error.message ?? '') === 'missing'
+      return classifyWalletError(error.message ?? '', (error as {code?: string}).code) === 'missing'
         ? { status: 'local' }
         : { status: 'failed' };
     }
@@ -1049,7 +1081,7 @@ export async function claimGoldOnServer(
       p_ref: ref,
     });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) return { status: 'local' };
       return {
         status: 'failed',
@@ -1143,7 +1175,7 @@ export async function exchangeOnServer(uid: string): Promise<ExchangeResult> {
   try {
     const { data, error } = await sb.rpc('exchange_crystal_gold', { p_key: key });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) {
         clearPendingKey(uid, fingerprint);
         return { status: 'local' };
@@ -1296,7 +1328,7 @@ async function shopRpc(
       p_key: key,
     });
     if (error) {
-      const kindErr = classifyWalletError(error.message ?? '');
+      const kindErr = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kindErr === 'missing' && goldMissingIsLocal(uid)) {
         clearPendingKey(uid, fingerprint);
         return { status: 'local' };
@@ -1453,7 +1485,7 @@ export async function luckyBagSendOnServer(
       p_key: key,
     });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) {
         clearPendingKey(uid, fingerprint);
         try { localStorage.removeItem(BAG_DRAFT_KEY(uid, fingerprint)); } catch { /* ignora */ }
@@ -1523,7 +1555,7 @@ export async function luckyBagClaimOnServer(
   try {
     const { data, error } = await sb.rpc('lucky_bag_claim', { p_bag_id: bagId });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) return { status: 'local' };
       if (kind === 'missing') {
         // Mesma trava explícita do envio: creditar local sumiria
@@ -1582,7 +1614,7 @@ export async function luckyBagRefundOnServer(
   try {
     const { data, error } = await sb.rpc('lucky_bag_refund', { p_bag_id: bagId });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) return { status: 'local' };
       if (kind === 'missing') {
         // Reembolso pendente continua guardado (nada é marcado
@@ -1690,7 +1722,7 @@ export async function spinWheelOnServer(roomCode: string): Promise<WheelSpinResu
       markRpcPresent('room_wheel_spin');
       return {
         status: 'failed',
-        message: classifyWalletError(error.message ?? '') === 'definitive'
+        message: classifyWalletError(error.message ?? '', (error as {code?: string}).code) === 'definitive'
           ? (error.message ?? 'Roleta recusada.')
           : 'Nao consegui girar a roleta no servidor agora — tente de novo.',
       };
@@ -1736,7 +1768,7 @@ export async function megaphoneBeginOnServer(uid: string): Promise<MegaphoneBegi
   try {
     const { data, error } = await sb.rpc('megaphone_begin', { p_key: key });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && goldMissingIsLocal(uid)) {
         clearPendingKey(uid, 'megaphone');
         return { status: 'local' };
@@ -1791,7 +1823,7 @@ export async function megaphoneConfirmOnServer(
   try {
     const { data, error } = await sb.rpc('megaphone_confirm', { p_key: key });
     if (error) {
-      const kind = classifyWalletError(error.message ?? '');
+      const kind = classifyWalletError(error.message ?? '', (error as {code?: string}).code);
       if (kind === 'missing' && isWalletServerMode(uid)) {
         // Entrega já confirmada na tela, débito no saldo do
         // servidor via wallet_spend (094), mesma chave pendente do

@@ -31,7 +31,11 @@ assert.equal((panel.match(/const notified = await notifyOfficial\(/g) ?? []).len
 assert.doesNotMatch(panel, /já está na sua mochila|saldo já foi atualizado/,
   'aviso não antecipa crédito que só entra ao abrir o app');
 assert.match(panel, /entra na sua mochila quando você abrir o app/);
-assert.match(panel, /entram no seu saldo quando você abrir o app/);
+// Fase A diamantes (30/12): DM de cristais diz o estado real do
+// crédito e o motivo (panelRewardDmText) — não promete mais
+// "quando você abrir o app" para conta migrada, que já creditou.
+assert.match(panel, /panelRewardDmText\(\{ amount, reason, state: walletState \}\)/,
+  'DM de cristais com motivo e estado real da carteira');
 assert.match(panel, /O aviso no canal oficial não foi gravado/,
   'falha do aviso é dita, não vira sucesso completo');
 

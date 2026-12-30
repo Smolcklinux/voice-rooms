@@ -56,6 +56,11 @@ import {
   type MomentCloudFailure,
   type MomentCloudResult,
 } from './momentSync';
+import {
+  classifyRoomCreateSession,
+  roomCreateBlocked,
+  type RoomCreateSession,
+} from './roomCreateDecision';
 
 export type { MomentCloudFailureKind, MomentCloudResult } from './momentSync';
 
@@ -130,6 +135,23 @@ export async function checkDmCloudSession(myUid: string): Promise<boolean | null
     return data !== null && String(data) === myUid;
   } catch {
     return null;
+  }
+}
+
+/**
+ * Sessão para CRIAR sala: diferente da DM, sessão null/anônima/sem
+ * vínculo não é recusa — é 'unknown' e o insert decide pela RLS
+ * (correção sala de voz 30/12, fiscal: preflight não pode barrar
+ * quem criava). Só UID de outra conta é 'mismatch'.
+ */
+export async function checkRoomCreateSession(myUid: string): Promise<RoomCreateSession> {
+  const sb = getSupabase();
+  if (!sb || !isValidUid(myUid)) return 'unknown';
+  try {
+    const { data, error } = await sb.rpc('falou_my_uid');
+    return classifyRoomCreateSession(myUid, data, Boolean(error));
+  } catch {
+    return 'unknown';
   }
 }
 
@@ -1434,6 +1456,17 @@ export async function createRoom(
   try {
     const existing = await getMyRoom(profile.uid);
     if (existing) return { room: existing, existing: true };
+    // Preflight de vínculo (teste real 30/12): usuário novo vinculado
+    // com sessão divergente caía na RLS do insert e ouvia "confira a
+    // internet". Tenta vincular a sessão atual e só então insere.
+    // Só mismatch comprovado tenta vínculo e pode barrar; sessão
+    // null/anônima (unknown) segue para o insert e a RLS decide.
+    if (roomCreateBlocked(await checkRoomCreateSession(profile.uid))) {
+      await Promise.resolve(sb.rpc('link_my_auth_id', { p_uid: Number(profile.uid) })).catch(() => null);
+      if (roomCreateBlocked(await checkRoomCreateSession(profile.uid))) {
+        throw new Error('Sua sessão não está vinculada à sua conta, então a sala não foi criada. Saia e entre de novo com o mesmo e-mail e tente criar.');
+      }
+    }
     // F7: código antigo com letras NUNCA volta como código
     // atual nem é regravado em profiles.room_code — ele vira
     // legacy_code da sala nova e o código atual nasce numérico.
@@ -1517,11 +1550,17 @@ export async function createRoom(
         // aparelho (a "Pudim" 49HBYS do Gabriel nunca chegou ao banco).
         logDbError('criação da sala não gravada', error ?? 'sem dados');
       }
-      return retry ? { room: retry, existing: true } : null;
+      if (retry) return { room: retry, existing: true };
+      if (error?.code === '42501') {
+        throw new Error('O servidor recusou criar a sala nesta conta (sessão ou cadastro). Saia e entre de novo com o mesmo e-mail; se continuar, fale com o suporte Fallou.');
+      }
+      return null;
     }
     const row = data as DbRoomRow;
     return { room: toRoomInfo(row, profile.name, 0), existing: false };
-  } catch {
+  } catch (e) {
+    // Erro honesto de vínculo/recusa sobe para a tela; resto vira null.
+    if (e instanceof Error && /sessão não está vinculada|servidor recusou criar/.test(e.message)) throw e;
     return null;
   }
 }

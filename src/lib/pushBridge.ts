@@ -20,7 +20,7 @@
  */
 
 export type PushChannel = 'web' | 'unifiedpush';
-export type PushKind = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry';
+export type PushKind = 'follow' | 'gift' | 'invite' | 'message' | 'room-entry' | 'reward';
 export type PushActionId = 'entrar' | 'responder';
 
 /** Os 6 pets oficiais — nunca inventar pet novo no payload. */
@@ -51,6 +51,7 @@ const ROOM_CODE_RE = /^[A-Za-z0-9]{6}$/;
  *   /?conversa=<uid>       (DM com a pessoa — botão Responder)
  *   /?dm=<uid>             (legado do servidor antigo -> conversa)
  *   /?perfil=<uid>         (perfil de quem seguiu)
+ *   /?carteira=1           (Minha carteira — recompensa do painel)
  * Qualquer outra coisa (externa, //host, javascript:, parâmetro
  * extra, uid inválido) cai para '/'.
  */
@@ -63,6 +64,7 @@ export function safeInternalUrl(raw: unknown): string {
   if (m) return `/?conversa=${m[1]}`;
   m = raw.match(/^\/?\?perfil=([1-9]\d{0,11})$/);
   if (m) return `/?perfil=${m[1]}`;
+  if (/^\/?\?carteira=1$/.test(raw)) return '/?carteira=1';
   return '/';
 }
 
@@ -99,7 +101,7 @@ export function actionsForPush(type: PushKind, url: string): PushAction[] {
 export interface FallouPushPayload {
   title: string;
   body: string;
-  /** Tipo do evento (follow|gift|invite|message|room-entry). */
+  /** Tipo do evento (follow|gift|invite|message|room-entry|reward). */
   type: PushKind;
   /** Mesmo valor em português, para o lado nativo/APK. */
   tipo: PushKind;

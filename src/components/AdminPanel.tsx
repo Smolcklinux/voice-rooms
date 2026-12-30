@@ -67,6 +67,12 @@ import { signInWithGoogle } from '../lib/auth';
 import { GOOGLE_LAUNCH_LOCK_MS } from '../lib/oauthReturn';
 import { purgeContactPhoto, type MomentPost } from '../lib/social';
 import { MAX_WALLET_BALANCE } from '../lib/economy';
+import {
+  panelRewardDmText,
+  panelRewardSentNote,
+  panelRewardWalletState,
+} from '../lib/panelReward';
+import { notifyUser } from '../lib/push';
 import { PETS } from '../lib/personality';
 import {
   REPORT_REASONS,
@@ -1039,17 +1045,32 @@ export default function AdminPanel({ me, onClose }: { me: Profile; onClose: () =
       setSendDone(`Este envio já estava registrado para ${t.name} (UID ${t.uid}) — nada foi duplicado. Confira no Registro.`);
       return true;
     }
+    // DM oficial com o motivo e o estado real do crédito (snapshot
+    // que o painel já carrega): migrada já está no saldo, não
+    // migrada entra ao abrir/sincronizar, teto fica guardado.
+    // Antes a DM prometia "quando você abrir o app" para todo mundo
+    // e o motivo sumia para quem recebia.
+    const walletState = panelRewardWalletState({
+      crystalsBalance: targetSnapshot?.crystalsBalance,
+      walletStatus: targetSnapshot?.walletStatus,
+      amount,
+      maxBalance: MAX_WALLET_BALANCE,
+    });
     const notified = await notifyOfficial(
       t.uid,
-      `${amount.toLocaleString('pt-BR')} cristais foram enviados para você! Eles entram no seu saldo quando você abrir o app.`,
+      panelRewardDmText({ amount, reason, state: walletState }),
     );
+    // Push de recompensa (app fechado): fato provado no servidor a
+    // partir desta entrega; falha de push não desfaz nem duplica a
+    // entrega — DM + detecção no extrato são a rede de segurança.
+    void notifyUser(t.uid, me.uid, 'reward', { grantId: result.grant.id });
     releaseActing();
     grantKeyRef.current = null;
     clearDraft();
     setSendDone(
       (notified
-        ? `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app; ela foi avisada no canal oficial.`
-        : `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). Entram no saldo quando a pessoa abrir o app. O aviso no canal oficial não foi gravado; avise por outro caminho.`)
+        ? `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). ${panelRewardSentNote(walletState)} Ela foi avisada no canal oficial com o motivo.`
+        : `${amount.toLocaleString('pt-BR')} cristais enviados para ${t.name} (UID ${t.uid}). ${panelRewardSentNote(walletState)} O aviso no canal oficial não foi gravado; avise por outro caminho.`)
       + (result.fallback
         ? ' Enviado pelo caminho antigo: Registro e trava anti-duplicação aguardando a ponte 091 — não repita sem conferir com a pessoa.'
         : ' Está no Registro.'),

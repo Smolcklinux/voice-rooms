@@ -31,12 +31,13 @@ assert.match(balloon, /z-\[90\]/, 'balão continua o único sobre o presente gra
 assert.match(room, /floatCombo && !bigGift/, 'combo flutuante some na cena grande');
 assert.match(room, /comboBanner && !bigGift/, 'selo de combo some na cena grande');
 
-// 44 — topo da sala: quebra, trunca, esconde secundário, alvos 44px.
-assert.match(room, /flex max-w-3xl flex-wrap items-center/, 'topo quebra em vez de estourar');
-assert.match(room, /min-h-11 min-w-\[7rem\] flex-1/, 'nome da sala encolhe e trunca');
-assert.match(room, /hidden min-\[420px\]:inline/, 'rótulo Seguir some em tela estreita');
-assert.match(room, /min-\[480px\]:flex/, 'nível da sala some em tela estreita');
-assert.match(room, /md:flex/, 'top 1 da hora só em tela maior');
+// 44 — topo final 96/100 (Gabriel, 30/12): nome/ID truncam à
+// esquerda, coração no meio, pontinhos + engrenagem no canto;
+// sem Sair/foguinho/Cinema/nível/top1 no topo (rank no menu).
+assert.match(room, /relative mx-auto flex min-h-\[64px\] max-w-3xl items-center/, 'topo final sem estourar');
+assert.match(room, /min-w-0 max-w-\[42%\] shrink/, 'nome da sala encolhe e trunca');
+assert.match(room, /room-heart-slot/, 'coração no meio do topo');
+assert.doesNotMatch(room.slice(room.indexOf('<header'), room.indexOf('</header>')), /flame|room-leave-btn/, 'sem foguinho nem Sair no topo');
 // Kebab único funde menu+diversão: voltar e kebab com 44px no topo,
 // gatilho do kebab também 44px e folha em z-68 (abaixo do presente
 // grande z-70, do combo e do toast z-84).

@@ -164,23 +164,23 @@ assert.match(cssKeyframes('speaking-pulse-seat'), /box-shadow: 0 0 0 6px/, 'halo
 assert.doesNotMatch(cssKeyframes('speaking-pulse-seat'), /box-shadow: 0 0 0 (?:[7-9]|\d{2,})px/, 'halo da cadeira nunca passa de 6px');
 assert.doesNotMatch(tile, /scale-\[1\.05\]/, 'cadeira falando não escala (grade alinhada)');
 
-// 8. Grade histórica organizada: padrão 8 total dono+4+3 centradas;
-// 12 dono+4+4+3; 15 dono+4+4+4+2. Nível libera 12/15.
-assert.match(room,/grid-cols-8 gap-x-1 gap-y-7/,'grade 8 colunas internas');
-assert.strictEqual((room.match(/col-span-8 mx-auto flex w-\[88px\]/g)||[]).length,2,'dono topo inteiro');
-assert.match(room,/seatColStart/,'fileira incompleta centrada');
-assert.match(room,/rem === 3 \? 'col-start-2' : rem === 2 \? 'col-start-3'/,'centra 3 e 2');
+// 8. Grade final 96/100 (Gabriel, 30/12): cadeiras 1-8 do mesmo
+// tamanho em 4 colunas (dono na 1, sem cadeira gigante no topo);
+// 12/15 seguem em fileiras de 4. Nível libera 12/15.
+assert.match(room,/grid-cols-4 gap-x-1 gap-y-7/,'grade 4 colunas');
+assert.doesNotMatch(room,/col-span-8 mx-auto flex w-\[88px\]/,'dono sem topo inteiro');
+assert.match(room,/seatDisplayNumber\(seat\)/,'selinho 1..N em toda cadeira');
 assert.match(room,/\[4, 8, 12, 15\]\.includes\(n\) \? n : 8/,'padrao 8 total');
 assert.match(room,/n === 12 \? 3 : n === 15 \? 5/,'nivel libera 12 Lv3 15 Lv5');
 assert.match(room,/w-\[64px\] shrink-0/,'foto preenche cadeira 64');
-assert.match(room,/Plateia •/,'visitantes preservados');
+assert.match(room,/room-audience-strip/,'visitantes preservados (faixa só fotinhas, final 96)');
 assert.match(room,/toggleCinema/,'Cinema preservado');
 
 // 8b. Cinema 2x2: foto no MESMO diâmetro da cadeira comum (74px),
 // card com pt-8 para ornamento de cima (até ~27px) e mute dentro
 // do card, sem padding lateral comendo a foto.
 assert.strictEqual((room.match(/relative flex w-full flex-col items-center rounded-\[20px\] bg-white\/\[0\.05\] px-2 pb-3 pt-8 shadow-/g) || []).length, 2, 'card do Cinema (ocupada e vazia) 2x2 com pt-8');
-assert.strictEqual((room.match(/cinema-seat-photo mx-auto shrink-0/g) || []).length, 2, 'foto/círculo vazio do Cinema centrados no diâmetro comum');
+assert.strictEqual((room.match(/cinema-seat-photo (?:relative )?mx-auto shrink-0/g) || []).length, 2, 'foto/círculo vazio do Cinema centrados no diâmetro comum');
 assert.match(cssRule('.cinema-seat-photo'), /width: 74px;/, 'diâmetro Cinema = 74px, igual à cadeira comum');
 // Coluna do Cinema: (vw - 48 - 12 de vão)/2 = 165 em 390, 150 em
 // 360; foto de 74 centrada deixa 45,5/38px até a borda do card,
@@ -190,7 +190,7 @@ assert.strictEqual((390 - 60) / 2, 165, 'coluna Cinema em 390');
 assert.strictEqual((360 - 60) / 2, 150, 'coluna Cinema em 360');
 assert.ok((150 - 74) / 2 > 31.4, 'ornamento mais largo cabe dentro do card em 360');
 // Cadeira vazia quadrada no diâmetro da foto (comum, dono, Cinema).
-assert.match(room, /relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 \$\{cinemaMode && seat !== 0 \? 'cinema-seat-photo mx-auto shrink-0' : seat === 0 \? 'w-full' : 'w-\[64px\] shrink-0'\}/, 'vazia aspect-square no diâmetro da foto');
+assert.match(room, /relative flex aspect-square items-center justify-center rounded-full border-2 border-dashed transition active:scale-95 \$\{cinemaMode && seat !== 0 \? 'cinema-seat-photo mx-auto shrink-0' : 'w-\[64px\] shrink-0'\}/, 'vazia aspect-square no diâmetro da foto (dono igual, final 96)');
 
 // 9. Estado do microfone no aria-label do botão (aria-label em span
 // é ignorado por leitor de tela); badge visual vira aria-hidden.

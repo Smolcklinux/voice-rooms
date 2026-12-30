@@ -48,7 +48,10 @@ assert.match(room, /if \(cinemaMode\) \{ setCinemaCloseConfirm\(true\); return; 
 assert.match(room, /data-testid="cinema-close-confirm"/);
 assert.match(room, /Continuar assistindo/);
 assert.match(room, /onClick=\{\(\) => void closeCinema\(\)\} data-testid="cinema-close-off"/);
-assert.match(room, /data-testid="room-cinema-bar-btn"[\s\S]*?disabled=\{!canRoomConfig\}|disabled=\{!canRoomConfig\}[\s\S]*?data-testid="room-cinema-bar-btn"/);
+// Final 96/100: Cinema na fileira inferior; quem não pode ligar
+// toca e recebe o motivo (toast), em vez de botão morto desativado.
+assert.match(room, /data-testid="room-cinema-bar-btn"[\s\S]*?aria-pressed=\{cinemaMode\}/);
+assert.match(room, /Só o dono ou admin da sala liga o Modo Cinema/);
 assert.match(room, /cinemaMode \? 'Ligado' : canRoomConfig \? 'Abrir' : isOfficialRoomView \? 'Só donos' : 'Só dono\/admin'/);
 
 // 6) Painel do Fallou no Eu só UID 1-3 (full), /pn continua.
@@ -56,8 +59,9 @@ assert.match(eu, /panelAccess\.access === 'full' && \([\s\S]*?data-testid="eu-ad
 assert.match(eu, /panel === 'admin-panel' && panelAccess\.access === 'full'/);
 assert.match(dm, /body\.toLowerCase\(\) === '\/pn'/, '/pn continua no canal oficial');
 
-// 7) Sair com texto >=44px, mesmo onLeave, kebab mantém o item.
-assert.match(room, /data-testid="room-leave-btn"[\s\S]*?min-h-11[\s\S]*?Sair/);
+// 7) Final 96/100: sem Sair no topo; sair fica no kebab (item
+// vermelho separado) e no voltar do celular, mesmo onLeave.
+assert.doesNotMatch(room, /data-testid="room-leave-btn"/);
 assert.match(room, /id: 'sair'.*label: 'Sair da sala'/);
 
 // 8) clear-pin pela RPC pronta, só painel completo, com motivo.

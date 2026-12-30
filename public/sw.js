@@ -1,6 +1,7 @@
 /* Service worker do Fallou Chat Voice — notificações push.
  * Segurança: o toque/botão da notificação só abre caminho interno
- * do app ('/', '/?sala=ABC123', '/?conversa=UID', '/?perfil=UID').
+ * do app ('/', '/?sala=ABC123', '/?conversa=UID', '/?perfil=UID',
+ * '/?carteira=1').
  * URL externa vinda no payload é ignorada — push nunca vira link
  * de phishing. Espelho de safeInternalUrl (src/lib/pushBridge.ts);
  * este arquivo não importa módulos, então a regra vive nos dois
@@ -38,6 +39,7 @@ function safeInternalUrl(raw) {
   if (m) return '/?conversa=' + m[1];
   m = raw.match(/^\/?\?perfil=([1-9]\d{0,11})$/);
   if (m) return '/?perfil=' + m[1];
+  if (/^\/?\?carteira=1$/.test(raw)) return '/?carteira=1';
   return '/';
 }
 

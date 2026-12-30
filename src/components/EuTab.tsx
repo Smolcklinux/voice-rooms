@@ -59,6 +59,7 @@ import { checkinStatus, exchangeRemainingCrystals } from '../lib/economy';
 import { fetchInviteProgress } from '../lib/invite';
 import { copyTextRobust, homeLink, roomLink, shareFallbackText, shareText } from '../lib/nativeShell';
 import { syncOwnedFromServer } from '../lib/walletServer';
+import { consumeOpenWalletRequest } from '../lib/panelReward';
 import { performCheckin } from '../lib/checkinAction';
 import Celebration, { celebration, type CelebrationData } from './Celebration';
 import {
@@ -302,6 +303,13 @@ export default function EuTab({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile.uid]);
 
+
+  // Toque no push de recompensa (?carteira=1): abre Minha carteira
+  // ao montar a aba Eu, uma vez só (pedido escopado por UID).
+  useEffect(() => {
+    if (consumeOpenWalletRequest(profile.uid)) setPanel('wallet');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.uid]);
 
   const openDeleteAccount = () => {
     setPanel('none');
