@@ -23,6 +23,9 @@ interface RoomEditProps {
   profile: Profile;
   onClose: () => void;
   onSaved: (room: RoomInfo) => void;
+  /** Sair da sala visível na configuração geral (Gabriel, 30/12).
+   * Ausente quando aberto fora da sala (aba Eu): sem botão morto. */
+  onLeave?: () => void;
 }
 
 /**
@@ -31,7 +34,7 @@ interface RoomEditProps {
  * etiquetas e anúncio de até 100 caracteres com contador. Salva no Supabase
  * quando configurado (título/tema/capa) e no aparelho (capa, anúncio, etiquetas).
  */
-export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditProps) {
+export default function RoomEdit({ room, profile, onClose, onSaved, onLeave }: RoomEditProps) {
   useBackClose(true, onClose, BACK_PRIORITY.sheet, 'editar-sala');
   const extras = loadRoomExtras(room.code);
   const [cover] = useState(extras.cover ?? room.cover ?? room.color ?? '#8b5cf6');
@@ -241,7 +244,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
         <div className="flex items-center justify-between">
-          <h3 className="text-lg font-semibold text-paper">Informações da sala</h3>
+          <h3 className="text-lg font-semibold text-paper">Configurações da sala</h3>
           <button
             onClick={onClose}
             className="flex h-9 w-9 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
@@ -250,6 +253,27 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             <Icon name="close" size={18} />
           </button>
         </div>
+
+        {!official && (
+          <nav className="mt-3 flex flex-wrap gap-2" aria-label="Ir para a configuração">
+            {([
+              ['sala-capa-fundo', 'Capa e fundo'],
+              ['sala-tema-assuntos', 'Tema e assuntos'],
+              ['sala-anuncio', 'Anúncio'],
+              ['sala-pin', 'PIN'],
+            ] as const).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                data-testid={`room-edit-nav-${id}`}
+                onClick={() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+                className="min-h-11 rounded-full bg-paper/10 px-3.5 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+              >
+                {label}
+              </button>
+            ))}
+          </nav>
+        )}
 
         {official ? (
           <>
@@ -274,7 +298,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             />
           </>
         ) : (<>
-        <label className="mt-4 block text-xs font-medium text-faint/70">Capa da sala</label>
+        <label id="sala-capa-fundo" className="mt-4 block scroll-mt-4 text-xs font-medium text-faint/70">Capa e fundo da sala</label>
         {(coverPreview || (coverUrl && coverUrl.startsWith('http'))) && (
           <img
             src={coverPreview || coverUrl}
@@ -326,9 +350,9 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
             {coverError}
           </p>
         )}
-        <label className="mt-4 block text-xs font-medium text-faint/70">Templates de capa</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Fundos da sala (templates)</label>
         <p className="mt-1 text-xs leading-relaxed text-faint/60">
-          Toque num template bonito para usar como capa e papel de parede da sala, ou envie uma foto acima.
+          Toque num fundo bonito para usar como capa e papel de parede da sala, ou envie uma foto acima.
         </p>
         <div className="mt-2 grid grid-cols-2 gap-2">
           {WALLPAPER_PRESETS.map((preset) => {
@@ -364,7 +388,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           className="mt-1 w-full rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 focus:ring-paper/40"
         />
 
-        <label className="mt-4 block text-xs font-medium text-faint/70">Tema</label>
+        <label id="sala-tema-assuntos" className="mt-4 block scroll-mt-4 text-xs font-medium text-faint/70">Tema da sala (assunto principal)</label>
         <div className="mt-2 flex flex-wrap gap-2">
           {ROOM_THEMES.map((t) => (
             <button
@@ -383,7 +407,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           ))}
         </div>
 
-        <label className="mt-4 block text-xs font-medium text-faint/70">Etiquetas (até 3)</label>
+        <label className="mt-4 block text-xs font-medium text-faint/70">Assuntos da sala (etiquetas, até 3)</label>
         <div className="mt-2 flex flex-wrap gap-2">
           {ROOM_THEMES.map((t) => (
             <button
@@ -417,7 +441,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
         />
 
-        <label className="mt-4 flex items-center justify-between text-xs font-medium text-faint/70">
+        <label id="sala-anuncio" className="mt-4 flex scroll-mt-4 items-center justify-between text-xs font-medium text-faint/70">
           <span>Anúncio da sala</span>
           <span className={announcement.length >= 100 ? 'text-paper' : ''}>
             {announcement.length}/100
@@ -432,7 +456,7 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           className="mt-1 w-full resize-none rounded-xl bg-panel px-4 py-3 text-sm outline-none ring-1 ring-paper/10 placeholder:text-faint/40 focus:ring-paper/40"
         />
 
-        <div className="mt-5 border-t border-paper/10 pt-4">
+        <div id="sala-pin" className="mt-5 scroll-mt-4 border-t border-paper/10 pt-4">
           <label className="flex items-center gap-2 text-xs font-medium text-faint/70">
             <Icon name="lock" size={14} />
             PIN da sala (4 a 6 dígitos)
@@ -491,6 +515,16 @@ export default function RoomEdit({ room, profile, onClose, onSaved }: RoomEditPr
           <p className="mt-2 rounded-xl bg-red-500/10 px-3 py-2 text-xs font-medium leading-relaxed text-red-300 ring-1 ring-red-500/30">
             {saveError}
           </p>
+        )}
+        {onLeave && (
+          <button
+            onClick={onLeave}
+            data-testid="room-edit-leave"
+            className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-red-500/15 py-3 text-sm font-bold text-red-300 ring-1 ring-red-400/40 active:scale-95"
+          >
+            <Icon name="leave" size={18} />
+            Sair da sala
+          </button>
         )}
         {!official && (
           <p className="mt-2 text-center text-xs text-faint/50">

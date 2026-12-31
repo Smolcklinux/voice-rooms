@@ -24,6 +24,7 @@ import {
   serverDateKey,
 } from '../lib/economy';
 import { getSupabase } from '../lib/supabase';
+import { findWallpaperPreset, wallpaperPresetId } from '../lib/wallpapers';
 import type { ToastOptions } from '../lib/useToast';
 
 interface LeaderboardEntry {
@@ -198,10 +199,24 @@ export default function RoomInfoPanel({
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-inkdeep/80 p-4 sm:items-center">
       <div className="max-h-[85vh] w-full max-w-md animate-pop-in overflow-y-auto rounded-2xl bg-panel2 p-5 ring-1 ring-paper/15">
+        {(room.coverUrl?.startsWith('http') || room.coverUrl?.startsWith('preset:')) && (
+          room.coverUrl.startsWith('http') ? (
+            <img src={room.coverUrl} alt={`Capa da sala ${room.name}`} data-testid="room-info-cover" className="mb-4 h-36 w-full rounded-2xl object-cover ring-1 ring-paper/15" />
+          ) : (
+            <div data-testid="room-info-cover" aria-label={`Fundo da sala ${room.name}`} className="mb-4 h-36 w-full rounded-2xl ring-1 ring-paper/15" style={{ background: findWallpaperPreset(wallpaperPresetId(room.coverUrl))?.css }} />
+          )
+        )}
         <div className="flex items-start gap-3">
           <AvatarBadge name={room.name} color={room.cover ?? room.color ?? '#8b5cf6'} size={56} fontSize={24} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-lg font-bold text-paper">{room.name}</p>
+            <p className="flex items-center gap-1.5 text-lg font-bold text-paper">
+              <span className="truncate">{room.name}</span>
+              {isHost && (
+                <button onClick={onEdit} data-testid="room-info-edit-name" className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90" aria-label="Editar nome da sala">
+                  <Icon name="edit" size={17} />
+                </button>
+              )}
+            </p>
             <p className="mt-0.5 text-sm text-faint/70">
               ID da sala: <span className="font-bold text-paper">{room.code}</span> • {room.topic}
             </p>
@@ -213,7 +228,7 @@ export default function RoomInfoPanel({
               className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-paper/10 text-paper active:scale-90"
               aria-label="Editar informações da sala"
             >
-              <Icon name="settings" size={18} />
+              <Icon name="edit" size={18} />
             </button>
           )}
           <button

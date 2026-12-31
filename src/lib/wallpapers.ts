@@ -34,6 +34,12 @@ export const WALLPAPER_PRESETS: WallpaperPreset[] = [
   { id: 'floresta', name: 'Floresta', css: 'radial-gradient(100% 80% at 85% 0%, rgba(74,222,128,.8) 0%, transparent 55%), linear-gradient(160deg, #052e16 0%, #15803d 55%, #0b0f16 100%)' },
   { id: 'rosa', name: 'Rosa', css: 'radial-gradient(100% 80% at 15% 0%, rgba(249,168,212,.9) 0%, transparent 55%), linear-gradient(160deg, #500724 0%, #be185d 55%, #0b0f16 100%)' },
   { id: 'noite', name: 'Noite', css: 'radial-gradient(100% 80% at 80% 0%, rgba(148,163,184,.65) 0%, transparent 55%), linear-gradient(160deg, #0f172a 0%, #1e293b 60%, #0b0f16 100%)' },
+  { id: 'ceu', name: 'Céu', css: 'radial-gradient(110% 85% at 50% 0%, rgba(125,211,252,.9) 0%, transparent 55%), linear-gradient(160deg, #082f49 0%, #0369a1 55%, #0b0f16 100%)' },
+  { id: 'algodao-doce', name: 'Algodão doce', css: 'radial-gradient(100% 80% at 15% 0%, rgba(249,168,212,.9) 0%, transparent 55%), radial-gradient(90% 75% at 90% 85%, rgba(147,197,253,.85) 0%, transparent 60%), linear-gradient(160deg, #500724 0%, #831843 55%, #0b0f16 100%)' },
+  { id: 'esmeralda', name: 'Esmeralda', css: 'radial-gradient(110% 85% at 85% 0%, rgba(52,211,153,.9) 0%, transparent 55%), linear-gradient(160deg, #022c22 0%, #065f46 55%, #0b0f16 100%)' },
+  { id: 'lavanda', name: 'Lavanda', css: 'radial-gradient(110% 85% at 15% 0%, rgba(196,181,253,.9) 0%, transparent 55%), linear-gradient(160deg, #2e1065 0%, #6d28d9 55%, #0b0f16 100%)' },
+  { id: 'grafite', name: 'Grafite', css: 'radial-gradient(110% 85% at 50% 0%, rgba(148,163,184,.75) 0%, transparent 55%), linear-gradient(160deg, #111827 0%, #374151 55%, #0b0f16 100%)' },
+  { id: 'tropical', name: 'Tropical', css: 'radial-gradient(100% 80% at 85% 0%, rgba(45,212,191,.9) 0%, transparent 55%), radial-gradient(90% 75% at 10% 90%, rgba(250,204,21,.8) 0%, transparent 60%), linear-gradient(160deg, #042f2e 0%, #0f766e 55%, #0b0f16 100%)' },
 ];
 
 const PRESET_PREFIX = 'preset:';

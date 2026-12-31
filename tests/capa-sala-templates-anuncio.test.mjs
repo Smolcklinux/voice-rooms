@@ -9,7 +9,7 @@ const view = readFileSync('src/components/RoomView.tsx','utf8');
 const mig = readFileSync('supabase/migrations/076_capa_template_anuncio_sala.sql','utf8');
 test('sem quadradinhos com letra, templates largos bonitos', () => {
   assert.doesNotMatch(edit, /ROOM_COVERS/);
-  assert.match(edit, /Templates de capa/);
+  assert.match(edit, /Fundos da sala \(templates\)/);
   assert.match(edit, /grid grid-cols-2/);
   for (const id of ['aurora','galaxia','neon','dourado','menta','coral']) assert.match(wall, new RegExp(`id: '${id}'`));
 });

@@ -369,6 +369,14 @@ export const ROOM_THEMES = [
   { topic: 'Festa', color: '#ef4444' },
   { topic: 'Estudo', color: '#14b8a6' },
   { topic: 'Filmes', color: '#f97316' },
+  { topic: 'Anime', color: '#a78bfa' },
+  { topic: 'Esporte', color: '#22c55e' },
+  { topic: 'Tecnologia', color: '#38bdf8' },
+  { topic: 'Humor', color: '#facc15' },
+  { topic: 'Natureza', color: '#4ade80' },
+  { topic: 'Arte', color: '#fb7185' },
+  { topic: 'Negócios', color: '#94a3b8' },
+  { topic: 'Família', color: '#fda4af' },
 ];
 
 export const INTERESTS = ['Música', 'Jogos', 'Karaokê', 'Namoro', 'Festa', 'Estudo', 'Filmes', 'Bate-papo'];

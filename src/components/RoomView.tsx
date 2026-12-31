@@ -4789,8 +4789,9 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
       <header className="sticky top-0 z-30">
         <div className="relative mx-auto flex min-h-[64px] max-w-3xl items-center gap-1.5 px-3 py-2 sm:px-4">
           <div className="flex min-w-0 shrink items-center gap-2">
-            <button onClick={() => setShowInfo(true)} className="block min-h-6 max-w-full text-left active:opacity-80" aria-label={`Informações da sala ${roomState.name}`}>
+            <button onClick={() => setShowInfo(true)} data-testid="room-name-info-btn" className="flex min-h-11 max-w-full items-center gap-1 rounded-xl px-1 text-left active:opacity-80" aria-label={`Informações da sala ${roomState.name}`}>
               <span className="block max-w-[7rem] truncate text-xl font-bold leading-tight text-paper">{roomState.name}</span>
+              <Icon name="info" size={15} className="shrink-0 text-paper/70" />
             </button>
             <button
               onClick={() => { void copyRoomIdText(roomState.code).then((ok) => showToast(ok ? 'ID da sala copiado' : `Não consegui copiar. ID da sala: ${roomState.code}`, { kind: ok ? 'success' : 'error' })); }}
@@ -4841,12 +4842,14 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
               onClick={() => setShowKebabMenu(true)}
               testId="room-kebab-btn"
             />
-            {/* Engrenagem sempre no cantinho extremo: dono configura
-                a sala; quem não é dono abre os efeitos/sons dele. */}
+            {/* Engrenagem sempre no cantinho extremo: configuração
+                geral da sala para todos (Gabriel, 30/12) — dono edita
+                capa/fundo, tema/assuntos, anúncio e PIN; quem não é
+                dono abre efeitos/sons, informações e Sair da sala. */}
             <button
               onClick={() => (isRoomOwner ? setShowRoomSettings(true) : setShowFxSettings(true))}
               className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-black/45 text-paper ring-1 ring-paper/10 active:scale-90"
-              aria-label={isRoomOwner ? 'Configurar a sala' : 'Efeitos e sons da sala'}
+              aria-label="Configurações da sala"
               data-testid="room-gear-btn"
             >
               <Icon name="settings" size={20} />
@@ -6157,7 +6160,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <div className="flex items-center justify-between">
               <h3 className="flex items-center gap-2 text-lg font-semibold text-paper">
                 <Icon name="settings" size={20} />
-                Efeitos da sala
+                Configurações da sala
               </h3>
               <button
                 onClick={() => setShowFxSettings(false)}
@@ -6236,6 +6239,22 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
             <p className="mt-3 text-center text-xs text-faint/50">
               As chaves valem só para você.
             </p>
+            <button
+              onClick={() => { setShowFxSettings(false); setShowInfo(true); }}
+              data-testid="room-fx-info"
+              className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-paper/10 px-4 py-3 text-sm font-semibold text-paper ring-1 ring-paper/20 active:scale-95"
+            >
+              <Icon name="info" size={18} />
+              Informações da sala
+            </button>
+            <button
+              onClick={onLeave}
+              data-testid="room-fx-leave"
+              className="mt-3 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-red-500/15 px-4 py-3 text-sm font-bold text-red-300 ring-1 ring-red-400/40 active:scale-95"
+            >
+              <Icon name="leave" size={18} />
+              Sair da sala
+            </button>
           </div>
         </div>
       )}
@@ -6685,6 +6704,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           profile={profile}
           onClose={() => setShowRoomSettings(false)}
           onSaved={(r) => setRoomState(r)}
+          onLeave={onLeave}
         />
       )}
 
@@ -6817,6 +6837,7 @@ export default function RoomView({ room, profile, gold, crystals, isHost, onGold
           profile={profile}
           onClose={() => setShowEdit(false)}
           onSaved={(r) => setRoomState(r)}
+          onLeave={onLeave}
         />
       )}
 

@@ -59,6 +59,8 @@ import {
 import {
   classifyRoomCreateSession,
   roomCreateBlocked,
+  roomCreateRefusalMessage,
+  shouldAttemptRoomCreateLink,
   type RoomCreateSession,
 } from './roomCreateDecision';
 
@@ -1456,15 +1458,31 @@ export async function createRoom(
   try {
     const existing = await getMyRoom(profile.uid);
     if (existing) return { room: existing, existing: true };
-    // Preflight de vínculo (teste real 30/12): usuário novo vinculado
-    // com sessão divergente caía na RLS do insert e ouvia "confira a
-    // internet". Tenta vincular a sessão atual e só então insere.
-    // Só mismatch comprovado tenta vínculo e pode barrar; sessão
-    // null/anônima (unknown) segue para o insert e a RLS decide.
-    if (roomCreateBlocked(await checkRoomCreateSession(profile.uid))) {
-      await Promise.resolve(sb.rpc('link_my_auth_id', { p_uid: Number(profile.uid) })).catch(() => null);
+    // Preflight de vínculo (testes reais 30/12): sessão divergente
+    // OU sem vínculo (unknown — perfil preso a sessão antiga, caso
+    // UID 3) caía no insert e ouvia "saia e entre de novo", que não
+    // resolve. Agora tenta vincular a sessão atual em todo caso não
+    // vinculado; falha do vínculo não barra conta comum (o insert
+    // decide), só mismatch comprovado depois da tentativa barra.
+    let linkErrorMessage: string | null = null;
+    const tryLinkSession = async (): Promise<boolean> => {
+      try {
+        const { data, error } = await sb.rpc('link_my_auth_id', { p_uid: Number(profile.uid) });
+        if (!error && data === true) {
+          linkErrorMessage = null;
+          return true;
+        }
+        linkErrorMessage = error?.message ?? 'vínculo não confirmado pelo servidor';
+        return false;
+      } catch (e) {
+        linkErrorMessage = e instanceof Error ? e.message : 'falha de rede ao vincular';
+        return false;
+      }
+    };
+    if (shouldAttemptRoomCreateLink(await checkRoomCreateSession(profile.uid))) {
+      await tryLinkSession();
       if (roomCreateBlocked(await checkRoomCreateSession(profile.uid))) {
-        throw new Error('Sua sessão não está vinculada à sua conta, então a sala não foi criada. Saia e entre de novo com o mesmo e-mail e tente criar.');
+        throw new Error(roomCreateRefusalMessage(linkErrorMessage));
       }
     }
     // F7: código antigo com letras NUNCA volta como código
@@ -1529,6 +1547,13 @@ export async function createRoom(
         delete payload.legacy_code;
         ins = await sb.from('rooms').insert(payload).select('*').single();
       }
+      // Recusa 42501 pode ser vínculo que só o insert revela
+      // (sessão nova, perfil preso à antiga): vincula e repete o
+      // MESMO insert uma vez, sem pedir sair/entrar. Se o vínculo
+      // não confirmar, não repete à toa.
+      if (ins.error?.code === '42501' && attempt === 0 && await tryLinkSession()) {
+        ins = await sb.from('rooms').insert(payload).select('*').single();
+      }
       data = (ins.data as DbRoomRow | null) ?? null;
       error = ins.error;
       if (data) break;
@@ -1552,7 +1577,7 @@ export async function createRoom(
       }
       if (retry) return { room: retry, existing: true };
       if (error?.code === '42501') {
-        throw new Error('O servidor recusou criar a sala nesta conta (sessão ou cadastro). Saia e entre de novo com o mesmo e-mail; se continuar, fale com o suporte Fallou.');
+        throw new Error(roomCreateRefusalMessage(linkErrorMessage));
       }
       return null;
     }
@@ -1560,7 +1585,7 @@ export async function createRoom(
     return { room: toRoomInfo(row, profile.name, 0), existing: false };
   } catch (e) {
     // Erro honesto de vínculo/recusa sobe para a tela; resto vira null.
-    if (e instanceof Error && /sessão não está vinculada|servidor recusou criar/.test(e.message)) throw e;
+    if (e instanceof Error && /criar a sala|não foi criada|diagnóstico do painel|sessão verificada da sua conta/.test(e.message)) throw e;
     return null;
   }
 }
